@@ -102,7 +102,8 @@ impl Proposal {
                     Size::NoFolder => Some(0.0),
                     Size::NotMeasured | Size::Failed => None,
                 })
-                .sum(),
+                // From `0.0`: an empty float `sum` is `-0.0`.
+                .try_fold(0.0, |all, one| Some(all + one?)),
             workspaces: count(in_workspaces.len()),
             branches_left_behind: count(seen.left_behind.len()),
             still_checking: count(

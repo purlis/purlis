@@ -551,3 +551,24 @@ fn a_proposal_counts_what_it_proposes_and_none_is_none() {
         })
     );
 }
+
+/// An empty float sum is `-0.0`, which reads as equal to zero but is sent as `-0.0`.
+#[test]
+fn a_list_and_a_proposal_with_no_sizes_send_a_plain_zero() {
+    let model = a_model(vec![("alpha", vec![dirty("dirty")])]);
+    let list = remove(&model, &Seen::default(), &["dirty"]);
+    let seen = Seen {
+        left_behind: vec![LeftBehind {
+            ws: "alpha".to_owned(),
+            repo: "api".to_owned(),
+            branch: "left-by-the-tidy".to_owned(),
+        }],
+        ..Seen::default()
+    };
+    let proposal = Proposal::of(&model.workspaces, &seen).expect("the branch left behind");
+    let sent = |bytes: f64| serde_json::to_string(&bytes).expect("it serializes");
+    assert_eq!(
+        (sent(list.bytes), proposal.bytes.map(sent)),
+        ("0.0".to_owned(), Some("0.0".to_owned()))
+    );
+}

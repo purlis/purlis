@@ -199,8 +199,8 @@ fn listed(ws: &str, row: &FolderRow, seen: &Seen) -> Listed {
 }
 
 impl ConfirmList {
-    /// **The list for `action` over the rows `ids` of `ws`** (R-311). An action not built yet is
-    /// refused by its name, in words no window draws.
+    /// **The list for `action` over the rows `ids` of `ws`** (R-311). An action not built yet
+    /// (phase 4 of #7990) is refused by its name, in words no window draws.
     pub fn preview(
         model: &ReposModel,
         seen: &Seen,
@@ -369,7 +369,11 @@ impl ConfirmList {
                 .then(known(b).total_cmp(&known(a)))
         });
         stays.sort_by_key(|one: &Staying| place(&one.workspace));
-        let bytes = goes.iter().filter_map(|one| one.bytes).sum();
+        // From `0.0`: an empty float `sum` is `-0.0`.
+        let bytes = goes
+            .iter()
+            .filter_map(|one| one.bytes)
+            .fold(0.0, |all, one| all + one);
         let unmeasured = goes.iter().filter(|one| one.bytes.is_none()).count();
         Self {
             goes,
