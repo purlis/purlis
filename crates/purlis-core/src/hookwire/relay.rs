@@ -517,6 +517,11 @@ pub struct Relaying {
     windows: Mutex<Option<IsAWindow>>,
     /// What answers its chats' quick questions here (#10617); none, and each is the window's.
     decides: std::sync::OnceLock<Decides>,
+    /// What is told as a line that may hand a chat a value goes on (#10619); none, and nobody is.
+    value_goes: std::sync::OnceLock<ValueGoes>,
+    /// What holds its chats' permission asks here where no window takes them (#10619); none, and
+    /// each is left to its pane.
+    holds: std::sync::OnceLock<Holds>,
     /// The queues of its chats' messages it carries to the window, where it does (#4804).
     carrying: carrying::Carrying,
     /// Whether a message waits to be carried once a window hears this host again.
@@ -570,6 +575,38 @@ pub enum Decision {
 /// What answers a chat's question in its home, told whether its asker still waits; none for one
 /// that is not its to answer, which is the window's.
 pub type Decides = Box<dyn Fn(&Ask, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
+
+/// **Told as a line that may hand a chat a value is about to go to a window** (#10619). What it
+/// answers is dropped before the line's answer goes back, or called where no window took it.
+pub type ValueGoes = Box<dyn Fn() -> Option<NobodyTookIt> + Send + Sync + 'static>;
+
+/// Called where no window took such a line: it handed nothing over.
+pub type NobodyTookIt = Box<dyn FnOnce() + Send>;
+
+/// No window took the line `value` is of.
+fn nobody_took(value: Option<NobodyTookIt>) {
+    if let Some(nobody_took_it) = value {
+        nobody_took_it();
+    }
+}
+
+/// **What the project's home makes of a permission ask no window took** (#10619).
+pub enum HeldHere {
+    /// The chat is not one the home holds: nobody is asked.
+    NotItsChat,
+    /// It is the home's, and its harness's own prompt decides in the pane.
+    LeftToItsPane,
+    /// It waits in the home for an answer.
+    Held(Waiting),
+}
+
+/// **What holds the permission asks of a project's home** (#10619).
+pub struct Holds {
+    /// Holds one no window took.
+    pub hold: Box<dyn Fn(PermissionAsked) -> HeldHere + Send + Sync + 'static>,
+    /// A window took one: what the home still keeps of the same request goes.
+    pub a_window_took: Box<dyn Fn(&PermissionAsked) + Send + Sync + 'static>,
+}
 
 /// **How the host keeps what its hook channel hears** (#2003): it writes the event log, and
 /// looks at a chat's hook spool soon after one of its lines comes, as the window did.
@@ -640,6 +677,8 @@ impl Relaying {
             slots_to: Mutex::default(),
             windows: Mutex::default(),
             decides: std::sync::OnceLock::new(),
+            holds: std::sync::OnceLock::new(),
+            value_goes: std::sync::OnceLock::new(),
             carrying: carrying::Carrying::default(),
             carry_waits: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
@@ -651,6 +690,23 @@ impl Relaying {
     /// asked. Given once, as the channel is opened.
     pub fn deciding_with(&self, decides: Decides) {
         let _ = self.decides.set(decides);
+    }
+
+    /// **`goes` is told of each line that may hand a chat a value** (#10619), before a window has
+    /// it. Given once, as the channel is opened.
+    pub fn telling_as_a_value_goes(&self, goes: ValueGoes) {
+        let _ = self.value_goes.set(goes);
+    }
+
+    /// A line that may hand its chat a value is about to go to a window, or to be answered here.
+    fn a_value_may_go(&self) -> Option<NobodyTookIt> {
+        self.value_goes.get().and_then(|goes| goes())
+    }
+
+    /// **`holds` holds its chats' permission asks where no window takes them** (#10619, ADR
+    /// 0134). Given once, as the channel is opened.
+    pub fn holding_with(&self, holds: Holds) {
+        let _ = self.holds.set(holds);
     }
 
     /// **Its chats take build slots in `slots`** (#9561), the host's one pool, which every
@@ -1042,10 +1098,12 @@ impl Relaying {
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
     /// looks at the asker, and tells the window once it has hung up.
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
-        if let Ask::Commit(commit) = &ask
-            && let Some(answer) = self.commit_here(commit)
-        {
-            return answer;
+        if let Ask::Commit(commit) = &ask {
+            let value = self.a_value_may_go();
+            if let Some(answer) = self.commit_here(commit) {
+                return answer;
+            }
+            nobody_took(value);
         }
         // The project's home answers its chats' quick questions itself, window or no window
         // (#10617); what only purlis's app can verify, a window there still answers.
@@ -1077,6 +1135,9 @@ impl Relaying {
             }
             return Answer::EndedForMemory { told, through };
         }
+        let value = matches!(ask, Ask::Git(_))
+            .then(|| self.a_value_may_go())
+            .flatten();
         if let Ask::Git(git) = &ask
             && let Some(answer) = self.network_git_here(git)
         {
@@ -1103,6 +1164,7 @@ impl Relaying {
             }
             return answer;
         }
+        nobody_took(value);
         self.by_the_window(tokens, connection, ask)
     }
 
@@ -1133,12 +1195,17 @@ impl Relaying {
         };
         // The asker holds a pulse only if it reads what the pulse says (#4080).
         let alive = super::alive::held().is_some();
+        // Until this returns, just before the answer goes back.
+        let value = crate::decider::word::may_hand_a_value(&ask)
+            .then(|| self.a_value_may_go())
+            .flatten();
         let Some((id, replied)) = self.exchange(&Heard::Ask {
             connection,
             ask,
             alive,
             tells: alive,
         }) else {
+            nobody_took(value);
             return browsing.map(|browse| self.wait_for_the_window(connection, browse));
         };
         self.hand_on_the_logins_that_waited();
@@ -1438,12 +1505,14 @@ impl Relaying {
         };
         browse.waited = true;
         let ask = Ask::Browse(Box::new(browse.clone()));
+        let value = self.a_value_may_go();
         let Some((id, replied)) = self.exchange(&Heard::Ask {
             connection,
             ask,
             alive: false,
             tells: false,
         }) else {
+            nobody_took(value);
             browse.waited = false;
             let chat = browse.chat;
             if !self.waits(connection, browse, since) {
@@ -1505,9 +1574,22 @@ impl Relaying {
     }
 
     /// Hands a permission ask on: held where the window holds it, its option coming when it is
-    /// chosen there, and the window told if the hook leaves first.
+    /// chosen there, and the window told if the hook leaves first. **Where no window takes it,
+    /// the project's home holds it** (#10619).
     fn permission(self: &Arc<Self>, asked: PermissionAsked) -> Option<Waiting> {
-        let (id, replied) = self.exchange(&Heard::Permission(asked))?;
+        let heard = Heard::Permission(asked);
+        let Some((id, replied)) = self.exchange(&heard) else {
+            let (Some(holds), Heard::Permission(asked)) = (self.holds.get(), heard) else {
+                return None;
+            };
+            return match (holds.hold)(asked) {
+                HeldHere::Held(waiting) => Some(waiting),
+                HeldHere::NotItsChat | HeldHere::LeftToItsPane => None,
+            };
+        };
+        if let (Some(holds), Heard::Permission(asked)) = (self.holds.get(), &heard) {
+            (holds.a_window_took)(asked);
+        }
         let until = match replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN) {
             Ok(Replied::Held { until_ms }) => Duration::from_millis(until_ms),
             _ => {
@@ -1532,9 +1614,11 @@ impl Relaying {
                 Some(None) => {
                     waiting.remove(&id);
                 }
-                None => {
+                None if waiting.contains_key(&id) => {
                     waiting.insert(id, Awaiting::Choice(chosen));
                 }
+                // The window went meanwhile ([`Self::let_go`]): nobody is left to choose.
+                None => drop(chosen),
             }
         }
         let relaying = Arc::clone(self);
@@ -1564,6 +1648,8 @@ impl Relaying {
         ask.runs_as = None;
         ask.waited = false;
         ask.run = None;
+        // Until the command has ended, and all it wrote has gone back.
+        let value = self.a_value_may_go();
         // Out of the hold first: reading the chat's record reads its confinement's board too.
         let composed = self
             .at()
@@ -1580,6 +1666,7 @@ impl Relaying {
             return brokered::refused(writer, RAN_ON_SAID.to_owned());
         }
         let Some((id, replied)) = self.exchange(&Heard::SecretExec(ask)) else {
+            nobody_took(value);
             brokered::not_answered(writer);
             return;
         };
@@ -2010,10 +2097,11 @@ impl Heeding {
         }
     }
 
-    /// Link `link` to the host ended. Where the lines came over it, every `secret exec`'s
-    /// input ends, and nothing kept of one is kept on. A link the lines no longer come over
-    /// changes nothing.
+    /// Link `link` to the host ended. Every permission ask held here that came over it is let
+    /// go of, as its host has let go of the hook (#10619). Where the lines came over it still,
+    /// every `secret exec`'s input ends, and nothing kept of one is kept on.
     pub fn unlinked(&self, link: u64) {
+        self.let_go_of_the_asks_over(link);
         let mut on = lock(&self.link);
         if *on == Some(link) {
             *on = None;
@@ -2032,6 +2120,18 @@ impl Heeding {
     /// Lost over a link the lines no longer come over, no input changes, as [`Self::unlinked`]
     /// does.
     pub fn lost_its_host(&self, link: u64) {
+        self.let_go_of_the_asks_over(link);
+        let Some((_on, mut inputs)) = self.inputs_on(link) else {
+            return;
+        };
+        let execs: Vec<u64> = inputs.by_exec.keys().copied().collect();
+        for exec in execs {
+            inputs.input_ended(exec);
+        }
+    }
+
+    /// Lets go of every permission ask that came over `link`, as [`Left::Lost`].
+    fn let_go_of_the_asks_over(&self, link: u64) {
         let going: Vec<LetGo> = {
             let mut held = lock(&self.held);
             // One taken and not yet held is let go of as it is held.
@@ -2050,13 +2150,6 @@ impl Heeding {
         // Told out of the hold: the window's hearing takes its own locks.
         for left in going {
             left(Left::Lost);
-        }
-        let Some((_on, mut inputs)) = self.inputs_on(link) else {
-            return;
-        };
-        let execs: Vec<u64> = inputs.by_exec.keys().copied().collect();
-        for exec in execs {
-            inputs.input_ended(exec);
         }
     }
 

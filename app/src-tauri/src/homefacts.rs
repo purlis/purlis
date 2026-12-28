@@ -17,9 +17,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
 use std::time::Duration;
 
+use purlis_core::decider::gives::{Gives, Here, SAID_AGAIN_EVERY};
 use purlis_core::decider::{self, ChatFacts, HomeHolds, ProjectFacts, Record, Stands, Telling};
 use purlis_core::dispatchrecord::{ChatRef, Record as Dispatched};
 use purlis_core::hookwire::{Answer, Ask};
+use purlis_core::secrets::seen::{self, given::Part};
 
 use crate::planes::{Held, PlaneId};
 
@@ -33,6 +35,9 @@ pub(crate) fn every(held: &Held) -> Vec<ChatFacts> {
         one.hibernated =
             held.hibernated().of(one.chat).is_some() || held.hibernated().in_flight(one.chat);
         (one.heard, one.restart) = held.tasks().ledger().heard_of(one.chat);
+        // The home relies on this only with this window's word that it has every mask (#10619).
+        one.masks_know =
+            !crate::phonereads::may_have_drawn_what_is_not_known(held.chats(), one.chat);
     }
     chats
 }
@@ -171,11 +176,17 @@ impl Record for InTheWindow<'_> {
     }
 }
 
-/// Tells the project's home, over the link that holds the project, and answers what it holds.
-pub(crate) type Teller = Arc<dyn Fn(Telling) -> Result<HomeHolds, String> + Send + Sync + 'static>;
+/// Tells the project's home, over the link that holds the project, with one part of what this window
+/// masks where there is one, and answers what it holds.
+pub(crate) type Teller =
+    Arc<dyn Fn(Telling, Option<&Part>) -> Result<HomeHolds, String> + Send + Sync + 'static>;
 
 /// How long after a change the home is told, so what changes together is told once.
 const TOLD_AFTER: Duration = Duration::from_millis(50);
+
+/// How often at most the home is told its masks again at once, as more lines ended meanwhile: the
+/// next is [`SAID_AGAIN_EVERY`] after.
+const SAID_AT_ONCE: usize = 3;
 
 /// How long after its `failed`-th failure in a row the home is told again with nothing changed:
 /// 1 s, doubled each time. None once five have failed, or where the last telling was taken: the
@@ -211,6 +222,8 @@ struct Said {
     of: Option<u64>,
     chats: BTreeMap<u32, ChatFacts>,
     project: Option<ProjectFacts>,
+    /// What this window masks, as the home was given it.
+    gives: Gives,
 }
 
 impl Said {
@@ -238,16 +251,15 @@ impl Said {
                 .collect(),
             project: (whole || self.project.as_ref() != Some(project)).then(|| project.clone()),
             accepted,
+            word: None,
         };
         (telling != Telling::default()).then_some(telling)
     }
 
     fn told(&mut self, of: u64, chats: Vec<ChatFacts>, project: ProjectFacts) {
-        *self = Self {
-            of: Some(of),
-            chats: chats.into_iter().map(|one| (one.chat, one)).collect(),
-            project: Some(project),
-        };
+        self.of = Some(of);
+        self.chats = chats.into_iter().map(|one| (one.chat, one)).collect();
+        self.project = Some(project);
     }
 }
 
@@ -287,13 +299,27 @@ impl HomeTold {
         let (wake, woken) = mpsc::sync_channel(1);
         self.state().wake = Some(wake);
         let told = Arc::downgrade(self);
+        // A value learned is given to the home at once.
+        let learned: seen::Remembered = {
+            let told = Weak::clone(&told);
+            Arc::new(move || {
+                if let Some(told) = told.upgrade() {
+                    told.changed();
+                }
+            })
+        };
+        seen::when_remembered(&learned);
         let spawned = std::thread::Builder::new()
             .name("purlis-home-told".into())
             .spawn(move || {
+                // Told for as long as this thread goes on.
+                let _learned = learned;
                 let mut said = Said::default();
                 let mut failed = 0;
                 loop {
-                    let woke = match told_again_after(failed) {
+                    // A home that takes masks relies on them only while this window says so.
+                    let again = said.gives.ended().map(|_| SAID_AGAIN_EVERY);
+                    let woke = match told_again_after(failed).or(again) {
                         Some(wait) => woken.recv_timeout(wait),
                         None => woken.recv().map_err(Into::into),
                     };
@@ -321,35 +347,58 @@ impl HomeTold {
     /// Tells the home what it was not told, and lowers what it knows better. Whether it holds it
     /// all now, or there is no home to tell.
     fn tell(&self, held: &Held, said: &mut Said) -> bool {
+        for _ in 0..SAID_AT_ONCE {
+            match self.tell_once(held, said) {
+                Some(true) => {}
+                Some(false) => return true,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// Tells it once: whether it is to be told again at once, or none where it was not told.
+    fn tell_once(&self, held: &Held, said: &mut Said) -> Option<bool> {
         let (teller, accepted) = {
             let mut state = self.state();
             let Some(teller) = state.teller.clone() else {
-                return true;
+                return Some(false);
             };
             (teller, std::mem::take(&mut state.accepted))
         };
         let (of, tell) = teller;
+        if said.of != Some(of) {
+            // Another home has none of what the last was given.
+            *said = Said::default();
+        }
+        // Before the facts are read: what a line changed since is not vouched for with them.
+        let ended = said.gives.ended();
         // The starting chats first: one that opens between the two reads is in both, never in
         // neither.
         let project = project(held);
         let chats = every(held);
-        let Some(telling) = said.unsaid(of, &chats, &project, accepted) else {
-            return true;
-        };
-        match tell(telling) {
-            Ok(holds) => {
+        let facts = match said.unsaid(of, &chats, &project, accepted) {
+            None => Ok(false),
+            Some(telling) => tell(telling, None).map(|holds| {
                 said.told(of, chats, project);
+                let first = ended.is_none() && holds.lines_ended.is_some();
+                said.gives.home_said(&holds);
                 for (chat, id) in holds.unattended {
                     held.chats().unattended_at_home(chat, id.as_deref());
                 }
-                true
-            }
+                first
+            }),
+        };
+        // A home heard from for the first time is given the masks the next time round.
+        let told = facts.and_then(|first| Ok(said.gives.says(ended, &Here, &*tell)? || first));
+        match told {
+            Ok(again) => Some(again),
             Err(why) => {
                 // Told whole again in a moment, or to the home that comes after this one.
                 *said = Said::default();
                 self.state().accepted |= accepted;
                 tracing::warn!("purlis: this project's home was not told of its chats: {why}");
-                false
+                None
             }
         }
     }

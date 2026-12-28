@@ -17,6 +17,8 @@
 //! held, soon after a chat is heard from, and as a chat is closed. So a line and its spooled copy
 //! are told apart in one process, and recorded once (#952).
 //!
+//! **And the permission asks no window took** (#10619, `holds`): held, masked and answered here.
+//!
 //! **It keeps the project's kept board** (#2194, [`KeptBoard`]), which outlives the window.
 
 use std::io::Write as _;
@@ -33,6 +35,7 @@ use crate::state::kept::ByTheRecord;
 
 mod decides;
 mod handed;
+mod holds;
 mod record;
 pub use record::{how_its_run_ended, its_run_ends, its_run_hibernates};
 mod turns;
@@ -1130,6 +1133,23 @@ impl purlis_host::Hear for HookChannels {
             },
         );
         relaying.deciding_with(decides::asked_of(Arc::clone(&decider), board.clone()));
+        // A permission ask no window takes waits here (#10619).
+        let holds = holds::HomeAsks::new(path, log.clone(), board.clone(), Arc::clone(&decider));
+        relaying.holding_with(crate::hookwire::relay::Holds {
+            hold: {
+                let holds = Arc::clone(&holds);
+                Box::new(move |asked| holds.hold(asked))
+            },
+            a_window_took: {
+                let holds = Arc::clone(&holds);
+                Box::new(move |asked| holds.a_window_took(asked))
+            },
+        });
+        // What an ask shows is read again as a line that may hand a value goes (#10619).
+        relaying.telling_as_a_value_goes({
+            let holds = Arc::clone(&holds);
+            Box::new(move || holds.telling(|decider| decider.a_value_may_go()).flatten())
+        });
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
         // (#2047).
         relaying.of_project_at(path);
@@ -1176,6 +1196,7 @@ impl purlis_host::Hear for HookChannels {
             turns,
             begun,
             decider,
+            holds,
             sharing,
             reading: Mutex::new(Some(reading)),
         })))
@@ -1326,6 +1347,8 @@ struct HookChannel {
     begun: Arc<TurnsBegun>,
     /// What answers its chats' quick questions here (#10617), once the host gives it.
     decider: TheDecider,
+    /// The permission asks that wait here (#10619).
+    holds: Arc<holds::HomeAsks>,
     /// How its chats share the runner's memory, and its number there (#10429).
     sharing: Option<(crate::runnermemory::Sharing, u64)>,
     reading: Mutex<Option<crate::hookwire::Reading>>,
@@ -1410,6 +1433,7 @@ impl HookChannel {
         if let Some(decider) = self.decider.get() {
             decider.closed(number);
         }
+        self.holds.chat_ended(number);
         crate::hostedchats::forget(&self.root, number);
         // And where its window closed it before it ended.
         crate::forge::apptoken::chat_ended(&self.root, number);
@@ -1449,6 +1473,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn bind(&self, number: u32, pid: u32) {
+        self.holds.telling(|decider| decider.starts(number));
         shares_memory(self.sharing.as_ref(), number, pid);
         its_program_is(&self.tokens, &self.board, number, pid);
     }
@@ -1460,6 +1485,7 @@ impl purlis_host::Channel for HookChannel {
             if let Some(decider) = self.decider.get() {
                 decider.ended(number);
             }
+            self.holds.chat_ended(number);
             self.board.runs_here_no_more(number);
             if let Some(turns) = &self.turns {
                 turns.program_ended(number);
@@ -1573,26 +1599,41 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn home_told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
-        self.decider
-            .get()
-            .map_or(Ok(serde_json::Value::Null), |decider| {
-                decider.told(link, facts)
-            })
+        self.holds
+            .telling(|decider| decider.told(link, facts))
+            .unwrap_or(Ok(serde_json::Value::Null))
+    }
+
+    fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
+        self.holds
+            .telling(|decider| decider.takes_masks(link, part))
+            .unwrap_or_else(|| Err("this host takes no masks".to_owned()))
+    }
+
+    fn asks(&self) -> Vec<purlis_session_protocol::asks::AskShown> {
+        self.holds.shown()
+    }
+
+    fn asks_moved_tells(&self, moved: purlis_host::AsksMoved) {
+        self.holds.moved_tells(moved);
+    }
+
+    fn answer_ask(
+        &self,
+        answer: &purlis_session_protocol::asks::AnswerToCarry,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        self.holds.answer(answer)
     }
 
     /// A window holds the project: the logins and undeclared runs that waited for one are
     /// handed on to it now (#10009).
     fn window_holds(&self, link: u64) {
-        if let Some(decider) = self.decider.get() {
-            decider.held_by(link);
-        }
+        self.holds.telling(|decider| decider.held_by(link));
         self.relaying.a_window_holds();
     }
 
     fn link_let_go(&self, link: u64) {
-        if let Some(decider) = self.decider.get() {
-            decider.let_go_by(link);
-        }
+        self.holds.telling(|decider| decider.let_go_by(link));
     }
 
     /// Each slot a chat's server dials in on goes only to a window the host links now.
@@ -1628,6 +1669,7 @@ impl purlis_host::Channel for HookChannel {
 impl Drop for HookChannel {
     fn drop(&mut self) {
         self.relaying.let_go();
+        self.holds.let_go();
         #[cfg(unix)]
         self.relaying.stops_slotting();
         if let Some((sharing, house)) = &self.sharing {

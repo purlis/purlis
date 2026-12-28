@@ -399,6 +399,11 @@ impl Given {
         Ok(Taken::Whole)
     }
 
+    /// The name of the list looked for now.
+    pub fn list(&self) -> Option<String> {
+        self.state().now.as_ref().map(|(name, _)| name.clone())
+    }
+
     /// Link `link` ended: a list it left unfinished is let go of. One that came whole stays.
     pub fn link_ended(&self, link: u64) {
         let mut state = self.state();
@@ -495,3 +500,5 @@ pub(super) fn generation() -> u64 {
 #[cfg(test)]
 #[path = "given_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::window;

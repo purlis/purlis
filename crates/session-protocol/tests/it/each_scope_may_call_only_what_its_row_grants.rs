@@ -300,6 +300,9 @@ fn every_command() -> Vec<Command> {
         Command::TellHome {
             project: "01J9PRJCT00000000000000000".into(),
             facts: serde_json::json!({}),
+            masks: Some(purlis_session_protocol::session::GivenMasks::new(
+                "a part".into(),
+            )),
         },
         // A browser driven for a chat: the window's alone (1.11).
         Command::Browse {

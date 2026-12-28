@@ -894,10 +894,50 @@ use crate::view::{Limits, Views};
 /// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
 /// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
+///
+/// 1.134 has the window give its own machine's home what it masks (#10619, ADR 0134), in parts
+/// ([`GivenMasks`], [`KNOWS_MASKS`]): digests and the keys they are made under, never a value. The
+/// home says in its answer whether it takes any. A host before 1.134 is given none, and shows no ask
+/// whole that a window did not give it.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 130,
+    minor: 134,
 };
+
+/// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
+/// is given none.
+pub const KNOWS_MASKS: Version = Version {
+    major: 1,
+    minor: 134,
+};
+
+/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
+/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GivenMasks(String);
+
+impl GivenMasks {
+    pub fn new(part: String) -> Self {
+        Self(part)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GivenMasks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GivenMasks(..)")
+    }
+}
+
+impl Drop for GivenMasks {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
 /// host before.
@@ -1839,6 +1879,9 @@ pub enum Command {
     TellHome {
         project: String,
         facts: serde_json::Value,
+        /// One part of what the window masks (1.134), taken after `facts`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        masks: Option<GivenMasks>,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },

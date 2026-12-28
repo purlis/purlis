@@ -49,9 +49,7 @@ pub(super) fn the_app(ctx: &Ctx, value: &str) -> Told {
     {
         return Told::NotToTell;
     }
-    if !may_be_told(value) {
-        return Told::Not("it is too long to be masked".to_owned());
-    }
+    let too_long = !may_be_told(value);
     let env = |name: &str| ctx.env.get(name);
     let reached = env(crate::hookwire::SOCKET_ENV)
         .filter(|socket| !socket.is_empty())
@@ -61,11 +59,17 @@ pub(super) fn the_app(ctx: &Ctx, value: &str) -> Told {
     };
     let told = Ask::VaultValueRead(VaultValueReadAsk {
         chat,
-        value: value.to_owned(),
+        // One too long is never told: an empty one says that there was one.
+        value: if too_long {
+            String::new()
+        } else {
+            value.to_owned()
+        },
     });
     let answer = Asking::on(std::path::Path::new(&socket), ChatToken::read(&env))
         .and_then(|mut asking| asking.ask(&told, A_VALUE_IS_TOLD_WITHIN));
     match answer {
+        _ if too_long => Told::Not("it is too long to be masked".to_owned()),
         Ok(Answer::Said { .. }) => Told::Taken,
         Ok(Answer::No { why }) => Told::Not(why),
         Ok(_) => Told::Not("the window gave another answer, so try again in a moment".to_owned()),

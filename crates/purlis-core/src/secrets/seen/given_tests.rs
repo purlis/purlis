@@ -12,7 +12,7 @@ use super::super::{digest, found_for_a_phone, found_in, generation, holds, piece
 use super::*;
 
 /// A window that read `read` from its vaults, and whose chats told it `told`.
-fn window(key: &str, read: &[&str], told: &[&str]) -> Masks {
+pub(crate) fn window(key: &str, read: &[&str], told: &[&str]) -> Masks {
     let raw = Arc::new(Zeroizing::new(key.as_bytes().to_vec()));
     let keyed = Hmac::<Sha256>::new_from_slice(&raw).expect("a key");
     let mut seen = Seen::default();

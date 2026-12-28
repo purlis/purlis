@@ -99,9 +99,10 @@ fn a_held_chat() -> (
 #[cfg(unix)]
 fn told_that(held: &Held, unattended: Vec<(u32, Option<String>)>) {
     let home = HomeTold::default();
-    home.tell_through(Arc::new(move |_| {
+    home.tell_through(Arc::new(move |_, _| {
         Ok(HomeHolds {
             unattended: unattended.clone(),
+            ..HomeHolds::default()
         })
     }));
     assert!(home.tell(held, &mut Said::default()), "the home was told");
@@ -176,6 +177,7 @@ async fn the_desktops_own_host_is_given_the_decider() {
                 ..Telling::default()
             })
             .expect("a telling"),
+            masks: None,
         })
         .await
         .expect("told");
@@ -183,5 +185,10 @@ async fn the_desktops_own_host_is_given_the_decider() {
         panic!("not what the home holds: {answered:?}");
     };
     let holds: HomeHolds = serde_json::from_value(holds).expect("this host decides");
-    assert_eq!(holds, HomeHolds::default());
+    // It is purlis's app, so it takes what this window masks (#10619).
+    let expected = HomeHolds {
+        lines_ended: Some(0),
+        ..HomeHolds::default()
+    };
+    assert_eq!(holds, expected);
 }

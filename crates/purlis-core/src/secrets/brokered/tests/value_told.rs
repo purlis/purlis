@@ -140,7 +140,8 @@ fn a_value_too_long_to_be_told_is_not_printed_in_a_chat() {
     );
     let ctx = chat_ctx(project.path(), &unsandboxed(&env));
     assert!(tells::before_it_is_printed(&ctx, &long).is_err());
-    assert!(heard.lock().unwrap().is_empty());
+    // The app hears that there was one, and none of it.
+    assert_eq!(*heard.lock().unwrap(), [(7, String::new())]);
     // One too short for any mask is printed as it is.
     assert!(tells::before_it_is_printed(&ctx, "q7z").is_ok());
 }

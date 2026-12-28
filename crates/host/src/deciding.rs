@@ -46,10 +46,17 @@ pub enum Decided {
     NotMine,
 }
 
+/// Called where no window took a line that may hand a chat a value ([`Decider::a_value_may_go`]).
+pub type NobodyTookIt = Box<dyn FnOnce() + Send>;
+
 /// A held project's decider, while the host holds the project.
 pub trait Decider: Send + Sync + 'static {
     /// What it makes of `ask`, a chat's question as the hook channel reads it.
     fn decide(&self, ask: &Value, asking: &dyn Asking) -> Decided;
+    /// What the home holds of open chat `number` (#10619); none for one it was not told of.
+    fn chat(&self, _number: u32) -> Option<Value> {
+        None
+    }
     /// What the window on `link` tells of its chats, kept from now; answers what the home holds
     /// that the window should too, or why nothing was kept, in a sentence.
     fn told(&self, link: u64, facts: Value) -> Result<Value, String>;
@@ -58,6 +65,19 @@ pub trait Decider: Send + Sync + 'static {
     fn held_by(&self, link: u64);
     /// `link`, which held the project, holds it no more.
     fn let_go_by(&self, link: u64);
+    /// **Takes `part` of what the window on `link` masks** (#10619), as the core says it, or says why
+    /// not, in a sentence that quotes none of it. The window's own machine's home alone takes any.
+    fn takes_masks(&self, _link: u64, _part: &str) -> Result<(), String> {
+        Err("this host takes no masks".to_owned())
+    }
+    /// **A chat's line that may hand it a value is about to go to a window** (#10619), told before it
+    /// does. What this answers is dropped before the line's answer goes back, or called where no
+    /// window took the line. None where that changes nothing here.
+    fn a_value_may_go(&self) -> Option<NobodyTookIt> {
+        None
+    }
+    /// Chat `number`'s program starts, before a line of it is read.
+    fn starts(&self, _number: u32) {}
     /// The channel admitted `line` of chat `number`.
     fn heard(&self, number: u32, line: &Value);
     /// Chat `number` moved on the board.

@@ -19,7 +19,9 @@ use purlis_host::{
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
-use purlis_session_protocol::session::{self, Answer, Client, Command, Peer, Refusal, Reporting};
+use purlis_session_protocol::session::{
+    self, Answer, Client, Command, GivenMasks, Peer, Refusal, Reporting,
+};
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
 use tokio::io::duplex;
@@ -87,6 +89,10 @@ impl Channel for AskingChannel {
             None => Ok(Value::Null),
         }
     }
+    fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
+        let decider = self.0.lock().unwrap();
+        decider.as_ref().unwrap().takes_masks(link, part)
+    }
 }
 
 /// A decider that says back what it was told, and for which project.
@@ -142,6 +148,12 @@ impl Decider for SaysBack {
             return Err("those are no facts of a chat".to_owned());
         }
         Ok(json!({ "project": self.0, "told": facts }))
+    }
+    fn takes_masks(&self, _: u64, part: &str) -> Result<(), String> {
+        match part {
+            "a part" => Ok(()),
+            _ => Err("it is no part of a list".to_owned()),
+        }
     }
     fn heard(&self, _: u32, _: &Value) {}
     fn moved(&self, _: u32) {}
@@ -269,10 +281,16 @@ async fn linked(hosting: &Hosting) -> Client {
 }
 
 async fn tells(client: &Client, facts: Value) -> Result<Answer, String> {
+    gives(client, facts, None).await
+}
+
+/// [`tells`], with one part of what the window masks.
+async fn gives(client: &Client, facts: Value, part: Option<&str>) -> Result<Answer, String> {
     client
         .call(Command::TellHome {
             project: PROJECT.into(),
             facts,
+            masks: part.map(|part| GivenMasks::new(part.to_owned())),
         })
         .await
         .map_err(|why| why.to_string())
@@ -294,6 +312,28 @@ async fn what_the_window_tells_of_its_chats_reaches_the_projects_decider() {
     );
     let refused = tells(&window, json!("nonsense")).await.unwrap_err();
     assert!(refused.contains("no facts of a chat"), "{refused}");
+}
+
+#[tokio::test]
+async fn what_the_window_masks_reaches_the_projects_decider_and_no_refusal_quotes_it() {
+    let project = tempfile::tempdir().unwrap();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(SaysBack(String::new()));
+    let window = linked(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let taken = gives(&window, json!({}), Some("a part")).await.unwrap();
+    assert_eq!(
+        taken,
+        Answer::HomeHolds(json!({"project": PROJECT, "told": {}}))
+    );
+    let refused = gives(&window, json!({}), Some("not one"))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no part of a list"), "{refused}");
+    assert!(!refused.contains("not one"), "{refused}");
 }
 
 #[tokio::test]

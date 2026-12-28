@@ -30,6 +30,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::eventlog::stops::AskGroup;
+
 use super::asks::{Answerer, Applied, AskId, Asks, Raised, Refused};
 use super::model::{Action, Ask, Choice, ChoiceKind, ChoiceScope, Writes};
 
@@ -446,6 +448,17 @@ pub struct Held {
     pub answered: mpsc::Receiver<Choice>,
 }
 
+/// What an answer the registry took came to ([`HookAsks::give`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+    pub group: AskGroup,
+    /// Who asked it (#1644); none where it had timed out.
+    pub asker: Option<Asker>,
+    pub choice: Choice,
+    /// The answer as the chat is told it on its next turn, where its ask had timed out.
+    pub late: Option<lapsed::Late>,
+}
+
 /// The hook asks a host holds open, over the [`Asks`] it shares with every other source.
 #[derive(Debug)]
 pub struct HookAsks {
@@ -634,6 +647,11 @@ impl HookAsks {
         self.waiting().get(id).map(|waiter| waiter.summed_under)
     }
 
+    /// Who answered ask `id` of chat `chat`, where somebody did.
+    pub fn answered_by(&self, chat: &str, id: &AskId) -> Option<Answerer> {
+        self.asks.answered_by(chat, id)
+    }
+
     /// Withdraws hook ask `id`: its hook went away, or the harness answered it in the pane.
     pub fn withdraw(&self, id: &AskId) -> bool {
         self.withdraw_as(id, Refused::Withdrawn)
@@ -707,9 +725,117 @@ impl HookAsks {
         by: Answerer,
         now: Instant,
     ) -> Result<lapsed::Late, Refused> {
-        self.lapsing().answer(chat, id, choice, now, |ask, chosen| {
+        let mut lapsing = self.lapsing();
+        let late = lapsing.answer(chat, id, choice, now, |ask, chosen| {
             super::asks::may_answer_with(ask, chosen, by)
-        })
+        })?;
+        self.asks.answered_late(id, by);
+        Ok(late)
+    }
+
+    /// **Chat `chat` asked `payload` where these asks are not** (#10619), in a window, say, and
+    /// is answered there: an ask of the same request that lapsed here goes, and so does an answer
+    /// kept for it. Whether a lapsed one did.
+    pub fn asked_elsewhere(
+        &self,
+        chat: &str,
+        source: Source,
+        payload: &Value,
+        now: Instant,
+    ) -> bool {
+        let asked = ask_within(source, payload, HOOK_TIMEOUT);
+        let mut lapsing = self.lapsing();
+        let before = lapsing.listed(now).len();
+        lapsing.asked(chat, &asked, now);
+        lapsing.listed(now).len() < before
+    }
+
+    /// **The person's answer `choice` to hook ask `id` of chat `chat`**, from `by`, at `now`: on
+    /// the hook that waits for it, or, where the ask timed out, kept for the chat's same request
+    /// (#6007). What a project's home and a window both answer an ask with.
+    pub fn give(
+        &self,
+        chat: &str,
+        id: &AskId,
+        choice: &str,
+        by: Answerer,
+        now: Instant,
+    ) -> Result<Given, Refused> {
+        // Read before it is answered, and held no more (R-229).
+        let (group, asker) = (self.group_of(id, now), self.asker_of(id));
+        let refused = match self.answer(chat, id, choice, by, now) {
+            Ok(applied) => {
+                return Ok(Given {
+                    group,
+                    asker,
+                    choice: applied.choice,
+                    late: None,
+                });
+            }
+            Err(refused @ (Refused::TimedOut | Refused::Unknown)) => refused,
+            Err(refused) => return Err(refused),
+        };
+        // Past its deadline but not yet seen so: it lapses now, and is answered so.
+        self.time_out(now);
+        match self.answer_late(chat, id, choice, by, now) {
+            // Another answer may have been the first meanwhile.
+            Err(Refused::Unknown) => Err(match self.answered_by(chat, id) {
+                Some(_) => Refused::AnsweredElsewhere,
+                None => refused,
+            }),
+            late => late.map(|late| Given {
+                group,
+                asker,
+                choice: late.choice.clone(),
+                late: Some(late),
+            }),
+        }
+    }
+
+    /// The group of hook ask `id` (R-229), read from the ask while it waits or has lapsed; one
+    /// held nowhere any more is a harness's prompt, as every ask held here is.
+    fn group_of(&self, id: &AskId, now: Instant) -> AskGroup {
+        self.pending(now)
+            .into_iter()
+            .chain(self.lapsed(now).into_iter().map(|lapsed| lapsed.raised))
+            .find(|raised| raised.id == *id)
+            .map_or(AskGroup::HarnessPrompt, |raised| AskGroup::of(&raised.ask))
+    }
+
+    /// **Lets go of every ask of chat `chat`**, waiting or lapsed, and of any answer kept for it:
+    /// none is answered from now. Whether there was one.
+    pub fn let_go_of(&self, chat: &str) -> bool {
+        let mut waiting = self.waiting();
+        let open: Vec<AskId> = waiting
+            .iter()
+            .filter(|(_, waiter)| waiter.chat == chat)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &open {
+            waiting.remove(id);
+            self.asks.withdraw_as(id, Refused::Withdrawn);
+        }
+        let mut lapsing = self.lapsing();
+        let lapsed = lapsing
+            .listed(Instant::now())
+            .iter()
+            .any(|one| one.raised.chat == chat);
+        lapsing.forget(chat);
+        !open.is_empty() || lapsed
+    }
+
+    /// **Lets go of every lapsed ask of the chats `of` names, and of each answer kept for one**
+    /// (#10619): they may be asked, and answered, elsewhere from now. Whether an ask went.
+    pub fn let_go_of_lapsed(&self, of: &dyn Fn(&str) -> bool) -> bool {
+        // `of` is asked with nothing held: what it reads takes locks of its own.
+        let mut going = self.lapsing().chats();
+        going.retain(|chat| of(chat));
+        let mut lapsing = self.lapsing();
+        let before = lapsing.listed(Instant::now()).len();
+        for chat in &going {
+            lapsing.forget(chat);
+        }
+        lapsing.listed(Instant::now()).len() < before
     }
 
     /// Chat `chat` ended: none of its lapsed asks, nor any answer waiting for it, is kept.

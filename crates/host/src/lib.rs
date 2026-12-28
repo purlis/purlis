@@ -116,9 +116,11 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing};
+pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing, NobodyTookIt};
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
+pub use hearing::{
+    AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,
+};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
