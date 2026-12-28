@@ -4885,6 +4885,27 @@ fn doctor_says_why_purlis_only_proposes_here() {
     assert!(said(&rows));
 }
 
+/// R-190: a state purlis can read and not write is named too, as the app finds it: its lock file
+/// does not open for writing. A folder stands in for the read-only disk, which root would pass.
+#[cfg(unix)]
+#[test]
+fn doctor_says_purlis_cannot_write_its_records() {
+    let (_dir, root) = plane("schema = 1\n");
+    let state = crate::appstate::made(&root).expect("the app state");
+    let said = || {
+        left::rows(&doctor(&root)).iter().any(|row| {
+            row.detail
+                .starts_with("purlis could not write its own records")
+        })
+    };
+    let lock = state.join(crate::sweep::sweeper::LOCK_FILE);
+    std::fs::write(&lock, "").unwrap();
+    assert!(!said(), "one it can write is no row");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    assert!(said());
+}
+
 /// R-501: run inside a chat's sandbox, which denies purlis's trash to a read, the leftovers row
 /// says so, and never a count.
 #[cfg(unix)]

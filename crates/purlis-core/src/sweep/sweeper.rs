@@ -1724,6 +1724,13 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             listed(&ws, &listing);
         }
     };
+    // What needs the person in each listed folder, read again after anything lists them (D28.35).
+    let read_needs = || {
+        if let Some(status) = &built.status {
+            let needs = counts.enter(|| needs_of(&**status, &shared.seen, &built.plane));
+            lock(&shared.seen).needs = needs;
+        }
+    };
     while !stopped() {
         let now = Timestamp::read(time);
         for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
@@ -1747,7 +1754,13 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                             seen: &shared.seen,
                             read_marks: &|wss| read_marks(shared, time, wss),
                         };
-                        counts.enter(|| applying::carry_out(&act.shown, &*act.model, &with))
+                        let outcome =
+                            counts.enter(|| applying::carry_out(&act.shown, &*act.model, &with));
+                        // It listed whole workspaces again, as a run does: the rows it left
+                        // are read against their new commits.
+                        read_needs();
+                        asking.ran();
+                        outcome
                     }
                 };
                 if let Some(outcome) = outcome {
@@ -1800,15 +1813,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 swept
             });
             schedule.ran(&swept, Timestamp::read(time));
-            let needs = built
-                .status
-                .as_ref()
-                .map(|status| counts.enter(|| needs_of(&**status, &shared.seen, &built.plane)));
+            read_needs();
             {
                 let mut seen = lock(&shared.seen);
-                if let Some(needs) = needs {
-                    seen.needs = needs;
-                }
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }

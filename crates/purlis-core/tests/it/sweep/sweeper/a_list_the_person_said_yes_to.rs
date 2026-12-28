@@ -23,7 +23,8 @@ use purlis_core::reposmodel::{
 use purlis_core::sweep::deleter::ByHand;
 use purlis_core::sweep::intent::StateRecords;
 use purlis_core::sweep::sweeper::{
-    Applying, Built, Limiter, Run, Seen, Steps, Sweeper, WhoIsOpen, remove_agreed, run_once_through,
+    Applying, Built, Limiter, Run, Seen, Status, Steps, Sweeper, WhoIsOpen, remove_agreed,
+    run_once_through,
 };
 use purlis_core::sweep::trash::{OnDisk, Places, Rename};
 use purlis_core::sweep::{
@@ -78,6 +79,30 @@ struct World {
     between: Mutex<Option<Between>>,
     /// Whether anything was asked to go.
     removing: AtomicBool,
+    /// The folders each reading of what needs the person was asked of.
+    needs: Mutex<Vec<Vec<String>>>,
+}
+
+/// The status a sweeper reads what needs the person from.
+struct Needs(Arc<World>);
+
+impl Status for Needs {
+    fn round(&self, folders: &[PathBuf], _: &dyn Fn() -> bool) -> Vec<Option<u32>> {
+        vec![None; folders.len()]
+    }
+    fn watched(&self) -> bool {
+        true
+    }
+    fn needs(
+        &self,
+        _: &std::path::Path,
+        folders: &[purlis_core::sweep::ListedFolder],
+    ) -> std::collections::BTreeMap<Folder, reposmodel::NeedsRead> {
+        let mut asked: Vec<String> = folders.iter().map(|f| f.folder.piece.clone()).collect();
+        asked.sort();
+        self.0.needs.lock().unwrap().push(asked);
+        Default::default()
+    }
 }
 
 impl WhoIsOpen for World {
@@ -321,6 +346,7 @@ fn started(f: &Fixture, state: &tempfile::TempDir, world: &Arc<World>) -> Sweepe
     let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
     let at = state_of(state);
     let (plane, world) = (f.plane.canonicalize().unwrap(), Arc::clone(world));
+    let needs = Arc::new(Needs(Arc::clone(&world)));
     let built = Built {
         plane: f.plane.clone(),
         state: Box::new(move || Ok(at.clone())),
@@ -337,7 +363,7 @@ fn started(f: &Fixture, state: &tempfile::TempDir, world: &Arc<World>) -> Sweepe
         listed: None,
         measure: None,
         data: None,
-        status: None,
+        status: Some(needs),
     };
     super::started(built, &clock, 1)
 }
@@ -480,6 +506,19 @@ fn a_folder_that_gained_a_chat_since_the_list_is_kept() {
     };
     assert_eq!((kept, &why.kind), (&id("two"), &ReasonKind::Held));
     assert!(bench.there("two"));
+}
+
+/// The act lists the whole workspace again, so what needs the person in the folders it left is
+/// read again too: a row is judged at the commit it shows.
+#[test]
+fn the_folders_a_remove_leaves_are_read_again_for_what_needs_the_person() {
+    purlis_core::unsteered!();
+    let bench = bench(&["one", "two"], &[]);
+    let shown = bench.shown(&["one"]);
+    bench.world.needs.lock().unwrap().clear();
+
+    carried_out(bench.applied(shown));
+    assert_eq!(*bench.world.needs.lock().unwrap(), [["two"]]);
 }
 
 /// The chat opens after the folder was read again, just before its removal: the removal's own

@@ -62,13 +62,26 @@ pub(super) fn rows(d: &Doctor) -> Vec<Row> {
     let records = StateRecords::reading(&state, &d.root);
     let depth = Limits::default().manifest_depth;
     let mut rows = leftovers(d, &state, &records, depth);
-    rows.extend(proposes(&Because::of_records(&records)));
+    rows.extend(proposes(&match may_be_written(&state) {
+        Ok(()) => Because::of_records(&records),
+        Err(why) => Because::StateUnwritable(why.to_string()),
+    }));
     rows.extend(where_removed(d, &state, &records, depth));
     let priority: Priority = small::read(&state, Small::DeletingPriority);
     if priority.plain.is_some() {
         rows.push(Row::warn(NAME, NORMAL_PRIORITY, ""));
     }
     rows
+}
+
+/// Whether purlis's app can write its records in `state`, told as the app tells it: its lock
+/// file opens for writing. Nothing is written, and one not made yet says nothing.
+fn may_be_written(state: &Path) -> std::io::Result<()> {
+    let lock = state.join(crate::sweep::sweeper::LOCK_FILE);
+    match std::fs::OpenOptions::new().write(true).open(lock) {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+        _ => Ok(()),
+    }
 }
 
 /// The row of why purlis only proposes here; none where it is the person's to choose.

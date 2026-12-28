@@ -22,9 +22,11 @@ use crate::reposmodel::changed::{ActOutcome, Applied};
 use crate::reposmodel::confirm::{folder_of, why_it_stays};
 use crate::reposmodel::{ConfirmList, FolderRow, FolderState, Reason, ReasonKind, ReposModel};
 use crate::sweep::{
-    Agreed, AgreedTo, Because, BranchFate, Folder, Freshness, Heard, Pending, Removal, Scope,
-    Trigger,
+    Agreed, AgreedTo, Because, Folder, Freshness, Heard, Pending, Removal, Scope, Trigger,
 };
+
+/// The model over what the sweeper has seen; `None` once the project is gone.
+pub type Model = Box<dyn Fn(&Seen) -> Option<ReposModel> + Send>;
 
 /// **A list the person said yes to**, on its way to the sweeper's thread.
 pub struct Applying {
@@ -32,7 +34,7 @@ pub struct Applying {
     pub shown: ConfirmList,
     /// The model over what the sweeper has seen: the app's, which knows the sizes. `None` once
     /// the project is gone.
-    pub model: Box<dyn Fn(&Seen) -> Option<ReposModel> + Send>,
+    pub model: Model,
     /// Told once what it came to.
     pub tell: Box<dyn FnOnce(ActOutcome) + Send>,
 }
