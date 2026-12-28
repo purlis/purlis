@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798441244607,
+  "lastUpdate": 1798443027508,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90090,6 +90090,48 @@ window.BENCHMARK_DATA = {
             "value": 102.393708,
             "unit": "ms",
             "extra": "median of 5 runs: 100.857, 100.994, 102.394, 102.509, 103.621 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e1f35851f5c66ac52ee508144147306367678b74",
+          "message": "Usage data: the first answered chat becomes one milestone, sent once after a yes (#10706) (#10787)\n\n* Merge origin/main into usage-data-one-milestone-end-to-end-1070-a5sk66qk\n\n* Usage data's test-only feature is on the list no release build carries (#10706)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Usage data's answered-chat test starts its Codex chat as its neighbours do (#10706)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T06:38:10Z",
+          "tree_id": "1e8a75296f66f53c629baa246c9bcd7a8367417d",
+          "url": "https://github.com/purlis/purlis/commit/e1f35851f5c66ac52ee508144147306367678b74"
+        },
+        "date": 1798443006263,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6899545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.688, 0.690, 0.699, 0.706 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6341845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.505, 16.527, 16.634, 16.705, 16.746 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.350067,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.668, 101.217, 101.350, 101.579, 101.612 ms"
           }
         ]
       }
