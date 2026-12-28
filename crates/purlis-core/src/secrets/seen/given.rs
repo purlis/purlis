@@ -225,13 +225,13 @@ impl Masks {
         }
     }
 
-    /// Whether it has something `next` does not, made under a key of `next`'s: what is made under
-    /// another is another process's, and is judged by when its chats began.
-    fn has_more_than(&self, next: &Self) -> bool {
-        self.sets.iter().any(|set| {
-            let same = next.sets.iter().find(|one| one.key == set.key);
-            same.is_some_and(|same| !set.records.is_subset(&same.records))
-        })
+    /// What it has and `next` does not, made under a key of `next`'s: what is made under another is
+    /// another process's, and is judged by when its chats began.
+    fn left_out_of(&self, next: &Self) -> Self {
+        let mut more = self.without(next);
+        more.sets
+            .retain(|set| next.sets.iter().any(|one| one.key == set.key));
+        more
     }
 
     /// Whether it looks for nothing.
@@ -294,6 +294,12 @@ impl Masks {
 }
 
 impl Part {
+    /// How many digests it has.
+    #[cfg(test)]
+    pub(crate) fn digests(&self) -> usize {
+        self.read().map_or(0, |masks| masks.digests())
+    }
+
     /// What it holds, or none where it cannot be read.
     fn read(&self) -> Option<Masks> {
         if self.at >= self.of || self.keys.len() > KEYS_AT_MOST {
@@ -326,10 +332,11 @@ impl Part {
 pub enum Taken {
     /// More of its list is to come: nothing of it is looked for yet.
     MoreToCome,
-    /// It was the last, and its list is looked for from now on.
+    /// It was the last, and its list is looked for from now on, with what the list before it had
+    /// that its giver let go of since.
     Whole,
-    /// As [`Self::Whole`], and its giver let go of something the list before it had, which is
-    /// looked for no more.
+    /// As [`Self::Whole`], but there was no room for what its giver let go of: that is looked for no
+    /// more.
     WholeWithLess,
 }
 
@@ -350,6 +357,8 @@ pub enum NotTaken {
 pub struct Given {
     /// Its number among those searched.
     number: u64,
+    /// The most digests it looks for.
+    most: usize,
     state: Mutex<State>,
 }
 
@@ -383,12 +392,21 @@ impl Default for Given {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             number: NEXT.fetch_add(1, Ordering::Relaxed),
+            most: DIGESTS_AT_MOST,
             state: Mutex::default(),
         }
     }
 }
 
 impl Given {
+    /// One that looks for `most` digests at most.
+    #[cfg(test)]
+    pub(crate) fn of_at_most(most: usize) -> Self {
+        let mut given = Self::default();
+        given.most = most;
+        given
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -396,19 +414,23 @@ impl Given {
     /// **Takes `part`, which came over link `link`.** Refused, its list and any other on its way are
     /// let go of, and what is looked for stays as it was.
     pub fn take(&self, link: u64, part: &Part) -> Result<Taken, NotTaken> {
-        let taken;
+        let mut taken = Taken::Whole;
         {
             let mut state = self.state();
-            let Some(whole) = state.takes(link, part)? else {
+            let Some(mut whole) = state.takes(link, part, self.most)? else {
                 return Ok(Taken::MoreToCome);
             };
+            // A chat may repeat what the window has let go of since.
+            if let Some((_, before)) = &state.now {
+                let left_out = before.left_out_of(&whole);
+                if whole.digests() + left_out.digests() <= self.most {
+                    whole = whole.with(left_out);
+                } else {
+                    taken = Taken::WholeWithLess;
+                }
+            }
             let searched: Option<_> = whole.sets.iter().map(Set::searched).collect();
             let searched = searched.ok_or(NotTaken::NotRead)?;
-            let before = state.now.take();
-            taken = match before {
-                Some((_, before)) if before.has_more_than(&whole) => Taken::WholeWithLess,
-                _ => Taken::Whole,
-            };
             state.now = Some((part.list.clone(), whole));
             all().insert(self.number, Arc::new(searched));
             GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -446,7 +468,7 @@ impl Drop for Given {
 
 impl State {
     /// What is to be looked for now that `part` is here, where it is its list's last.
-    fn takes(&mut self, link: u64, part: &Part) -> Result<Option<Masks>, NotTaken> {
+    fn takes(&mut self, link: u64, part: &Part, most: usize) -> Result<Option<Masks>, NotTaken> {
         let before = self.unfinished.take();
         let more = part.read().ok_or(NotTaken::NotRead)?;
         let onto = match &part.onto {
@@ -472,7 +494,7 @@ impl State {
                 .masks
         };
         let masks = so_far.with(more);
-        if masks.digests() + onto.map_or(0, Masks::digests) > DIGESTS_AT_MOST {
+        if masks.digests() + onto.map_or(0, Masks::digests) > most {
             return Err(NotTaken::TooMuch);
         }
         if part.at + 1 == part.of {

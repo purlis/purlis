@@ -88,6 +88,10 @@ pub enum Heard {
         /// host, which is sent [`Replied::Alive`] in its place.
         #[serde(default)]
         tells: bool,
+        /// Whether the chat's home masks the value `ask` tells already ([`Decision::KeptHere`],
+        /// #10619). Unsaid by an older host, which keeps none.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept_at_home: bool,
     },
     /// A [`StartedByHand`]. Nothing is replied.
     StartedByHand(StartedByHand),
@@ -572,6 +576,8 @@ pub enum Decision {
     Answered(Answer),
     /// The answer where no window is there to give a better one.
     WithNoWindow(Answer),
+    /// The window's to answer, and what the ask told is masked here from now on (#10619).
+    KeptHere,
 }
 
 /// What answers a chat's question in its home, told whether its asker still waits; none for one
@@ -579,19 +585,27 @@ pub enum Decision {
 pub type Decides = Box<dyn Fn(&Ask, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
 
 /// **Told as a line that may hand a chat a value is about to go to a window** (#10619). What it
-/// answers is dropped before the line's answer goes back, or called where no window took it.
-pub type ValueGoes = Box<dyn Fn() -> Option<NobodyTookIt> + Send + Sync + 'static>;
+/// answers is dropped before the line's answer goes back. It is told whether the line only waits
+/// ([`crate::decider::word::only_waits`]).
+pub type ValueGoes = Box<dyn Fn(bool) -> Option<Box<dyn ValueLine>> + Send + Sync + 'static>;
 
-/// Called where no window took such a line: it handed nothing over.
-pub type NobodyTookIt = Box<dyn FnOnce() + Send>;
+/// **Such a line, until its answer is about to go back**: then this is dropped.
+pub trait ValueLine: Send {
+    /// It is about to be handed to every window there is now.
+    fn handed_on(&self);
+    /// Some of its answer is about to go back, and more is to come.
+    fn answers_some(&self);
+    /// No window took it: it handed nothing over.
+    fn nobody_took_it(self: Box<Self>);
+}
 
 /// Told each chat that read a value which no window said it keeps (#10619).
 pub type ValueUntaken = Box<dyn Fn(u32) + Send + Sync + 'static>;
 
 /// No window took the line `value` is of.
-fn nobody_took(value: Option<NobodyTookIt>) {
-    if let Some(nobody_took_it) = value {
-        nobody_took_it();
+fn nobody_took(value: Option<Box<dyn ValueLine>>) {
+    if let Some(value) = value {
+        value.nobody_took_it();
     }
 }
 
@@ -711,8 +725,15 @@ impl Relaying {
     }
 
     /// A line that may hand its chat a value is about to go to a window, or to be answered here.
-    fn a_value_may_go(&self) -> Option<NobodyTookIt> {
-        self.value_goes.get().and_then(|goes| goes())
+    fn a_value_may_go(&self) -> Option<Box<dyn ValueLine>> {
+        self.value_goes.get().and_then(|goes| goes(false))
+    }
+
+    /// [`Self::a_value_may_go`], where `ask` is such a line.
+    fn a_value_may_go_for(&self, ask: &Ask) -> Option<Box<dyn ValueLine>> {
+        use crate::decider::word::{may_hand_a_value, only_waits};
+        let goes = self.value_goes.get().filter(|_| may_hand_a_value(ask))?;
+        goes(only_waits(ask))
     }
 
     /// **`holds` holds its chats' permission asks where no window takes them** (#10619, ADR
@@ -871,6 +892,19 @@ impl Relaying {
             self.done(id);
             None
         }
+    }
+
+    /// [`Self::exchange`], for a line that may hand its chat a value: `value` is told first, as the
+    /// windows there are others than as the line came where it waited or something was slow.
+    fn exchange_a_value(
+        &self,
+        value: Option<&dyn ValueLine>,
+        heard: &Heard,
+    ) -> Option<(u64, mpsc::Receiver<Replied>)> {
+        if let Some(value) = value {
+            value.handed_on();
+        }
+        self.exchange(heard)
     }
 
     /// Line `id` waits for nothing more.
@@ -1128,8 +1162,13 @@ impl Relaying {
             Some(Decision::Answered(answer)) => return answer,
             Some(Decision::WithNoWindow(answer)) => {
                 return self
-                    .from_a_window(tokens, connection, ask)
+                    .from_a_window(tokens, connection, ask, false)
                     .unwrap_or(answer);
+            }
+            Some(Decision::KeptHere) => {
+                return self
+                    .from_a_window(tokens, connection, ask, true)
+                    .unwrap_or_else(nobody);
             }
             None => {}
         }
@@ -1182,16 +1221,18 @@ impl Relaying {
 
     /// [`Self::answer`], for an ask this host does not answer itself: handed on to the window.
     fn by_the_window(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
-        self.from_a_window(tokens, connection, ask)
+        self.from_a_window(tokens, connection, ask, false)
             .unwrap_or_else(nobody)
     }
 
-    /// The window's answer to `ask`; none where no window is there to give one.
+    /// The window's answer to `ask`, told whether what it tells is `kept_at_home`; none where no
+    /// window is there to give one.
     fn from_a_window(
         self: &Arc<Self>,
         tokens: &ChatTokens,
         connection: u64,
         mut ask: Ask,
+        kept_at_home: bool,
     ) -> Option<Answer> {
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
@@ -1208,9 +1249,7 @@ impl Relaying {
         // The asker holds a pulse only if it reads what the pulse says (#4080).
         let alive = super::alive::held().is_some();
         // Until this returns, just before the answer goes back.
-        let value = crate::decider::word::may_hand_a_value(&ask)
-            .then(|| self.a_value_may_go())
-            .flatten();
+        let value = self.a_value_may_go_for(&ask);
         let read = match &ask {
             Ask::VaultValueRead(read) => Some(read.chat),
             _ => None,
@@ -1221,12 +1260,14 @@ impl Relaying {
                 told(chat);
             }
         };
-        let Some((id, replied)) = self.exchange(&Heard::Ask {
+        let heard = Heard::Ask {
             connection,
             ask,
             alive,
             tells: alive,
-        }) else {
+            kept_at_home,
+        };
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
             untaken(read);
             nobody_took(value);
             return browsing.map(|browse| self.wait_for_the_window(connection, browse));
@@ -1235,7 +1276,7 @@ impl Relaying {
         self.hand_on_the_undeclared_that_waited();
         self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
-        let answered = self.answered(tokens, connection, id, &replied);
+        let answered = self.answered(tokens, connection, id, &replied, value.as_deref());
         if !matches!(answered, Some(Answer::Said { .. })) {
             untaken(read);
         }
@@ -1250,13 +1291,15 @@ impl Relaying {
     }
 
     /// The answer to the ask handed on as `id` on hook connection `connection`, waited for as
-    /// long as the window takes, the window told once its asker hangs up.
+    /// long as the window takes, the window told once its asker hangs up. Words that go back before
+    /// it are some of what `value` hands the chat.
     fn answered(
         &self,
         tokens: &ChatTokens,
         connection: u64,
         id: u64,
         replied: &mpsc::Receiver<Replied>,
+        value: Option<&dyn ValueLine>,
     ) -> Option<Answer> {
         let mut told_gone = false;
         let answer = loop {
@@ -1264,6 +1307,9 @@ impl Relaying {
                 Ok(Replied::Answer(answer)) => break Some(answer),
                 Ok(Replied::Alive) => super::alive::beat(),
                 Ok(Replied::Waiting { said }) => {
+                    if let Some(value) = value {
+                        value.answers_some();
+                    }
                     super::alive::tell(&said);
                 }
                 Ok(other) => {
@@ -1533,12 +1579,14 @@ impl Relaying {
         browse.waited = true;
         let ask = Ask::Browse(Box::new(browse.clone()));
         let value = self.a_value_may_go();
-        let Some((id, replied)) = self.exchange(&Heard::Ask {
+        let heard = Heard::Ask {
             connection,
             ask,
             alive: false,
             tells: false,
-        }) else {
+            kept_at_home: false,
+        };
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
             nobody_took(value);
             browse.waited = false;
             let chat = browse.chat;
@@ -1682,7 +1730,7 @@ impl Relaying {
             .at()
             .and_then(|root| crate::hostedchats::asker(&root, ask.chat));
         if let Some(asker) = composed {
-            return self.secret_exec_composed_here(asker, ask, reader, writer);
+            return self.secret_exec_composed_here(asker, ask, reader, writer, value.as_deref());
         }
         // One this host took back from the last (#10269): what its sandbox armed went with that
         // host, so nothing is run for it, here or by the window.
@@ -1692,7 +1740,8 @@ impl Relaying {
         {
             return brokered::refused(writer, RAN_ON_SAID.to_owned());
         }
-        let Some((id, replied)) = self.exchange(&Heard::SecretExec(ask)) else {
+        let heard = Heard::SecretExec(ask);
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
             nobody_took(value);
             brokered::not_answered(writer);
             return;
@@ -2279,10 +2328,14 @@ impl Heeding {
             Heard::Report(report) => reply(taken(carrying(|| (self.hearing.each)(report)))),
             Heard::Ask {
                 connection,
-                ask,
+                mut ask,
                 alive,
                 tells,
+                kept_at_home,
             } => {
+                if let Ask::VaultValueRead(read) = &mut ask {
+                    read.kept_at_home = kept_at_home;
+                }
                 // Whatever runs the ask beats this as it would the asker's own (#4161).
                 let pulse = alive.then(|| {
                     let reply = Arc::clone(&reply);

@@ -17,17 +17,20 @@ chat may repeat, so only a window allowed an ask (#10619, under #10606).*
   window allows.
 - **The home ends that trust itself.** It never waits to be told. It ends:
   - as soon as it hears anything after which the list may no longer be all, until the window says
-    again, after that, that it is. Such a line's answer goes back only once the trust has ended;
-  - as any part of a newer list arrives, or is refused, until the window says again that it is all;
-  - until the host starts again, where the home itself could not keep something it was to mask, or
-    cannot tell which window knows it. That is one project's, and ends no other's trust;
+    again, after that, that it is. Such a line's answer goes back only once the trust has ended.
+    Where a chat only waits for a task or an answer, it ends as what it waited for goes back;
+  - as any part of a newer list arrives, or is refused, until the window says again that it is all.
+    What a newer list leaves out is still looked for;
+  - until the host starts again, however often the project is closed and opened, where the home
+    itself could not keep something it was to mask, has no room for what a newer list leaves out, or
+    cannot tell which window knows something. That is one project's, and ends no other's trust;
   - where the window's link drops with no last word, so after a crash an ask takes a deny only;
   - where a window that is there has not said it again for 10 seconds. It says it every 3;
   - as another window takes the project, and while more than one holds it;
   - as the host starts again.
 - **A window says it of no chat it cannot be sure of**: one whose conversation began before the home
   did, one the home named as having read what no window took, and none at all once the window itself
-  could not take something it was told.
+  could not take something it was told that the home does not mask either.
 - **It is judged again as an Allow is carried out**, not only as the ask is shown. Where the trust
   ended meanwhile, the Allow is refused, and every client that saw the ask whole is shown a mask.
 - **With no window there, the home adds what its chats tell it to its own masks.** What a command

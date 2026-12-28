@@ -492,14 +492,18 @@ fn read_here_also(root: &std::path::Path, chat: u32, now: std::time::Instant) ->
 ///
 /// Refused, with nothing remembered, for a chat this app does not hold open, a value that may not
 /// be told (`purlis_core::secrets::tells::may_be_told`), and one there is no room for, of its chat
-/// or of all of them, which the app's log then says by its chat alone.
+/// or of all of them, which the app's log then says by its chat alone. One its chat's home masks
+/// already is not counted as a value nobody knows ([`ValuesTold::kept_all`]): the home names its
+/// chat itself.
 pub(crate) fn value_read_in_chat(
     held: &crate::planes::Held,
     read: &purlis_core::hookwire::VaultValueReadAsk,
 ) -> purlis_core::hookwire::Answer {
     use purlis_core::secrets::seen::NotKept;
     let no = |why: &str| {
-        held.values_told().refused_one();
+        if !read.kept_at_home {
+            held.values_told().refused_one();
+        }
         purlis_core::hookwire::Answer::No {
             why: why.to_owned(),
         }
@@ -547,7 +551,8 @@ pub(crate) fn value_read_in_chat(
 #[derive(Default)]
 pub(crate) struct ValuesTold {
     chats: std::sync::Mutex<Tellers>,
-    /// One was refused: this window does not know every value its chats read (#10619).
+    /// One was refused that no home keeps: this window does not know every value its chats read
+    /// (#10619).
     refused: std::sync::atomic::AtomicBool,
 }
 
@@ -566,8 +571,8 @@ impl ValuesTold {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Whether every value the project's chats told was taken, since it was opened here: only then
-    /// is its home told that it has all this window masks (#10619).
+    /// Whether every value the project's chats told was taken, here or by their home, since it was
+    /// opened here: only then is its home told that it has all this window masks (#10619).
     pub(crate) fn kept_all(&self) -> bool {
         !self.refused.load(std::sync::atomic::Ordering::SeqCst)
     }

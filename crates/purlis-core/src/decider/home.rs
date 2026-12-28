@@ -148,12 +148,22 @@ impl Home {
         Self {
             relies: Some(Relies {
                 given: Given::default(),
+                word: lines.word_of(root),
                 lines,
-                word: Arc::default(),
                 since: u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(u64::MAX),
             }),
             ..Self::of(root)
         }
+    }
+
+    /// [`Self::of_the_app`], which looks for `most` digests a window gave it at most.
+    #[cfg(test)]
+    pub(super) fn of_the_app_with_room_for(root: &Path, most: usize) -> Self {
+        let mut home = Self::of_the_app(root, Arc::default());
+        if let Some(relies) = &mut home.relies {
+            relies.given = Given::of_at_most(most);
+        }
+        home
     }
 
     /// **Takes `part` of what the window on `link` masks**, or says why not: the window then gives
@@ -194,10 +204,11 @@ impl Home {
     }
 
     /// Chat `chat` read `value` from a vault in its own process, or, where that is empty, one that
-    /// may not be told: masked here from now on, or this home relies on its masks no more.
-    fn a_chat_read(&self, chat: u32, value: &str) {
+    /// may not be told: masked here from now on, or this home relies on its masks no more. Whether
+    /// it is masked.
+    fn a_chat_read(&self, chat: u32, value: &str) -> bool {
         let Some(relies) = &self.relies else {
-            return;
+            return false;
         };
         // Told with nothing held: whoever masks again as it is learned may ask this home.
         let teller = Arc::clone(lock(&self.holds).tellers.entry(chat).or_default());
@@ -208,6 +219,7 @@ impl Home {
         } else {
             relies.word.one_was_lost();
         }
+        kept
     }
 
     /// No window took the value chat `chat` read: the next one is told that it may repeat what
@@ -626,6 +638,21 @@ impl purlis_host::Decide for Decides {
 }
 
 #[cfg(unix)]
+impl purlis_host::ValueLine for Going {
+    fn handed_on(&self) {
+        Going::handed_on(self, Instant::now());
+    }
+
+    fn answers_some(&self) {
+        Going::answers_some(self);
+    }
+
+    fn nobody_took_it(self: Box<Self>) {
+        Going::nobody_took_it(*self);
+    }
+}
+
+#[cfg(unix)]
 impl purlis_host::Decider for Home {
     fn decide(
         &self,
@@ -638,8 +665,11 @@ impl purlis_host::Decider for Home {
         };
         // The window is asked too, where one is there: it alone answers.
         if let Ask::VaultValueRead(read) = &ask {
-            self.a_chat_read(read.chat, &read.value);
-            return Decided::NotMine;
+            return if self.a_chat_read(read.chat, &read.value) {
+                Decided::KeptHere
+            } else {
+                Decided::NotMine
+            };
         }
         let board = || {
             let mut board = Board::default();
@@ -698,10 +728,12 @@ impl purlis_host::Decider for Home {
         Home::takes_masks(self, link, &part)
     }
 
-    fn a_value_may_go(&self) -> Option<purlis_host::NobodyTookIt> {
+    fn a_value_may_go(&self, only_waits: bool) -> Option<Box<dyn purlis_host::ValueLine>> {
         let relies = self.relies.as_ref()?;
-        let line: Going = relies.lines.begins(&relies.word, Instant::now());
-        Some(Box::new(move || line.nobody_took_it()))
+        let line: Going = relies
+            .lines
+            .begins(&relies.word, only_waits, Instant::now());
+        Some(Box::new(line))
     }
 
     fn no_window_took_the_value(&self, chat: u32) {

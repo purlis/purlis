@@ -153,11 +153,10 @@ fn last_told_of(held: &Held, since: u64, untaken: Vec<(u32, Option<String>)>) ->
     let (home, sent) = a_home_that_takes_masks(since, untaken);
     assert!(home.tell(held, &mut Said::default(), &mut Unknown::new()));
     let sent = sent.lock().unwrap();
-    let knows = sent.iter().filter_map(|one| match one {
+    sent.iter().rev().find_map(|one| match one {
         Sent::Told { knows, .. } => *knows,
         Sent::Part => None,
-    });
-    knows.last()
+    })
 }
 
 /// #10619: no chat is said to be known before the home said it takes masks, nor before those it
@@ -248,15 +247,56 @@ fn a_window_that_refused_a_value_never_says_its_home_has_them_all() {
     assert!(sent.lock().unwrap().iter().any(says_a_word));
     sent.lock().unwrap().clear();
 
-    let blank = purlis_core::hookwire::VaultValueReadAsk {
-        chat: session,
-        value: String::new(),
+    let mut says_so_after = |chat: u32, value: &str, kept_at_home: bool| {
+        let read = purlis_core::hookwire::VaultValueReadAsk {
+            chat,
+            value: value.to_owned(),
+            kept_at_home,
+        };
+        let answer = crate::vaults::value_read_in_chat(&held, &read);
+        assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+        assert!(home.tell(&held, &mut said, &mut unknown));
+        let sent = std::mem::take(&mut *sent.lock().unwrap());
+        sent.iter().any(says_a_word)
     };
-    let answer = crate::vaults::value_read_in_chat(&held, &blank);
 
-    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
-    assert!(home.tell(&held, &mut said, &mut unknown));
-    assert!(!sent.lock().unwrap().iter().any(says_a_word));
+    // One its home masks is known there, also where its chat has just closed.
+    let closed = session + 1;
+    assert!(says_so_after(closed, "read-as-its-chat-closed-Yk4", true));
+    assert!(!says_so_after(session, "", false));
+    held.chats().end_all();
+}
+
+/// #10619: a home that takes masks is told the word again well within the time it relies on it.
+#[cfg(unix)]
+#[test]
+fn a_window_with_nothing_to_tell_says_its_word_again_every_three_seconds() {
+    let (_dir, _planes, held, _session) = a_held_chat();
+    let (home, sent) = a_home_that_takes_masks(0, Vec::new());
+    let home = Arc::new(home);
+    let start = std::time::Instant::now();
+    let said_by_now = |many: usize| loop {
+        let words = sent
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|one| says_a_word(one))
+            .count();
+        if words >= many {
+            return words;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{words} words");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    home.follows(Arc::downgrade(&held));
+    let first = said_by_now(1);
+    let since = std::time::Instant::now();
+
+    said_by_now(first + 2);
+
+    let took = since.elapsed();
+    let relied_on = purlis_core::decider::word::A_WORD_STANDS_FOR;
+    assert!(took < relied_on, "two more in {took:?}");
     held.chats().end_all();
 }
 

@@ -323,13 +323,41 @@ fn a_run_composed_here_is_told_of_until_all_it_wrote_has_gone_back() {
 
     let (written, mut asker, done) = an_exec_through(desktop.host, kubectl_asked());
     soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
-    assert_eq!(*went.lock().unwrap(), ["goes"], "it runs still");
+    let runs_still = ["goes", "to those there"];
+    assert_eq!(*went.lock().unwrap(), runs_still);
     writeln!(asker, "typed").unwrap();
     asker.shutdown(std::net::Shutdown::Write).unwrap();
 
     assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
     assert_eq!(said(&written), "read typed\n");
-    assert_eq!(*went.lock().unwrap(), ["goes", "over"]);
+    assert_eq!(*went.lock().unwrap(), ["goes", "to those there", "over"]);
+}
+
+/// #10619: a run that waits for a window goes to those there as one takes it, not to those there as
+/// it was asked for.
+#[test]
+fn a_run_that_waited_for_a_window_is_told_of_again_as_it_is_handed_on() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let went = Arc::default();
+    says_what_goes(&desktop.relaying, &went);
+    let times = || {
+        let went = went.lock().unwrap();
+        went.iter().filter(|one| **one == "to those there").count()
+    };
+
+    let (_written, asker, done) = an_exec_through(desktop.host, kubectl_asked());
+    soon("it never waited", || times() > 0);
+    let before = times();
+    there.store(true, Ordering::SeqCst);
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
+
+    assert!(times() > before);
+    asker.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(went.lock().unwrap().last(), Some(&"over"));
 }
 
 /// #10464: a chat that ran on past its host's restart runs its tools on the next one, held to what

@@ -47,8 +47,13 @@ struct Both {
 impl Both {
     /// A window that told its home of [`CHAT`], and has given it nothing yet.
     fn linked() -> Self {
+        Self::linked_with_room_for(1024)
+    }
+
+    /// [`Self::linked`], to a home that looks for `most` digests at most.
+    fn linked_with_room_for(most: usize) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let home = Home::of_the_app(root.path(), Default::default());
+        let home = Home::of_the_app_with_room_for(root.path(), most);
         home.held_by(WINDOW);
         let mut both = Self {
             _root: root,
@@ -162,33 +167,38 @@ fn a_part_that_came_or_was_refused_ends_what_was_said_before_it() {
     assert!(!both(&|home| home.takes_masks(WINDOW, &onto_none).is_ok()));
 }
 
-/// A window tells all of it anew where a telling failed.
+/// A window tells all of it anew where a telling failed, and by then has let go of some.
 #[test]
-fn a_list_told_anew_with_less_in_it_is_not_relied_on_again() {
-    for (then, relied_on) in [
-        (vec!["gives-the-first-of-two-Rv7"], false),
-        (
-            vec![
-                "gives-the-first-of-two-Rv7",
-                "gives-the-second-of-two-Rv8",
-                "gives-one-more-than-two-Rv9",
-            ],
-            true,
-        ),
-    ] {
-        let mut both = Both::linked();
-        let first = ["gives-the-first-of-two-Rv7", "gives-the-second-of-two-Rv8"];
-        both.reads.values.borrow_mut().extend(first);
+fn what_a_list_told_anew_leaves_out_is_looked_for_still_and_ends_trust_only_where_there_is_no_room()
+{
+    let (kept, let_go) = ("gives-one-it-keeps-Rv7", "gives-one-it-lets-go-of-Rv8");
+    let digests = |values: &[&str]| -> usize {
+        let list = window("a-window-gives", values, &[]).as_a_list(None);
+        list.parts.iter().map(Part::digests).sum()
+    };
+    let anew = |most: usize| {
+        let mut both = Both::linked_with_room_for(most);
+        both.reads.values.borrow_mut().extend([let_go]);
         both.says().unwrap();
         assert!(both.relied_on());
-
         both.gives = Gives::default();
         both.tells_its_chat();
-        *both.reads.values.borrow_mut() = then;
+        *both.reads.values.borrow_mut() = vec![kept];
         both.says().unwrap();
+        both
+    };
+    let all = digests(&[kept, let_go]);
 
-        assert_eq!(both.relied_on(), relied_on);
-    }
+    let both = anew(all);
+    assert!(both.relied_on());
+    assert!(seen::holds(kept) && seen::holds(let_go));
+    drop(both);
+
+    let mut both = anew(all - 1);
+    assert!(!both.relied_on());
+    assert!(seen::holds(kept));
+    both.says().unwrap();
+    assert!(!both.relied_on(), "nor once it is said again");
 }
 
 #[test]
@@ -267,7 +277,7 @@ fn a_window_that_learned_nothing_more_gives_nothing_again_and_one_that_did_gives
 fn a_line_that_ended_since_the_window_last_heard_has_it_say_so_again_at_once() {
     let mut both = Both::linked();
     both.says().unwrap();
-    drop(both.home.a_value_may_go());
+    drop(both.home.a_value_may_go(false));
     assert!(!both.relied_on());
 
     assert_eq!(both.says(), Ok(true), "it said how many had ended before");

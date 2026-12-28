@@ -594,13 +594,14 @@ fn a_home_left_alone(root: &Path) -> (Arc<Home>, Arc<HomeAsks>, Waiting) {
     (home, asks, waiting)
 }
 
-/// [`CHAT`]'s own process says, on its hook's line, that it read `value`.
-fn reads(asks: &HomeAsks, value: &str) {
-    reads_in(asks, CHAT, value);
+/// [`CHAT`]'s own process says, on its hook's line, that it read `value`: whether the home tells the
+/// window that it masks it.
+fn reads(asks: &HomeAsks, value: &str) -> bool {
+    reads_in(asks, CHAT, value)
 }
 
 /// [`reads`], in chat `chat`.
-fn reads_in(asks: &HomeAsks, chat: u32, value: &str) {
+fn reads_in(asks: &HomeAsks, chat: u32, value: &str) -> bool {
     struct Alone;
     impl purlis_host::Asking for Alone {
         fn board(&self) -> serde_json::Value {
@@ -613,10 +614,16 @@ fn reads_in(asks: &HomeAsks, chat: u32, value: &str) {
     let read = Ask::VaultValueRead(VaultValueReadAsk {
         chat,
         value: value.to_owned(),
+        kept_at_home: false,
     });
     let read = serde_json::to_value(read).unwrap();
     let decided = asks.telling(|home| home.decide(&read, &Alone));
-    assert_eq!(decided, Some(purlis_host::Decided::NotMine));
+    // The window is asked too.
+    match decided.expect("there is a decider") {
+        purlis_host::Decided::KeptHere => true,
+        purlis_host::Decided::NotMine => false,
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -653,7 +660,7 @@ fn an_ask_is_masked_again_for_every_client_as_a_line_that_may_hand_a_value_goes(
     assert_eq!(asks.shown()[0].says, "Run a command: npm test");
     let before = moves.load(Ordering::SeqCst);
 
-    let line = asks.telling(|home| home.a_value_may_go()).flatten();
+    let line = asks.a_value_may_go(false);
 
     assert!(line.is_some());
     assert_eq!(
@@ -685,7 +692,7 @@ fn a_value_learned_after_the_window_closed_is_never_shown() {
     let (_home, asks, first) = a_home_left_alone(root.path());
     let value = "learned-with-no-window-there-3Vq";
 
-    reads(&asks, value);
+    assert!(reads(&asks, value));
 
     let _second = held(&asks, CHAT, &format!("deploy --with {value}"));
     let said = serde_json::to_string(&asks.shown()).unwrap();
@@ -705,7 +712,7 @@ fn what_the_home_could_not_keep_leaves_a_deny_only_whoever_comes_in_that_project
     let (home, asks, waiting) = a_home_left_alone(root.path());
     let (_other, its_asks, its_waiting) = a_home_left_alone(other.path());
 
-    reads(&asks, "");
+    assert!(!reads(&asks, ""));
 
     is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
     home.held_by(WINDOW);
@@ -722,11 +729,11 @@ fn a_chat_that_told_more_than_is_kept_of_one_leaves_a_deny_only() {
     let (_home, asks, waiting) = a_home_left_alone(root.path());
     let most = crate::secrets::seen::VALUES_A_CHAT_TELLS;
     for at in 0..most {
-        reads(&asks, &format!("n{at:04}-of-as-many-as-are-kept"));
+        assert!(reads(&asks, &format!("n{at:04}-of-as-many-as-are-kept")));
     }
     assert_eq!(asks.shown()[0].says, "Run a command: npm test");
 
-    reads(&asks, "and-one-more-than-that-Wd7");
+    assert!(!reads(&asks, "and-one-more-than-that-Wd7"));
 
     is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
 }
@@ -759,14 +766,31 @@ fn a_line_no_window_took_shows_every_client_the_ask_whole_again() {
             moves.fetch_add(1, Ordering::SeqCst);
         })
     });
-    let nobody_took_it = asks.a_value_may_go().expect("a line");
+    let line = asks.a_value_may_go(false).expect("a line");
     is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
     let before = moves.load(Ordering::SeqCst);
 
-    nobody_took_it();
+    line.nobody_took_it();
 
     assert_eq!(moves.load(Ordering::SeqCst), before + 1);
     assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+}
+
+#[test]
+fn an_ask_stays_whole_while_a_chat_only_waits_and_is_masked_as_what_it_waited_for_goes_back() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, moves) = a_home(root.path(), vec![known(CHAT)]);
+    let waiting = held(&asks, CHAT, "npm test");
+    let before = moves.load(Ordering::SeqCst);
+
+    let line = asks.a_value_may_go(true).expect("a line");
+
+    line.handed_on();
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+    assert_eq!(moves.load(Ordering::SeqCst), before);
+    drop(line);
+    assert_eq!(moves.load(Ordering::SeqCst), before + 1, "each reads it");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
 }
 
 #[test]

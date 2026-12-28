@@ -159,6 +159,12 @@ pub trait Channel: Send + Sync + 'static {
     /// hold: what the channel kept for a window while none held it is handed on to it now. A
     /// channel that keeps nothing for a window ignores it.
     fn window_holds(&self, _link: u64) {}
+    /// **`link` takes the project** (#10619), told under the host's hold and before any line is
+    /// handed to it, so its [`crate::Decider`] never learns late who a line went to. It returns at
+    /// once, and calls nothing of the host.
+    fn link_takes(&self, _link: u64) {}
+    /// `link` holds the project no more, told as [`Self::link_takes`] is.
+    fn link_leaves(&self, _link: u64) {}
     /// **`link` holds the project no more** (#10773), told outside the host's hold: another may
     /// still. Where none does, [`Self::no_window`] is told after it.
     fn link_let_go(&self, _link: u64) {}

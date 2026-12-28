@@ -1148,7 +1148,7 @@ impl purlis_host::Hear for HookChannels {
         // What an ask shows is read again as a line that may hand a value goes (#10619).
         relaying.telling_as_a_value_goes({
             let holds = Arc::clone(&holds);
-            Box::new(move || holds.a_value_may_go())
+            Box::new(move |only_waits| holds.a_value_may_go(only_waits))
         });
         relaying.telling_of_values_untaken({
             let holds = Arc::clone(&holds);
@@ -1633,13 +1633,25 @@ impl purlis_host::Channel for HookChannel {
 
     /// A window holds the project: the logins and undeclared runs that waited for one are
     /// handed on to it now (#10009).
-    fn window_holds(&self, link: u64) {
-        self.holds.telling(|decider| decider.held_by(link));
+    fn window_holds(&self, _link: u64) {
+        self.holds.may_have_moved();
         self.relaying.a_window_holds();
     }
 
-    fn link_let_go(&self, link: u64) {
-        self.holds.telling(|decider| decider.let_go_by(link));
+    fn link_let_go(&self, _link: u64) {
+        self.holds.may_have_moved();
+    }
+
+    fn link_takes(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.held_by(link);
+        }
+    }
+
+    fn link_leaves(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.let_go_by(link);
+        }
     }
 
     /// Each slot a chat's server dials in on goes only to a window the host links now.

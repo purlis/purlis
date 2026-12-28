@@ -897,8 +897,8 @@ use crate::view::{Limits, Views};
 ///
 /// 1.131 has the window give its own machine's home what it masks (#10619, ADR 0134), in parts
 /// ([`GivenMasks`], [`KNOWS_MASKS`]): digests and the keys they are made under, never a value. The
-/// home says in its answer whether it takes any. A host before it is given none, and shows no ask
-/// whole that a window did not give it.
+/// home says in its answer whether it takes any. A host before it is given none, so on it a window
+/// alone allows a permission ask, as before.
 pub const VERSION: Version = Version {
     major: 1,
     minor: 131,

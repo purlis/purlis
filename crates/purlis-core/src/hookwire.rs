@@ -1840,6 +1840,9 @@ pub struct VaultValueReadAsk {
     pub chat: u32,
     /// The value as it was read.
     pub value: String,
+    /// The chat's home masks it already ([`relay::Heard::Ask`]): never read off a line of a chat's.
+    #[serde(skip)]
+    pub kept_at_home: bool,
 }
 
 impl std::fmt::Debug for VaultValueReadAsk {

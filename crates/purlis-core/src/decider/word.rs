@@ -8,9 +8,12 @@
 //! may have made it out of date, which the home judges itself: it never waits to be told.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::dispatched::What;
 use crate::hookwire::Ask;
 
 /// How long the word of a window that is there stands without being said again.
@@ -28,20 +31,22 @@ pub struct Said {
     pub last: bool,
 }
 
-/// How long after a line began a window that takes the project may still be handed it.
+/// How long after a line was handed on a window that takes the project may still be handed it.
 const A_LINE_IS_HANDED_ON_WITHIN: Duration = Duration::from_secs(5);
 
 /// **The lines of a home's chats that may hand one a value**, of every project the process holds.
 #[derive(Debug, Default)]
 pub struct Lines {
     count: Mutex<Count>,
+    /// [`State::lost`] of each project the process has held, by where it is.
+    lost: Mutex<BTreeMap<PathBuf, Arc<AtomicBool>>>,
 }
 
 #[derive(Debug, Default)]
 struct Count {
-    /// How many a window has now.
+    /// How many a window has now, but for those that only wait ([`only_waits`]).
     open: usize,
-    /// How many have ended.
+    /// How many times one was answered: a line that ended, and what went back of one before.
     ended: u64,
 }
 
@@ -53,6 +58,7 @@ pub struct Line {
     word: Arc<Word>,
     number: u64,
     taken: bool,
+    only_waits: bool,
 }
 
 /// **What the windows of one project last said, and which of them its chats' lines went to.**
@@ -73,14 +79,15 @@ struct State {
     next: u64,
     /// Each link there that a line went to alone, whose window has not told the home its chats.
     untold: BTreeSet<u64>,
-    /// Something a chat of this project may repeat is known to no list a window can give.
-    lost: bool,
+    /// Something a chat of this project may repeat is known to no list a window can give. It stays
+    /// so however often the project is closed and opened, until the process ends.
+    lost: Arc<AtomicBool>,
 }
 
-/// An open line: when it began, and each link it may have gone to.
+/// An open line: when it was last handed on, or began, and each link it may have gone to.
 #[derive(Debug)]
 struct Went {
-    began: Instant,
+    at: Instant,
     to: BTreeSet<u64>,
 }
 
@@ -98,19 +105,35 @@ impl Lines {
         self.count.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// What the windows of the project at `root` say, none of it yet.
+    pub fn word_of(&self, root: &Path) -> Arc<Word> {
+        let mut every = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+        let lost = Arc::clone(every.entry(root.to_path_buf()).or_default());
+        Arc::new(Word {
+            state: Mutex::new(State {
+                lost,
+                ..State::default()
+            }),
+        })
+    }
+
     /// A line of the project of `word` that may hand a chat a value is about to be handed to a
-    /// window, at `now`.
-    pub fn begins(self: &Arc<Self>, word: &Arc<Word>, now: Instant) -> Line {
-        self.count().open += 1;
+    /// window, at `now`. Nothing is relied on while it is open, or, where it `only_waits`, once some
+    /// of its answer goes back.
+    pub fn begins(self: &Arc<Self>, word: &Arc<Word>, only_waits: bool, now: Instant) -> Line {
+        if !only_waits {
+            self.count().open += 1;
+        }
         Line {
             number: word.state().line_begins(now),
             lines: Arc::clone(self),
             word: Arc::clone(word),
             taken: true,
+            only_waits,
         }
     }
 
-    /// How many have ended, a chat's start among them.
+    /// How many times one was answered, a chat's start among them.
     pub fn ended(&self) -> u64 {
         self.count().ended
     }
@@ -122,6 +145,17 @@ impl Lines {
 }
 
 impl Line {
+    /// It is handed, at `now`, to every window there is.
+    pub fn handed_on(&self, now: Instant) {
+        self.word.state().line_goes(self.number, now);
+    }
+
+    /// Some of its answer is about to go back, and more is to come.
+    pub fn answers_some(&self) {
+        self.word.state().line_answers(self.number);
+        self.lines.count().ended += 1;
+    }
+
     /// No window took it: it handed nothing over.
     pub fn nobody_took_it(mut self) {
         self.taken = false;
@@ -133,7 +167,9 @@ impl Drop for Line {
         // Before the count: while that has the line open, nothing is relied on.
         self.word.state().line_ends(self.number, self.taken);
         let mut count = self.lines.count();
-        count.open -= 1;
+        if !self.only_waits {
+            count.open -= 1;
+        }
         if self.taken {
             count.ended += 1;
         }
@@ -144,21 +180,36 @@ impl State {
     fn line_begins(&mut self, now: Instant) -> u64 {
         self.next += 1;
         let went = Went {
-            began: now,
+            at: now,
             to: self.holders.clone(),
         };
         self.open.insert(self.next, went);
         self.next
     }
 
+    /// The windows there as it began may have gone since, and others come.
+    fn line_goes(&mut self, number: u64, now: Instant) {
+        if let Some(went) = self.open.get_mut(&number) {
+            went.at = now;
+            went.to.clone_from(&self.holders);
+        }
+    }
+
+    fn line_ends(&mut self, number: u64, taken: bool) {
+        if taken {
+            self.line_answers(number);
+        }
+        self.open.remove(&number);
+    }
+
     /// **A line that went to one window is known to it.** One that may have gone to several is
     /// known to the one that answered, which is not told apart; and one that went to a window that
     /// tells this home nothing is known to no window that does.
-    fn line_ends(&mut self, number: u64, taken: bool) {
-        let Some(went) = self.open.remove(&number).filter(|_| taken) else {
+    fn line_answers(&mut self, number: u64) {
+        let Some(went) = self.open.get(&number) else {
             return;
         };
-        let mut to = went.to.into_iter();
+        let mut to = went.to.iter().copied();
         match (to.next(), to.next()) {
             // Answered here, from what this process knows itself.
             (None, _) => {}
@@ -166,8 +217,12 @@ impl State {
             (Some(one), None) if self.holders.contains(&one) => {
                 self.untold.insert(one);
             }
-            _ => self.lost = true,
+            _ => self.one_was_lost(),
         }
+    }
+
+    fn one_was_lost(&self) {
+        self.lost.store(true, Ordering::SeqCst);
     }
 }
 
@@ -215,7 +270,7 @@ impl Word {
         state.holders.insert(link);
         state.kept.take_if(|kept| kept.link != link);
         for went in state.open.values_mut() {
-            if now.saturating_duration_since(went.began) <= A_LINE_IS_HANDED_ON_WITHIN {
+            if now.saturating_duration_since(went.at) <= A_LINE_IS_HANDED_ON_WITHIN {
                 went.to.insert(link);
             }
         }
@@ -226,7 +281,7 @@ impl Word {
         let mut state = self.state();
         state.holders.remove(&link);
         if state.untold.remove(&link) {
-            state.lost = true;
+            state.one_was_lost();
         }
         let Some(kept) = state.kept.as_mut().filter(|kept| kept.link == link) else {
             return;
@@ -241,7 +296,7 @@ impl Word {
     /// window says later makes up for it. It is the whole project's: its chats hand each other
     /// what they read.
     pub fn one_was_lost(&self) {
-        self.state().lost = true;
+        self.state().one_was_lost();
     }
 
     /// **Whether what a window gave is still all a chat can repeat**, at `now`, where `list` is the
@@ -249,7 +304,8 @@ impl Word {
     /// line may be answered by any, and each knows its own answers alone.
     pub fn stands(&self, lines: &Lines, list: Option<&str>, now: Instant) -> bool {
         let state = self.state();
-        let Some(kept) = state.kept.as_ref().filter(|_| !state.lost) else {
+        let lost = state.lost.load(Ordering::SeqCst);
+        let Some(kept) = state.kept.as_ref().filter(|_| !lost) else {
             return false;
         };
         let its_window = if kept.linked {
@@ -305,6 +361,15 @@ pub fn may_hand_a_value(ask: &Ask) -> bool {
         | Ask::VaultReadHere(_)
         | Ask::EndedForMemory(_)
         | Ask::Vouch(_) => false,
+    }
+}
+
+/// **Whether a window does nothing for `ask` but wait for what it answers**, so what a chat may
+/// repeat is as it was until some of that answer goes back. Any other acts before it answers.
+pub fn only_waits(ask: &Ask) -> bool {
+    match ask {
+        Ask::Task(asked) => matches!(asked.what, What::Wait { .. } | What::AwaitAnswer { .. }),
+        _ => false,
     }
 }
 

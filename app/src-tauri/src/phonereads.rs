@@ -1624,6 +1624,7 @@ mod tests {
             let told = VaultValueReadAsk {
                 chat,
                 value: value.to_owned(),
+                kept_at_home: false,
             };
             crate::vaults::value_read_in_chat(&held, &told)
         };
