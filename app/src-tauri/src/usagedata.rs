@@ -188,9 +188,14 @@ pub async fn answer_usage_data(yes: bool) -> Result<UsageDataDeleted, String> {
                 .map(|deleted| UsageDataDeleted {
                     ids: deleted.ids.iter().map(ToString::to_string).collect(),
                     sent_list_left: deleted.sent_list_left.map(|err| {
+                        let list = purlis_core::machine::dir(&root)
+                            .join(usagedata::DIR)
+                            .join(usagedata::SENT_FILE);
+                        // Not that purlis tries again: a build with no recipient never looks.
                         format!(
-                            "purlis could not delete the list of what this machine sent: {err}. It \
-                             tries again by itself."
+                            "purlis could not delete the list of what this machine sent: {err}. \
+                             Delete {} yourself.",
+                            list.display()
                         )
                     }),
                 })

@@ -26,7 +26,7 @@ fn drawing(rig: &Rig, drawn: SignedDuration) -> UsageData {
     UsageData::at(rig.dir(), host)
 }
 
-/// The days something left on, looking every quarter hour from `from` for `length`.
+/// The days something left on, looking as often as purlis does, from `from` for `length`.
 fn days_sent(
     rig: &Rig,
     device: &UsageData,

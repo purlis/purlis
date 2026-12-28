@@ -5,7 +5,7 @@
 //! files): what the newer one writes and the older one does not know is never read as "not
 //! answered", never sent by a build that cannot say it whole, and kept when the file is rewritten.
 
-use purlis_usage_data::{FILE, SENT_FILE, Sends};
+use purlis_usage_data::{FILE, SENT_FILE, Sends, UsageData};
 use serde_json::{Value, json};
 
 use crate::support::{ANSWERED, Rig, at, days, hours};
@@ -150,4 +150,20 @@ fn a_time_that_came_due_with_nothing_to_send_is_not_the_next_facts() {
     assert!(device.record(ANSWERED, at("2026-12-28T09:00:00Z")).unwrap());
     let due = rig.json(FILE)["send_at"].as_str().unwrap().to_owned();
     assert!(due.as_str() >= "2026-12-28T09:00:00Z", "{due}");
+}
+
+#[test]
+fn a_time_that_came_due_in_sleep_with_nothing_to_send_is_not_the_waking_facts() {
+    let (rig, newer) = after_a_newer_build();
+    rig.edit(FILE, |kept| {
+        kept["waiting"] = json!(newer);
+        kept["send_at"] = json!("2026-12-28T04:00:00Z");
+    });
+    rig.forget_what_was_told();
+    // Every wait drawn is five and a half hours, which is 30 minutes in the hour after a sleep.
+    let mut host = rig.host();
+    host.random = Box::new(|| Ok(5 * 3600 + 1800));
+    let device = UsageData::at(rig.dir(), host);
+    assert!(device.record(ANSWERED, at("2026-12-28T09:00:00Z")).unwrap());
+    assert_eq!(rig.json(FILE)["send_at"], "2026-12-28T14:30:00Z");
 }

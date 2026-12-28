@@ -33,8 +33,8 @@ use jiff::Timestamp;
 pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
     About, Agreed, Answer, Build, Carried, Carrier, Channel, Deleted, Device, Event, Fact,
-    LOOK_EVERY, Milestone, NotKept, Os, Outcome, Recipient, Request, Sends, Sent, Standing, Terms,
-    UsageData,
+    LOOK_EVERY, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends, Sent,
+    Standing, Terms, UsageData,
 };
 
 use crate::hookwire::Report;

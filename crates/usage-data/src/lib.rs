@@ -35,7 +35,7 @@
 //!   day of the last send. The deleted IDs are handed back once, and kept nowhere.
 //! - **A clock that is wrong for a while loses nothing that was sent.** The sent list and the
 //!   previous IDs are deleted by age only once they have been too old for a day. A clock that is
-//!   behind the day the ID was made sends nothing.
+//!   behind the day the ID was made records and sends nothing.
 //! - **What a newer build wrote is kept**, and is sent by none that would lose some of it.
 
 pub mod fact;
@@ -142,7 +142,7 @@ pub struct Deleted {
     /// Every ID, oldest first. They are kept nowhere, so it is the one time they are told.
     pub ids: Vec<Uuid>,
     /// Why the list of what was sent is still on the disk, where it would not go. It is shown no
-    /// more, and the next look for a due send or the next answer deletes it.
+    /// more. The next look for a due send deletes it, in a build that looks, or the next answer.
     pub sent_list_left: Option<io::Error>,
 }
 
@@ -283,15 +283,15 @@ impl UsageData {
         let was_awake = self.was_awake(now);
         let kept = self.change_if_it_sends(
             |kept, build| {
-                // First, and whatever comes of the fact: the next look finds purlis awake.
+                if can_send(kept).is_empty() && kept.send_at.is_some_and(|due| due <= now) {
+                    // Came due with nothing to send, and is not this fact's time: before a sleep moves it.
+                    kept.send_at = None;
+                }
+                // Whatever comes of the fact: the next look finds purlis awake.
                 self.wait_again_if_back(kept, was_awake, now)?;
                 if is_behind(kept, day(now)) {
                     // Its day would be wrong, and dropped for it: it is not taken as told.
                     return Ok(false);
-                }
-                if can_send(kept).is_empty() && kept.send_at.is_some_and(|due| due <= now) {
-                    // Came due with nothing to send, and is not this fact's time.
-                    kept.send_at = None;
                 }
                 let Some(DeviceId { id, .. }) = kept.id else {
                     return Ok(false);
