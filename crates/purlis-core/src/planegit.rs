@@ -3383,6 +3383,31 @@ fn say_held(held: &[HeldFile], say: Sink) {
     }
 }
 
+/// Says what a save took out of the index that is not what is on disk, so nothing a person staged
+/// goes without a word.
+fn say_unstaged(root: &Path, unstaged: &ondisk::Unstaged, say: Sink) {
+    for path in &unstaged.other_than_disk {
+        say(Say::Info(
+            format!(
+                "  Another version of {} was staged, and is not staged any more.",
+                shown::readable(path, shown::DISPLAY_LIMIT)
+            )
+            .into(),
+        ));
+    }
+    for (path, object) in &unstaged.only_copies {
+        say(Say::Warn(
+            format!(
+                "Held back, so not saved: {} was staged and is not on disk. It is not staged any \
+                 more, and git keeps what was staged for it: git -C {} cat-file blob {object}",
+                shown::readable(path, shown::DISPLAY_LIMIT),
+                root.display()
+            )
+            .into(),
+        ));
+    }
+}
+
 /// How many `git show`s the secret guard runs at once. Each is a process of its own, and a
 /// save that stages thousands of files spends its time starting them, not scanning.
 const READERS: usize = 8;
@@ -4220,25 +4245,34 @@ fn commit_push(
     unstage.sort_unstable();
     unstage.dedup();
     let unstaged = if unstage.is_empty() {
-        Ok(())
+        Ok(ondisk::Unstaged::default())
     } else {
         ondisk::hold_back(root, &unstage)
     };
+    // One with no file left on disk was held as it was staged: this save says so and journals it,
+    // and it is not among the files left on disk.
+    let gone: Vec<HeldFile> = as_staged
+        .iter()
+        .filter(|one| one.reason == HeldFor::Value)
+        .filter(|one| std::fs::symlink_metadata(root.join(&one.path)).is_err())
+        .cloned()
+        .collect();
     // One the staging takes again is judged by what is on disk, which is then what is staged.
     holding.files.extend(
         as_staged
             .into_iter()
-            .filter(|one| !paths.contains(&one.path))
+            .filter(|one| !paths.contains(&one.path) && !gone.contains(one))
             .filter(|one| !holding.files.iter().any(|held| held.path == one.path))
             .collect::<Vec<_>>(),
     );
     if !holding.files.is_empty() {
         say_held(&holding.files, say);
     }
-    attempt.held = Some(holding.files.clone());
+    attempt.held = Some(holding.files.iter().cloned().chain(gone).collect());
     attempt.looked = matches!(staging, Staging::Named(_)).then_some(asked);
-    if let Err(said) = unstaged {
-        return refuse_still_staged(&said, attempt, say);
+    match unstaged {
+        Ok(unstaged) => say_unstaged(root, &unstaged, say),
+        Err(said) => return refuse_still_staged(&said, attempt, say),
     }
 
     // Before anything is staged, too: a file the staging would take that has a second name
@@ -4379,8 +4413,9 @@ fn commit_push(
             .held
             .get_or_insert_default()
             .extend(late.iter().cloned());
-        if let Err(said) = taken_out {
-            return refuse_still_staged(&said, attempt, say);
+        match taken_out {
+            Ok(unstaged) => say_unstaged(root, &unstaged, say),
+            Err(said) => return refuse_still_staged(&said, attempt, say),
         }
     }
     if let Some(refusal) = refusal {
@@ -4511,10 +4546,11 @@ fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink)
     let paths: Vec<&str> = flagged.iter().map(|one| one.path.as_str()).collect();
     let taken_out = ondisk::hold_back(root, &paths);
     say_held(&flagged, say);
-    if let Err(said) = taken_out {
-        say(Say::Warn(
+    match taken_out {
+        Ok(unstaged) => say_unstaged(root, &unstaged, say),
+        Err(said) => say(Say::Warn(
             format!("git could not take what is held back out of the index ({said}).").into(),
-        ));
+        )),
     }
     attempt.held.get_or_insert_default().extend(flagged);
 }

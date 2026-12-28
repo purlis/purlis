@@ -5424,6 +5424,56 @@ mod held_back {
         }
     }
 
+    /// What was staged for a file that is not on disk may be its only copy: it is not committed,
+    /// it is not erased, and it is named with the object that holds it.
+    #[test]
+    fn a_held_file_that_is_only_staged_is_named_and_its_text_is_kept() {
+        let fixture = committing();
+        write(&fixture, "notes.md", SECRET);
+        run(&fixture.root, &["add", "notes.md"]);
+        let object = ask(&fixture.root, &["rev-parse", ":notes.md"]);
+        let object = object.trim();
+        std::fs::remove_file(fixture.root.join("notes.md")).unwrap();
+        write(&fixture, "other.md", "more\n");
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(
+            ask(&fixture.root, &["cat-file", "blob", object]),
+            SECRET,
+            "the only copy is gone: {said}"
+        );
+        assert!(said.contains("notes.md") && said.contains(object), "{said}");
+        assert!(!said.contains("hunter2is"), "{said}");
+        assert_eq!(ask(&fixture.root, &["ls-files", "notes.md"]), "");
+        assert!(!reaches(&fixture.root, "hunter2is"));
+        let last = journal(&fixture.root).pop().expect("journalled");
+        assert_eq!(last["held"][0]["path"], "notes.md", "{last}");
+    }
+
+    /// A staged version that is not what is on disk is let go of, and said.
+    #[test]
+    fn a_staged_version_that_is_not_the_one_on_disk_is_said_to_be_unstaged() {
+        let fixture = committing();
+        write(&fixture, "notes.md", SECRET);
+        run(&fixture.root, &["add", "notes.md"]);
+        write(&fixture, "notes.md", "# the deploy\n");
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert!(
+            said.contains("Another version of notes.md was staged"),
+            "{said}"
+        );
+        assert_eq!(
+            ask(&fixture.root, &["show", "HEAD:notes.md"]),
+            "# the deploy\n"
+        );
+        assert!(!stores(&fixture.root, "hunter2is"), "{said}");
+    }
+
     /// The same where git cannot say what is unsaved, at whichever look it fails: nothing is
     /// replayed on a guess, and nothing is put back.
     #[test]
