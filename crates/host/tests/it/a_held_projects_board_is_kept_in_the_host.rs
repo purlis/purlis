@@ -120,7 +120,7 @@ impl Channel for KeepingChannel {
         self.0.say("no window".into());
     }
 
-    fn window_holds(&self) {
+    fn window_holds(&self, _: u64) {
         let taken = self.0.hands_on(7, json!({"doing": {}}));
         self.0.holds.lock().unwrap().push(taken);
     }

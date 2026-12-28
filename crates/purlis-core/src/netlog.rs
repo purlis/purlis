@@ -74,6 +74,9 @@ pub enum Feature {
     /// the EU, the third party ruling O9 names. Its line names the intake's host and the
     /// envelope endpoint, never the project's id or anything of the report.
     ReportIntake,
+    /// Usage data sent to its one recipient, after the person's yes (#10706, ADR 0083 §9). Its
+    /// line names the host and nothing of what was sent.
+    UsageData,
 }
 
 impl Feature {
@@ -81,9 +84,11 @@ impl Feature {
     /// line says Charter only when its address is Charter's too ([`is_charters`]).
     pub fn party(self) -> Party {
         match self {
-            Feature::Forge | Feature::Git | Feature::BrowserEngine | Feature::ReportIntake => {
-                Party::ThirdParty
-            }
+            Feature::Forge
+            | Feature::Git
+            | Feature::BrowserEngine
+            | Feature::ReportIntake
+            | Feature::UsageData => Party::ThirdParty,
             Feature::Updater | Feature::Report => Party::Charter,
         }
     }

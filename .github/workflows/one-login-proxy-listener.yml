@@ -39,6 +39,7 @@ on:
       - crates/stand-in/**
       - crates/terminal/**
       - crates/unicode/**
+      - crates/usage-data/**
       - "!crates/*/tests/**"
       - crates/purlis-core/**
       - Cargo.lock
