@@ -429,14 +429,15 @@ impl Bench {
     }
 
     fn has_branch(&self, branch: &str) -> bool {
-        std::process::Command::new("git")
-            .args(["rev-parse", "--verify", "--quiet"])
-            .arg(format!("refs/heads/{branch}"))
-            .current_dir(&self.f.clone)
-            .output()
-            .unwrap()
-            .status
-            .success()
+        purlis_core::forklock::output(
+            std::process::Command::new("git")
+                .args(["rev-parse", "--verify", "--quiet"])
+                .arg(format!("refs/heads/{branch}"))
+                .current_dir(&self.f.clone),
+        )
+        .unwrap()
+        .status
+        .success()
     }
 
     /// The ids of the Removed lines written, in order, each with its workspace.
