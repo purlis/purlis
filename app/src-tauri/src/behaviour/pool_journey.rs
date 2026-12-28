@@ -1337,7 +1337,12 @@ mod a_lost_start_is_checked {
         a_profile(&target, "work", &harness);
         let first = target
             .sessions
-            .open_named(None, &named("start", false), Hearing::default(), &|_| {})
+            .open_named(
+                None,
+                &named("start here", false),
+                Hearing::default(),
+                &|_| {},
+            )
             .expect("it starts on the runner")
             .number;
         Pane::on(&target, first).shows_within("UP.", LONG);
@@ -1356,7 +1361,12 @@ mod a_lost_start_is_checked {
         };
         target
             .sessions
-            .open_named(None, &named("lost", false), Hearing::default(), &pauses)
+            .open_named(
+                None,
+                &named("carry on here", false),
+                Hearing::default(),
+                &pauses,
+            )
             .expect_err("a paused runner answers no start");
         // As the start fails, with nothing in between.
         assert!(
@@ -1386,6 +1396,5 @@ mod a_lost_start_is_checked {
             container,
             "on the runner it had, not one made again"
         );
-        target.sessions.close(first).expect("it closes");
     }
 }
