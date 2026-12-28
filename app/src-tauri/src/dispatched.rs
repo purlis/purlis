@@ -4804,7 +4804,7 @@ pub(crate) fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
     let (landed, begun) = {
         let mut ledger = held.tasks().ledger();
         let landed = ledger.nudge_step_at(chat, seen, prompt);
-        (landed, ledger.turns_begun(chat))
+        (landed, ledger.begun_so_far(chat))
     };
     if landed.is_empty() {
         return match prompt {
