@@ -338,6 +338,34 @@ fn the_record_is_this_users_alone() {
     assert_eq!(mode & 0o777, 0o600);
 }
 
+/// One of them moves the record, and the other finds nothing left to move: it never takes the
+/// record a vouch started since.
+#[test]
+fn of_two_set_asides_at_once_one_moves_the_record_and_neither_a_new_one() {
+    for _ in 0..20 {
+        let config = holding("not json\n");
+        let start = std::sync::Barrier::new(2);
+        let one = || {
+            start.wait();
+            let moved = set_aside(config.path()).unwrap();
+            if moved.is_some() {
+                record(config.path(), &vouch(CHAT, Verdict::Ready)).unwrap();
+            }
+            moved
+        };
+        let moved: Vec<PathBuf> = std::thread::scope(|scope| {
+            let both = [scope.spawn(one), scope.spawn(one)];
+            both.into_iter().filter_map(|t| t.join().unwrap()).collect()
+        });
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        assert_eq!(std::fs::read_to_string(&moved[0]).unwrap(), "not json\n");
+        assert_eq!(
+            read(config.path()),
+            Ok(vec![(CHAT.to_owned(), Verdict::Ready)])
+        );
+    }
+}
+
 // ---- what the vouches for the head of one merge come to (#10655) ----
 
 /// `line`, for another request or into another base.
