@@ -483,8 +483,13 @@ fn a_pool_whose_chats_ran_without_the_sandbox_is_not_signed_in_on() {
     std::fs::create_dir_all(&machine).unwrap();
     std::fs::write(machine.join(purlis_core::runnertaint::FILE), "not this").unwrap();
 
+    // Not to remove the pool: a new runner would count as one too.
     let refused = may_sign_in_on(config.path(), "builds").unwrap_err();
-    assert!(refused.contains("Remove the pool"), "{refused}");
+    assert!(
+        refused.contains(purlis_core::runnertaint::FILE),
+        "{refused}"
+    );
+    assert!(!refused.contains("Remove the pool"), "{refused}");
 }
 
 /// **A forget refused asks a pool's runner again, whichever claim it was made by**.

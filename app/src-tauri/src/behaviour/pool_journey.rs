@@ -1319,32 +1319,33 @@ mod a_lost_start_is_checked {
 
     #[test]
     fn in_a_docker_pool() {
-        use purlis_core::dockerpool::PURLIS_RUNNER_IMAGE;
-        let Ok(image) = std::env::var(IMAGE) else {
+        let Ok(image) = std::env::var(DOCKER_POOL_IMAGE) else {
             assert!(
                 std::env::var_os(PARITY).is_none(),
-                "{PARITY} is set and {IMAGE} names no runner image: the parity job built none"
+                "{PARITY} is set and {DOCKER_POOL_IMAGE} names no runner image: the parity job built none"
             );
             return;
         };
-        let scripts = tempfile::tempdir().expect("a folder for its docker");
-        let docker = a_docker_of_the_jobs_registry(scripts.path());
-        let (target, machine, pool, _again) =
-            a_window_again_on_a_pool_of(&format!("{PURLIS_RUNNER_IMAGE}@{image}"), docker);
-        let a_chat = |said: &str| Opening {
-            run: Some(purlis_core::reopen::mint()),
-            ..a_shell(&format!("printf '{said}.'; read line"))
-        };
+        let docker = purlis_core::dockerpool::Docker::at(
+            std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
+        );
+        let (target, machine, pool, _again) = a_window_again_on_a_pool_of(&image, docker);
+        let bin = tempfile::tempdir().expect("a folder for the harness");
+        let harness =
+            stand_in::claude_code(bin.path(), "claude", "#!/bin/sh\nprintf 'UP.'\nread line\n");
+        // A harness chat, which a runner starts inside its sandbox: a bare shell has none there.
+        a_profile(&target, "work", &harness);
         let first = target
             .sessions
-            .open(None, &a_chat("up"), &|_| {})
-            .expect("it starts on the runner");
-        Pane::on(&target, first).shows_within("up.", LONG);
+            .open_named(None, &named("start", false), Hearing::default(), &|_| {})
+            .expect("it starts on the runner")
+            .number;
+        Pane::on(&target, first).shows_within("UP.", LONG);
         assert_eq!(standing(&machine.config, &pool), None, "it is sandboxed");
         let container = the_runner(&machine, &pool).container().to_owned();
 
         let paused: Mutex<Option<Paused<'_>>> = Mutex::new(None);
-        // Said once everything a start asks of the runner before it is answered.
+        // Announced once all a start asks of the runner before it is sent is answered.
         let pauses = |_: u32| {
             let pausing = Paused {
                 docker: &machine.docker,
@@ -1355,7 +1356,7 @@ mod a_lost_start_is_checked {
         };
         target
             .sessions
-            .open(None, &a_chat("lost"), &pauses)
+            .open_named(None, &named("lost", false), Hearing::default(), &pauses)
             .expect_err("a paused runner answers no start");
         // As the start fails, with nothing in between.
         assert!(

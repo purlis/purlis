@@ -7739,8 +7739,6 @@ impl HostedSessions {
         announce: &dyn Fn(u32),
         asked_to_run: &crate::host::AskedToRun,
     ) -> Result<Begun, NotBegun> {
-        // Before the program exists, so its very first hook lands somewhere.
-        announce(id);
         let kind = start.kind;
         // A start whose answer is lost may have started it: on a pool's runner, a chat of a kind
         // that runs without the sandbox counts as one that did (D-2050-27), until the runner
@@ -7759,6 +7757,9 @@ impl HostedSessions {
                 let host = link.its_host();
                 purlis_core::runnertaint::LostStart::now(run, project, &self.root, id, host)
             });
+        // Before the program exists, so its very first hook lands somewhere, and with nothing
+        // asked of the host between it and the start.
+        announce(id);
         // What a chat its host says runs `sandboxed` marks the pool with.
         let marked = {
             let root = self.root.clone();
