@@ -749,7 +749,10 @@ fn a_homes_list_of_more_waiting_asks_than_the_most_leaves_out_the_newest() {
 
     let held = shown(&book);
     assert_eq!(held.len(), MOST_HELD_OF_A_PROJECT);
-    assert_eq!(held.last().unwrap(), &format!("{:04}", MOST_HELD_OF_A_PROJECT - 1));
+    assert_eq!(
+        held.last().unwrap(),
+        &format!("{:04}", MOST_HELD_OF_A_PROJECT - 1)
+    );
 }
 
 #[test]

@@ -255,6 +255,17 @@ pub enum Answered {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_handed: Option<String>,
     },
+    /// **A tell to task `of`, called `name`, is kept and waits for room under a task limit**
+    /// (#10646): the task sleeps while it waits on its request, and waking it now would pass the
+    /// limit `why` names ([`no_room`]). purlis wakes it once there is room, and says so.
+    WaitsForRoom {
+        of: u32,
+        name: String,
+        /// Its number, as [`Answered::Sent`] says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instruction: Option<u32>,
+        why: String,
+    },
     /// One follow-up went to every live task of this chat (#3904): instruction `instruction`,
     /// and what became of it at each.
     SentAll {
@@ -1014,6 +1025,12 @@ pub enum Landed {
     /// purlis's note that this task, which the chat dispatched, waits on its request and its
     /// program stopped (#10641): a message to it starts it again.
     StoppedWaiting(u32),
+    /// purlis's note of what became of a message this chat sent this task, which waited for room
+    /// under a task limit (#10646).
+    WentOut(u32),
+    /// purlis's note that the disk this task, which the chat dispatched, works on is almost full
+    /// (#9010).
+    DiskFull(u32),
     /// A message the person sent this chat from their paired phone (#9764).
     FromAPhone,
     /// The person's answer to an Ask of this chat's, given in the purlis window (#10092): a
@@ -1403,6 +1420,24 @@ const MOST_GONE: usize = 512;
 pub const NOT_LAST_MESSAGE: &str = "a report made from a task's last message is purlis's to \
     send, and no task reports that outcome. Use done, blocked or failed";
 
+/// **Why a tell to a sleeping task waits** (#10646): the count `reached` that leaves no room to
+/// wake it ([`crate::dispatchdecision::no_room_to_wake`]), as its sender is told.
+pub fn no_room(reached: &crate::dispatchlimits::Refused) -> String {
+    use crate::counts::counted;
+    use crate::dispatchlimits::Refused;
+    match reached {
+        Refused::TooManyRunning { limit, running } => format!(
+            "the chat that asked for it has {} running, and may have {limit} at once",
+            counted(*running, "task", "tasks")
+        ),
+        Refused::LineageFull { limit, lineage } => format!(
+            "its lineage holds {}, and may hold {limit}",
+            counted(*lineage, "running chat", "running chats")
+        ),
+        other => other.say(),
+    }
+}
+
 /// What an outcome of `cancelled` from a chat nobody cancelled is told.
 pub const NOT_CANCELLED: &str = "this task was not cancelled, and only a task its asking chat \
     cancelled reports that outcome. Use done, blocked or failed";
@@ -1447,6 +1482,14 @@ pub fn nudge(landed: &[Landed]) -> String {
     });
     let stopped = chats(|one| match one {
         Landed::StoppedWaiting(chat) => Some(*chat),
+        _ => None,
+    });
+    let went_out = chats(|one| match one {
+        Landed::WentOut(chat) => Some(*chat),
+        _ => None,
+    });
+    let disks = chats(|one| match one {
+        Landed::DiskFull(chat) => Some(*chat),
         _ => None,
     });
     // A task asked for its report (#1981): said after anything attached, in a sentence of its
@@ -1532,6 +1575,28 @@ pub fn nudge(landed: &[Landed]) -> String {
             many.join(", ")
         )),
     }
+    match went_out.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes what became of a message this chat queued for a task (chat {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes what became of messages this chat queued for tasks (chats {})",
+            many.join(", ")
+        )),
+    }
+    match disks.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes that the disk a task this chat dispatched works on is almost full \
+             (chat {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes that the disks tasks this chat dispatched work on are almost full \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
     let one = reports.len()
         + ended.len()
         + questions.len()
@@ -1542,18 +1607,21 @@ pub fn nudge(landed: &[Landed]) -> String {
         + answered_for.len()
         + quiet.len()
         + stopped.len()
+        + went_out.len()
+        + disks.len()
         == 1;
-    // purlis's own note on a quiet or a stopped task is purlis's words, and is not said to be
-    // quoted.
-    let only_purlis_s = !(quiet.is_empty() && stopped.is_empty())
-        && reports.is_empty()
-        && ended.is_empty()
-        && questions.is_empty()
-        && from_above == 0
-        && !person_answered
-        && !from_a_phone
-        && !ask_answered
-        && answered_for.is_empty();
+    // purlis's own note on a quiet or a stopped task, on a queued message or on a task's disk, is
+    // purlis's words, and is not said to be quoted.
+    let only_purlis_s =
+        !(quiet.is_empty() && stopped.is_empty() && went_out.is_empty() && disks.is_empty())
+            && reports.is_empty()
+            && ended.is_empty()
+            && questions.is_empty()
+            && from_above == 0
+            && !person_answered
+            && !from_a_phone
+            && !ask_answered
+            && answered_for.is_empty();
     let attached = match (one, only_purlis_s) {
         (true, true) => "It is attached to this turn as context.",
         (false, true) => "They are attached to this turn as context.",
@@ -1765,7 +1833,10 @@ impl Ledger {
                 | Landed::ReportOwed
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
-                Landed::Quiet(of) | Landed::StoppedWaiting(of) => *of != chat,
+                Landed::Quiet(of)
+                | Landed::StoppedWaiting(of)
+                | Landed::WentOut(of)
+                | Landed::DiskFull(of) => *of != chat,
             });
         }
         self.gone.retain(|(_, gone)| gone.asker != chat);
@@ -1811,6 +1882,8 @@ impl Ledger {
                     | Landed::PersonAnsweredFor(of)
                     | Landed::Quiet(of)
                     | Landed::StoppedWaiting(of)
+                    | Landed::WentOut(of)
+                    | Landed::DiskFull(of)
                         if *of == old =>
                     {
                         *of = new;
@@ -2511,6 +2584,8 @@ impl Ledger {
                 | Landed::ReportOwed
                 | Landed::Quiet(_)
                 | Landed::StoppedWaiting(_)
+                | Landed::WentOut(_)
+                | Landed::DiskFull(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
             });
@@ -2611,8 +2686,8 @@ impl Ledger {
         let landed: Vec<Landed> = waiting
             .iter()
             .filter_map(|message| match message.kind {
-                Kind::FollowUp | Kind::Answer if ending => None,
-                Kind::FollowUp => Some(Landed::FollowUp),
+                Kind::FollowUp | Kind::FromAbove | Kind::Answer if ending => None,
+                Kind::FollowUp | Kind::FromAbove => Some(Landed::FollowUp),
                 Kind::Answer => Some(Landed::Answer),
                 Kind::Question => Some(Landed::Question(message.chat)),
                 Kind::Note => None,

@@ -155,10 +155,13 @@ pub trait Channel: Send + Sync + 'static {
     /// No window holds the project now: its last link ended (#2006). A line handed on that
     /// waits for that window's reply is let go of, and heard by the board this channel keeps.
     fn no_window(&self) {}
-    /// **A link holds the project now** (#10009), told each time one does, outside the host's
+    /// **`link` holds the project now** (#10009), told each time one does, outside the host's
     /// hold: what the channel kept for a window while none held it is handed on to it now. A
     /// channel that keeps nothing for a window ignores it.
-    fn window_holds(&self) {}
+    fn window_holds(&self, _link: u64) {}
+    /// **`link` holds the project no more** (#10773), told outside the host's hold: another may
+    /// still. Where none does, [`Self::no_window`] is told after it.
+    fn link_let_go(&self, _link: u64) {}
     /// **Which processes are windows this host links now**: `is_one` answers for a pid each time
     /// it is asked, and never once the host has gone. Told once, as the channel is opened. A
     /// channel that hands a window nothing over a socket of the window's own ignores it.
@@ -167,10 +170,14 @@ pub trait Channel: Send + Sync + 'static {
     /// a window is. Given once, as the channel is opened. A channel given none, or that asks
     /// none, hands every question to the window.
     fn decides_with(&self, _decider: Arc<dyn crate::Decider>) {}
-    /// The window told `facts` of this project's chats, for its decider (1.130): answers what
-    /// the home holds that the window should too, `null` where nothing decides here, or why
+    /// The window on `link` told `facts` of this project's chats, for its decider (1.130):
+    /// answers what the home holds that the window should too, `null` where nothing decides here, or why
     /// nothing was kept, in a sentence.
-    fn home_told(&self, _facts: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn home_told(
+        &self,
+        _link: u64,
+        _facts: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         Ok(serde_json::Value::Null)
     }
     /// **The asks this channel holds itself** (#10619, ADR 0134): its project's home raises them,

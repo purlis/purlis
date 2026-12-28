@@ -7385,13 +7385,16 @@ impl Chats {
                     },
                 )?;
                 // What is in its folders as it starts, before its program can change them. A
-                // chat on a runner keeps its folders there, and a chat with no id cannot be
-                // told of.
+                // chat on a runner keeps its folders there, where its host records them (#10542),
+                // and a chat with no id cannot be told of.
                 if let (false, Some(id)) = (on_the_runner, identity.id.as_deref()) {
                     crate::arrived::began(
                         applied.root(),
                         id,
-                        &purlis_core::reopen::shown_name(chat, harness.map(Harness::name)),
+                        Some(&purlis_core::reopen::shown_name(
+                            chat,
+                            harness.map(Harness::name),
+                        )),
                         applied.arrived_watch(
                             chat.cwd.as_deref(),
                             &purlis_core::sandbox::Machine::this(),
@@ -8662,6 +8665,80 @@ impl Chats {
             &one.chat,
             one.harness.map(Harness::name),
         ))
+    }
+
+    /// What the window calls the chat whose own id is `id`: one open here, or one still coming
+    /// back.
+    pub fn shown_name_of(&self, id: &str) -> Option<String> {
+        let is_it = |chat: &Chat| chat.identity.id.as_deref() == Some(id);
+        let open = lock(&self.open)
+            .values()
+            .find(|one| is_it(&one.chat))
+            .map(|one| purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)));
+        open.or_else(|| {
+            lock(&self.coming)
+                .iter()
+                .find(|one| is_it(&one.chat))
+                .map(|one| {
+                    purlis_core::reopen::shown_name(
+                        &one.chat,
+                        one.chat.harness().map(Harness::name),
+                    )
+                })
+        })
+    }
+
+    /// **This window's sandboxed chats that run on `pool`'s runners**, each as its own id and what
+    /// the window calls it: whose folders a look there is of (#10542). One still coming back, or
+    /// that its put-back could not start, is one where its record says it runs there.
+    pub fn sandboxed_on(&self, pool: Option<&str>) -> Vec<(String, String)> {
+        let Some(pool) = pool else {
+            return Vec::new();
+        };
+        let of = pool.split_once("/fresh-").map_or(pool, |(pool, _)| pool);
+        let named = |chat: &Chat, harness: Option<Harness>| {
+            let harness = harness.filter(|_| !chat.unsandboxed)?;
+            let name = purlis_core::reopen::shown_name(chat, Some(harness.name()));
+            Some((chat.identity.id.clone()?, name))
+        };
+        let open: Vec<(u32, (String, String))> = lock(&self.open)
+            .iter()
+            .filter_map(|(number, one)| Some((*number, named(&one.chat, one.harness)?)))
+            .collect();
+        let mut on: Vec<(String, String)> = open
+            .into_iter()
+            .filter(|(number, _)| self.sessions.pool_of(*number).as_deref() == Some(of))
+            .map(|(_, named)| named)
+            .collect();
+        let mut recorded: Vec<Chat> = lock(&self.coming)
+            .iter()
+            .map(|one| one.chat.clone())
+            .collect();
+        recorded.extend(
+            lock(&self.would_not_start)
+                .iter()
+                .map(|one| one.chat.clone()),
+        );
+        let Some(config) = self.pools_in.as_ref().filter(|_| !recorded.is_empty()) else {
+            return on;
+        };
+        let store = purlis_core::machine::read(config).store;
+        on.extend(
+            recorded
+                .iter()
+                .filter(|chat| {
+                    workspace_at_start(Some(&self.project), chat.cwd.as_deref())
+                        .and_then(|workspace| {
+                            store
+                                .chat_place(&self.project, &workspace, chat.runs_on.as_ref())
+                                .pool
+                        })
+                        .as_deref()
+                        == Some(of)
+                })
+                .filter_map(|chat| named(chat, chat.harness())),
+        );
+        on
     }
 
     /// The harness `session` was started as, or none for a shell or a chat charter does not
@@ -11862,14 +11939,7 @@ fn its_own_model<'a>(
     report: &'a purlis_core::hookwire::Report,
     now: Option<&str>,
 ) -> Option<&'a str> {
-    use purlis_core::hookwire::Conversation;
-    if report.event != purlis_core::state::Event::SessionStart || report.agent.is_some() {
-        return None;
-    }
-    let Conversation::Named(said) = &report.conversation else {
-        return None;
-    };
-    if now != Some(said.as_str()) {
+    if report.event != purlis_core::state::Event::SessionStart || !report.is_the_chats_own(now) {
         return None;
     }
     report
@@ -12029,15 +12099,8 @@ pub fn sign_in_heard(
 /// board onto the conversation it began before this is asked, so its `SessionStart` is judged
 /// under that one.
 fn its_own_word(report: &purlis_core::hookwire::Report, now: Option<&str>) -> Option<Heard> {
-    use purlis_core::hookwire::Conversation;
     use purlis_core::state::{Event, Started};
-    if report.agent.is_some() {
-        return None;
-    }
-    let Conversation::Named(said) = &report.conversation else {
-        return None;
-    };
-    if now != Some(said.as_str()) {
+    if !report.is_the_chats_own(now) {
         return None;
     }
     match report.event {

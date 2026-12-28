@@ -50,13 +50,18 @@ pub enum Decided {
 pub trait Decider: Send + Sync + 'static {
     /// What it makes of `ask`, a chat's question as the hook channel reads it.
     fn decide(&self, ask: &Value, asking: &dyn Asking) -> Decided;
-    /// What the window tells of its chats, kept from now; answers what the home holds that the
-    /// window should too, or why nothing was kept, in a sentence.
-    fn told(&self, facts: Value) -> Result<Value, String>;
     /// What the home holds of open chat `number` (#10619); none for one it was not told of.
     fn chat(&self, _number: u32) -> Option<Value> {
         None
     }
+    /// What the window on `link` tells of its chats, kept from now; answers what the home holds
+    /// that the window should too, or why nothing was kept, in a sentence.
+    fn told(&self, link: u64, facts: Value) -> Result<Value, String>;
+    /// `link` holds the project now. What a link that holds it no more told is not answered
+    /// from while another holds it (#10773).
+    fn held_by(&self, link: u64);
+    /// `link`, which held the project, holds it no more.
+    fn let_go_by(&self, link: u64);
     /// The channel admitted `line` of chat `number`.
     fn heard(&self, number: u32, line: &Value);
     /// Chat `number` moved on the board.

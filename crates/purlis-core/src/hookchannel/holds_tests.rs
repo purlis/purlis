@@ -14,6 +14,8 @@ use crate::hookwire::permission::{Left, Waiting};
 use purlis_session_protocol::auth::Scope;
 
 const CHAT: u32 = 3;
+/// The link of the window that tells the home its chats.
+const WINDOW: u64 = 1;
 
 /// A chat the window told the home of, whose every value the masks know.
 fn known(chat: u32) -> ChatFacts {
@@ -29,11 +31,15 @@ fn known(chat: u32) -> ChatFacts {
 /// The asks of a home at `root` that was told of `chats`, and how often it said they moved.
 fn a_home(root: &Path, chats: Vec<ChatFacts>) -> (Arc<HomeAsks>, Arc<AtomicUsize>) {
     let home = Home::of(root);
-    home.keep(Telling {
-        whole: true,
-        chats,
-        ..Telling::default()
-    });
+    home.keep(
+        WINDOW,
+        Telling {
+            whole: true,
+            chats,
+            ..Telling::default()
+        },
+    )
+    .expect("it is taken");
     let decider: TheDecider = Arc::default();
     let given: Arc<dyn purlis_host::Decider> = Arc::new(home);
     assert!(decider.set(given).is_ok());
@@ -362,11 +368,15 @@ fn a_board_with_a_turn() -> KeptBoard {
 
 /// The window told `home` that `chats` are every chat it has.
 fn has_only(home: &Home, chats: Vec<ChatFacts>) {
-    home.keep(Telling {
-        whole: true,
-        chats,
-        ..Telling::default()
-    });
+    home.keep(
+        WINDOW,
+        Telling {
+            whole: true,
+            chats,
+            ..Telling::default()
+        },
+    )
+    .expect("it is taken");
 }
 
 fn the_asks_of(root: &Path, home: &Arc<Home>, board: KeptBoard) -> Arc<HomeAsks> {
@@ -487,4 +497,52 @@ fn a_channel_that_stops_lets_every_hook_go_with_no_option() {
         ));
     }
     assert!(asks.shown().is_empty());
+}
+
+#[test]
+fn a_chat_told_by_a_window_that_went_keeps_its_asks_and_shows_a_mask_until_the_next_one_tells() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(Home::of(root.path()));
+    home.held_by(WINDOW);
+    has_only(&home, vec![known(CHAT)]);
+    let asks = the_asks_of(root.path(), &home, KeptBoard::default());
+    let first = held(&asks, CHAT, "npm test");
+    let says =
+        |asks: &HomeAsks| -> Vec<String> { asks.shown().into_iter().map(|one| one.says).collect() };
+    assert_eq!(says(&asks), ["Run a command: npm test"]);
+
+    home.held_by(WINDOW + 1);
+    home.let_go_by(WINDOW);
+
+    let mask = crate::secrets::forphone::MASK;
+    assert_eq!(says(&asks), [mask]);
+    assert_eq!(asks.shown()[0].chain, ["chat 3"]);
+    let allowed = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
+    assert!(matches!(allowed, AskOutcome::Refused { .. }), "{allowed:?}");
+    let _second = held(&asks, CHAT, "npm run lint");
+    assert_eq!(says(&asks), [mask, mask], "it is the home's to hold still");
+
+    let every = Telling {
+        whole: true,
+        chats: vec![known(CHAT)],
+        ..Telling::default()
+    };
+    home.keep(WINDOW + 1, every).expect("it is taken");
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+    let outcome = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
+    assert_eq!(outcome, AskOutcome::Done {});
+    assert_eq!(chosen(&first).as_deref(), Some("allow"));
+}
+
+#[test]
+fn what_changes_the_homes_facts_has_its_asks_read_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, moves) = a_home(root.path(), vec![known(CHAT)]);
+    let _waiting = held(&asks, CHAT, "npm test");
+    let before = moves.load(Ordering::SeqCst);
+
+    assert!(asks.telling(|home| home.held_by(WINDOW)).is_some());
+    assert!(asks.telling(|home| home.let_go_by(WINDOW)).is_some());
+
+    assert_eq!(moves.load(Ordering::SeqCst), before + 2);
 }

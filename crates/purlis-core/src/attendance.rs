@@ -325,7 +325,7 @@ impl Fact {
     }
 
     /// Lowers the fact by a line's bypass bit and the mode it said, as [`Self::heard`] does.
-    fn lowered_by(&mut self, unattended: bool, said: Option<ClaudeCodeMode>) {
+    pub(crate) fn lowered_by(&mut self, unattended: bool, said: Option<ClaudeCodeMode>) {
         if self.set.is_some() && unattended {
             self.attendance = Attendance::Unattended;
         }
@@ -345,6 +345,19 @@ impl Fact {
                 reported: said,
             });
         }
+    }
+
+    /// **Whether `modes`, each a mode one chat's armed hook reported, make it unattended however
+    /// it was started**: the bypass, a string nobody measured, or two that differ, one of which
+    /// is not the mode purlis set. Claude Code's alone, as no other harness reports one here.
+    pub(crate) fn unattended_by(modes: impl IntoIterator<Item = ClaudeCodeMode>) -> bool {
+        let mut first = None;
+        modes.into_iter().any(|said| {
+            matches!(
+                said,
+                ClaudeCodeMode::BypassPermissions | ClaudeCodeMode::Unknown
+            ) || *first.get_or_insert(said) != said
+        })
     }
 
     /// Whether the chat is attended.

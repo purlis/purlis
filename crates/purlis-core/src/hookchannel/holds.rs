@@ -28,9 +28,7 @@ use crate::eventlog::Entry;
 use crate::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Stop};
 use crate::harness::asks::{Asks, Raised, Refused};
 use crate::harness::hooked::{Asker, HookAsks, Source};
-use crate::hookwire::permission::{
-    Left, PermissionAsked, Permitting, held_told_or_given_up,
-};
+use crate::hookwire::permission::{Left, PermissionAsked, Permitting, held_told_or_given_up};
 use crate::hookwire::relay::HeldHere;
 
 /// The asks of one held project's chats, in its home.
@@ -124,8 +122,20 @@ impl HomeAsks {
         let _ = self.moved.set(moved);
     }
 
-    /// What an ask shows may read otherwise: a chat was renamed, or the masks know less of it.
-    pub(super) fn may_have_moved(&self) {
+    /// **Has `tells` change what the home holds of its chats**, and the asks read again after it:
+    /// what one shows may read otherwise, its chat renamed, or the masks knowing less of it. None
+    /// where nothing is decided here.
+    pub(super) fn telling<T>(
+        &self,
+        tells: impl FnOnce(&dyn purlis_host::Decider) -> T,
+    ) -> Option<T> {
+        let told = tells(&**self.decider.get()?);
+        self.may_have_moved();
+        Some(told)
+    }
+
+    /// What an ask shows may read otherwise.
+    fn may_have_moved(&self) {
         if !self.hooks.not_over(Instant::now()).is_empty() {
             tell(&self.moved);
         }
