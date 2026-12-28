@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798437147878,
+  "lastUpdate": 1798437691608,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90006,6 +90006,48 @@ window.BENCHMARK_DATA = {
             "value": 101.47705400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.624, 100.960, 101.477, 101.809, 102.266 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1bfaebbfc07b7ddf33ed498fc838c695f714689b",
+          "message": "CI: a stalled checkout is cut at 5 minutes and tried again, and the parity builds get swap (#10780, #10522) (#10795)\n\n* The parity builds get the swap the other Rust builds have (#10522)\n\nparity and remote-parity-build compile the app's tests, one rustc of over 12 GB on a 16 GB runner, without the swap #7200 gave the other jobs that do, and their runners shut down while compiling. The step was written out four times: it is now the build-swap action, which those four jobs and both parity builds use, and build-swap.test.mjs fails for a Linux job that compiles the app's tests without it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW0SJQ4YHSKW1Y955R50VBW\nPurlis-Persona: steward\n\n* The operator's kind job gets the swap too: it died in the same compile (#10522)\n\nkind.sh compiles the app's tests, one rustc of over 12 GB, on a 16 GB runner with no added swap. Its runner shut down there on this pull request (job 161249295225) and on another branch the same day (job 161231337114), as the parity builds' did.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW0SJQ4YHSKW1Y955R50VBW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T05:06:49Z",
+          "tree_id": "a887e3370498f8ee3cdbc58da8779b327f7349c6",
+          "url": "https://github.com/purlis/purlis/commit/1bfaebbfc07b7ddf33ed498fc838c695f714689b"
+        },
+        "date": 1798437670509,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5660885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.560, 0.566, 0.570, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.280545000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.155, 16.221, 16.281, 16.285, 16.292 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.5486525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.201, 100.324, 100.549, 101.606, 102.019 ms"
           }
         ]
       }
