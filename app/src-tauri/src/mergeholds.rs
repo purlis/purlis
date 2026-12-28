@@ -632,6 +632,24 @@ impl MergeHolds {
             .unwrap_or_else(PoisonError::into_inner) = Some(ReadOver(transport));
     }
 
+    /// **The watch reads once that `session`'s request `key`, which it found in a merge queue on
+    /// `on`, ended as `landing`** (#10650): for a test that drives the app's own project.
+    #[cfg(test)]
+    pub(crate) fn queue_ends_in_a_test(
+        held: &Held,
+        session: u32,
+        key: &MergeKey,
+        on: &OnForge,
+        landing: Landing,
+    ) {
+        let holds = held.merge_holds();
+        holds.forge_says_for_a_test(Some(landing));
+        holds.queue(key, on, Some(Asker::of(held, session)));
+        assert_eq!(holds.queued().len(), 1, "it is watched in its queue");
+        watched_once(held);
+        assert!(holds.queued().is_empty(), "the watch is done with it");
+    }
+
     /// The backend a request of the repo `on` names is read with: the project's forge, or the
     /// transport a test set ([`MergeHolds::forge_over_for_a_test`]).
     fn reads_with(&self, on: &OnForge) -> Box<dyn ForgeBackend> {

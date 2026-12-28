@@ -202,6 +202,17 @@ impl Poller {
     /// reads nothing, a prompted watch included. A changed interval applies at once: a watch is
     /// due `every` after its last read.
     pub fn due(&mut self, now: u64, every: Option<Duration>) -> Vec<(WatchKey, Call)> {
+        self.due_among(now, every, &|_| true)
+    }
+
+    /// [`Self::due`], of the keys in `among` alone: another is neither read nor marked read, and
+    /// a prompt it was given waits.
+    pub fn due_among(
+        &mut self,
+        now: u64,
+        every: Option<Duration>,
+        among: &dyn Fn(&WatchKey) -> bool,
+    ) -> Vec<(WatchKey, Call)> {
         let Some(every) = every else {
             return Vec::new();
         };
@@ -211,7 +222,7 @@ impl Poller {
             .watches
             .iter()
             .enumerate()
-            .filter(|(i, (_, watch))| self.due_at(*i, watch, every) <= now)
+            .filter(|(i, (key, watch))| among(key) && self.due_at(*i, watch, every) <= now)
             .map(|(_, (key, _))| key.clone())
             .collect();
         due.into_iter()
@@ -226,14 +237,25 @@ impl Poller {
 
     /// When the next read is due at interval `every`, or `None` when nothing will be.
     pub fn next_due(&self, now: u64, every: Option<Duration>) -> Option<u64> {
+        self.next_due_among(now, every, &|_| true)
+    }
+
+    /// [`Self::next_due`], of the keys in `among` alone.
+    pub fn next_due_among(
+        &self,
+        now: u64,
+        every: Option<Duration>,
+        among: &dyn Fn(&WatchKey) -> bool,
+    ) -> Option<u64> {
         let every = every?.as_secs().max(1);
         if self.started.is_none() {
-            return (!self.is_empty()).then_some(now);
+            return self.watches.keys().any(among).then_some(now);
         }
         self.watches
-            .values()
+            .iter()
             .enumerate()
-            .map(|(i, watch)| self.due_at(i, watch, every).max(now))
+            .filter(|(_, (key, _))| among(key))
+            .map(|(i, (_, watch))| self.due_at(i, watch, every).max(now))
             .min()
     }
 }
@@ -284,6 +306,27 @@ mod tests {
         let mut poller = calls(3);
         assert!(poller.due(0, at(Focus::Hidden)).is_empty());
         assert_eq!(poller.next_due(0, at(Focus::Hidden)), None);
+    }
+
+    #[test]
+    fn a_read_among_some_keys_leaves_the_others_unread_and_their_prompts_waiting() {
+        let every = Some(BACKGROUND);
+        let mut poller = calls(2);
+        let one = |k: &WatchKey| *k == key("r1");
+        assert!(poller.prompt(&key("r0"), 0) && poller.prompt(&key("r1"), 0));
+        assert_eq!(poller.next_due_among(0, every, &one), Some(0));
+
+        let read: Vec<WatchKey> = poller
+            .due_among(0, every, &one)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+
+        assert_eq!(read, [key("r1")]);
+        assert_eq!(poller.next_due_among(0, every, &one), Some(900));
+        assert_eq!(poller.next_due_among(0, every, &|_| false), None);
+        let after: Vec<WatchKey> = poller.due(1, every).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(after, [key("r0")], "its prompt was kept");
     }
 
     #[test]

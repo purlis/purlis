@@ -13924,3 +13924,7 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
 /// Who may wake a task waiting on its request, and the task limits it is woken under (#10646).
 #[cfg(unix)]
 mod wake_rights;
+
+/// What the end of its request does to a task that waits on it (#10650).
+#[cfg(unix)]
+mod request_ends;
