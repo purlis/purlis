@@ -78,14 +78,16 @@ const DELAY_AT_MOST: SignedDuration = SignedDuration::from_hours(24);
 /// How often [`UsageData::send_due`] is to be called.
 pub const LOOK_EVERY: Duration = Duration::from_secs(10 * 60);
 
-/// Where the last call was longer ago than this, purlis was asleep since.
-const ASLEEP: SignedDuration = SignedDuration::from_mins(20);
+/// Where the last look was this long ago or longer, purlis was asleep since: just over
+/// [`LOOK_EVERY`], so that hardly any nap in which a look was missed passes for being awake.
+const ASLEEP: SignedDuration = SignedDuration::from_mins(12);
 
 /// A send that came due while purlis was closed or asleep leaves up to this long after, at random.
 const DELAY_ONCE_BACK: SignedDuration = SignedDuration::from_hours(1);
 
 /// How long something has to have been too old before it is deleted: a clock that is wrong is put
-/// right by then, or purlis is told the right time once in between.
+/// right by then, or purlis is told the right time once in between. Two clocks that are wrong, a day
+/// or more apart with no right one between them, are not told from time that passed.
 const OLD_FOR: SignedDuration = SignedDuration::from_hours(24);
 
 /// 128 random bits from the device's own source.
@@ -200,6 +202,10 @@ impl UsageData {
             {
                 return Ok(());
             }
+            if matches!(kept.answer, Some(Answer { yes: false, .. })) {
+                // What the no could not delete is not to come back with this yes.
+                kept::delete_sent(&self.dir)?;
+            }
             retire(kept);
             kept.answer = Some(Answer {
                 yes: true,
@@ -239,7 +245,7 @@ impl UsageData {
             },
         )?;
         // One that will not go is no reason to lose the IDs: it is shown no more, and the next look
-        // or the next no deletes it.
+        // or the next answer deletes it.
         let _ = kept::delete_sent(&self.dir);
         Ok(was
             .previous
@@ -271,6 +277,14 @@ impl UsageData {
             |kept, build| {
                 // First, and whatever comes of the fact: the next look finds purlis awake.
                 self.wait_again_if_back(kept, was_awake, now)?;
+                if is_behind(kept, day(now)) {
+                    // Its day would be wrong, and dropped for it: it is not taken as told.
+                    return Ok(false);
+                }
+                if can_send(kept).is_empty() && kept.send_at.is_some_and(|due| due <= now) {
+                    // Came due with nothing to send, and is not this fact's time.
+                    kept.send_at = None;
+                }
                 let Some(DeviceId { id, .. }) = kept.id else {
                     return Ok(false);
                 };

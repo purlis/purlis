@@ -5,7 +5,7 @@
 //! makes a second send in a day, a send that says when purlis was opened, or a list that is lost.
 
 use jiff::{SignedDuration, Timestamp};
-use purlis_usage_data::{Carried, Outcome, UsageData};
+use purlis_usage_data::{Carried, LOOK_EVERY, Outcome, UsageData};
 
 use crate::support::{ANSWERED, Rig, at, days, hours, minutes};
 
@@ -39,7 +39,7 @@ fn days_sent(
         if device.send_due(&*rig.recording, now).unwrap().is_some() {
             left.push(now.to_string()[..10].to_owned());
         }
-        now += minutes(15);
+        now += LOOK_EVERY;
     }
     left
 }
@@ -156,21 +156,24 @@ fn a_time_drawn_for_a_day_that_has_had_its_send_is_drawn_again() {
 }
 
 #[test]
-fn what_a_clock_years_ahead_recorded_never_leaves_and_holds_the_rest_up_for_a_day_at_most() {
+fn what_a_clock_years_ahead_recorded_never_leaves_and_holds_up_a_day_at_most() {
     let rig = Rig::new();
     let device = said_yes(&rig, hours(5));
-    // Recorded, and a send drawn, by a clock years ahead.
+    // Recorded, and a send drawn, by a clock years ahead, which replaced the ID too.
     device.record(ANSWERED, at("2036-01-01T00:00:00Z")).unwrap();
-    // Put right before the next look, and something happens.
     rig.forget_what_was_told();
-    device.record(ANSWERED, at(DAY_ONE)).unwrap();
 
-    // The clock ahead replaced the ID, whose day is to come: for a day it could be this clock that is
-    // wrong. Then it leaves within its own random day.
+    // Put right. For a day it could be this clock that is wrong, and nothing is kept by it.
+    assert!(!device.record(ANSWERED, at(DAY_ONE)).unwrap());
     assert_eq!(rig.run(&device, at(DAY_ONE), days(1)), 0);
-    assert_eq!(rig.run(&device, at(DAY_ONE) + days(1), days(1)), 1);
+
+    // Then it waits its own random time as ever, and what was not kept is not taken as told.
+    let next = at(DAY_ONE) + days(1);
+    assert!(device.record(ANSWERED, next).unwrap());
+    assert_eq!(rig.run(&device, next, hours(5)), 0);
+    assert_eq!(rig.run(&device, next + hours(5), hours(1)), 1);
     let body = &rig.recording.received()[0].body;
-    assert!(body.contains("\"day\":\"2026-12-27\""), "{body}");
+    assert!(body.contains("\"day\":\"2026-12-28\""), "{body}");
     assert!(!body.contains("2036"), "a day to come is no day: {body}");
 }
 
@@ -312,9 +315,30 @@ fn a_fact_told_minutes_after_a_nap_does_not_hide_the_nap() {
     let device = said_yes(&rig, minutes(10));
     device.record(ANSWERED, at(DAY_ONE)).unwrap();
     device.send_due(&*rig.recording, at(DAY_ONE)).unwrap();
-    // Asleep from 09:01, due at 09:10, awake at 09:18 with a fact, and the next look is at 09:27.
-    device.record(ANSWERED, at(DAY_ONE) + minutes(18)).unwrap();
-    let look = at(DAY_ONE) + minutes(27);
+    // Asleep from 09:01, due at 09:10, awake at 09:11 with a fact, and the next look is at 09:20.
+    device.record(ANSWERED, at(DAY_ONE) + minutes(11)).unwrap();
+    let look = at(DAY_ONE) + minutes(20);
     assert_eq!(device.send_due(&*rig.recording, look).unwrap(), None);
     assert_eq!(rig.run(&device, look + minutes(10), minutes(1)), 1);
+}
+
+#[test]
+fn a_nap_shorter_than_two_looks_is_a_sleep_too() {
+    let rig = Rig::new();
+    let device = said_yes(&rig, minutes(10));
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    device.send_due(&*rig.recording, at(DAY_ONE)).unwrap();
+    // Asleep from 09:01 to 09:17, due at 09:10. A chat is answered, and the look is overdue.
+    let woke = at(DAY_ONE) + minutes(18);
+    device.record(ANSWERED, woke).unwrap();
+    assert_eq!(device.send_due(&*rig.recording, woke).unwrap(), None);
+}
+
+#[test]
+fn a_milestone_reached_under_a_clock_that_is_behind_is_told_the_next_time() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    assert!(!device.record(ANSWERED, at("2001-01-01T00:00:00Z")).unwrap());
+    assert!(device.record(ANSWERED, at(DAY_ONE)).unwrap());
 }

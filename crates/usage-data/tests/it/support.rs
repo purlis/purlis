@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use jiff::{SignedDuration, Timestamp};
 use purlis_usage_data::recording::Recording;
 use purlis_usage_data::{
-    About, Build, Channel, Device, FILE, Fact, Host, Milestone, Os, Terms, UsageData,
+    About, Build, Channel, Device, FILE, Fact, Host, LOOK_EVERY, Milestone, Os, Terms, UsageData,
 };
 use serde_json::Value;
 
@@ -82,14 +82,14 @@ impl Rig {
         UsageData::at(self.dir(), self.host())
     }
 
-    /// Looks every quarter hour from `from` for `length`, and answers how many sends
+    /// Looks as often as purlis does, from `from` for `length`, and answers how many sends
     /// it made.
     pub fn run(&self, device: &UsageData, from: Timestamp, length: SignedDuration) -> usize {
         let before = self.recording.received().len();
         let mut now = from;
         while now < from + length {
             device.send_due(&*self.recording, now).expect("a look");
-            now += SignedDuration::from_mins(15);
+            now += LOOK_EVERY;
         }
         self.recording.received().len() - before
     }

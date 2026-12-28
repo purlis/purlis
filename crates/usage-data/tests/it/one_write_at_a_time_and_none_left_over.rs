@@ -110,7 +110,7 @@ fn a_send_that_could_not_be_listed_does_not_leave_and_is_not_tried_again_that_da
     device.record(ANSWERED, at(DAY_ONE)).unwrap();
     // A folder where the list should be: it cannot be written.
     std::fs::create_dir(rig.dir().join(SENT_FILE)).unwrap();
-    let due = at(DAY_ONE) + minutes(15);
+    let due = at(DAY_ONE) + minutes(10);
     assert!(device.send_due(&*rig.recording, due).is_err());
     std::fs::remove_dir(rig.dir().join(SENT_FILE)).unwrap();
 
@@ -151,11 +151,32 @@ fn a_file_the_disk_will_not_give_is_an_error_and_is_not_written_over() {
         if std::fs::read(&path).is_ok() {
             return; // Run as root, who is refused nothing.
         }
-        let looked = device.send_due(&*rig.recording, next + minutes(15));
+        let looked = device.send_due(&*rig.recording, next + minutes(10));
         let no = (file == FILE).then(|| device.say_no(next).is_err());
         mode(0o600);
         assert!(looked.is_err(), "{file}");
         assert_ne!(no, Some(false), "a no that would forget what was told");
         assert_eq!(std::fs::read(&path).unwrap(), was, "{file}");
     }
+}
+
+#[test]
+fn a_sent_list_that_outlived_a_no_does_not_come_back_with_the_next_yes() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    assert_eq!(rig.run(&device, at(DAY_ONE), hours(1)), 1);
+    let list = std::fs::read(rig.dir().join(SENT_FILE)).unwrap();
+    device.say_no(at(DAY_ONE)).unwrap();
+
+    // One that will not go refuses the yes.
+    std::fs::create_dir(rig.dir().join(SENT_FILE)).unwrap();
+    assert!(device.say_yes(&[], at(DAY_ONE)).is_err());
+    assert_eq!(device.standing(at(DAY_ONE)).unwrap().sends, Sends::SaidNo);
+    std::fs::remove_dir(rig.dir().join(SENT_FILE)).unwrap();
+
+    std::fs::write(rig.dir().join(SENT_FILE), list).unwrap();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    assert_eq!(device.standing(at(DAY_ONE)).unwrap().sent, []);
 }

@@ -4,7 +4,7 @@
 //! When a send leaves: once a day at most, after a random delay, for a week at most.
 
 use jiff::{SignedDuration, Timestamp};
-use purlis_usage_data::{Carried, Outcome, SENT_FILE, UsageData};
+use purlis_usage_data::{Carried, LOOK_EVERY, Outcome, SENT_FILE, UsageData};
 
 use crate::support::{ANSWERED, Rig, at, days, hours};
 
@@ -24,7 +24,7 @@ fn waiting(rig: &Rig, bits: u128) -> UsageData {
 fn left_after(rig: &Rig, device: &UsageData) -> SignedDuration {
     let mut now = at(DAY_ONE);
     while device.send_due(&*rig.recording, now).unwrap().is_none() {
-        now += SignedDuration::from_mins(15);
+        now += LOOK_EVERY;
         assert!(now < at(DAY_ONE) + days(8), "it never left");
     }
     now.duration_since(at(DAY_ONE))

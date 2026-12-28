@@ -134,3 +134,20 @@ fn a_build_with_nothing_of_its_own_to_send_leaves_the_time_the_newer_one_drew() 
     assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 0);
     assert_eq!(rig.json(FILE)["send_at"], "2026-12-28T04:00:00Z");
 }
+
+#[test]
+fn a_time_that_came_due_with_nothing_to_send_is_not_the_next_facts() {
+    let (rig, newer) = after_a_newer_build();
+    rig.edit(FILE, |kept| {
+        kept["waiting"] = json!(newer);
+        kept["send_at"] = json!("2026-12-28T04:00:00Z");
+    });
+    rig.forget_what_was_told();
+    let device = rig.device();
+    device
+        .send_due(&*rig.recording, at("2026-12-28T08:55:00Z"))
+        .unwrap();
+    assert!(device.record(ANSWERED, at("2026-12-28T09:00:00Z")).unwrap());
+    let due = rig.json(FILE)["send_at"].as_str().unwrap().to_owned();
+    assert!(due.as_str() >= "2026-12-28T09:00:00Z", "{due}");
+}
