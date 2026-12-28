@@ -13803,6 +13803,8 @@ fn a_waiting_task_whose_program_ends_as_close_now_closes_it_is_not_said_to_be_st
     crate::dispatched::woke_later::settled();
     assert!(held.chats().recorded_chat(task).is_none(), "it is closed");
     is_told_once_of_the_close(&held, asker);
+    let line = purlis_core::dispatched::nudge(&[purlis_core::dispatched::Landed::Wait(task)]);
+    assert_eq!(typed_lines(&host, asker), [typed_as(&line)]);
 }
 
 #[cfg(unix)]

@@ -1436,11 +1436,11 @@ pub fn reported_while_waiting(
     })
 }
 
-/// **The wait of task `id` on its request is over** (#10650): its record ends at `now` with the
-/// last report it kept while it waited ([`reported_while_waiting`]), moved out of
-/// [`Record::earlier`], or with `otherwise`, purlis's words, where it kept none. Nothing on it
-/// says how the request ended. `false` for a record that is not there, has ended or is not a
-/// task's.
+/// **The wait of task `id` on its request is over**, as the request ended (#10650) or as the task
+/// was closed (#10649): its record ends at `now` with the last report it kept while it waited
+/// ([`reported_while_waiting`]), moved out of [`Record::earlier`], or with `otherwise`, purlis's
+/// words, where it kept none. Nothing on it says which it was. `false` for a record that is not
+/// there, has ended or is not a task's.
 pub fn wait_over(
     root: &Path,
     id: &str,
@@ -3202,27 +3202,6 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
             changed: Changed::default(),
             rest: Default::default(),
         }),
-        usage,
-    }
-}
-
-/// **How `record`'s dispatch ends where its persona chat goes while it waits on request
-/// `request`** (#10649): with the last report it sent, which the record keeps among the earlier
-/// ones, else `kept`, the one the app still holds. It had reported, so it did not fail.
-pub fn ended_waiting(
-    record: &Record,
-    request: u64,
-    kept: Option<String>,
-    usage: Option<Usage>,
-) -> Ending {
-    let last = record.earlier.last().map(|earlier| earlier.report.clone());
-    Ending {
-        report: Some(last.unwrap_or_else(|| Report {
-            outcome: Outcome::Done,
-            text: kept.unwrap_or_else(|| crate::waitingwords::reported_and_waited_on(request)),
-            changed: Changed::default(),
-            rest: Default::default(),
-        })),
         usage,
     }
 }

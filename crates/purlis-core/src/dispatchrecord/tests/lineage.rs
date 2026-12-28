@@ -325,33 +325,3 @@ fn a_record_that_does_not_read_on_the_way_up_leaves_a_waiting_task_undecided() {
     assert_eq!(nobody_and_told(waited_for(&root, 2, &[])), Some(None));
     assert_eq!(waited_for(&root, 9, &[]), WaitsFor::NotKnown, "no record");
 }
-
-#[test]
-fn a_waiting_task_that_is_closed_ends_with_the_last_report_it_sent_and_did_not_fail() {
-    let (_d, root) = a_path(1);
-    let record = list(&root).remove(0);
-    let said = |record: &Record, kept: Option<&str>| {
-        let ending = ended_waiting(record, 12, kept.map(str::to_owned), None);
-        let report = ending.report.unwrap();
-        assert_eq!(report.outcome, Outcome::Done);
-        report.text
-    };
-    assert_eq!(
-        said(&record, None),
-        "The task reported done, and ended while it waited on request 12."
-    );
-    assert_eq!(said(&record, Some("Built it.")), "Built it.");
-    let again = Ending {
-        report: Some(Report {
-            outcome: Outcome::Done,
-            text: "Fixed the build.".to_owned(),
-            changed: Changed::default(),
-            rest: Default::default(),
-        }),
-        usage: None,
-    };
-    let now = at("2026-11-24T09:30:00Z");
-    assert!(reported_while_waiting(&root, &record.id, again, now).unwrap());
-    let record = read(&root, &record.id).unwrap();
-    assert_eq!(said(&record, Some("Built it.")), "Fixed the build.");
-}

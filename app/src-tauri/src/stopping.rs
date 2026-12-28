@@ -1691,18 +1691,18 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         .handed_from(session)
         .filter(|from| from.mode == purlis_core::dispatchdecision::Mode::Task)
         .map(|from| from.chat);
-    // A task purlis stops at a limit is not the person's to be said closed.
-    let waited = (tell && !held.stopping().limited().contains_key(&session))
-        .then(|| crate::waitends::Closing::of(held, session))
-        .flatten();
-    let closed = {
+    let (closed, waited) = {
         let deciding = held.chats().deciding();
+        // A task purlis stops at a limit is not the person's to be said closed.
+        let waited = (tell && !held.stopping().limited().contains_key(&session))
+            .then(|| crate::waitends::Closing::of(held, session))
+            .flatten();
         // Read under the hold: a report taken a moment ago has named them already.
         let below = held.stopping().named().remove(&session).unwrap_or_default();
         crate::handoff::operator_stopped(held, session, wrote, tell, below, &deciding);
         let closed = held.close_chat_held(session, &deciding);
         held.stopping().limited().remove(&session);
-        closed
+        (closed, waited)
     };
     if let Err(why) = closed {
         tracing::warn!("purlis: chat {session}, stopped, did not end cleanly ({why})");
@@ -1780,6 +1780,7 @@ fn goes_on_waiting(held: &Held, session: u32) -> bool {
     }
     held.stops_carry_on();
     held.tell_stop(session, StopPhase::StillWaiting);
+    crate::waitends::stop_over(held);
     true
 }
 

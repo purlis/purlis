@@ -411,42 +411,58 @@ fn a_handoff_is_not_a_task_and_is_on_no_timeline() {
     assert_eq!(timeline(&root, &steward()).lines, []);
 }
 
-#[test]
-fn a_task_that_ended_while_it_waited_on_its_request_has_its_last_report_once() {
-    let (_d, root) = project();
-    let id = started(
-        &root,
-        &steward(),
-        &chat(2, "w"),
-        "build it",
-        "2026-09-24T10:00:00Z",
-    );
-    let sent = dispatchrecord::Ending {
+/// The reports on the lines of chat `steward()`'s one task, in order.
+fn report_lines(root: &Path) -> Vec<String> {
+    let lines = timeline(root, &steward()).lines;
+    let reports = lines.into_iter().filter(|line| line.kind == Kind::Report);
+    reports.map(|line| line.text).collect()
+}
+
+/// An ending with the report `text`, of `outcome`.
+fn sent(outcome: Outcome, text: &str) -> dispatchrecord::Ending {
+    dispatchrecord::Ending {
         report: Some(dispatchrecord::Report {
-            outcome: Outcome::Done,
-            text: "Built it.".to_owned(),
+            outcome,
+            text: text.to_owned(),
             changed: Default::default(),
             rest: Default::default(),
         }),
         usage: None,
-    };
-    let when = at("2026-09-24T10:05:00Z");
-    assert!(dispatchrecord::reported_while_waiting(&root, &id, sent, when).unwrap());
-    let record = dispatchrecord::read(&root, &id).unwrap();
-    let ending = dispatchrecord::ended_waiting(&record, 12, None, None);
-    let closed = at("2026-09-24T11:00:00Z");
-    assert!(dispatchrecord::close_as(&root, &id, ending, None, None, closed).unwrap());
+    }
+}
 
-    let lines = timeline(&root, &steward()).lines;
-    let reports: Vec<&Line> = lines
-        .iter()
-        .filter(|line| line.kind == Kind::Report)
-        .collect();
-    assert_eq!(reports.len(), 1, "{:?}", read(&lines));
-    assert!(
-        reports[0].at.starts_with("2026-09-24T10:05"),
-        "{}",
-        reports[0].at
+/// #10649, #10650: whichever way its wait ends, the last report is drawn once.
+#[test]
+fn a_task_whose_wait_is_over_has_each_report_it_sent_once_two_the_same_included() {
+    let (_d, root) = project();
+    let (asker, worker) = (steward(), chat(2, "w"));
+    let id = started(&root, &asker, &worker, "build it", "2026-09-24T10:00:00Z");
+    for when in ["2026-09-24T10:05:00Z", "2026-09-24T10:30:00Z"] {
+        let fixed = sent(Outcome::Done, "Fixed the build.");
+        assert!(dispatchrecord::reported_while_waiting(&root, &id, fixed, at(when)).unwrap());
+    }
+    let closed = at("2026-09-24T11:00:00Z");
+    assert!(dispatchrecord::wait_over(&root, &id, "It merged.", None, closed).unwrap());
+
+    assert_eq!(
+        report_lines(&root),
+        ["Fixed the build.", "Fixed the build."]
+    );
+}
+
+#[test]
+fn a_task_that_reports_the_same_twice_in_a_row_has_both_reports() {
+    let (_d, root) = project();
+    let (asker, worker) = (steward(), chat(2, "w"));
+    let id = started(&root, &asker, &worker, "build it", "2026-09-24T10:00:00Z");
+    let blocked = || sent(Outcome::Blocked, "Still blocked on the VPN.");
+    assert!(dispatchrecord::close(&root, &id, blocked(), at("2026-09-24T10:05:00Z")).unwrap());
+    let again = at("2026-09-24T10:30:00Z");
+    assert!(dispatchrecord::reported_again(&root, &id, blocked(), again).unwrap());
+
+    assert_eq!(
+        report_lines(&root),
+        ["Still blocked on the VPN.", "Still blocked on the VPN."]
     );
 }
 
