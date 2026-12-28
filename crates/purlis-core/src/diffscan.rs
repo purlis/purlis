@@ -248,11 +248,11 @@ fn held_by_the_change(repo: &Path) -> std::collections::HashSet<String> {
 /// of the work tree (`ops/purlis.toml`). A file of that name anywhere in the repository is
 /// held to the same rule.
 fn is_a_project_file(name: &str) -> bool {
-    let last = name.rsplit('/').next().unwrap_or(name);
+    let last = crate::casefold::folded(name.rsplit('/').next().unwrap_or(name));
     [crate::names::PLANE_MANIFEST, crate::names::LOCAL_SETTINGS]
         .iter()
         .flat_map(|one| std::iter::once(one.write).chain(one.reads.iter().copied()))
-        .any(|file| file.eq_ignore_ascii_case(last))
+        .any(|file| crate::casefold::folded(file) == last)
 }
 
 /// **Whether the staged `name` holds other tables a chat runs under
@@ -2639,6 +2639,8 @@ mod tests {
         testgit::run(&repo, &["add", file]);
         testgit::run(&repo, &["commit", "-q", "-m", "base"]);
         assert!(!checked(&repo).unwrap().stages_what_a_chat_runs_under);
+        // A disk that folds case opens this as the same file (#10736).
+        assert!(is_a_project_file("ops/purli\u{17f}.toml"));
 
         // Staged as the working tree holds it: a person's change, theirs to commit.
         let renamed = "schema = 1\nname = \"x\"\n[dispatch.grants]\nsteward = [\"devops\"]\n";

@@ -71,8 +71,8 @@ export function discoverRow(
             aria-describedby={ids.describedBy}
             aria-busy={running}
           >
-            <Button isDisabled={running} onPress={discover}>
-              {running ? "Discovering…" : "Discover repos"}
+            <Button pending={running} pendingSays="Discovering…" onPress={discover}>
+              Discover repos
             </Button>
             {fixed !== undefined &&
               fixed.said.map((line, at) => (

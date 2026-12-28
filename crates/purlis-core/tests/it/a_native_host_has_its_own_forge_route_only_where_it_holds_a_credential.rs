@@ -361,6 +361,10 @@ fn a_merge_waits_for_the_desktop_with_the_link_down_and_nothing_is_sent() {
     let answer = asked(&inputs, "PUT", "/repos/acme/app/pulls/7/merge");
 
     assert!(answer.contains(WAITS), "{answer}");
+    // R-158: it is told that where it runs is why.
+    let why = "Held whatever `guards.merge` says: this chat runs on a runner or a native host, \
+               where purlis carries no merge without the person.";
+    assert!(answer.contains(why), "{answer}");
     assert!(host.forge.requests().is_empty());
 }
 

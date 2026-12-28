@@ -9,9 +9,10 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use purlis_core::forge::createdbranches::{OwnedTip, Standing};
 use purlis_core::forge::proxy::listener::{
     ChatCa, Dial, Limits, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Wiring,
     serve_plain, serve_terminated,
@@ -110,8 +111,9 @@ impl Upstream for Fake {
 }
 
 /// The forge's answer for pull request 1 of `acme/app` and merge request 1 of `group/proj`: from
-/// `topic`, a branch the forge keeps once merged (#7848). Nothing else is placed.
-pub struct KeptHeads;
+/// `topic`, a branch the forge keeps once merged, at this commit once a test says it. Nothing else
+/// is placed.
+pub struct KeptHeads(Arc<OnceLock<String>>);
 
 impl ObjectRepo for KeptHeads {
     fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
@@ -125,10 +127,24 @@ impl ObjectRepo for KeptHeads {
         matches!(repo, "acme/app" | "group/proj").then(|| PullHead {
             repo: repo.to_owned(),
             branch: "topic".to_owned(),
-            oid: "1".repeat(40),
+            oid: self.0.get().cloned().unwrap_or_default(),
             deletes_on_merge: Some(false),
             number: Some(1),
             base_ref: Some("main".to_owned()),
+        })
+    }
+}
+
+/// A record that says the chat pushed every head itself, and left it at `head` once a test says it.
+fn own_push_at(
+    head: Arc<OnceLock<String>>,
+) -> impl Fn(&purlis_core::forge::createdbranches::HeadToMerge<'_>) -> Standing + Send + Sync {
+    move |_| {
+        head.get().map_or(Standing::Not(None), |tip| {
+            Standing::Own(OwnedTip {
+                tip: tip.clone(),
+                fast_forward_only: false,
+            })
         })
     }
 }
@@ -190,13 +206,16 @@ impl World {
     }
 
     /// [`Self::new`]'s repos, the proxy asking `stance` how `guards.merge` runs on each merge.
-    /// Pull request 1 of each repo is from a branch the forge keeps once merged ([`KeptHeads`]),
-    /// so a merge the route carries deletes nothing (#7848).
+    /// Pull request 1 of each repo is from a branch the chat pushed itself ([`KeptHeads`]), so a
+    /// merge pinned to it is the chat's to make (#10651).
     pub fn with_merge_stance(
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        head: Arc<OnceLock<String>>,
     ) -> Self {
+        let own = own_push_at(head.clone());
         Self::build_with(
-            ForgeProxy::new(Box::new(Creds), Box::new(KeptHeads)),
+            ForgeProxy::new(Box::new(Creds), Box::new(KeptHeads(head)))
+                .with_standing(Arc::new(own)),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
@@ -365,15 +384,19 @@ impl World {
     }
 
     /// [`Self::with_objects`], the acts that are held handed to `held`, which asks the person, as
-    /// the app wires its proxy, and `guards.merge` read from `stance`.
+    /// the app wires its proxy, and `guards.merge` read from `stance`. The chat pushed every head
+    /// itself, and left it at `head`.
     #[allow(dead_code)]
     pub fn holding_with_objects(
         objects: Box<dyn ObjectRepo>,
         held: Box<dyn purlis_core::forge::proxy::HeldSink>,
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        head: Arc<OnceLock<String>>,
     ) -> Self {
         Self::build_with(
-            ForgeProxy::new(Box::new(Creds), objects).with_held(held),
+            ForgeProxy::new(Box::new(Creds), objects)
+                .with_held(held)
+                .with_standing(Arc::new(own_push_at(head))),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
@@ -506,8 +529,11 @@ impl World {
                     "chat-listener",
                     head,
                     &|owner| {
-                        purlis_core::dispatchrecord::task_on(
-                            stands_dispatches.as_ref()?,
+                        let Some(project) = stands_dispatches.as_ref() else {
+                            return purlis_core::dispatchrecord::Link::Unsaid;
+                        };
+                        purlis_core::dispatchrecord::link_on(
+                            project,
                             "chat-listener",
                             owner,
                             head.branch,

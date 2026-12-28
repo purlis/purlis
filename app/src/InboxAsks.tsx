@@ -38,6 +38,7 @@ import { blankOf, marksIn, markOf } from "./invisible";
 import { AskWrites } from "./AskWrites";
 import { LoginSite, useTypedSite } from "./LoginSite";
 import { RunFacts, SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { AskDecision, REASON_TYPED_MOST, waysOf } from "./AskDecision";
 import { RuleOffer, ruleMadeOf } from "./AskRules";
 import { SecretFillSite } from "./SecretFillNotice";
@@ -874,7 +875,9 @@ export function Ask({
       )
       .then(({ refused, live, opened, said: answeredSaid, allowedList }) => {
         if (refused !== undefined) {
-          setSaid(refused);
+          // A secret's box gave its value up as it was read: the ask waits on, and says to type
+          // it again, as the start dialog's does (#5902).
+          setSaid(got === undefined ? refused : refusedSaid(refused, typedIn(got), option));
           return;
         }
         // A dialog of the window's was opened, where the person decides (qw356): the ask

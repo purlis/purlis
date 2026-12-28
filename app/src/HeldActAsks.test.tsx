@@ -186,7 +186,7 @@ describe("a press that is still running (#10789)", () => {
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
     const busy = busyButton();
     // It only reads the forge again: nothing is pushed yet.
-    expect(busy).toHaveTextContent(/^Checking…$/);
+    await waitFor(() => expect(busy).toHaveTextContent(/^Checking…$/));
     expect(busy).toHaveAttribute("aria-disabled", "true");
     expect(busy).toHaveFocus();
     await user.click(busy);
@@ -201,7 +201,7 @@ describe("a press that is still running (#10789)", () => {
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
     await user.click(await screen.findByRole("button", { name: "Yes, push the branch" }));
     const busy = busyButton();
-    expect(busy).toHaveTextContent(/^Pushing…$/);
+    await waitFor(() => expect(busy).toHaveTextContent(/^Pushing…$/));
     expect(screen.queryByText(/Working for/)).toBeNull();
     expect(await screen.findByText(/^Working for \d+ s\.$/, {}, { timeout: 4_000 })).toBeTruthy();
     // The button's own words never change with the time.

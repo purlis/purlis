@@ -73,7 +73,7 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Lineage, TaskOn, lineage_of, task_on};
+pub use lineage::{Lineage, Link, TaskOn, lineage_of, link_on, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -1433,6 +1433,39 @@ pub fn reported_while_waiting(
             },
         );
         true
+    })
+}
+
+/// **The wait of task `id` on its request is over** (#10650): its record ends at `now` with the
+/// last report it kept while it waited ([`reported_while_waiting`]), moved out of
+/// [`Record::earlier`], or with `otherwise`, purlis's words, where it kept none. Nothing on it
+/// says how the request ended. `false` for a record that is not there, has ended or is not a
+/// task's.
+pub fn wait_over(
+    root: &Path,
+    id: &str,
+    otherwise: &str,
+    usage: Option<Usage>,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.mode != Mode::Task || !record.running() {
+            return false;
+        }
+        let report = record.earlier.pop().map_or_else(
+            || Report {
+                outcome: Outcome::Done,
+                text: otherwise.to_owned(),
+                changed: Changed::default(),
+                rest: Default::default(),
+            },
+            |last| last.report,
+        );
+        let ending = Ending {
+            report: Some(report),
+            usage,
+        };
+        end(record, ending, None, None, now)
     })
 }
 
@@ -2884,7 +2917,8 @@ pub fn lineage_merges_under(
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the
 /// branch its ended direct child `child` was cut**: [`ended_child_branch`] over the project's
-/// dispatch records, and only while lineage is allowed ([`task_on`]). **A record file that does
+/// dispatch records, where `parent` is above `child` ([`above`]: never a task the person gave from
+/// its tab), and only while lineage is allowed ([`task_on`]). **A record file that does
 /// not read as a record and names the child counts as the child still running** ([`unread`]), and
 /// so does one that cannot be opened, whatever it would have named. The production callers are the
 /// route's tip closure (`forgeroute`'s `own_tip`) and its `name_hold`.

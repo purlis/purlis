@@ -7,14 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import type { StartOptions, StartRunsOn } from "./bindings";
-import {
-  ON_A_POOL_LOCK,
-  StartChat,
-  pickerAnswerUnsent,
-  refusedSaid,
-  typedIn,
-  type RunsOnInPicker,
-} from "./StartChat";
+import { ON_A_POOL_LOCK, StartChat, pickerAnswerUnsent, type RunsOnInPicker } from "./StartChat";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { profileCommand, profilePage } from "./settings/profileAddress";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ChatsHere, fixedChats } from "./chatState";

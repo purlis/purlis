@@ -1999,6 +1999,8 @@ enum Wake {
     Typed(u32),
     /// A task waiting on its request may be at rest: it is hibernated (#10641).
     Rest(u32),
+    /// The merge watch is told which requests tasks wait on now (#10650).
+    Requests,
 }
 
 thread_local! {
@@ -2051,6 +2053,7 @@ fn wake_now(held: &Held, wake: Wake) {
         }
         Wake::Typed(chat) => held.deliver_held(chat),
         Wake::Rest(chat) => rests(held, chat),
+        Wake::Requests => crate::requestends::told_now(held),
     }
 }
 
@@ -2085,7 +2088,7 @@ fn told_awake(held: &Held, chat: u32) -> bool {
 
 /// Task `task`'s record of who dispatched it and the number of the request it waits on, where it
 /// waits on one (#10636).
-fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
+pub(crate) fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
     let from = held.chats().handed_from(task)?;
     let request = from.report.request()?;
     (from.mode == Mode::Task).then_some((from, request))
@@ -2487,6 +2490,44 @@ pub(crate) fn program_stopped(held: &Held, task: u32, below: Vec<String>) {
         ledger.landed(from.chat, dispatched::Landed::StoppedWaiting(task));
     }
     wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
+}
+
+/// [`crate::requestends::told_now`], on a thread of its own.
+pub(crate) fn requests_told_later(held: &Held) {
+    woken_later(held, Wake::Requests);
+}
+
+/// **The request task `task` waited on ended** (#10650): its program is set to end
+/// ([`purlis_core::dispatched::Ledger::wait_over`]). Answers whether a turn of it is under way,
+/// which it ends with. Under the caller's hold of the lock a report is taken under.
+pub(crate) fn wait_over(held: &Held, task: u32) -> bool {
+    let (seen, asleep) = (seen(held, task), hibernated_or_in_flight(held, task));
+    held.tasks().ledger().wait_over(task, seen, asleep)
+}
+
+/// **The chat that asked for task `word.chat` is told its request ended** (#10650), where it is
+/// open: purlis's own note, for its next turn, and its line where it takes one. The task, unless
+/// it is `in_a_turn`, is looked at to end once it has had its moment.
+pub(crate) fn request_ended(
+    held: &Held,
+    from: &HandedFrom,
+    word: purlis_core::requestended::Word,
+    in_a_turn: bool,
+) {
+    let task = word.chat;
+    if held.chats().recorded_chat(from.chat).is_some() {
+        {
+            let mut ledger = held.tasks().ledger();
+            ledger.talk.request_ended_word(from.chat, word);
+            ledger.landed(from.chat, dispatched::Landed::RequestEnded(task));
+        }
+        wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
+    }
+    held.tasks().changed();
+    if !in_a_turn {
+        let moment = dispatched::A_TURN_SETTLES_WITHIN;
+        end_look_after(held, task, moment, Looked::WaitedOut);
+    }
 }
 
 /// Whether chat `chat` is hibernated, or its act of hibernation is in flight.
@@ -4425,9 +4466,7 @@ pub fn from_a_phone(
         };
     }
     if let Some(why) = takes_none_from_a_phone(held, chat) {
-        return AskOutcome::Refused {
-            why: why.to_owned(),
-        };
+        return AskOutcome::Refused { why };
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
     let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
@@ -4467,46 +4506,56 @@ pub fn from_a_phone(
 /// 2026-12-26). Read from the keys followed on this computer, never from what the terminal shows.
 /// The chat itself takes the person's own line there all the same, which is what each refusal says
 /// to send.
-fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
+fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
     if hibernated_or_in_flight(held, chat) {
         return Some(
             "this chat is hibernated, so nothing was sent. Resume it on your computer, then send \
-             it again",
+             it again"
+                .to_owned(),
         );
     }
     if held.stopping().in_its_last_turn(chat) {
-        return Some("this chat is being stopped, so nothing was sent");
+        return Some("this chat is being stopped, so nothing was sent".to_owned());
     }
     if seen(held, chat).ended {
         return Some(
             "this chat's program has ended, so nothing was sent. Start it again on your \
-             computer, then send it again",
+             computer, then send it again"
+                .to_owned(),
         );
     }
-    match held.closing().left_in_prompt(chat) {
-        InPrompt::Nothing => None,
-        InPrompt::Words => Some(
+    let (left, cause) = held.closing().left_in_prompt_and_why(chat);
+    let why = match left {
+        InPrompt::Nothing => return None,
+        InPrompt::Words => {
             "this chat has words not sent on your computer, so nothing was sent. Open the chat \
-             there and press Enter to send them or Backspace to delete them, then send it again",
-        ),
+             there and press Enter to send them or Backspace to delete them, then send it again"
+        }
         // Backspace takes back the person's own words, and never says that this went.
-        InPrompt::PutThere => Some(
+        InPrompt::PutThere => {
             "this chat has a prompt waiting to be sent on your computer, so nothing was sent. \
              Open the chat there and press Enter to send it or Ctrl+C to clear it, then send \
-             yours again",
-        ),
-        InPrompt::NotSeen => Some(
+             yours again"
+        }
+        InPrompt::NotSeen => {
             "after a restart purlis does not know what is typed in this chat on your computer, so \
-             nothing was sent. Open the chat there and send it a message, then send yours again",
-        ),
+             nothing was sent. Open the chat there and send it a message, then send yours again"
+        }
         // Only a line sent there, and its turn, make it known again.
-        InPrompt::NotKnown => Some(
-            "purlis can't tell whether this chat's prompt is empty on your computer, so nothing \
-             was sent. Open the chat there, finish what is open there and send it a message, \
-             then send yours again. If it is still refused, send one more there once the chat has \
-             been at rest for a minute",
-        ),
-    }
+        InPrompt::NotKnown => return Some(not_known(cause)),
+    };
+    Some(why.to_owned())
+}
+
+/// What a phone is told of a chat whose prompt is not known to be empty: why, and what makes it
+/// known. **Within the 200 characters the session host keeps of a refusal**, so what to do is
+/// never what is cut.
+pub(crate) fn not_known(cause: crate::smartclose::Unsure) -> String {
+    format!(
+        "Nothing was sent: the prompt may not be empty, as {}. {}.",
+        cause.said(),
+        cause.cleared_by()
+    )
 }
 
 /// How long a message from a phone waits for its chat's hook to take it: well inside the host's
@@ -4804,8 +4853,13 @@ fn heard_now(held: &Held, report: &Report) {
         report.chat,
         report.event == Event::Stop && report.agent.is_none(),
     );
-    // A helper's turn takes no line the person sent the chat.
-    if report.agent.is_none() {
+    // **A turn counts for the prompt only where the chat's own run began it**: a helper's takes no
+    // line the person sent the chat, and nor does one the board does not follow.
+    let speaker = purlis_core::hookwire::Speaker {
+        pid: report.pid,
+        conversation: report.conversation.clone(),
+    };
+    if report.agent.is_none() && held.hooks().board().spoken_by(report.chat, &speaker) {
         let now = std::time::Instant::now();
         match report.event {
             Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),
@@ -5264,6 +5318,8 @@ pub fn moved(held: &Held, chat: u32) {
     }
     // A task that reported, or ended, may leave room for a tell that waits for it (#10646).
     room_later(held);
+    // And its report may have started it waiting on its request (#10650).
+    crate::requestends::told_later(held);
     held.tasks().changed();
 }
 
@@ -5309,6 +5365,7 @@ pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
         never_woken(held, &gone.key);
     }
     room_later(held);
+    crate::requestends::told_later(held);
     held.tasks().changed();
 }
 

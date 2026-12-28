@@ -282,6 +282,7 @@ mod personcommands;
 mod reposacts;
 mod reposevents;
 mod reposmodel;
+mod requestends;
 mod restored;
 mod restoring;
 #[cfg(unix)]

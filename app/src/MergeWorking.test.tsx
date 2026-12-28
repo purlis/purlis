@@ -173,7 +173,7 @@ describe("the words of a held merge's press follow what is under way (#10789)", 
     await settled();
     await user.click(screen.getByRole("button", { name: label }));
     await waitFor(() => expect(working()).toHaveLength(1));
-    expect(working()[0]).toHaveTextContent(/^Checking…$/);
+    await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking…$/));
 
     act(() => core.read());
     await screen.findByRole("button", { name: "Cancel" });
@@ -182,7 +182,7 @@ describe("the words of a held merge's press follow what is under way (#10789)", 
     const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
     await user.click(sure);
     await waitFor(() => expect(working()).toEqual([sure]));
-    expect(sure).toHaveTextContent(new RegExp(`^${doing}$`));
+    await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
   });
 });

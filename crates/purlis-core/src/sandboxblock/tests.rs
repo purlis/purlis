@@ -3262,3 +3262,27 @@ fn a_name_a_package_ships_is_not_held_where_a_chat_writes_packages() {
     }
     assert!(held("/srv/node_modules/plane", "repo/.husky/_", true));
 }
+
+/// #10736: a refusal names the path as the chat spelled it, so a held name is known by any letter a
+/// disk that folds case takes for its own, and by no other.
+#[test]
+fn a_held_name_is_known_under_every_spelling_a_case_folding_disk_takes() {
+    let held = |name: &str| is_planted(&Path::new("web").join(name));
+    for planted in crate::sandbox::PLANTED
+        .iter()
+        .filter(|it| !it.path.contains("**"))
+    {
+        let name = planted.path.replace('*', "local");
+        assert!(held(&name), "{name}");
+        assert!(held(&name.to_uppercase()), "{name}, in capitals");
+        for spelled in crate::casefold::spelled_alike(&name) {
+            assert!(held(&spelled), "{spelled}");
+        }
+    }
+    assert!(!held("m\u{131}se.toml"));
+    let way = way_out(
+        Path::new("/Users/dev/plane/workspaces/alpha/repo/MI\u{17f}E.toml"),
+        Path::new(ROOT),
+    );
+    assert!(way.is_some_and(|way| way.contains("mise runs")));
+}
