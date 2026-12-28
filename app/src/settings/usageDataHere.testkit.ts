@@ -64,6 +64,8 @@ export type Core = {
   answers: boolean[];
   /** Why it keeps no answer, while it does not. */
   fails?: string;
+  /** Why a no it kept is still answered as a failure, without the IDs it deleted. */
+  keptButFails?: string;
   /** Why it cannot say what it holds, while it cannot. */
   unread?: string;
 };
@@ -87,6 +89,7 @@ export function standIn(held: Partial<Core> = {}): Core {
       }
       const { id, previous_ids } = core.usage;
       core.usage = usage("said_no");
+      if (core.keptButFails !== undefined) throw core.keptButFails;
       return id === null ? previous_ids : [...previous_ids, id];
     }
     return null;

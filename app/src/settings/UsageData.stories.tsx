@@ -79,10 +79,15 @@ export const Unanswered: Story = {
   },
 };
 
-/** **On**: what waits and every send are listed; Enter opens a send's exact bytes, Esc closes. */
+/** **On**: what waits and every send are listed; Enter opens the exact bytes of each, Esc closes. */
 export const On: Story = {
   parameters: { core: { usage: ON } },
   play: async ({ canvas, userEvent }) => {
+    const next = await canvas.findByRole("grid", { name: "Waiting to be sent" });
+    await takesTheKeyboard(within(next).getByRole("row"), "the next send");
+    await userEvent.keyboard("{Enter}");
+    await dialogs().findByRole("dialog", { name: "Waiting to be sent" });
+    await closedByEsc(userEvent.keyboard);
     const list = await canvas.findByRole("grid", { name: "Sent from this computer" });
     await takesTheKeyboard(within(list).getAllByRole("row")[1], "a send");
     await userEvent.keyboard("{Enter}");
@@ -93,12 +98,19 @@ export const On: Story = {
   },
 };
 
-/** **On, with nothing recorded yet**: both lists say so. */
+/** **On, with nothing recorded yet**: both lists say so, and Enter opens a sample's bytes. */
 export const NothingYet: Story = {
   parameters: { core: { usage: usage("yes", { id: ID }) } },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, userEvent }) => {
     await expect(await canvas.findByText("Nothing is waiting to be sent.")).toBeVisible();
     await expect(canvas.getByText("Nothing has been sent from this computer.")).toBeVisible();
+    await takesTheKeyboard(
+      canvas.getByRole("button", { name: "See exactly what's sent…" }),
+      "See exactly what's sent…",
+    );
+    await userEvent.keyboard("{Enter}");
+    await dialogs().findByRole("dialog", { name: "What usage data sends" });
+    await closedByEsc(userEvent.keyboard);
   },
 };
 
@@ -113,7 +125,7 @@ export const Off: Story = {
 
 /** **Turned off**: one key stops it, and only then are the deleted IDs offered, once. */
 export const TurnedOff: Story = {
-  parameters: { core: { usage: ON } },
+  parameters: { core: { usage: ON }, screenshot: "page" },
   play: async ({ canvas, userEvent }) => {
     await waitFor(() => expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked());
     await takesTheKeyboard(canvas.getByRole("radio", { name: "Send" }), "Send");
@@ -128,7 +140,7 @@ export const TurnedOff: Story = {
 
 /** **Delete my data**: every ID with its Copy and where to write; Esc closes, nothing changed. */
 export const DeleteMyData: Story = {
-  parameters: { core: { usage: ON } },
+  parameters: { core: { usage: ON }, screenshot: "page" },
   play: async ({ canvas, userEvent }) => {
     const button = canvas.getByRole("button", { name: "Delete my data…" });
     await waitFor(() => expect(button).toBeEnabled());
@@ -151,7 +163,7 @@ export const HeldByDoNotTrack: Story = {
     core: { usage: usage("do_not_track", { id: ID, waiting: WAITING, sent: SENT }) },
   },
   play: async ({ canvas, userEvent }) => {
-    await expect(await canvas.findByText(/It wins over your answer/)).toBeVisible();
+    await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await takesTheKeyboard(canvas.getByRole("radio", { name: "Send" }), "Send");
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(core.answers).toEqual([false]));
@@ -163,7 +175,7 @@ export const HeldByDoNotTrack: Story = {
 export const DoNotTrackUnanswered: Story = {
   parameters: { core: { usage: usage("not_answered", {}, true) } },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText(/It wins over your answer/)).toBeVisible();
+    await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
   },
 };

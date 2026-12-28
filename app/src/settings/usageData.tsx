@@ -6,6 +6,7 @@ import { USAGE_DATA_ALSO } from "./catalogue";
 import type { LiveSetting, SettingsGroup } from "./groups";
 import {
   DeleteMyData,
+  DO_NOT_TRACK_SAYS,
   heldByDoNotTrack,
   UsageDataAnswer,
   UsageDataSample,
@@ -22,11 +23,9 @@ import { useUsageDataHere } from "./usageDataHere";
  * Turning it off is one press: it stops and is deleted at once, and only then is the person
  * offered the deleted IDs, which are the one way to have what was already sent deleted.
  */
-export const USAGE_DATA_GROUP = "you.usage";
-
 export function usageDataGroup(): SettingsGroup {
   return {
-    id: USAGE_DATA_GROUP,
+    id: "you.usage",
     label: "Usage data",
     help: "Which main features you use and where you got stuck, if you say so. Nothing is sent before you choose.",
     also: USAGE_DATA_ALSO,
@@ -42,10 +41,7 @@ const ADDRESS_SAYS =
   "PostHog sees your IP address when purlis connects. It is not stored, and not used to find where you are.";
 
 /** What holds the answer while `DO_NOT_TRACK` is set. */
-const HELD = {
-  label: "DO_NOT_TRACK",
-  says: "Nothing is sent: DO_NOT_TRACK is set where purlis was started, and it wins over your answer here.",
-};
+const HELD = { label: "DO_NOT_TRACK", says: DO_NOT_TRACK_SAYS };
 
 const answer: LiveSetting = {
   id: "you.usage.answer",
@@ -91,7 +87,7 @@ const sentList: LiveSetting = {
 const deleteMyData: LiveSetting = {
   id: "you.usage.delete",
   label: "Delete my data",
-  help: "Gives you your ID and where to write, to have what was sent deleted.",
+  help: "Gives you your ID and where to write, to have what was sent deleted. Choosing Don't send deletes the ID here.",
   writes: "nothing",
   useControl: () => ({ grouped: true, control: (ids) => <DeleteMyData ids={ids} /> }),
 };

@@ -8,6 +8,7 @@ import { clearMocks } from "@tauri-apps/api/mocks";
 import { LiveRow, ShownWhile } from "./SettingsTab";
 import type { LiveSetting } from "./groups";
 import { usageDataGroup } from "./usageData";
+import { answerHere } from "./usageDataHere";
 import { ID, OLD_ID, SENT, standIn, usage, WAITING, type Core } from "./usageDataHere.testkit";
 
 /**
@@ -97,8 +98,8 @@ describe("why nothing is sent", () => {
 
   it("names DO_NOT_TRACK over a yes, which can still be taken back", async () => {
     const core = open({ usage: usage("do_not_track", { id: ID }) });
-    expect(await screen.findByText(/It wins over your answer/)).toBeInTheDocument();
-    expect(screen.getAllByText("DO_NOT_TRACK")).not.toHaveLength(0);
+    expect(await screen.findByText("Usage data is off")).toBeInTheDocument();
+    expect(screen.getAllByText(/DO_NOT_TRACK is set where purlis was started/)[0]).toBeVisible();
     await chosen("Send");
 
     await userEvent.click(radio("Don't send"));
@@ -108,7 +109,7 @@ describe("why nothing is sent", () => {
 
   it("names DO_NOT_TRACK before any answer, and takes no yes under it", async () => {
     open({ usage: usage("not_answered", {}, true) });
-    expect(await screen.findByText(/It wins over your answer/)).toBeInTheDocument();
+    expect(await screen.findByText("Usage data is off")).toBeInTheDocument();
     expect(radio("Send")).toBeDisabled();
   });
 
@@ -169,7 +170,7 @@ describe("having what was sent deleted", () => {
     await user.click(button());
     const dialog = await screen.findByRole("dialog", { name: "Delete my data" });
     expect(bytesIn(dialog, "Your IDs")).toBe(`${OLD_ID}\n${ID}`);
-    await user.click(within(dialog).getByRole("button", { name: /^Copy: / }));
+    await user.click(within(dialog).getByRole("button", { name: `Copy: ${OLD_ID}` }));
     expect(await navigator.clipboard.readText()).toBe(`${OLD_ID}\n${ID}`);
     expect(within(dialog).getByText("Write to")).toBeInTheDocument();
     expect(core.answers).toEqual([]);
@@ -197,7 +198,8 @@ describe("having what was sent deleted", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByText("Nothing is waiting to be sent.")).toBeInTheDocument();
-    expect(screen.getByText("Nothing has been sent from this computer.")).toBeInTheDocument();
+    // What was sent did leave: only the list of it is gone.
+    expect(screen.queryByText(/Nothing has been sent/)).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(ID);
     expect(button()).toBeDisabled();
     // Held in memory alone: the window's own stores never had them.
@@ -212,6 +214,35 @@ describe("having what was sent deleted", () => {
     cleanup();
     render(<LiveRow setting={usageDataGroup().settings[0] as LiveSetting} />);
     expect(await screen.findByRole("dialog", { name: "Usage data is off" })).toBeInTheDocument();
+  });
+
+  it("offers the IDs it had shown where a no was kept but not told", async () => {
+    open({
+      usage: usage("yes", { id: ID, previous_ids: [OLD_ID], sent: SENT }),
+      keptButFails: "The sent list could not be deleted.",
+    });
+    await chosen("Send");
+    await userEvent.click(radio("Don't send"));
+    const offer = await screen.findByRole("dialog", { name: "Usage data is off" });
+    expect(bytesIn(offer, "Your IDs")).toBe(`${OLD_ID}\n${ID}`);
+  });
+
+  it("takes no Send while a no is being kept, so its offer never speaks over a yes", async () => {
+    const core = open({ usage: usage("yes", { id: ID }) });
+    await chosen("Send");
+    void answerHere(false);
+    await answerHere(true);
+    await screen.findByRole("dialog", { name: "Usage data is off" });
+    expect(core.answers).toEqual([false]);
+  });
+
+  it("takes a no given while a yes is being kept", async () => {
+    const core = open({ usage: usage("not_answered") });
+    await settled();
+    void answerHere(true);
+    await answerHere(false);
+    await chosen("Don't send");
+    expect(core.answers).toEqual([true, false]);
   });
 
   it("offers nothing after a no from someone who never had an ID", async () => {

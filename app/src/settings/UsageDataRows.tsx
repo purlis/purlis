@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { UsageDataSent } from "../bindings";
 import { Button } from "../ui/button/Button";
 import { Card, CardTitle } from "../ui/card/Card";
@@ -12,7 +12,13 @@ import { List, ListRow } from "../ui/list/List";
 import { RowDescription, RowLabel } from "../ui/list/Row";
 import { Choice, type RowIds } from "./components";
 import { when } from "./SentReports";
-import { answerHere, forgetDeletedIds, useUsageDataHere, type Standing } from "./usageDataHere";
+import {
+  answerHere,
+  forgetDeletedIds,
+  idsOf,
+  useUsageDataHere,
+  type Standing,
+} from "./usageDataHere";
 
 /** The controls of You › Usage data (#10708, `usageData.tsx`). */
 
@@ -21,7 +27,7 @@ import { answerHere, forgetDeletedIds, useUsageDataHere, type Standing } from ".
  * is not in the repository yet, and this stands in for it. It has to be here before any build has
  * a recipient (#10717 checks that it receives mail).
  */
-export const DELETION_ADDRESS = "To be completed: the address to write to";
+const DELETION_ADDRESS = "To be completed: the address to write to";
 
 /** Whether `DO_NOT_TRACK` is why nothing is sent: over a yes, or before an answer is asked for. */
 export function heldByDoNotTrack({ sends, question }: Standing): boolean {
@@ -31,22 +37,20 @@ export function heldByDoNotTrack({ sends, question }: Standing): boolean {
   );
 }
 
+export const DO_NOT_TRACK_SAYS =
+  "DO_NOT_TRACK is set where purlis was started, and it wins over any answer here. To change that, unset it and start purlis again.";
+
 /** Why nothing is sent, where that is not the person's own answer. */
-function whyNot(standing: Standing): { title: string; says: ReactNode } | undefined {
+function whyNot(standing: Standing): { title: string; says: string } | undefined {
   if (standing.sends === "no_recipient")
     return {
       title: "This build cannot send usage data",
-      says: "It has nobody to send it to, so nothing is kept or sent, whatever you choose.",
+      says: "It has nobody to send it to, so it sends nothing, whatever you choose.",
     };
   if (heldByDoNotTrack(standing))
     return {
       title: "Usage data is off",
-      says: (
-        <>
-          <code className="ui-text-code">DO_NOT_TRACK</code> is set where purlis was started. It
-          wins over your answer. Unset it and start purlis again to use your answer.
-        </>
-      ),
+      says: DO_NOT_TRACK_SAYS,
     };
   if (standing.sends === "other_terms")
     return {
@@ -83,7 +87,7 @@ export function UsageDataAnswer({ ids }: { ids: RowIds }) {
         kind="radio"
         ids={ids}
         options={[
-          { value: "send", label: "Send", disabled: noYes },
+          { value: "send", label: "Send", disabled: noYes, title: noYes ? why?.says : undefined },
           { value: "dont", label: "Don't send" },
         ]}
         value={value === undefined ? undefined : value ? "send" : "dont"}
@@ -110,7 +114,7 @@ function DeletedIdsOffer({ ids }: { ids: readonly string[] }) {
   return (
     <Dialog
       title="Usage data is off"
-      description={`Nothing more is sent, and what was waiting is deleted. To have what was already sent deleted too, write to purlis with ${these}.`}
+      description={`Nothing more is sent, and what was waiting is deleted. To have anything already sent deleted too, write to purlis with ${these}.`}
       onClose={forgetDeletedIds}
       initialFocus="dialog"
       cancel={{ children: "Close" }}
@@ -127,8 +131,7 @@ function DeletedIdsOffer({ ids }: { ids: readonly string[] }) {
 export function DeleteMyData({ ids }: { ids: RowIds }) {
   const { standing } = useUsageDataHere();
   const [open, setOpen] = useState(false);
-  // Oldest first, as a no answers them.
-  const mine = standing ? [...standing.previous_ids, ...(standing.id ? [standing.id] : [])] : [];
+  const mine = idsOf(standing);
   const [these, find] = mine.length > 1 ? ["these IDs", "They are"] : ["this ID", "It is"];
   return (
     <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
@@ -159,7 +162,13 @@ export function UsageDataSample({ ids }: { ids: RowIds }) {
   return (
     <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
       {sample === undefined ? (
-        <NothingToShow none="This build sends nothing, so it has no sample." />
+        <NothingToShow
+          none={
+            standing?.sends === "no_recipient"
+              ? "This build sends nothing, so it has no sample."
+              : "purlis could not make a sample to show."
+          }
+        />
       ) : (
         <Button onPress={() => setOpen(true)}>See exactly what's sent…</Button>
       )}
@@ -185,7 +194,7 @@ function NothingToShow({ none }: { none: string }) {
       ? none
       : unread === undefined
         ? "Reading usage data…"
-        : "Usage data on this machine could not be read.";
+        : "Usage data could not be read.";
   return <EmptyState variant="panel" headline={headline} />;
 }
 
@@ -212,7 +221,11 @@ export function UsageDataWaits({ ids }: { ids: RowIds }) {
       {open && bytes && (
         <Bytes
           title="Waiting to be sent"
-          says="Exactly what the next send holds now."
+          says={
+            standing.sends === "yes"
+              ? "Exactly what the next send holds now."
+              : "Exactly what waits. Nothing is sent now."
+          }
           bytes={bytes}
           onClose={() => setOpen(false)}
         />
@@ -237,7 +250,13 @@ export function UsageDataSends({ ids }: { ids: RowIds }) {
           ))}
         </List>
       ) : (
-        <NothingToShow none="Nothing has been sent from this computer." />
+        <NothingToShow
+          none={
+            standing?.sends === "said_no"
+              ? "Don't send keeps no list of what was sent."
+              : "Nothing has been sent from this computer."
+          }
+        />
       )}
       {open && (
         <Bytes
