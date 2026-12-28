@@ -34,6 +34,12 @@
 //! them, and neither does a chat of another project with the same id; the route refuses every
 //! update it makes to such a branch: the person pushes it.
 //!
+//! **A give is the one other line that makes an owner** (#10658, [`record_give`]): it names its
+//! receiver as the `chat`, says who gave the branch and whose it was ([`Given`]), and has no `via`.
+//! The receiver is the head owner from then on, and neither the giver nor the old owner is. A
+//! build from before gives reads the line as the receiver's with no `via`: one that may only add,
+//! and that no lineage counts. No name is inherited by it: it is an act of a chat, written down.
+//!
 //! **One exception: the parent of an ended task, on the branch purlis cut for it** (ADR 0128,
 //! amended 2026-11-24). The parent may take up the branch of its *direct* child, in the same
 //! workspace, run by the same persona, whose task has ended, and only the branch purlis cut for
@@ -61,7 +67,10 @@
 //! owned by nobody. A line whose `tip` is not a full commit id (missing, empty or garbled) leaves
 //! the branch with no tip to match, so every update to it is refused. A line that does not parse
 //! as JSON is skipped; what an update needs is a tip that line would have had to supply, so the
-//! worst a skipped line does is leave an older tip that the forge itself no longer holds. **A merge
+//! worst a skipped line does is leave an older tip that the forge itself no longer holds. **Not so
+//! for a give**, which leaves the tip where it was: skipped, it would leave the old owner standing
+//! at the forge's own tip. So a give that does not read whole is never skipped: the branch is
+//! nobody's and its name is held, until its next push or `gone` line ([`standing`]). **A merge
 //! skips none** ([`merge_standing`]): a line after the branch's last push that does not read may
 //! be a newer push of it, so the branch is nobody's until its next push is recorded (#10651).
 
@@ -103,6 +112,14 @@ pub struct CreatedBranch {
 
 #[derive(Serialize, Deserialize)]
 struct Line {
+    /// Present on a give alone, which has no `via`. **Written first**, so a line torn anywhere
+    /// past this key still says it was a give ([`GIVEN_KEY`]).
+    #[serde(
+        default,
+        deserialize_with = "given_or_damaged",
+        skip_serializing_if = "Option::is_none"
+    )]
+    given: Option<GivenRead>,
     /// Absent in a line written before the plane's project id was a key: no project owns it.
     #[serde(default)]
     project_id: Option<String>,
@@ -148,6 +165,35 @@ pub struct Given {
     pub by: String,
     /// The head owner it was given from.
     pub from: String,
+}
+
+impl Given {
+    fn names_both(&self) -> bool {
+        !self.by.is_empty() && !self.from.is_empty()
+    }
+}
+
+/// A line's `given`, as it read. A key that is there and does not read as a [`Given`] is damage,
+/// never a line without the key.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum GivenRead {
+    Whole(Given),
+    Damaged,
+}
+
+/// How the key of a give is spelled in the file. A quote inside a JSON string is escaped, so no
+/// name a line holds can spell it.
+const GIVEN_KEY: &str = r#""given":"#;
+
+fn given_or_damaged<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<GivenRead>, D::Error> {
+    let value = serde_json::Value::deserialize(de)?;
+    Ok(Some(match serde_json::from_value::<Given>(value) {
+        Ok(given) if given.names_both() => GivenRead::Whole(given),
+        _ => GivenRead::Damaged,
+    }))
 }
 
 fn append(config_root: &Path, lines: &[Line]) -> io::Result<()> {
@@ -221,6 +267,7 @@ pub fn record_via(
                 _ => via,
             };
             Line {
+                given: None,
                 project_id: Some(project_id.to_owned()),
                 chat: chat.to_owned(),
                 host: c.host.clone(),
@@ -236,15 +283,36 @@ pub fn record_via(
     append(config_root, &lines)
 }
 
-/// Records that `given.by` gave `branch` to the chat `to`.
+/// Records that `given.by` gave `branch`, at its `tip`, to the chat `to` of the project
+/// `project_id`: `to` is the head owner from this line on. **Whether the give may be made is the
+/// caller's to have settled**; this only writes it down. A give that would make no owner (a name
+/// missing, no repo id, a tip that is no commit id) is refused, and writes nothing.
 pub fn record_give(
-    _config_root: &Path,
-    _project_id: &str,
-    _to: &str,
-    _given: &Given,
-    _branch: &CreatedBranch,
+    config_root: &Path,
+    project_id: &str,
+    to: &str,
+    given: &Given,
+    branch: &CreatedBranch,
 ) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+    let line = Line {
+        given: Some(GivenRead::Whole(given.clone())),
+        project_id: Some(project_id.to_owned()),
+        chat: to.to_owned(),
+        host: branch.host.clone(),
+        repo: branch.repo.clone(),
+        repo_id: branch.repo_id,
+        branch: branch.branch.clone(),
+        tip: branch.tip.clone(),
+        gone: false,
+        via: None,
+    };
+    if !given.names_both() || is_damaged_give(&line) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the give names no owner, giver, repo id or commit",
+        ));
+    }
+    append(config_root, &[line])
 }
 
 /// Ends `chat`'s record of each of `gone`, in the project `project_id`: the forge's advertisement,
@@ -265,6 +333,7 @@ pub fn forget(
         .iter()
         .filter(|c| c.repo_id.is_some())
         .map(|c| Line {
+            given: None,
             project_id: Some(project_id.to_owned()),
             chat: chat.to_owned(),
             host: c.host.clone(),
@@ -443,12 +512,9 @@ fn decided(
         .into_iter()
         .map(|(branch, line)| {
             let tip = line
-                .filter(|l| {
-                    l.project_id.as_deref() == Some(project_id)
-                        && l.chat == chat
-                        && is_commit_id(&l.tip)
-                })
-                .map(|l| l.tip.to_ascii_lowercase());
+                .and_then(|l| owner_in(&l))
+                .filter(|o| o.project == project_id && o.chat == chat)
+                .map(|o| o.tip);
             (branch, tip)
         })
         .collect()
@@ -460,6 +526,9 @@ fn decided(
 /// line's project and chat must be the `gone` line's, so a chat whose route read the forge while
 /// a merge had deleted the name never ends the record of a chat the name has passed to since. A
 /// `gone` line with no chat (written before the key) ends whichever line stands.
+///
+/// **A give that does not read whole stands as damage** ([`is_damaged_give`]), so no line under it
+/// makes an owner. One that does not say its branch damages every branch's line before it.
 fn standing(
     text: &str,
     host: &str,
@@ -468,7 +537,20 @@ fn standing(
 ) -> Vec<(String, Option<Line>)> {
     let mut standing: Vec<(String, Option<Line>)> = Vec::new();
     for line in text.lines() {
-        let Ok(line) = serde_json::from_str::<Line>(line) else {
+        let read = serde_json::from_str::<Line>(line).ok();
+        let names_a_give = match &read {
+            Some(line) => line.given.is_some() && line.repo_id.is_none(),
+            None => line.contains(GIVEN_KEY),
+        };
+        if names_a_give {
+            for (_, stands) in &mut standing {
+                if let Some(stands) = stands {
+                    stands.given = Some(GivenRead::Damaged);
+                }
+            }
+            continue;
+        }
+        let Some(line) = read else {
             continue;
         };
         if line.host != host
@@ -533,9 +615,10 @@ impl Owner {
 }
 
 /// **The chat [`owner_of`] names, told apart from a record that could not be read** (#8356):
-/// `Ok(None)` where there is no record file or it names no owner, and the read's error where
-/// the file is there and could not be read, so a caller that lets something through only for a
-/// branch no other chat owns refuses rather than read that as no owner.
+/// `Ok(None)` where there is no record file or it names no owner, and an error where the file is
+/// there and could not be read, or the branch's give does not read, so a caller that lets
+/// something through only for a branch no other chat owns refuses rather than read that as no
+/// owner.
 pub fn owner_read(
     config_root: &Path,
     host: &str,
@@ -564,7 +647,7 @@ fn owner_line_read(
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
         read => read?,
     };
-    Ok(owner_that_stands(&text, host, repo_id, branch))
+    owner_that_stands(&text, host, repo_id, branch)
 }
 
 /// [`owner_line_read`] for a merge: an error too where a line after the branch's last push may be
@@ -585,15 +668,32 @@ fn newest_owner_read(
             "a line that may be the branch's newest push does not read",
         ));
     }
-    Ok(owner_that_stands(&text, host, repo_id, branch))
+    owner_that_stands(&text, host, repo_id, branch)
 }
 
-/// Who the push line of `text` that stands for `branch` makes its owner.
-fn owner_that_stands(text: &str, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
-    standing(text, host, repo_id, Some(branch))
-        .pop()
-        .and_then(|(_, line)| line)
-        .and_then(|line| owner_in(&line))
+/// Who the line of `text` that stands for `branch` makes its owner: an error where it is a give
+/// that does not read whole.
+fn owner_that_stands(
+    text: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+) -> io::Result<Option<Owner>> {
+    let Some((_, Some(line))) = standing(text, host, repo_id, Some(branch)).pop() else {
+        return Ok(None);
+    };
+    if is_damaged_give(&line) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a line that may give the branch to another chat does not read",
+        ));
+    }
+    Ok(owner_in(&line))
+}
+
+/// Whether `line` is a give that makes no owner of the branch it is about.
+fn is_damaged_give(line: &Line) -> bool {
+    line.given.is_some() && (line.repo_id.is_none() || owner_in(line).is_none())
 }
 
 /// Whether a line of `text` after the last push of `branch` that reads may be a newer push of it:
@@ -615,15 +715,22 @@ fn hides_a_newer_push(text: &str, host: &str, repo_id: u64, branch: &str) -> boo
     false
 }
 
-/// Who a push line makes the owner: `None` unless it has a project, a chat and a tip that reads.
+/// Who a line makes the owner: `None` unless it has a project, a chat and a tip that reads, and,
+/// on a give, a `given` that does. A give is told by `given` alone, so a `via` beside it counts
+/// for nothing.
 fn owner_in(line: &Line) -> Option<Owner> {
     let project = line.project_id.clone().filter(|p| !p.is_empty())?;
+    let given = match &line.given {
+        None => None,
+        Some(GivenRead::Whole(given)) => Some(given.clone()),
+        Some(GivenRead::Damaged) => return None,
+    };
     (!line.chat.is_empty() && is_commit_id(&line.tip)).then(|| Owner {
         project,
         chat: line.chat.clone(),
         tip: line.tip.to_ascii_lowercase(),
-        via: line.via,
-        given: None,
+        via: line.via.filter(|_| given.is_none()),
+        given,
     })
 }
 
@@ -646,7 +753,7 @@ impl Pushers {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushersUnread {
     pub path: PathBuf,
-    /// The first line that does not parse, from 1; `None` where the file itself did not read.
+    /// The first line that does not read, from 1; `None` where the file itself did not read.
     pub line: Option<usize>,
 }
 
@@ -654,8 +761,9 @@ pub struct PushersUnread {
 /// vouch, which no chat that pushed the branch may give (#10645). A line that ended a record, or
 /// one another chat's push came after, takes no chat off it.
 ///
-/// **Fail closed, unlike the other readers here**: any line that does not parse may be a push of
-/// this very branch, so it makes the whole record unread. No file is a record of no pushes.
+/// **Fail closed, unlike the other readers here**: any line that does not parse, or a give that
+/// does not read whole, may be of this very branch, so it makes the whole record unread. A chat a
+/// branch was given to counts as one that pushed it. No file is a record of no pushes.
 pub fn pushers(
     config_root: &Path,
     host: &str,
@@ -673,6 +781,9 @@ pub fn pushers(
     let mut chats = Vec::new();
     for (at, line) in text.lines().enumerate() {
         let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
+        if is_damaged_give(&line) {
+            return Err(unread(Some(at + 1)));
+        }
         let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
         if of_it && !line.gone && !line.chat.is_empty() {
             chats.push(line.chat);
@@ -689,7 +800,8 @@ pub fn pushers(
 pub enum NameHold {
     /// The record names another chat as the owner.
     AnothersRecord,
-    /// The record file is there and does not read, so every name is held.
+    /// The record file is there and does not read, so every name is held, or the name's give
+    /// does not.
     RecordUnread,
     /// The project's id does not read, so whose any record is can't be told: every name is held.
     ProjectIdUnread,
