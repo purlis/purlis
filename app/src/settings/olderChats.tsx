@@ -4,10 +4,14 @@
 /**
  * **You › This machine › Phones › Older chats** (#10585; ADR 0138 as amended 2026-12-28): the open
  * chats that began before what purlis knows of their secrets, of which a phone is shown the
- * conversation only, each with the person's one press that lets phones be shown it whole.
+ * conversation only, each with the person's one press that lets phones be shown it whole, and with the
+ * press that takes it back once they have.
  *
  * **The press names the chat it was drawn with**, so where that one closed since it does nothing, and
  * the row says so. The list is read again on a beat while it is drawn, as chats close by themselves.
+ *
+ * **No row moves while the pointer or the keyboard is in the list** ({@link inPlace}), so a press lands
+ * on the chat it was aimed at. A row that was pressed stays in its place too.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type ChatFromBefore } from "../bindings";
@@ -27,23 +31,40 @@ import type { LiveSetting } from "./groups";
 /** How often the list is read again while it is drawn. */
 const READ_EVERY = 5_000;
 
+const keyOf = (one: ChatFromBefore) => `${one.plane} ${one.chat}`;
+
+/** `now` with each chat of `was` where it was, one that closed since too, and the new ones last. */
+function inPlace(
+  was: readonly ChatFromBefore[],
+  now: readonly ChatFromBefore[],
+): readonly ChatFromBefore[] {
+  const left = new Map(now.map((one) => [keyOf(one), one]));
+  const kept = was.map((one) => {
+    const said = left.get(keyOf(one));
+    left.delete(keyOf(one));
+    return said ?? one;
+  });
+  return [...kept, ...left.values()];
+}
+
 const failed = (err: unknown) => ({ status: "error" as const, error: String(err) });
 
 export const olderChats: LiveSetting = {
   id: "you.machine.phones.older",
   label: "Older chats",
-  help: "These chats began before purlis was updated or restarted, so purlis may not know every secret they showed. A phone sees their conversation only. Show on phones adds the screen, the changes and the asks of a chat, and a secret it showed back then may reach your phone unmasked.",
+  help: "purlis may not know every secret these chats have shown, as after an update or a restart. A phone sees their conversation only. Show on phones adds the screen, the changes and the asks of a chat, and a secret it showed earlier may reach your phone unmasked. Stop showing takes them away again.",
   writes: "this machine",
   useControl: function useOlderChats() {
     const [chats, setChats] = useState<readonly ChatFromBefore[]>();
     const [trouble, setTrouble] = useState<string>();
     /** Why the last press was refused. */
     const [refused, setRefused] = useState<string>();
-    /** The chat the last press let phones be shown, by its name. */
-    const [shown, setShown] = useState<string>();
+    /** What the last press did. */
+    const [done, setDone] = useState<string>();
     /** The newest read out: an answer to an older one is dropped. */
     const reading = useRef(0);
     const group = useRef<HTMLDivElement>(null);
+    const pointerIn = useRef(false);
     const reread = useCallback(async () => {
       const mine = ++reading.current;
       const said = await commands.chatsFromBefore().catch(failed);
@@ -53,7 +74,8 @@ export const olderChats: LiveSetting = {
       else if (!Array.isArray(said.data)) setTrouble("purlis did not say which chats these are.");
       else {
         setTrouble(undefined);
-        setChats(said.data);
+        const inUse = pointerIn.current || group.current?.contains(document.activeElement);
+        setChats((was) => (inUse && was !== undefined ? inPlace(was, said.data) : said.data));
       }
     }, []);
     useEffect(() => {
@@ -64,14 +86,20 @@ export const olderChats: LiveSetting = {
         stop();
       };
     }, [reread]);
-    const show = async (one: ChatFromBefore) => {
+    const press = async (one: ChatFromBefore) => {
       setRefused(undefined);
-      setShown(undefined);
-      const said = await commands.showChatOnPhones(one.plane, one.session, one.chat).catch(failed);
+      setDone(undefined);
+      const whole = !one.shown;
+      const said = await commands
+        .showChatOnPhones(one.plane, one.session, one.chat, whole)
+        .catch(failed);
       if (said.status === "error") setRefused(said.error);
-      else setShown(one.name);
-      // Its row goes, and the keyboard stays in the list.
-      group.current?.focus();
+      else
+        setDone(
+          whole
+            ? `Phones now show all of ${one.name}.`
+            : `Phones now show only the conversation of ${one.name}.`,
+        );
       await reread();
     };
     const why = refused ?? trouble;
@@ -82,9 +110,14 @@ export const olderChats: LiveSetting = {
         <div
           ref={group}
           role="group"
-          tabIndex={-1}
           aria-labelledby={ids.labelledBy}
           aria-describedby={ids.describedBy}
+          onPointerEnter={() => {
+            pointerIn.current = true;
+          }}
+          onPointerLeave={() => {
+            pointerIn.current = false;
+          }}
         >
           {chats === undefined && trouble === undefined && (
             <p className="ui-setting-help ui-text-secondary">Reading the open chats…</p>
@@ -95,10 +128,10 @@ export const olderChats: LiveSetting = {
             </p>
           )}
           {chats !== undefined && chats.length > 0 && (
-            <OlderChatsTable chats={chats} onShow={show} />
+            <OlderChatsTable chats={chats} onPress={press} />
           )}
           <p className="ui-setting-help ui-text-secondary" role="status">
-            {shown === undefined ? "" : `Phones are now shown ${shown}.`}
+            {done}
           </p>
         </div>
       ),
@@ -108,10 +141,10 @@ export const olderChats: LiveSetting = {
 
 function OlderChatsTable({
   chats,
-  onShow,
+  onPress,
 }: {
   chats: readonly ChatFromBefore[];
-  onShow: (one: ChatFromBefore) => Promise<void>;
+  onPress: (one: ChatFromBefore) => Promise<void>;
 }) {
   return (
     <ControlTable className="ui-record-table" stacks aria-label="Older chats">
@@ -124,7 +157,7 @@ function OlderChatsTable({
       </ControlHead>
       <ControlBody>
         {chats.map((one) => (
-          <ControlRow key={`${one.plane} ${one.chat}`}>
+          <ControlRow key={keyOf(one)}>
             <ControlRowHeading>
               <bdi>{one.name}</bdi>
             </ControlRowHeading>
@@ -133,11 +166,11 @@ function OlderChatsTable({
             </ControlCell>
             <ControlCell actions>
               <Button
-                variant="grants"
-                aria-label={`Show on phones: ${one.name}`}
-                onPress={() => onShow(one)}
+                variant={one.shown ? "secondary" : "grants"}
+                aria-label={`${one.shown ? "Stop showing" : "Show on phones"}: ${one.name}`}
+                onPress={() => onPress(one)}
               >
-                Show on phones
+                {one.shown ? "Stop showing" : "Show on phones"}
               </Button>
             </ControlCell>
           </ControlRow>

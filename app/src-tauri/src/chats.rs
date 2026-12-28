@@ -465,9 +465,13 @@ const FROM_NO_TIME: u64 = u64::MAX;
 const ORIGIN_LOOKED_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// When the conversation of a chat another goes on from began, as it was looked up.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Origin {
     began: Option<u64>,
+    /// The chat it goes no further back than, as the person lets phones be shown that one whole.
+    shown: Option<String>,
+    /// `purlis_core::secrets::seen::times_said` as this look-up began: it holds until that moves.
+    said: u64,
     /// The time before which something was unknown then: what a chat counts from goes by it.
     unknown_before: Option<u64>,
     at: std::time::Instant,
@@ -4123,64 +4127,93 @@ impl Chats {
     /// one whose arguments name a session, or one that goes on from a chat purlis keeps no record of.
     /// [`FROM_NO_TIME`] where the person lets phones be shown it whole.
     pub fn began_at(&self, session: u32) -> Option<u64> {
+        self.beginning_of(session)?.0
+    }
+
+    /// **The chat for which the person lets phones be shown chat `session` whole**, by its id: itself,
+    /// or the nearest it goes on from that they said so of. `None` where there is none.
+    pub fn shown_whole_by(&self, session: u32) -> Option<String> {
+        self.beginning_of(session)?.1
+    }
+
+    /// What [`Self::began_at`] and [`Self::shown_whole_by`] say of chat `session`.
+    fn beginning_of(&self, session: u32) -> Option<(Option<u64>, Option<String>)> {
         let (chat, how) = lock(&self.open)
             .get(&session)
             .map(|one| (one.chat.clone(), one.how.clone()))?;
-        if chat
-            .identity
-            .id
-            .as_deref()
-            .is_some_and(purlis_core::secrets::seen::is_shown_whole)
-        {
-            return Some(FROM_NO_TIME);
+        let id = chat.identity.id.clone()?;
+        if purlis_core::secrets::seen::is_shown_whole(&id) {
+            return Some((Some(FROM_NO_TIME), Some(id)));
         }
         let named = Reopened::Fresh(purlis_core::reopen::Fresh::SessionNamedByTheOperator);
         if how == named || names_a_session(&chat) {
             return None;
         }
-        let own = purlis_core::secrets::seen::began(chat.identity.id.as_deref()?)?;
+        let own = purlis_core::secrets::seen::began(&id)?;
         let Some(from) = chat.identity.resumed_from else {
-            return Some(own);
+            return Some((Some(own), None));
         };
         let unknown_before = purlis_core::secrets::seen::unknown_before();
-        let looked_up = lock(&self.origins).get(&from).copied().filter(|one| {
-            one.unknown_before == unknown_before
+        // Read before the look-up: one that the person's word overtakes is out of date as it is kept.
+        let said = purlis_core::secrets::seen::times_said();
+        let looked_up = lock(&self.origins).get(&from).cloned().filter(|one| {
+            one.said <= said
+                && one.unknown_before == unknown_before
                 && (one.began.is_some() || one.at.elapsed() < ORIGIN_LOOKED_UP_EVERY)
         });
         let origin = looked_up.unwrap_or_else(|| {
+            let (began, shown) = self.origin_of(&from).unzip();
             let origin = Origin {
-                began: self.origin_of(&from),
+                began,
+                shown: shown.flatten(),
+                said,
                 unknown_before,
                 at: std::time::Instant::now(),
             };
-            lock(&self.origins).insert(from, origin);
+            lock(&self.origins).insert(from, origin.clone());
             origin
         });
-        origin.began.map(|began| began.min(own))
+        Some((origin.began.map(|began| began.min(own)), origin.shown))
     }
 
     /// **The person lets phones be shown chat `session` whole** (#10585), and each chat resumed from it,
     /// whatever it goes on from: false, with nothing kept, where it is not the chat with id `id`.
     pub fn show_on_phones_whole(&self, session: u32, id: &str) -> bool {
-        if self.id_of(session).as_deref() != Some(id) {
-            return false;
+        let is_it = self.id_of(session).as_deref() == Some(id);
+        if is_it {
+            purlis_core::secrets::seen::show_whole(id);
+            let chat = lock(&self.open).get(&session).map(|one| one.chat.clone());
+            if let Some(from) = chat.and_then(|chat| chat.identity.resumed_from) {
+                purlis_core::secrets::seen::show_whole(&from);
+            }
+            lock(&self.origins).clear();
         }
-        purlis_core::secrets::seen::show_whole(id);
-        // Those found before the person said so count what it goes on from.
-        lock(&self.origins).clear();
-        true
+        is_it
+    }
+
+    /// **The person lets phones be shown chat `session` whole no more**, nor each chat it goes on from
+    /// that has it shown so ([`Self::shown_whole_by`]): false, with nothing changed, where it is not
+    /// the chat with id `id`.
+    pub fn show_on_phones_whole_no_more(&self, session: u32, id: &str) -> bool {
+        let is_it = self.id_of(session).as_deref() == Some(id);
+        if is_it {
+            while let Some(shown) = self.shown_whole_by(session) {
+                purlis_core::secrets::seen::show_whole_no_more(&shown);
+            }
+        }
+        is_it
     }
 
     /// When the first of the chats the chat with id `from` goes on from began, itself among them, and
-    /// no further back than one the person lets phones be shown whole:
+    /// no further back than one the person lets phones be shown whole, with that one's id:
     /// `None` where one of them is not known, or named its session itself.
-    fn origin_of(&self, from: &str) -> Option<u64> {
+    fn origin_of(&self, from: &str) -> Option<(u64, Option<String>)> {
         let closed = purlis_core::chatrecords::every(&self.project);
         let mut at = from.to_owned();
         let mut began = FROM_NO_TIME;
         for _ in 0..MOST_GONE_ON_FROM {
             if purlis_core::secrets::seen::is_shown_whole(&at) {
-                return Some(began);
+                return Some((began, Some(at)));
             }
             began = began.min(purlis_core::secrets::seen::began(&at)?);
             let chat = self.held_or_let_go(&at).or_else(|| {
@@ -4189,14 +4222,14 @@ impl Chats {
             let Some(chat) = chat else {
                 // A task's chat begins its own conversation, and its dispatch's record is kept.
                 return purlis_core::dispatchrecord::task_worked_by(&self.project, &at)
-                    .map(|_| began);
+                    .map(|_| (began, None));
             };
             if names_a_session(&chat) {
                 return None;
             }
             match chat.identity.resumed_from {
                 Some(earlier) => at = earlier,
-                None => return Some(began),
+                None => return Some((began, None)),
             }
         }
         None
@@ -8842,6 +8875,27 @@ impl Chats {
         if let Some(running) = lock(&self.open).get_mut(&session) {
             running.chat.identity.resumed_from = Some(from.to_owned());
         }
+    }
+
+    /// Chat `session` as though its record had no id of its own: for a test of what a phone reads.
+    #[cfg(test)]
+    pub fn has_no_id_for_tests(&self, session: u32) {
+        if let Some(running) = lock(&self.open).get_mut(&session) {
+            running.chat.identity.id = None;
+        }
+    }
+
+    /// Asks when chat `session` began, and answers with what undoes the person's word on what was
+    /// looked up for it: as a look-up of another thread does that began before it and is kept after.
+    #[cfg(test)]
+    pub fn a_look_up_kept_late_for_tests(&self, session: u32) -> impl FnOnce() + '_ {
+        self.began_at(session);
+        let looked_up: Vec<(String, Origin)> = lock(&self.origins)
+            .iter()
+            .map(|(from, origin)| (from.clone(), origin.clone()))
+            .collect();
+        assert!(!looked_up.is_empty(), "it goes on from another");
+        move || lock(&self.origins).extend(looked_up)
     }
 
     /// Chat `session` as though it was resumed, held to `confines` where they are given: for a test

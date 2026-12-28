@@ -51,9 +51,11 @@ use sha2::Sha256;
 mod kept;
 
 pub use kept::{
-    DIR, began, began_here, is_shown_whole, keep_across_restarts, root, show_whole, unknown_before,
-    write_what_is_owed,
+    DIR, began, began_here, is_shown_whole, keep_across_restarts, root, show_whole,
+    show_whole_no_more, times_said, unknown_before, write_what_is_owed,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use kept::{keep_in_for_tests, more_becomes_unknown_for_tests};
 
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;

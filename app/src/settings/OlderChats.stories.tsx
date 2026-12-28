@@ -3,12 +3,12 @@
 
 /**
  * **The chats a phone is shown the conversation of only** (#10585): each with the press that lets
- * phones be shown it whole, and the list once one was pressed. The core is faked at its command
+ * phones be shown it whole, and the list once one was pressed, with the press that takes it back. The core is faked at its command
  * boundary.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import type { ChatFromBefore } from "../bindings";
 import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
 import { olderChats } from "./olderChats";
@@ -19,6 +19,7 @@ const chat = (session: number, name: string, project: string): ChatFromBefore =>
   chat: `chat-${session}`,
   name,
   project,
+  shown: false,
 });
 
 let chats: ChatFromBefore[] = [];
@@ -55,8 +56,8 @@ const meta = {
     mockIPC((cmd, args) => {
       if (cmd === "chats_from_before") return structuredClone(chats);
       if (cmd === "show_chat_on_phones") {
-        const named = (args as { chat: string }).chat;
-        chats = chats.filter((one) => one.chat !== named);
+        const { chat: named, whole } = args as { chat: string; whole: boolean };
+        chats = chats.map((one) => (one.chat === named ? { ...one, shown: whole } : one));
       }
       return null;
     });
@@ -85,7 +86,8 @@ export const Listed: Story = {
   },
 };
 
-/** One pressed: its row is gone, the list says so, and the keyboard stays in the list. */
+/** One pressed: the list says so, and its row stays with the press that takes it back, which has the
+ *  keyboard. */
 export const OneShown: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
@@ -93,13 +95,10 @@ export const OneShown: Story = {
     await userEvent.tab();
     await untilFocused(() => first, "The first chat's press");
     await userEvent.keyboard("{Enter}");
-    await expect(await canvas.findByText("Phones are now shown Footer links.")).toBeVisible();
-    // The line is there first, and the row goes once the list is read again.
-    await waitFor(() =>
-      expect(canvas.queryByRole("button", { name: "Show on phones: Footer links" })).toBeNull(),
-    );
-    const group = canvas.getByRole("group", { name: "Older chats" });
-    await untilFocused(() => group, "The list keeps the keyboard");
+    await expect(await canvas.findByText("Phones now show all of Footer links.")).toBeVisible();
+    // The line is there first, and the row's press changes once the list is read again.
+    const back = await canvas.findByRole("button", { name: "Stop showing: Footer links" });
+    await untilFocused(() => back, "The row keeps the keyboard");
     await userEvent.tab();
     const next = canvas.getByRole("button", {
       name: "Show on phones: Release notes for the winter update",

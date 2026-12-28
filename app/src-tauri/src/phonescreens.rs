@@ -115,8 +115,8 @@ impl Terminal for OfAChat<'_> {
             Some(PhoneRead::Gone {}) => Some(PhoneScreen::Gone {}),
             Some(_) => Some(PhoneScreen::OpenOnYourComputer { from_before: false }),
             // A screen holds what was drawn before purlis started too.
-            None => crate::phonereads::may_have_drawn_what_is_not_known(held.chats(), self.chat)
-                .then_some(PhoneScreen::OpenOnYourComputer { from_before: true }),
+            None => crate::phonereads::held_back(held.chats(), self.chat)
+                .map(|from_before| PhoneScreen::OpenOnYourComputer { from_before }),
         }
     }
 

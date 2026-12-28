@@ -931,7 +931,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "settings/olderChats.tsx": {
     count: 1,
-    why: "which chat a press just let phones be shown (#10585), a polite line under the list it left",
+    why: "what a press on an older chat just did (#10585), a polite line under the list it is in",
   },
   "settings/HostForge.tsx": {
     count: 2,

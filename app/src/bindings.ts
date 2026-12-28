@@ -1592,17 +1592,18 @@ export const commands = {
 	 */
 	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
 	/**
-	 *  **The open chats a phone is shown the conversation of only**, in every project open here (#10585,
-	 *  ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from the
-	 *  records of those it goes on from.
+	 *  **The open chats from before what purlis knows of their secrets**, in every project open here
+	 *  (#10585, ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from
+	 *  the records of those it goes on from.
 	 */
 	chatsFromBefore: () => typedError<ChatFromBefore[], string>(__TAURI_INVOKE("chats_from_before")),
 	/**
 	 *  **The person's press that lets phones be shown chat `session` whole** (#10585), though it began
 	 *  before what purlis knows of its secrets: its screen, history, report, changes and asks, masked by
-	 *  what is known now. The press names the chat by its own id `chat`. The window's alone.
+	 *  what is known now. Or, where not `whole`, the press that takes it back. It names the chat by its own
+	 *  id `chat`. The window's alone.
 	 */
-	showChatOnPhones: (plane: PlaneId, session: number, chat: string) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat })),
+	showChatOnPhones: (plane: PlaneId, session: number, chat: string, whole: boolean) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat, whole })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -9297,7 +9298,7 @@ export type ChatEvents = {
 	events: ChatEvent[],
 };
 
-/**  **An open chat a phone is shown the conversation of only**, as Settings lists it (#10585). */
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
 export type ChatFromBefore = {
 	/**  The project it is in. */
 	plane: PlaneId,
@@ -9308,6 +9309,8 @@ export type ChatFromBefore = {
 	name: string,
 	/**  The project's folder, by its name. */
 	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
 };
 
 /**  **What the window shows for a chat link opened.** */

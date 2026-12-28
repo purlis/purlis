@@ -32,16 +32,18 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use purlis_client_protocol::signed::PhoneKey;
 use purlis_client_protocol::{
-    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, Cursor, Doing, Follow,
-    Followed, FromClient, FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads,
-    ScreenShown, Snapshot, signed,
+    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, Cursor, Doing, Follow, Followed, FromClient,
+    FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot,
+    signed,
 };
+use purlis_client_protocol::signed::PhoneKey;
 use zeroize::Zeroizing;
 
 use crate::BridgeError;
-use crate::approval::{self, Biometry, BiometryStands, Going, HeldKeys, KeysNow, Phone};
+use crate::approval::{
+    self, Biometry, BiometryStands, Going, HeldKeys, KeysNow, Phone,
+};
 use crate::kept::{self, Kept, Named, ShownAnswer, Written};
 use crate::link::Broke;
 use crate::pairing::hex;
@@ -590,11 +592,7 @@ impl Client {
     pub fn forget(&self, action: String) {
         let mut state = self.state();
         state.prepared.remove(&action);
-        if state
-            .giving
-            .as_ref()
-            .is_some_and(|new| new.action == action)
-        {
+        if state.giving.as_ref().is_some_and(|new| new.action == action) {
             state.giving = None;
         }
     }
@@ -915,11 +913,7 @@ impl Client {
             .as_ref()
             .is_some_and(|connection| connection.viewed_at.is_some());
         // From here the pending action itself says that the key is being given.
-        if state
-            .giving
-            .as_ref()
-            .is_some_and(|new| new.action == action)
-        {
+        if state.giving.as_ref().is_some_and(|new| new.action == action) {
             state.giving = None;
         }
         state.pending.push(Pending {
@@ -1065,7 +1059,8 @@ impl State {
         let Some(approves) = self.view.as_mut().and_then(|view| view.approves.as_mut()) else {
             return false;
         };
-        let is_in_use = matches!(&approves.with, ApprovesWith::ApprovalKey { key } if Some(key) == name.as_ref());
+        let is_in_use =
+            matches!(&approves.with, ApprovesWith::ApprovalKey { key } if Some(key) == name.as_ref());
         if name.is_none() || is_in_use || approves.waiting == name {
             return false;
         }

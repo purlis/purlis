@@ -2232,8 +2232,8 @@ and its tab says so (#3787).
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
   began, and as one from before where that cannot be told. While there is an `unknown_before`, a chat
   that is not in `begun_since` is from before it whatever time its id has. One in `shown_whole` is
-  shown whole all the same, and so is one resumed from it. Both lists are emptied where more becomes
-  unknown.
+  shown whole all the same, and so is one resumed from it, until the person takes it back, which gives
+  the file a new `epoch`. Both lists are emptied where more becomes unknown.
 - **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
   sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
   rebuilt whole. A value still in its vault is learned again as it is next read. One changed or

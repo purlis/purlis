@@ -18,15 +18,22 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
   open project that a phone is shown the conversation of only is listed there, each with **Show on
   phones**. The row says what the press costs: a secret the chat showed back then may reach the phone
   unmasked.
+- **It lands on the chat it was aimed at.** The list is read again every 5 seconds, and no row of it
+  moves while the pointer or the keyboard is in it: one that closed stays, and a new one comes last.
+- **It is taken only for a chat that is listed for it**: open, read by phones, and held back now.
+- **It can be taken back.** A chat the person lets phones be shown stays listed, with **Stop showing**.
+  For one that is shown as it was resumed from such a chat, that takes back the press on the other too.
 - **It is the window's alone** (`WINDOW_ONLY`). No chat, tool, link or phone makes it, and it names the
   chat by its own id, so a press drawn for a chat that closed since does nothing.
 - **The chat is then as any other:** its screen, history, report, changes and asks. All of it is masked
   by what the masks know now, and by the shape of a credential, as before. The masking check itself is
   as it was.
 - **It covers what the chat goes on from**, as the chat may draw that again, and so each chat a
-  **Resume** starts from it later.
+  **Resume** starts from it later. The chat it was resumed from, and another resumed from that one, are
+  held back as they were.
 - **It holds in later runs of purlis**, in `remembered/values` (`shown_whole`), beside the ids of the
-  chats begun since. A file without it shows a phone less and never more, so it needs no new epoch.
+  chats begun since. A file without it shows a phone less and never more, so it needs no new epoch. One
+  that is taken back needs one, as a value learned does.
 - **It ends where more becomes unknown** than was as the person pressed: those ids are let go of with
   the others, and the chat is listed again. On Linux and Windows, where no file is kept, that is so at
   each start.
@@ -37,8 +44,13 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
 protocol 1.11 and session protocol 1.132. It is left out where it is false. An older phone, home or
 window passes over it, and that phone says what it said before.
 
-- The page says that the chat began before purlis was updated or restarted, and where the press is. It
-  offers no **Try again**.
+- It is said only where there is a press to make. A chat Settings cannot list, as it has no id, is on
+  the computer as for any other reason.
+- The page says that purlis may not know every secret the chat has shown, and where the press is. It
+  names no update or restart, as neither need have been: the chat may be resumed from one from before,
+  or have been open as more became unknown.
+- A read, such as the changes, is made once, so its page offers **Try again** for after the press. The
+  screen's offers none.
 - **A watch of such a screen goes on** and draws nothing of it. The screen comes by itself once the
   person has pressed. Before, the window ended the watch.
 

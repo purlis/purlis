@@ -541,7 +541,7 @@ export const AScreenFromBefore: Story = {
   },
 };
 
-/** The changes of such a chat. */
+/** The changes of such a chat, which are read once: Try again reads them after the press. */
 export const ChangesFromBefore: Story = {
   args: {
     home: sampleHome({ changes: () => Promise.resolve({ masked: false, fromBefore: true }) }),

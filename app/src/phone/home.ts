@@ -281,8 +281,8 @@ export type Unlock = (doing: Doing) => Promise<Unlocked>;
 
 /** **What a read gives**: the thing, every value the home handed out masked in it, or that it
  *  could not be masked, or was too large to send, with nothing of it. `fromBefore` where the chat
- *  began before what the home knows of its secrets (protocol 1.11): the same read gives the same until
- *  the person lets phones be shown the chat, at the computer. */
+ *  began before what the home knows of its secrets (protocol 1.11) and the person can let phones be
+ *  shown it, at the computer: the same read gives the same until they have. */
 export type Read<T> =
   { masked: true; shown: T } | { masked: false; tooLarge?: true; fromBefore?: true };
 
@@ -455,8 +455,9 @@ export interface Screen {
 }
 
 /** **What a watched screen says**: the screen, that it is on the computer alone (`fromBefore` as in
- *  {@link Read}, and the screen comes by itself once it may), that it is too large to send, that the chat's run is over, or that this phone watches it no more (its link
- *  went, or the app left the front). Nothing follows the last two. */
+ *  {@link Read}, and the screen comes by itself once it may), that it is too large to send, that the
+ *  chat's run is over, or that this phone watches it no more (its link went, or the app left the
+ *  front). Nothing follows the last two. */
 export type ScreenSaid =
   | ({ is: "shown" } & Screen)
   | { is: "withheld"; fromBefore?: true }

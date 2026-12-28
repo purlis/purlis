@@ -5293,7 +5293,7 @@ export type ChatEvents = {
 	events: ChatEvent[],
 };
 
-/**  **An open chat a phone is shown the conversation of only**, as Settings lists it (#10585). */
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
 export type ChatFromBefore = {
 	/**  The project it is in. */
 	plane: PlaneId,
@@ -5304,6 +5304,8 @@ export type ChatFromBefore = {
 	name: string,
 	/**  The project's folder, by its name. */
 	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
 };
 
 /**  **What the window shows for a chat link opened.** */

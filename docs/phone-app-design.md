@@ -251,9 +251,10 @@ Everything below holds only from two computers up.
 - **Screen**: the chat's terminal as text, read only, following while the screen is open and
   never in the background (#9918, ADR 0139). Where the home could not mask it, the last screen is
   cleared and it says "This screen can't be shown here. Open it on your computer.", with "Try
-  again". Where the chat began before purlis was updated or restarted, it says so in place of that,
-  and to press **Show on phones** in Settings, under Phones, on the computer. There is no "Try
-  again" then: the screen comes by itself once that is pressed (#10585). When the link
+  again". Where purlis may not know every secret the chat has shown, it says so in place of that, and
+  to press **Show on phones** in Settings › You › This machine › Phones › Older chats on the
+  computer. There is no "Try again" then: the screen comes by itself once that is pressed. The
+  changes of such a chat say the same, with "Try again" to read them after it (#10585). When the link
   goes, or the app leaves the front, it stops, and starts again only when the person presses
   "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone
   types nothing into a terminal today. **Type here**, drawn under

@@ -1113,6 +1113,37 @@ fn a_chat_the_person_lets_phones_be_shown_whole_is_so_after_a_restart_until_more
 }
 
 #[test]
+fn a_chat_the_person_takes_back_is_shown_whole_no_more_also_where_the_app_is_stopped_at_once() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    starts(dir.path());
+    let said = crate::reopen::mint();
+    show_whole(&said);
+    quits();
+    starts(dir.path());
+    assert!(is_shown_whole(&said), "the file has it");
+    let before = times_said();
+
+    show_whole_no_more(&said);
+
+    assert!(!is_shown_whole(&said));
+    assert!(times_said() > before);
+    // Nothing is written after it, so the file has it still.
+    is_stopped();
+    starts(dir.path());
+    assert!(!is_shown_whole(&said));
+
+    // And where it is written.
+    show_whole(&said);
+    show_whole_no_more(&said);
+    quits();
+    starts(dir.path());
+    assert!(!is_shown_whole(&said));
+}
+
+#[test]
 fn what_the_person_said_of_a_chat_goes_as_more_becomes_unknown_and_needs_no_new_epoch() {
     let dir = tempfile::tempdir().unwrap();
     let mut kept = read(dir.path());

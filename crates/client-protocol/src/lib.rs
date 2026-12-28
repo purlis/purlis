@@ -272,9 +272,9 @@ pub enum Reading {
     Shown(ReadShown),
     /// Not sent: purlis could not be sure every secret in it is masked. Open it on the computer.
     OpenOnYourComputer {
-        /// Whether that is because the chat began before what the home knows of its secrets (1.11,
-        /// #10585): the same read answers so until the person lets phones be shown the chat, at the
-        /// computer.
+        /// Whether that is because the chat began before what the home knows of its secrets, and the
+        /// person can let phones be shown it, at the computer (1.11, #10585): the same read answers so
+        /// until they have.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
     },
@@ -386,9 +386,9 @@ pub enum ScreenShown {
     /// Not sent: purlis could not be sure every secret on it is masked, or no window is open to
     /// show it. Open it on the computer. A later one may be shown.
     OpenOnYourComputer {
-        /// Whether that is because the chat began before what the home knows of its secrets (1.11,
-        /// #10585). The watch goes on, and a screen comes once the person lets phones be shown the
-        /// chat, at the computer.
+        /// Whether that is because the chat began before what the home knows of its secrets, and the
+        /// person can let phones be shown it, at the computer (1.11, #10585). The watch goes on, and a
+        /// screen comes once they have.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
     },

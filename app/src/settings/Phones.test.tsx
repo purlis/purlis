@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
@@ -79,6 +79,8 @@ let now: PhonesShown;
 /** The open chats a phone is shown the conversation of only, and what a press on one refuses with. */
 let older: ChatFromBefore[];
 let notShown: string | undefined;
+/** How often they were read. */
+let reads: number;
 let sent: { cmd: string; args: Record<string, unknown> }[];
 /** What `confirm_phone` refuses with, if it does. */
 let wrong: string | undefined;
@@ -95,6 +97,7 @@ beforeEach(() => {
   wrong = undefined;
   settled = undefined;
   older = [];
+  reads = 0;
   notShown = undefined;
   mockIPC(
     (cmd, args) => {
@@ -105,11 +108,16 @@ beforeEach(() => {
       if (cmd === "this_machine") return { projects: [], dropped: [], forgetful: null };
       if (cmd === "update_channel") return "stable";
       if (cmd === "phones_shown") return structuredClone(now);
-      if (cmd === "chats_from_before") return structuredClone(older);
+      if (cmd === "chats_from_before") {
+        reads += 1;
+        return structuredClone(older);
+      }
       if (cmd === "show_chat_on_phones") {
         sent.push({ cmd, args: a });
         if (notShown !== undefined) throw notShown;
-        older = older.filter((one) => one.chat !== a.chat);
+        older = older.map((one) =>
+          one.chat === a.chat ? { ...one, shown: a.whole as boolean } : one,
+        );
         return null;
       }
       if (cmd === "set_phone_route" && now.route !== null) {
@@ -258,9 +266,38 @@ describe("You › This machine › Phones", () => {
 
 describe("the chats from before what purlis knows of their secrets", () => {
   const OLDER: ChatFromBefore[] = [
-    { plane: "/p/website", session: 3, chat: "c3", name: "Footer links", project: "website" },
-    { plane: "/p/website", session: 7, chat: "c7", name: "Release notes", project: "website" },
+    {
+      plane: "/p/website",
+      session: 3,
+      chat: "c3",
+      name: "Footer links",
+      project: "website",
+      shown: false,
+    },
+    {
+      plane: "/p/website",
+      session: 7,
+      chat: "c7",
+      name: "Release notes",
+      project: "website",
+      shown: false,
+    },
   ];
+  /** The chats of the list, from the top. */
+  const rows = (page: HTMLElement) =>
+    within(within(page).getByRole("table", { name: "Older chats" }))
+      .getAllByRole("rowheader")
+      .map((one) => one.textContent);
+  /** Reads the list again, as its beat does: the window is shown again. */
+  const readAgain = async () => {
+    const before = reads;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+    await act(async () => {});
+  };
   const press = (page: HTMLElement, name: string) =>
     within(page).findByRole("button", { name: `Show on phones: ${name}` });
 
@@ -269,7 +306,7 @@ describe("the chats from before what purlis knows of their secrets", () => {
     expect(await within(page).findByText("Phones can be shown every open chat.")).toBeVisible();
   });
 
-  it("lets phones be shown the one pressed and no other, and keeps the keyboard in the list", async () => {
+  it("lets phones be shown the one pressed and no other, and takes it back, in its place", async () => {
     older = OLDER;
     const page = await phonesPage();
     const first = await press(page, "Footer links");
@@ -277,20 +314,42 @@ describe("the chats from before what purlis knows of their secrets", () => {
 
     await userEvent.click(first);
 
-    expect(await within(page).findByText("Phones are now shown Footer links.")).toBeVisible();
-    expect(sent).toEqual([
-      {
-        cmd: "show_chat_on_phones",
-        args: { plane: "/p/website", session: 3, chat: "c3" },
-      },
-    ]);
-    await waitFor(() =>
-      expect(
-        within(page).queryByRole("button", { name: "Show on phones: Footer links" }),
-      ).toBeNull(),
-    );
+    expect(await within(page).findByText("Phones now show all of Footer links.")).toBeVisible();
+    const args = { plane: "/p/website", session: 3, chat: "c3" };
+    expect(sent).toEqual([{ cmd: "show_chat_on_phones", args: { ...args, whole: true } }]);
+    const back = await within(page).findByRole("button", { name: "Stop showing: Footer links" });
+    expect(back).toHaveFocus();
     expect(await press(page, "Release notes")).toBeVisible();
-    expect(within(page).getByRole("group", { name: "Older chats" })).toHaveFocus();
+    expect(rows(page)).toEqual(["Footer links", "Release notes"]);
+
+    await userEvent.click(back);
+
+    expect(
+      await within(page).findByText("Phones now show only the conversation of Footer links."),
+    ).toBeVisible();
+    expect(sent.at(-1)?.args).toEqual({ ...args, whole: false });
+    expect(await press(page, "Footer links")).toBeVisible();
+  });
+
+  it.each(["pointer", "keyboard"])("moves no row while the %s is in the list", async (held) => {
+    older = OLDER;
+    const page = await phonesPage();
+    const aimed = await press(page, "Release notes");
+    if (held === "pointer") await userEvent.hover(aimed);
+    else act(() => aimed.focus());
+
+    // The first one closed, and another chat came before both.
+    older = [{ ...OLDER[1], session: 9, chat: "c9", name: "Search page" }, OLDER[1]];
+    await readAgain();
+
+    expect(rows(page)).toEqual(["Footer links", "Release notes", "Search page"]);
+    expect(await press(page, "Release notes")).toBe(aimed);
+
+    // Left alone, it is as the core says.
+    if (held === "pointer") await userEvent.unhover(aimed);
+    else act(() => aimed.blur());
+    await readAgain();
+    expect(rows(page)).toEqual(["Search page", "Release notes"]);
   });
 
   it("says why a press did nothing", async () => {
@@ -303,7 +362,7 @@ describe("the chats from before what purlis knows of their secrets", () => {
     expect(
       await within(page).findByText("Nothing was changed: that chat has closed."),
     ).toBeVisible();
-    expect(within(page).queryByText(/^Phones are now shown/)).toBeNull();
+    expect(within(page).queryByText(/^Phones now show/)).toBeNull();
   });
 });
 

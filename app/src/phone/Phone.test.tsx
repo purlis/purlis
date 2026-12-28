@@ -1329,23 +1329,29 @@ describe("what a chat made", () => {
 
     await screen.findByText("This screen can't be shown here");
     expect(
-      screen.getByText(/^This chat began before purlis was updated or restarted/),
-    ).toHaveTextContent("press Show on phones");
+      screen.getByText(/^purlis may not know every secret this chat has shown/),
+    ).toHaveTextContent(
+      "Settings › You › This machine › Phones › Older chats on your computer and press Show on phones",
+    );
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     says(shows("first"));
     await reads("first");
     expect(watch).toHaveBeenCalledTimes(1);
   });
 
-  it("says how the changes of a chat from before are shown", async () => {
-    const { user } = phone({
-      shown: SHOWN,
-      home: { changes: () => Promise.resolve({ masked: false, fromBefore: true }) },
-    });
+  it("says how the changes of a chat from before are shown, and reads them again when asked", async () => {
+    let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, fromBefore: true };
+    const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
     await openChat(user, /^Footer links/);
     await showTab(user, "Changes");
     await screen.findByText("The list of changes can't be shown on a phone");
     expect(screen.getByText(/press Show on phones/)).toBeInTheDocument();
+
+    // The person pressed it meanwhile, at the computer.
+    read = { masked: true, shown: { base: "main", files: [] } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByText("Nothing changed compared with main");
   });
 
   it("stops following a chat's screen when another part of the chat is shown, or its page is left", async () => {
