@@ -885,6 +885,46 @@ fn continue_stopped_by_a_held_file_says_to_settle_that_file_first() {
     );
 }
 
+/// What is committed is asked, not what was looked at: a file staged again while the others are being
+/// staged is refused as one that held it from the start.
+#[test]
+fn a_file_staged_again_while_continue_works_is_asked_as_it_is_committed() {
+    use crate::planegit::tests::{BEFORE_THE_ADD, doing_at};
+    let two = Two::new(&[("notes.md", "seed\n"), ("shared.md", SHARED)]);
+    write(&two.mine, "notes.md", "mine\n");
+    write(&two.mine, "shared.md", &SHARED.replace("one", "one, mine"));
+    commit(&two.mine, "mine");
+    std::fs::remove_file(two.theirs.join("notes.md")).unwrap();
+    write(
+        &two.theirs,
+        "shared.md",
+        &SHARED.replace("one", "one, theirs"),
+    );
+    two.land_theirs("theirs");
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    let folder = folder(&two.mine);
+    write(&folder, "notes.md", "settled\n");
+    run(&folder, &["add", "--", "notes.md"]);
+    write(&folder, "shared.md", "one, both\ntwo\nthree\n");
+
+    let refused = doing_at(
+        &BEFORE_THE_ADD,
+        |folder| {
+            write(folder, "notes.md", "words\npassword: hunter2is\n");
+            run(folder, &["add", "--", "notes.md"]);
+        },
+        || carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+    );
+
+    let Settled::Refused(why) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("`notes.md`, line 2"), "{why}");
+    assert!(!why.contains("hunter2is"), "{why}");
+    root_is_as_it_was(&two, &before);
+}
+
 /// git's untracked cache is built again once Continue has moved the project, so a file made in the
 /// second the last one was written is still seen.
 #[test]
@@ -902,6 +942,6 @@ fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_after_contin
     );
 
     assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
-    let seen = crate::planegit::changed_paths(&two.mine);
+    let seen = crate::planegit::changed_paths(&two.mine).unwrap();
     assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
 }

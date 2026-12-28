@@ -14,7 +14,7 @@
 //! names.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::secretshape::{Certainty, Sighting};
@@ -26,7 +26,7 @@ pub enum HeldFor {
     /// It holds what looks like a secret ([`HeldFile::found`]): the one reason a person can answer
     /// with *Not a secret*.
     Value,
-    /// It is the scan's allowlist, which only the person's own press of Save takes.
+    /// It is the scan's allowlist, which no save takes ([`super::ALLOWLIST_CHANGED`]).
     Allowlist,
     /// It is a link in memory or refs.
     Link,
@@ -181,17 +181,13 @@ impl Holding {
     }
 }
 
-/// **What a save of `paths`, changed at `root`, holds back.** `pressed` where the person's own
-/// press of Save in the window asks, which alone takes a change to the scan's allowlist. The
+/// **What a save of `paths`, changed at `root`, holds back**, whoever asked for the save. The
 /// allowlist is read from `HEAD`, and only when a file holds something.
-pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
+pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
     let judge = Judge::new(root);
     let (indexes, others): (Vec<&String>, Vec<&String>) =
         paths.iter().partition(|path| store_of(path).is_some());
-    let mut files: Vec<HeldFile> = others
-        .iter()
-        .filter_map(|path| judge.one(path, pressed))
-        .collect();
+    let mut files: Vec<HeldFile> = others.iter().filter_map(|path| judge.one(path)).collect();
     let gone: Vec<&String> = others
         .into_iter()
         .filter(|path| {
@@ -199,7 +195,7 @@ pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
                 && !files.iter().any(|one| one.path == **path)
         })
         .collect();
-    name_before(root, &mut files, gone);
+    super::movedfrom::name_before(root, &mut files, &gone);
     let mut out = Holding {
         waiting: files.iter().filter_map(|one| one.was.clone()).collect(),
         ..Holding::default()
@@ -208,7 +204,7 @@ pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
     for index in indexes {
         match index_without_held(root, index, &files) {
             // Nothing of a held memory is in it, so it is a file like any other.
-            None => held_indexes.extend(judge.one(index, pressed)),
+            None => held_indexes.extend(judge.one(index)),
             Some(Index::AsCommitted) => out.waiting.push(index.clone()),
             Some(Index::With(text)) => {
                 match HeldFile::of(
@@ -232,7 +228,6 @@ pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
 struct Judge<'r> {
     root: &'r Path,
     allowlist: OnceCell<crate::scanallow::Allowlist>,
-    only_moved: OnceCell<bool>,
     held_before: OnceCell<HashSet<String>>,
 }
 
@@ -241,20 +236,14 @@ impl<'r> Judge<'r> {
         Self {
             root,
             allowlist: OnceCell::new(),
-            only_moved: OnceCell::new(),
             held_before: OnceCell::new(),
         }
     }
 
-    fn one(&self, path: &str, pressed: bool) -> Option<HeldFile> {
+    fn one(&self, path: &str) -> Option<HeldFile> {
         let root = self.root;
         // Removing the allowlist changes it too, so it is asked about before whether it is there.
-        if crate::scanallow::is_the_file(path)
-            && !pressed
-            && !*self
-                .only_moved
-                .get_or_init(|| super::allowlist_only_moved_on_disk(root))
-        {
+        if crate::scanallow::is_the_file(path) {
             return Some(HeldFile::whole(path, HeldFor::Allowlist));
         }
         std::fs::symlink_metadata(root.join(path)).ok()?;
@@ -271,7 +260,7 @@ impl<'r> Judge<'r> {
         if read.unread
             && self
                 .held_before
-                .get_or_init(|| super::held_at_the_last_save(root))
+                .get_or_init(|| super::heldbefore::paths(root))
                 .contains(path)
         {
             return Some(HeldFile::whole(path, HeldFor::Unreadable));
@@ -289,63 +278,6 @@ impl<'r> Judge<'r> {
             .get_or_init(|| crate::diffscan::allowlist_at_head(self.root));
         super::not_allowed(allowlist, path, found)
     }
-}
-
-/// The most removed files looked at for a held one's old name.
-const OLD_NAMES_ASKED: usize = 64;
-
-/// Names, in each of `files`, the one of `gone` it was before: a removed
-/// file of the same text, by git's own measure of a rename (half of the longer one), one of its
-/// own file name asked first. Where a text cannot be read, the file name alone decides. A file
-/// `HEAD` has under its name already was moved there only where it is no longer like that one.
-fn name_before(root: &Path, files: &mut [HeldFile], mut gone: Vec<&String>) {
-    let base = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
-    for one in files {
-        if gone.is_empty() {
-            return;
-        }
-        if one.reason == HeldFor::Allowlist {
-            continue;
-        }
-        let name = base(&one.path);
-        gone.sort_by_key(|old| base(old) != name);
-        let file = root.join(&one.path);
-        let now = std::fs::symlink_metadata(&file)
-            .is_ok_and(|meta| meta.is_file())
-            .then(|| std::fs::read(&file).ok())
-            .flatten();
-        if let Some(own) = super::at_head(root, &one.path)
-            && now.as_ref().is_none_or(|now| alike(now, &own))
-        {
-            continue;
-        }
-        let was = gone.iter().take(OLD_NAMES_ASKED).position(|old| {
-            match (&now, super::at_head(root, old)) {
-                (Some(now), Some(then)) => alike(now, &then),
-                (None, Some(_)) => base(old) == name,
-                (_, None) => false,
-            }
-        });
-        if let Some(at) = was {
-            one.was = Some(gone.remove(at).clone());
-        }
-    }
-}
-
-/// Whether at least half of the longer of two texts is lines the other has too.
-fn alike(one: &[u8], other: &[u8]) -> bool {
-    let mut lines: HashMap<&[u8], usize> = HashMap::new();
-    for line in one.split_inclusive(|byte| *byte == b'\n') {
-        *lines.entry(line).or_default() += 1;
-    }
-    let mut common = 0;
-    for line in other.split_inclusive(|byte| *byte == b'\n') {
-        if let Some(left) = lines.get_mut(line).filter(|left| **left > 0) {
-            *left -= 1;
-            common += line.len();
-        }
-    }
-    common > 0 && common * 2 >= one.len().max(other.len())
 }
 
 /// The folder of the memory store `path` is the index of, with its `/`: `None` for another file.
@@ -497,7 +429,7 @@ mod tests {
     }
 
     fn among(root: &Path, paths: &[String]) -> Vec<HeldFile> {
-        holding(root, paths, false).files
+        holding(root, paths).files
     }
 
     /// `path` held back for one guess at `line`.

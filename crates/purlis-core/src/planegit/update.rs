@@ -489,11 +489,11 @@ fn held(root: &Path, here: &str, branch: &str) -> Option<Left> {
             branch: branch.to_string(),
         });
     }
-    let changed = changed_paths(root);
-    if !changed.is_empty() {
-        return Some(Left::Unsaved(changed.len()));
+    match changed_paths(root) {
+        Ok(changed) if changed.is_empty() => None,
+        Ok(changed) => Some(Left::Unsaved(changed.len())),
+        Err(why) => Some(Left::Failed(super::said_unread(&why))),
     }
-    None
 }
 
 /// Whether commits of the project's own wait on a request rather than being replayed: a
@@ -708,7 +708,9 @@ fn move_onto(
             prsave::Settled::Open | prsave::Settled::Nothing => {}
         }
         // A move the settle tried and could not finish is undone like any other.
-        if head_of(root).as_deref() != Some(before.as_str()) || !changed_paths(root).is_empty() {
+        if head_of(root).as_deref() != Some(before.as_str())
+            || !changed_paths(root).is_ok_and(|changed| changed.is_empty())
+        {
             return left(Left::Failed(why.unwrap_or_else(|| {
                 "the move onto the merged request did not finish".into()
             })));
@@ -737,6 +739,10 @@ fn move_onto(
             &["merge", "--ff-only", "--no-overwrite-ignore", theirs],
         ) {
             Ok(run) if run.ok() => moved(0, false),
+            // A file changed since this began: git wrote nothing, and restoring it would.
+            Ok(run) if super::would_write_over(&run) => {
+                Updated::Left(Left::Failed(one_line(&tail(&run))))
+            }
             Ok(run) => left(Left::Failed(one_line(&tail(&run)))),
             Err(unavailable) => left(Left::Failed(unavailable.to_string())),
         };
@@ -753,6 +759,7 @@ fn move_onto(
         Rebased::Conflict(files) => left(Left::Conflict(files)),
         Rebased::Unsigned(signer) => left(Left::Unsigned(signer)),
         Rebased::OutOfTime => left(Left::OutOfTime(deadline.as_secs())),
+        Rebased::Refused(said) => Updated::Left(Left::Failed(one_line(&said))),
         Rebased::Failed(said) => left(Left::Failed(one_line(&said))),
         // Under a chat's sandbox, which the window never is: nothing was started.
         Rebased::Held(files) => Updated::Left(Left::Unwritable(files)),
@@ -902,6 +909,8 @@ const AT_ONCE: usize = 200;
 /// - `unsaved` are the paths that held changes no commit had when the move began, such as a file
 ///   the save holds back. A move refuses rather than write one, so none is the checkout's, and
 ///   restoring one would write over the only copy.
+/// - **Where git cannot say what is unsaved now, or what the move could write, nothing is
+///   restored**: `Err`, naming no file.
 pub(super) fn put_back(
     root: &Path,
     before: &str,
@@ -915,19 +924,19 @@ pub(super) fn put_back(
     if head.as_deref() != Some(before) {
         return Err(StillMoved {
             head: Some(head.unwrap_or_else(|| "unknown".into())),
-            files: changed_paths(root),
+            files: changed_paths(root).unwrap_or_default(),
         });
     }
-    let changed = || -> Vec<String> {
-        let mut now = changed_paths(root);
+    let changed = || -> Result<Vec<String>, StillMoved> {
+        let mut now = changed_paths(root).map_err(|_| StillMoved::default())?;
         now.retain(|path| !unsaved.contains(path));
-        now
+        Ok(now)
     };
-    let dirty: HashSet<String> = changed().into_iter().collect();
+    let dirty: HashSet<String> = changed()?.into_iter().collect();
     if dirty.is_empty() {
         return Ok(());
     }
-    let touched = differing(root, before, towards);
+    let touched = differing_or_none(root, before, towards).ok_or_else(StillMoved::default)?;
     let ours = |added: bool| -> Vec<&str> {
         touched
             .iter()
@@ -975,7 +984,7 @@ pub(super) fn put_back(
         }
     }
     let touched: HashSet<&str> = touched.iter().map(|(_, path)| path.as_str()).collect();
-    let still: Vec<String> = changed()
+    let still: Vec<String> = changed()?
         .into_iter()
         .filter(|path| touched.contains(path.as_str()))
         .collect();

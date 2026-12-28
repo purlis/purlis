@@ -1200,9 +1200,18 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
     let lenient = ["token", "secret"]
         .iter()
         .any(|word| named.eq_ignore_ascii_case(word));
-    let passes = |one: &str| {
+    // A password may start with a `$`, so after its key a bare `$NAME` is a variable only where the
+    // name is a credential's own ([`is_a_variable_name`]).
+    let stands_for_one = |one: &str| {
         is_a_placeholder(one)
-            || is_a_placeholder(unemphasised(one))
+            && (lenient
+                || one
+                    .strip_prefix('$')
+                    .is_none_or(|name| name.starts_with('{') || is_a_variable_name(name)))
+    };
+    let passes = |one: &str| {
+        stands_for_one(one)
+            || stands_for_one(unemphasised(one))
             || (lenient && (reads_as_words(one) || is_a_colour(one)))
     };
     let first = value.chars().next()?;
@@ -1233,8 +1242,18 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
     let closed = after.trim_start_matches(|c: char| CLOSING.contains(&c) || matches!(c, ']' | '`'));
     let marked = closed.len() < after.len();
     // A quoted value ends at its quote: a minified line goes straight on after a comma.
+    // Beside a password's placeholder, what goes on may hold the password under any name.
     if quoted && after.starts_with([',', ';', ')', ']', '}']) {
-        return Some(end);
+        let beside = after
+            .split(|c: char| {
+                crate::memstore::is_python_space(c)
+                    || matches!(
+                        c,
+                        '"' | '\'' | ',' | ':' | ';' | '{' | '}' | '[' | ']' | '(' | ')'
+                    )
+            })
+            .any(looks_like_a_value);
+        return (lenient || !beside).then_some(end);
     }
     let spaced = closed
         .chars()
@@ -4760,6 +4779,26 @@ mod narrowed_tests {
                 clean(&format!("{key}={value}"));
             }
             clean(&format!("the `{key}:`/`x` shape"));
+        }
+    }
+
+    #[test]
+    fn after_a_password_a_dollar_word_and_a_value_beside_a_placeholder_are_caught() {
+        let random = ["x9f2", "k1m7Qz"].concat();
+        for text in [
+            "password: '$UMMER24'".to_owned(),
+            "password: **$UMMER24**".to_owned(),
+            format!("\"password\": \"REDACTED\", \"actual\": \"{random}\""),
+            format!("{{\"password\":\"********\",\"actual\":\"{random}\"}}"),
+        ] {
+            assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+        }
+        for text in [
+            "password: '$DB_PASSWORD'",
+            "password: '${VAULT_VALUE}'",
+            "{\"password\":\"********\",\"port\":8080,\"user\":\"admin\"}",
+        ] {
+            clean(text);
         }
     }
 

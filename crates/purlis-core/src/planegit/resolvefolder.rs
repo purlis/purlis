@@ -529,7 +529,7 @@ impl Merge {
     /// HEAD and the commit `theirs`.
     fn with(root: &Path, theirs: String) -> Result<Merge, String> {
         let ours = commit_at(root, "HEAD").ok_or("the project has no commit")?;
-        let plan = bringin::plan_between(root, &ours, &theirs, None)?;
+        let plan = bringin::plan_between(root, &ours, &theirs, None, bringin::Remote::Theirs)?;
         Ok(Merge { ours, theirs, plan })
     }
 }
@@ -1072,6 +1072,7 @@ fn settled_tree(
         if left.marked.contains(path) || resolving.keyed(path) {
             continue;
         }
+        // Settled as removed, or not read: the tree that is committed is asked below.
         let Some(text) = staged_text(folder, path) else {
             continue;
         };
@@ -1082,7 +1083,7 @@ fn settled_tree(
         holds_no_secret(root, resolving, path, &text, say)?;
     }
     // Only the files in conflict change: everything else is as the folder was cut.
-    let changed = paths_listed(
+    let changed = ondisk::listed(
         folder,
         &[
             "diff-index",
@@ -1093,7 +1094,13 @@ fn settled_tree(
             &resolving.tree,
             "--",
         ],
-    );
+    )
+    .map_err(|why| {
+        Settled::Refused(format!(
+            "Nothing was carried on: git could not list what changed in the resolve folder: {}.",
+            crate::personas::one_line(&why)
+        ))
+    })?;
     let elsewhere: Vec<&String> = changed
         .iter()
         .filter(|path| !resolving.conflicted.contains(*path))
@@ -1167,7 +1174,7 @@ fn settled_tree(
             ))
         })?;
     if indexes.is_empty() {
-        return Ok(tree);
+        return in_the_tree(root, folder, resolving, tree);
     }
     for (index, text) in &indexes {
         staged_as(folder, index, text).map_err(|why| {
@@ -1177,7 +1184,89 @@ fn settled_tree(
             ))
         })?;
     }
-    written_tree(folder)
+    let tree = written_tree(folder)?;
+    in_the_tree(root, folder, resolving, tree)
+}
+
+/// `tree`, what is committed, where the save's scan finds nothing ([`holds_no_secret`]) in any file
+/// that was in conflict or is not as the folder was cut, and none of the first still has git's
+/// markers. The folder and its index are any chat's to write while they are looked at; a tree is
+/// not, so this look is the one that decides. A file that cannot be read from it refuses.
+fn in_the_tree(
+    root: &Path,
+    folder: &Path,
+    resolving: &Resolving,
+    tree: String,
+) -> Result<String, Settled> {
+    let changed = ondisk::listed(
+        folder,
+        &[
+            "diff-tree",
+            "-r",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &resolving.tree,
+            &tree,
+            "--",
+        ],
+    )
+    .map_err(|why| {
+        Settled::Refused(format!(
+            "Nothing was carried on: git could not list what is settled: {}.",
+            crate::personas::one_line(&why)
+        ))
+    })?;
+    let paths: BTreeSet<&String> = resolving.conflicted.iter().chain(&changed).collect();
+    for path in paths {
+        let bytes = blob_in(folder, &tree, path).map_err(|why| {
+            Settled::Refused(format!(
+                "Nothing was carried on: git could not read what is settled for `{path}`: {}.",
+                crate::personas::one_line(&why)
+            ))
+        })?;
+        if let Some(bytes) = bytes {
+            // One git could not mark holds none of its markers, and one it had no conflict in may
+            // quote them.
+            if resolving.conflicted.contains(path)
+                && !resolving.by_hand.contains(path)
+                && markers_in(&bytes)
+            {
+                return Err(Settled::Refused(said_markers(path, "is staged with")));
+            }
+            // One purlis does not read was named when it was looked at first.
+            holds_no_secret(root, resolving, path, &bytes, &mut |_| {})?;
+        }
+    }
+    Ok(tree)
+}
+
+/// What `tree` has at `path`: `None` where it has no file there.
+fn blob_in(folder: &Path, tree: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+    let run = git::run(
+        folder,
+        &["ls-tree", "-z", "--full-tree", tree, "--", path],
+        git::READ,
+    )
+    .map_err(|unavailable| unavailable.to_string())?;
+    if !run.ok() {
+        return Err(super::tail(&run));
+    }
+    let object = run
+        .out
+        .split('\0')
+        .filter_map(|row| row.split_once('\t'))
+        .find(|(_, at)| *at == path)
+        .and_then(|(meta, _)| {
+            let mut meta = meta.split(' ').skip(1);
+            (meta.next() == Some("blob")).then(|| meta.next()).flatten()
+        });
+    let Some(object) = object else {
+        return Ok(None);
+    };
+    super::raw(folder, &["cat-file", "blob", object])
+        .map(Some)
+        .ok_or_else(|| "its text could not be read".to_owned())
 }
 
 /// **The save's scan over a settled file** (ADR 0141): refused, with the file and line named, where
@@ -1203,9 +1292,9 @@ fn holds_no_secret(
     }
     let found = match super::found_in(path, bytes) {
         Ok(found) => found,
-        Err(_) if super::held_at_the_last_save(root).contains(path) => {
+        Err(_) if super::heldbefore::held(root, path) => {
             return Err(Settled::Refused(format!(
-                "`{path}` was held back from the last save, and purlis can no longer read it as \
+                "`{path}` was held back, and purlis can no longer read it as \
                  text. Make it plain text in the resolve folder, then Continue."
             )));
         }
@@ -1547,7 +1636,7 @@ fn move_root(root: &Path, onto: &str, when: When) -> Result<(), Unmoved> {
         Ok(run) if run.ok() => Ok(()),
         Ok(run) => {
             let in_the_way = in_the_way(&run.err);
-            let held: Vec<String> = super::blockedby::holding(root, &in_the_way, false)
+            let held: Vec<String> = super::blockedby::holding(root, &in_the_way)
                 .files
                 .into_iter()
                 .map(|one| one.path)
@@ -1854,21 +1943,6 @@ fn said_markers(path: &str, how: &str) -> String {
         "`{path}` {how} conflict markers (`<<<<<<<`, `|||||||`, `>>>>>>>`) in the resolve \
          folder. Settle them, then Continue."
     )
-}
-
-/// The paths a git call lists, NUL-separated; none where it failed.
-fn paths_listed(dir: &Path, args: &[&str]) -> Vec<String> {
-    git::run(dir, args, git::READ)
-        .ok()
-        .filter(git::Run::ok)
-        .map(|run| {
-            run.out
-                .split('\0')
-                .filter(|p| !p.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// A git call that ran and exited 0, or what went wrong in git's words.

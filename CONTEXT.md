@@ -2018,8 +2018,8 @@ _Avoid_: sync (that word is `purlis sync`'s), commit (a save may be more than on
 **Held back**:
 Of a changed file: left on disk as it is and out of the save, which commits the rest (ADR 0141).
 A file is held back for a value that looks like a secret, for being a link in memory or leading out
-of the project, for being unreadable, or for being a change to the **Allowlist** that the person
-did not press Save on. The window names each one with its reason and its way out. In code, a file
+of the project, for being unreadable, or for being a change to the **Allowlist**, which no save
+takes. The window names each one with its reason and its way out. In code, a file
 held back is a `HeldFile`, and what is changed and held is the standing's; _the standing_ is a word
 of the code and never of the window.
 _Avoid_: hold, on hold (a hold is a chat's sandbox's), blocked (that is a save that cannot go on),
@@ -2096,7 +2096,8 @@ _Avoid_: secret scan (that is the plane save's), leak check
 A repo's `.purlis-scan-allow.toml`, or `.charter-scan-allow.toml` where it was made under that name:
 the findings every scan lets through (the commit scan, a push's and the plane save's), each entry
 with its reason, committed by the person and read as it is at `HEAD`; a chat's own push reads the
-remote's copy. Only the person's press or their own commit changes it. A setting of a repo.
+remote's copy. Only the person changes it: by **Not a secret** and its removal in the window, or by
+their own commit from a terminal. No save takes an edit of it. A setting of a repo.
 _Avoid_: ignore list, exceptions, whitelist
 
 **Shared / Local** (settings):

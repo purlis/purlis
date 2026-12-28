@@ -390,6 +390,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`save-journal.jsonl`](#save-journaljsonl)
   - [`not-a-secret.json`](#not-a-secretjson)
   - [`keys-told.json`](#keys-toldjson)
+  - [`held-files.json`](#held-filesjson)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
   - [`skills-deleted-gone/<commit>-<digest>`](#skills-deleted-gonecommit-digest)
@@ -3950,11 +3951,10 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
   standing, **as it is at `HEAD`** (`git show HEAD:.charter-scan-allow.toml`), never
   from the working tree or the index. A chat's `pre-push` reads the remote's copy (ADR 0074). Each
   value found in a file is asked about on its own, so an allowed one never answers for another.
-- **Saved by:** the person's own press of Save in the window, and no other save: auto-save, a save
-  for a chat and every `purlis save` hold a change to it back and name it, its removal included,
-  under either name, since a chat can run that command. From a terminal, the person commits it with
-  git. A move to its new name with the same content changes nothing it lets through, so any save
-  takes it.
+- **Saved by:** no save. Every save, the window's Save included, holds a change to it back, names it
+  and saves the rest: an edit, a new file, its removal and a move, under either name. The person
+  commits an edit of their own with git, from their own terminal. A change that arrives in the
+  remote's commits comes in with them.
 - **Merged:** as a set of entries. A save that brings in the remote's changes keeps what either side
   has, less what either took out, so two machines that each add an entry have nothing to settle.
   Where both changed `[builtin]`, the remote's stands; a side that is not TOML gives way to the
@@ -10002,10 +10002,25 @@ rewritten.
     `reason` (`value`, `allowlist`, `link`, `outside` or `unreadable`), `was` (the name it is still
     committed under, where it was moved, or null) and `found`, every value in it that looks like a
     secret, each with its `line` (a number, or null), `kind` (the scan's words) and `certainty`
-    (`definite` or `guess`). Never the value. The next save reads the newest list: a file held for a
-    value, or as unreadable, stays held while purlis cannot read it as text. A save of named files
+    (`definite` or `guess`). Never the value. A save of named files
     alone carries on the entries of the files it did not look at. Null on a line whose save stopped
     before it looked. An empty list when none; absent on a line an older build wrote
+
+### `held-files.json`
+
+- **Format:** one JSON object, `{"version": 1, "files": [{"path": …, "reason": …}]}`, rewritten whole
+  and only when it changes.
+- **Status:** **internal**. The files purlis holds back from a save for a value in them (ADR 0141),
+  from when one is first seen: `path` from the top of the project, and `reason`, `value` or
+  `unreadable`. Never the value, a line of the file or anything made from either. A file here that
+  can no longer be read as text stays held. It leaves the list once it reads clean, is let through
+  by the allowlist, or is gone.
+- **Tier:** Clone state — rebuilt from the files as they are, except for one that can no longer be
+  read. Deleted ⇒ the newest `held` list of [`save-journal.jsonl`](#save-journaljsonl) stands in.
+- **Written by:** `crates/purlis-core/src/planegit/heldbefore.rs`, from every look at the project's
+  standing and every save.
+- **Read by:** the standing, a save, and Continue in a resolve folder.
+- **Git:** gitignored (under `/.charter/`).
 
 ### `resolve/` — a save's resolve folder
 

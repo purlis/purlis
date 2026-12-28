@@ -163,7 +163,8 @@ fn merged_whole(
     if super::count(root, &format!("{head}..{onto}")) == Some(0) {
         return Ok(head);
     }
-    let plan = bringin::plan_between(root, &head, onto, None).map_err(Unreplayed::Failed)?;
+    let plan = bringin::plan_between(root, &head, onto, None, bringin::Remote::Theirs)
+        .map_err(Unreplayed::Failed)?;
     if !plan.person.is_empty() {
         return Err(Unreplayed::Conflict(plan.person));
     }
@@ -201,7 +202,7 @@ enum Merged {
 /// tree holds, and the settings file is merged key by key, so only what a person wrote can stop
 /// the replay.
 fn merged(root: &Path, parent: &str, at: &str, pick: &str) -> Result<Merged, String> {
-    let plan = bringin::plan_between(root, at, pick, Some(parent))?;
+    let plan = bringin::plan_between(root, at, pick, Some(parent), bringin::Remote::Ours)?;
     if !plan.person.is_empty() {
         return Ok(Merged::Conflict(plan.person));
     }

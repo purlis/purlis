@@ -651,7 +651,7 @@ pub fn standing(root: &Path) -> Standing {
             stale: None,
             // An unborn branch is a repository with nothing to count against, and what is
             // staged in it is still the root being worked in (FD-11: the alerts read this).
-            tracked: status_of(root).1,
+            tracked: status_of(root).is_ok_and(|unsaved| unsaved.tracked),
             head: String::new(),
         };
     };
@@ -678,12 +678,27 @@ pub fn standing(root: &Path) -> Standing {
         )
     ) && misconfigured.is_none()
         && origin_https(root).is_some();
-    let (mut changed, tracked) = status_of(root);
+    // A status that failed says nothing of what is unsaved: it is a block, never a clean tree.
+    let (unsaved, unread) = match status_of(root) {
+        Ok(unsaved) => (unsaved, None),
+        Err(why) => (Unsaved::default(), Some(why)),
+    };
+    let Unsaved {
+        paths: mut changed,
+        tracked,
+        ..
+    } = unsaved;
     // Git stopped part-way through a merge or rebase, asked of the tree now (#433): named
     // before any other block, since a save refuses it first and auto-save waits while it is.
     let stopped = gitstate::stopped(root);
     // Asked of the files as they are, so a file mended is one to save at once.
-    let holding = blockedby::holding(root, &changed, false);
+    let reads = unread.is_none();
+    let holding = blockedby::holding(root, &changed);
+    // Every changed file was asked, so what is remembered is exactly what is held now. A status that
+    // failed names no file, and says nothing of any.
+    if reads {
+        heldbefore::looked(root, &changed, &holding.files, true);
+    }
     if !holding.files.is_empty() {
         changed.retain(|path| !holding.leaves_out(path));
     }
@@ -795,6 +810,7 @@ pub fn standing(root: &Path) -> Standing {
     let blocked = stopped
         .as_ref()
         .map(|stopped| recover::said(root).unwrap_or_else(|| stopped.why()))
+        .or_else(|| unread.map(|why| said_unread(&why)))
         .or_else(|| resolving.as_ref().map(|_| SAID_RESOLVING.to_owned()))
         .or(blocked);
     // A request mode's pull request carries the commit it was last pushed at; a commit made since
@@ -1210,6 +1226,8 @@ pub enum Held {
     Ahead(u32),
     /// Changed files nobody has saved yet.
     Unsaved,
+    /// git could not say what is unsaved, in its words, so nothing says a move is safe.
+    Unread(String),
     /// `git merge --ff-only` itself refused, in git's words.
     Refused(String),
     /// This process runs under a chat's sandbox, which denies it writing these files the
@@ -1232,6 +1250,7 @@ impl Held {
                 counted(*n, "commit", "commits")
             ),
             Self::Unsaved => "the tree has unsaved changes, and a pull never moves them".into(),
+            Self::Unread(why) => said_unread(why),
             Self::Refused(detail) => format!("git refused the fast-forward: {detail}"),
             Self::Sandbox(files) => format!(
                 "{}; the window's Update brings them in, or the person runs `purlis save \
@@ -1467,8 +1486,10 @@ fn hold(root: &Path, git_dir: &Path, here: &str, branch: &str, mine: u32) -> Opt
     if mine > 0 {
         return Some(Held::Ahead(mine));
     }
-    if !changed_paths(root).is_empty() {
-        return Some(Held::Unsaved);
+    match changed_paths(root) {
+        Ok(changed) if changed.is_empty() => {}
+        Ok(_) => return Some(Held::Unsaved),
+        Err(why) => return Some(Held::Unread(why)),
     }
     let stops = sandbox_would_stop(root, &format!("refs/remotes/origin/{branch}"));
     if !stops.is_empty() {
@@ -1628,12 +1649,35 @@ pub fn prime(root: &Path) {
 
 /// `git status --porcelain=v1 -z`'s paths: what `git add -A` would take. `-z` for the same
 /// reason the save's secret guard uses it — no quoting, NUL the only separator.
-pub(crate) fn changed_paths(root: &Path) -> Vec<String> {
-    status_of(root).0
+///
+/// `Err` with why where git could not say: a status that failed, or that ran out of time part-way,
+/// is never read as nothing unsaved, since a move of the project rests on this answer.
+pub(crate) fn changed_paths(root: &Path) -> Result<Vec<String>, String> {
+    status_of(root).map(|unsaved| unsaved.paths)
 }
 
-/// [`changed_paths`], and whether any of them is a file git tracks (any entry but `??`).
-fn status_of(root: &Path) -> (Vec<String>, bool) {
+/// What a sentence says where [`changed_paths`] could not be asked.
+fn said_unread(why: &str) -> String {
+    format!("git could not say what is unsaved here ({why})")
+}
+
+/// What `git status` says is not saved.
+#[derive(Debug, Default)]
+struct Unsaved {
+    /// Every path, sorted.
+    paths: Vec<String>,
+    /// Whether any of them is a file git tracks (any entry but `??`).
+    tracked: bool,
+    /// Whether any of them is a file git does not track.
+    untracked: bool,
+}
+
+/// [`changed_paths`], and what kind of file they are.
+fn status_of(root: &Path) -> Result<Unsaved, String> {
+    #[cfg(test)]
+    if tests::status_fails(root) {
+        return Err("git did not finish".to_owned());
+    }
     // What a save stages ([`save_stages`]): never what is [`never_staged`].
     // git's own file system monitor, where the installed git has one (#5505): the index a
     // save left says which files can have moved since, and only those are `lstat`ed.
@@ -1650,7 +1694,7 @@ fn status_of(root: &Path) -> (Vec<String>, bool) {
         "-z",
         "--untracked-files=all",
     ]);
-    let Ok(run) = git::run(
+    let run = git::run(
         root,
         // `--no-optional-locks`, as `profiles.rs` and `guest.rs` ask: a plain `status`
         // refreshes the index and takes `index.lock`, and the title bar asks this every ten
@@ -1659,11 +1703,16 @@ fn status_of(root: &Path) -> (Vec<String>, bool) {
         // a save writes for this mode (`git::run_status_writing_index`, #5505).
         &args,
         git::READ,
-    ) else {
-        return (Vec::new(), false);
-    };
+    )
+    .map_err(|unavailable| unavailable.to_string())?;
+    if !run.ok() {
+        return Err(match run.code {
+            None => "git did not finish".to_owned(),
+            Some(_) => crate::personas::one_line(&tail(&run)),
+        });
+    }
     let mut out = Vec::new();
-    let mut tracked = false;
+    let (mut tracked, mut untracked) = (false, false);
     let mut entries = run.out.split('\0');
     while let Some(entry) = entries.next() {
         if entry.len() < 4 {
@@ -1677,11 +1726,17 @@ fn status_of(root: &Path) -> (Vec<String>, bool) {
         if kept_out(path) {
             continue;
         }
-        tracked |= !status.starts_with("??");
+        let new = status.starts_with("??");
+        untracked |= new;
+        tracked |= !new;
         out.push(path.to_string());
     }
     out.sort();
-    (out, tracked)
+    Ok(Unsaved {
+        paths: out,
+        tracked,
+        untracked,
+    })
 }
 
 /// The `purlis/<sha>` branch an earlier push is STILL waiting on a pull request for — or the
@@ -1856,6 +1911,9 @@ enum Rebased {
     /// file, the disk is full, it refused, or it died. Carries git's own words. A rebase may
     /// or may not have started ([`rebase_in_progress`] says), so whoever undoes it asks first.
     Failed(String),
+    /// git would not move onto them: it would write over a file with changes no commit has. It
+    /// wrote nothing ([`would_write_over`]). Carries git's own words.
+    Refused(String),
     /// Asked to sign (`--sign`), git could not write a replayed commit: the signer refused.
     /// Carries what the signer said (charter-app#267).
     Unsigned(String),
@@ -1932,16 +1990,43 @@ fn fetched_for_the_retry(root: &Path, helper: &str, https: &str, branch: &str) -
 /// write over unsaved work: a target brought in, a request that merged, and Resolve. Untimed: a
 /// reset checks out a tree, and a killed one leaves it half-written.
 ///
-/// Each may run with files nobody has saved, a held one among them, so git's untracked cache is
-/// built again after it ([`remember_the_folders_again`]). The other ways commits come in need
-/// none of this: a fetch's fast-forward and the window's Update move only a project with nothing
-/// unsaved, and a save's own retry ends in the save, which builds it again where it holds a file.
+/// Each may run with files nobody has saved, a held one among them, so where any is untracked git's
+/// untracked cache is built again after it ([`remember_the_folders_again`]). The other ways commits
+/// come in need none of this: a fetch's fast-forward and the window's Update move only a project
+/// with nothing unsaved, and a save's own retry ends in the save, which builds it again where it
+/// holds a new file.
 fn move_keeping(root: &Path, onto: &str) -> Result<git::Run, git::GitUnavailable> {
+    let untracked = any_untracked(root);
     let moved = git::run_untimed(root, &["reset", "-q", "--keep", onto])?;
-    if moved.ok() {
+    if untracked && moved.ok() {
         remember_the_folders_again(root);
     }
     Ok(moved)
+}
+
+/// Whether `root` has an untracked file nobody has saved, asked before a step that writes the
+/// index: only what git remembers of the untracked files of a folder can go wrong by one. Where git
+/// cannot say, there may be.
+fn any_untracked(root: &Path) -> bool {
+    status_of(root).map_or(true, |unsaved| unsaved.untracked)
+}
+
+/// Whether any file of `held` is on disk and untracked. Where git cannot say, there may be.
+fn any_held_untracked(root: &Path, held: &[HeldFile]) -> bool {
+    let here: Vec<&str> = held
+        .iter()
+        .map(|one| one.path.as_str())
+        .filter(|path| std::fs::symlink_metadata(root.join(path)).is_ok())
+        .collect();
+    here.chunks(256).any(|part| {
+        let specs: Vec<String> = part.iter().map(|path| literally(path)).collect();
+        let mut args = vec!["ls-files", "-z", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        ondisk::listed(root, &args).map_or(true, |tracked| {
+            part.iter()
+                .any(|path| !tracked.iter().any(|one| one == path))
+        })
+    })
 }
 
 /// Drops git's untracked cache at `root` and builds it again, with one full scan of the folders:
@@ -1986,9 +2071,28 @@ fn rebase_onto(root: &Path, onto: &str, sign: bool, deadline: Duration) -> Rebas
     match git::run(root, &["reset", "-q", "--keep", &tip], left) {
         Ok(run) if run.ok() => Rebased::Replayed,
         Ok(run) if run.code.is_none() && started.elapsed() >= deadline => Rebased::OutOfTime,
+        Ok(run) if would_write_over(&run) => Rebased::Refused(tail(&run)),
         Ok(run) => Rebased::Failed(tail(&run)),
         Err(unavailable) => Rebased::Failed(unavailable.to_string()),
     }
+}
+
+/// Whether git refused a move because it would have written over a file with changes no commit has,
+/// or an untracked one. It looks at every file before it writes any, so nothing was written and
+/// there is nothing to put back. **Its exit code does not say so**: a checkout that stopped at a
+/// file it may not write exits with one too, having written the files before it.
+///
+/// Read by git's English words, which every call has (`worktree::git`, #5886).
+fn would_write_over(run: &git::Run) -> bool {
+    run.code.is_some()
+        && !run.ok()
+        && [
+            "not uptodate. Cannot merge",
+            "would be overwritten",
+            "would lose untracked files",
+        ]
+        .iter()
+        .any(|words| run.err.contains(words))
 }
 
 /// **The one mapping of a replay that stopped** (#5886): each way it stops is the save's own.
@@ -2068,6 +2172,19 @@ fn rebase_undone(
         Ok(()) => detail,
         Err(left) => format!("{detail}; {}", update::said_not_put_back(&left)),
     };
+    not_brought_in(root, branch, head, detail, next, say)
+}
+
+/// The remote's commits did not come in, and the project is as it was: the person told `detail`
+/// and what to do `next`, and the push recorded as `failed` with that detail.
+fn not_brought_in(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    detail: String,
+    next: &str,
+    say: Sink,
+) -> PushResult {
     say(Say::Warn(
         format!("Committed locally, but {detail}.").into(),
     ));
@@ -2403,7 +2520,24 @@ fn push_head_within(
                 ));
             }
             Some(onto_id) => {
-                let unsaved = changed_paths(root);
+                // Known before anything starts: what is unsaved is never written over, so where git
+                // cannot say what it is, nothing is replayed.
+                let unsaved = match changed_paths(root) {
+                    Ok(unsaved) => unsaved,
+                    Err(why) => {
+                        return not_brought_in(
+                            root,
+                            &branch,
+                            &head,
+                            format!(
+                                "the remote's commits were not brought in: {}",
+                                said_unread(&why)
+                            ),
+                            "Nothing was changed or pushed. `purlis save` tries again.",
+                            say,
+                        );
+                    }
+                };
                 match rebase_onto_fetched(root, &onto_id, sign, deadline) {
                     Rebased::Replayed => {}
                     Rebased::Conflict(conflicts) => {
@@ -2446,6 +2580,18 @@ fn push_head_within(
                             format!("the rebase could not sign the replayed commit: {signer}"),
                             "Nothing was pushed, so nothing unsigned reached the remote. Fix the \
                          signer, then rebase onto the remote and push by hand.",
+                            say,
+                        );
+                    }
+                    Rebased::Refused(said) => {
+                        // git wrote nothing, so nothing is put back: the file it named holds the
+                        // only copy of what is in it.
+                        return not_brought_in(
+                            root,
+                            &branch,
+                            &head,
+                            format!("the rebase onto the remote did not go through: {said}"),
+                            "Nothing was pushed. Settle what git names, then `purlis save`.",
                             say,
                         );
                     }
@@ -2895,14 +3041,19 @@ fn in_an_artifact(path: &str) -> bool {
 /// or `binary` as git judges it. Memory, refs and artifacts are read whatever they are.
 ///
 /// Text in UTF-16 is read as the text it is, **and as written too**: a byte-order mark in front of
-/// other text, or text of two kinds in one file, hides nothing.
+/// other text, or text of two kinds in one file, hides nothing. What still holds a NUL once it is
+/// read so is no text (UTF-32, or a binary whose first bytes are a mark's): a binary like any other.
 fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
     let whole = memory_or_ref(path) || in_an_artifact(path);
     if !whole && bytes.len() > SCAN_LIMIT {
         return Err("over 10 MiB");
     }
     let wide = utf16(bytes);
-    if !whole && wide.is_none() && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+    let binary = match &wide {
+        Some(text) => text.contains('\0'),
+        None => bytes.iter().take(BINARY_PROBE).any(|b| *b == 0),
+    };
+    if !whole && binary {
         return Err("binary");
     }
     let as_written = secrets_in(path, &String::from_utf8_lossy(bytes));
@@ -2960,17 +3111,26 @@ struct OnDiskRead {
 
 /// What the working-tree file at `path` holds that looks like a credential, every one of them,
 /// before the allowlist is asked ([`not_allowed`]). Outside memory and refs only a regular file
-/// within [`SCAN_LIMIT`] is read, so a link to a device or a huge export never stalls the
-/// standing.
+/// within [`SCAN_LIMIT`] is read, and of a link the path it holds, never what it leads to, so a link
+/// to a device or a huge export never stalls the standing.
 fn read_on_disk(root: &Path, path: &str) -> OnDiskRead {
     let file = root.join(path);
     if !memory_or_ref(path) {
-        let Some(meta) = std::fs::symlink_metadata(&file)
-            .ok()
-            .filter(std::fs::Metadata::is_file)
-        else {
+        let Ok(meta) = std::fs::symlink_metadata(&file) else {
             return OnDiskRead::default();
         };
+        // What is committed for a link is the path it holds.
+        if meta.file_type().is_symlink() {
+            return OnDiskRead {
+                found: std::fs::read_link(&file)
+                    .map(|to| secrets_in(path, &to.to_string_lossy()))
+                    .unwrap_or_default(),
+                unread: false,
+            };
+        }
+        if !meta.is_file() {
+            return OnDiskRead::default();
+        }
         if !in_an_artifact(path) && usize::try_from(meta.len()).is_ok_and(|len| len > SCAN_LIMIT) {
             return OnDiskRead {
                 unread: true,
@@ -3053,20 +3213,6 @@ pub fn held_since(root: &Path) -> std::collections::HashMap<String, f64> {
     since.unwrap_or_default()
 }
 
-/// The paths the last save that looked held back for a value in them, or because it could not
-/// read them.
-fn held_at_the_last_save(root: &Path) -> std::collections::HashSet<String> {
-    last_held(root)
-        .iter()
-        .filter(|one| {
-            ["value", "unreadable"]
-                .iter()
-                .any(|reason| one["reason"] == *reason)
-        })
-        .filter_map(|one| one["path"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// What a file holds that looks like a credential: shared, since the standing keeps it.
 type Sightings = std::sync::Arc<[secretshape::Sighting]>;
 
@@ -3118,6 +3264,14 @@ impl Stamp {
             changed: (meta.ctime(), meta.ctime_nsec()),
         })
     }
+
+    /// Whether the file was last modified long enough ago for an answer about it to be kept
+    /// ([`SETTLED`]).
+    fn settled(&self) -> bool {
+        self.modified
+            .and_then(|at| SystemTime::now().duration_since(at).ok())
+            .is_some_and(|age| age >= SETTLED)
+    }
 }
 
 /// The most files whose standing answer is remembered; past it the memory starts again.
@@ -3157,11 +3311,7 @@ fn remembered(file: &Path, ask: impl FnOnce() -> OnDiskRead) -> OnDiskRead {
     }
     let answer = ask();
     // Remembered only for a file that has settled and did not change while it was read.
-    let settled = before
-        .modified
-        .and_then(|at| SystemTime::now().duration_since(at).ok())
-        .is_some_and(|age| age >= SETTLED);
-    if settled && Stamp::of(file) == Some(before) {
+    if before.settled() && Stamp::of(file) == Some(before) {
         let mut answers = answers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -3186,46 +3336,11 @@ fn secrets_in(path: &str, text: &str) -> Sightings {
     secretshape::sightings(secretshape::Structured::of(path), text).into()
 }
 
-/// Whether what is staged of the scan's allowlist is only its move to another of its names, the
-/// same file byte for byte (ADR 0141): `HEAD` and the index each have it once. That changes
-/// nothing a scan lets through, so any save takes it, both names together. Removing it is a change.
-fn allowlist_only_moved(root: &Path) -> bool {
-    // One `<mode> <type or nothing> <object>` a side, whichever of the names it is under.
-    let one = |listing: &[&'static str]| -> Option<(String, String)> {
-        let mut args = listing.to_vec();
-        args.push("--");
-        args.extend(crate::scanallow::spellings());
-        let run = git::run(root, &args, git::READ).ok().filter(git::Run::ok)?;
-        let mut rows = run.out.split('\0').filter(|row| !row.is_empty());
-        let (meta, _) = rows.next()?.split_once('\t')?;
-        let mut meta = meta.split(' ').filter(|word| *word != "blob");
-        let row = (meta.next()?.to_owned(), meta.next()?.to_owned());
-        rows.next().is_none().then_some(row)
-    };
-    let staged = one(&["ls-files", "-s", "-z"]);
-    staged.is_some() && staged == one(&["ls-tree", "-z", "HEAD"])
-}
-
-/// [`allowlist_only_moved`], of the files on disk: what a save asks before it stages anything.
-fn allowlist_only_moved_on_disk(root: &Path) -> bool {
-    let mut committed = crate::scanallow::spellings().filter_map(|name| at_head(root, name));
-    let mut here = crate::scanallow::spellings()
-        .map(|name| root.join(name))
-        .filter(|file| std::fs::symlink_metadata(file).is_ok());
-    let (Some(was), None) = (committed.next(), committed.next()) else {
-        return false;
-    };
-    let (Some(file), None) = (here.next(), here.next()) else {
-        return false;
-    };
-    std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file())
-        && std::fs::read(&file).is_ok_and(|now| now == was)
-}
-
-/// What a save says of a change to the scan's allowlist that the person's own press did not
-/// save (ADR 0141): whoever changes it decides what every scan lets through.
-pub const ALLOWLIST_CHANGED: &str = "a change to the scan's allowlist, which only your own press \
-     of Save takes";
+/// What a save says of a change to the scan's allowlist (ADR 0141): whoever changes it decides what
+/// every scan lets through, so no save takes one, the window's Save included. The window's own
+/// *Not a secret* and its removal change it ([`heldacts`]), and so does the person's own commit.
+pub const ALLOWLIST_CHANGED: &str = "a change to the scan's allowlist, which no save takes: \
+     commit an edit of your own from your own terminal";
 
 /// Why the file at `path` is one purlis will not read, so a save holds it back unexamined: it
 /// leads out of the plane, or it is a link. `None` for a file it reads.
@@ -3250,34 +3365,23 @@ fn not_read(root: &Path, path: &str) -> Option<HeldFor> {
 /// applies `core.quotePath`, which is on by default, and a staged `personas/café/memory/note.md`
 /// comes back quoted and octal-escaped, a name no file has. `-z` turns the quoting off, and NUL
 /// is then the only separator, which is also the only one a filename cannot hold.
-fn staged_paths(root: &Path) -> Vec<String> {
-    git::run(root, &["diff", "--cached", "--name-only", "-z"], git::READ)
-        .map(|r| {
-            r.out
-                .split('\0')
-                .filter(|l| !l.trim().is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+///
+/// `Err` with git's words where it could not say, never an empty list: the guard reads what is
+/// listed here, and the commit takes whatever is staged.
+fn staged_paths(root: &Path) -> Result<Vec<String>, String> {
+    ondisk::listed(root, &["diff", "--cached", "--name-only", "-z"])
 }
 
 /// [`staged_paths`], a rename as the two names it is.
-fn staged_names(root: &Path) -> Vec<String> {
-    git::run(
+fn staged_names(root: &Path) -> Result<Vec<String>, String> {
+    ondisk::listed(
         root,
         &["diff", "--cached", "--name-only", "-z", "--no-renames"],
-        git::READ,
     )
-    .map(|run| {
-        run.out
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect()
-    })
-    .unwrap_or_default()
 }
+
+/// What a refusal says purlis was doing where git could not list what is staged.
+const LISTING_STAGED: &str = "listing what is staged failed";
 
 /// Says each file a save holds back: its path, and the line and kind of each value, never one.
 fn say_held(held: &[HeldFile], say: Sink) {
@@ -3318,6 +3422,31 @@ fn say_held(held: &[HeldFile], say: Sink) {
             "Secrets belong in the vault (`purlis persona secret set`). Take the value out of the \
              file, then save again."
                 .into(),
+        ));
+    }
+}
+
+/// Says what a save took out of the index that is not what is on disk, so nothing a person staged
+/// goes without a word.
+fn say_unstaged(root: &Path, unstaged: &ondisk::Unstaged, say: Sink) {
+    for path in &unstaged.other_than_disk {
+        say(Say::Info(
+            format!(
+                "  Another version of {} was staged, and is not staged any more.",
+                shown::readable(path, shown::DISPLAY_LIMIT)
+            )
+            .into(),
+        ));
+    }
+    for (path, object) in &unstaged.only_copies {
+        say(Say::Warn(
+            format!(
+                "Held back, so not saved: {} was staged and is not on disk. It is not staged any \
+                 more, and git keeps what was staged for it: git -C {} cat-file blob {object}",
+                shown::readable(path, shown::DISPLAY_LIMIT),
+                root.display()
+            )
+            .into(),
         ));
     }
 }
@@ -3653,11 +3782,19 @@ fn save_staging(
         attempt.outcome = "skipped";
         0
     } else {
-        let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
-        // A file held back stays untracked, so what git remembers of its folder has to be right.
         // A save of named files looks at no other, so it cannot say that nothing else is held.
-        if matches!(staging, Staging::Named(_))
-            || attempt.held.as_ref().is_some_and(|held| !held.is_empty())
+        let beside = matches!(staging, Staging::Named(_)) && any_untracked(request.root);
+        let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
+        // One held back once it was staged is remembered as one held before it was.
+        if let Some(held) = &attempt.held {
+            heldbefore::also(request.root, held);
+        }
+        // A new file held back stays untracked, so what git remembers of its folder has to be right.
+        if beside
+            || attempt
+                .held
+                .as_ref()
+                .is_some_and(|held| any_held_untracked(request.root, held))
         {
             git::forget_untracked_cache(request.root, git::Tuning::here());
         }
@@ -4129,24 +4266,47 @@ fn commit_push(
         return 1;
     }
 
+    // The push reads what a commit says as well as what it holds, so a message it would refuse for
+    // a key is refused before there is a commit. A guess is not: the push lets one through.
+    if let Some(found) = request.message.and_then(|text| {
+        secrets_in("", text)
+            .iter()
+            .find(|one| one.certainty == secretshape::Certainty::Definite)
+            .map(|one| one.kind)
+    }) {
+        say(Say::Fail(
+            format!("Not saved: the message holds what looks like a secret ({found}).").into(),
+        ));
+        say(Say::Info(
+            "  Nothing was staged or committed. Take it out of the message, then save again."
+                .into(),
+        ));
+        attempt.outcome = "blocked";
+        attempt.detail = "the message holds what looks like a secret".into();
+        return 1;
+    }
+
     // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
     // no ending of this save leaves a held file staged, or its text in the object store.
-    let pressed = trigger == Trigger::Manual;
-    let earlier = staged_names(root);
+    let earlier = match staged_names(root) {
+        Ok(listed) => listed,
+        Err(said) => return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say),
+    };
     let mut paths = match ondisk::to_stage(root, &staging.pathspec(), ondisk::Listing::All) {
         Ok(listed) => listed,
         Err(said) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
     paths.retain(|path| !kept_out(path));
     // One staged before this save is judged as it is staged too: a file git is told not to look
     // at on disk is staged as it was, whatever is there now.
-    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new(), pressed).0;
+    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new()).0;
     let mut asked = paths.clone();
     asked.extend(earlier.iter().filter(|path| !paths.contains(path)).cloned());
-    let mut holding = blockedby::holding(root, &asked, pressed);
+    let mut holding = blockedby::holding(root, &asked);
+    heldbefore::looked(root, &asked, &holding.files, false);
     let mut unstage: Vec<&str> = earlier
         .iter()
         .map(String::as_str)
@@ -4156,25 +4316,34 @@ fn commit_push(
     unstage.sort_unstable();
     unstage.dedup();
     let unstaged = if unstage.is_empty() {
-        Ok(())
+        Ok(ondisk::Unstaged::default())
     } else {
         ondisk::hold_back(root, &unstage)
     };
+    // One with no file left on disk was held as it was staged: this save says so and journals it,
+    // and it is not among the files left on disk.
+    let gone: Vec<HeldFile> = as_staged
+        .iter()
+        .filter(|one| one.reason == HeldFor::Value)
+        .filter(|one| std::fs::symlink_metadata(root.join(&one.path)).is_err())
+        .cloned()
+        .collect();
     // One the staging takes again is judged by what is on disk, which is then what is staged.
     holding.files.extend(
         as_staged
             .into_iter()
-            .filter(|one| !paths.contains(&one.path))
+            .filter(|one| !paths.contains(&one.path) && !gone.contains(one))
             .filter(|one| !holding.files.iter().any(|held| held.path == one.path))
             .collect::<Vec<_>>(),
     );
     if !holding.files.is_empty() {
         say_held(&holding.files, say);
     }
-    attempt.held = Some(holding.files.clone());
+    attempt.held = Some(holding.files.iter().cloned().chain(gone).collect());
     attempt.looked = matches!(staging, Staging::Named(_)).then_some(asked);
-    if let Err(said) = unstaged {
-        return refuse_still_staged(&said, attempt, say);
+    match unstaged {
+        Ok(unstaged) => say_unstaged(root, &unstaged, say),
+        Err(said) => return refuse_still_staged(&said, attempt, say),
     }
 
     // Before anything is staged, too: a file the staging would take that has a second name
@@ -4212,7 +4381,7 @@ fn commit_push(
     let held = match staged {
         Ok(held) => held,
         Err(said) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
@@ -4221,7 +4390,7 @@ fn commit_push(
     // A file whose own descriptor showed a second name was not staged, and is refused as one
     // found once staged is.
     if let Some(refusal) = ondisk::refused(root, &Ok(held)) {
-        unstage_flagged(root, pressed, attempt, say);
+        unstage_flagged(root, attempt, say);
         return refuse_not_as_staged(refusal, attempt, say);
     }
 
@@ -4231,7 +4400,7 @@ fn commit_push(
     let probe = match git::run(root, &["diff", "--cached", "--quiet"], git::READ) {
         Ok(run) => run,
         Err(unavailable) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4247,7 +4416,7 @@ fn commit_push(
         }
         Some(1) => {}
         other => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4260,7 +4429,13 @@ fn commit_push(
             );
         }
     }
-    let mut staged = staged_paths(root);
+    let mut staged = match staged_paths(root) {
+        Ok(listed) => listed,
+        Err(said) => {
+            unstage_flagged(root, attempt, say);
+            return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say);
+        }
+    };
 
     attempt.files = staged.len();
     show_what_is_staged(root, &staged, say);
@@ -4287,8 +4462,16 @@ fn commit_push(
     tests::at_the_secret_guard(root);
 
     // The secret guard again, over what is staged now: a file that changed between the look above
-    // and its staging is held back by what git holds of it.
-    let (late, skipped) = guarded(root, &staged, &held_back, pressed);
+    // and its staging is held back by what git holds of it. Asked by both names of a file that was
+    // moved: the allowlist's old name is a change to it too.
+    let names = match staged_names(root) {
+        Ok(listed) => listed,
+        Err(said) => {
+            unstage_flagged(root, attempt, say);
+            return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say);
+        }
+    };
+    let (mut late, skipped) = guarded(root, &names, &held_back);
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
@@ -4302,15 +4485,41 @@ fn commit_push(
     }
     // Out of the index before anything else is said or done, so nothing after this commits one.
     if !late.is_empty() {
-        let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
-        let taken_out = ondisk::hold_back(root, &paths);
+        // Its old name stays committed, as one's held before the staging does.
+        let removed = ondisk::listed(
+            root,
+            &[
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--diff-filter=D",
+            ],
+        );
+        let taken_out = removed.or_else(|said| {
+            // Refused below, and still with none of them left staged.
+            let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
+            let _ = ondisk::hold_back(root, &paths);
+            Err(said)
+        });
+        let taken_out = taken_out.and_then(|removed| {
+            movedfrom::name_before(root, &mut late, &removed.iter().collect::<Vec<_>>());
+            let paths: Vec<&str> = late
+                .iter()
+                .flat_map(|one| [Some(one.path.as_str()), one.was.as_deref()])
+                .flatten()
+                .collect();
+            ondisk::hold_back(root, &paths)
+        });
         say_held(&late, say);
         attempt
             .held
             .get_or_insert_default()
             .extend(late.iter().cloned());
-        if let Err(said) = taken_out {
-            return refuse_still_staged(&said, attempt, say);
+        match taken_out {
+            Ok(unstaged) => say_unstaged(root, &unstaged, say),
+            Err(said) => return refuse_still_staged(&said, attempt, say),
         }
     }
     if let Some(refusal) = refusal {
@@ -4319,7 +4528,10 @@ fn commit_push(
     if !late.is_empty() {
         // Asked again rather than filtered: a rename's old name is listed only once its new one
         // is out.
-        staged = staged_paths(root);
+        staged = match staged_paths(root) {
+            Ok(listed) => listed,
+            Err(said) => return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say),
+        };
         attempt.files = staged.len();
         if staged.is_empty() {
             return nothing_to_commit(request, plane, sign, caller, attempt, say);
@@ -4420,19 +4632,29 @@ fn commit_push(
 /// A save refused before it looks at any file (git stopped part-way through a merge, a project
 /// purlis may not write) leaves the index as the person has it: nothing is committed or sent, and
 /// what is staged there is theirs to finish.
-fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink) {
-    let staged = staged_names(root);
-    let flagged = guarded(root, &staged, &std::collections::HashSet::new(), pressed).0;
+fn unstage_flagged(root: &Path, attempt: &mut Attempt, say: Sink) {
+    let staged = match staged_names(root) {
+        Ok(listed) => listed,
+        Err(said) => {
+            say(Say::Warn(
+                format!("git could not say what is staged ({said}), so nothing was unstaged.")
+                    .into(),
+            ));
+            return;
+        }
+    };
+    let flagged = guarded(root, &staged, &std::collections::HashSet::new()).0;
     if flagged.is_empty() {
         return;
     }
     let paths: Vec<&str> = flagged.iter().map(|one| one.path.as_str()).collect();
     let taken_out = ondisk::hold_back(root, &paths);
     say_held(&flagged, say);
-    if let Err(said) = taken_out {
-        say(Say::Warn(
+    match taken_out {
+        Ok(unstaged) => say_unstaged(root, &unstaged, say),
+        Err(said) => say(Say::Warn(
             format!("git could not take what is held back out of the index ({said}).").into(),
-        ));
+        )),
     }
     attempt.held.get_or_insert_default().extend(flagged);
 }
@@ -4471,7 +4693,6 @@ fn guarded(
     root: &Path,
     staged: &[String],
     not_asked: &std::collections::HashSet<String>,
-    pressed: bool,
 ) -> (Vec<HeldFile>, Vec<(String, &'static str)>) {
     let (mut flagged, mut skipped) = (Vec::new(), Vec::new());
     if staged.is_empty() {
@@ -4500,16 +4721,10 @@ fn guarded(
             .collect()
     })
     .unwrap_or_default();
-    // The person's press is the window's Save button and nothing else: a command can be a chat's,
-    // and auto-save is nobody's. Deleting the allowlist changes it too.
-    let allowlist_is_theirs = pressed
-        || !staged
-            .iter()
-            .any(|path| crate::scanallow::is_the_file(path))
-        || allowlist_only_moved(root);
     let mut to_read: Vec<&String> = Vec::new();
     for path in staged.iter().filter(|path| !not_asked.contains(*path)) {
-        if !allowlist_is_theirs && crate::scanallow::is_the_file(path) {
+        // Asked before whether it is deleted: taking the allowlist away changes it too.
+        if crate::scanallow::is_the_file(path) {
             flagged.push(HeldFile::whole(path, HeldFor::Allowlist));
             continue;
         }
@@ -4517,13 +4732,18 @@ fn guarded(
             continue;
         }
         // What is committed for a link outside memory and refs is the link, a path and no
-        // text of its target, and a directory is a nested repository's gitlink, a commit id:
-        // neither has a blob of text to scan. A memory or ref link goes on to be held back.
+        // text of its target: that path is what is read. A directory is a nested repository's
+        // gitlink, a commit id, with no blob to scan. A memory or ref link goes on to be held back.
         if !memory_or_ref(path)
-            && std::fs::symlink_metadata(root.join(path))
-                .is_ok_and(|found| found.file_type().is_symlink() || found.is_dir())
+            && let Ok(found) = std::fs::symlink_metadata(root.join(path))
         {
-            continue;
+            if found.is_dir() {
+                continue;
+            }
+            if found.file_type().is_symlink() {
+                to_read.push(path);
+                continue;
+            }
         }
         if let Some(why) = not_read(root, path) {
             flagged.push(HeldFile::whole(path, why));
@@ -4784,7 +5004,9 @@ pub fn push_saved(root: &Path, sign: bool, say: Sink) -> PushResult {
 mod blockedby;
 mod bringin;
 pub mod heldacts;
+mod heldbefore;
 pub mod merging;
+mod movedfrom;
 pub(crate) mod ondisk;
 mod prsave;
 pub mod recover;
