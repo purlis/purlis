@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798454399213,
+  "lastUpdate": 1798456199289,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90384,6 +90384,48 @@ window.BENCHMARK_DATA = {
             "value": 101.80144250000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.066, 101.361, 101.801, 101.966, 102.815 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "add2c33f162a3553149262d54905766d0f349516",
+          "message": "A phone is told why a chat's prompt is not known, and the log names the cause (#10601) (#10840)\n\n* A phone is told why a chat's prompt is not known, and the log names the cause (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Measure what Claude Code's prompt hook reports of a typed line (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* The phone's refusal says what clears each cause, and a turn counts only from the chat's own run (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Take the prompt hook's measurement out again: it guards nothing (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T10:15:59Z",
+          "tree_id": "af067bb1bee76514716ee3d852b3cca3b661c994",
+          "url": "https://github.com/purlis/purlis/commit/add2c33f162a3553149262d54905766d0f349516"
+        },
+        "date": 1798456174429,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5757795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.562, 0.567, 0.576, 0.578, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2936925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.250, 16.253, 16.294, 16.362, 16.420 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.88514950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.106, 100.816, 100.885, 101.006, 101.738 ms"
           }
         ]
       }
