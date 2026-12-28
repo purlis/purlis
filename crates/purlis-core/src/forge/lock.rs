@@ -72,6 +72,23 @@ impl Facts {
     pub fn repo_id(&self) -> Option<u64> {
         self.read.as_ref().ok().map(|protection| protection.repo_id)
     }
+
+    /// **Whether the sign-in can bypass a rule that requires checks on `branch`** (#10785), where
+    /// the lock was read for it: a ruleset of required checks, or classic protection that is not
+    /// enforced for admins where it is one. The forge then takes a merge of the sign-in's whatever
+    /// app posted a check. `None` where the lock was not read.
+    pub fn skips_checks(&self, branch: &str) -> Option<bool> {
+        let protection = self.read.as_ref().ok()?;
+        let not_enforced = protection.classic.iter().any(|classic| {
+            classic.branch == branch
+                && classic.bypass.iter().any(|one| {
+                    one.list == ClassicList::AdminsNotEnforced
+                        && is_person(&one.actor, &self.who_acts)
+                })
+        });
+        let bypassed = protection.checks_bypassed.iter().any(|one| one == branch);
+        Some(not_enforced || bypassed)
+    }
 }
 
 /// The rulesets and protection of a repo, and the refs the lock must cover.
@@ -90,6 +107,12 @@ pub struct Protection {
     /// The forge's own answer to "can this sign-in bypass" (GitHub's `current_user_can_bypass`
     /// other than `never`), where it gave one.
     pub sign_in_can_bypass: Option<bool>,
+    /// **The branches, of those the lock is read for, whose rulesets of required checks the sign-in
+    /// can bypass** (#10785), by GitHub's `current_user_can_bypass`. Apart from
+    /// `sign_in_can_bypass`, which is of the rulesets that lock a ref alone: required checks are
+    /// often a ruleset of their own. It raises no gap; [`Facts::skips_checks`] reads it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_bypassed: Vec<String>,
     /// **The CI route** (#7214): what a pipeline on a branch a chat pushes reaches, where this
     /// forge's reader reads it (GitLab's). `None` where it is not read (GitHub's reader today).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -997,6 +1020,16 @@ fn excluded_by<'a>(ruleset: &'a Ruleset, r: &Ref, default_branch: &str) -> Optio
             }
         })
         .map(String::as_str)
+}
+
+/// Whether `ruleset` applies to `branch`. A pattern purlis does not read applies, and excludes
+/// nothing: what this answers is whether a bypass of it matters there.
+pub(in crate::forge) fn applies_to(ruleset: &Ruleset, branch: &str, default_branch: &str) -> bool {
+    let matches = |pattern: &String| branch_matches(pattern, branch, default_branch);
+    ruleset.target == Target::Branch
+        && ruleset.enforcement == Enforcement::Active
+        && ruleset.include.iter().any(|p| matches(p).unwrap_or(true))
+        && !ruleset.exclude.iter().any(|p| matches(p).unwrap_or(false))
 }
 
 /// Whether an include pattern of a tag ruleset targets every tag, at any depth: `refs/tags/*` and

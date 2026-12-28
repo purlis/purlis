@@ -32,6 +32,7 @@ pub mod serve;
 pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
 pub use github::model::{MergeMethod, REPO_ID};
 pub use github::queue::{MergeQueue, QueueEntry};
+pub use github::rules::Rules;
 
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,

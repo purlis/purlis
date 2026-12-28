@@ -90,7 +90,10 @@ describe("the phone's Settings", () => {
 
   it("removes nothing while another removal is under way", async () => {
     const { user } = settings({ removing: "laptop" });
-    const busy = screen.getByRole("button", { name: "Removing pairing with Work laptop…" });
+    // Which one, then what is under way there.
+    const busy = screen.getByRole("button", {
+      name: "Remove pairing with Work laptop… Removing pairing…",
+    });
     expect(busy).toHaveAttribute("aria-busy", "true");
     expect(busy).toHaveTextContent("Removing pairing…");
     await user.click(screen.getByRole("button", { name: "Remove pairing with Studio Mac…" }));

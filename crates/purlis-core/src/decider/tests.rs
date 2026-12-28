@@ -85,6 +85,7 @@ fn a_chat(chat: u32) -> ChatFacts {
         left_work: None,
         asks_open: false,
         notice_in_turn: None,
+        masks_know: false,
         hibernated: false,
         heard: Heard::default(),
         restart: Restart::default(),

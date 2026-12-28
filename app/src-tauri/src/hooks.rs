@@ -468,6 +468,10 @@ pub struct Relayed {
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
     /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// The permission asks this project's chats hold open on their hooks, and what is told each
+    /// time they change: the hearing's.
+    asks: Arc<HookAsks>,
+    asks_told: crate::asking::Telling,
 }
 
 /// Told of a process of a chat's ended for want of memory on its runner (#10429), as
@@ -757,6 +761,8 @@ impl Relayed {
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
             memory_ended: Arc::clone(&self.memory_ended),
+            asks: Arc::clone(&self.asks),
+            asks_told: Arc::clone(&self.asks_told),
         })
     }
 
@@ -769,8 +775,29 @@ impl Relayed {
 
     /// Link `link` to the host ended: where this project's lines came over it, nothing kept
     /// for them is kept on (#2271).
+    ///
+    /// **Its chats ask in their home from now** (#10619), so no ask of theirs that timed out
+    /// here is answered here any more, and no answer kept for one is used: a chat that asks the
+    /// same again asks the person. A runner's chat has its asks in a window alone, and keeps them.
     pub fn unlinked(&self, link: u64) {
         self.heeding.unlinked(link);
+        if self.pool.is_some() {
+            return;
+        }
+        let routes = self
+            .routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let on_a_runner = |chat: &str| {
+            let (Some(routes), Ok(chat)) = (&routes, chat.parse()) else {
+                return false;
+            };
+            routes(chat).is_some()
+        };
+        if self.asks.let_go_of_lapsed(&|chat| !on_a_runner(chat)) {
+            crate::asking::tell(&self.plane, &self.asks, &self.asks_told);
+        }
     }
 
     /// **The host link `link` relays to is lost to it** (#3408): that host let go of every line
@@ -2668,6 +2695,8 @@ impl Hooks {
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
             memory_ended: Arc::clone(&hooks.memory_ended),
+            asks: Arc::clone(&hooks.asks),
+            asks_told: Arc::clone(&hooks.asks_told),
         }));
         hooks
     }
@@ -3240,62 +3269,19 @@ impl Hooks {
         by: purlis_core::harness::asks::Answerer,
     ) -> Result<Option<purlis_core::harness::hooked::lapsed::Late>, String> {
         use purlis_core::eventlog::stops::{AskAnswered, Stop};
-        use purlis_core::harness::asks::Refused;
         let id: purlis_core::harness::asks::AskId = ask.parse()?;
-        let chat = session.to_string();
         let now = std::time::Instant::now();
-        // R-229: the ask's group, read from the ask before it is answered and held no more.
-        let group = self.group_of(&id, now);
-        let answered = match self.asks.answer(&chat, &id, option, by, now) {
-            Ok(applied) => {
-                crate::chatlog::record(
-                    self,
-                    session,
-                    Stop::AskAnswered(AskAnswered::applied(group, &applied)),
-                );
-                Ok(None)
-            }
-            Err(refused @ (Refused::TimedOut | Refused::Unknown)) => {
-                // Past its deadline but not yet seen so: it lapses now, and is answered so.
-                self.asks.time_out(now);
-                match self.asks.answer_late(&chat, &id, option, by, now) {
-                    Err(Refused::Unknown) => Err(refused),
-                    late => late.map(|late| {
-                        // A late answer is the person's answer all the same (#6007).
-                        crate::chatlog::record(
-                            self,
-                            session,
-                            Stop::AskAnswered(AskAnswered::chosen(group, &late.choice, by)),
-                        );
-                        Some(late)
-                    }),
-                }
-            }
-            Err(refused) => Err(refused),
-        };
+        let answered = self
+            .asks
+            .give(&session.to_string(), &id, option, by, now)
+            .map(|given| {
+                // A late answer is the person's answer all the same (#6007).
+                let answered = AskAnswered::chosen(given.group, &given.choice, by);
+                crate::chatlog::record(self, session, Stop::AskAnswered(answered));
+                given.late
+            });
         crate::asking::tell(&self.plane, &self.asks, &self.asks_told);
         answered.map_err(|refused| refused.to_string())
-    }
-
-    /// **The group of hook ask `id`** (R-229), read from the ask while it waits or has lapsed;
-    /// one held nowhere any more is a harness's prompt, as every ask held here is.
-    fn group_of(
-        &self,
-        id: &purlis_core::harness::asks::AskId,
-        now: std::time::Instant,
-    ) -> purlis_core::eventlog::stops::AskGroup {
-        use purlis_core::eventlog::stops::AskGroup;
-        self.asks
-            .pending(now)
-            .into_iter()
-            .chain(
-                self.asks
-                    .lapsed(now)
-                    .into_iter()
-                    .map(|lapsed| lapsed.raised),
-            )
-            .find(|raised| raised.id == *id)
-            .map_or(AskGroup::HarnessPrompt, |raised| AskGroup::of(&raised.ask))
     }
 
     /// Records every hook call this project's channel hears into `events` from now on (FD-9).

@@ -213,6 +213,15 @@ export async function untilFocused(target: () => Element | null, step: string): 
 }
 
 /**
+ * **The button pressed shows its work** (#10789), which it does 150 ms after the press. A story that
+ * ends on a press still under way waits for it: the browser's picture of a page whose mark starts
+ * turning while the picture is taken never comes back.
+ */
+export async function untilAtWork(button: () => Element): Promise<void> {
+  await waitFor(() => expect(button()).toHaveAttribute("data-pending"));
+}
+
+/**
  * **The keyboard lands in `target`**, on it or on anything inside it (`step` names where in the
  * story): a surface that puts the keyboard on one of its own (a popover's card, a submenu) as it
  * opens. Waits and fails as `untilFocused` does (#3610).

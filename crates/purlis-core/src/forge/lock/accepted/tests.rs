@@ -220,6 +220,7 @@ fn the_gaps_held_turn_a_repo_not_locked_into_locked_except() {
             ],
             classic: vec![],
             sign_in_can_bypass: Some(false),
+            checks_bypassed: Vec::new(),
             ci: None,
             roles_only: false,
             unread_group_rules: None,
