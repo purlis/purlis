@@ -1702,6 +1702,7 @@ fn replace(value: &mut Value, kept: &WindowOnlyField) {
 /// shows (a tab, a pin, a search, a terminal's bytes), or is one of the person's edits whose
 /// place among the window's alone awaits the ruling [`WINDOW_ONLY`] names.
 pub const SERVED_ON_A_LINK: &[&str] = &[
+    "folders_apply",
     "about_charter",
     "activity_chat",
     "adopt_layout",

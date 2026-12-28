@@ -72,7 +72,7 @@ pub(crate) fn handed(
                 }),
                 tell: Box::new(move |outcome| {
                     if let Some(held) = tells.upgrade() {
-                        held.repos_acted(&window, ActResult { id: act, outcome });
+                        held.repos_acted(&format!("{window}-2"), ActResult { id: act, outcome });
                     }
                 }),
             })
