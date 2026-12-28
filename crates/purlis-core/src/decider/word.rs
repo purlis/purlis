@@ -73,6 +73,7 @@ impl Lines {
 
     /// A line that may hand a chat a value is about to be handed to a window.
     pub fn begins(self: &Arc<Self>) -> Line {
+        self.count().open += 1;
         Line {
             lines: Arc::clone(self),
             taken: true,
@@ -85,11 +86,15 @@ impl Lines {
     }
 
     /// A chat's program starts, which may be handed a value.
-    pub fn a_chat_starts(&self) {}
+    pub fn a_chat_starts(&self) {
+        self.count().ended += 1;
+    }
 
     /// **A chat read a value with no window there, and this process could not keep it.** No window
     /// learns of it, so nothing one says later makes up for it.
-    pub fn one_was_lost(&self) {}
+    pub fn one_was_lost(&self) {
+        self.count().lost = true;
+    }
 }
 
 impl Line {
@@ -99,27 +104,97 @@ impl Line {
     }
 }
 
-impl Word {
-    /// The window on `link` says `said`, at `now`.
-    pub fn says(&mut self, _link: u64, _said: Said, _now: Instant) {}
-
-    /// `link` holds the project now: what another said stands no more.
-    pub fn held_by(&mut self, _link: u64) {}
-
-    /// `link` holds the project no more: what it said stands only where it was its last word.
-    pub fn let_go_by(&mut self, _link: u64) {}
-
-    /// **Whether what a window gave is still all a chat can repeat**, at `now`, where `list` is the
-    /// one the home holds.
-    pub fn stands(&self, _lines: &Lines, _list: Option<&str>, _now: Instant) -> bool {
-        false
+impl Drop for Line {
+    fn drop(&mut self) {
+        let mut count = self.lines.count();
+        count.open -= 1;
+        if self.taken {
+            count.ended += 1;
+        }
     }
 }
 
-/// **Whether a window's answer to `ask` may hand its chat a value.** Every ask is named, so a new
-/// one is not left out.
-pub fn may_hand_a_value(_ask: &Ask) -> bool {
-    false
+impl Word {
+    /// The window on `link` says `said`, at `now`.
+    pub fn says(&mut self, link: u64, said: Said, now: Instant) {
+        self.kept = Some(Kept {
+            link,
+            said,
+            at: now,
+            linked: true,
+        });
+    }
+
+    /// `link` holds the project now: what another said stands no more.
+    pub fn held_by(&mut self, link: u64) {
+        self.kept.take_if(|kept| kept.link != link);
+    }
+
+    /// `link` holds the project no more: what it said stands only where it was its last word.
+    pub fn let_go_by(&mut self, link: u64) {
+        let Some(kept) = self.kept.as_mut().filter(|kept| kept.link == link) else {
+            return;
+        };
+        kept.linked = false;
+        if !kept.said.last {
+            self.kept = None;
+        }
+    }
+
+    /// **Whether what a window gave is still all a chat can repeat**, at `now`, where `list` is the
+    /// one the home holds.
+    pub fn stands(&self, lines: &Lines, list: Option<&str>, now: Instant) -> bool {
+        let Some(kept) = &self.kept else {
+            return false;
+        };
+        let count = lines.count();
+        !count.lost
+            && count.open == 0
+            && count.ended == kept.said.ended
+            && list == Some(kept.said.list.as_str())
+            && (!kept.linked || now.saturating_duration_since(kept.at) <= A_WORD_STANDS_FOR)
+    }
+}
+
+/// **Whether a window's answer to `ask` may hand its chat a value**, or start another chat, which
+/// may be handed one. Every ask is named, so a new one is not left out.
+pub fn may_hand_a_value(ask: &Ask) -> bool {
+    match ask {
+        // A page may show what a login filled, and git says what a remote or a hook wrote.
+        Ask::Browse(_) | Ask::Git(_) | Ask::Commit(_) | Ask::VaultValueRead(_) => true,
+        Ask::Open(_) | Ask::Dispatch(_) => true,
+        // Answered from purlis's own records, or asked of the person: names, places and times.
+        Ask::Ticket { .. }
+        | Ask::Report(_)
+        | Ask::SessionRecord(_)
+        | Ask::Write(_)
+        | Ask::Vaults { .. }
+        | Ask::Keys { .. }
+        | Ask::Secret(_)
+        | Ask::WhereWorking(_)
+        | Ask::Chats(_)
+        | Ask::Task(_)
+        | Ask::Removal(_)
+        | Ask::Propose(_)
+        | Ask::ReportDraft(_)
+        | Ask::ProposeLimit(_)
+        | Ask::ProposeSkillSet(_)
+        | Ask::ProposePin(_)
+        | Ask::ThemePreview(_)
+        | Ask::ThemeDraft(_)
+        | Ask::Prompt(_)
+        | Ask::Merge(_)
+        | Ask::Attendance(_)
+        | Ask::Policy(_)
+        | Ask::PolicyLog(_)
+        | Ask::RemoteRefs(_)
+        | Ask::Prerequisites(_)
+        | Ask::PoolStatus(_)
+        | Ask::PoolStandings(_)
+        | Ask::VaultReadHere(_)
+        | Ask::EndedForMemory(_)
+        | Ask::Vouch(_) => false,
+    }
 }
 
 #[cfg(test)]

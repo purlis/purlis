@@ -4,10 +4,6 @@
 //! #10619: what a window's masks know is looked for in its home too. Each test plays the window with
 //! a key of its own, as another process has, so nothing it knows is found here until it is given.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use hmac::KeyInit as _;
-
 use super::super::{digest, found_for_a_phone, found_in, generation, holds, pieces_in};
 use super::*;
 
@@ -27,10 +23,15 @@ pub(crate) fn window(key: &str, read: &[&str], told: &[&str]) -> Masks {
     Masks::of([(&seen, raw)]).expect("it remembers all it read")
 }
 
-/// So many values that a list of them has several parts.
+/// So many values, and so little alike, that a list of them has several parts.
 fn many(mark: &str) -> Vec<String> {
+    let mixed = |at: u64, by: u64| (at + 1).wrapping_mul(by).rotate_left(29).wrapping_mul(by);
     (0..600)
-        .map(|at| format!("{at:04}-{mark}-{}", at * 7919))
+        .map(|at| {
+            let one = mixed(at, 0x9e37_79b9_7f4a_7c15);
+            let two = mixed(at, 0xbf58_476d_1ce4_e5b9);
+            format!("{mark}-{one:016x}{two:016x}")
+        })
         .collect()
 }
 
