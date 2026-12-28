@@ -241,8 +241,10 @@ describe("having what was sent deleted", () => {
     await settled();
     void answerHere(true);
     await answerHere(false);
-    await chosen("Don't send");
     expect(core.answers).toEqual([true, false]);
+    // The yes made an ID, so the no has one to offer.
+    const offer = await screen.findByRole("dialog", { name: "Usage data is off" });
+    expect(bytesIn(offer, "Your ID")).toBe(ID);
   });
 
   it("offers nothing after a no from someone who never had an ID", async () => {
