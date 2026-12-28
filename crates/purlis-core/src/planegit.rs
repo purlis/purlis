@@ -1933,16 +1933,23 @@ fn fetched_for_the_retry(root: &Path, helper: &str, https: &str, branch: &str) -
 /// reset checks out a tree, and a killed one leaves it half-written.
 ///
 /// Each may run with files nobody has saved, a held one among them, so git's untracked cache is
-/// built again after it ([`git::forget_untracked_cache`]). The other ways commits come in need
+/// built again after it ([`remember_the_folders_again`]). The other ways commits come in need
 /// none of this: a fetch's fast-forward and the window's Update move only a project with nothing
 /// unsaved, and a save's own retry ends in the save, which builds it again where it holds a file.
 fn move_keeping(root: &Path, onto: &str) -> Result<git::Run, git::GitUnavailable> {
     let moved = git::run_untimed(root, &["reset", "-q", "--keep", onto])?;
     if moved.ok() {
-        git::forget_untracked_cache(root, git::Tuning::here());
-        let _ = git::run_status_writing_index(root, git::Tuning::here());
+        remember_the_folders_again(root);
     }
     Ok(moved)
+}
+
+/// Drops git's untracked cache at `root` and builds it again, with one full scan of the folders:
+/// what follows a step that wrote the index over files nobody has saved
+/// ([`git::forget_untracked_cache`] says why). The caller holds the claim.
+fn remember_the_folders_again(root: &Path) {
+    git::forget_untracked_cache(root, git::Tuning::here());
+    let _ = git::run_status_writing_index(root, git::Tuning::here());
 }
 
 /// [`rebase_onto_fetched`], onto `onto`: the fetched commit for a save's retry, the remote-tracking
