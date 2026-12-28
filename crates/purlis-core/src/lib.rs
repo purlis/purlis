@@ -102,6 +102,7 @@ pub mod driver;
 /// The terminal engine, from the crate that holds it without the rest of the core (#1995).
 pub use purlis_terminal::engine;
 pub mod askrules;
+pub mod askshown;
 pub mod browserfiles;
 pub mod browserlimits;
 #[cfg(unix)]
@@ -281,6 +282,7 @@ pub mod report;
 pub mod repos;
 pub mod reposave;
 pub mod reposmodel;
+pub mod requestended;
 pub mod restartends;
 pub mod rested;
 pub mod retention;

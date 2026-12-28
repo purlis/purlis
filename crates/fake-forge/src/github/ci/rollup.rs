@@ -8,8 +8,8 @@
 //! `checkSuites`, a suite's `checkRuns`, `workflowRun` and its `workflow`, and a check run's
 //! `steps` and `annotations`. `gh pr checks` and `gh pr view --json statusCheckRollup` read these.
 //!
-//! `isRequired` answers `false`: a ruleset in the fake requires the merge queue and never a check
-//! (#8833). A `filterBy` key it does not
+//! `isRequired` answers whether the base of the pull request named requires the check
+//! ([`crate::Rules::require_check`], #10785). A `filterBy` key it does not
 //! model is an error naming it, and an unknown row.
 
 use std::rc::Rc;
@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use super::{APP_ID, JobRun, Run, State, View, combined};
 use crate::github::graphql::exec::{Args, Cx, Fail, Out};
-use crate::github::graphql::resolve::{Obj, conn, map, read_commit};
+use crate::github::graphql::resolve::{Obj, conn, map, node, read_commit};
 use crate::github::model::HTML;
 
 /// A CI object a resolver answers, by its id.
@@ -209,10 +209,21 @@ fn commit(cx: &Cx<'_>, sha: &str) -> Out {
     read_commit(cx, sha).map_or(Out::Null, |c| Out::Obj(Obj::Commit(Rc::new(c))))
 }
 
-/// `isRequired(pullRequestId:, pullRequestNumber:)`: no ruleset requires a check (#8833).
-fn is_required(args: &Args) -> Out {
-    let _ = (args.get("pullRequestId"), args.get("pullRequestNumber"));
-    Out::leaf(false)
+/// `isRequired(pullRequestId:, pullRequestNumber:)`: whether that pull request's base requires
+/// the check called `name` (#10785).
+fn is_required(cx: &Cx<'_>, args: &Args, name: &Value) -> Out {
+    let by_id = args.str("pullRequestId").and_then(|id| match node(cx, id) {
+        Some(Obj::Pull(n)) => Some(n),
+        _ => None,
+    });
+    let number = args.get("pullRequestNumber").as_u64().or(by_id);
+    let required = number.is_some_and(|n| {
+        cx.forge
+            .checks_required_of(n)
+            .iter()
+            .any(|one| name.as_str() == Some(one.as_str()))
+    });
+    Out::leaf(required)
 }
 
 /// Field `name` of CI object `node`.
@@ -380,7 +391,7 @@ fn check_run_field(cx: &Cx<'_>, id: u64, name: &str, args: &Args) -> Result<Out,
         "title" => Ok(Out::Leaf(json["output"]["title"].clone())),
         "summary" => Ok(Out::Leaf(json["output"]["summary"].clone())),
         "text" => Ok(Out::Leaf(json["output"]["text"].clone())),
-        "isRequired" => Ok(is_required(args)),
+        "isRequired" => Ok(is_required(cx, args, &json["name"])),
         "checkSuite" => Ok(obj(Node::Suite(suite))),
         "repository" => Ok(Out::Obj(Obj::Repo)),
         "pendingDeploymentRequest" | "deployment" => Ok(Out::Null),
@@ -452,7 +463,7 @@ fn context_field(cx: &Cx<'_>, id: u64, name: &str, args: &Args) -> Result<Out, F
         "description" => Ok(Out::Leaf(json["description"].clone())),
         "createdAt" => Ok(Out::Leaf(json["created_at"].clone())),
         "avatarUrl" => Ok(Out::Leaf(json["avatar_url"].clone())),
-        "isRequired" => Ok(is_required(args)),
+        "isRequired" => Ok(is_required(cx, args, &json["context"])),
         "creator" => Ok(Out::Obj(Obj::User)),
         "commit" => Ok(commit(cx, &sha)),
         _ => Err(Fail::NoResolver),

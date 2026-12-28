@@ -1436,6 +1436,39 @@ pub fn reported_while_waiting(
     })
 }
 
+/// **The wait of task `id` on its request is over** (#10650): its record ends at `now` with the
+/// last report it kept while it waited ([`reported_while_waiting`]), moved out of
+/// [`Record::earlier`], or with `otherwise`, purlis's words, where it kept none. Nothing on it
+/// says how the request ended. `false` for a record that is not there, has ended or is not a
+/// task's.
+pub fn wait_over(
+    root: &Path,
+    id: &str,
+    otherwise: &str,
+    usage: Option<Usage>,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.mode != Mode::Task || !record.running() {
+            return false;
+        }
+        let report = record.earlier.pop().map_or_else(
+            || Report {
+                outcome: Outcome::Done,
+                text: otherwise.to_owned(),
+                changed: Changed::default(),
+                rest: Default::default(),
+            },
+            |last| last.report,
+        );
+        let ending = Ending {
+            report: Some(report),
+            usage,
+        };
+        end(record, ending, None, None, now)
+    })
+}
+
 /// Keeps `earlier` on `record`, the newest [`MOST_EARLIER`] of them.
 fn keep_earlier(record: &mut Record, earlier: Earlier) {
     record.earlier.push(earlier);

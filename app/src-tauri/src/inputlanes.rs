@@ -55,6 +55,43 @@ pub struct InputRefused {
     pub why: String,
 }
 
+/// How many refusals of one chat's input the log says within [`REFUSALS_LOGGED_WITHIN`]: a host
+/// that has stopped answering refuses each report and key in a row.
+const REFUSALS_LOGGED: usize = 3;
+
+/// The while [`REFUSALS_LOGGED`] is counted over.
+const REFUSALS_LOGGED_WITHIN: Duration = Duration::from_secs(10 * 60);
+
+/// **What the log says of what a pane sent its chat that was refused** (#10601): the chat's number
+/// and why, and nothing of what was sent, not its length nor what sort of input it was.
+pub struct RefusedLog(purlis_core::brokered::Rate);
+
+impl Default for RefusedLog {
+    fn default() -> Self {
+        Self(purlis_core::brokered::Rate::new(
+            REFUSALS_LOGGED,
+            REFUSALS_LOGGED_WITHIN,
+        ))
+    }
+}
+
+impl RefusedLog {
+    /// Logs that what was sent to chat `session` was refused at `now`, for `why`.
+    pub fn say(&self, session: u32, why: &str, now: std::time::Instant) {
+        if let Some(line) = self.line(session, why, now) {
+            tracing::warn!("{line}");
+        }
+    }
+
+    /// The line to log, or none past the chat's limit.
+    fn line(&self, session: u32, why: &str, now: std::time::Instant) -> Option<String> {
+        self.0
+            .allow(session, now)
+            .is_ok()
+            .then(|| format!("purlis: what a pane sent chat {session} did not reach it: {why}"))
+    }
+}
+
 /// Told each refusal. The event carries its project.
 pub type Teller = Arc<dyn Fn(InputRefused) + Send + Sync + 'static>;
 
@@ -394,6 +431,23 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn refusals_in_a_row_are_logged_a_few_times_for_each_chat_and_again_after_a_while() {
+        let log = RefusedLog::default();
+        let start = std::time::Instant::now();
+        let said = |chat, at| log.line(chat, "the host did not answer", at);
+        for _ in 0..REFUSALS_LOGGED {
+            assert_eq!(
+                said(7, start).as_deref(),
+                Some("purlis: what a pane sent chat 7 did not reach it: the host did not answer")
+            );
+        }
+        assert_eq!(said(7, start), None, "past the limit");
+        assert!(said(8, start).is_some(), "another chat has its own");
+        let later = start + REFUSALS_LOGGED_WITHIN + Duration::from_secs(1);
+        assert!(said(7, later).is_some(), "said again after a while");
     }
 
     #[test]

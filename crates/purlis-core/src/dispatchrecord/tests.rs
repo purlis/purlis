@@ -4241,6 +4241,49 @@ fn a_record_that_has_ended_keeps_no_report_of_a_wait() {
     assert_eq!(read(&root, &id).unwrap().earlier.len(), 1);
 }
 
+/// #10650: the end of its wait ends a task's record with the last report it kept, once, and
+/// says nothing there of how its request ended.
+#[test]
+fn a_waiting_tasks_record_ends_with_its_last_report_once_its_wait_is_over() {
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    for (text, when) in [
+        ("Built.", "2026-12-27T12:00:00Z"),
+        ("Fixed.", "2026-12-27T13:00:00Z"),
+    ] {
+        let ending = Ending {
+            report: Some(done(text)),
+            usage: None,
+        };
+        assert!(reported_while_waiting(&root, &id, ending, at(when)).unwrap());
+    }
+
+    let over = || wait_over(&root, &id, "It merged.", None, at("2026-12-27T14:00:00Z")).unwrap();
+    assert!(over());
+    assert!(!over(), "it ends once");
+
+    let record = read(&root, &id).unwrap();
+    assert_eq!(record.ended.as_deref(), Some("2026-12-27T14:00:00+00:00"));
+    assert_eq!(record.report, Some(done("Fixed.")));
+    assert_eq!(record.ended_by, None);
+    assert_eq!(record.earlier.len(), 1, "the last one is not kept twice");
+    assert_eq!(record.earlier[0].report, done("Built."));
+    assert!(sound(&record));
+}
+
+#[test]
+fn a_waiting_tasks_record_with_no_report_kept_ends_with_purliss_words() {
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let now = at("2026-12-27T14:00:00Z");
+    assert!(wait_over(&root, &id, "It merged.", None, now).unwrap());
+    let report = read(&root, &id).unwrap().report.unwrap();
+    assert_eq!(
+        (report.outcome, &*report.text),
+        (Outcome::Done, "It merged.")
+    );
+}
+
 #[test]
 fn a_record_keeps_every_field_a_newer_build_put_in_it_through_this_builds_write() {
     let (_dir, root) = project();
