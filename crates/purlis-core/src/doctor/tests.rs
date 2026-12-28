@@ -4854,6 +4854,37 @@ fn doctor_lists_what_purlis_left_in_window_words() {
     );
 }
 
+/// **`purlis doctor` says why purlis removes none by itself here** (R-190), in the words of the
+/// same `Because` a run over these stores proposes with; a project whose stores this purlis
+/// knows has no such row.
+#[cfg(unix)]
+#[test]
+fn doctor_says_why_purlis_only_proposes_here() {
+    use crate::sweep::intent::StateRecords;
+    use crate::sweep::{Because, STORE_V};
+
+    let (_dir, root) = plane("schema = 1\n");
+    let state = crate::appstate::made(&root).expect("the app state");
+    let said = |rows: &[Row]| {
+        rows.iter()
+            .any(|row| row.detail.contains("every sweep proposes"))
+    };
+    assert!(!said(&left::rows(&doctor(&root))), "nothing is wrong");
+
+    private_dir(&state.join("removing"));
+    let line = |v: u64| format!("{{\"v\":{v}}}\n");
+    std::fs::write(state.join("removing/newer.jsonl"), line(STORE_V + 1)).unwrap();
+    let because = Because::of_records(&StateRecords::reading(&state, &root));
+    assert_eq!(because, Because::NewerVersion);
+    let rows = left::rows(&doctor(&root));
+    let row = rows
+        .iter()
+        .find(|row| Some(&row.detail) == because.in_doctor().as_ref())
+        .unwrap_or_else(|| panic!("a row says it: {rows:#?}"));
+    assert_eq!((&*row.name, row.status), ("removed folders", Status::Warn));
+    assert!(said(&rows));
+}
+
 /// R-501: run inside a chat's sandbox, which denies purlis's trash to a read, the leftovers row
 /// says so, and never a count.
 #[cfg(unix)]

@@ -107,6 +107,14 @@ pub(super) fn settle(
         }
         for at in ready.into_iter().rev() {
             let one = candidates.remove(at);
+            // Finished, but not the folder the person agreed to: kept (R-191).
+            if !asked.is_as_agreed(&one.folder, one.branch.as_deref()) {
+                settled.kept.push((
+                    one.folder,
+                    PruneKept::NotFinished(finished::NotFinished::Unread(NOT_AS_AGREED.to_owned())),
+                ));
+                continue;
+            }
             let went = remove_one(plane, asked, now, &one, say, broker);
             crate::hookwire::alive::beat();
             match went {
@@ -133,6 +141,9 @@ pub(super) fn settle(
     }
     settled
 }
+
+/// Why a finished folder that is not as the person's list showed it is kept.
+const NOT_AS_AGREED: &str = "it is on another branch than the list showed";
 
 /// The failure an I/O error of the records is.
 fn failed_on(why: &io::Error) -> FailWhy {
@@ -1220,7 +1231,7 @@ fn say_kept_branch(asked: &Asked<'_>, one: &Candidate, marked: &Marked, say: &mu
     if branch.is_empty() {
         return;
     }
-    match super::its_branch(one.commits, asked.branches) {
+    match super::its_branch(one.commits, asked.branches_of(&one.folder)) {
         ItsBranch::Kept(BranchKept::InHistory) => say(Say::Warn(
             format!(
                 "Kept branch {branch}: {}. See what only it holds with `git log {branch} \
@@ -1568,7 +1579,10 @@ fn marked_of(
             .and_then(|clone| worktree::recorded_base(&clone, &branch))
             .unwrap_or_default()
     };
-    let fate = match (unrecorded, super::its_branch(one.commits, asked.branches)) {
+    let fate = match (
+        unrecorded,
+        super::its_branch(one.commits, asked.branches_of(&one.folder)),
+    ) {
         (false, ItsBranch::Deleted(_)) => BranchFate::Deleted,
         _ => BranchFate::Kept,
     };

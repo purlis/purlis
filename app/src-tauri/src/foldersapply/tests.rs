@@ -1,0 +1,121 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The person's yes, from the window's command to the disk** (F2.2, #8164): the list
+//! `folders_preview` drew is handed over, the project's own sweeper carries it out, and what it
+//! came to goes to the window that asked. How each folder is judged again is the core's, tested
+//! there.
+
+use purlis_core::reposmodel::ConfirmList;
+
+use super::{Accepted, HANDING, handed};
+use crate::planes::{PlaneId, Planes};
+
+/// `folders_apply` of `list`, as the main window asks it.
+pub(crate) async fn hand(
+    planes: &Planes,
+    plane: &PlaneId,
+    list: ConfirmList,
+) -> Result<Accepted, String> {
+    let hand = handed(planes, crate::windows::MAIN, plane, list)?;
+    crate::answer("folders_apply", HANDING, hand).await
+}
+
+/// A project no sweeper reads answers that nothing was removed, never an id no result follows.
+#[test]
+fn with_no_sweeper_the_yes_is_refused_in_words() {
+    let project = crate::reposmodel::tests::a_project_of(&[]);
+    let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None);
+    let plane = planes.open(&project.root);
+    let said = tauri::async_runtime::block_on(hand(&planes, &plane, ConfirmList::default()));
+    assert_eq!(said, Err(super::NO_SWEEPER.to_owned()));
+}
+
+#[cfg(unix)]
+mod carried_out {
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use purlis_core::forge::budget::{Time as _, VirtualClock};
+    use purlis_core::reposmodel::changed::ActOutcome;
+    use purlis_core::sweep::Limits;
+
+    use super::hand;
+    use crate::planes::{Held, PlaneId, Planes};
+    use crate::reposevents::Acted;
+    use crate::reposmodel::tests as model;
+
+    /// Every act's result sent, with the window it was for.
+    type Told = Arc<Mutex<Vec<Acted>>>;
+
+    /// `project`, held on `clock` with its state followed, its acts' results kept in `told`.
+    fn a_sweeping(
+        project: &model::Project,
+        clock: &Arc<VirtualClock>,
+        told: &Told,
+    ) -> (Planes, PlaneId, Arc<Held>) {
+        let keep = Arc::clone(told);
+        let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+            .telling_sweeper(crate::sweeper::counted_telling(
+                Arc::clone(clock) as _,
+                model::a_scope(),
+                purlis_core::appstate::made(&project.root).expect("its app state"),
+                Some(Arc::new(model::Nobody)),
+                Arc::new(move |_, _, acts: &[Acted]| {
+                    keep.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend(acts.iter().cloned());
+                }),
+            ));
+        let plane = planes.open(&project.root);
+        let held = planes.held(&plane).expect("held");
+        held.arrival_followed().store(true, Ordering::SeqCst);
+        // The open sweep's listing and its answers are heard.
+        held.with_repos_events(|events| events.until_told(2))
+            .expect("the model follows");
+        (planes, plane, held)
+    }
+
+    #[test]
+    fn a_yes_removes_the_folder_and_tells_only_the_window_that_asked() {
+        let project = model::a_project_of(&[("api", &["done"])]);
+        let (clock, told) = (model::a_clock(), Told::default());
+        let (planes, plane, held) = a_sweeping(&project, &clock, &told);
+        let folder = purlis_core::worktree::list(&project.root, "alpha", "api")
+            .expect("listed")
+            .into_iter()
+            .find(|found| found.piece == "done")
+            .expect("the folder")
+            .path;
+        let app = model::an_app(planes);
+        let id = model::id_of("api", "done");
+        let list = model::folders_preview(&app, &plane, std::slice::from_ref(&id));
+        assert_eq!(list.goes.len(), 1, "{list:#?}");
+
+        let planes = tauri::Manager::state::<Planes>(&app);
+        let taken = tauri::async_runtime::block_on(hand(&planes, &plane, list)).expect("taken up");
+        held.with_repos_events(|events| {
+            events.until_acted();
+            // Past every window under way, so the event that carries the result goes out.
+            let window = Limits::default().coalesce_measuring.as_millis();
+            clock.advance(u64::try_from(window).expect("ms"));
+            events.until_caught_up(clock.monotonic());
+            events.until_idle();
+        })
+        .expect("the model follows");
+
+        let told = told.lock().unwrap_or_else(PoisonError::into_inner);
+        let [(window, result)] = &told[..] else {
+            panic!("one act came to a result: {told:#?}");
+        };
+        assert_eq!(window, crate::windows::MAIN);
+        assert_eq!(result.id, taken.id, "by the id it was answered with");
+        let ActOutcome::Applied(applied) = &result.outcome else {
+            panic!("carried out: {result:#?}");
+        };
+        assert_eq!(applied.removed, [id], "{applied:#?}");
+        assert_eq!(applied.lines.len(), 1, "one Removed line: {applied:#?}");
+        assert!(!folder.exists(), "the folder is gone from its place");
+        drop(project.dir);
+    }
+}

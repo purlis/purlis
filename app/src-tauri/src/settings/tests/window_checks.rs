@@ -1366,7 +1366,12 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     (
         "reposmodel.rs",
         "reads, and writes nothing",
-        &["repos_model", "folder_why_kept"],
+        &[
+            "repos_model",
+            "folder_why_kept",
+            "folders_preview",
+            "proposal_preview",
+        ],
     ),
     (
         "reposmodel.rs",
@@ -1474,6 +1479,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["answer_secret_fill"],
     ),
     ("setaside.rs", "reveals a folder", &["folder_reveal"]),
+    (
+        "foldersapply.rs",
+        "removes the folders the person said yes to",
+        &["folders_apply"],
+    ),
     (
         "settings.rs",
         "a settings read",

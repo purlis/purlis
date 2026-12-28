@@ -70,7 +70,7 @@ pub struct RowGone {
 
 /// **What an act came to** (F2.1, R-303; design §7.2, C95): the act's id, as `Accepted`
 /// answered it, and its outcome. Sent only to the window that asked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ActResult {
     pub id: String,
@@ -78,7 +78,7 @@ pub struct ActResult {
 }
 
 /// **How an act ended**: carried out, with what it did, or refused, with why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum ActOutcome {
@@ -89,7 +89,7 @@ pub enum ActOutcome {
 /// **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
 /// the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
 /// The after-act line, its refusal and the partial-act sentence are U5's drawing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Applied {
     pub removed: Vec<String>,

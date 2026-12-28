@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { agoSaid } from "../../ages";
+import type { BranchFate } from "../../bindings";
 import { sizeSaid } from "../../devices";
 import { counted } from "../../dispatches";
 
 /**
  * **What the confirm list says** (#8118, R-361, R-420, R-585): its data, typed by hand to design
- * §7.1's `ConfirmList` until phase 2's F2 generates the binding, and its words, each one of
+ * §7.1's `ConfirmList` until the dialog draws the binding's (F2.2), and its words, each one of
  * spec.md's Window copy rows whose owner is L4, word for word.
  */
 
@@ -16,9 +17,6 @@ export type FolderSize =
   | { state: "not_measured" }
   | { state: "failed"; why: string }
   | { state: "known"; total: number; measured_at: number; stale: boolean };
-
-/** What becomes of a going folder's branch. */
-export type BranchFate = "deleted" | "kept";
 
 /** A folder that goes. */
 export interface Going {

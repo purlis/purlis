@@ -136,6 +136,7 @@ fn recover_ws(
         trigger: Trigger::ProjectOpened,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: with.trash,
     };
     settle_owned(
