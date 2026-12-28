@@ -341,6 +341,7 @@ mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
@@ -4504,12 +4505,25 @@ pub fn serve_as_a_login_item_if_asked() -> Option<i32> {
 /// it: the window, or the service manager.
 #[cfg(unix)]
 fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
-    {
-        // The core's warnings raised in this host go to its standard error, which the window
-        // reads into its own log (#2745): this process installs no log of its own.
-        purlis_core::applog::install_for_a_terminal();
+    // The core's warnings raised in this host go to its standard error, which the window
+    // reads into its own log (#2745): this process installs no log of its own.
+    purlis_core::applog::install_for_a_terminal();
+    hosting_in(
+        place,
         // The event log, opened as the host first holds a project (#2003).
-        let kept = purlis_core::hookchannel::EventLog::on_this_machine();
+        purlis_core::hookchannel::EventLog::on_this_machine(),
+        purlis_core::machine::config_root(),
+    )
+}
+
+/// [`hosting_here`], with its event log `kept` and what this machine keeps read in `config`.
+#[cfg(unix)]
+fn hosting_in(
+    place: &purlis_host::Place,
+    kept: purlis_core::hookchannel::EventLog,
+    config: Option<PathBuf>,
+) -> purlis_host::Hosting {
+    {
         let hosting = purlis_host::Hosting::kept(
             &place.credentials,
             sessionhost::Composes::shipped(),
@@ -4527,7 +4541,7 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostsaving::as_the_window,
         ));
         // `purlis stop --all` is heard with no window there (#2190).
-        let hosting = match purlis_core::machine::config_root() {
+        let hosting = match config {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
             Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
@@ -5769,6 +5783,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({

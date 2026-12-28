@@ -1248,3 +1248,21 @@ fn a_check_report_refuses_a_file_outside_the_branchs_folder_or_through_a_link() 
             .exists()
     );
 }
+
+/// #10736: a disk that folds case opens each of these as the held name, so neither is written for a
+/// chat; one the disk keeps apart is a name like any other.
+#[test]
+fn a_brokered_write_reads_a_name_as_a_case_folding_disk_does() {
+    let (_dir, root) = a_project_with_a_clone();
+    let refused =
+        |name: &str| guard(&root, &root.join("workspaces/alpha").join(name), None).is_err();
+    for name in [
+        ".v\u{17f}code/tasks.json",
+        ".hu\u{17f}\u{212a}y/pre-commit",
+        "purli\u{17f}.toml",
+        "mi\u{17f}e.lock",
+    ] {
+        assert!(refused(name), "{name}");
+    }
+    assert!(!refused("m\u{131}se.toml"));
+}

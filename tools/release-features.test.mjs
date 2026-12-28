@@ -445,6 +445,7 @@ const workspace = [
   { name: "purlis-host", features: { "test-support": [] } },
   { name: "purlis-skills", features: { "test-support": [] } },
   { name: "purlis-terminal", features: { "test-support": [] } },
+  { name: "purlis-usage-data", features: { "test-support": [] } },
   { name: "purlis-app", features: { e2e: ["purlis-core/fenced"] } },
   { name: "purlis-cli", features: {} },
 ];

@@ -3990,3 +3990,16 @@ fn a_waiting_tasks_report_keeps_the_answers_on_their_way_to_it() {
     assert!(told.contains(&Landed::PersonAnswered), "{told:?}");
     assert_eq!(ledger.talk.from_person(TASK).len(), 1, "to be handed over");
 }
+
+#[test]
+fn a_chat_is_typed_one_line_when_what_it_queued_for_a_task_goes_out() {
+    assert_eq!(
+        nudge(&[Landed::WentOut(9)]),
+        "purlis: purlis notes what became of a message this chat queued for a task (chat 9). It \
+         is attached to this turn as context."
+    );
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::WentOut(TASK));
+    ledger.followed(TASK, 12);
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), vec![Landed::WentOut(12)]);
+}

@@ -640,11 +640,10 @@ fn the_row_logic_runs_in_rust() {
 // R-003: every number from `Limits`.
 
 /// **Changing a limit changes every string that states it** (R-003, C69): a test `Limits` with
-/// a 40 GB floor and 5 days to dormant, and every `RowWords` string that states them follows.
+/// 5 days to dormant, and every `RowWords` string that states it follows.
 #[test]
 fn changing_a_limit_changes_every_string_that_states_it() {
     let limits = Limits {
-        floor: 40_000_000_000,
         dormant_after: Duration::from_secs(5 * 24 * 60 * 60),
         ..Limits::default()
     };
@@ -673,8 +672,9 @@ fn changing_a_limit_changes_every_string_that_states_it() {
         Some("dormant in 6d")
     );
     // No row word states the floor today; the floor's figure is said by `gb_said` alone.
-    assert_eq!(gb_said(limits.floor as f64), "40 GB");
-    assert_eq!(gb_said(default.floor as f64), "15 GB");
+    let floor = |size| gb_said(default.on_disk(size).floor as f64);
+    assert_eq!(floor(400_000_000_000), "15 GB");
+    assert_eq!(floor(20_000_000_000), "2.0 GB");
 }
 
 /// **`gb_said` says zero** (R-454): "0 GB", never nothing.
