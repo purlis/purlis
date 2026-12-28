@@ -165,7 +165,7 @@ export function SkillsList({
         reason={reason}
         fix={
           fix === undefined ? undefined : (
-            <Button size="sm" isDisabled={busy} onPress={() => onFix(row, fix)}>
+            <Button size="sm" unavailable={busy} onPress={() => onFix(row, fix)}>
               {fix.label}
             </Button>
           )
@@ -186,7 +186,7 @@ export function SkillsList({
       name={need.title}
       reason={{ says: need.says, tone: "warning" }}
       fix={
-        <Button size="sm" isDisabled={busy} onPress={() => onChatFix?.(need)}>
+        <Button size="sm" unavailable={busy} onPress={() => onChatFix?.(need)}>
           {need.fix.label}
         </Button>
       }
@@ -237,7 +237,7 @@ export function SkillsList({
         <Button
           variant="ghost"
           icon={<Plus aria-hidden="true" />}
-          isDisabled={busy}
+          unavailable={busy}
           onPress={onNewSkill}
         >
           {NEW_SKILL_MENU}

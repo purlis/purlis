@@ -136,7 +136,7 @@ export function NativeHost({
         >
           <Button
             variant="ghost"
-            isDisabled={now.at === "adding"}
+            unavailable={now.at === "adding"}
             onPress={() => {
               setTrouble(undefined);
               setNow({ at: "typing" });
@@ -172,7 +172,7 @@ export function NativeHost({
         does="Reads the key the machine shows, for you to check. Nothing is installed yet."
         main="Connect"
         pressing={now.at === "meeting"}
-        busy={name.trim() === "" || route === ""}
+        lacks={name.trim() === "" || route === ""}
         onMain={() => {
           if (now.at === "typing") connect();
         }}

@@ -87,7 +87,7 @@ tester.run("purlis/button-at-work", rules["button-at-work"], {
 });
 
 /** The most files `button-at-work` may still be off in: lowered as files move, never raised. */
-const STILL_TO_MOVE = 69;
+const STILL_TO_MOVE = 44;
 
 describe("the files purlis/button-at-work is still off in (#10789)", () => {
   it("are no more than were left at the last move, so no file joins them", () => {

@@ -1437,7 +1437,7 @@ export const TheAddWasNotTaken: Story = {
     ).toBeVisible();
     // The press is over: the button is back (it is unavailable and `aria-busy` while the add
     // runs), so the picture is not of a frame WebKit drew before it (#7238).
-    await waitFor(() => expect(add).toHaveAttribute("aria-busy", "false"), SETTLES);
+    await waitFor(() => expect(add).not.toHaveAttribute("aria-busy"), SETTLES);
     await expect(add).not.toHaveAttribute("aria-disabled");
     await expect(canvas.queryByText("Connected")).toBeNull();
     await expect(canvas.queryByText(/is ready to run your chats/)).toBeNull();

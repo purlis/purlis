@@ -71,12 +71,13 @@ export default function SkillEditor({
       <ButtonRow>
         <Button
           variant="primary"
-          isDisabled={saving || checking || unchanged || blocked}
+          isDisabled={unchanged || blocked}
+          unavailable={saving || checking}
           onPress={onSave}
         >
           Save
         </Button>
-        <Button isDisabled={saving || unchanged} onPress={onDiscard}>
+        <Button isDisabled={unchanged} unavailable={saving} onPress={onDiscard}>
           Discard
         </Button>
       </ButtonRow>

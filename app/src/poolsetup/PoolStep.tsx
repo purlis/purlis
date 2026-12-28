@@ -333,7 +333,7 @@ function MadePool({
         <Action
           does={action.does}
           main={action.label}
-          busy={adding.making}
+          pressing={adding.making}
           onMain={() => {
             adding.set({ making: true });
             void makeRunnerAgain(pool).then((why) => {
@@ -735,7 +735,8 @@ function NewPool({
       <Action
         does={step.next?.does}
         main={step.next?.label ?? "Create the pool"}
-        busy={adding.making || reading}
+        lacks={reading}
+        pressing={adding.making}
         onMain={create}
       />
     </>

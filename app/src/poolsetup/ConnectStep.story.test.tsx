@@ -65,4 +65,26 @@ describe("pool setup's Connect stories", () => {
     expect(add).toHaveAttribute("aria-disabled", "true");
     expect(add).toHaveFocus();
   });
+
+  it("shows Trust this machine only at work when it is the one pressed, and not the main answer (#10789)", async () => {
+    await composed.TheAddWasNotTaken.load();
+    mockIPC((cmd) =>
+      cmd === "pool_setup_trust"
+        ? new Promise(() => undefined)
+        : cmd === "runner_image_of_this_version"
+          ? { state: "ours", image: "ghcr.io/purlis/runner@sha256:aaaa" }
+          : null,
+    );
+    render(<composed.TheAddWasNotTaken />);
+    const add = screen.getByRole("button", { name: "Trust and create the pool" });
+    await waitFor(() => expect(add).toBeEnabled());
+    const only = screen.getByRole("button", { name: "Trust this machine only" });
+    await userEvent.setup().click(only);
+    await waitFor(() => expect(only.querySelector(".spinning")).not.toBeNull());
+    expect(only).toHaveFocus();
+    for (const beside of [add, screen.getByRole("button", { name: "This isn't it" })]) {
+      expect(beside).toHaveAttribute("aria-disabled", "true");
+      expect(beside).not.toHaveAttribute("aria-busy");
+    }
+  });
 });
