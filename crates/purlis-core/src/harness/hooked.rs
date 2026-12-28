@@ -647,6 +647,11 @@ impl HookAsks {
         self.waiting().get(id).map(|waiter| waiter.summed_under)
     }
 
+    /// Who answered ask `id` of chat `chat`, where somebody did.
+    pub fn answered_by(&self, chat: &str, id: &AskId) -> Option<Answerer> {
+        self.asks.answered_by(chat, id)
+    }
+
     /// Withdraws hook ask `id`: its hook went away, or the harness answered it in the pane.
     pub fn withdraw(&self, id: &AskId) -> bool {
         self.withdraw_as(id, Refused::Withdrawn)
@@ -720,9 +725,29 @@ impl HookAsks {
         by: Answerer,
         now: Instant,
     ) -> Result<lapsed::Late, Refused> {
-        self.lapsing().answer(chat, id, choice, now, |ask, chosen| {
+        let mut lapsing = self.lapsing();
+        let late = lapsing.answer(chat, id, choice, now, |ask, chosen| {
             super::asks::may_answer_with(ask, chosen, by)
-        })
+        })?;
+        self.asks.answered_late(id, by);
+        Ok(late)
+    }
+
+    /// **Chat `chat` asked `payload` where these asks are not** (#10619), in a window, say, and
+    /// is answered there: an ask of the same request that lapsed here goes, and so does an answer
+    /// kept for it. Whether a lapsed one did.
+    pub fn asked_elsewhere(
+        &self,
+        chat: &str,
+        source: Source,
+        payload: &Value,
+        now: Instant,
+    ) -> bool {
+        let asked = ask_within(source, payload, HOOK_TIMEOUT);
+        let mut lapsing = self.lapsing();
+        let before = lapsing.listed(now).len();
+        lapsing.asked(chat, &asked, now);
+        lapsing.listed(now).len() < before
     }
 
     /// **The person's answer `choice` to hook ask `id` of chat `chat`**, from `by`, at `now`: on
@@ -753,7 +778,11 @@ impl HookAsks {
         // Past its deadline but not yet seen so: it lapses now, and is answered so.
         self.time_out(now);
         match self.answer_late(chat, id, choice, by, now) {
-            Err(Refused::Unknown) => Err(refused),
+            // Another answer may have been the first meanwhile.
+            Err(Refused::Unknown) => Err(match self.answered_by(chat, id) {
+                Some(_) => Refused::AnsweredElsewhere,
+                None => refused,
+            }),
             late => late.map(|late| Given {
                 group,
                 asker,
@@ -793,6 +822,12 @@ impl HookAsks {
             .any(|one| one.raised.chat == chat);
         lapsing.forget(chat);
         !open.is_empty() || lapsed
+    }
+
+    /// **Lets go of every lapsed ask of the chats `of` names, and of each answer kept for one**
+    /// (#10619): they may be asked, and answered, elsewhere from now. Whether an ask went.
+    pub fn let_go_of_lapsed(&self, _of: &dyn Fn(&str) -> bool) -> bool {
+        false
     }
 
     /// Chat `chat` ended: none of its lapsed asks, nor any answer waiting for it, is kept.

@@ -104,7 +104,7 @@ fn a_chats_ask_is_shown_and_the_answer_reaches_its_hook() {
 }
 
 #[test]
-fn a_second_answer_does_nothing() {
+fn a_second_answer_does_nothing_and_hears_who_answered_first() {
     let root = tempfile::tempdir().unwrap();
     let (asks, _) = a_home(root.path(), vec![known(CHAT)]);
     let waiting = held(&asks, CHAT, "npm test");
@@ -114,11 +114,8 @@ fn a_second_answer_does_nothing() {
     assert_eq!(asks.answer(&first), AskOutcome::Done {});
     let outcome = asks.answer(&second);
 
-    assert_eq!(
-        outcome.class(),
-        purlis_session_protocol::asks::OutcomeClass::NothingDone,
-        "{outcome:?}"
-    );
+    let by = "approval".to_owned();
+    assert_eq!(outcome, AskOutcome::AnsweredElsewhere { by });
     assert_eq!(chosen(&waiting).as_deref(), Some("deny"));
 }
 
@@ -151,20 +148,6 @@ fn a_hook_that_names_another_harness_than_its_chats_is_left_to_its_pane() {
         ));
     }
     assert!(asks.shown().is_empty());
-}
-
-#[test]
-fn a_value_the_home_read_is_masked_for_every_client() {
-    let root = tempfile::tempdir().unwrap();
-    let (asks, _) = a_home(root.path(), vec![known(CHAT)]);
-    let value = "wren-harbor-quilt-58213";
-    crate::secrets::seen::remember(value);
-
-    let _waiting = held(&asks, CHAT, &format!("deploy --with {value}"));
-
-    let said = serde_json::to_string(&asks.shown()).unwrap();
-    assert!(!said.contains(value), "{said}");
-    assert!(said.contains("deploy --with"), "{said}");
 }
 
 #[test]
@@ -244,4 +227,264 @@ fn a_hook_that_went_away_takes_its_ask_with_it() {
 
     assert!(asks.shown().is_empty());
     assert_eq!(asks.answer(&answer), AskOutcome::Gone {});
+}
+
+#[test]
+fn a_value_only_a_chat_told_is_masked_for_every_client() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, _) = a_home(root.path(), vec![known(CHAT)]);
+    let value = "told-by-a-chat-of-the-home-7Qx";
+    let teller = crate::secrets::seen::Teller::default();
+    assert_eq!(teller.tell(value), Ok(()));
+
+    let _waiting = held(&asks, CHAT, &format!("deploy --with {value}"));
+
+    let said = serde_json::to_string(&asks.shown()).unwrap();
+    assert!(!said.contains(value), "{said}");
+    assert!(said.contains("deploy --with"), "{said}");
+}
+
+fn a_task_of(chat: u32) -> crate::reopen::HandedFrom {
+    crate::reopen::HandedFrom {
+        chat,
+        id: None,
+        name: String::new(),
+        workspace: crate::active::Place::PlaneRoot,
+        report: crate::reopen::Owed::Due,
+        mode: crate::reopen::Mode::Task,
+        depth: 1,
+        root: None,
+        above: None,
+        by_person: false,
+        long: false,
+        policy: None,
+    }
+}
+
+#[test]
+fn a_chat_in_the_chain_is_named_by_its_number_where_the_masks_may_not_know_its_values() {
+    let root = tempfile::tempdir().unwrap();
+    let asker = ChatFacts {
+        name: "plan the release".to_owned(),
+        masks_know: false,
+        ..known(CHAT + 1)
+    };
+    let tasked = ChatFacts {
+        from: Some(a_task_of(CHAT + 1)),
+        ..known(CHAT)
+    };
+    let (asks, _) = a_home(root.path(), vec![asker, tasked]);
+    let _one = held(&asks, CHAT, "npm test");
+    let _other = held(&asks, CHAT + 1, "npm test");
+
+    let shown = asks.shown();
+
+    assert_eq!(shown[0].chain, ["chat 4", "ship it"]);
+    assert_eq!(shown[1].chain, ["chat 4"]);
+}
+
+/// The ask of `command` timed out in the home, with no window.
+fn lapsed(asks: &HomeAsks, command: &str) {
+    let waiting = held(asks, CHAT, command);
+    (waiting.left)(Left::TimedOut);
+}
+
+#[test]
+fn an_answer_kept_here_goes_once_a_window_took_the_same_request() {
+    for kept in ["deny", "allow"] {
+        let root = tempfile::tempdir().unwrap();
+        let (asks, _) = a_home(root.path(), vec![known(CHAT)]);
+        lapsed(&asks, "npm test");
+        let outcome = asks.answer(&to_carry(&asks, kept, Scope::Approval));
+        assert_eq!(outcome, AskOutcome::KeptForTheRetry {});
+
+        asks.a_window_took(&asks_to_run(CHAT, "npm test"));
+
+        let again = held(&asks, CHAT, "npm test");
+        assert_eq!(chosen(&again), None, "the person is asked again: {kept}");
+        assert_eq!(asks.shown().len(), 1);
+    }
+}
+
+#[test]
+fn an_ask_that_timed_out_here_goes_once_a_window_took_the_same_request() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, moves) = a_home(root.path(), vec![known(CHAT)]);
+    lapsed(&asks, "npm test");
+    let answer = to_carry(&asks, "allow", Scope::Approval);
+    lapsed(&asks, "npm run lint");
+    let before = moves.load(Ordering::SeqCst);
+
+    asks.a_window_took(&asks_to_run(CHAT, "npm test"));
+
+    let left = asks.shown();
+    assert_eq!(left.len(), 1, "another request's stays");
+    assert_eq!(left[0].says, "Run a command: npm run lint");
+    assert_eq!(moves.load(Ordering::SeqCst), before + 1);
+    assert_eq!(asks.answer(&answer), AskOutcome::Gone {});
+    let before = moves.load(Ordering::SeqCst);
+    asks.a_window_took(&asks_to_run(CHAT, "npm run build"));
+    assert_eq!(moves.load(Ordering::SeqCst), before, "nothing moved");
+}
+
+const CONVERSATION: &str = "11111111-2222-4333-8444-555555555555";
+
+/// The run chat [`CHAT`] adopted.
+fn its_run() -> crate::hookwire::Speaker {
+    crate::hookwire::Speaker {
+        pid: Some(4242),
+        conversation: crate::hookwire::Conversation::Named(CONVERSATION.to_owned()),
+    }
+}
+
+fn a_report(event: crate::state::Event) -> crate::hookwire::Report {
+    crate::hookwire::Report {
+        chat: CHAT,
+        event,
+        conversation: its_run().conversation,
+        pid: its_run().pid,
+        agent: None,
+        detail: crate::state::Detail::default(),
+    }
+}
+
+/// A board with chat [`CHAT`] in a turn.
+fn a_board_with_a_turn() -> KeptBoard {
+    let board = KeptBoard::default();
+    {
+        let mut on = board.board();
+        let claude = Some(crate::harness::Harness::ClaudeCode);
+        on.opened(CHAT, claude, Some(CONVERSATION.to_owned()));
+        on.reported(&a_report(crate::state::Event::UserPromptSubmit));
+    }
+    board
+}
+
+/// The window told `home` that `chats` are every chat it has.
+fn has_only(home: &Home, chats: Vec<ChatFacts>) {
+    home.keep(Telling {
+        whole: true,
+        chats,
+        ..Telling::default()
+    });
+}
+
+fn the_asks_of(root: &Path, home: &Arc<Home>, board: KeptBoard) -> Arc<HomeAsks> {
+    let decider: TheDecider = Arc::default();
+    let given: Arc<dyn purlis_host::Decider> = Arc::clone(home) as _;
+    assert!(decider.set(given).is_ok());
+    let log = EventLog::opening(|| Err(std::io::Error::other("a test keeps none")));
+    HomeAsks::new(root, log, board, decider)
+}
+
+#[test]
+fn a_chat_left_out_of_a_telling_as_it_asks_loses_that_ask_alone_and_waits_in_its_pane() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(Home::of(root.path()));
+    has_only(&home, vec![known(CHAT)]);
+    let board = a_board_with_a_turn();
+    let asks = the_asks_of(root.path(), &home, board.clone());
+    let first = held(&asks, CHAT, "npm test");
+    // The window tells its chats without this one just as the next ask is raised.
+    asks.moved_tells({
+        let home = Arc::clone(&home);
+        Arc::new(move || has_only(&home, Vec::new()))
+    });
+
+    let second = asks.hold(PermissionAsked {
+        speaker: its_run(),
+        ..asks_to_run(CHAT, "npm run lint")
+    });
+
+    assert!(matches!(second, HeldHere::LeftToItsPane));
+    has_only(&home, vec![known(CHAT)]);
+    let left = asks.shown();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].says, "Run a command: npm test");
+    assert!(board.board().waits_in_its_terminal(CHAT));
+    let outcome = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
+    assert_eq!(outcome, AskOutcome::Done {});
+    assert_eq!(chosen(&first).as_deref(), Some("allow"));
+}
+
+#[test]
+fn an_answer_moves_the_board_past_its_prompt_and_an_ask_past_the_most_waits_in_the_pane() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(Home::of(root.path()));
+    has_only(&home, vec![known(CHAT)]);
+    let board = a_board_with_a_turn();
+    let asks = the_asks_of(root.path(), &home, board.clone());
+    let first = held(&asks, CHAT, "npm test");
+    board
+        .board()
+        .reported(&a_report(crate::state::Event::Notification));
+    assert!(board.board().waits_on_its_prompt(CHAT));
+
+    asks.answer(&to_carry(&asks, "allow", Scope::Approval));
+
+    assert_eq!(chosen(&first).as_deref(), Some("allow"));
+    assert!(!board.board().waits_on_its_prompt(CHAT));
+
+    let most = crate::harness::hooked::MOST_OPEN_ASKS;
+    let _open: Vec<Waiting> = (0..most)
+        .map(|nth| held(&asks, CHAT, &format!("echo {nth}")))
+        .collect();
+    assert!(!board.board().waits_in_its_terminal(CHAT));
+    let one_more = asks.hold(PermissionAsked {
+        speaker: its_run(),
+        ..asks_to_run(CHAT, "echo one more")
+    });
+    assert!(matches!(one_more, HeldHere::LeftToItsPane));
+    assert_eq!(asks.shown().len(), most);
+    assert!(board.board().waits_in_its_terminal(CHAT));
+}
+
+#[test]
+fn a_phones_answer_reaches_the_chats_hook_and_the_next_client_hears_a_phone_gave_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, _) = a_home(root.path(), vec![known(CHAT)]);
+    let waiting = held(&asks, CHAT, "npm test");
+    let by_a_phone = AnswerToCarry {
+        by: "phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A".to_owned(),
+        ..to_carry(&asks, "deny", Scope::Phone)
+    };
+    let after = to_carry(&asks, "allow", Scope::Approval);
+
+    assert_eq!(asks.answer(&by_a_phone), AskOutcome::Done {});
+
+    assert_eq!(chosen(&waiting).as_deref(), Some("deny"));
+    let by = "phone".to_owned();
+    assert_eq!(asks.answer(&after), AskOutcome::AnsweredElsewhere { by });
+}
+
+#[test]
+fn what_the_home_is_told_moves_the_asks_only_where_it_holds_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, moves) = a_home(root.path(), vec![known(CHAT)]);
+    asks.may_have_moved();
+    assert_eq!(moves.load(Ordering::SeqCst), 0, "it holds none");
+
+    let waiting = held(&asks, CHAT, "npm test");
+    asks.may_have_moved();
+    assert_eq!(moves.load(Ordering::SeqCst), 2, "raised, then told");
+    (waiting.left)(Left::TimedOut);
+    asks.may_have_moved();
+    assert_eq!(moves.load(Ordering::SeqCst), 4, "one that lapsed is shown");
+}
+
+#[test]
+fn a_channel_that_stops_lets_every_hook_go_with_no_option() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, _) = a_home(root.path(), vec![known(CHAT), known(CHAT + 1)]);
+    let waiting = [held(&asks, CHAT, "npm test"), held(&asks, CHAT + 1, "ls")];
+
+    asks.let_go();
+
+    for one in waiting {
+        assert!(matches!(
+            one.answered.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
+    }
+    assert!(asks.shown().is_empty());
 }

@@ -468,6 +468,10 @@ pub struct Relayed {
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
     /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// The permission asks this project's chats hold open on their hooks, and what is told each
+    /// time they change: the hearing's.
+    asks: Arc<HookAsks>,
+    asks_told: crate::asking::Telling,
 }
 
 /// Told of a process of a chat's ended for want of memory on its runner (#10429), as
@@ -757,6 +761,8 @@ impl Relayed {
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
             memory_ended: Arc::clone(&self.memory_ended),
+            asks: Arc::clone(&self.asks),
+            asks_told: Arc::clone(&self.asks_told),
         })
     }
 
@@ -769,8 +775,29 @@ impl Relayed {
 
     /// Link `link` to the host ended: where this project's lines came over it, nothing kept
     /// for them is kept on (#2271).
+    ///
+    /// **Its chats ask in their home from now** (#10619), so no ask of theirs that timed out
+    /// here is answered here any more, and no answer kept for one is used: a chat that asks the
+    /// same again asks the person. A runner's chat has its asks in a window alone, and keeps them.
     pub fn unlinked(&self, link: u64) {
         self.heeding.unlinked(link);
+        if self.pool.is_some() {
+            return;
+        }
+        let routes = self
+            .routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let on_a_runner = |chat: &str| {
+            let (Some(routes), Ok(chat)) = (&routes, chat.parse()) else {
+                return false;
+            };
+            routes(chat).is_some()
+        };
+        if self.asks.let_go_of_lapsed(&|chat| !on_a_runner(chat)) {
+            crate::asking::tell(&self.plane, &self.asks, &self.asks_told);
+        }
     }
 
     /// **The host link `link` relays to is lost to it** (#3408): that host let go of every line
@@ -2668,6 +2695,8 @@ impl Hooks {
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
             memory_ended: Arc::clone(&hooks.memory_ended),
+            asks: Arc::clone(&hooks.asks),
+            asks_told: Arc::clone(&hooks.asks_told),
         }));
         hooks
     }

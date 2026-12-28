@@ -355,7 +355,9 @@ impl Book {
     }
 
     /// **Holds `asks`, every one the home of `project` at `path` holds itself** (#10619), in place
-    /// of those it gave before, as [`Book::hold`] does a window's.
+    /// of those it gave before, as [`Book::hold`] does a window's. Past what a host holds, the
+    /// rest are held all the same: those that timed out are left out first, the oldest first, and
+    /// then the newest that wait.
     pub(crate) fn hold_in_the_home(
         &mut self,
         path: &Path,
@@ -365,7 +367,35 @@ impl Book {
         tell: Tell<'_>,
     ) -> Result<(), String> {
         let home = Giver::Home(path.to_owned());
+        let asks = self.that_fit(&home, project, asks);
         self.hold_of(home, project, asks, now, tell).map(drop)
+    }
+
+    /// `asks`, without those that `giver`'s list has no room for.
+    fn that_fit(&self, giver: &Giver, project: &str, mut asks: Vec<AskShown>) -> Vec<AskShown> {
+        let elsewhere: usize = self
+            .held
+            .iter()
+            .filter(|(key, held)| !(key.0 == project && held.by == *giver))
+            .map(|(_, held)| held.bytes)
+            .sum();
+        let room = MOST_BYTES_OF_A_PROJECT.min(MOST_BYTES_HELD.saturating_sub(elsewhere));
+        // The first to stay first. An ask's id sorts by when it was raised.
+        asks.sort_by(|one, other| match (one.timed_out, other.timed_out) {
+            (None, None) => one.ask.cmp(&other.ask),
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(at), Some(than)) => than.cmp(&at).then_with(|| other.ask.cmp(&one.ask)),
+        });
+        asks.truncate(MOST_HELD_OF_A_PROJECT);
+        let mut bytes = 0;
+        asks.retain(|shown| {
+            let its = size_of(&held_as(project, shown.clone()));
+            let fits = bytes + its <= room;
+            bytes += if fits { its } else { 0 };
+            fits
+        });
+        asks
     }
 
     /// Whether `key` is an ask a home holds, which no other giver's list takes over.
@@ -399,11 +429,7 @@ impl Book {
             {
                 continue;
             }
-            let ask = HeldAsk {
-                project: project.to_owned(),
-                digest: digest_of(project, &shown),
-                shown,
-            };
+            let ask = held_as(project, shown);
             let bytes = size_of(&ask);
             given.push((key, ask, bytes));
         }
@@ -967,6 +993,15 @@ fn digest_of(project: &str, shown: &AskShown) -> String {
     };
     let said = serde_json::to_vec(&(project, what)).unwrap_or_default();
     answers::hex(&sha2::Sha256::digest(said))
+}
+
+/// `shown`, an ask of `project`, as it is held: with its digest.
+fn held_as(project: &str, shown: AskShown) -> HeldAsk {
+    HeldAsk {
+        project: project.to_owned(),
+        digest: digest_of(project, &shown),
+        shown,
+    }
 }
 
 fn size_of(what: &impl serde::Serialize) -> usize {

@@ -637,6 +637,30 @@ fn a_host_lost_to_its_relay_lets_go_of_its_permission_asks_and_a_later_answer_sa
     );
 }
 
+/// #10619: the host lets go of each hook as the window's link ends, so the window holds no ask
+/// of one: it neither waits there nor times out to be answered later.
+#[test]
+fn a_window_whose_link_ended_holds_no_ask_that_came_over_it() {
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    let replied = a_permission_heard(&heeding, LINK, 7);
+    assert!(matches!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Held { .. })
+    ));
+    let now = Instant::now();
+
+    heeding.unlinked(AGAIN);
+    assert_eq!(hooks.pending(now).len(), 1, "another link's end");
+    heeding.linked(AGAIN);
+    heeding.unlinked(LINK);
+
+    assert!(hooks.pending(now).is_empty(), "the ask is still held");
+    let later = now + crate::harness::hooked::HOOK_TIMEOUT;
+    hooks.time_out(later);
+    assert!(hooks.lapsed(later).is_empty());
+}
+
 /// The window, which a person answers from.
 fn the_person() -> crate::harness::asks::Answerer {
     crate::harness::asks::Answerer::admitted(crate::harness::asks::Admitted::LocalUi)
@@ -1310,18 +1334,21 @@ fn with_no_window_a_line_is_not_taken_an_ask_is_refused_and_a_permission_ask_is_
 /// What holds permission asks in a home, each chat it was asked to hold one of counted.
 fn a_home_holding(relaying: &Relaying) -> Arc<Mutex<Vec<u32>>> {
     let held: Arc<Mutex<Vec<u32>>> = Arc::default();
-    relaying.holding_with({
-        let held = Arc::clone(&held);
-        Box::new(move |asked| {
-            held.lock().unwrap().push(asked.chat);
-            let (chosen, answered) = mpsc::channel();
-            chosen.send(allow()).expect("nobody let go of it");
-            HeldHere::Held(Waiting {
-                answered,
-                until: Duration::from_secs(60),
-                left: Box::new(|_| {}),
+    relaying.holding_with(Holds {
+        hold: {
+            let held = Arc::clone(&held);
+            Box::new(move |asked| {
+                held.lock().unwrap().push(asked.chat);
+                let (chosen, answered) = mpsc::channel();
+                chosen.send(allow()).expect("nobody let go of it");
+                HeldHere::Held(Waiting {
+                    answered,
+                    until: Duration::from_secs(60),
+                    left: Box::new(|_| {}),
+                })
             })
-        })
+        },
+        a_window_took: Box::new(|_| {}),
     });
     held
 }
@@ -1356,26 +1383,21 @@ fn a_permission_ask_a_window_took_is_not_held_in_the_home_too() {
     assert!(held.lock().unwrap().is_empty());
 }
 
-/// #10619: an ask the home raised with no window stays the home's when one opens: the window is
-/// handed no line of it, so it is raised once, and answered once, where it waits.
+/// #10619: an ask the home holds as a window opens still waits there, and takes one answer.
 #[test]
-fn an_ask_the_home_raised_is_not_raised_again_in_a_window_that_opens() {
+fn an_ask_the_home_holds_still_waits_there_once_a_window_opens_and_is_answered_once() {
     let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let handed: Arc<Mutex<Vec<Heard>>> = Arc::default();
     let relaying = Relaying::new({
-        let (open, handed) = (Arc::clone(&open), Arc::clone(&handed));
-        Box::new(move |_, heard| {
-            let open = open.load(Ordering::SeqCst);
-            if open {
-                handed.lock().unwrap().push(heard.clone());
-            }
-            open
-        })
+        let open = Arc::clone(&open);
+        Box::new(move |_, _| open.load(Ordering::SeqCst))
     });
     let hooks = some_hook_asks();
-    relaying.holding_with({
-        let hold = crate::hookwire::permission::held_in(Arc::clone(&hooks), Arc::new(|| {}));
-        Box::new(move |asked| hold(asked).map_or(HeldHere::LeftToItsPane, HeldHere::Held))
+    relaying.holding_with(Holds {
+        hold: {
+            let hold = crate::hookwire::permission::held_in(Arc::clone(&hooks), Arc::new(|| {}));
+            Box::new(move |asked| hold(asked).map_or(HeldHere::LeftToItsPane, HeldHere::Held))
+        },
+        a_window_took: Box::new(|_| {}),
     });
     let host = relaying.hearing(Arc::new(ChatTokens::default()));
     let Heard::Permission(asks) = a_permission() else {
@@ -1386,7 +1408,6 @@ fn an_ask_the_home_raised_is_not_raised_again_in_a_window_that_opens() {
     open.store(true, Ordering::SeqCst);
     relaying.a_window_holds();
 
-    assert!(handed.lock().unwrap().is_empty(), "raised a second time");
     let now = Instant::now();
     let pending = hooks.pending(now);
     assert_eq!(pending.len(), 1, "it still waits, once");
@@ -1399,33 +1420,67 @@ fn an_ask_the_home_raised_is_not_raised_again_in_a_window_that_opens() {
     assert_eq!(chosen, ["allow"], "its hook is told one answer");
 }
 
-/// #10619: an ask a window raised goes with that window, and its chat is told at once: its hook
-/// waits for no answer nobody can give, and the harness asks in the pane.
+/// #10619: the person answers in the window what a window took, so the home is told of it, and of
+/// nothing it was given to hold itself.
 #[test]
-fn an_ask_whose_window_goes_is_let_go_of_at_once_and_not_raised_in_the_home_too() {
-    let relaying = Relaying::new(Box::new(|_, _| true));
-    let held = a_home_holding(&relaying);
+fn the_home_is_told_of_a_permission_ask_a_window_took() {
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relaying = Relaying::new({
+        let open = Arc::clone(&open);
+        Box::new(move |_, _| open.load(Ordering::SeqCst))
+    });
+    let took: Arc<Mutex<Vec<u32>>> = Arc::default();
+    relaying.holding_with(Holds {
+        hold: Box::new(|_| HeldHere::LeftToItsPane),
+        a_window_took: {
+            let took = Arc::clone(&took);
+            Box::new(move |asked| took.lock().unwrap().push(asked.chat))
+        },
+    });
     let host = relaying.hearing(Arc::new(ChatTokens::default()));
-    let asking = std::thread::spawn(move || (host.permission)(asked(3)).expect("held"));
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let id = loop {
-        if let Some(id) = relaying.waiting().keys().next().copied() {
-            break id;
-        }
-        assert!(Instant::now() < deadline, "the ask was never handed on");
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    relaying.replied(id, Replied::Held { until_ms: 60_000 });
-    let waiting = asking.join().expect("the hook's thread");
 
+    assert!((host.permission)(asked(3)).is_none());
+    assert!(took.lock().unwrap().is_empty(), "the home held that one");
+    open.store(true, Ordering::SeqCst);
+    let asking = std::thread::spawn(move || (host.permission)(asked(4)).is_none());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while took.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let told = took.lock().unwrap().clone();
     relaying.let_go();
 
+    assert!(asking.join().expect("answered"));
+    assert_eq!(told, [4], "told while the window still has it");
+}
+
+/// #10619: a window that goes just as it took the ask leaves nobody to answer it, so its hook is
+/// told no option at once, and the harness asks in the pane.
+#[test]
+fn an_ask_whose_window_goes_as_it_takes_it_waits_for_nobody() {
+    let itself: Arc<Mutex<Option<Arc<Relaying>>>> = Arc::default();
+    let relaying = Relaying::new({
+        let itself = Arc::clone(&itself);
+        Box::new(move |id, heard| {
+            if matches!(heard, Heard::Permission(_)) {
+                let relaying = itself.lock().unwrap().clone().expect("it is there");
+                relaying.replied(id, Replied::Held { until_ms: 60_000 });
+                relaying.let_go();
+            }
+            true
+        })
+    });
+    *itself.lock().unwrap() = Some(Arc::clone(&relaying));
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+
+    let waiting = (host.permission)(asked(3)).expect("the window took it");
+
     // What the hook channel answers its hook on at once, with no option.
-    assert_eq!(
-        waiting.answered.recv_timeout(Duration::from_secs(1)),
-        Err(mpsc::RecvTimeoutError::Disconnected)
-    );
-    assert!(held.lock().unwrap().is_empty(), "raised a second time");
+    assert!(matches!(
+        waiting.answered.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(relaying.waiting().is_empty());
 }
 
 #[test]

@@ -235,7 +235,7 @@ async fn an_ask_raised_with_no_window_waits_in_the_host_and_a_clients_answer_rea
 }
 
 #[tokio::test]
-async fn an_ask_raised_while_a_window_was_open_stays_when_it_closes_and_when_it_opens_again() {
+async fn an_ask_the_home_gave_the_host_stays_as_windows_come_and_go() {
     let project = tempfile::tempdir().unwrap();
     let (host, home, window) = a_host(project.path()).await;
     home.raises("A");

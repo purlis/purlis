@@ -26,9 +26,11 @@ use super::{EventLog, KeptBoard, TheDecider, host_says};
 use crate::decider::ChatFacts;
 use crate::eventlog::Entry;
 use crate::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Stop};
-use crate::harness::asks::{Asks, Raised};
-use crate::harness::hooked::{HookAsks, Source};
-use crate::hookwire::permission::{PermissionAsked, Permitting, held_told_or_given_up};
+use crate::harness::asks::{Asks, Raised, Refused};
+use crate::harness::hooked::{Asker, HookAsks, Source};
+use crate::hookwire::permission::{
+    Left, PermissionAsked, Permitting, held_told_or_given_up,
+};
 use crate::hookwire::relay::HeldHere;
 
 /// The asks of one held project's chats, in its home.
@@ -134,14 +136,33 @@ impl HomeAsks {
         if facts(&self.decider, asked.chat).is_none() {
             return HeldHere::NotItsChat;
         }
-        let chat = asked.chat;
-        let held = (self.raises)(asked);
-        // Closed while it was raised: its asks were let go of before this one was there.
+        let (chat, speaker) = (asked.chat, asked.speaker.clone());
+        let asker = Asker::of(&asked.payload);
+        let Some(held) = (self.raises)(asked) else {
+            return HeldHere::LeftToItsPane;
+        };
+        // Not the home's any more, since it was raised: closed, its other asks let go of before
+        // this one was there, or left out of what a window told, which its other asks outlast.
         if facts(&self.decider, chat).is_none() {
-            self.chat_ended(chat);
+            (held.left)(Left::Closed);
+            self.board.board().hook_gave_up(chat, &speaker, &asker);
             return HeldHere::LeftToItsPane;
         }
-        held.map_or(HeldHere::LeftToItsPane, HeldHere::Held)
+        HeldHere::Held(held)
+    }
+
+    /// **A window took `asked`**: the person answers it there, so an ask of the same request that
+    /// lapsed here, or an answer kept for one, is no longer the last word on it and goes.
+    pub(super) fn a_window_took(&self, asked: &PermissionAsked) {
+        let went = self.hooks.asked_elsewhere(
+            &asked.chat.to_string(),
+            asked.permission_request,
+            &asked.payload,
+            Instant::now(),
+        );
+        if went {
+            tell(&self.moved);
+        }
     }
 
     /// Every ask held here, as a client is shown it.
@@ -149,7 +170,11 @@ impl HomeAsks {
         let chain = |chat| {
             crate::askshown::chain(
                 chat,
-                &|chat| facts(&self.decider, chat).map(|one| one.name),
+                // A name may repeat a value as an ask may.
+                &|chat| {
+                    let one = facts(&self.decider, chat)?;
+                    one.masks_know.then_some(one.name)
+                },
                 &|chat| {
                     let from = facts(&self.decider, chat)?.from?;
                     (from.mode == crate::reopen::Mode::Task).then_some(from.chat)
@@ -189,7 +214,7 @@ impl HomeAsks {
             Ok(given) => given,
             Err(refused) => {
                 tell(&self.moved);
-                return refused_as(&refused);
+                return self.refused_as(&refused, answer);
             }
         };
         let answered = AskAnswered::chosen(given.group, &given.choice, by);
@@ -208,6 +233,21 @@ impl HomeAsks {
             AskOutcome::KeptForTheRetry {}
         } else {
             AskOutcome::Done {}
+        }
+    }
+
+    /// What `answer`, which the registry refused, comes to for the client that gave it.
+    fn refused_as(&self, refused: &Refused, answer: &AnswerToCarry) -> AskOutcome {
+        match refused {
+            Refused::AnsweredElsewhere
+            | Refused::Unknown
+            | Refused::Withdrawn
+            | Refused::Superseded
+            | Refused::TimedOut
+            | Refused::LinkDown => crate::askshown::over(&self.hooks, answer),
+            other => AskOutcome::Refused {
+                why: other.to_string(),
+            },
         }
     }
 
@@ -230,21 +270,6 @@ impl HomeAsks {
 fn tell(moved: &OnceLock<purlis_host::AsksMoved>) {
     if let Some(moved) = moved.get() {
         moved();
-    }
-}
-
-/// What an answer the registry refused comes to, for the client that gave it.
-fn refused_as(refused: &crate::harness::asks::Refused) -> AskOutcome {
-    use crate::harness::asks::Refused;
-    match refused {
-        Refused::Unknown
-        | Refused::Withdrawn
-        | Refused::Superseded
-        | Refused::TimedOut
-        | Refused::LinkDown => AskOutcome::Gone {},
-        other => AskOutcome::Refused {
-            why: other.to_string(),
-        },
     }
 }
 

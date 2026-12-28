@@ -703,3 +703,67 @@ fn a_windows_list_neither_drops_nor_takes_over_an_ask_the_home_holds() {
     book.home_let_go(home, PROJECT, 103, &mut quiet);
     assert!(book.shown_to(Scope::LocalUi).is_empty());
 }
+
+/// An ask with an id that sorts by `nth`, timed out at `timed_out` or still waiting.
+fn the_nth(nth: usize, timed_out: Option<u64>) -> AskShown {
+    AskShown {
+        timed_out,
+        ..an_ask(&format!("{nth:04}"), "Run ls")
+    }
+}
+
+fn shown(book: &Book) -> Vec<String> {
+    book.shown_to(Scope::LocalUi)
+        .into_iter()
+        .map(|(held, _)| held.shown.ask)
+        .collect()
+}
+
+#[test]
+fn a_homes_list_past_the_most_leaves_out_the_oldest_that_timed_out_first() {
+    let mut book = Book::default();
+    let home = Path::new("/the/project");
+    let mut quiet = |_: u64, _: Pushed| true;
+    // Every other one timed out, the later ones later.
+    let asks: Vec<AskShown> = (0..MOST_HELD_OF_A_PROJECT + 3)
+        .map(|nth| the_nth(nth, (nth % 2 == 1).then_some(1_000 + nth as u64)))
+        .collect();
+
+    book.hold_in_the_home(home, PROJECT, asks, 100, &mut quiet)
+        .unwrap();
+
+    let held = shown(&book);
+    assert_eq!(held.len(), MOST_HELD_OF_A_PROJECT);
+    assert_eq!(held[..5], ["0000", "0002", "0004", "0006", "0007"]);
+}
+
+#[test]
+fn a_homes_list_of_more_waiting_asks_than_the_most_leaves_out_the_newest() {
+    let mut book = Book::default();
+    let home = Path::new("/the/project");
+    let mut quiet = |_: u64, _: Pushed| true;
+    let asks = (0..MOST_HELD_OF_A_PROJECT + 2).map(|nth| the_nth(nth, None));
+
+    book.hold_in_the_home(home, PROJECT, asks.collect(), 100, &mut quiet)
+        .unwrap();
+
+    let held = shown(&book);
+    assert_eq!(held.len(), MOST_HELD_OF_A_PROJECT);
+    assert_eq!(held.last().unwrap(), &format!("{:04}", MOST_HELD_OF_A_PROJECT - 1));
+}
+
+#[test]
+fn a_homes_list_of_too_many_bytes_leaves_out_what_timed_out_and_shows_what_waits() {
+    let mut book = Book::default();
+    let home = Path::new("/the/project");
+    let mut quiet = |_: u64, _: Pushed| true;
+    let long = AskShown {
+        timed_out: Some(1_000),
+        ..an_ask("0001", &"x".repeat(MOST_BYTES_OF_A_PROJECT))
+    };
+
+    book.hold_in_the_home(home, PROJECT, vec![long, the_nth(2, None)], 100, &mut quiet)
+        .unwrap();
+
+    assert_eq!(shown(&book), ["0002"]);
+}

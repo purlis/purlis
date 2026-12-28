@@ -1098,9 +1098,15 @@ impl purlis_host::Hear for HookChannels {
         relaying.deciding_with(decides::asked_of(Arc::clone(&decider), board.clone()));
         // A permission ask no window takes waits here (#10619).
         let holds = holds::HomeAsks::new(path, log.clone(), board.clone(), Arc::clone(&decider));
-        relaying.holding_with({
-            let holds = Arc::clone(&holds);
-            Box::new(move |asked| holds.hold(asked))
+        relaying.holding_with(crate::hookwire::relay::Holds {
+            hold: {
+                let holds = Arc::clone(&holds);
+                Box::new(move |asked| holds.hold(asked))
+            },
+            a_window_took: {
+                let holds = Arc::clone(&holds);
+                Box::new(move |asked| holds.a_window_took(asked))
+            },
         });
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
         // (#2047).

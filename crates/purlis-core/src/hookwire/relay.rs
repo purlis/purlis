@@ -584,8 +584,13 @@ pub enum HeldHere {
     Held(Waiting),
 }
 
-/// What holds a permission ask in its project's home.
-pub type Holds = Box<dyn Fn(PermissionAsked) -> HeldHere + Send + Sync + 'static>;
+/// **What holds the permission asks of a project's home** (#10619).
+pub struct Holds {
+    /// Holds one no window took.
+    pub hold: Box<dyn Fn(PermissionAsked) -> HeldHere + Send + Sync + 'static>,
+    /// A window took one: what the home still keeps of the same request goes.
+    pub a_window_took: Box<dyn Fn(&PermissionAsked) + Send + Sync + 'static>,
+}
 
 /// **How the host keeps what its hook channel hears** (#2003): it writes the event log, and
 /// looks at a chat's hook spool soon after one of its lines comes, as the window did.
@@ -1536,11 +1541,14 @@ impl Relaying {
             let (Some(holds), Heard::Permission(asked)) = (self.holds.get(), heard) else {
                 return None;
             };
-            return match holds(asked) {
+            return match (holds.hold)(asked) {
                 HeldHere::Held(waiting) => Some(waiting),
                 HeldHere::NotItsChat | HeldHere::LeftToItsPane => None,
             };
         };
+        if let (Some(holds), Heard::Permission(asked)) = (self.holds.get(), &heard) {
+            (holds.a_window_took)(asked);
+        }
         let until = match replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN) {
             Ok(Replied::Held { until_ms }) => Duration::from_millis(until_ms),
             _ => {
@@ -1565,9 +1573,11 @@ impl Relaying {
                 Some(None) => {
                     waiting.remove(&id);
                 }
-                None => {
+                None if waiting.contains_key(&id) => {
                     waiting.insert(id, Awaiting::Choice(chosen));
                 }
+                // The window went meanwhile ([`Self::let_go`]): nobody is left to choose.
+                None => drop(chosen),
             }
         }
         let relaying = Arc::clone(self);

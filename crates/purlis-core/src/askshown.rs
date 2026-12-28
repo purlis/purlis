@@ -17,7 +17,7 @@ use std::time::Instant;
 use purlis_session_protocol::asks::{AnswerToCarry, AskChoice, AskOutcome, AskShown};
 use purlis_session_protocol::auth::Scope;
 
-use crate::harness::asks::{Admitted, Answerer, Raised};
+use crate::harness::asks::{Admitted, Answerer, HumanScope, Raised};
 use crate::harness::hooked::HookAsks;
 use crate::harness::model::{Action, Ask, Choice, ChoiceKind, ChoiceScope, Risk, Summary};
 use crate::secrets::{forphone, seen};
@@ -139,7 +139,7 @@ pub fn may_carry(
         .into_iter()
         .chain(hooks.lapsed(now).into_iter().map(|lapsed| lapsed.raised))
         .find(|raised| raised.id.to_string() == answer.ask)
-        .ok_or(AskOutcome::Gone {})?;
+        .ok_or_else(|| over(hooks, answer))?;
     let whole = shown_whole(&raised) && !is_of(&raised, unknown);
     let from_a_phone = scope_of(&answer.by) == Some(Scope::Phone);
     let given_here_alone = raised
@@ -159,6 +159,27 @@ pub fn may_carry(
         });
     }
     Ok(())
+}
+
+/// **What `answer` comes to where its ask waits no more**: who answered it first, where somebody
+/// did, or that it is gone.
+pub fn over(hooks: &HookAsks, answer: &AnswerToCarry) -> AskOutcome {
+    let first = answer
+        .ask
+        .parse()
+        .ok()
+        .and_then(|id| hooks.answered_by(&answer.chat.to_string(), &id));
+    let Some(first) = first else {
+        return AskOutcome::Gone {};
+    };
+    let scope = match first.scope() {
+        HumanScope::LocalUi => Scope::LocalUi,
+        HumanScope::Approval => Scope::Approval,
+        HumanScope::Phone => Scope::Phone,
+    };
+    AskOutcome::AnsweredElsewhere {
+        by: scope.word().to_owned(),
+    }
 }
 
 /// Whether `raised` is an ask of a chat that is `unknown`.

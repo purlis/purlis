@@ -15,14 +15,22 @@ part of the permission asks (#10619, under #10606).*
 - **An answer counts once**, for the ask it names, from a client whose link the host itself
   admitted. A phone's is carried out under the lock its removal takes. An ask that was withdrawn,
   or whose chat ended, takes none. One that timed out takes one, kept for the chat's same request.
+  A client whose answer came second is told who answered first.
+- **The last word on a request is the person's latest.** Where a window takes a request, the home
+  drops its own ask of the same request that timed out, and any answer kept for it. A window whose
+  link to its host ended drops its own the same way, but for a runner's chats, which ask in a window
+  alone.
+- **A home's list is never refused for its length.** Past what a host holds of a project, the asks
+  that timed out are left out first, the oldest first, and then the newest that wait.
 - **Nothing leaves unmasked, and what the home cannot mask it does not show.** The home knows only
   the values its own process read. The window says for each chat whether the home's masks know
   every value the chat may repeat (`ChatFacts::masks_know`), and none says so yet. Until one does,
-  the ask is a mask alone with its choices in purlis's words: any client that may answer can deny
-  it, and only a window can allow it.
+  the ask is a mask alone with its choices in purlis's words, and the chat is named by its number:
+  any client that may answer can deny it, and only a window can allow it.
 - **Nothing new is kept on disk.** The event log gets the same two lines, raised and answered, with
   no word of what was asked.
 
-**Not yet:** with a window open, the window still takes the line first and decides, as before. A
-window that opens while the home holds an ask does not draw it. Moving the window to being a client
+**Not yet:** with a window open, the window still takes the line first and decides, as before, and
+an ask it took goes when it closes. A window that opens while the home holds an ask does not draw
+it. Moving the window to being a client
 of the home, and giving the home the window's masks, are the next parts of #10619.
