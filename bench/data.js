@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798496056375,
+  "lastUpdate": 1798500315696,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91056,6 +91056,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2054775,
             "unit": "ms",
             "extra": "median of 5 runs: 100.847, 100.916, 101.205, 101.538, 101.635 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "500f3aaba673ce9a6d2c0e28d42915f4e91c7a25",
+          "message": "Flaky test: the sha256sum stand-in reads its input (#10881) (#10886)\n\nThe SBOM step pipes echo into sha256sum under pipefail. The stand-in ended without reading, so\necho was sometimes stopped by SIGPIPE and the step failed with 141.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T22:33:12Z",
+          "tree_id": "a99e88c37e73d62bc81c15a5bfd61250c9c67a32",
+          "url": "https://github.com/purlis/purlis/commit/500f3aaba673ce9a6d2c0e28d42915f4e91c7a25"
+        },
+        "date": 1798500297501,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.560883,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.546, 0.551, 0.561, 0.571, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2809885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.253, 16.257, 16.281, 16.319, 16.362 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2524245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.708, 101.082, 101.252, 102.170, 102.277 ms"
           }
         ]
       }
