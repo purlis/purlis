@@ -259,15 +259,20 @@ pub trait Recorded: Send + Sync {
     /// ADR 0128, amended 2026-12-25), or why neither, each record read once. **Asked at a merge
     /// alone**: no push and no other write is let through by it. Any doubt is no standing. By
     /// default only what [`Self::own_tip`] answers, and no word of why not.
+    ///
+    /// **And what the vouches for the head come to** (#10655), from the same one read of each
+    /// record. By default none counts.
     fn standing(
         &self,
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-    ) -> purlis_core::forge::createdbranches::Standing {
-        use purlis_core::forge::createdbranches::Standing;
-        self.own_tip(project, chat, head.host, head.repo_id, head.branch)
-            .map_or(Standing::Not(None), Standing::Own)
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        use purlis_core::forge::createdbranches::{AtMerge, Standing};
+        AtMerge::unvouched(
+            self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+                .map_or(Standing::Not(None), Standing::Own),
+        )
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
@@ -2879,7 +2884,9 @@ fn owning_by_the_record(
         .with_tips(Arc::new(move |host, repo_id, branch| {
             tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
         }))
-        .with_standing(Arc::new(move |head| stands.standing(&project, &chat, head)))
+        .with_standing(Arc::new(move |head| {
+            stands.standing(&project, &chat, head).standing
+        }))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each

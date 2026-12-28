@@ -9,14 +9,15 @@
 //! "request","base_ref","chat","verdict","at"}` (`docs/plane-format.md`).
 //!
 //! **The key is `(project_id, host, repo_id, branch, sha)`**, the sha compared without case. For
-//! one key each chat's last line is its vouch ([`vouched`]); what several chats' vouches come to
-//! together is the caller's to say.
+//! one key each chat's last line for a request and a base is its vouch for them ([`vouched`]).
+//! What several chats' vouches come to at a merge is [`at_merge`]'s to say.
 //!
 //! **Fail closed.** This record can hold a *not ready*, so a line that can't be read is never
 //! passed over, unlike [`super::createdbranches`]'s: it makes the whole record [`Unread`]. The one
 //! exception is a last line with no newline, which is a write that did not finish: it recorded
 //! nothing, so it is dropped here and removed by the next [`record`]. A line with no project,
-//! repo or base (missing or empty) reads, and vouches for nothing.
+//! repo or base (missing or empty) reads, and vouches for nothing. One with no base still withdraws
+//! what its chat said ready at that commit.
 
 use std::fmt;
 use std::fs::OpenOptions;
@@ -25,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
+
+use super::createdbranches::HeadToMerge;
 
 pub mod comment;
 pub mod posting;
@@ -148,10 +151,11 @@ impl fmt::Display for NotRecorded {
 
 impl std::error::Error for NotRecorded {}
 
-/// **Each chat's latest vouch** for `sha` on `branch` of the repo `repo_id` on `host`, in the
-/// project `project_id`, read from the file now. Empty where there is none, or no record yet;
-/// [`Unread`] where the record is there and any finished line of it can't be read, whichever key
-/// that line is for.
+/// **Each chat's latest vouch for each request and base** at `sha` on `branch` of the repo
+/// `repo_id` on `host`, in the project `project_id`, read from the file now. What a chat said of
+/// one request, or of one base, neither replaces nor hides what it said of another. Empty where
+/// there is none, or no record yet; [`Unread`] where the record is there and any finished line of
+/// it can't be read, whichever key that line is for.
 pub fn vouched(
     config_root: &Path,
     project_id: &str,
@@ -160,11 +164,25 @@ pub fn vouched(
     branch: &str,
     sha: &str,
 ) -> Result<Vec<Vouch>, Unread> {
+    let every = every(config_root)?;
+    Ok(latest(every, project_id, host, repo_id, branch, sha))
+}
+
+/// [`vouched`], of the vouches `every` holds. **A line with no base withdraws what its chat said
+/// ready at that commit**, for any request: it may be the chat's *not ready*, and it is no vouch
+/// itself. It takes back no *not ready*.
+fn latest(
+    every: Vec<Vouch>,
+    project_id: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    sha: &str,
+) -> Vec<Vouch> {
     let mut latest: Vec<Vouch> = Vec::new();
-    for vouch in every(config_root)? {
+    for vouch in every {
         if vouch.project_id.is_empty()
             || vouch.repo_id == 0
-            || vouch.base_ref.is_empty()
             || vouch.project_id != project_id
             || vouch.host != host
             || vouch.repo_id != repo_id
@@ -173,16 +191,102 @@ pub fn vouched(
         {
             continue;
         }
-        match latest.iter_mut().find(|v| v.chat == vouch.chat) {
+        if vouch.base_ref.is_empty() {
+            latest.retain(|v| v.chat != vouch.chat || v.verdict == Verdict::NotReady);
+            continue;
+        }
+        let of_the_same = |v: &&mut Vouch| {
+            (&v.chat, v.request, &v.base_ref) == (&vouch.chat, vouch.request, &vouch.base_ref)
+        };
+        match latest.iter_mut().find(of_the_same) {
             Some(earlier) => *earlier = vouch,
             None => latest.push(vouch),
         }
     }
-    Ok(latest)
+    latest
+}
+
+/// **What the vouches for the head of one merge come to** ([`at_merge`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Vouched {
+    /// This chat said ready, by its lasting id, and no chat said not ready.
+    Ready(String),
+    /// This chat said not ready, by its lasting id, whatever any other said.
+    NotReady(String),
+    /// No vouch counts.
+    Nobody,
+    /// The record is there and can't be read.
+    Unread(Unread),
+}
+
+/// **What the vouches for the head `head` of one merge, in the project `project_id`, come to**
+/// (#10655), from one read of the record. Only a vouch at exactly `head`'s commit, for its request
+/// and into the base it has now, is one for this merge. `None` for the project's id, or for the
+/// request or the base in `head`, is one that could not be read, and then no vouch is.
+///
+/// `counts(chat)` says whether that chat's *ready* counts now: whether it is open, and may still
+/// vouch. **It is asked of a *ready* alone.** A *not ready* was judged as it was recorded, and
+/// stands until its chat says otherwise or the head moves, whatever became of the chat and
+/// whatever another one said, before or after.
+pub fn at_merge(
+    config_root: &Path,
+    project_id: Option<&str>,
+    head: &HeadToMerge<'_>,
+    counts: &dyn Fn(&str) -> bool,
+) -> Vouched {
+    // Read before anything is asked of `head`: a record that can't be read is said to be so.
+    let every = match every(config_root) {
+        Ok(every) => every,
+        Err(unread) => return Vouched::Unread(unread),
+    };
+    let (Some(project_id), Some(request), Some(base)) = (project_id, head.request, head.base_ref)
+    else {
+        return Vouched::Nobody;
+    };
+    let vouches: Vec<Vouch> = latest(
+        every,
+        project_id,
+        head.host,
+        head.repo_id,
+        head.branch,
+        head.sha,
+    )
+    .into_iter()
+    .filter(|vouch| vouch.request == request && vouch.base_ref == base)
+    .collect();
+    let said = |verdict| vouches.iter().filter(move |v| v.verdict == verdict);
+    if let Some(vouch) = said(Verdict::NotReady).next() {
+        return Vouched::NotReady(vouch.chat.clone());
+    }
+    said(Verdict::Ready)
+        .find(|vouch| counts(&vouch.chat))
+        .map_or(Vouched::Nobody, |vouch| Vouched::Ready(vouch.chat.clone()))
+}
+
+/// How many times this thread has opened the record to read it, for a test that holds a merge to
+/// one, as [`super::createdbranches::reads`] counts the record of created branches.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
 }
 
 /// Every vouch the record holds, read from the file now. Empty where there is no record yet.
 fn every(config_root: &Path) -> Result<Vec<Vouch>, Unread> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
     let path = file_in(config_root);
     match std::fs::read(&path) {
         Ok(bytes) => Ok(parsed(&path, &bytes)?.0),

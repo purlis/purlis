@@ -326,7 +326,7 @@ export function DraftPage({
           />
           <Button
             size="sm"
-            isDisabled={busy}
+            unavailable={busy}
             onPress={() =>
               askSkillChat({
                 plane,

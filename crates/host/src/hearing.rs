@@ -31,6 +31,9 @@ use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting};
 /// hear it.
 pub type HandOn = Arc<dyn Fn(u64, serde_json::Value) -> bool + Send + Sync + 'static>;
 
+/// Tells the host that the asks a channel holds moved ([`Channel::asks_moved_tells`]).
+pub type AsksMoved = Arc<dyn Fn() + Send + Sync + 'static>;
+
 /// Opens a held project's hook channel.
 pub trait Hear: Send + Sync + 'static {
     /// Opens the hook channel of `project`, which is at `path` on this machine, handing each
@@ -176,6 +179,23 @@ pub trait Channel: Send + Sync + 'static {
         _facts: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         Ok(serde_json::Value::Null)
+    }
+    /// **The asks this channel holds itself** (#10619, ADR 0134): its project's home raises them,
+    /// whether a window holds the project or none does. Each as a client is shown it, masked. A
+    /// channel that raises none holds none, and the asks of its project are the window's to give.
+    fn asks(&self) -> Vec<purlis_session_protocol::asks::AskShown> {
+        Vec::new()
+    }
+    /// `moved` is called each time [`Self::asks`] may answer otherwise, from any thread and with
+    /// nothing of the channel's locked. Given once, as the channel is opened.
+    fn asks_moved_tells(&self, _moved: AsksMoved) {}
+    /// **Carries out `answer`, the first the host took to an ask of [`Self::asks`]**, on the hook
+    /// that waits for it. It blocks, so the host calls it off its runtime.
+    fn answer_ask(
+        &self,
+        _answer: &purlis_session_protocol::asks::AnswerToCarry,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        purlis_session_protocol::asks::AskOutcome::Gone {}
     }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the
     /// chats it hears, answered [`Answer::TurnUndone`] or [`Answer::UndoWaits`]. A channel that

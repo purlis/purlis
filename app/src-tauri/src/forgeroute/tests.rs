@@ -228,13 +228,15 @@ impl Recorded for FakeRecorded {
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-    ) -> purlis_core::forge::createdbranches::Standing {
-        use purlis_core::forge::createdbranches::Standing;
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        use purlis_core::forge::createdbranches::{AtMerge, Standing};
         if let Some(real) = self.real.get() {
             return real.standing(project, chat, head);
         }
-        self.own_tip(project, chat, head.host, head.repo_id, head.branch)
-            .map_or(Standing::Not(None), Standing::Own)
+        AtMerge::unvouched(
+            self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+                .map_or(Standing::Not(None), Standing::Own),
+        )
     }
     fn own_branches(&self, project: &Path, chat: &str, _host: &str, _repo_id: u64) -> Vec<String> {
         self.own_of(chat)
@@ -5937,7 +5939,7 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
                 request: None,
                 base_ref: None,
             };
-            match scene.recorded.standing(&project, chat, &head) {
+            match scene.recorded.standing(&project, chat, &head).standing {
                 Standing::RunningTask(tip) => Some(tip),
                 _ => None,
             }
@@ -5969,15 +5971,15 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
     }
 }
 
-/// **One merge opens the dispatch records and the record of created branches once each** (R-006,
-/// R-007, #10639), carried or held, in a project that has run hundreds of tasks: of the dispatch
+/// **One merge opens the dispatch records, the record of created branches and the record of
+/// vouches once each** (R-006, R-007, #10639, #10655), vouched or not, carried or held, in a project that has run hundreds of tasks: of the dispatch
 /// records only the one that says whose task pushed the head, and none of the others.
 #[test]
 fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
     use purlis_core::dispatchrecord::{
         self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
     };
-    use purlis_core::forge::createdbranches;
+    use purlis_core::forge::{createdbranches, requestvouch};
     const SEEDED: usize = 300;
     let now = "2026-12-25T05:00:00Z".parse().unwrap();
     let chat = |id: &str| ChatRef {
@@ -6052,23 +6054,96 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
         let _ = (
             dispatchrecord::reads::taken(),
             createdbranches::reads::taken(),
+            requestvouch::reads::taken(),
         );
         let out = enqueue_where_the_forge(true, &scene.recorded, &project, who);
         (
             matches!(out, Outcome::Forward(_)),
             dispatchrecord::reads::taken(),
             createdbranches::reads::taken(),
+            requestvouch::reads::taken(),
         )
     };
 
-    // Carried, how many dispatch records were opened, how often the created branches were.
-    assert_eq!(merges("parent"), (true, 1, 1), "its running task's head");
-    assert_eq!(merges("stranger"), (false, 1, 1), "held, the task running");
+    // Carried, how many dispatch records were opened, how often the created branches were, and
+    // how often the vouches.
+    assert_eq!(merges("parent"), (true, 1, 1, 1), "its running task's head");
+    assert_eq!(
+        merges("stranger"),
+        (false, 1, 1, 1),
+        "held, the task running"
+    );
     assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
-    assert_eq!(merges("parent"), (true, 1, 1), "its ended task's head");
-    assert_eq!(merges("stranger"), (false, 1, 1), "held, the task ended");
+    assert_eq!(merges("parent"), (true, 1, 1, 1), "its ended task's head");
+    assert_eq!(merges("stranger"), (false, 1, 1, 1), "held, the task ended");
     // A chat's own head needs no dispatch record at all.
-    assert_eq!(merges("child"), (true, 0, 1), "its own head");
+    assert_eq!(merges("child"), (true, 0, 1, 1), "its own head");
+
+    // Vouched by the chat that gave the task, and by one of another lineage, both open: whether
+    // each may vouch is judged from the same one opening of the record of the task.
+    let mine = |id: &str| purlis_core::reopen::Chat {
+        program: "claude".to_owned(),
+        identity: purlis_core::reopen::Identity {
+            id: Some(id.to_owned()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (parent, child, other) = (
+        "01K6R00T00000000000000000A",
+        "01K6R00T00000000000000000B",
+        "01K6R00T00000000000000000C",
+    );
+    let mut record = task.clone();
+    record.id = dispatchrecord::mint();
+    record.asker.chat.id = Some(parent.to_owned());
+    record.worker.chat.id = Some(child.to_owned());
+    std::fs::write(
+        dispatchrecord::dir(&project).join(format!("{}.json", record.id)),
+        serde_json::to_string_pretty(&record).unwrap(),
+    )
+    .unwrap();
+    purlis_core::reopen::write(
+        &project,
+        &purlis_core::reopen::Record {
+            chats: vec![mine(parent), mine(other)],
+            dealt: 9,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    scene.recorded.record_created(
+        &project,
+        child,
+        &[CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: "task/work".into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        }],
+    );
+    for chat in [other, parent] {
+        requestvouch::record(
+            config.path(),
+            &requestvouch::Vouch {
+                project_id: purlis_core::scaffold::planefile::id_to_hold_by(&project).unwrap(),
+                host: "github.com".into(),
+                repo_id: 7,
+                branch: "task/work".into(),
+                sha: "1".repeat(40),
+                request: 7,
+                base_ref: "main".into(),
+                chat: chat.into(),
+                verdict: requestvouch::Verdict::Ready,
+                at: "2026-12-28T00:00:00Z".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(merges(parent), (true, 1, 1, 1), "vouched by {chat}");
+        assert_eq!(merges(child), (true, 1, 1, 1), "its own, by {chat}");
+    }
 }
 
 #[test]
@@ -6702,12 +6777,16 @@ fn a_chats_retarget_is_refused_through_the_route_and_the_planes_merge_holds() {
             ci: purlis_core::forge::checks::Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset: Ruleset::Protects,
         gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at: 40,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     };
     held.merge_holds().raised_for_a_test(
         4,

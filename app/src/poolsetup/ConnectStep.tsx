@@ -455,7 +455,8 @@ function Pick({
         does={next?.does}
         main={route !== "" && route === kept && host ? `Connect to ${host}` : "Connect"}
         onMain={onConnect}
-        busy={busy || route === "" || !asKept}
+        lacks={route === "" || !asKept}
+        pressing={busy}
       />
     </>
   );
@@ -668,7 +669,8 @@ function TlsPick({
             : "Connect"
         }
         onMain={onConnect}
-        busy={busy || route === "" || route !== kept || !same || !contextKept}
+        lacks={route === "" || route !== kept || !same || !contextKept}
+        pressing={busy}
       />
     </>
   );
@@ -685,10 +687,10 @@ function ConfirmCa({
 }: {
   step: PoolSetupStep;
   busy: boolean;
-  onTrust: (fingerprint: string) => void;
+  onTrust: (fingerprint: string) => Promise<void>;
   onNotIt: () => void;
   merged?: Merged;
-  onTrustAndCreate?: (fingerprint: string) => void;
+  onTrustAndCreate?: (fingerprint: string) => Promise<void> | undefined;
 }) {
   const machine = step.machine;
   const ca = machine?.ca;
@@ -722,18 +724,18 @@ function ConfirmCa({
         main={merged ? "Trust and create the pool" : "Trust this machine"}
         reserve={["Trust this machine", "Trust and create the pool", "Continue"]}
         icon={<KeyRound aria-hidden size={16} />}
-        pressing={busy}
-        busy={merged?.readingImage}
+        unavailable={busy}
+        lacks={merged?.readingImage}
         onMain={() =>
           merged && onTrustAndCreate ? onTrustAndCreate(ca.fingerprint) : onTrust(ca.fingerprint)
         }
       >
         {merged && (
-          <Button variant="secondary" onPress={() => onTrust(ca.fingerprint)} isDisabled={busy}>
+          <Button variant="secondary" onPress={() => onTrust(ca.fingerprint)} unavailable={busy}>
             Trust this machine only
           </Button>
         )}
-        <Button variant="ghost" onPress={onNotIt} isDisabled={busy}>
+        <Button variant="ghost" onPress={onNotIt} unavailable={busy}>
           This isn&apos;t it
         </Button>
       </Action>
@@ -752,11 +754,11 @@ function Confirm({
 }: {
   step: PoolSetupStep;
   busy: boolean;
-  onTrust: (fingerprint: string) => void;
+  onTrust: (fingerprint: string) => Promise<void>;
   onNotIt: () => void;
   /** Where Connect and Pool are one (#7191): the pool's name and who can sign in. */
   merged?: Merged;
-  onTrustAndCreate?: (fingerprint: string) => void;
+  onTrustAndCreate?: (fingerprint: string) => Promise<void> | undefined;
 }) {
   const machine = step.machine;
   const key = machine?.key;
@@ -788,18 +790,18 @@ function Confirm({
         main={merged ? "Trust and create the pool" : "Trust this machine"}
         reserve={["Trust this machine", "Trust and create the pool", "Continue"]}
         icon={<KeyRound aria-hidden size={16} />}
-        pressing={busy}
-        busy={merged?.readingImage}
+        unavailable={busy}
+        lacks={merged?.readingImage}
         onMain={() =>
           merged && onTrustAndCreate ? onTrustAndCreate(key.fingerprint) : onTrust(key.fingerprint)
         }
       >
         {merged && (
-          <Button variant="secondary" onPress={() => onTrust(key.fingerprint)} isDisabled={busy}>
+          <Button variant="secondary" onPress={() => onTrust(key.fingerprint)} unavailable={busy}>
             Trust this machine only
           </Button>
         )}
-        <Button variant="ghost" onPress={onNotIt} isDisabled={busy}>
+        <Button variant="ghost" onPress={onNotIt} unavailable={busy}>
           This isn&apos;t it
         </Button>
       </Action>
@@ -986,7 +988,7 @@ export function ConnectStep({
     }
     setPressing("trusting");
     setTrouble(undefined);
-    void commands.poolSetupTrustAndCreate(plane, fingerprint, owned, wanted).then((answer) => {
+    return commands.poolSetupTrustAndCreate(plane, fingerprint, owned, wanted).then((answer) => {
       setPressing(undefined);
       if (answer.status === "error") return setTrouble(answer.error);
       // The rest of the window lists the new pool too, a refused one that was kept included.
@@ -1019,7 +1021,7 @@ export function ConnectStep({
     setTrouble(undefined);
     // A made pool met again keeps the pin confirmed in place of its own (#6270).
     const made = shown.pool;
-    void (
+    return (
       made === null
         ? commands.poolSetupTrust(plane, fingerprint)
         : commands.poolSetupTrustAgain(plane, made, fingerprint)

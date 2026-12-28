@@ -1533,6 +1533,33 @@ describe("a running chat", () => {
     expect(unlock).not.toHaveBeenCalled();
   });
 
+  it("shows Send at work once it is pressed, and keeps Stop… off (#10789)", async () => {
+    const never = () => new Promise<Acted>(() => undefined);
+    const { user } = phone({ shown: running(), home: { act: never } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    const send = button("Send");
+    const stop = button("Stop…");
+    await user.click(send);
+    await waitFor(() => expect(send.querySelector(".spinning")).not.toBeNull());
+    expect(send).toHaveFocus();
+    expect(stop).toHaveAttribute("aria-disabled", "true");
+    expect(stop).not.toHaveAttribute("aria-busy");
+  });
+
+  it("shows Stop… at work once the stop is agreed to, and not Send (#10789)", async () => {
+    const never = () => new Promise<Acted>(() => undefined);
+    const { user } = phone({ shown: running(), home: { act: never } });
+    await openOrderPage(user);
+    const stop = button("Stop…");
+    const send = button("Send");
+    await user.click(stop);
+    await user.click(await screen.findByRole("button", { name: "Stop chat" }));
+    await waitFor(() => expect(stop.querySelector(".spinning")).not.toBeNull());
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    expect(send).not.toHaveAttribute("aria-busy");
+  });
+
   it("offers neither while the computer is not reached", async () => {
     const { user } = phone({ shown: running(false) });
     await openChat(user, /^Order page/);

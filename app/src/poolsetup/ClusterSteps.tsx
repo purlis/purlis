@@ -275,7 +275,7 @@ export function CheckStep({
         <Action
           does={also?.does ?? step.next.does}
           main={step.next.label}
-          busy={needsPlugin && folder.trim() === ""}
+          lacks={needsPlugin && folder.trim() === ""}
           onMain={needsPlugin ? keepFolder : onRecheck}
         >
           {also && (also.id === "send-to-admin" || also.id === "stop-waiting") && (
@@ -345,12 +345,7 @@ function PartLine({
       title={part.name}
       trail={
         pressable && (
-          <Button
-            variant="primary"
-            isDisabled={busy}
-            aria-busy={busy}
-            onPress={() => onApply(part)}
-          >
+          <Button variant="primary" pending={busy} onPress={() => onApply(part)}>
             {next.label}
           </Button>
         )
@@ -790,14 +785,14 @@ export function ClusterPoolStep({
           }
           main={claiming.key === null ? CHECK_THE_KEY : PIN_AND_ADD}
           onMain={() => void claim(claiming)}
-          busy={busy}
+          pressing={busy}
         />
       ) : checkingAgain ? (
         <Action
           does="Pins the key the pool names now, only if it is the one you pasted. Your runner stays the one paired here."
           main={PIN_AGAIN}
           onMain={() => void pinAgain()}
-          busy={busy}
+          pressing={busy}
         />
       ) : next?.id === "remove-pool" ? (
         <Action does={next.does} main={next.label} onMain={onOpenPools} />
@@ -805,7 +800,7 @@ export function ClusterPoolStep({
         <Action
           does={next.does}
           main={next.label}
-          busy={busy}
+          pressing={busy}
           onMain={() => void (making ? create() : readKey())}
         />
       ) : (

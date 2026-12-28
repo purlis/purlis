@@ -14301,9 +14301,55 @@ export type MergeShown = {
 	base: string,
 	/**
 	 *  The checks at its head, as one of the five words: `PASSED`, `FAILED`, `RUNNING`, `NOT
-	 *  RUN` or `UNKNOWN`.
+	 *  RUN` or `UNKNOWN`. Of the checks its base requires alone where `by_required` (#10785).
 	 */
 	checks: string,
+	/**
+	 *  **Whether `checks` is the word of the checks its base requires** (#10785). Where the forge
+	 *  names none, it is every check's.
+	 */
+	by_required: boolean,
+	/**
+	 *  **Whether which checks its base requires is not known now** (#10785): the row offers no
+	 *  press until purlis, which asks the forge again by itself, has read them.
+	 */
+	required_unread: boolean,
+	/**
+	 *  **Why which checks its base requires can't be read as things stand, and what to do**
+	 *  (#10785), written out inertly: the row offers no press, and purlis does not ask by itself
+	 *  again.
+	 */
+	required_refused: string | null,
+	/**
+	 *  The required checks still running or not reported, by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	waiting: string[],
+	/**  The required checks that failed, by name, written out inertly. */
+	failed: string[],
+	/**
+	 *  The required checks passed by a status that does not say which app posted it, where the
+	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
+	 *  `app_unchecked`.
+	 */
+	unconfirmed: string[],
+	/**
+	 *  **Whether GitHub would not confirm the app of those** (#10785): the sign-in purlis uses can
+	 *  bypass the rule, so the row offers no press.
+	 */
+	app_unchecked: boolean,
+	/**
+	 *  The checks that failed and are not required, by name, written out inertly: never the
+	 *  verdict.
+	 */
+	other_red: string[],
+	/**  **What changed since the person was asked** (#10785), in one line of purlis's. */
+	changed: string | null,
+	/**
+	 *  **Which question the ask puts** (#10785): another number where a fact changed that the
+	 *  person is asked of again. An open confirmation holds while it is the same.
+	 */
+	question: number,
 	/**  When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02". */
 	read_at: number,
 	/**

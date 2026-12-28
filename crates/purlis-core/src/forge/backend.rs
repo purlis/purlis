@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::checks::{Annotation, Checks, FailedCheck};
+use super::checks::{Annotation, Checks, FailedCheck, Required};
 use super::cli::Cli;
 use super::pr::{
     Asking, AutoMerge, Changes, Closed, Gate, HeadAt, Image, Landing, MergeAs, MergedAt, Opened,
@@ -1084,6 +1084,20 @@ pub trait Requests {
     /// a merge request's own pipelines, and GitHub reads a commit's checks with no request at
     /// all, so its body does not use it.
     fn checks_at(&self, caller: &Caller, path: &str, sha: &str, request: u64) -> Checks;
+
+    /// **The checks a request must pass before it merges into `branch`** of the repo at `path`
+    /// (#10785), by name: GitHub's, from the branch's rulesets and its classic protection.
+    /// [`Required::Unnamed`] on a forge that names none (GitLab judges its pipeline whole). A read
+    /// that fails is an error, never no check, and an answer purlis does not read whole is
+    /// [`Required::Unreadable`].
+    fn required_checks(
+        &self,
+        _caller: &Caller,
+        _path: &str,
+        _branch: &str,
+    ) -> Result<Required, ForgeError> {
+        Ok(Required::Unnamed)
+    }
 
     /// What one failed check found, the first few ([`super::checks::ANNOTATIONS_READ`]): a
     /// GitHub check run's annotations, failures first, or the failed jobs of a GitLab

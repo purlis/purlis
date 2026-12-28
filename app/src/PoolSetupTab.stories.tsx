@@ -12,7 +12,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
 import { PoolSetup } from "./PoolSetup";
 import { forgetPoolSetupStarts, startANewPoolSetup } from "./pools";
-import { expectFocusInSight, picturedWhole, pinnedNow } from "./stories.testkit";
+import { expectFocusInSight, picturedWhole, pinnedNow, untilAtWork } from "./stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -427,6 +427,7 @@ export const DownloadingTheRunnerImage: Story = {
       ),
     );
     await expect(canvas.getByText("0 s")).toBeVisible();
+    await untilAtWork(() => canvas.getByRole("button", { name: "Creating the pool…" }));
   },
 };
 
