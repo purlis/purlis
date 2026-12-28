@@ -467,3 +467,13 @@
 {"reply":{"re":299,"ok":"done"}}
 {"call":{"id":300,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"chats":[],"gone":[7]}}}
 {"reply":{"re":300,"ok":{"home_holds":{"unattended":[3]}}}}
+{"call":{"id":301,"command":"which_host"}}
+{"reply":{"re":301,"ok":{"this_host":{"host":"01J9ZQ4B000000000000000001"}}}}
+{"call":{"id":302,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","host":"01J9ZQ4B000000000000000001"}}
+{"reply":{"re":302,"ok":{"start_came_to":{"starting":{}}}}}
+{"call":{"id":303,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","host":"01J9ZQ4B000000000000000001"}}
+{"reply":{"re":303,"ok":{"start_came_to":{"ran":{"sandbox":{"by":"landlock"}}}}}}
+{"call":{"id":304,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","host":"01J9ZQ4B000000000000000001"}}
+{"reply":{"re":304,"ok":{"start_came_to":{"nothing":{}}}}}
+{"call":{"id":305,"command":"start_came_to","project":"01J9PRJCT00000000000000000","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A"}}
+{"reply":{"re":305,"ok":{"start_came_to":{"not_known":{}}}}}

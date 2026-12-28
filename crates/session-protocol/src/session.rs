@@ -894,9 +894,21 @@ use crate::view::{Limits, Views};
 /// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
 /// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
+///
+/// 1.134 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
+/// its program's end and close ([`Command::StartCameTo`], [`SAYS_WHAT_STARTED`]): what a window
+/// asks where the start's answer was lost. Only the host the start was sent to can say that nothing
+/// started, so a host names itself, anew each time it starts ([`Command::WhichHost`]). A host
+/// before 1.134 refuses both `unknown_command`, and a window has only `programs_of` to go by.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 130,
+    minor: 134,
+};
+
+/// The version that first says what a start came to (#10845).
+pub const SAYS_WHAT_STARTED: Version = Version {
+    major: 1,
+    minor: 134,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
@@ -1897,6 +1909,23 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Which host this is** (1.134, #10845): the name it gave itself as it started, another one
+    /// each time, so a window can tell the host it sent a start to from one that took its place.
+    /// Answered [`Answer::ThisHost`]. The window's, as `programs_of` is
+    /// ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
+    WhichHost,
+    /// **What the start that was to begin `run` came to** (1.134, #10845), asked by the window that
+    /// sent it and had no answer. `host` is what the host the start was sent to had named itself
+    /// before ([`Command::WhichHost`]), where the window knows it: only that very host says that
+    /// nothing started, and it refuses that start if it comes after. Answered
+    /// [`Answer::StartCameTo`]. The window's, as `programs_of` is
+    /// ([`crate::grants::Power::ProgramsOf`]), and answered only of the window's own starts.
+    StartCameTo {
+        project: String,
+        run: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+    },
     /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
     /// that no client has closed, ended or not, with its chat's own id where its start named it,
     /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
@@ -3701,6 +3730,10 @@ pub enum Answer {
     HomeHolds(serde_json::Value),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.134).
+    ThisHost { host: String },
+    /// What a start came to: [`Command::StartCameTo`] (1.134).
+    StartCameTo(StartCameTo),
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
@@ -3911,6 +3944,20 @@ pub struct OpenChat {
     /// Whether its program has ended: its tab is still open, and it holds no claim any more.
     #[serde(default)]
     pub ended: bool,
+}
+
+/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.134).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartCameTo {
+    /// It is still being started: ask again.
+    Starting {},
+    /// Its program ran, whether or not it still does, sandboxed so, as the host applied it.
+    Ran { sandbox: RunSandbox },
+    /// Nothing started, and nothing will: the host refuses that start if it comes now.
+    Nothing {},
+    /// This host cannot say: it is not the one the start was sent to, or no longer knows.
+    NotKnown {},
 }
 
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
@@ -4699,6 +4746,8 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    WhichHost => "which_host",
+    StartCameTo => "start_came_to",
     OpenChatsOf => "open_chats_of",
     BuildSlots => "build_slots",
     Quit => "quit",
@@ -4810,9 +4859,11 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } | Command::BuildSlots => {
-                Power::ProgramsOf
-            }
+            Command::ProgramsOf { .. }
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
+            | Command::OpenChatsOf { .. }
+            | Command::BuildSlots => Power::ProgramsOf,
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
@@ -4921,6 +4972,8 @@ wire_words!(Answer {
     Board => "board",
     HomeHolds => "home_holds",
     Programs => "programs",
+    ThisHost => "this_host",
+    StartCameTo => "start_came_to",
     OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
@@ -5425,6 +5478,9 @@ impl Lane {
             | Command::MidTurn { .. }
             // A read of what the host already holds, which waits for no move (H1.1).
             | Command::OpenChatsOf { .. }
+            // Nor a start still on its way: it is closed off as the host says it never came.
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).

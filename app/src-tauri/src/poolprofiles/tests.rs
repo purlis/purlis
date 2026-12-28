@@ -1604,7 +1604,12 @@ fn a_native_ssh_host_is_sent_sign_ins_until_a_chat_runs_there_without_the_sandbo
     };
     assert!(still_that_host(config.path(), "box", &another).is_err());
 
-    purlis_core::runnertaint::mark_pool(config.path(), "box").unwrap();
+    purlis_core::runnertaint::mark_pool(
+        config.path(),
+        "box",
+        &purlis_core::runnertaint::Marked::now(purlis_core::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
 
     assert!(yours(config.path(), "box").is_err());
     assert!(still_that_host(config.path(), "box", &kept).is_err());

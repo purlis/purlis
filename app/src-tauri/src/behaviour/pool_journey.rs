@@ -1282,3 +1282,109 @@ mod a_stopped_runners_conversations_are_carried {
         );
     }
 }
+
+/// **A start whose answer was lost does not cost a pool its sign-ins** (#10845), on a real
+/// container: it is paused as a chat's start is sent to it, for longer than a link lives unheard,
+/// so the answer is lost. The pool is untrusted then, and trusted again on the same runner once
+/// that has said what the start did.
+mod a_lost_start_is_checked {
+    use super::*;
+    use purlis_core::runnertaint::{Standing, pool_ran_unsandboxed, standing};
+
+    /// The pool's container paused, and unpaused however the test ends.
+    struct Paused<'a> {
+        docker: &'a purlis_core::dockerpool::Docker,
+        container: String,
+    }
+
+    impl Paused<'_> {
+        fn asks(&self, verb: &str) -> bool {
+            purlis_core::forklock::output(
+                self.docker
+                    .command()
+                    .expect("a docker command")
+                    .args([verb, &self.container]),
+            )
+            .is_ok_and(|said| said.status.success())
+        }
+    }
+
+    impl Drop for Paused<'_> {
+        fn drop(&mut self) {
+            if !self.asks("unpause") {
+                tracing::warn!("{} was not unpaused", self.container);
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_docker_pool() {
+        use purlis_core::dockerpool::PURLIS_RUNNER_IMAGE;
+        let Ok(image) = std::env::var(IMAGE) else {
+            assert!(
+                std::env::var_os(PARITY).is_none(),
+                "{PARITY} is set and {IMAGE} names no runner image: the parity job built none"
+            );
+            return;
+        };
+        let scripts = tempfile::tempdir().expect("a folder for its docker");
+        let docker = a_docker_of_the_jobs_registry(scripts.path());
+        let (target, machine, pool, _again) =
+            a_window_again_on_a_pool_of(&format!("{PURLIS_RUNNER_IMAGE}@{image}"), docker);
+        let a_chat = |said: &str| Opening {
+            run: Some(purlis_core::reopen::mint()),
+            ..a_shell(&format!("printf '{said}.'; read line"))
+        };
+        let first = target
+            .sessions
+            .open(None, &a_chat("up"), &|_| {})
+            .expect("it starts on the runner");
+        Pane::on(&target, first).shows_within("up.", LONG);
+        assert_eq!(standing(&machine.config, &pool), None, "it is sandboxed");
+        let container = the_runner(&machine, &pool).container().to_owned();
+
+        let paused: Mutex<Option<Paused<'_>>> = Mutex::new(None);
+        // Said once everything a start asks of the runner before it is answered.
+        let pauses = |_: u32| {
+            let pausing = Paused {
+                docker: &machine.docker,
+                container: container.clone(),
+            };
+            assert!(pausing.asks("pause"), "the runner is paused");
+            *paused.lock().expect("the pause") = Some(pausing);
+        };
+        target
+            .sessions
+            .open(None, &a_chat("lost"), &pauses)
+            .expect_err("a paused runner answers no start");
+        // As the start fails, with nothing in between.
+        assert!(
+            matches!(
+                standing(&machine.config, &pool),
+                Some(Standing::Checking(_))
+            ),
+            "its lost start is being checked: {:?}",
+            standing(&machine.config, &pool)
+        );
+        assert!(
+            pool_ran_unsandboxed(&machine.config, &pool),
+            "no sign-in there while it is not known"
+        );
+
+        drop(paused.lock().expect("the pause").take());
+        let deadline = Instant::now() + LONG;
+        while let Some(still) = standing(&machine.config, &pool) {
+            assert!(
+                matches!(still, Standing::Checking(_)) && Instant::now() < deadline,
+                "the runner did not say what the start did: {still:?}"
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert_eq!(
+            the_runner(&machine, &pool).container(),
+            container,
+            "on the runner it had, not one made again"
+        );
+        target.sessions.close(first).expect("it closes");
+    }
+}

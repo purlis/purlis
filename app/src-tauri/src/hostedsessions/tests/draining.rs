@@ -16,7 +16,7 @@ const HOME_LEFT: &str = "purlis-runner-builds-home";
 
 /// `runners.json` under `config`: pool `builds`, its runner `builds`, and once it `followed`, that
 /// one draining beside a runner of the pool's image.
-fn keep_runners(config: &Path, followed: bool) {
+pub(super) fn keep_runners(config: &Path, followed: bool) {
     let row = |name: &str, extra: serde_json::Value| {
         let mut row = serde_json::json!({
             "name": name,
@@ -2911,7 +2911,7 @@ fn a_draining_runners_link_marks_its_pool_untrusted() {
     keep_runners(pool.config.path(), true);
     let to_it = pool.connection.to_a_pool("builds/builds");
 
-    to_it.ran_unsandboxed().unwrap();
+    to_it.ran_unsandboxed(&not_said()).unwrap();
 
     assert!(pool.connection.untrusts("builds"));
     assert!(purlis_core::runnertaint::pool_ran_unsandboxed(
@@ -4352,6 +4352,8 @@ fn a_start_given_up_on_at_the_answer_wait_stays_asked_to_run() {
         asked_to_run.was(),
         "given up on, not refused: it may have run"
     );
+    // Before any late answer: the runner is asked what the start did meanwhile (#10845).
+    assert!(pool.connection.untrusts("builds"));
 }
 
 /// **A Retry once the pool's follow-up moved it runs on the new runner** (#4988), while the old

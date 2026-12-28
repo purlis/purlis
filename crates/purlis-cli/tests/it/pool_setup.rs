@@ -270,3 +270,81 @@ fn the_doctor_and_setup_refused_in_a_chat_name_a_terminal_outside_purlis_and_the
         assert!(said.contains(&format!("{binary} {command}")), "{said}");
     }
 }
+
+/// Keeps pool `builds` on this machine's Docker, with one runner.
+#[cfg(unix)]
+fn keep_a_pool(config: &Path) {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "0".repeat(64));
+    let text = serde_json::json!({
+        "version": 1,
+        "pools": [{ "name": "builds", "kind": "docker", "image": image }],
+        "runners": [{
+            "name": "builds",
+            "pool": "docker",
+            "container": "c".repeat(64),
+            "image": image,
+            "user": "10001:10001",
+            "home": "/home/purlis",
+            "device": "01JB0RUNNER0000000000000006",
+            "key": "12".repeat(32),
+            "paired": 1,
+        }],
+    });
+    let dir = purlis_core::machine::dir(&config.join("config"));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join(purlis_core::machine::RUNNERS_FILE))
+        .unwrap()
+        .write_all(text.to_string().as_bytes())
+        .unwrap();
+}
+
+/// What it says of a pool nothing is signed in on tells a check that ends by itself from a chat
+/// that ran without the sandbox, which it names (#10845).
+#[cfg(unix)]
+#[test]
+fn doctor_says_what_a_lost_start_is_checked_for_and_which_chat_ran_without_the_sandbox() {
+    use purlis_core::runnertaint::{self, Cause, LostStart, Marked};
+    let config = tempfile::tempdir().unwrap();
+    keep_a_pool(config.path());
+    let kept = config.path().join("config");
+    let says = || {
+        let out = doctor(config.path(), &["builds"]);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        (
+            out.status.code(),
+            said + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (code, said) = says();
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!said.contains("sandbox"), "{said}");
+
+    let run = purlis_core::reopen::mint();
+    let start = LostStart::now(run.clone(), "a-project".into(), Path::new("/p"), 7, None);
+    runnertaint::mark_lost_start(&kept, "builds", &start).unwrap();
+    let (code, said) = says();
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("purlis is checking what it did"), "{said}");
+    assert!(said.contains("chat 7 of /p"), "{said}");
+
+    runnertaint::withdraw_lost_start(&kept, &run).unwrap();
+    assert_eq!(says().0, Some(0));
+
+    runnertaint::mark_pool(&kept, "builds", &Marked::now(Cause::Ran, Some(9))).unwrap();
+    let (code, said) = says();
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("chat 9 ran there without the sandbox on 20"),
+        "{said}"
+    );
+}

@@ -155,9 +155,10 @@ pub enum PoolCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Check a pool on another machine: that its machine and engine are the ones you trusted.
-    /// It exits 1 when they aren't, or when the machine can't be reached, saying why. It opens
-    /// the pool's connection, and changes nothing.
+    /// Check a pool: whether its runner may be signed in to, and, for a pool on another machine,
+    /// that its machine and engine are the ones you trusted. It exits 1 when one of them fails,
+    /// or when the machine can't be reached, saying why. It opens the pool's connection, and
+    /// changes nothing.
     Doctor {
         /// The pool's name.
         name: String,

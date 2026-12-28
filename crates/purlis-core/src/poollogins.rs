@@ -231,7 +231,10 @@ impl Bound {
         }
         // By the pool's own name, whatever name this was asked by.
         if crate::runnertaint::pool_ran_unsandboxed(config_root, held.name()) {
-            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(pool)));
+            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(
+                config_root,
+                pool,
+            )));
         }
         let pod = vouch(config_root, link).map_err(|why| {
             tracing::info!("purlis: pool {pool}'s runner was not vouched for now: {why}");
@@ -304,7 +307,10 @@ impl Bound {
             return Ok(None);
         };
         if crate::runnertaint::pool_ran_unsandboxed(config_root, pool) {
-            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(pool)));
+            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(
+                config_root,
+                pool,
+            )));
         }
         // A link that names none is to that machine all the same, whichever version it reached.
         if reached.is_some_and(|reached| reached != kept.reached()) {
@@ -392,7 +398,10 @@ impl Bound {
         };
         // Tools and tokens as browser logins: nothing goes to a pool a chat ran on unconfined.
         if crate::runnertaint::pool_ran_unsandboxed(config_root, pool) {
-            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(pool)));
+            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(
+                config_root,
+                pool,
+            )));
         }
         let kept = crate::runners::pools(config_root)
             .map_err(unread)?
