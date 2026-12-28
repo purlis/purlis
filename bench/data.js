@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798472055467,
+  "lastUpdate": 1798476825929,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90678,6 +90678,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8487275,
             "unit": "ms",
             "extra": "median of 5 runs: 101.169, 101.815, 101.849, 102.027, 102.574 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "811ff9d7f761a49d432a2ac2458fa5dfa22dab07",
+          "message": "The phone's marks leave no timer behind when their page goes (#10869)\n\nuseMarks waited 10 s after each mark the computer made, and never cleared\nthat wait. In a test the timer fired after the file's DOM was taken down:\nReact reads window at each state update, so it threw 'window is not\ndefined' and failed web (part 4 of 4) with every test green.\n\nThe waits are cleared on unmount, and an answer that comes after it\nstarts none.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAYG9JH1GV0BV7MVS4EG2AX1\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T16:02:23Z",
+          "tree_id": "fe07b4704a8e4b222fdb56db59c3cebfcfba08b2",
+          "url": "https://github.com/purlis/purlis/commit/811ff9d7f761a49d432a2ac2458fa5dfa22dab07"
+        },
+        "date": 1798476804128,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.691988,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.683, 0.688, 0.692, 0.709, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.531274,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.398, 16.494, 16.531, 16.693, 16.913 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.57520450000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.216, 101.329, 101.575, 101.960, 102.021 ms"
           }
         ]
       }
