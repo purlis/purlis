@@ -7,6 +7,7 @@
  * boundary, so no password dialog opens.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { clearAnnouncer } from "react-aria/private/live-announcer/LiveAnnouncer";
 import { expect } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { CliOnPath, OnboardingProgress } from "./bindings";
@@ -88,11 +89,16 @@ export const DialogClosed: Story = {
   },
 };
 
-/** **Done**: where it is, in place of the button. */
+/**
+ * **Done**: where it is, in place of the button. React Aria announced the press by reference to the
+ * button and keeps that on the page for seven seconds, so here it would name a button that has gone:
+ * it was read as it was said, and is cleared before axe looks (`.storybook/at-rest.setup.ts`).
+ */
 export const Installed: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(await canvas.findByRole("button", INSTALL));
     await expect(await canvas.findByText("/usr/local/bin/purlis")).toBeVisible();
+    clearAnnouncer("assertive");
   },
 };
 

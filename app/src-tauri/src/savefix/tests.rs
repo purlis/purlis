@@ -692,7 +692,9 @@ fn a_closed_chat_lets_go_of_the_resolve_it_was_started_for() {
     let project = Project::new();
     let root = &project.root;
     git(root, &["init", "-q", "-b", "main"]);
-    git(root, &["add", "charter.toml"]);
+    // purlis reads no profile of a file git would commit.
+    std::fs::write(root.join(".gitignore"), "/charter.local.toml\n").expect("ignored");
+    git(root, &["add", "charter.toml", ".gitignore"]);
     git(root, &["commit", "-qm", "seed"]);
     let folder = planegit::resolve::folder(root);
     git(
