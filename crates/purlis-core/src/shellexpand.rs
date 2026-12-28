@@ -29,6 +29,12 @@
 //!   a command's words wherever it stands (`git 2>&1 push` runs `push`), and an arm that looks a
 //!   word up by its place, git's subcommand, a flag's value or a shell's script, reads the
 //!   operator there. Its operator, its target and what they mean are the same after the words;
+//!   Where a `{name}` stands glued to the operator, which bash 4 and zsh read as a descriptor and
+//!   bash 3.2 and sh as a word of the command, both are written (#10768);
+//! * [`programs_named`]: the line with each command a package runner, or a program that sets up
+//!   its environment, is handed (`npx cross-env A=1 git push`) written in place of the runner, a
+//!   script one is handed on a line of its own, and a shell or an interpreter installed under a
+//!   name with its version (`bash-5.2`) by its plain name (#10768);
 //! * [`with_xargs_words_filled`]: a command `xargs` places its input into (`-I`, `-J`, `-i`,
 //!   `--replace`) or appends it to, written once for each word an arm reads by name (every
 //!   subcommand git runs as its own, a program, a forge's host) and with the flags that write,
@@ -61,13 +67,157 @@ const NAMES_READ: &[&str] = &[
 const RUNS_WHAT_IT_IS_HANDED: &[&str] = &[
     "su", "runuser", "chroot", "nsenter", "unshare", "strace", "ltrace", "dtruss", "firejail",
     "bwrap", "sandbox-exec", "docker", "podman", "kubectl", "tmux", "screen", "expect", "python",
-    "python3", "perl", "ruby", "node", "php", "osascript", "awk", "gawk", "nawk", "cross-env",
+    "python3", "pypy", "perl", "ruby", "node", "php", "osascript", "awk", "gawk", "nawk", "cross-env",
     "dotenv", "env-cmd", "concurrently", "npm-run-all", "run-s", "run-p",
 ];
 
 /// Programs that run the package their first word names, the words after it its own: `npx
 /// vitest run` runs `vitest`. `pipx` names it after its `run`.
 const PACKAGE_RUNNERS: &[&str] = &["npx", "bunx", "pnpx", "uvx", "pipx"];
+
+/// Programs that run the command they are handed, each with the words that ask it to, `""` where
+/// the command may follow its options at once: the package runners, and the programs that set up
+/// an environment first. A command a runner finds in a package is read as the program of its
+/// name.
+const RUNNERS: &[(&str, &[&str])] = &[
+    ("npx", &[""]),
+    ("pnpx", &[""]),
+    ("bunx", &[""]),
+    ("uvx", &[""]),
+    ("pipx", &["run"]),
+    ("npm", &["exec", "x"]),
+    ("pnpm", &["exec", "dlx", ""]),
+    ("yarn", &["exec", "dlx", "run", ""]),
+    ("bun", &["x", "run"]),
+    ("uv", &["run", "tool run"]),
+    ("poetry", &["run"]),
+    ("pipenv", &["run"]),
+    ("pdm", &["run"]),
+    ("bundle", &["exec"]),
+    ("mise", &["exec", "x"]),
+    ("cross-env", &[""]),
+    ("cross-env-shell", &[""]),
+    ("dotenv", &[""]),
+    ("dotenv-cli", &[""]),
+    ("dotenvx", &["run"]),
+    ("env-cmd", &[""]),
+    ("concurrently", &[""]),
+];
+
+/// The options of [`RUNNERS`] that take no value, so the word after one is the command: any
+/// other may take it.
+const RUNNER_SWITCHES: &[&str] = &[
+    "-y",
+    "--yes",
+    "--no-install",
+    "-q",
+    "--quiet",
+    "-s",
+    "--silent",
+];
+
+/// The programs installed under a name with their version (`zsh-5.9`, `python3.12`), by the name
+/// without it, that [`plain_name`] reads.
+const VERSIONED: &[&str] = &[
+    "sh", "bash", "zsh", "ksh", "dash", "fish", "python", "pypy", "perl", "ruby", "node", "php",
+];
+
+/// `word`, a program's or a package's, by the name the lists here hold: its base name, without
+/// the version a package is asked for (`cross-env@7`) or one of [`VERSIONED`] is installed under.
+fn plain_name(word: &str) -> String {
+    let mut name = shellwrap::base_lower(word);
+    if let Some(at) = name.find('@').filter(|&at| at > 0) {
+        name.truncate(at);
+    }
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+    if stem.len() < name.len()
+        && VERSIONED.contains(&stem)
+        && !is_a_shell(&name)
+        && !RUNS_WHAT_IT_IS_HANDED.contains(&name.as_str())
+    {
+        return stem.to_owned();
+    }
+    name
+}
+
+/// Where the command that `words`, from `from` on, hand a runner may start: past its options and
+/// assignments. More than one place where an option may take the word after it. `true` beside
+/// them where the words run out first, so the next word may be the command.
+fn command_places(words: &[String], from: usize) -> (Vec<usize>, bool) {
+    let mut places = Vec::new();
+    let mut may_be_a_value = false;
+    for (k, word) in words.iter().enumerate().skip(from) {
+        if word == "--" {
+            if k + 1 < words.len() {
+                places.push(k + 1);
+            }
+            return (places, k + 1 == words.len());
+        }
+        if word.len() > 1 && word.starts_with('-') {
+            may_be_a_value = !word.contains('=') && !RUNNER_SWITCHES.contains(&word.as_str());
+        } else if shellwrap::is_env_assignment(word) {
+            may_be_a_value = false;
+        } else {
+            places.push(k);
+            if !may_be_a_value {
+                return (places, false);
+            }
+            may_be_a_value = false;
+        }
+    }
+    (places, true)
+}
+
+/// What one of [`RUNNERS`] is handed.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Handed {
+    /// Where the command it runs may start in its argv ([`command_places`]).
+    places: Vec<usize>,
+    /// Its words run out before a command: words added after them may be one.
+    open: bool,
+    /// Each word of its own that holds a blank, which it runs, or may run, as a script
+    /// (`npx -c 'git push'`).
+    scripts: Vec<String>,
+}
+
+/// What the command `argv`, its program first, hands a runner of [`RUNNERS`]: `None` for another
+/// program, or for one asked to do something else (`npm install`).
+fn handed_to_a_runner(argv: &[String]) -> Option<Handed> {
+    let program = plain_name(argv.first()?);
+    let (_, asks) = RUNNERS.iter().find(|(name, _)| *name == program)?;
+    let (firsts, open) = command_places(argv, 1);
+    let asked = firsts.iter().find_map(|&k| {
+        asks.iter().filter(|ask| !ask.is_empty()).find_map(|ask| {
+            let words: Vec<&str> = ask.split(' ').collect();
+            let said = argv.get(k..k + words.len())?;
+            (said == words).then_some(k + words.len())
+        })
+    });
+    let (places, open) = match asked {
+        Some(from) => command_places(argv, from),
+        None if asks.contains(&"") || open => (firsts, open),
+        None => return None,
+    };
+    // Up to the command itself, whose own words are its own; `concurrently` runs each of its.
+    let until = match places.last() {
+        Some(&last) if !open && program != "concurrently" => last + 1,
+        _ => argv.len(),
+    };
+    let scripts = argv[1..until]
+        .iter()
+        .map(|word| match word.split_once('=') {
+            Some((option, value)) if option.starts_with('-') => value,
+            _ => word,
+        })
+        .filter(|word| word.contains(char::is_whitespace))
+        .map(str::to_owned)
+        .collect();
+    Some(Handed {
+        places,
+        open,
+        scripts,
+    })
+}
 
 /// The command a package runner `program` given `args` runs, from the package's name: `None`
 /// where it names none plainly (an option first, a word the shell fills, a placed word), so
@@ -124,14 +274,44 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
     if let Some(text) = &expanded {
         room = room.checked_sub(text.len())?;
     }
-    let moved = with_redirections_last(expanded.as_deref().unwrap_or(cmd)).ok()?;
-    if let Some(text) = &moved {
+    let line = expanded.as_deref().unwrap_or(cmd);
+    let named = programs_named(line, 0, &mut std::collections::HashSet::new()).ok()?;
+    // What a pipe hands a shell, and what steers a git, is read of the whole line, which the
+    // caller asks of `cmd` alone: a program named here may be that shell (#10768).
+    if named
+        .as_deref()
+        .is_some_and(|named| guardcaps::steering_refusal(named).is_some())
+    {
+        return None;
+    }
+    let mut made: Vec<String> = Vec::new();
+    for text in std::iter::once(line).chain(named.as_deref()) {
+        for descriptors in [
+            Descriptors::Named,
+            Descriptors::Numbered,
+            Descriptors::OneDigit,
+        ] {
+            // Each differs from the first only where the characters show it may.
+            let differs = match descriptors {
+                Descriptors::Named => true,
+                Descriptors::Numbered => a_brace_closes_at_an_operator(text),
+                Descriptors::OneDigit => a_descriptor_may_be_a_word(text),
+            };
+            if !differs {
+                continue;
+            }
+            let moved = with_redirections_last(text, descriptors).ok()?;
+            made.extend(moved.filter(|moved| !made.contains(moved)));
+        }
+    }
+    made.extend(named);
+    for text in &made {
         room = room.checked_sub(text.len())?;
     }
     let mut out = Vec::new();
     for text in std::iter::once(cmd)
         .chain(expanded.as_deref())
-        .chain(moved.as_deref())
+        .chain(made.iter().map(String::as_str))
     {
         out.extend(xargs_filled(text, &mut room)?);
         if text.contains("xargs") {
@@ -141,16 +321,84 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
         }
     }
     out.extend(expanded);
-    out.extend(moved);
+    out.extend(made);
     Some(out)
+}
+
+/// Which words glued to a redirection's operator are its descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Descriptors {
+    /// A number, or a `{name}`, as bash 4 and zsh read one.
+    Named,
+    /// A number alone, as bash 3.2 and sh do: a `{name}` is a word of the command.
+    Numbered,
+    /// A `{name}`, or a number of one digit with nothing between it and the operator, as zsh
+    /// reads one: any other number is a word. And none before `&>`, as bash reads it (#10768).
+    OneDigit,
+}
+
+impl Descriptors {
+    /// Whether the bare `word`, spelled `source`, glued to `operator`, is its descriptor.
+    fn holds(self, word: &str, source: &str, operator: &str) -> bool {
+        shellwrap::is_descriptor(word)
+            && match self {
+                Descriptors::Named => true,
+                Descriptors::Numbered => !word.starts_with('{'),
+                Descriptors::OneDigit => {
+                    !operator.starts_with('&') && (word.starts_with('{') || source.len() == 1)
+                }
+            }
+    }
+}
+
+/// Whether a `}` of `text` may stand glued to a redirection's operator, whatever quotes and
+/// continued lines stand between the two: read of the characters alone. A string in ANSI-C
+/// quotes may spell one.
+fn a_brace_closes_at_an_operator(text: &str) -> bool {
+    if text.contains("$'") {
+        return true;
+    }
+    let mut after_a_brace = false;
+    for c in text.chars() {
+        match c {
+            '<' | '>' if after_a_brace => return true,
+            '"' | '\'' | '\\' | '\n' => {}
+            _ => after_a_brace = c == '}',
+        }
+    }
+    false
+}
+
+/// Whether `text` may hold a descriptor [`Descriptors::OneDigit`] reads as a word: two digits
+/// before an operator, one that a quote or a continued line parts from it, or a digit or a `}`
+/// before `&>`. Read of the characters alone, as [`a_brace_closes_at_an_operator`] is.
+fn a_descriptor_may_be_a_word(text: &str) -> bool {
+    if text.contains("$'") {
+        return true;
+    }
+    let (mut digits, mut parted, mut brace) = (0, false, false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' | '>' if digits > 1 || (digits == 1 && parted) => return true,
+            '&' if chars.peek() == Some(&'>') && (digits > 0 || brace) => return true,
+            '"' | '\'' | '\\' | '\n' => parted = true,
+            c if c.is_ascii_digit() => {
+                digits += 1;
+                brace = false;
+            }
+            _ => (digits, parted, brace) = (0, false, c == '}'),
+        }
+    }
+    false
 }
 
 /// Where each redirection of the segment `reading` stands among its [`Reading::own`] words, as
 /// the first word of it (its descriptor, where one is glued to the operator) and the one past
-/// its target. A quoted operator is a word.
+/// its target. A quoted operator is a word, and so is a quoted descriptor.
 ///
 /// [`Reading::own`]: shellseg::Reading::own
-fn redirections_of(reading: &shellseg::Reading) -> Vec<(usize, usize)> {
+fn redirections_of(reading: &shellseg::Reading, descriptors: Descriptors) -> Vec<(usize, usize)> {
     let own = &reading.own;
     let mut out: Vec<(usize, usize)> = Vec::new();
     let mut k = 0;
@@ -160,13 +408,21 @@ fn redirections_of(reading: &shellseg::Reading) -> Vec<(usize, usize)> {
             continue;
         }
         let taken = out.last().map_or(0, |&(_, end)| end);
-        let from = if k > taken && reading.own_glued[k] && shellwrap::is_descriptor(&own[k - 1]) {
+        let from = if k > taken
+            && reading.own_glued[k]
+            && reading.own_bare[k - 1]
+            && descriptors.holds(&own[k - 1], &reading.own_source[k - 1], &own[k])
+        {
             k - 1
         } else {
             k
         };
-        // `<<- E`: the lexer gives the `-` of the operator as a word of its own.
-        let dash = own[k] == "<<" && own.get(k + 1).is_some_and(|word| word == "-");
+        // `<<- E`: the lexer gives the `-` of the operator as a word of its own. One that stands
+        // apart, or is quoted, is the delimiter (`<< - E`, #10768).
+        let dash = own[k] == "<<"
+            && own.get(k + 1).is_some_and(|word| word == "-")
+            && reading.own_glued[k + 1]
+            && reading.own_bare[k + 1];
         let end = (k + 2 + usize::from(dash)).min(own.len());
         out.push((from, end));
         k = end;
@@ -194,8 +450,8 @@ const MOST_PASSES: usize = guardcaps::MAX_NESTING + 1;
 /// command's last word** (the module's doc), in it and in each script it hands a shell; `None`
 /// where none does, and [`Stop`] where the shells read one differently or a command stands too
 /// deep. The redirections of one command keep their order.
-fn with_redirections_last(cmd: &str) -> Result<Option<String>, Stop> {
-    redirections_last(cmd, 0, &mut std::collections::HashSet::new())
+fn with_redirections_last(cmd: &str, descriptors: Descriptors) -> Result<Option<String>, Stop> {
+    redirections_last(cmd, 0, descriptors, &mut std::collections::HashSet::new())
 }
 
 /// Whether a line of `cmd` that is no heredoc's data may hold a redirection with a word of its
@@ -311,6 +567,7 @@ fn a_word_follows_one_on(line: &str) -> bool {
 fn redirections_last(
     cmd: &str,
     level: usize,
+    descriptors: Descriptors,
     seen: &mut std::collections::HashSet<String>,
 ) -> Result<Option<String>, Stop> {
     if !a_word_may_follow_a_redirection(cmd) {
@@ -318,7 +575,9 @@ fn redirections_last(
     }
     let mut text: Option<String> = None;
     for _ in 0..=MOST_PASSES {
-        let Some(next) = redirections_moved(text.as_deref().unwrap_or(cmd), level, seen)? else {
+        let Some(next) =
+            redirections_moved(text.as_deref().unwrap_or(cmd), level, descriptors, seen)?
+        else {
             return Ok(text);
         };
         if next.len() > guardcaps::MAX_COMMAND_BYTES {
@@ -336,6 +595,7 @@ fn redirections_last(
 fn redirections_moved(
     cmd: &str,
     level: usize,
+    descriptors: Descriptors,
     seen: &mut std::collections::HashSet<String>,
 ) -> Result<Option<String>, Stop> {
     let text = shellseg::unbacktick(cmd);
@@ -349,7 +609,7 @@ fn redirections_moved(
         if span(0).is_some_and(|(start, _)| data.get(line_of(&newlines, start)) == Some(&true)) {
             continue;
         }
-        if let Some(edit) = moved_in(&reading, &chars)? {
+        if let Some(edit) = moved_in(&reading, &chars, descriptors)? {
             edits.push(edit);
         }
         for script in scripts_of(&reading.own) {
@@ -363,7 +623,7 @@ fn redirections_moved(
             if level >= MOST_LEVELS {
                 return Err(Stop);
             }
-            let moved = redirections_last(&script, level + 1, seen)?;
+            let moved = redirections_last(&script, level + 1, descriptors, seen)?;
             match (place, moved) {
                 (Some((start, end)), Some(moved)) => edits.push((start, end, quoted(&moved))),
                 (Some(_), None) => {}
@@ -382,16 +642,151 @@ fn redirections_moved(
         if level >= MOST_LEVELS {
             return Err(Stop);
         }
-        let moved = redirections_last(&body, level + 1, seen)?;
+        let moved = redirections_last(&body, level + 1, descriptors, seen)?;
         seen.insert(body);
         lines.extend(moved.map(|moved| format!("\n{moved}")));
     }
-    // Spans stand apart or one in another: one that holds the next to start is around it.
+    let innermost = innermost(edits);
+    if innermost.is_empty() && lines.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(with_edits(&chars, innermost) + &lines))
+}
+
+/// The edits of `edits` that hold no other. Spans stand apart or one in another: one that holds
+/// the next to start is around it.
+fn innermost(mut edits: Vec<(usize, usize, String)>) -> Vec<(usize, usize, String)> {
     edits.sort_by_key(|edit| (edit.0, std::cmp::Reverse(edit.1)));
-    let innermost: Vec<(usize, usize, String)> = (0..edits.len())
+    (0..edits.len())
         .filter(|&k| edits.get(k + 1).is_none_or(|next| next.0 >= edits[k].1))
         .map(|k| edits[k].clone())
-        .collect();
+        .collect()
+}
+
+/// Whether `cmd` may name one of [`RUNNERS`], or one of [`VERSIONED`] with its version: read of
+/// the characters alone, so a line that names none is not lexed again.
+fn may_name_a_runner(cmd: &str) -> bool {
+    if is_a_message_in_one_heredoc(cmd) {
+        return false;
+    }
+    let text = shellwrap::prefilter_text(cmd);
+    let ends = |name: &str, ends: &dyn Fn(&str) -> bool| {
+        text.match_indices(name)
+            .any(|(at, _)| ends(&text[at + name.len()..]))
+    };
+    let a_word_ends =
+        |rest: &str| rest.starts_with(|c: char| c.is_whitespace() || matches!(c, '@' | '<' | '>'));
+    let a_version = |rest: &str| {
+        rest.trim_start_matches(['-', '_'])
+            .starts_with(|c: char| c.is_ascii_digit())
+    };
+    RUNNERS.iter().any(|(name, _)| ends(name, &a_word_ends))
+        || VERSIONED.iter().any(|name| ends(name, &a_version))
+}
+
+/// **`cmd` with each command one of [`RUNNERS`] is handed written in place of the runner, and
+/// each of [`VERSIONED`] by its plain name** (the module's doc), in it and in each script it
+/// hands a shell, `level` scripts deep; `None` where nothing changes, and [`Stop`] where one
+/// stands too deep. `seen` holds the scripts and bodies written on lines of their own already.
+fn programs_named(
+    cmd: &str,
+    level: usize,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<Option<String>, Stop> {
+    if !may_name_a_runner(cmd) {
+        return Ok(None);
+    }
+    if level > MOST_LEVELS {
+        return Err(Stop);
+    }
+    let mut text: Option<String> = None;
+    // A runner may run another (`npx npx git push`): each pass takes one away.
+    for _ in 0..=MOST_LEVELS {
+        let Some(next) = programs_named_once(text.as_deref().unwrap_or(cmd), level, seen)? else {
+            return Ok(text);
+        };
+        if next.len() > guardcaps::MAX_COMMAND_BYTES {
+            return Err(Stop);
+        }
+        text = Some(next);
+    }
+    Err(Stop)
+}
+
+/// One pass of [`programs_named`].
+fn programs_named_once(
+    cmd: &str,
+    level: usize,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<Option<String>, Stop> {
+    let text = shellseg::unbacktick(cmd);
+    let chars: Vec<char> = text.chars().collect();
+    let newlines: Vec<usize> = (0..chars.len()).filter(|&k| chars[k] == '\n').collect();
+    let data = data_lines(cmd, newlines.len() + 1);
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    // The scripts with no word of their own to write them in.
+    let mut apart: Vec<String> = Vec::new();
+    for reading in shellseg::segment_readings(cmd) {
+        let span = |k: usize| reading.own_span.get(k).copied().flatten();
+        if span(0).is_some_and(|(start, _)| data.get(line_of(&newlines, start)) == Some(&true)) {
+            continue;
+        }
+        let at: Vec<usize> =
+            command_words(&reading, &redirections_of(&reading, Descriptors::Named)).collect();
+        let words: Vec<String> = at.iter().map(|&k| reading.own[k].clone()).collect();
+        let argv = shellwrap::split_env_chdir(&words).argv;
+        // Where the program stands among the segment's words, past its wrappers.
+        let program = words
+            .len()
+            .checked_sub(argv.len())
+            .filter(|&head| head < words.len() && words[head..] == argv)
+            .and_then(|head| Some((head, span(at[head])?)));
+        if let Some((head, (start, end))) = program {
+            let name = plain_name(&argv[0]);
+            let handed = handed_to_a_runner(&argv);
+            let command = handed.iter().flat_map(|handed| &handed.places).find(|&&k| {
+                let name = plain_name(&argv[k]);
+                reads_names(&name)
+                    || shellwrap::is_wrapper(&name)
+                    || name == "find"
+                    || RUNNERS.iter().any(|(runner, _)| *runner == name)
+            });
+            if let Some((from, _)) = command.and_then(|&k| span(at[head + k])) {
+                edits.push((start, from, String::new()));
+            } else if name != shellwrap::base_lower(&argv[0])
+                // What an interpreter is given is read only where `xargs` hands it.
+                && (is_a_shell(&name) || handed.is_some() || cmd.contains("xargs"))
+            {
+                edits.push((start, end, name));
+            }
+            apart.extend(handed.into_iter().flat_map(|handed| handed.scripts));
+        }
+        for script in scripts_of(&reading.own) {
+            let place = reading.own.iter().position(|word| *word == script);
+            match place.and_then(span) {
+                Some((start, end)) => {
+                    if let Some(named) = programs_named(&script, level + 1, seen)? {
+                        edits.push((start, end, quoted(&named)));
+                    }
+                }
+                // `eval`'s words joined: read as the script on a line of its own.
+                None if may_name_a_runner(&script) => apart.push(script),
+                None => {}
+            }
+        }
+    }
+    let bodies = crate::shellsubst::in_double_quotes(cmd).bodies;
+    apart.extend(bodies.into_iter().filter(|body| may_name_a_runner(body)));
+    let mut lines = String::new();
+    for script in apart {
+        if !seen.insert(script.clone()) {
+            continue;
+        }
+        let named = programs_named(&script, level + 1, seen)?;
+        lines.push('\n');
+        lines.push_str(named.as_deref().unwrap_or(&script));
+    }
+    let innermost = innermost(edits);
     if innermost.is_empty() && lines.is_empty() {
         return Ok(None);
     }
@@ -404,8 +799,9 @@ fn redirections_moved(
 fn moved_in(
     reading: &shellseg::Reading,
     chars: &[char],
+    descriptors: Descriptors,
 ) -> Result<Option<(usize, usize, String)>, Stop> {
-    let redirections = redirections_of(reading);
+    let redirections = redirections_of(reading, descriptors);
     let Some(&(first, _)) = redirections.first() else {
         return Ok(None);
     };
@@ -502,7 +898,7 @@ pub fn with_braces_expanded(cmd: &str) -> Expanded {
     if !a_brace_stands_outside_data(cmd) {
         return Expanded::Same;
     }
-    match expanded_text(cmd, 0) {
+    match expanded_text(cmd, 0, false) {
         Err(Stop) => Expanded::Unreadable,
         Ok(None) => Expanded::Same,
         Ok(Some(text)) if text.len() > guardcaps::MAX_COMMAND_BYTES => Expanded::Unreadable,
@@ -516,20 +912,26 @@ pub fn with_braces_expanded(cmd: &str) -> Expanded {
 struct Stop;
 
 /// `cmd`, `level` scripts deep, with each brace written out; `None` where nothing changes.
-fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
+/// `unsure` where the line around it may have set how braces are read ([`may_set_an_option`]).
+fn expanded_text(cmd: &str, level: usize, unsure: bool) -> Result<Option<String>, Stop> {
     let text = shellseg::unbacktick(cmd);
     let chars: Vec<char> = text.chars().collect();
     let newlines: Vec<usize> = (0..chars.len()).filter(|&k| chars[k] == '\n').collect();
     let data = data_lines(cmd, newlines.len() + 1);
     let mut budget = chars.len().saturating_mul(8).max(4096);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    for reading in shellseg::segment_readings(cmd) {
+    let readings = shellseg::segment_readings(cmd);
+    let unsure = unsure
+        || readings
+            .iter()
+            .any(|reading| may_set_an_option(&reading.own));
+    for reading in readings {
         if sets_how_braces_are_read(&reading.own) {
             return Err(Stop);
         }
-        let redirections = redirections_of(&reading);
+        let redirections = redirections_of(&reading, Descriptors::Named);
         // Asked only of a segment that holds such a brace.
-        let mut named: Option<usize> = None;
+        let mut named: Option<ReadByName> = None;
         for (k, source) in reading.own_source.iter().enumerate() {
             let Some(Some((start, end))) = reading.own_span.get(k).copied() else {
                 continue;
@@ -541,14 +943,20 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
             // A brace the shells read differently is refused wherever it stands: a word is
             // the program's, a verb or a host according to what it expands to.
             let made = expand_word(&word, &mut budget, 0).map_err(|_| Stop)?;
-            if a_brace_holds_only_what_the_shell_fills(&word)
-                && k < *named.get_or_insert_with(|| words_read_by_name(&reading, &redirections))
-            {
-                return Err(Stop);
+            if a_brace_may_open_as_the_line_runs(&word, unsure) {
+                let named =
+                    named.get_or_insert_with(|| words_read_by_name(&reading, &redirections));
+                // Read past its quotes: a quoted dash begins a flag too, and so may what the
+                // shell fills in where the word begins.
+                let may_be_a_flag = reading.own[k].starts_with(['-', '$', '`', '{']);
+                if k < named.first || (named.flags && may_be_a_flag) {
+                    return Err(Stop);
+                }
             }
             if made.len() != 1 || made[0] != word {
                 // The shell makes no words of a redirection's target or a here-string.
-                if redirections.iter().any(|&(from, end)| from <= k && k < end) {
+                let at = redirections.partition_point(|&(_, end)| end <= k);
+                if redirections.get(at).is_some_and(|&(from, _)| from <= k) {
                     return Err(Stop);
                 }
                 let spelled: Vec<String> = made
@@ -565,7 +973,7 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
             if level >= MOST_LEVELS {
                 return Err(Stop);
             }
-            let Some(expanded) = expanded_text(&script, level + 1)? else {
+            let Some(expanded) = expanded_text(&script, level + 1, unsure)? else {
                 continue;
             };
             let at = reading.own.iter().position(|word| *word == script);
@@ -585,7 +993,7 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
         if level >= MOST_LEVELS {
             return Err(Stop);
         }
-        if let Some(expanded) = expanded_text(&body, level + 1)? {
+        if let Some(expanded) = expanded_text(&body, level + 1, unsure)? {
             edits.push((chars.len(), chars.len(), format!("\n{expanded}")));
         }
     }
@@ -595,31 +1003,48 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
     Ok(Some(with_edits(&chars, edits)))
 }
 
-/// How many of `reading`'s own words, from the first, an arm reads by name: up to git's
-/// subcommand, all of another program's in [`NAMES_READ`], and up to the program of any other.
-fn words_read_by_name(reading: &shellseg::Reading, redirections: &[(usize, usize)]) -> usize {
+/// Which of a segment's own words an arm reads by name.
+#[derive(Debug, Clone, Copy)]
+struct ReadByName {
+    /// How many from the first.
+    first: usize,
+    /// Every flag after them too: those of a git that may write, which an arm refuses it for.
+    flags: bool,
+}
+
+/// Which of `reading`'s own words an arm reads by name: up to git's subcommand, with the flags
+/// after one that may write, all of another program's in [`NAMES_READ`], and up to the program
+/// of any other.
+fn words_read_by_name(reading: &shellseg::Reading, redirections: &[(usize, usize)]) -> ReadByName {
     let at: Vec<usize> = command_words(reading, redirections).collect();
     let words: Vec<String> = at.iter().map(|&k| reading.own[k].clone()).collect();
     let run = shellwrap::split_env_chdir(&words);
     let program = shellwrap::base_lower(&run.prog);
+    let mut flags = false;
     let after = if program == "git" {
-        shellwrap::git_globals(&run.argv).1.len().saturating_sub(1)
+        let post = shellwrap::git_globals(&run.argv).1;
+        flags = post
+            .first()
+            .is_some_and(|sub| !crate::branchgit::ONLY_READ.contains(&sub.as_str()));
+        post.len().saturating_sub(1)
     } else if reads_names(&program) {
         0
     } else {
         run.argv.len().saturating_sub(1)
     };
     let named = words.len().saturating_sub(after);
-    named
+    let first = named
         .checked_sub(1)
         .and_then(|last| at.get(last))
-        .map_or(0, |last| last + 1)
+        .map_or(0, |last| last + 1);
+    ReadByName { first, flags }
 }
 
 /// Whether `word` holds a brace with nothing of its own a shell reads as one, but a `$` or a
 /// backquote: zsh fills it in before it reads the brace, and what it gives may be a range
-/// (`e=s..s; pu{$e}h`).
-fn a_brace_holds_only_what_the_shell_fills(word: &[Ch]) -> bool {
+/// (`e=s..s; pu{$e}h`). Where the line is `unsure` ([`may_set_an_option`]), any such brace that
+/// holds a character: an option may make it a list of them (`pu{s}h`).
+fn a_brace_may_open_as_the_line_runs(word: &[Ch], unsure: bool) -> bool {
     let closes = closes_of(word);
     let mut last = 0;
     (0..word.len()).any(|open| {
@@ -628,7 +1053,8 @@ fn a_brace_holds_only_what_the_shell_fills(word: &[Ch]) -> bool {
         };
         last = close;
         let inner = &word[open + 1..close];
-        !inner.contains(&(',', true)) && inner.iter().any(|&(c, _)| matches!(c, '$' | '`'))
+        !inner.contains(&(',', true))
+            && (unsure && !inner.is_empty() || inner.iter().any(|&(c, _)| matches!(c, '$' | '`')))
     })
 }
 
@@ -652,16 +1078,60 @@ fn sets_how_braces_are_read(own: &[String]) -> bool {
             .collect();
         BRACE_OPTIONS.iter().any(|option| word.contains(option))
     });
-    if !named {
-        return false;
-    }
-    let run = shellwrap::split_env(own);
-    let program = shellwrap::base_lower(&run.0);
+    named && (sets_options(own) || own.iter().any(|word| word.starts_with("options")))
+}
+
+/// Whether the command of `own` words may set a shell option: `set` and its kin, a shell with
+/// its own, or an assignment to zsh's `options`, wherever it stands (`${options[x]::=on}`).
+fn sets_options(own: &[String]) -> bool {
+    let program = shellwrap::base_lower(&shellwrap::split_env(own).0);
     matches!(
         program.as_str(),
         "set" | "setopt" | "unsetopt" | "shopt" | "emulate"
     ) || is_a_shell(&program)
-        || own.iter().any(|word| word.starts_with("options"))
+        || own.iter().any(|word| {
+            // As the shell writes one: prose that only names the table sets nothing.
+            word.contains("${options[")
+                || word.starts_with("options[")
+                || word.starts_with("options=")
+                || word.starts_with("options+=")
+        })
+}
+
+/// Whether the command of `own` words may set a shell option it does not spell, so that it may
+/// be one of [`BRACE_OPTIONS`] (`setopt $o`, `setopt br*`).
+fn may_set_an_option(own: &[String]) -> bool {
+    let filled = |word: &String| word.contains(['$', '`', '*', '?', '[']);
+    if !own.iter().any(filled) || !sets_options(own) {
+        return false;
+    }
+    let argv = shellwrap::split_env(own).2;
+    let program = argv.first().map(|word| shellwrap::base_lower(word));
+    let words = argv.get(1..).unwrap_or(&[]);
+    match program.as_deref() {
+        // What follows its `--` is the shell's words, not its options.
+        Some("set") => words.iter().take_while(|word| *word != "--").any(filled),
+        // Its options, up to its script: what a script or a file is handed sets none here.
+        Some(shell) if is_a_shell(shell) => {
+            let hands_a_script = |word: &String| {
+                word.starts_with('-') && !word.starts_with("--") && word.ends_with('c')
+            };
+            let script = words.iter().position(hands_a_script);
+            let mut names_one = false;
+            for word in &words[..script.unwrap_or(words.len())] {
+                let an_option = word.starts_with(['-', '+']);
+                if !an_option && !names_one && !(script.is_some() && word.starts_with('$')) {
+                    return false;
+                }
+                if filled(word) {
+                    return true;
+                }
+                names_one = an_option && word.ends_with(['o', 'O']);
+            }
+            false
+        }
+        _ => true,
+    }
 }
 
 /// `chars` with each edit's span written as its text, in order; an edit that overlaps one before
@@ -1166,6 +1636,14 @@ impl Fill {
 /// Where an `xargs -I` places its input, in the words [`placed_into`] reads.
 const PLACED: &str = "zzplacedbyxargs";
 
+/// How many words after a placed one of a `find`'s are read for the program they may run, past
+/// its wrappers.
+const MOST_WORDS_TO_A_PROGRAM: usize = 16;
+
+/// How many places a runner's command may start ([`command_places`]) before `xargs` hands it a
+/// word: one with more is refused, since each is read with every word after it.
+const MOST_COMMAND_PLACES: usize = 6;
+
 /// **What a word `xargs` places in the command `words` is written as**, [`PLACED`] standing
 /// where it goes: only a whole word, or a program with no word after it, is written out. Part of a word in a git, an
 /// ssh, any word in a forge's CLI, `purlis` or a program that runs what it is handed
@@ -1194,9 +1672,10 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
     }
     if run.prog.contains(PLACED) {
         // The words after a placed program are the command where it is an assignment, a wrapper,
-        // a shell or a CLI that runs them.
+        // a shell or a CLI that runs them. In a script, which the shell splits into words, the
+        // placed word is a whole command by itself (#10768).
         let alone = shellwrap::without_redirections(&run.argv).len() == 1;
-        return if run.prog == PLACED && alone {
+        return if run.prog == PLACED && alone && level == 0 {
             Ok(Fill::Names)
         } else {
             Err(Stop)
@@ -1244,6 +1723,23 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
             None => Err(Stop),
         },
         "find" => {
+            // A placed word may be the primary that runs the words after it (`-exec`). Those are
+            // read up to a bound, so that many placed words cost what the line is long. Where
+            // there are more, only a first word that is itself the program is surely read whole:
+            // one behind a wrapper is a command the gate cannot write out.
+            let may_run = |k: usize| {
+                let after = &args[k + 1..];
+                let read = &after[..after.len().min(MOST_WORDS_TO_A_PROGRAM)];
+                let program = shellwrap::split_env_chdir(read).prog;
+                let name = shellwrap::base_lower(&program);
+                let whole = read.len() == after.len()
+                    || (program == read[0] && !shellwrap::is_wrapper(&name));
+                reads_names(&name) || !whole
+            };
+            let followed = |k: usize| args.get(k + 1).is_some_and(|next| next != PLACED);
+            if (0..args.len()).any(|k| holds(&args[k]) && followed(k) && may_run(k)) {
+                return Err(Stop);
+            }
             let mut fill = Fill::Nothing;
             for command in shellwrap::commands_a_find_runs(&run.prog, &run.argv) {
                 fill = fill.and(placed_into(&command, level + 1)?);
@@ -1274,7 +1770,26 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
             }
             Ok(fill)
         }
-        _ => Ok(Fill::Nothing),
+        _ => {
+            let Some(handed) = handed_to_a_runner(&run.argv) else {
+                return Ok(Fill::Nothing);
+            };
+            if handed.places.len() > MOST_COMMAND_PLACES {
+                return Err(Stop);
+            }
+            let mut fill = Fill::Nothing;
+            for &from in &handed.places {
+                // Placed among the runner's own words, it may change what runs.
+                if run.argv[..from].iter().any(holds) {
+                    return Err(Stop);
+                }
+                fill = fill.and(placed_into(&run.argv[from..], level + 1)?);
+            }
+            if handed.scripts.iter().any(holds) || (handed.open && run.argv.iter().any(holds)) {
+                return Err(Stop);
+            }
+            Ok(fill)
+        }
     }
 }
 
@@ -1391,12 +1906,13 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
 /// Appended where no program is named yet, to an ssh, to `eval`, to another `xargs`, to a forge
 /// CLI or `purlis`, to
 /// a program that runs what it is handed ([`RUNS_WHAT_IT_IS_HANDED`]), as a shell's script, or
-/// as the arguments of a script that may run them, is [`Stop`].
-fn appended_to(words: &[String]) -> Result<Fill, Stop> {
+/// as the arguments of a script that may run them, is [`Stop`], and so is one past
+/// [`MOST_LEVELS`] runners, `level` being how many hand it on.
+fn appended_to(words: &[String], level: usize) -> Result<Fill, Stop> {
     if words.is_empty() {
         return Ok(Fill::Nothing);
     }
-    if runs_another_xargs(words) {
+    if level > MOST_LEVELS || runs_another_xargs(words) {
         return Err(Stop);
     }
     // Words appended where the program or a wrapper's option is still to come are the program
@@ -1436,7 +1952,7 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
         "ssh" | "scp" | "sftp" | "eval" | "xargs" | "gxargs" => Err(Stop),
         other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
         runner if PACKAGE_RUNNERS.contains(&runner) => match package_command(runner, args) {
-            Some(command) => appended_to(command),
+            Some(command) => appended_to(command, level + 1),
             None => Err(Stop),
         },
         shell if is_a_shell(shell) => {
@@ -1452,8 +1968,21 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
             }
             Ok(Fill::Nothing)
         }
-        "find" if !shellwrap::commands_a_find_runs(&run.prog, &run.argv).is_empty() => Err(Stop),
-        _ => Ok(Fill::Nothing),
+        // The words may be, or bring, a primary that runs what follows it (`-exec`, #10768).
+        "find" => Err(Stop),
+        _ => {
+            let Some(handed) = handed_to_a_runner(&run.argv) else {
+                return Ok(Fill::Nothing);
+            };
+            if handed.open || handed.places.len() > MOST_COMMAND_PLACES {
+                return Err(Stop);
+            }
+            let mut fill = Fill::Nothing;
+            for &from in &handed.places {
+                fill = fill.and(appended_to(&run.argv[from..], level + 1)?);
+            }
+            Ok(fill)
+        }
     }
 }
 
@@ -1505,7 +2034,8 @@ fn xargs_filled(cmd: &str, room: &mut usize) -> Option<Vec<String>> {
         }
         // Read as written, and without its redirections, which are no words of the command
         // (#10319).
-        let plain: Vec<usize> = command_words(&reading, &redirections_of(&reading)).collect();
+        let plain: Vec<usize> =
+            command_words(&reading, &redirections_of(&reading, Descriptors::Named)).collect();
         let every: Vec<usize> = (0..own.len()).collect();
         let views = if plain == every {
             vec![every]
@@ -1584,7 +2114,7 @@ fn filled_by(
     let appended = |head: usize| {
         let before = sources[..head].join(" ");
         let after = sources.get(head + 1..).unwrap_or(&[]).join(" ");
-        appended_to(&words[..head]).map(|fill| {
+        appended_to(&words[..head], 0).map(|fill| {
             each(fill, &|filled| {
                 format!("{before} {filled} {after}").trim_end().to_owned()
             })
@@ -1850,6 +2380,13 @@ mod tests {
             "git show HEAD@{$n}",
             "git 2>/dev/null show HEAD@{$n}",
             "grep braceccl f{x}",
+            "setopt $o; echo {x}; git show HEAD@{1}",
+            "set -- $x; gh api repos/{owner}/{repo}/pulls",
+            "sh -c 'echo $x'; gh api repos/{owner}/{repo}/pulls",
+            "bash a.sh $x; gh api repos/{owner}/{repo}/pulls",
+            "echo \"names options[ and braceccl, and {x}\"",
+            "git log --format=%H{$x}",
+            "git stash drop stash@{$n}",
             "grep -E \"^[a-z\\\"].{1,3}$\" f",
             "grep -E \"x.{1,3}$y.{1,3}\" f",
             "python3 - <<'E'\nx = {\"|\",\"&&\"}\ny = json.loads('{\"a\":[{\"b\",\"c\"}]}')\nE\n",
@@ -1889,6 +2426,13 @@ mod tests {
             "g{$e}t push",
             "setopt BRACE_CCL; git pu{s}h",
             "zsh -o braceccl -c 'git pu{s}h'",
+            ": ${options[braceccl]::=on}; git pu{s}h",
+            "options[$o]=on; git pu{s}h",
+            "setopt $o; git pu{s}h",
+            "setopt br*; git pu{s}h",
+            "zsh -o $o -c 'git pu{s}h'",
+            "git commit --no-verif{$e} -m x",
+            "git commit -{$e} -m x",
         ] {
             assert_eq!(with_braces_expanded(cmd), Expanded::Unreadable, "{cmd}");
         }
@@ -1941,7 +2485,7 @@ mod tests {
 
     #[test]
     fn a_redirection_before_a_word_of_its_command_is_written_after_the_last() {
-        let moved = |cmd: &str| with_redirections_last(cmd).expect("read");
+        let moved = |cmd: &str| with_redirections_last(cmd, Descriptors::Named).expect("read");
         for (cmd, want) in [
             ("git 2>&1 log -1", "git log -1 2>&1"),
             ("git >f 2>&1 log | cat", "git log >f 2>&1 | cat"),
@@ -1956,6 +2500,9 @@ mod tests {
                 "echo \"$(git 2>&1 log)\"\ngit log 2>&1",
             ),
             ("cat <<E a\nx < y z\nE", "cat a <<E\nx < y z\nE"),
+            ("cat <<- E a\nx\nE", "cat a <<- E\nx\nE"),
+            ("cat << - a\nx\n-", "cat a << -\nx\n-"),
+            ("cat <<'-' a\nx\n-", "cat a <<'-'\nx\n-"),
             ("sh -c 'git 2>&1 log'", "sh -c 'git log 2>&1'"),
             (
                 "eval git 2\\>\\&1 log",
@@ -1975,8 +2522,72 @@ mod tests {
             assert_eq!(moved(cmd), None, "{cmd}");
         }
         for cmd in ["git >! f log", "cat <<A $(cat <<B)\na\nA\nb\nB"] {
-            assert!(with_redirections_last(cmd).is_err(), "{cmd}");
+            assert!(
+                with_redirections_last(cmd, Descriptors::Named).is_err(),
+                "{cmd}"
+            );
         }
+    }
+
+    #[test]
+    fn a_named_descriptor_is_read_as_a_word_too() {
+        for (cmd, want) in [
+            ("git -C {x}>f log", "git -C {x} log >f"),
+            ("sh -c 'git -C {x}>f log'", "sh -c 'git -C {x} log >f'"),
+        ] {
+            let read = readings(cmd).expect("read");
+            assert!(read.iter().any(|text| text == want), "{cmd}: {read:?}");
+        }
+    }
+
+    #[test]
+    fn a_command_a_runner_is_handed_is_written_in_its_place() {
+        let named = |cmd: &str| programs_named(cmd, 0, &mut std::collections::HashSet::new());
+        for (cmd, want) in [
+            ("npx git log -1", "git log -1"),
+            ("A=1 nice npx --yes git log", "A=1 nice git log"),
+            ("npx --package x git log", "git log"),
+            ("npm --prefix . exec -- git log | cat", "git log | cat"),
+            ("uv tool run git log", "git log"),
+            ("npx cross-env@7 A=1 git log", "git log"),
+            ("npx npx nice git log", "nice git log"),
+            ("pnpm git log", "git log"),
+            ("npx>f git log", "git log"),
+            ("/a/bash-5.2 -c 'npx git log'", "bash -c 'git log'"),
+            ("npx -c 'git log'", "npx -c 'git log'\ngit log"),
+            ("npx --call='git log'", "npx --call='git log'\ngit log"),
+            (
+                "concurrently 'ls a' 'git log'",
+                "concurrently 'ls a' 'git log'\nls a\ngit log",
+            ),
+            ("echo x | xargs python3.12 -c", "echo x | xargs python -c"),
+            (
+                "echo x | xargs cross-env@7 A=1",
+                "echo x | xargs cross-env A=1",
+            ),
+            (
+                "echo \"$(npx git log)\"",
+                "echo \"$(npx git log)\"\ngit log",
+            ),
+        ] {
+            assert_eq!(named(cmd), Ok(Some(want.to_owned())), "{cmd}");
+        }
+        for cmd in [
+            "npx prettier --check src/git",
+            "npx vitest run -t 'git log'",
+            "npm install git",
+            "npm run git",
+            "pnpm add git",
+            "yarn build",
+            "npx",
+            "python3.12 a.py",
+            "node a.js",
+            "cat <<'E'\nnpx git log\nE",
+            "echo npx git log",
+        ] {
+            assert_eq!(named(cmd), Ok(None), "{cmd}");
+        }
+        assert!(named(&format!("{}git log", "npx ".repeat(9))).is_err());
     }
 
     #[test]
@@ -2038,7 +2649,8 @@ mod tests {
             "eval git \\>f x;".repeat(6_000),
             format!("echo {}", "$(git >f x) ".repeat(8_000)),
         ] {
-            assert!(with_redirections_last(&cmd).expect("read").is_some());
+            let moved = with_redirections_last(&cmd, Descriptors::Named);
+            assert!(moved.expect("read").is_some());
         }
         assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
@@ -2202,6 +2814,19 @@ mod tests {
             "echo x | xargs -I% npx % run",
             "echo 'git push' | xargs pipx run",
             "echo push | xargs sh -c 'docker exec c git \"$@\"' _",
+            "echo x | xargs -I% sh -c 'true; %'",
+            "echo x | xargs -I% sh -c '%;'",
+            "echo x | xargs find .",
+            "echo x | xargs find . -exec",
+            "echo x | xargs -J% find . -exec % \\;",
+            "echo x | xargs -I% find . % git log \\;",
+            "echo x | xargs npm",
+            "echo x | xargs npm exec --",
+            "echo x | xargs pnpm dlx",
+            "echo x | xargs yarn",
+            "echo x | xargs -I% uv run %",
+            "echo x | xargs -I% uv run --with % ls",
+            "echo x | xargs -I% npm exec -c 'ls %'",
         ] {
             assert!(with_xargs_words_filled(cmd).is_none(), "{cmd}");
             assert!(readings(cmd).is_none(), "{cmd}");
@@ -2231,6 +2856,10 @@ mod tests {
             "ls | xargs -I% git -C % push",
             "git diff --name-only | xargs npx prettier --check",
             "ls | xargs -I% npx vitest run %",
+            "ls | xargs pnpm exec prettier --check",
+            "ls | xargs -I% npm install %",
+            "ls | xargs npm install",
+            "ls | xargs -I% find % -name x",
             "cat <<'E'\nls | xargs -I% git p%h\nE",
             "grep xargs -A3 f",
             "echo xargs",

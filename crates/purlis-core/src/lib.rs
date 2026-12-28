@@ -297,6 +297,7 @@ pub mod runnerhours;
 #[cfg(unix)]
 pub mod runnerimage;
 pub mod runnerinstall;
+pub mod runnerlines;
 #[cfg(unix)]
 pub mod runnerlink;
 pub mod runnermemory;

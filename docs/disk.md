@@ -141,9 +141,9 @@ nothing looks for it.
   if no chat is in it, its branch is at that commit, and it holds no uncommitted change, stash or
   ignored file a build did not write. In any doubt it stays, without its build outputs. *Confirmed
   by the person on 2026-12-27.*
-- **D-DISK-10. purlis carries an older runner's conversations itself.** Today a stopped older runner
-  that holds a conversation waits for **Bring back conversations**, so it can stay for days. purlis
-  would do that copy as the runner drains, as it already does for sign-ins. The person is asked only
+- **D-DISK-10. purlis carries an older runner's conversations itself.** A stopped older runner
+  that held a conversation waited for **Bring back conversations**, so it could stay for days. purlis
+  does that copy as the runner drains, as it already does for sign-ins. The person is asked only
   about what could not be carried. This changes the ruling of 2026-11-02 (#4633). *Confirmed by the
   person on 2026-12-27.*
 - **D-DISK-11. purlis removes only images it pulled, one at a time, by digest.** It does so once no

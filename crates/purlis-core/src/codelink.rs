@@ -2580,6 +2580,27 @@ fn wire_refs(refs: Vec<Ref>) -> Vec<purlis_host::protocol::session::CodeRef> {
         .collect()
 }
 
+/// **`receive`s code into `at`, and says the folder is purlis's own work where this made it**
+/// (#10542), so the look at a chat's folders does not name what its desktop sent
+/// ([`crate::sandbox::arrived::made_by_the_app`]). Never of a folder that was there before: a
+/// chat may have written in it.
+#[cfg(unix)]
+fn made_as_it_arrives<T>(
+    project: &Path,
+    at: &Path,
+    receive: impl FnOnce() -> Result<T, Refused>,
+) -> Result<T, Refused> {
+    let was_there = std::fs::symlink_metadata(at).is_ok();
+    let received = receive()?;
+    if !was_there && let Err(why) = crate::sandbox::arrived::made_by_the_app(project, at) {
+        tracing::warn!(
+            "purlis: {} was not noted as made by purlis ({why})",
+            at.display()
+        );
+    }
+    Ok(received)
+}
+
 #[cfg(unix)]
 impl purlis_host::Code for Moves {
     fn take(
@@ -2599,7 +2620,7 @@ impl purlis_host::Code for Moves {
                 oid: one.oid.clone(),
             })
             .collect();
-        receive(&at, bundle, &refs, checkout)
+        made_as_it_arrives(project, &at, || receive(&at, bundle, &refs, checkout))
             .map(wire_refs)
             .map_err(code_refused)
     }
@@ -2626,9 +2647,11 @@ impl purlis_host::Code for Moves {
                 oid: one.oid.clone(),
             })
             .collect();
-        receive_as(&at, bundle, &refs, checkout, shallow)
-            .map(wire_refs)
-            .map_err(code_refused)
+        made_as_it_arrives(project, &at, || {
+            receive_as(&at, bundle, &refs, checkout, shallow)
+        })
+        .map(wire_refs)
+        .map_err(code_refused)
     }
 
     fn heads_held(
@@ -2744,9 +2767,11 @@ impl purlis_host::Code for Moves {
                 oid: one.oid.clone(),
             })
             .collect();
-        receive_over(&at, scratch.path(), bundle, &refs, checkout)
-            .map(wire_refs)
-            .map_err(code_refused)
+        made_as_it_arrives(project, &at, || {
+            receive_over(&at, scratch.path(), bundle, &refs, checkout)
+        })
+        .map(wire_refs)
+        .map_err(code_refused)
     }
 
     fn give_work(

@@ -6,7 +6,7 @@ import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { purlisStories } from "./eslint.story-rules.js";
-import { purlisUi } from "./eslint.ui-rules.js";
+import { purlisUi, stillOff } from "./eslint.ui-rules.js";
 
 /** The primitives libraries, which only their wrappers in `src/ui` import (#2904, ADR 0104):
  *  React Aria's, and the virtualizer a long list draws its rows in sight with (#5501). */
@@ -57,6 +57,11 @@ export default tseslint.config(
       ...Object.fromEntries(Object.keys(purlisUi.rules).map((name) => [`purlis/${name}`, "error"])),
     },
   },
+  // The files a family's rule is still off in, while they move: a list that only shrinks
+  // (`src/ui/button/lint.test.ts`, #10789).
+  ...Object.entries(stillOff)
+    .filter(([, files]) => files.length > 0)
+    .map(([name, files]) => ({ files, rules: { [`purlis/${name}`]: "off" } })),
   // The window listens for the core's events only through `src/here.ts` (charter#126, #6274):
   // its `listen` names this window as the target, and its stop never fails. Tauri's own stop is
   // `async` and rejects unhandled once the window's event bridge has gone. Everything the core

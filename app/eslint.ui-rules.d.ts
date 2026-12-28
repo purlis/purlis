@@ -15,3 +15,6 @@ export const purlisUi: {
   meta: { name: string };
   rules: Record<string, Rule.RuleModule>;
 };
+
+/** The files a family's rule is still off in, by the rule's name (#10789). */
+export const stillOff: Record<string, string[]>;
