@@ -621,6 +621,7 @@ impl Kept {
     fn is_unknown_before(&mut self, at: u64) {
         self.unknown_before = self.unknown_before.max(Some(at));
         self.begun_since.clear();
+        self.shown_whole.clear();
         self.behind = true;
         self.owed = true;
         is_said_anew();
@@ -654,7 +655,7 @@ impl Kept {
     /// the chat, so it is behind until it is written, as with a value learned: the caller [`settles`].
     fn shows_whole_no_more(&mut self, id: &str) {
         if self.shown_whole.remove(id) {
-            self.owed = true;
+            self.is_learned();
         }
     }
 

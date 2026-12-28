@@ -573,7 +573,7 @@ pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat
 /// [`may_have_drawn_what_is_not_known`] says: `None` where it is shown it whole, and else whether the
 /// person's press in Settings can change that ([`as_listed`]).
 pub(crate) fn held_back(chats: &crate::chats::Chats, chat: u32) -> Option<bool> {
-    may_have_drawn_what_is_not_known(chats, chat).then_some(true)
+    may_have_drawn_what_is_not_known(chats, chat).then(|| as_listed(chats, chat).is_some())
 }
 
 /// The id and the name by which Settings lists chat `chat`: none for one no phone reads, or that has
@@ -645,7 +645,6 @@ fn shown_on_phones(held: &Held, session: u32, chat: &str, whole: bool) -> Result
         return why_not("that chat has closed");
     }
     match shown_by_the_person(chats, session) {
-        _ if whole => {}
         Some(shown) if shown != whole => {}
         Some(true) => return why_not("phones can already be shown that chat"),
         Some(false) => return why_not("phones are not shown all of that chat"),

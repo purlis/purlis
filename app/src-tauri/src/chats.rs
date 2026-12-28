@@ -4157,7 +4157,7 @@ impl Chats {
         // Read before the look-up: one that the person's word overtakes is out of date as it is kept.
         let said = purlis_core::secrets::seen::times_said();
         let looked_up = lock(&self.origins).get(&from).cloned().filter(|one| {
-            one.said <= said
+            one.said == said
                 && one.unknown_before == unknown_before
                 && (one.began.is_some() || one.at.elapsed() < ORIGIN_LOOKED_UP_EVERY)
         });
@@ -4182,11 +4182,6 @@ impl Chats {
         let is_it = self.id_of(session).as_deref() == Some(id);
         if is_it {
             purlis_core::secrets::seen::show_whole(id);
-            let chat = lock(&self.open).get(&session).map(|one| one.chat.clone());
-            if let Some(from) = chat.and_then(|chat| chat.identity.resumed_from) {
-                purlis_core::secrets::seen::show_whole(&from);
-            }
-            lock(&self.origins).clear();
         }
         is_it
     }
