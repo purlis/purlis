@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798482201114,
+  "lastUpdate": 1798492184579,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90888,6 +90888,48 @@ window.BENCHMARK_DATA = {
             "value": 100.9514085,
             "unit": "ms",
             "extra": "median of 5 runs: 100.899, 100.916, 100.951, 101.369, 102.148 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b053469ac9f8b175590587e7fd2e9c0c7cd16ed4",
+          "message": "What a chat's report, stop or end comes to is the core's rule (#2226, part 1) (#10875)\n\n* Test: a task that ended with no window there is reported once to its asker (#2226)\n\nRed on purpose: the session host settles the dispatch, and the window that comes back still\nholds the report as owed, so by reading it leaves a second one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task that ended with no window there is reported once to its asker (#2226)\n\nIts session host had ended its record as unreported, and the window that came back still held the\nreport as owed: the launch handed over the host's word, and the program's end made a second one.\nThe window now takes the host's settlement as the task's one end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task's end its host settled is told once in every order (#2226)\n\nReview of #10855. The person's own task, which its host marks as owed to no chat, is still\nreported to its tab. An asker handed the host's word as it came back is woken for it, and a wait\ntakes that word's file back. The claim is made once the record has ended, so a host still settling\nas the window links leaves nothing owed, and a report another handed over meanwhile is taken back.\nA copy kept after the host's mark is named on the record, so it goes with the hand-over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: a wait says it has the report before its copy goes (#2226)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: what a chat's report, stop or end comes to is the core's rule (#2226)\n\nEach rule is a stub here, so its tests fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a chat's report, stop or end comes to moves into the core (#2226)\n\nEach rule is the desktop's own, with what it read of the app now given to it.\nThe desktop calls them. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T20:15:14Z",
+          "tree_id": "20ae3eaf7d7458ad547c0e30288c5fc831155ebe",
+          "url": "https://github.com/purlis/purlis/commit/b053469ac9f8b175590587e7fd2e9c0c7cd16ed4"
+        },
+        "date": 1798492160459,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566581,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.548, 0.565, 0.567, 0.567, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2402035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.172, 16.173, 16.240, 16.250, 16.334 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.24055899999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.517, 99.857, 101.241, 101.341, 101.814 ms"
           }
         ]
       }
