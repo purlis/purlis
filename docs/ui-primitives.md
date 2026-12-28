@@ -459,9 +459,10 @@ no list of roles or classes to let one through.
   WebKit needs, #190), Enter and Space press it, the ring shows only from the keyboard, 2px in
   `focus.ring` at 2px outside it (R162), keyed on React Aria's `data-focus-visible` alone. A
   disabled button is out of the tab sequence; one that is unavailable but keeps the focus
-  (`unavailable`, #1700) or at work (`pending`) stays reachable. Both draw their words in the
-  faint tier, on their own ground and edge, and never as under the pointer or pressed: the
-  wrapper marks them `data-disabled`.
+  (`unavailable`, #1700) or at work (`pending`) stays reachable, and neither is drawn as under the
+  pointer or pressed. An unavailable one draws its words in the faint tier, on its own ground and
+  edge: the wrapper marks it `data-disabled`. One at work keeps its own colours, so what it says is
+  read.
 - **A button says its press is at work** (#10789) by `pending`, on React Aria's `isPending`: a
   turning mark in the icon's place, the same size, the focus kept, no second press, and the change
   announced. An `onPress` that returns its promise is pending by itself until that settles; an
