@@ -52,6 +52,7 @@
 //! window is gone for a
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
+mod at_home;
 mod of_phone_feeds;
 mod of_phone_follows;
 mod of_phone_reads;
@@ -802,6 +803,9 @@ struct Inner {
     /// What answers a held project's chats' quick questions here (#10617): nothing until the
     /// binary gives one ([`Hosting::deciding_with`]).
     decide: OnceLock<Box<dyn crate::Decide>>,
+    /// Which projects this host is the home of (#10618): none until the binary says
+    /// ([`Hosting::being_home_with`]).
+    homes: OnceLock<Arc<dyn crate::Homes>>,
     hear: Box<dyn Hear>,
     /// What starts a browser (#2012).
     browsers: Box<dyn Browsers>,
@@ -1273,6 +1277,9 @@ fn saved_at(state: &State, project: &str, link: u64) -> Result<Option<HeldAt>, R
 struct Held {
     /// How many holds each link has on it, by the link.
     links: HashMap<u64, usize>,
+    /// Whether this host is its home (#10618), which holds it with no link and past any grace
+    /// period.
+    home: bool,
     /// Its hook channel, where the host hears hooks and it could be opened.
     channel: Option<Arc<dyn Channel>>,
 }
@@ -1601,6 +1608,7 @@ impl Hosting {
                 run: Box::new(run),
                 save: std::sync::OnceLock::new(),
                 decide: OnceLock::new(),
+                homes: OnceLock::new(),
                 hear: Box::new(hear),
                 browsers: Box::new(NoBrowsers),
                 record: OnceLock::new(),
@@ -1656,6 +1664,14 @@ impl Hosting {
     /// hands every question to the window.
     pub fn deciding_with(self, decide: impl crate::Decide) -> Hosting {
         let _ = self.inner.decide.set(Box::new(decide));
+        self
+    }
+
+    /// **A host that is the home of the projects `homes` names** (#10618, ADR 0134): it opens
+    /// them as it starts and holds them with no window. Said once, before the host serves; a
+    /// host given none is the home of nothing.
+    pub fn being_home_with(self, homes: impl crate::Homes) -> Hosting {
+        let _ = self.inner.homes.set(Arc::new(homes));
         self
     }
 
@@ -2931,6 +2947,7 @@ impl Hosting {
                 at.clone(),
                 Held {
                     links: HashMap::new(),
+                    home: false,
                     channel,
                 },
             );
@@ -5864,6 +5881,9 @@ impl session::Host for Hosting {
                     }),
                 None => Ok(Answer::HomeHolds(serde_json::Value::Null)),
             },
+            Command::OpenAtHome { path, approving } => self.open_at_home(path, approving).await,
+            Command::LeaveHome { path } => self.leave_home(path).await,
+            Command::HomeProjects => self.home_projects().await,
             Command::Board { project } => match self.held_channel(&project, peer)? {
                 Some(channel) => channel.board().map(Answer::Board).map_err(|why| Refusal {
                     code: session::TOO_LARGE.into(),

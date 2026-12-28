@@ -46,5 +46,38 @@ pub fn opens(_config: &Path, _one: &Kept) -> Result<Passed, String> {
     Err(String::new())
 }
 
+/// What a session host on this machine asks of its homes.
+pub struct Homes {}
+
+impl Homes {
+    /// The homes kept in `config`.
+    pub fn kept_in(_config: PathBuf) -> Homes {
+        Homes {}
+    }
+
+    fn with(
+        _config: PathBuf,
+        _paired: impl Fn() -> Result<bool, String> + Send + Sync + 'static,
+    ) -> Homes {
+        Homes {}
+    }
+}
+
+impl purlis_host::Homes for Homes {
+    fn kept(&self) -> Result<Vec<purlis_session_protocol::session::AtHome>, String> {
+        Ok(Vec::new())
+    }
+    fn open(
+        &self,
+        _path: &Path,
+        _approving: Option<&str>,
+    ) -> Result<purlis_session_protocol::session::AtHome, String> {
+        Err("a stub".to_owned())
+    }
+    fn leave(&self, _path: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
 #[cfg(test)]
 mod tests;

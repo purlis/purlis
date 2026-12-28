@@ -149,6 +149,16 @@ pub fn approve(
     approve_with(config, root, shown, || {})
 }
 
+/// `contributes` as a person is shown it on another device.
+pub fn as_shown(_contributes: &machine::Contribution) -> serde_json::Value {
+    serde_json::Value::Null
+}
+
+/// What names exactly `contributes`.
+pub fn digest_of(_contributes: &machine::Contribution) -> String {
+    String::new()
+}
+
 /// [`approve`], with a seam between the read and the record of it, for a test to land a write in.
 #[doc(hidden)]
 pub fn approve_with(

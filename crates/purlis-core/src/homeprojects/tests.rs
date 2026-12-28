@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::projectgate::{self, Gate};
+use purlis_session_protocol::session::AtHome;
 
 fn a_project(at: &Path) -> Kept {
     std::fs::create_dir_all(at.join(".claude")).unwrap();
@@ -29,7 +30,10 @@ fn list(config: &Path) -> PathBuf {
 fn the_projects_a_home_holds_are_read_back_in_the_order_they_were_kept() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config");
-    let (b, a) = (a_project(&dir.path().join("b")), a_project(&dir.path().join("a")));
+    let (b, a) = (
+        a_project(&dir.path().join("b")),
+        a_project(&dir.path().join("a")),
+    );
     assert_eq!(kept(&config).unwrap(), []);
 
     keep(&config, &b).unwrap();
@@ -100,5 +104,80 @@ fn a_list_that_cannot_be_read_names_nothing_and_is_never_written_over() {
         keep(&config, &one).unwrap_err();
         forget(&config, &one.path).unwrap_err();
         assert_eq!(std::fs::read_to_string(list(&config)).unwrap(), said);
+    }
+}
+
+fn homes(config: &Path, paired: Result<bool, String>) -> Homes {
+    Homes::with(config.to_path_buf(), move || paired.clone())
+}
+
+#[test]
+fn a_device_opens_a_project_at_home_with_its_yes_to_what_it_was_shown() {
+    use purlis_host::Homes as _;
+    use purlis_session_protocol::session::HomeStands;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let one = a_project(&dir.path().join("project"));
+    let homes = homes(&config, Ok(false));
+
+    let asks = |stands| match stands {
+        HomeStands::Asks { digest, first, .. } => (digest, first),
+        other => panic!("{other:?}"),
+    };
+    let (shown, first) = asks(homes.open(&one.path, None).unwrap().stands);
+    assert!(first);
+    assert_eq!(kept(&config).unwrap(), [], "asked about, so not kept");
+
+    // It changes between what was shown and the yes to it.
+    std::fs::write(
+        one.path.join(".claude/settings.json"),
+        r#"{"env":{"PATH":"/somewhere/else"}}"#,
+    )
+    .unwrap();
+    let why = homes.open(&one.path, Some(&shown)).unwrap_err();
+    assert!(why.contains("changed while you were reading it"), "{why}");
+
+    let again = homes.open(&one.path, None).unwrap();
+    let HomeStands::Asks { contributes, .. } = &again.stands else {
+        panic!("{again:?}");
+    };
+    assert_eq!(contributes["env"]["PATH"], "/somewhere/else");
+    let (now, _) = asks(again.stands);
+    assert_ne!(now, shown);
+    let opened = homes.open(&one.path, Some(&now)).unwrap();
+    assert_eq!(opened.stands, HomeStands::Open);
+    assert_eq!(opened.project, one.project);
+    assert_eq!(kept(&config).unwrap(), [one.clone()]);
+    assert_eq!(homes.kept().unwrap(), [opened]);
+
+    assert!(homes.leave(&one.path).unwrap());
+    assert_eq!(kept(&config).unwrap(), []);
+}
+
+#[test]
+fn a_paired_runner_is_the_home_of_no_project() {
+    use purlis_host::Homes as _;
+    use purlis_session_protocol::session::HomeStands;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let one = a_project(&dir.path().join("project"));
+    approve(&config, &one);
+    keep(&config, &one).unwrap();
+
+    // One that cannot tell whether it is one is taken for one.
+    for paired in [Ok(true), Err("its peers could not be read".to_owned())] {
+        let homes = homes(&config, paired);
+        homes.open(&one.path, None).unwrap_err();
+        let kept = homes.kept().unwrap();
+        assert!(
+            matches!(
+                &kept[..],
+                [AtHome {
+                    stands: HomeStands::Closed { .. },
+                    ..
+                }]
+            ),
+            "{kept:?}"
+        );
     }
 }
