@@ -7,7 +7,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { SecretAt, SecretFound, SecretSettled } from "./bindings";
 import { HeldFiles } from "./HeldFiles";
-import { confirmSaid, heldInTheBar } from "./heldWords";
+import { confirmSaid, heldInTheBar, holdsKey } from "./heldWords";
 import { useSavingElsewhere } from "./saving";
 import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { forgetYourEditor, setYourEditor } from "./yourEditor";
@@ -210,12 +210,22 @@ describe("a file the save holds back", () => {
     );
   });
 
-  it("says a change to the allowlist is kept by Save, and to read it first", () => {
+  it("says no save takes an edit of the allowlist, and offers no Not a secret on it", () => {
     core();
     draw([file("allowlist.toml", [], { reason: "allowlist" })]);
     expect(said("allowlist.toml")).toBe(
-      "Held back: allowlist.toml changed. It lists what a save lets through, so only your own press of Save takes a change to it. Read the change before you press Save, or undo it.",
+      "Held back: allowlist.toml changed. It lists what a save lets through, so a save takes a change to it only from your press of Not a secret or Remove the entry. To keep this change, commit it yourself in a terminal.",
     );
+    expect(screen.getByRole("button", { name: "Open the file" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Not a secret/ })).not.toBeInTheDocument();
+  });
+
+  it("draws a held edit of the allowlist amber, as nothing in it is a key", () => {
+    const edit = file("allowlist.toml", [], { reason: "allowlist" });
+    expect(holdsKey(edit)).toBe(false);
+    expect(heldInTheBar([edit])).toEqual({
+      tip: "1 file is held back from the save. Open Saving to settle it.",
+    });
   });
 
   it("says a file that can no longer be read as text was held for a value, and what frees it", () => {

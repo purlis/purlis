@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { chatMaySettle, SaveIndicator, SavingView, staleSaid } from "./SavingView";
+import {
+  chatMaySettle,
+  savable,
+  SaveIndicator,
+  SavingView,
+  staleSaid,
+  unsavedOf,
+} from "./SavingView";
 import { ReadOnlySaid } from "./ReadOnlyLine";
 import type { PlaneSaving, RepoSaving, SaveEntry } from "./bindings";
 import { tipOf } from "./ui/tooltip/tooltip.testkit";
@@ -294,6 +301,22 @@ describe("SavingView", () => {
 
     await userEvent.click(within(where).getByRole("button", { name: "Not a secret" }));
     await waitFor(() => expect(asked.some((one) => one.cmd === "mark_not_a_secret")).toBe(true));
+  });
+
+  it("offers Save and marks the project for a held allowlist edit as for any held file", () => {
+    const held = (reason: string): PlaneSaving =>
+      standing({
+        stage: "changed",
+        changed: [],
+        secrets: [{ path: "a.toml", reason, why: "", was: null, since: null, findings: [] }],
+      });
+    for (const reason of ["allowlist", "link"]) {
+      expect(savable(held(reason)), reason).toBe(true);
+      expect(unsavedOf(held(reason)), reason).toEqual({
+        blocked: false,
+        says: "Saved · 1 held back",
+      });
+    }
   });
 
   it("names no file for a save blocked by something else", async () => {

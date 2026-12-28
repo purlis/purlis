@@ -259,7 +259,10 @@ fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) ->
     };
     match (one.reason, one.found.as_slice()) {
         (HeldFor::Allowlist, _) => {
-            format!("{path} changed. A save takes a change to it only from your press.")
+            format!(
+                "{path} changed. A save takes a change to it only from your press of Not a secret \
+                 or Remove the entry."
+            )
         }
         (HeldFor::Link, _) => {
             format!("{path} is a link, so a save cannot check the text it points at.")

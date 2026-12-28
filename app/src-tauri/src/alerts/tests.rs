@@ -376,6 +376,11 @@ fn a_held_file_says_why_and_whether_continue_waits_on_it() {
         held_said(&file(HeldFor::Link, Vec::new()), false, false),
         "notes/a.md is a link, so a save cannot check the text it points at."
     );
+    assert_eq!(
+        held_said(&file(HeldFor::Allowlist, Vec::new()), false, false),
+        "notes/a.md changed. A save takes a change to it only from your press of Not a secret or \
+         Remove the entry."
+    );
 }
 
 #[test]

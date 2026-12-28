@@ -47,7 +47,7 @@ export function heldSaid(one: SecretAt, stuck: boolean, settled: number): string
     case "value":
       break;
     case "allowlist":
-      return `Held back: ${one.path} changed. It lists what a save lets through, so only your own press of Save takes a change to it. Read the change before you press Save, or undo it.`;
+      return `Held back: ${one.path} changed. It lists what a save lets through, so a save takes a change to it only from your press of Not a secret or Remove the entry. To keep this change, commit it yourself in a terminal.`;
     case "link":
       return `Held back: ${one.path} is a link. A save would keep the link and not the text it points at, so purlis cannot check it. Put the file itself here instead.`;
     case "outside":
