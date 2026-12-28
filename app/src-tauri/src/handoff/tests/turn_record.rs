@@ -1066,15 +1066,35 @@ fn left_by_a_turn_with(keys: &[&[u8]], asks: bool) -> InPrompt {
 }
 
 #[test]
-fn a_turn_the_person_stopped_leaves_the_prompt_known_only_where_it_was_known_to_be_empty() {
-    let cases: [(&[&[u8]], InPrompt); 3] = [
-        (&[b"half a thought", b"\x03"], InPrompt::NotKnown),
-        (&[b"x", b"\x7f", b"\x03"], InPrompt::Nothing),
-        (&[b"\x03"], InPrompt::Nothing),
+fn a_turn_the_person_stopped_leaves_the_prompt_not_known_though_it_was_empty() {
+    let cases: [&[&[u8]]; 4] = [
+        &[b"half a thought", b"\x03"],
+        &[b"x", b"\x7f", b"\x03"],
+        &[b"\x03"],
+        &[b"\x1b"],
     ];
-    for (keys, left) in cases {
-        assert_eq!(left_by_a_turn_with(keys, false), left, "{keys:?}");
+    for keys in cases {
+        let left = left_by_a_turn_with(keys, false);
+        assert_eq!(left, InPrompt::NotKnown, "{keys:?}");
     }
+    // Stopped at a question its harness asked.
+    for key in [&b"\x03"[..], b"\x1b"] {
+        let left = left_by_a_turn_with(&[b"\r", key], true);
+        assert_eq!(left, InPrompt::NotKnown, "{key:?}");
+    }
+}
+
+#[test]
+fn a_turn_purlis_stopped_leaves_the_prompt_not_known() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.type_in_turn(chat, purlis_core::dispatched::INTERRUPT)
+        .expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
 }
 
 #[test]

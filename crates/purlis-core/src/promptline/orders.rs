@@ -142,7 +142,7 @@ impl Chat {
                 self.holds += 1;
             }
             2 | 3 => self.enter(),
-            4 => self.ctrl_c(),
+            4 => self.interrupts(),
             5 => {
                 self.types("Backspace", b"\x7f");
                 self.holds = self.holds.saturating_sub(1);
@@ -220,21 +220,31 @@ impl Chat {
         }
     }
 
-    /// It empties the prompt at rest. In a turn it may do that, or stop the turn, or both, and a
-    /// turn stopped says no end and may put what waited back in the prompt.
-    fn ctrl_c(&mut self) {
-        self.types("Ctrl+C", b"\x03");
-        if !self.runs {
-            self.holds = 0;
-            return;
+    /// Ctrl+C, Escape, or purlis's own key in a turn. Ctrl+C empties the prompt at rest. In a turn
+    /// any of them may stop it, which says no end and may put what waited, or the last line sent,
+    /// back in the prompt.
+    fn interrupts(&mut self) {
+        match self.draw.below(3) {
+            0 => {
+                self.types("Ctrl+C", b"\x03");
+                if !self.runs || !self.draw.one_in(2) {
+                    self.holds = 0;
+                }
+            }
+            1 => self.types("Escape", b"\x1b"),
+            _ if self.reads != ChatIs::InATurn => return,
+            _ => {
+                self.order.push("purlis's interrupt");
+                self.told.interrupted();
+            }
         }
-        if !self.draw.one_in(2) {
-            self.holds = 0;
-        }
-        if self.draw.one_in(3) && self.to_say == 0 {
+        if self.runs && self.draw.one_in(3) {
             self.order.push("the turn is stopped");
             if !self.draw.one_in(2) {
                 self.holds += std::mem::take(&mut self.waits);
+            }
+            if !self.draw.one_in(2) {
+                self.holds += 1;
             }
             self.takes_what_waits();
         }
@@ -279,5 +289,5 @@ fn the_prompt_is_never_said_to_be_empty_where_it_may_not_be_in_any_order() {
         }
     }
     // A rule that never says so would pass, and no message from a phone would ever be typed.
-    assert!(said_empty * 5 > said, "{said_empty} of {said}");
+    assert!(said_empty * 10 > said, "{said_empty} of {said}");
 }

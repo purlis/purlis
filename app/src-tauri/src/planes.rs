@@ -1756,6 +1756,9 @@ impl Held {
                         if !matches!(whose, Whose::Person | Whose::Terminal) {
                             self.closing.purlis_sent(session, sent);
                         }
+                    } else if whose == Whose::Purlis && bytes == purlis_core::dispatched::INTERRUPT
+                    {
+                        self.closing.interrupted(session);
                     }
                     let typed = self.chats.sessions().input_of(session, whose, bytes);
                     host = Some(sent.elapsed());

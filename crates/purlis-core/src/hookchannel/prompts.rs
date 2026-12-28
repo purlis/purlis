@@ -24,7 +24,7 @@ use std::time::Instant;
 
 use purlis_session_protocol::session::Whose;
 
-use crate::dispatched::A_LINE_IS_TAKEN_WITHIN;
+use crate::dispatched::{A_LINE_IS_TAKEN_WITHIN, INTERRUPT};
 use crate::hookwire::relay::Heard;
 use crate::hookwire::{Doing, PromptHeardLate, Speaker};
 use crate::promptline::{ChatIs, Followed};
@@ -100,10 +100,11 @@ impl Prompts {
                 line.moved(at);
             }
             Whose::Purlis => {
-                // A key of purlis's, such as an interrupt, sends no line.
                 if bytes.ends_with(b"\r") {
                     line.purlis_sent();
                     line.moved(at);
+                } else if bytes == INTERRUPT {
+                    line.interrupted();
                 }
             }
             Whose::PurlisPutThere => line.put_there(),
@@ -305,6 +306,15 @@ mod tests {
         says(&prompts, &mut board, Event::Stop);
         typed(&prompts, &board, Some(Whose::PurlisPutThere), b"a prompt");
         assert_eq!(prompts.left(CHAT), InPrompt::PutThere);
+    }
+
+    #[test]
+    fn a_turn_purlis_stopped_leaves_its_prompt_not_known() {
+        let (prompts, mut board) = at_rest();
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        typed(&prompts, &board, Some(Whose::Purlis), INTERRUPT);
+        says(&prompts, &mut board, Event::Stop);
+        assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
     }
 
     #[test]

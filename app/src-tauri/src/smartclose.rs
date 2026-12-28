@@ -519,6 +519,11 @@ impl Closing {
         });
     }
 
+    /// purlis stops chat `session`'s turn with a key ([`line::Followed::interrupted`]).
+    pub fn interrupted(&self, session: u32) {
+        self.change(session, line::Followed::interrupted);
+    }
+
     /// purlis types text into chat `session`'s prompt that the person is to send.
     pub fn put_in_prompt(&self, session: u32) {
         line_of(&mut self.lines(), session).put_there();

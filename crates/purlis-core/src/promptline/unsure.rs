@@ -23,7 +23,7 @@ pub enum Unsure {
     BeganNoTurn,
     /// A key, or a paste, that is not followed.
     NotFollowed,
-    /// Ctrl+C where a turn may have run, with words in the prompt or a line still to be taken.
+    /// A turn was interrupted, or may have been: words may be left, or the last line put back.
     StoppedWithWords,
     /// An Enter with words typed, while the harness showed a prompt of its own.
     AnsweredWithWords,

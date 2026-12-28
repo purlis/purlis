@@ -25,8 +25,8 @@
 //! **What the prompt holds is asked too**, before purlis types its line for a phone's message
 //! ([`Followed::left`]). There, Ctrl+C empties only a line that was followed, in a chat at rest:
 //! after a key that was not, which may have changed what the prompt shows, one Ctrl+C may not
-//! empty it, and during a turn it may stop the turn and leave the words. What the prompt holds is
-//! then not known until the person sends a line. Nor is it in a chat whose keys were not followed
+//! empty it, and during a turn it may stop the turn and leave the words, or put the last line sent
+//! back. What the prompt holds is then not known until the person sends a line. Nor is it in a chat whose keys were not followed
 //! from its start ([`Followed::from_now`]).
 //!
 //! **A line sent holds the prompt back until its own turn begins** ([`Followed::own_turn_began`]):
@@ -262,6 +262,12 @@ impl Followed {
         self.lose(Unsure::NotFollowed);
         self.line = Line::Unknown;
         self.may_take_no_line |= bytes.contains(&b'\r');
+    }
+
+    /// **A turn was stopped, or may have been**: words may be left in the prompt, or the last line
+    /// sent put back there, so what it holds is not known, though it was empty before.
+    pub fn interrupted(&mut self) {
+        self.lose(Unsure::StoppedWithWords);
     }
 
     /// purlis puts text in the prompt, for the person to send.
@@ -525,22 +531,28 @@ impl Followed {
                 0x7f | 0x08 => self.line.backspace(),
                 0x03 => {
                     // It is known to empty the prompt only in a chat at rest, with no line still to
-                    // be taken. A prompt known to be empty stays so in a turn too.
-                    let holds_words = self.put_there || self.line != Line::default();
+                    // be taken. Anywhere else it may stop a turn.
                     let may_be_busy =
                         !chat_is.at_rest() || self.work_was_out || self.turns.let_go > 0;
                     let still_to_take = self.sent > 0 || self.purlis_sent > 0;
                     if self.line == Line::Unknown {
                         self.lose(Unsure::NotFollowed);
-                    } else if still_to_take || (may_be_busy && holds_words) {
-                        self.lose(Unsure::StoppedWithWords);
+                    } else if still_to_take || may_be_busy {
+                        self.interrupted();
                     }
                     self.put_there = false;
                     self.line = Line::default();
                 }
                 0x1b => {
+                    let after = past_escape(rest);
+                    // A question its harness asks is asked in a turn, which either key ends.
+                    if chat_is == ChatIs::ShowingAPrompt
+                        && may_interrupt(&rest[..rest.len() - after.len()])
+                    {
+                        self.interrupted();
+                    }
                     self.not_followed(chat_is);
-                    rest = past_escape(rest);
+                    rest = after;
                 }
                 0x00..=0x1f => self.not_followed(chat_is),
                 _ => self.push(byte),
@@ -641,6 +653,16 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+/// Whether an `ESC` with `sequence` behind it may be Escape or Ctrl+C: Escape alone or twice, or a
+/// key a terminal spells by its number (`CSI … u`, `CSI 27 ; … ~`), whichever it is.
+fn may_interrupt(sequence: &[u8]) -> bool {
+    match sequence {
+        [] | [0x1b] => true,
+        [b'[', key @ ..] => key.ends_with(b"u") || key.starts_with(b"27;"),
+        _ => false,
+    }
 }
 
 /// What follows an escape sequence whose `ESC` is behind `rest`: a CSI's parameters and its
@@ -909,6 +931,34 @@ mod tests {
         line.own_turn_ended();
         line.follow(b"half a thought\x03");
         assert_eq!(line.left(), InPrompt::Nothing, "at rest");
+    }
+
+    #[test]
+    fn a_turn_interrupted_leaves_an_empty_prompt_not_known_until_the_next_line_is_taken() {
+        let keys = [
+            &b"\x03"[..],
+            b"\x1b",
+            b"\x1b\x1b",
+            b"\x1b[27u",
+            b"\x1b[99;5u",
+        ];
+        for chat_is in [ChatIs::InATurn, ChatIs::ShowingAPrompt] {
+            for key in keys {
+                let mut line = Followed::default();
+                line.own_turn_began();
+                line.follow_while(chat_is, key);
+                line.own_turn_ended();
+                assert_eq!(line.left(), InPrompt::NotKnown, "{chat_is:?}, {key:?}");
+                line.follow(b"go on\r");
+                line.own_turn_began();
+                assert_eq!(line.left(), InPrompt::Nothing, "{chat_is:?}, {key:?}");
+            }
+        }
+        // An arrow and Enter pick an option there, and stop nothing.
+        let mut line = Followed::default();
+        line.own_turn_began();
+        line.follow_while(ChatIs::ShowingAPrompt, b"\x1b[B\r");
+        assert_eq!(line.left(), InPrompt::Nothing);
     }
 
     #[test]
