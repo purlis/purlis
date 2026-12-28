@@ -600,6 +600,8 @@ impl objects::NodeRepos for Says {
             branch: BRANCH.to_owned(),
             oid,
             deletes_on_merge: None,
+            number: Some(REQUEST),
+            base_ref: Some("main".to_owned()),
         }))
     }
     fn head_at(&self, request: &CredentialRequest, number: u64) -> Result<HeadAt, String> {

@@ -1416,6 +1416,8 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     ))
                     // `purlis stop --all` is heard with no window there (#2190).
                     .heeding(purlis_core::halt::OnDisk(config.clone()))
+                    // Its chats' quick questions, answered here with no window there (#10617).
+                    .deciding_with(purlis_core::decider::Decides::default())
                     // The projects it holds for its desktop, each in `<data>/projects/<id>`,
                     // and the code the desktop moves in them over the link (#2046).
                     .moving_code_with(purlis_core::codelink::Moves::on_this_runner()),
@@ -1679,27 +1681,38 @@ impl purlis_host::Compose for Composes {
     fn opens_its_route_again(
         &self,
         again: purlis_host::RouteAgain<'_>,
-    ) -> (
-        Option<purlis_host::HeldForIt>,
-        Result<purlis_host::RouteDoor, String>,
-    ) {
+    ) -> purlis_host::RouteOpenedAgain {
         let (held, opened) = purlis_core::forge::reopened::open_here(
             (again.project, again.project_path),
             (again.chat, again.run),
             again.opens,
             again.kept,
         );
-        (
-            held.map(|held| Box::new(held) as purlis_host::HeldForIt),
-            opened.map(|opened| purlis_host::RouteDoor {
+        purlis_host::RouteOpenedAgain {
+            kept: held.to_keep().cloned(),
+            held: Some(Box::new(held)),
+            opened: opened.map(|opened| purlis_host::RouteDoor {
                 door: opened.door,
                 handoff: opened.handoff.expose().to_owned(),
             }),
-        )
+        }
     }
 
-    fn sweeps_routes(&self, projects: &[&std::path::Path]) {
-        purlis_core::forge::reopened::sweep_here(projects);
+    fn notes_who_uses_its_route(
+        &self,
+        project: &std::path::Path,
+        kept: &serde_json::Value,
+        process: u32,
+    ) {
+        if let Err(why) = purlis_core::forge::reopened::note_used_here(project, kept, process) {
+            voice::err(format!(
+                "a chat's forge route may not outlive a crash of this host: {why}"
+            ));
+        }
+    }
+
+    fn sweeps_routes(&self, projects: &[&std::path::Path], ended: &[u32]) {
+        purlis_core::forge::reopened::sweep_here(projects, ended);
     }
 }
 

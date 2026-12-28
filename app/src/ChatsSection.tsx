@@ -107,6 +107,7 @@ import { Tooltip } from "./ui/tooltip/Tooltip";
 import { Tree, TreeRow, TreeSection, useRowDescription, type Key } from "./ui/tree/Tree";
 import { CLOSED_CHATS, closedChatsRow, closedNotRead, useClosedChats } from "./ChatsClosed";
 import { BlockedMarker } from "./BlockedMarker";
+import { DiskFullMark } from "./DiskFull";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useWindowLeft } from "./ui/windowLeft";
 import { useHeldStill } from "./heldStill";
@@ -1825,6 +1826,9 @@ function ChatRowDrawn({
                 </span>
               </Tooltip>
             )}
+            {/* **Its disk is almost full** (#9010): said on the task's row, which may be all the
+                window draws of it. */}
+            <DiskFullMark session={session} />
             {/* **"2 new blocked"** (R-172, T1-30): its blocks since the person last looked; a
                 press opens its Chat log, filtered to blocks. A control of the row's, as the
                 hand below is, reached by → from it. */}

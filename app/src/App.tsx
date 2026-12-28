@@ -49,6 +49,7 @@ import { EngineDownloadNotice } from "./EngineDownloadNotice";
 import { EngineSandboxNotice } from "./EngineSandboxNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
+import { PhoneNewKeyNotice } from "./PhoneNewKeyNotice";
 import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
 import {
   AnotherBuildNotice,
@@ -3958,6 +3959,8 @@ function App() {
                 <PoolMintingNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
                 {/* A runner made in another's place, and the profiles to sign in again there (#10174). */}
                 <PoolSignInAgainNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
+                {/* A phone's new key that waits for a press in the list of phones (ADR 0136). */}
+                <PhoneNewKeyNotice onOpenPhones={() => openSettingsAt("you.machine.phones")} />
                 {/* A pool on another machine whose pin no longer holds: Check and trust again is in
             the pool's own Settings (#6270, #10265). */}
                 <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />

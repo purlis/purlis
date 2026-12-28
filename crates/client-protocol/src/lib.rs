@@ -51,8 +51,8 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// each entry in milliseconds and the id of the action that sent a message
 /// ([`EntryShown::at_ms`], [`EntryKind::Sent::action`]); a word that an action is kept, before what
 /// it came to ([`FromHome::Taken`]); and a word that a value was learned, so what a client keeps of
-/// its conversations goes ([`Moved::ForgetConversations`]). 1.10 (ADR 0136 as amended
-/// 2026-12-26): what the home holds of this phone's approval key ([`Approves`]), a new key given
+/// its conversations goes ([`Moved::ForgetConversations`]). 1.9 is passed over: another change
+/// held the number, and no home and no phone speaks it. 1.10 (ADR 0136 as amended 2026-12-26): what the home holds of this phone's approval key ([`Approves`]), a new key given
 /// to it and a key said to be gone ([`Doing::UseApprovalKey`], [`Doing::ApprovalKeyGone`]), and a
 /// refusal that says what is wrong with the key ([`Outcome::NoApprovalKey`]).
 pub const VERSION: (u16, u16) = (1, 10);

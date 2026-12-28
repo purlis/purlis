@@ -551,6 +551,13 @@ impl Image {
         }
     }
 
+    /// It by its name and digest alone, with no tag: what an engine keeps it under once it is
+    /// pulled by its digest.
+    #[must_use]
+    pub fn untagged(&self) -> Image {
+        Image(format!("{}@sha256:{}", self.name(), self.digest()))
+    }
+
     /// Its digest's 64 hex digits.
     pub fn digest(&self) -> &str {
         self.0
@@ -1711,7 +1718,7 @@ const MAKE_ROOM: &str = "Docker keeps its images, containers and volumes on a di
 const LEAST_FREE: u64 = 1_000_000_000;
 
 /// `bytes`, as `docker system df` writes a size: decimal, `MB` below a gigabyte.
-fn size_said(bytes: u64) -> String {
+pub(crate) fn size_said(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
         // One decimal place, rounded down: never more than there is.
         let tenths = bytes / 100_000_000;
@@ -1826,34 +1833,41 @@ fn full_disk_or(why: Refused) -> Refused {
 /// **The disk each volume holds, by its name** (#3493), from what `docker system df -v` printed
 /// (`printed`): its `Local Volumes space usage` table, as Docker and Podman both write it, a
 /// volume's name first on its line and its size last. A size is read as both write one (Go's
-/// `units.HumanSize`, decimal: `0B`, `512kB`, `1.234GB`), in bytes; a line whose size is not
-/// written so is left out, so nothing is guessed. Podman will not print this verbose table in
-/// another format, so the table is read rather than `--format`.
-pub fn homes_held(printed: &str) -> std::collections::BTreeMap<String, u64> {
-    let mut held = std::collections::BTreeMap::new();
+/// `units.HumanSize`, decimal: `0B`, `512kB`, `1.234GB`), in bytes; a volume whose size is not
+/// written so (`N/A`, where Docker did not work it out) is listed with none, so nothing is guessed.
+/// Podman will not print this verbose table in another format, so the table is read rather than
+/// `--format`. **Refused where there is no such table**, or its header is not the one purlis knows
+/// (#3856): that says nothing of any volume, and an empty answer would say none is there. Why is
+/// worded to follow "Docker said:", as Devices shows it.
+pub fn homes_held(
+    printed: &str,
+) -> Result<std::collections::BTreeMap<String, Option<u64>>, Refused> {
     let mut lines = printed
         .lines()
-        .skip_while(|line| !line.trim_start().starts_with("Local Volumes space usage"))
-        .skip(1)
-        .skip_while(|line| line.trim().is_empty());
-    // Its header.
-    if !lines
-        .next()
-        .is_some_and(|line| line.trim_start().starts_with("VOLUME NAME"))
-    {
-        return held;
+        .skip_while(|line| !line.trim_start().starts_with("Local Volumes space usage"));
+    if lines.next().is_none() {
+        return Err(refused("no list of its volumes and what each holds"));
     }
-    for line in lines.take_while(|line| !line.trim().is_empty()) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        // Its name, its links, its size.
-        let [name, _, .., size] = words.as_slice() else {
-            continue;
-        };
-        if let Some(bytes) = bytes_of(size) {
-            held.insert((*name).to_owned(), bytes);
-        }
+    let header = lines.find(|line| !line.trim().is_empty());
+    if !header.is_some_and(|line| {
+        line.split_whitespace()
+            .eq(["VOLUME", "NAME", "LINKS", "SIZE"])
+    }) {
+        return Err(refused("a list of its volumes that purlis can't read"));
     }
-    held
+    Ok(lines
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            // Its name, its links, its size.
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let (name, rest) = words.split_first()?;
+            let size = match rest {
+                [_, .., size] => bytes_of(size),
+                _ => None,
+            };
+            Some(((*name).to_owned(), size))
+        })
+        .collect())
 }
 
 /// `size` as Go's `units.HumanSize` writes it (`1.234GB`), in bytes; `None` where it is not.
@@ -2916,6 +2930,9 @@ pub struct Docker {
     /// **What the pin's own `docker info` said of the engine**, kept for the container check
     /// that comes after it on the same link (#7862, T6 Q2).
     pin_said: PinSaid,
+    /// The config home whose record each download is written in ([`Docker::recording_pulls_in`],
+    /// #10755), where there is one.
+    pulls_recorded_in: Option<std::path::PathBuf>,
 }
 
 /// **What a pool's pin check read of its engine, handed on once** (#7862, T6 Q2): the engine's
@@ -3143,6 +3160,8 @@ mod asked;
 pub mod kernel;
 pub use asked::Confinement;
 pub mod contract;
+mod images;
+pub use images::ImageRemoval;
 pub mod settings;
 
 /// Why a `docker` run gave no answer: it did not answer in its time ([`READS_WITHIN`]), or it
@@ -3329,6 +3348,7 @@ impl Docker {
             reach: None,
             tls: None,
             pin_said: PinSaid::default(),
+            pulls_recorded_in: None,
         }
     }
 
@@ -3768,6 +3788,9 @@ impl Docker {
         match ran {
             Ok(_) => {
                 step.done();
+                if let Some(config_root) = &self.pulls_recorded_in {
+                    crate::pulledimages::note_pulled(config_root, self, image);
+                }
                 Ok(())
             }
             Err(Failed::Late(_)) => {
@@ -4635,12 +4658,12 @@ impl Docker {
     /// **The disk each volume on this engine holds, by its name** (#3493, [`homes_held`]): read
     /// by `docker system df -v`, which only reads, so no container is started by it, a
     /// suspended runner's included; held to its time as every read is ([`READS_WITHIN`]).
-    pub fn homes_held(&self) -> Result<std::collections::BTreeMap<String, u64>, Refused> {
+    pub fn homes_held(&self) -> Result<std::collections::BTreeMap<String, Option<u64>>, Refused> {
         let printed = self.read(
             &["system".into(), "df".into(), "--verbose".into()],
             MOST_INSPECTED,
         )?;
-        Ok(homes_held(&printed))
+        homes_held(&printed)
     }
 
     /// **Whether `made`'s container was removed outside purlis** (#4149): Docker lists no

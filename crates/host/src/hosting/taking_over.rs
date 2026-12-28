@@ -288,6 +288,12 @@ impl Hosting {
                     keeping.keep(&name(program, what), one, 1)?;
                 }
             }
+            // It may outlive this host from here on, and a sweep meanwhile is to leave its route.
+            let started = &left.begun.started;
+            if let (Some(route), Some(process)) = (&left.begun.route, started.process) {
+                let compose = &self.inner.compose;
+                compose.notes_who_uses_its_route(&started.project_path, route, process);
+            }
         } else if confining.is_none() {
             // Its confinement ended before it did, and nothing is to answer where it stood.
             for what in [HTTP, SOCKS] {
@@ -613,7 +619,7 @@ impl Hosting {
             None => None,
             Some(mut confined) => {
                 // First, so its proxy starts with where its forge connections go now.
-                let route = self.route_again(started, &left, &mut confined.confine.plan);
+                let route = self.route_again(started, &mut left, &mut confined.confine.plan);
                 let (left, confining) = self.confined_again(
                     &started.project_path,
                     confined,
@@ -630,6 +636,7 @@ impl Hosting {
                 Some((left, confining))
             }
         };
+        let has_a_route = left.begun.route.is_some();
         let stands_as = confined
             .as_ref()
             .map(|(left, _)| left.confine.confinement.clone());
@@ -744,6 +751,11 @@ impl Hosting {
             channel.takes_back(started.number, composed, Some(live));
         }
         lock(&keeping.written).insert(program.to_owned(), written);
+        if has_a_route {
+            // At once: killed before it is looked at again, this host would leave the next one the
+            // route as the last host had it (#10603).
+            self.keep_as_it_is_now(program);
+        }
         if let Some(host_record) = &self.inner.host_record {
             host_record.started(started.clone());
         }
@@ -769,11 +781,12 @@ impl Hosting {
     /// **`started`'s forge route, opened again** (#10465): its door goes in `plan`, and what is
     /// answered is held with its confinement. One that does not open stays closed: `plan` still
     /// names the door the last host had, which answers nothing its proxy takes, and its forge
-    /// hosts are still never tunneled to.
+    /// hosts are still never tunneled to. **What the next host opens it by is this one's**
+    /// (#10603), so it never has more than it had just before.
     fn route_again(
         &self,
         started: &Started,
-        left: &Left,
+        left: &mut Left,
         plan: &mut session::ConfinePlan,
     ) -> Option<HeldForIt> {
         let forge = plan.forge.as_mut()?;
@@ -798,7 +811,11 @@ impl Hosting {
             }
             _ => None,
         };
-        let (held, opened) = self.inner.compose.opens_its_route_again(RouteAgain {
+        let RouteOpenedAgain {
+            held,
+            opened,
+            kept: now,
+        } = self.inner.compose.opens_its_route_again(RouteAgain {
             project: &started.project,
             project_path: &started.project_path,
             chat: &started.program,
@@ -813,6 +830,9 @@ impl Hosting {
                 forge.handoff = handoff;
             }
             Err(why) => not_open(&why),
+        }
+        if now.is_some() {
+            left.begun.route = now;
         }
         held
     }
@@ -908,8 +928,10 @@ fn read(whole: &[u8]) -> Result<(Left, Vec<u8>), String> {
     let (long, rest) = whole.split_first_chunk::<8>().ok_or(cut)?;
     let long = usize::try_from(u64::from_le_bytes(*long)).map_err(|_| cut)?;
     let (left, drawn) = rest.split_at_checked(long).ok_or(cut)?;
+    // Never serde's own words: they quote what they could not read, which may be the chat's hook
+    // token or its route's sentinel (#10603).
     let left = serde_json::from_slice(left)
-        .map_err(|why| format!("what was written down of it could not be read: {why}"))?;
+        .map_err(|_| "what was written down of it does not read back whole")?;
     Ok((left, drawn.to_vec()))
 }
 
@@ -945,3 +967,6 @@ fn lock<T: ?Sized>(one: &Mutex<T>) -> MutexGuard<'_, T> {
     one.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests;

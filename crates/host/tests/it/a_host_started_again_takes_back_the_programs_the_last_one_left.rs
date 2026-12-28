@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -23,7 +23,7 @@ use purlis_host::keeping::{Keep, Kept};
 use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{
     Channel, Compose, Ended, HandOn, Hear, HeldForIt, Hosting, Record, RouteAgain, RouteDoor,
-    RunsOn, Started, ToCompose,
+    RouteOpenedAgain, RunsOn, Started, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
@@ -127,6 +127,12 @@ struct Echo {
     asked: Arc<Mutex<Vec<String>>>,
     /// Whether what it had held for a route opened again is held still.
     held: Arc<AtomicBool>,
+    /// What it says the host after this one opens a route by.
+    kept: Arc<Mutex<Option<serde_json::Value>>>,
+    /// Which process, of a chat of which project, it was told uses which route.
+    used: Arc<Mutex<Vec<(PathBuf, u32, String)>>>,
+    /// The programs it was told are ended, as it swept.
+    ended: Arc<Mutex<Vec<u32>>>,
 }
 
 /// The run of a chat this host composes with a confinement, and with something held beside it, as
@@ -147,10 +153,7 @@ impl Compose for Echo {
         Ok(Spec::new("/bin/echo", starting.size))
     }
 
-    fn opens_its_route_again(
-        &self,
-        again: RouteAgain<'_>,
-    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+    fn opens_its_route_again(&self, again: RouteAgain<'_>) -> RouteOpenedAgain {
         self.asked.lock().unwrap().push(format!(
             "{} in {} by {}",
             again.run, again.project, again.kept
@@ -159,16 +162,23 @@ impl Compose for Echo {
         let held = LetsGo(Arc::clone(&self.held));
         let opened = self.opens.lock().unwrap().clone();
         let opened = opened.unwrap_or_else(|| Err("none opens".into()));
-        (
-            Some(Box::new(held)),
-            opened.map(|door| RouteDoor {
+        RouteOpenedAgain {
+            held: Some(Box::new(held) as HeldForIt),
+            opened: opened.map(|door| RouteDoor {
                 door,
                 handoff: "its new secret".into(),
             }),
-        )
+            kept: self.kept.lock().unwrap().clone(),
+        }
     }
 
-    fn sweeps_routes(&self, projects: &[&Path]) {
+    fn notes_who_uses_its_route(&self, project: &Path, kept: &serde_json::Value, process: u32) {
+        let used = (project.to_owned(), process, kept.to_string());
+        self.used.lock().unwrap().push(used);
+    }
+
+    fn sweeps_routes(&self, projects: &[&Path], ended: &[u32]) {
+        *self.ended.lock().unwrap() = ended.to_vec();
         let held = self.held.load(Ordering::SeqCst);
         self.asked
             .lock()
@@ -345,7 +355,12 @@ impl Service {
 
     /// Its next host, before it takes anything over.
     fn host(&self) -> Host {
-        let (runs, confines) = (StandIns::with_processes(), StandInConfines::default());
+        self.host_running(StandIns::with_processes())
+    }
+
+    /// [`Self::host`], whose programs are `runs`.
+    fn host_running(&self, runs: StandIns) -> Host {
+        let confines = StandInConfines::default();
         let (hooks, told) = (Hooks::default(), Told::default());
         let routes = Echo::default();
         let restarting = Arc::new(AtomicBool::new(false));
@@ -976,6 +991,50 @@ async fn a_forge_route_is_opened_again_or_stays_closed_and_goes_with_its_chat() 
     }
 }
 
+/// #10603: each host is given what the one before it had, though that one was killed as soon as it
+/// had taken the chat back; and what was given to one that says nothing new is given on.
+#[tokio::test]
+async fn a_forge_route_is_opened_by_what_the_host_just_before_kept_of_it() {
+    let service = Service::new();
+    let first = service.host();
+    let window = service.window(&first).await;
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+    let mut hosts = Vec::new();
+    for (says, given) in [(Some("fewer"), "its own"), (None, "fewer"), (None, "fewer")] {
+        let next = service.host();
+        *next.routes.kept.lock().unwrap() = says.map(|says| json!({ "sentinel": says }));
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+        let asked = next.routes.asked.lock().unwrap().clone();
+        let by = format!("by {{\"sentinel\":\"{given}\"}}");
+        assert!(asked[0].ends_with(&by), "{asked:?}");
+        hosts.push(next);
+    }
+}
+
+/// #10603: the chat's program is what still runs once its host has crashed, so it is named before
+/// the start is answered.
+#[tokio::test]
+async fn the_program_of_a_chat_with_a_forge_route_is_named_as_what_uses_it() {
+    let service = Service::new();
+    let host = service.host();
+    let window = service.window(&host).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+    assert!(host.routes.used.lock().unwrap().is_empty(), "it has none");
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+
+    let used = host.routes.used.lock().unwrap().clone();
+    let held = window.programs_of(PROJECT).await.unwrap();
+    let process = held
+        .iter()
+        .find(|one| one.confined.is_some())
+        .and_then(|one| one.process)
+        .expect("it runs");
+    let project = service.project.path().to_owned();
+    let route = "{\"sentinel\":\"its own\"}".to_owned();
+    assert_eq!(used, [(project, process, route)]);
+}
+
 /// The other way round: a chat whose confinement will not stand again keeps no route either.
 #[tokio::test]
 async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
@@ -983,16 +1042,40 @@ async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
     let last = service.host();
     let window = service.window(&last).await;
     window.start_program(a_chat(HOLDING)).await.unwrap();
+    let process = the_only_program(&window).await.process;
 
     let next = service.host();
     next.confines.refuse("its folder is a link now");
     assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+    // It was only just ended, so what notes it on its route is not to keep that (#10603).
+    assert_eq!(*next.routes.ended.lock().unwrap(), Vec::from_iter(process));
 
     // Opened first, and gone again by the time what ended chats left is swept.
     let asked = next.routes.asked.lock().unwrap().clone();
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(asked[0].contains("its own"), "{asked:?}");
     assert_eq!(asked[1], "sweeps 1, held false");
+}
+
+/// After a crash or a reboot the number the record names may be another process's, which this host
+/// has not ended: only one the kernel says is still the one started is told as ended (#10603).
+#[tokio::test]
+async fn a_program_whose_number_is_another_process_by_now_is_not_told_as_ended_to_the_sweep() {
+    let service = Service::new();
+    // Its programs are noted with a start the kernel never gave the process of that number.
+    let last = service.host_running(StandIns::default());
+    let window = service.window(&last).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+
+    assert_eq!(
+        next.runs.ended_left().len(),
+        1,
+        "it is settled all the same"
+    );
+    assert_eq!(*next.routes.ended.lock().unwrap(), Vec::<u32>::new());
 }
 
 /// Its last host may have been killed with an ended chat's route held still, and names none of it.

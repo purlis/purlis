@@ -9,6 +9,7 @@
  * - **One project is not a choice**: the project is asked only where two or more take a start.
  * - **A start needs the phone's own unlock**, as a message does, and is one act with one id, so a
  *   retry of it starts one chat.
+ * - **While the phone is reading only, Start chat is off and a line says why** (`Approvals.tsx`).
  * - **The chat it started opens by itself** once the computer lists it with that act's id, also
  *   where the answer was lost: what the computer lists is what happened.
  * - **The words are kept** until the chat starts, whatever came of the try. They are drawn nowhere
@@ -21,7 +22,8 @@ import { ArrowUp } from "lucide-react";
 import { Button, IconButton } from "../ui/button/Button";
 import { TextArea } from "../ui/field/Field";
 import { Select } from "../ui/select/Select";
-import type { Doing, Home, Outcome, Project, Proof, Shown, Unlock } from "./home";
+import type { ApprovalWays, Doing, Home, Outcome, Project, Proof, Shown, Unlock } from "./home";
+import { ReadsOnly, unlockName } from "./Approvals";
 import { PhonePage, type Back } from "./Page";
 import { asASentence, oneLine } from "./said";
 
@@ -66,12 +68,15 @@ export function NewChat({
   back,
   act,
   unlock,
+  ways,
   onStarted,
 }: {
   shown: Shown;
   back: Back;
   act: Home["act"];
   unlock: Unlock;
+  /** What gets this phone approving again. */
+  ways?: ApprovalWays;
   /** Opens the chat this started, by its id. */
   onStarted: (chat: string) => void;
 }) {
@@ -111,9 +116,11 @@ export function NewChat({
   const project = projects.find((one) => one.project === picked) ?? projects[0];
   const busy = at.is !== "ready";
   const empty = words.trim() === "";
+  const readsOnly = shown.approval?.reads_only !== undefined;
+  const name = unlockName(shown.approval);
 
   const start = () => {
-    if (project === undefined || empty || busy) return;
+    if (project === undefined || empty || busy || readsOnly) return;
     const doing: Doing = { start_chat: { project: project.project, words: words.trim() } };
     turn.current += 1;
     const mine = turn.current;
@@ -124,11 +131,9 @@ export function NewChat({
       (unlocked) => {
         if (turn.current !== mine) return;
         if (unlocked.is === "declined")
-          return ready("Your phone wasn't unlocked, so nothing was started.");
+          return ready(`${name} didn't go through, so nothing was started.`);
         if (unlocked.is === "failed")
-          return ready(
-            `Your phone couldn't ask you to unlock it, so nothing was started: ${unlocked.why}`,
-          );
+          return ready(`Nothing was started. ${asASentence(unlocked.why)}`);
         now({ is: "starting" });
         setSent((was) => [...was, unlocked.proof]);
         act(doing, unlocked.proof).then(
@@ -137,7 +142,7 @@ export function NewChat({
           () => ready(START_NOT_KNOWN),
         );
       },
-      () => ready("Your phone couldn't ask you to unlock it, so nothing was started."),
+      () => ready(`Nothing was started. ${name} couldn't be asked for.`),
     );
   };
 
@@ -166,9 +171,9 @@ export function NewChat({
                   <IconButton
                     aria-label="Start chat"
                     size="touch"
-                    variant={empty ? "ghost" : "primary"}
+                    variant={empty || readsOnly ? "ghost" : "primary"}
                     icon={<ArrowUp />}
-                    isDisabled={busy || empty}
+                    isDisabled={busy || empty || readsOnly}
                     onPress={start}
                   />
                 }
@@ -176,9 +181,10 @@ export function NewChat({
             ) : (
               <p className="phone-closed ui-text-secondary">{closed}</p>
             )}
+            {closed === undefined && <ReadsOnly approval={shown.approval} ways={ways} />}
             <p role="status" className="phone-line ui-text-secondary">
               {at.is === "unlocking"
-                ? "Unlock your phone to start this chat."
+                ? `Use ${name} to start this chat.`
                 : at.is === "starting"
                   ? "Starting it on your computer…"
                   : at.is === "started"

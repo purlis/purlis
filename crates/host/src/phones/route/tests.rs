@@ -19,9 +19,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use super::networks::{Kind, Own, Router};
 use super::*;
 use crate::asks::answers::hex;
-use crate::phones::OLD_KEY_LASTS_SECS;
 use crate::phones::tests::Log;
-use crate::phones::{HeldKey, PhoneRecord};
+use crate::phones::{Gave, HeldKey, PhoneRecord};
 use crate::standin::StandIns;
 
 const HOME: &str = "01J9HME0000000000000000000";
@@ -163,6 +162,7 @@ impl Keys {
                 until: u64::MAX,
             },
             waiting: None,
+            gave: Gave::default(),
             paired_at: 5,
             last_seen: None,
         }
@@ -891,7 +891,9 @@ fn introduction(keys: &Keys, hash: &[u8]) -> Introduction {
         signing_signature: signed(&keys.signing, signed::pairing_signing_bytes(hash)),
         name: "Sam's\u{202e} iPhone\n".into(),
         app: "1.0".into(),
-        approves: None,
+        approves: Some(BringsKey::ApprovalKey {
+            unlock: Unlock::Face,
+        }),
         replaces: None,
     }
 }
@@ -1174,7 +1176,6 @@ async fn an_introduction_says_what_kind_of_key_the_record_holds() {
             said.approves = Some(BringsKey::ApprovalKey { unlock });
         })
         .await;
-    let (_, from_an_older_app) = home.introduced(&Keys::new(20), |_, _| {}).await;
 
     assert_eq!(
         home.held_by(&named),
@@ -1182,11 +1183,23 @@ async fn an_introduction_says_what_kind_of_key_the_record_holds() {
             unlock: PhoneUnlock::Touch
         })
     );
-    let Some(PhoneApproves::OldKey { until }) = home.held_by(&from_an_older_app) else {
-        panic!("a key of no named kind is an old one");
+}
+
+/// An app from before approval keys, which would pair with an old one.
+#[tokio::test]
+async fn an_introduction_that_names_no_kind_of_key_is_refused() {
+    let home = Home::new();
+    home.turn_on();
+
+    let (said, _) = home
+        .introduced(&Keys::new(10), |said, _| said.approves = None)
+        .await;
+
+    let HomeSays::NotPaired { why } = said else {
+        panic!("it was let on to its number: {said:?}");
     };
-    let in_30_days = home.hosting.phones_clock() + OLD_KEY_LASTS_SECS;
-    assert!(until.abs_diff(in_30_days) < 60, "{until}");
+    assert_eq!(why, "Update purlis on this phone, then pair again");
+    assert!(!home.hosting.phones().unwrap().any());
 }
 
 #[tokio::test]

@@ -61,10 +61,10 @@ own, as long as it keeps the contract below.
 - **When it moves:** after an update past its runner contract, or when the person presses
   Update runner, a Docker pool of this image gets a runner of the new version beside its old
   one: new chats start on it, and
-  the old runner keeps its chats until they end, then is removed, or is held with its home if it
-  stops during that. One that had stopped already, or whose container was removed outside
-  purlis, is held only where its home holds a chat's conversation, read by a short-lived
-  container of the new image with no network and the old home read-only; Devices then offers to
+  the old runner keeps its chats until they end, then is removed. One whose home holds a chat's
+  conversation is held instead, whether it runs, stopped or had its container removed outside
+  purlis (#10737). Its home is read by a short-lived
+  container of the new image with no network and the old home read-only. Devices then offers to
   bring those conversations back to the new runner's home, at the same place there, or to
   discard them. A sign-in is held by one
   runner at a time: while the old runner has chats, a new chat on the new runner asks to sign
@@ -209,6 +209,7 @@ It adds:
   this one.
 - **`build-essential` and `pkg-config`**, which purlis's crates' build scripts call, and
   **`curl`**.
+- **`unzip`**, which `tools/story-baselines-pull.mjs` unpacks a run's story pictures with.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
   its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package

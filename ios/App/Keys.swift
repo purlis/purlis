@@ -33,6 +33,32 @@ struct PinnedHome: Codable, Equatable {
     var introduced = false
     /// When it introduced itself: the computer may still confirm it until its pairing times out.
     var introducedAt: Date?
+    /// The keys this phone approves with there. None in a pairing an app before approval keys
+    /// made, whose one key is its signing key.
+    var approvals: ApprovalKeys?
+}
+
+/// **One key that signs what this phone allows, replies, starts and sends** (ADR 0136 as amended
+/// 2026-12-26): where it is kept, its public half, which outlives it, and the enrolment state it
+/// was made under, which says whether the face or fingerprints changed since. None for a key made
+/// before approval keys, which a changed face does not end.
+struct ApprovalKey: Codable, Equatable {
+    var slot: Keys.Kind
+    var half: Data
+    var madeUnder: Data?
+}
+
+/// **The keys this phone approves with on one computer.**
+struct ApprovalKeys: Codable, Equatable {
+    /// The one in use. None where the phone is reading only.
+    var signing: ApprovalKey?
+    /// A new one the computer has not begun to use.
+    var next: ApprovalKey?
+    /// The public half of the one that ended, until this phone pairs again.
+    var gone: Data?
+
+    /// The keys as Rust reads them.
+    var held: HeldKeys { HeldKeys(signing: signing?.half, next: next?.half) }
 }
 
 /// **The phone's keys for each computer, and what it pinned of it** (ADR 0136 §6 and §8).
@@ -42,8 +68,12 @@ struct PinnedHome: Codable, Equatable {
 /// - the **link key**, X25519, in the Keychain, after the first unlock since the phone started, on
 ///   this device only and never synced;
 /// - the **device key**, P-256, in the Secure Enclave, which signs with no unlock;
-/// - the **signing key**, P-256, in the Secure Enclave, which signs only after the phone's unlock,
-///   a fresh one each time, and which a phone with no passcode cannot make.
+/// - the **approval key**, P-256, in the Secure Enclave, which signs only after Face ID or Touch
+///   ID, a fresh one each time, and never after the passcode in its place (ADR 0136 as amended
+///   2026-12-26). iOS ends it when the enrolled face or fingerprints change. A phone with neither
+///   makes none, and is reading only. A pairing from before approval keys has a **signing key**
+///   until its step is taken, and the two are kept in two places, so one can take over from the
+///   other.
 ///
 /// A pairing under way is pinned **aside** from the computer's pairing, so a code that does not
 /// pair leaves the pairing the phone had. Only a pairing that pairs takes its place.
@@ -76,9 +106,13 @@ struct Keys {
         case refused(OSStatus)
     }
 
-    /// Which of a key set's two Secure Enclave keys.
-    enum Kind: String {
-        case device, signing
+    /// Which of a key set's Secure Enclave keys. `signing` and `approval` are two places for keys
+    /// that approve: a new one is made in the place the one in use does not have.
+    enum Kind: String, Codable {
+        case device, signing, approval
+
+        /// The other place for a key that approves.
+        var other: Kind { self == .signing ? .approval : .signing }
     }
 
     // MARK: What is pinned
@@ -181,6 +215,28 @@ struct Keys {
         return kept
     }
 
+    /// The keys the pairing `pinned` approves with. One made before approval keys has its signing
+    /// key alone.
+    func approvals(_ pinned: PinnedHome) -> ApprovalKeys {
+        if let kept = pinned.approvals { return kept }
+        let half = try? publicKey(.signing, of: pinned.keys)
+        return ApprovalKeys(signing: half.map { ApprovalKey(slot: .signing, half: $0) })
+    }
+
+    /// Changes the keys the computer's pairing of key set `id` approves with, as they are kept. The
+    /// pairing as it is kept now, or none where the phone has it no more.
+    @discardableResult
+    func changeApprovals(of id: String, _ change: (inout ApprovalKeys) -> Void) throws
+        -> PinnedHome?
+    {
+        guard var kept = try readHomes().first(where: { $0.keys == id }) else { return nil }
+        var approvals = approvals(kept)
+        change(&approvals)
+        kept.approvals = approvals
+        try keep(try JSONEncoder().encode(kept), as: "\(kept.home)/home")
+        return kept
+    }
+
     /// Forgets a pairing under way, keys and all, unless a pairing holds the same key set: then
     /// only what was pinned aside goes, and the pairing keeps its keys. Whether it is all gone.
     @discardableResult
@@ -243,12 +299,13 @@ struct Keys {
         Curve25519.KeyAgreement.PrivateKey().rawRepresentation
     }
 
-    /// **Makes a key set**: keeps `linkKey`, and makes the two Secure Enclave keys. Its id.
-    func makeKeySet(linkKey: Data) throws -> String {
+    /// **Makes a key set**: keeps `linkKey`, and makes the device key and, where the phone
+    /// `approves`, a key to approve with. Its id.
+    func makeKeySet(linkKey: Data, approves: Bool = true) throws -> String {
         let id = UUID().uuidString
         do {
             try enclave.make(.device, tag: tag(.device, id), label: label)
-            try enclave.make(.signing, tag: tag(.signing, id), label: label)
+            if approves { try enclave.make(.signing, tag: tag(.signing, id), label: label) }
             try keep(linkKey, as: "\(id)/link")
             return id
         } catch {
@@ -277,18 +334,23 @@ struct Keys {
         try enclave.publicKey(tag: tag(kind, id))
     }
 
-    /// `bytes` signed by the key set `id`'s `kind` key (ECDSA over SHA-256, DER). The signing key
-    /// asks for the phone's unlock, with `reason` in the prompt, each time. Not on the main
-    /// thread: it waits for the person.
-    func sign(_ bytes: Data, with kind: Kind, of id: String, reason: String) throws -> Data {
-        var unlock: LAContext?
-        if kind == .signing {
-            let fresh = LAContext()
-            fresh.localizedReason = reason
-            fresh.touchIDAuthenticationAllowableReuseDuration = 0
-            unlock = fresh
-        }
-        return try enclave.sign(bytes, tag: tag(kind, id), unlock: unlock)
+    /// Makes a key to approve with in the place `slot` of the key set `id`, where the phone's
+    /// enrolment state is `enrolled`.
+    func makeApprovalKey(_ slot: Kind, of id: String, under enrolled: Data?) throws -> ApprovalKey {
+        try enclave.make(slot, tag: tag(slot, id), label: label)
+        return ApprovalKey(slot: slot, half: try publicKey(slot, of: id), madeUnder: enrolled)
+    }
+
+    /// Forgets the key in the place `slot` of the key set `id`.
+    func forgetKey(_ slot: Kind, of id: String) {
+        enclave.forget(tag: tag(slot, id))
+    }
+
+    /// `bytes` signed by the key set `id`'s `kind` key (ECDSA over SHA-256, DER). A key that
+    /// approves signs only with `unlock`, the Face ID or Touch ID the person gave for this one act
+    /// (`Biometrics.ask`); the device key needs none.
+    func sign(_ bytes: Data, with kind: Kind, of id: String, unlock: LAContext? = nil) throws -> Data {
+        try enclave.sign(bytes, tag: tag(kind, id), unlock: unlock)
     }
 
     /// Forgets all it can of the key set `id`. Whether nothing of it is left.
@@ -297,6 +359,7 @@ struct Keys {
         let gone = [
             enclave.forget(tag: tag(.device, id)),
             enclave.forget(tag: tag(.signing, id)),
+            enclave.forget(tag: tag(.approval, id)),
             delete(account: "\(id)/link"),
             delete(account: "\(id)/kept"),
         ]
@@ -358,7 +421,7 @@ struct Keys {
     }
 }
 
-/// **Where a key set's two P-256 keys are made and used.** The app's is the Secure Enclave; a
+/// **Where a key set's P-256 keys are made and used.** The app's is the Secure Enclave; a
 /// simulator has none, so the tests bring keys of their own.
 protocol Enclave {
     func make(_ kind: Keys.Kind, tag: Data, label: String) throws
@@ -378,8 +441,11 @@ struct SecureEnclave: Enclave {
             switch kind {
             case .device:
                 (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, [.privateKeyUsage])
-            case .signing:
-                (kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.privateKeyUsage, .userPresence])
+            case .signing, .approval:
+                (
+                    kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+                    [.privateKeyUsage, .biometryCurrentSet]
+                )
             }
         var failed: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(nil, protection, flags, &failed) else {
@@ -397,7 +463,7 @@ struct SecureEnclave: Enclave {
             ] as [String: Any],
         ]
         guard SecKeyCreateRandomKey(attributes as CFDictionary, &failed) != nil else {
-            if kind == .signing,
+            if kind != .device,
                 !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
             {
                 throw Keys.Failure.noPasscode

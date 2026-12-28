@@ -8837,6 +8837,26 @@ fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_th
     assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
 }
 
+/// #10556: that restart is under way, and is what starts it on the newer sign-in as well.
+#[test]
+fn a_sign_in_while_a_refused_chats_restart_is_under_way_owes_it_no_second_one() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+    assert_eq!(
+        chats.carry_on_where_signed_in(session, |_, _| true),
+        Looked::Owed
+    );
+    // As the restart takes what the chat is owed.
+    lock(&chats.owed).clear();
+
+    let carrying_on = chats.signed_in_again("builds", "work");
+
+    assert_eq!(carrying_on.owed, Vec::<u32>::new());
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+}
+
 /// #10472: a chat that has worked since the sign-in holds one that works, so a refusal weeks
 /// later is of that one, and there is no new one to carry on.
 #[test]
@@ -8967,7 +8987,10 @@ fn a_restart_a_sign_in_owed_is_not_made_once_the_chats_runner_drains() {
 
     let refused = chats.restart(session, SIZE).expect_err("it is not made");
 
-    assert!(refused.contains("press Resume right away"), "{refused}");
+    assert!(
+        refused.contains("end this chat and press Resume, which"),
+        "{refused}"
+    );
     assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
     assert!(chats.chat_at(session).is_some(), "its run goes on");
     assert!(

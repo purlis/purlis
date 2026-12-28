@@ -4,11 +4,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Notice } from "./Notice";
 import { bringBackHeldRunner, removeHeldRunner } from "./pools";
-import { DiscardHeldRunner } from "./settings/pools";
+import { DiscardHeldRunner } from "./settings/DiscardHeldRunner";
 
 /**
  * **A runner purlis kept with its chats' conversations** (#4633, ruled 2026-11-02): an older
- * runner of a pool, stopped or removed outside purlis, whose home holds what its chats left. The
+ * runner of a pool, running, stopped or removed outside purlis, whose home holds what its chats left. The
  * Notice offers to bring their conversations back to the pool's runner, where those chats resume,
  * or to discard them, which asks twice. Once either is done the runner is gone and `onDone` is
  * told. Where it did not finish, as where some conversations could not be brought back, the

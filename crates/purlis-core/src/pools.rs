@@ -77,6 +77,7 @@ fn add_with(
     draw: &runners::Draw<'_>,
 ) -> Result<Kept, Refused> {
     // Held across the whole add, so a removal of this pool, or another add of it, waits.
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     // Named after the pool, unless a runner left behind on another engine has that name
     // (#8473): read under the lock, which a removal that leaves one behind writes under.
@@ -1088,6 +1089,7 @@ pub fn follow_when_needed_as(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let keeps = runners::pools(config_root)?
         .into_iter()
         .find(|pool| pool.name() == name)
@@ -1239,6 +1241,7 @@ fn follow_with(
     stands: &Stands<'_>,
 ) -> Result<Option<Kept>, Refused> {
     let (To::Same(kind, image) | To::Changed(kind, image)) = to;
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -1351,6 +1354,7 @@ fn replace_as(
     next: &str,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     if runners::changes_waiting(config_root, name)?.is_empty() {
         return Ok(None);
@@ -1568,6 +1572,7 @@ fn make_again_as(
     again: &str,
     desktop: &Pinned,
 ) -> Result<MadeAgain, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -2036,10 +2041,9 @@ pub fn remove_held(
     drain_locked(config_root, docker, name, unpair, true, &locked)
 }
 
-/// **Holds the stopped draining runner `name` where its home holds a chat's conversation**
-/// (#4633, ruled 2026-11-02), before a look removes it: one that stopped before its drain began,
-/// after an update or a Replace, or whose container was removed outside purlis. Whether it is
-/// held now. Its home is read by a container of its pool's runner's image
+/// **Holds the draining runner `name` where its home holds a chat's conversation** (#4633, ruled
+/// 2026-11-02), before a look removes it: one that stopped, one that runs and whose last chat
+/// ended (#10737), or one whose container was removed outside purlis. Whether it is held now. Its home is read by a container of its pool's runner's image
 /// ([`Docker::conversations`]), so it is not started. A home made of its name since its container
 /// went is not its own and holds nothing of it. Refused where the home could not be read, which
 /// says nothing of it: the runner then stays as it is until a look reads it.
@@ -2054,6 +2058,27 @@ pub fn held_for_its_conversations(
     config_root: &Path,
     docker: &Docker,
     name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, true)
+}
+
+/// **Whether the home of the draining runner `name` holds a chat's conversation** (#10184), read
+/// as [`held_for_its_conversations`] reads it, and the runner left as it is: one that also holds
+/// work no fetch brings is not held, since a held runner goes by Bring back, which names no such
+/// work.
+pub fn holds_conversations(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, false)
+}
+
+fn look_in_its_home(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    hold: bool,
 ) -> Result<bool, Refused> {
     let before = runners::named(config_root, name)?
         .filter(|kept| kept.draining)
@@ -2097,7 +2122,7 @@ pub fn held_for_its_conversations(
     if !holds? {
         return Ok(false);
     }
-    if now.held {
+    if now.held || !hold {
         return Ok(true);
     }
     let stands = now == before

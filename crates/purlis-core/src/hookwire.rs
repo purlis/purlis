@@ -2821,12 +2821,18 @@ pub enum Answer {
     /// amended 2026-11-26): only then does the hook run this answer without its start's floor
     /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
     /// the floor holds.
+    ///
+    /// **`unchecked`: nobody could verify what the person accepted** (#10617), so every family is
+    /// enforced and a refusal says that, never that the policy is not accepted. Said by a home that
+    /// is not purlis's app with no window there. An older asker ignores it and enforces the same.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pressed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unchecked: bool,
     },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.

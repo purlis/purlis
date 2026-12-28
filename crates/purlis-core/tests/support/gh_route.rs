@@ -250,6 +250,8 @@ impl FakeObjects {
             branch: pull["headRefName"].as_str()?.to_owned(),
             oid: pull["headRefOid"].as_str()?.to_owned(),
             deletes_on_merge: pull["repository"]["deleteBranchOnMerge"].as_bool(),
+            number: pull["number"].as_u64(),
+            base_ref: pull["baseRefName"].as_str().map(str::to_owned),
         })
     }
 }
@@ -289,8 +291,8 @@ impl ObjectRepo for FakeObjects {
             PullRef::Node(id) => {
                 let answer = self.graphql(
                     "query($id: ID!) { node(id: $id) { ... on PullRequest { \
-                     headRefName headRefOid headRepository { nameWithOwner } \
-                     repository { deleteBranchOnMerge } } } }",
+                     number headRefName headRefOid headRepository { nameWithOwner } \
+                     baseRefName repository { deleteBranchOnMerge } } } }",
                     json!({ "id": id }),
                 )?;
                 Self::head_in(&answer["data"]["node"])
@@ -301,12 +303,17 @@ impl ObjectRepo for FakeObjects {
                     &format!(
                         "query($owner: String!, $name: String!) {{ repository(owner: $owner, \
                          name: $name) {{ pullRequest(number: {number}) {{ headRefName headRefOid \
-                         headRepository {{ nameWithOwner }} repository {{ deleteBranchOnMerge }} \
+                         headRepository {{ nameWithOwner }} baseRefName \
+                         repository {{ deleteBranchOnMerge }} \
                          }} }} }}"
                     ),
                     json!({ "owner": owner, "name": name }),
                 )?;
-                Self::head_in(&answer["data"]["repository"]["pullRequest"])
+                let head = Self::head_in(&answer["data"]["repository"]["pullRequest"])?;
+                Some(PullHead {
+                    number: Some(number),
+                    ..head
+                })
             }
         }
     }

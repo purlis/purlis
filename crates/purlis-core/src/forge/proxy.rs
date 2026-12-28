@@ -68,6 +68,7 @@ mod graphql;
 mod held;
 #[cfg(feature = "forge-wiring")]
 pub mod listener;
+mod merging;
 mod policy;
 mod repo;
 mod request;
@@ -83,12 +84,13 @@ pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
+pub use merging::{MergeHeldBy, Merging};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
     Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeldHeads,
-    HeldNames, MergeHeldBy, MergeStanding, MergeWaits, NoObjects, Node, NotYours, ObjectRepo,
-    PullHead, PullRef, RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo,
-    Unanswered, WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
+    HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef,
+    RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo, Unanswered,
+    WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
     is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
@@ -1140,22 +1142,34 @@ impl ForgeProxy {
             &NoObjects
         };
         let mut logged_merge = false;
-        let mut held_by = None;
+        let mut merging = Merging::NotAMerge;
         let mut decision = policy.decide(&head, inbound.body, objects);
         if sentinel.is_ok()
             && decision == Decision::Refuse(Refusal::Merge)
             && let mode @ (Mode::Log | Mode::Off) = self.merges.mode()
         {
-            let (merging, why) = policy.decide_merging(&head, inbound.body, objects);
-            held_by = why;
-            if matches!(merging, Decision::Allow(_)) {
+            let (decided, came_to) = policy.decide_merging(&head, inbound.body, objects);
+            merging = came_to;
+            if matches!(decided, Decision::Allow(_)) {
                 logged_merge = mode == Mode::Log;
-                decision = merging;
+                decision = decided;
             }
         }
         let mut allowed = match decision {
             Decision::Allow(allowed) => allowed,
             Decision::Refuse(refusal) => {
+                // Nobody is asked about a merge the rule refused, by either site below: the chat
+                // is told what the rule said.
+                if let Merging::Refused(said) = &merging
+                    && self.held.is_some()
+                {
+                    self.audit
+                        .record(chat, inbound.head, None, Verdict::Refused(refusal));
+                    return Outcome::Held(Held {
+                        refusal,
+                        said: said.clone(),
+                    });
+                }
                 // A GraphQL merge, auto-merge or merge-queue mutation of a pull request the forge
                 // names is held like a REST merge is (#7543): the person's Merge press performs
                 // it, and nothing of the document is forwarded. Where the pull request cannot be
@@ -1176,13 +1190,11 @@ impl ForgeProxy {
                                 crate::enforcement::AcceptedOn::ThisMachine
                             )
                         ),
-                        Err(why) => format!(
-                            "purlis holds merges. Nobody was asked, so the merge will not happen: {why}."
-                        ),
+                        Err(why) => merging::nobody_was_asked(why),
                     };
                     self.audit
                         .record(chat, inbound.head, None, Verdict::Refused(refusal));
-                    let said = saying_why(said, held_by);
+                    let said = saying_why(said, &merging);
                     return Outcome::Held(Held { refusal, said });
                 }
                 // Only a chat that proved itself asks, and only for a held route.
@@ -1194,7 +1206,7 @@ impl ForgeProxy {
                         .record(chat, inbound.head, None, Verdict::Refused(refusal));
                     return Outcome::Held(Held {
                         refusal,
-                        said: saying_why(told, held_by),
+                        said: saying_why(told, &merging),
                     });
                 }
                 // Only a chat that proved itself asks, and only for a branch the policy read
@@ -1321,7 +1333,7 @@ impl ForgeProxy {
         // One quiet line for a merge `log` let through, once the credential is in and it is sent.
         if logged_merge {
             self.merges
-                .forwarded(chat.as_str(), &allowed.host, &allowed.repo);
+                .forwarded(chat.as_str(), &allowed.host, &allowed.repo, &merging);
         }
         self.audit
             .record(chat, inbound.head, Some(&allowed), Verdict::Allowed);
@@ -1374,10 +1386,10 @@ impl ForgeProxy {
 
 /// What a chat is told of a held merge, ending with the rule that held it though `guards.merge`
 /// lets merges through (#9745).
-fn saying_why(said: String, held_by: Option<MergeHeldBy>) -> String {
-    match held_by {
-        Some(why) => format!("{said} {}", why.said()),
-        None => said,
+fn saying_why(said: String, merging: &Merging) -> String {
+    match merging {
+        Merging::Held(why) => format!("{said} {}", why.said()),
+        _ => said,
     }
 }
 

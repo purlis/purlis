@@ -65,6 +65,8 @@ impl ObjectRepo for Pulls {
             branch: "topic".to_owned(),
             oid: HEAD.to_owned(),
             deletes_on_merge: Some(false),
+            number: Some(7),
+            base_ref: Some("main".to_owned()),
         })
     }
 }
