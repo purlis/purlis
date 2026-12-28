@@ -46,6 +46,7 @@ fn facts(read_at: u64) -> Facts {
         read_at,
         required: purlis_core::forge::checks::Required::Unnamed,
         reviews_read: true,
+        skips_checks: None,
     }
 }
 

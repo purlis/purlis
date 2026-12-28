@@ -1983,6 +1983,7 @@ impl Refused {
             NotMerged::WaitsForChecks { .. }
             | NotMerged::RequiredUnread { .. }
             | NotMerged::RequiredRefused { .. }
+            | NotMerged::StatusAlone { .. }
             | NotMerged::Unread { .. } => None,
             NotMerged::NotHeld
             | NotMerged::Performing(_)

@@ -51,6 +51,7 @@ const FACTS: MergeShown = {
   required_unread: false,
   required_refused: null,
   unconfirmed: [],
+  app_unchecked: false,
   waiting: [],
   failed: [],
   other_red: [],
@@ -439,19 +440,35 @@ describe("a held merge on its chat's pane", () => {
     );
   });
 
+  it("says why a status alone offers no Merge where the sign-in can bypass the rule (#10785)", () => {
+    core();
+    const alone: Shown = {
+      ...showing({ by_required: true, unconfirmed: ["gate"], app_unchecked: true }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[alone]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      "Only a commit status passed gate, not the check of the app its rule names. The sign-in purlis uses can bypass that rule, so GitHub wouldn't check which app posted it. Merge it on GitHub, or wait for the app's own check.",
+    );
+    expect(notice().textContent).not.toContain("GitHub confirms");
+  });
+
   it("says why the required checks can't be read and what to do, and never that it asks again (#10785)", () => {
     core();
     const refused: Shown = {
-      ...showing({ required_refused: "GitHub answered 403." }),
+      ...showing({ required_refused: "GitHub gave a full page of rules. Merge it on the forge" }),
       options: hold.options.filter((one) => one.id === "dont-merge"),
     };
     render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[refused]} />);
 
     expect(buttons()).toEqual(["Don't merge", "View changes"]);
     expect(notice().textContent).toContain(
-      "purlis can't read which checks its base requires: GitHub answered 403. Merge it on the forge, or put that right and have the chat ask again.",
+      "purlis can't read which checks its base requires: GitHub gave a full page of rules. Merge it on the forge. ",
     );
     expect(notice().textContent).not.toContain("by itself");
+    expect(notice().textContent).not.toContain("put that right");
   });
 
   it("offers nothing to remember (R-143)", () => {

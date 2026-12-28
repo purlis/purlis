@@ -77,6 +77,7 @@ fn shown() -> Facts {
         gaps: "the gaps".to_owned(),
         approved_by: Some("ana".to_owned()),
         reviews_read: true,
+        skips_checks: None,
         squash: false,
         read_at: 1_000,
     }
@@ -450,7 +451,7 @@ fn required_checks_that_cannot_be_read_as_things_stand_offer_no_press_and_say_wh
         ..shown()
     };
     let refuses = || Required::Refused("GitHub answered 403.".to_owned());
-    let why = "GitHub answered 403".to_owned();
+    let why = refuses().stands().unwrap();
     let refused = (Err(NotMerged::RequiredRefused { why: why.clone() }), 0);
     let holds = asked_of(&shown());
     holds
@@ -460,9 +461,10 @@ fn required_checks_that_cannot_be_read_as_things_stand_offer_no_press_and_say_wh
     assert!(!one.required_unread(), "the watch does not ask for them");
     assert_eq!(press(&holds, Seen::Protects), refused);
     let said = NotMerged::RequiredRefused { why }.to_string();
-    assert!(
-        said.contains("GitHub answered 403. Merge it on the forge"),
-        "{said}"
+    assert_eq!(
+        said,
+        "purlis can't read which checks its base requires, so nothing was done: GitHub answered 403. \
+         Merge it on the forge, or put that right and have the chat ask again"
     );
     assert!(!said.contains("by itself"), "{said}");
 
@@ -567,6 +569,15 @@ fn a_check_whose_app_is_no_longer_known_is_asked_of_again() {
     let waited = Holds::default();
     waited.raise(4, key(), by(None, Ci::Running), 1_000);
     assert_eq!(watched(waited, by(None, Ci::Passed)), None);
+    let running = asked_of(&Facts {
+        required: requires(&[]),
+        ..by(None, Ci::Running)
+    });
+    assert_eq!(
+        watched(running, by(None, Ci::Passed)).as_deref(),
+        Some("purlis can't tell which app passed gate"),
+        "it had not passed when they were asked"
+    );
     // Offered, and performed: the forge holds it to the app.
     let holds = asked_of(&by(None, Ci::Passed));
     assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1));
@@ -658,4 +669,56 @@ fn no_press_acts_while_a_required_check_runs_or_has_not_reported() {
             )
         );
     }
+}
+
+/// #10785: a chat can post a commit status itself. Where the sign-in can bypass the rule that names
+/// the check's app, the forge would not check whose the status is, so no press is offered or
+/// performed until the app's own check passes, and a lock read late takes nothing of that back.
+#[test]
+fn a_status_alone_offers_no_press_where_the_sign_in_can_bypass_the_rule_that_names_its_app() {
+    purlis_core::unsteered!();
+    let by = |app, skips_checks, read_at| {
+        let mut checks = checks(&[("gate", Ci::Passed)]);
+        checks.each[0].app = app;
+        Facts {
+            checks,
+            required: Required::Named(vec![RequiredCheck {
+                name: "gate".to_owned(),
+                app: Some(7),
+            }]),
+            skips_checks,
+            read_at,
+            ..shown()
+        }
+    };
+    let alone = || {
+        Err(NotMerged::StatusAlone {
+            checks: "gate".to_owned(),
+            act: LandAs::Merge,
+        })
+    };
+    // Not known, or known not to: the forge holds the merge to the app.
+    for skips in [None, Some(false)] {
+        let holds = asked_of(&by(None, skips, 1_000));
+        assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1), "{skips:?}");
+    }
+
+    let holds = asked_of(&by(None, Some(false), 1_000));
+    let watch = |facts| {
+        holds
+            .refresh(4, &key(), key(), facts, Reread::Watches)
+            .unwrap();
+    };
+    watch(by(None, Some(true), 1_060));
+    assert_eq!(press(&holds, Seen::Protects), (alone(), 0));
+    watch(by(None, None, 1_090));
+    assert_eq!(press(&holds, Seen::Protects), (alone(), 0), "no news of it");
+    let said = alone().unwrap_err().to_string();
+    assert!(said.contains("only a commit status passed gate"), "{said}");
+    assert!(said.contains("can bypass that rule"), "{said}");
+
+    watch(by(Some(7), None, 1_120));
+    assert_eq!(holds.every()[0].held_back(), None, "the app's own passed");
+    let digest = |skips| by(None, skips, 1_000).digest(LandAs::Merge);
+    assert_ne!(digest(Some(true)), digest(Some(false)));
 }

@@ -690,7 +690,7 @@ mod cases {
     /// rulesets and of its classic protection, each with the app its rule names; GitLab names
     /// none, so it says so and asks nothing.
     pub fn required_checks(kind: &str, how: How) {
-        use purlis_core::forge::checks::RequiredCheck;
+        use purlis_core::forge::checks::{Required, RequiredCheck};
         let Some(over) = over(kind, "required_checks", how) else {
             return;
         };
@@ -698,10 +698,10 @@ mod cases {
             .backend
             .required_checks(&over.caller, &over.scene.path("api"), "main");
         if kind == "gitlab" {
-            assert_eq!(read, Ok(None));
+            assert_eq!(read, Ok(Required::Unnamed));
         } else if let How::Live = how {
             // The fixture's rules are whoever set them: a list, which may be empty, is the answer.
-            assert!(matches!(read, Ok(Some(_))), "{read:?}");
+            assert!(matches!(read, Ok(Required::Named(_))), "{read:?}");
         } else {
             let one = |name: &str, app| RequiredCheck {
                 name: name.to_owned(),
@@ -709,7 +709,10 @@ mod cases {
             };
             assert_eq!(
                 read,
-                Ok(Some(vec![one("gate", Some(15368)), one("web", None)]))
+                Ok(Required::Named(vec![
+                    one("gate", Some(15368)),
+                    one("web", None)
+                ]))
             );
         }
         spent(&over);

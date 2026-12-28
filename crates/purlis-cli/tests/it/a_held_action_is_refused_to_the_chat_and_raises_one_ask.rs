@@ -145,6 +145,7 @@ impl Chat {
                         read_at: 1_000,
                         required: purlis_core::forge::checks::Required::Unnamed,
                         reviews_read: true,
+                        skips_checks: None,
                     };
                     Ok((key, facts))
                 };

@@ -95,6 +95,17 @@ impl Facts {
         self.checks.judged(&self.required)
     }
 
+    /// **The required checks that a status alone passed where the forge would not check whose it
+    /// is** (#10785): the rule names an app, the status does not say which posted it, and the
+    /// sign-in can bypass the rule. While there is one, no press is offered.
+    pub fn status_alone(&self) -> Vec<String> {
+        if self.skips_checks == Some(true) {
+            self.judged().unconfirmed
+        } else {
+            Vec::new()
+        }
+    }
+
     /// **Whether a fact of this read may be read by asking the forge once more**: one that came
     /// late, or that the forge failed on its own side.
     pub fn still_to_read(&self) -> bool {
@@ -145,6 +156,7 @@ impl Facts {
         if newer.required == Required::Unread {
             newer.required = self.required.clone();
         }
+        newer.skips_checks = newer.skips_checks.or(self.skips_checks);
         if self.checks.total.is_some() && newer.checks.total.is_none() {
             newer.checks = self.checks.clone();
             newer.read_at = self.read_at;
@@ -208,7 +220,7 @@ impl Facts {
             let now: &[_] = match &newer.required {
                 Required::Named(now) => now,
                 Required::Unnamed | Required::Unread => &[],
-                Required::Refused(_) => {
+                Required::Refused(_) | Required::Unreadable(_) => {
                     let said = "purlis can no longer read which checks its base requires";
                     return Some(said.to_owned());
                 }
@@ -245,8 +257,18 @@ impl Facts {
             .cloned()
             .collect();
         if !unconfirmed.is_empty() {
+            let had_passed = |name: &String| {
+                let required = matches!(&self.required, Required::Named(named)
+                    if named.iter().any(|one| one.name == *name));
+                required && self.checks.total.is_some() && !was.failed.contains(name)
+            };
+            let tells = if unconfirmed.iter().all(had_passed) {
+                "can no longer tell"
+            } else {
+                "can't tell"
+            };
             return Some(format!(
-                "purlis can no longer tell which app passed {}",
+                "purlis {tells} which app passed {}",
                 named_all(&unconfirmed)
             ));
         }

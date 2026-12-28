@@ -119,22 +119,56 @@ pub enum Required {
     /// They were not read this time, in a way that may pass by itself: every read asks for them
     /// again, and no press is offered until one gives them.
     Unread,
-    /// **They can't be read as things stand, in these words**: the forge refuses the sign-in, or
-    /// its answer is one purlis does not read whole. Asking again gives the same, so nothing does
-    /// by itself, and no press is offered.
+    /// **The forge refuses to say, in these words**: the sign-in lacks the right, or finds
+    /// nothing. Asking again gives the same until the person puts that right, so nothing asks by
+    /// itself, and no press is offered.
     Refused(String),
+    /// **The forge answered, and purlis does not read its answer whole, for this reason**: a full
+    /// page of rules, a rule in words it does not know. Nobody can put that right from here, so
+    /// nothing asks by itself, and no press is offered.
+    Unreadable(String),
 }
 
+/// The longest reason a sentence of purlis's gives for [`Required::stands`], in characters: what
+/// to do comes after it, and is never cut.
+const WHY_LIMIT: usize = 160;
+
 impl Required {
-    /// What `read`, a forge's answer to which checks a branch requires, says of them.
-    pub fn of(read: Result<Option<Vec<RequiredCheck>>, ForgeError>) -> Required {
+    /// What `read`, a forge's answer to which checks `branch` of `path` requires, says of them. A
+    /// refusal keeps the forge's reason alone: whoever shows it says what was being read.
+    pub fn of(read: Result<Required, ForgeError>, path: &str, branch: &str) -> Required {
         match read {
-            Ok(Some(named)) => Required::Named(named),
-            Ok(None) => Required::Unnamed,
+            Ok(read) => read,
             Err(why) if why.passing() => Required::Unread,
-            Err(why) => Required::Refused(why.to_string()),
+            Err(why) => {
+                let doing = reading_required(path, branch);
+                let said = why.said();
+                let bare = said.strip_prefix(&doing).unwrap_or(said);
+                let bare = bare.strip_prefix(" failed").unwrap_or(bare);
+                Required::Refused(bare.trim_start_matches([':', ' ']).to_owned())
+            }
         }
     }
+
+    /// **Why they can't be read as things stand, and what to do about it**, or `None` where they
+    /// were read or may be yet.
+    pub fn stands(&self) -> Option<String> {
+        let (why, then) = match self {
+            Required::Refused(why) => (
+                why,
+                "Merge it on the forge, or put that right and have the chat ask again",
+            ),
+            Required::Unreadable(why) => (why, "Merge it on the forge"),
+            Required::Unnamed | Required::Named(_) | Required::Unread => return None,
+        };
+        let why = crate::shown::one_line(why.trim_end_matches(['.', ' ', '\n']), WHY_LIMIT);
+        Some(format!("{why}. {then}"))
+    }
+}
+
+/// What reading the checks `branch` of `path` requires is called in its error.
+pub(super) fn reading_required(path: &str, branch: &str) -> String {
+    format!("reading the checks {branch} of {path} requires")
 }
 
 /// **The checks at a commit, judged by those its base requires** ([`Checks::judged`]).
@@ -630,10 +664,14 @@ fn each_of(runs: &[Value], statuses: &[Value]) -> Vec<EachCheck> {
 /// (`rules/branches/{branch}`), then those of its classic protection as the branch itself shows
 /// it to any reader (`branches/{branch}`). A rule of that type in words purlis does not know is an
 /// error, never no check.
-pub(super) fn github_required(
-    rules: &[Value],
-    branch: Option<&Value>,
-) -> Result<Vec<RequiredCheck>, String> {
+pub(super) fn github_required(rules: &[Value], branch: Option<&Value>) -> Required {
+    match github_named(rules, branch) {
+        Ok(named) => Required::Named(named),
+        Err(why) => Required::Unreadable(why),
+    }
+}
+
+fn github_named(rules: &[Value], branch: Option<&Value>) -> Result<Vec<RequiredCheck>, String> {
     let mut required: Vec<RequiredCheck> = Vec::new();
     let mut add = |name: &Value, app: &Value| {
         let name = name
@@ -773,21 +811,25 @@ mod tests {
         };
         let of_the_rules = [required("gate", Some(15368)), required("docs", None)];
 
-        assert_eq!(github_required(&rules, None).unwrap(), of_the_rules);
+        let named = |list: &[RequiredCheck]| Required::Named(list.to_vec());
+        assert_eq!(github_required(&rules, None), named(&of_the_rules));
         assert_eq!(
-            github_required(&rules, Some(&branch("off"))).unwrap(),
-            of_the_rules
+            github_required(&rules, Some(&branch("off"))),
+            named(&of_the_rules)
         );
         assert_eq!(
-            github_required(&rules, Some(&branch("everyone"))).unwrap(),
-            [
+            github_required(&rules, Some(&branch("everyone"))),
+            named(&[
                 required("gate", Some(15368)),
                 required("docs", None),
                 required("web", None)
-            ]
+            ])
         );
         let unknown = [json!({"type": "required_status_checks", "parameters": {}})];
-        assert!(github_required(&unknown, None).is_err());
+        assert!(matches!(
+            github_required(&unknown, None),
+            Required::Unreadable(_)
+        ));
     }
 
     /// #10785: a required check is judged by its newest run and by the app the rule names, a red
@@ -840,6 +882,7 @@ mod tests {
             Required::Named(Vec::new()),
             Required::Unread,
             Required::Refused("no".to_owned()),
+            Required::Unreadable("no".to_owned()),
         ] {
             let every = checks.judged(&unnamed);
             assert_eq!((every.ci, every.by_required), (Ci::Failed, false));
@@ -847,29 +890,46 @@ mod tests {
     }
 
     /// #10785: a read of the required checks that failed is asked for again only where it may
-    /// pass by itself. One the forge refuses, or answers in a way purlis does not read, stands.
+    /// pass by itself. One the forge refuses, or answers in a way purlis does not read, stands, and
+    /// says its reason alone and what the person can do.
     #[test]
     fn required_checks_that_cannot_be_read_as_things_stand_are_told_from_those_not_read_yet() {
         use crate::forge::Failure;
+        let of = |read| Required::of(read, "o/r", "main");
         for passing in [Failure::Transport, Failure::RateLimited { reset: None }] {
-            let read = Required::of(Err(ForgeError::of(passing, "no answer")));
-            assert_eq!(read, Required::Unread);
+            let read = of(Err(ForgeError::of(passing, "no answer")));
+            assert_eq!((read.stands(), read), (None, Required::Unread));
+        }
+        for (standing, said) in [
+            (Failure::Forbidden, "HTTP 403: Resource not accessible"),
+            (Failure::NotFound, "HTTP 404: Not Found"),
+            (Failure::Auth, "HTTP 401: Bad credentials"),
+            (Failure::Unrecognised, "gh: Not Found (HTTP 404)"),
+        ] {
+            let doing = reading_required("o/r", "main");
+            let why = ForgeError::of(standing, format!("{doing} failed: {said}."));
+            let read = of(Err(why));
+            assert_eq!(read, Required::Refused(format!("{said}.")));
+            let sentence = format!(
+                "{said}. Merge it on the forge, or put that right and have the chat ask again"
+            );
+            assert_eq!(read.stands(), Some(sentence));
         }
         let shape = github_required(
             &[json!({"type": "required_status_checks", "parameters": {}})],
             None,
         );
-        for standing in [
-            ForgeError::of(Failure::Forbidden, "HTTP 403"),
-            ForgeError::of(Failure::NotFound, "HTTP 404"),
-            ForgeError::of(Failure::Auth, "HTTP 401"),
-            ForgeError::new("a full page of rules".to_owned()),
-            shape.expect_err("a rule in no known words").into(),
-        ] {
-            let why = standing.to_string();
-            assert_eq!(Required::of(Err(standing)), Required::Refused(why));
+        assert_eq!(
+            of(Ok(shape)).stands().as_deref(),
+            Some("GitHub gave a rule of required checks that lists none. Merge it on the forge")
+        );
+        let long = Required::Refused("x".repeat(4_000)).stands().unwrap();
+        assert!(long.ends_with("have the chat ask again"), "{long}");
+        assert!(long.chars().count() < 300, "{long}");
+        for read in [Required::Unnamed, Required::Named(Vec::new())] {
+            assert_eq!(of(Ok(read.clone())), read);
+            assert_eq!(read.stands(), None);
         }
-        assert_eq!(Required::of(Ok(None)), Required::Unnamed);
     }
 
     fn runs(list: &[(&str, Option<&str>)]) -> Checks {

@@ -293,8 +293,9 @@ pub struct MergeShown {
     /// **Whether which checks its base requires is not known now** (#10785): the row offers no
     /// press until purlis, which asks the forge again by itself, has read them.
     pub required_unread: bool,
-    /// **Why which checks its base requires can't be read as things stand** (#10785), written out
-    /// inertly: the row offers no press, and purlis does not ask by itself again.
+    /// **Why which checks its base requires can't be read as things stand, and what to do**
+    /// (#10785), written out inertly: the row offers no press, and purlis does not ask by itself
+    /// again.
     pub required_refused: Option<String>,
     /// The required checks still running or not reported, by name, written out inertly: while
     /// there is one, the row offers no press.
@@ -302,8 +303,12 @@ pub struct MergeShown {
     /// The required checks that failed, by name, written out inertly.
     pub failed: Vec<String>,
     /// The required checks passed by a status that does not say which app posted it, where the
-    /// rule names one (#10785), by name, written out inertly: GitHub confirms the app.
+    /// rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
+    /// `app_unchecked`.
     pub unconfirmed: Vec<String>,
+    /// **Whether GitHub would not confirm the app of those** (#10785): the sign-in purlis uses can
+    /// bypass the rule, so the row offers no press.
+    pub app_unchecked: bool,
     /// The checks that failed and are not required, by name, written out inertly: never the
     /// verdict.
     pub other_red: Vec<String>,
@@ -423,13 +428,11 @@ impl MergeShown {
             checks: judged.ci.word().to_owned(),
             by_required: judged.by_required,
             required_unread: facts.required == purlis_core::forge::checks::Required::Unread,
-            required_refused: match &facts.required {
-                purlis_core::forge::checks::Required::Refused(why) => Some(said_inertly(why)),
-                _ => None,
-            },
+            required_refused: facts.required.stands().as_deref().map(said_in_full),
             waiting: named(&judged.waiting),
             failed: named(&judged.failed),
             unconfirmed: named(&judged.unconfirmed),
+            app_unchecked: !facts.status_alone().is_empty(),
             other_red: named(&judged.other_red),
             changed: None,
             question: 0,
@@ -2368,7 +2371,8 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
         confirm: None,
     };
     // No press while a check its base requires has not passed yet, or which it requires is not
-    // known (#10785): the forge refuses the first, and purlis can't tell of the second.
+    // known (#10785): the forge refuses the first, and purlis can't tell of the second. Nor where
+    // a status alone passed one and the forge would not check whose it is.
     let offered = waits.held_back().is_none().then_some(press);
     Shown {
         session: waits.session,

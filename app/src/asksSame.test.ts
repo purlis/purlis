@@ -235,6 +235,7 @@ describe("identical requests from several chats", () => {
           required_unread: false,
           required_refused: null,
           unconfirmed: [],
+          app_unchecked: false,
           waiting: [],
           failed: [],
           other_red: [],

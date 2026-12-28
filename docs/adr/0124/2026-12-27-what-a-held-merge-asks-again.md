@@ -31,11 +31,18 @@ does not say which app posted it, so one of that name counts and the row says it
 confirmed: GitHub knows the app and holds the merge to it. Where the app's own check passed when the
 person was asked and only such a status does now, they are asked again.
 
+GitHub does not hold a merge to the app where the sign-in can bypass the rule: a ruleset of required
+checks that lets it, or classic protection not enforced for the admin it is. A chat can post a status
+itself, so there a status alone offers no press, and the row says why. It is read of the request's
+own base, from the rulesets that require checks: a bypass of another rule changes nothing. Where it
+could not be read, the press is offered as above.
+
 **A list that could not be read.** Where that may pass by itself (no answer, a spent budget, a fault
 on the forge's side), the press reads it once more and the watch reads it each round until it has
-it. Where it stands (the sign-in is refused, a full page of rules, a rule in words purlis does not
-know), nothing asks again by itself: the row says why and what to do, and the chat's asking again
-reads it again. Both offer no press.
+it. Where it stands, nothing asks again by itself and the row says why and what to do: merge it on
+the forge, and, where the forge refused the sign-in, which the person can put right, have the chat
+ask again after. A full page of rules or a rule in words purlis does not know is nobody's to put
+right from there, so the row does not say so. Both offer no press.
 
 **The guard is as it was.** What is held, the pin, whose ask it is and the forge's own rules are
 untouched, and every forge call still names the head.

@@ -990,6 +990,11 @@ pub struct Facts {
     /// loosening of the lock between the ask and the press asks again, even one that leaves the
     /// base covered (a new bypass actor keeps [`Ruleset::Protects`]).
     pub gaps: String,
+    /// **Whether the app's sign-in can bypass the rule that requires its base's checks**
+    /// ([`crate::forge::lock::Facts::skips_checks`], #10785): the forge then does not hold a merge
+    /// to the app a rule names, so a check only a status passed offers no press
+    /// ([`Facts::status_alone`]). `None` where the lock was not read.
+    pub skips_checks: Option<bool>,
     /// Who approves the ask's head on the forge: a person who is neither the request's author
     /// nor an app or a bot, by login ([`approves`], R-122). A review the forge did not give in
     /// time, or could not give whole, is no approval.
@@ -1120,20 +1125,24 @@ pub fn read_with(
                 Err(why) if facts.passing => Ruleset::NotYet(why),
                 Err(why) => Ruleset::Unknown(why),
             };
-            (covered, gaps_digest(&facts))
+            (covered, gaps_digest(&facts), facts.skips_checks(&base))
         })
     });
     let checks = checks
         .recv_timeout(left())
         .unwrap_or_else(|_| crate::forge::checks::Checks::unknown(late));
-    let (ruleset, gaps) = match ruleset.map(|read| read.recv_timeout(left())) {
-        None => (Ruleset::Unknown(LOCK_NOT_READ.to_owned()), String::new()),
-        Some(Ok(read @ (Ruleset::Protects | Ruleset::None, _))) => read,
-        Some(Ok((unread, _))) => (unread, String::new()),
-        Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new()),
+    let (ruleset, gaps, skips_checks) = match ruleset.map(|read| read.recv_timeout(left())) {
+        None => (
+            Ruleset::Unknown(LOCK_NOT_READ.to_owned()),
+            String::new(),
+            None,
+        ),
+        Some(Ok(read @ (Ruleset::Protects | Ruleset::None, ..))) => read,
+        Some(Ok((unread, _, skips))) => (unread, String::new(), skips),
+        Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new(), None),
     };
     let required = match required.map(|read| read.recv_timeout(left())) {
-        Some(Ok(read)) => crate::forge::checks::Required::of(read),
+        Some(Ok(read)) => crate::forge::checks::Required::of(read, path, &at.base),
         Some(Err(_)) | None => crate::forge::checks::Required::Unread,
     };
     let reviews = reviews.recv_timeout(left());
@@ -1150,6 +1159,7 @@ pub fn read_with(
             required,
             ruleset,
             gaps,
+            skips_checks,
             approved_by,
             reviews_read,
             squash: at.squash,
@@ -1587,7 +1597,8 @@ pub struct Running {
 impl Facts {
     /// **The digest of what these facts show the person** (the follow-up Q269 named): the
     /// title, the author, the checks' word and the names beside it (those waited for, those that
-    /// failed and those whose app is not confirmed, #10785), which checks the base requires, the
+    /// failed and those whose app is not confirmed, #10785, and whether the forge will confirm it),
+    /// which checks the base requires, the
     /// ruleset state, the lock's gaps ([`Facts::gaps`], #9480), who approves (by login, Q277) and
     /// **the act the press performs** (`act`), never when they were read. The window
     /// hands it back with a press, which acts only while the ask shows the same
@@ -1602,6 +1613,7 @@ impl Facts {
                 &judged.waiting,
                 &judged.failed,
                 &judged.unconfirmed,
+                &self.status_alone(),
                 &judged.other_red
             ]
         );
@@ -1711,14 +1723,11 @@ impl Waits {
             || self.asking.unread.contains(&Unread::Required)
     }
 
-    /// **Why which checks its base requires can't be read as things stand** (#10785), in the
-    /// forge's words or purlis's. No press is offered or performed, and nothing asks for them
-    /// again until the chat asks for the merge again.
-    pub fn required_refused(&self) -> Option<&str> {
-        match &self.facts.required {
-            crate::forge::checks::Required::Refused(why) => Some(why),
-            _ => None,
-        }
+    /// **Why which checks its base requires can't be read as things stand, and what to do**
+    /// (#10785, [`crate::forge::checks::Required::stands`]). No press is offered or performed, and
+    /// nothing asks for them again until the chat asks for the merge again.
+    pub fn required_refused(&self) -> Option<String> {
+        self.facts.required.stands()
     }
 
     /// **The checks its base requires that it waits for** (#10785): while there is one, no press
@@ -1728,20 +1737,26 @@ impl Waits {
     }
 
     /// **The refusal of every press while none is offered**: its required checks can't be read
-    /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), or it waits for
-    /// them ([`NotMerged::WaitsForChecks`]).
+    /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), it waits for
+    /// them ([`NotMerged::WaitsForChecks`]), or a status alone passed one and the forge would not
+    /// check whose it is ([`Facts::status_alone`]).
     pub fn held_back(&self) -> Option<NotMerged> {
         if let Some(why) = self.required_refused() {
-            return Some(NotMerged::RequiredRefused {
-                why: why.trim_end_matches(['.', ' ']).to_owned(),
-            });
+            return Some(NotMerged::RequiredRefused { why });
         }
         if self.required_unread() {
             return Some(NotMerged::RequiredUnread { act: self.act });
         }
         let waited = self.waits_for();
-        (!waited.is_empty()).then(|| NotMerged::WaitsForChecks {
-            checks: shown::named_all(&waited),
+        if !waited.is_empty() {
+            return Some(NotMerged::WaitsForChecks {
+                checks: shown::named_all(&waited),
+                act: self.act,
+            });
+        }
+        let alone = self.facts.status_alone();
+        (!alone.is_empty()).then(|| NotMerged::StatusAlone {
+            checks: shown::named_all(&alone),
             act: self.act,
         })
     }
@@ -1883,13 +1898,20 @@ pub enum NotMerged {
         .act.button()
     )]
     RequiredUnread { act: LandAs },
-    /// **Which checks its base requires can't be read as things stand** (#10785), in these words:
-    /// no press is offered, and purlis does not ask by itself again.
-    #[error(
-        "purlis can't read which checks its base requires, so nothing was done: {why}. Merge it on \
-         the forge, or put that right and have the chat ask again"
-    )]
+    /// **Which checks its base requires can't be read as things stand** (#10785), for this reason
+    /// and with what to do: no press is offered, and purlis does not ask by itself again.
+    #[error("purlis can't read which checks its base requires, so nothing was done: {why}")]
     RequiredRefused { why: String },
+    /// **A status alone passed a check whose rule names an app, and the app's sign-in can bypass
+    /// that rule** (#10785): the forge would not check which app posted it, and a chat can post a
+    /// status itself.
+    #[error(
+        "only a commit status passed {checks}, not the check of the app its rule names, so nothing \
+         was done. The sign-in purlis uses can bypass that rule, so the forge would not check which \
+         app posted it. {} is offered once the app's own check passes, or merge it on the forge",
+        .act.button()
+    )]
+    StatusAlone { checks: String, act: LandAs },
     /// **The press could not read a fact the person was asked of** (#10785): whether it changed
     /// is not known, so nothing was done, and what they were asked still stands.
     #[error(

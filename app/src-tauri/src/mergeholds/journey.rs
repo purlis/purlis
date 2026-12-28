@@ -116,6 +116,9 @@ struct Journey {
     required_fails: Mutex<u32>,
     /// Why the forge refuses to say which checks a base requires, where it does.
     required_refused: Mutex<Option<String>>,
+    /// Whether only a commit status, of no known app, passed `gate`, whose rule names an app, and
+    /// the sign-in can bypass that rule.
+    status_alone: Mutex<bool>,
     /// How many reads asked for the lock and for which checks the base requires.
     rules_read: Mutex<u32>,
 }
@@ -158,6 +161,7 @@ impl Journey {
             lock_fails: Mutex::default(),
             required_fails: Mutex::default(),
             required_refused: Mutex::default(),
+            status_alone: Mutex::default(),
             rules_read: Mutex::default(),
         }
     }
@@ -499,6 +503,15 @@ impl Project for Journey {
             *self.rules_read.lock().unwrap() += 1;
             if let Some(why) = self.required_refused.lock().unwrap().clone() {
                 read.facts.required = purlis_core::forge::checks::Required::Refused(why);
+            }
+            read.facts.skips_checks = Some(*self.status_alone.lock().unwrap());
+        }
+        if *self.status_alone.lock().unwrap() {
+            for check in &mut read.facts.checks.each {
+                check.app = None;
+            }
+            if let purlis_core::forge::checks::Required::Named(named) = &mut read.facts.required {
+                named.iter_mut().for_each(|one| one.app = Some(7));
             }
         }
         Ok(read)
@@ -1263,7 +1276,10 @@ fn required_checks_the_forge_refuses_to_give_are_not_polled_for_and_the_row_says
     assert_eq!(read(), before + 1, "the watch does not ask");
     assert_eq!(journey.offers(), ["dont-merge"]);
     let facts = &journey.row()["answer"]["facts"];
-    assert_eq!(facts["required_refused"], "GitHub answered 403");
+    assert_eq!(
+        facts["required_refused"],
+        "GitHub answered 403. Merge it on the forge, or put that right and have the chat ask again"
+    );
     assert_eq!(facts["required_unread"], false);
     assert!(journey.queued().is_empty(), "nothing was queued");
 
@@ -1272,6 +1288,37 @@ fn required_checks_the_forge_refuses_to_give_are_not_polled_for_and_the_row_says
     assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
     super::watched_once(&journey);
     assert_eq!(journey.offers(), ["merge", "dont-merge"]);
+}
+
+/// #10785: where a commit status alone passed a required check whose rule names an app, and the
+/// sign-in can bypass that rule, Enqueue is not offered and a press that comes all the same queues
+/// nothing and says why. The app's own check passing offers it again.
+#[test]
+fn a_status_alone_queues_nothing_where_the_sign_in_can_bypass_the_rule() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    *journey.status_alone.lock().unwrap() = true;
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    assert_eq!(journey.offers(), ["dont-merge"]);
+    let facts = &journey.row()["answer"]["facts"];
+    assert_eq!(facts["unconfirmed"], json!(["gate"]));
+    assert_eq!(facts["app_unchecked"], true);
+    let said = journey
+        .pressed_as_the_window(number, &head)
+        .expect_err("a chat can post a status itself");
+    assert!(said.contains("commit status"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+
+    *journey.status_alone.lock().unwrap() = false;
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    assert_eq!(journey.offers(), ["merge", "dont-merge"]);
+    assert_eq!(journey.row()["answer"]["facts"]["app_unchecked"], false);
 }
 
 /// #10785: a job no rule requires that turns red between Enqueue and its yes was not on the row

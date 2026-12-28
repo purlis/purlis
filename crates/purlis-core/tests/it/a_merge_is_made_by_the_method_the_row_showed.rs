@@ -61,6 +61,7 @@ fn facts(squash: bool) -> purlis_core::mergehold::Facts {
         read_at: 40,
         required: purlis_core::forge::checks::Required::Unnamed,
         reviews_read: true,
+        skips_checks: None,
     }
 }
 

@@ -14284,8 +14284,9 @@ export type MergeShown = {
 	 */
 	required_unread: boolean,
 	/**
-	 *  **Why which checks its base requires can't be read as things stand** (#10785), written out
-	 *  inertly: the row offers no press, and purlis does not ask by itself again.
+	 *  **Why which checks its base requires can't be read as things stand, and what to do**
+	 *  (#10785), written out inertly: the row offers no press, and purlis does not ask by itself
+	 *  again.
 	 */
 	required_refused: string | null,
 	/**
@@ -14297,9 +14298,15 @@ export type MergeShown = {
 	failed: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
-	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app.
+	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
+	 *  `app_unchecked`.
 	 */
 	unconfirmed: string[],
+	/**
+	 *  **Whether GitHub would not confirm the app of those** (#10785): the sign-in purlis uses can
+	 *  bypass the rule, so the row offers no press.
+	 */
+	app_unchecked: boolean,
 	/**
 	 *  The checks that failed and are not required, by name, written out inertly: never the
 	 *  verdict.

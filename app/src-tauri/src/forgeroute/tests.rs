@@ -6494,6 +6494,7 @@ fn a_chats_retarget_is_refused_through_the_route_and_the_planes_merge_holds() {
         read_at: 40,
         required: purlis_core::forge::checks::Required::Unnamed,
         reviews_read: true,
+        skips_checks: None,
     };
     held.merge_holds().raised_for_a_test(
         4,
