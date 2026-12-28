@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -129,8 +129,8 @@ struct Echo {
     held: Arc<AtomicBool>,
     /// What it says the host after this one opens a route by.
     kept: Arc<Mutex<Option<serde_json::Value>>>,
-    /// Which process it was told uses which route.
-    used: Arc<Mutex<Vec<(u32, String)>>>,
+    /// Which process, of a chat of which project, it was told uses which route.
+    used: Arc<Mutex<Vec<(PathBuf, u32, String)>>>,
     /// The programs it was told are ended, as it swept.
     ended: Arc<Mutex<Vec<u32>>>,
 }
@@ -172,8 +172,9 @@ impl Compose for Echo {
         }
     }
 
-    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
-        self.used.lock().unwrap().push((process, kept.to_string()));
+    fn notes_who_uses_its_route(&self, project: &Path, kept: &serde_json::Value, process: u32) {
+        let used = (project.to_owned(), process, kept.to_string());
+        self.used.lock().unwrap().push(used);
     }
 
     fn sweeps_routes(&self, projects: &[&Path], ended: &[u32]) {
@@ -1029,7 +1030,9 @@ async fn the_program_of_a_chat_with_a_forge_route_is_named_as_what_uses_it() {
         .find(|one| one.confined.is_some())
         .and_then(|one| one.process)
         .expect("it runs");
-    assert_eq!(used, [(process, "{\"sentinel\":\"its own\"}".to_owned())]);
+    let project = service.project.path().to_owned();
+    let route = "{\"sentinel\":\"its own\"}".to_owned();
+    assert_eq!(used, [(project, process, route)]);
 }
 
 /// The other way round: a chat whose confinement will not stand again keeps no route either.

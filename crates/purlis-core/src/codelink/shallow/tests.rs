@@ -642,6 +642,31 @@ fn a_refused_take_puts_back_only_the_full_names_the_shallow_file_held() {
     );
 }
 
+/// #10490: an update's `fetch --depth=1` may cut a commit while a take is under way. A take then
+/// refused takes out the lines it added, and the update's stays: without it that commit's history
+/// would end in one that is missing.
+#[test]
+fn a_refused_take_keeps_the_cut_an_update_beside_it_added() {
+    let world = World::new();
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let held = format!("{:040x}", 7);
+    std::fs::write(world.shallow_file(), format!("{held}\n")).unwrap();
+    let recorded = super::record(&runner, &[world.tip()]).unwrap();
+    let theirs = format!("{:040x}", 8);
+    let now = std::fs::read_to_string(world.shallow_file()).unwrap();
+    assert_eq!(now, format!("{held}\n{}\n", world.tip()));
+    std::fs::write(world.shallow_file(), format!("{now}{theirs}\n")).unwrap();
+
+    recorded.ended(&runner, false);
+
+    assert_eq!(
+        std::fs::read_to_string(world.shallow_file()).unwrap(),
+        format!("{held}\n{theirs}\n")
+    );
+    assert!(!runner.join(".git/shallow.lock").exists());
+}
+
 /// The file a refused take puts back is no wider open than git makes one, whatever stood there.
 #[cfg(unix)]
 #[test]

@@ -130,20 +130,15 @@ export function OlderRunners({
                       variant="ghost"
                       size="sm"
                       data-removes={one.runner}
-                      aria-label={
-                        going ? `Removing runner ${one.runner}` : `Remove runner ${one.runner}`
-                      }
-                      aria-disabled={removing !== undefined}
-                      onPress={
-                        removing !== undefined
-                          ? undefined
-                          : () => {
-                              from.current = one.runner;
-                              setAsk({ of: one, step: "first" });
-                            }
-                      }
+                      aria-label={`Remove runner ${one.runner}`}
+                      pending={going}
+                      unavailable={removing !== undefined}
+                      onPress={() => {
+                        from.current = one.runner;
+                        setAsk({ of: one, step: "first" });
+                      }}
                     >
-                      {going ? "Removing…" : "Remove…"}
+                      Remove…
                     </Button>
                   )}
                 </RowTrail>

@@ -32,7 +32,7 @@
 //!
 //! The window's alone (`ui::WINDOW_ONLY`): the view links to runners on the person's machine.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
@@ -1127,6 +1127,107 @@ pub struct RunnerAsked {
     /// It stopped with what its chats left, so it stays with its home until the person brings their
     /// conversations back or discards them ([`purlis_core::pools::DrainLook::Held`], #4633).
     pub held: bool,
+    /// **The chats whose conversations keep it held, by why** (#10753), as the last try to carry
+    /// them found it. Empty where it is not held, or none was tried since the app started.
+    pub not_carried: Vec<NotCarriedChats>,
+}
+
+/// **The chats of a held runner whose conversations could not be carried for one reason**
+/// (#10753).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NotCarriedChats {
+    pub why: NotCarriedWhy,
+    /// Their names, as this window's projects have them.
+    pub chats: Vec<String>,
+    /// How many more there are that no open project has a record of.
+    pub unnamed: u32,
+}
+
+/// **Why a conversation could not be carried to its pool's runner** (#10753).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, specta::Type)]
+#[serde(tag = "why", rename_all = "snake_case")]
+pub enum NotCarriedWhy {
+    /// A chat ran on one of the two runners without the sandbox, or may have.
+    WithoutTheSandbox,
+    /// The two runners run as different users.
+    AnotherUser,
+    /// opencode's, which only its own import reads.
+    Opencode,
+    /// The pool's runner does not keep the profile it is of.
+    NoProfile { profile: Option<String> },
+    /// The pool's runner has another conversation in its place.
+    Differs,
+    /// It could not be written there.
+    NotWritten,
+}
+
+/// What a held runner's Notice says of `left`, each conversation by its chat's name in `names`,
+/// which are by conversation.
+#[cfg(unix)]
+pub fn not_carried_said(
+    left: &purlis_core::pools::NotCarried,
+    names: &BTreeMap<String, String>,
+) -> Vec<NotCarriedChats> {
+    use purlis_core::dockerpool::NotCopied;
+    use purlis_core::pools::NoCarry;
+    let mut by_why: BTreeMap<NotCarriedWhy, (BTreeSet<String>, BTreeSet<&str>)> = BTreeMap::new();
+    let rule = left.rule.map(|rule| match rule {
+        NoCarry::WithoutTheSandbox => NotCarriedWhy::WithoutTheSandbox,
+        NoCarry::AnotherUser => NotCarriedWhy::AnotherUser,
+    });
+    if let Some(rule) = &rule {
+        by_why.entry(rule.clone()).or_default();
+    }
+    for one in &left.left {
+        let why = rule.clone().unwrap_or_else(|| match one.why {
+            NotCopied::Opencode => NotCarriedWhy::Opencode,
+            NotCopied::NoProfile => NotCarriedWhy::NoProfile {
+                profile: one.profile.clone(),
+            },
+            NotCopied::Differs => NotCarriedWhy::Differs,
+            NotCopied::NotWritten | NotCopied::OnlyRead => NotCarriedWhy::NotWritten,
+        });
+        let (named, unnamed) = by_why.entry(why).or_default();
+        match one.id.as_deref().map(|id| (id, names.get(id))) {
+            Some((_, Some(name))) => {
+                named.insert(shown_safely(name));
+            }
+            Some((id, None)) => {
+                unnamed.insert(id);
+            }
+            None => {}
+        }
+    }
+    by_why
+        .into_iter()
+        .map(|(why, (chats, unnamed))| NotCarriedChats {
+            why,
+            chats: chats.into_iter().collect(),
+            unnamed: u32::try_from(unnamed.len()).unwrap_or(u32::MAX),
+        })
+        .collect()
+}
+
+/// **Each chat the projects of `held` know, by its conversation** (#10753): those closed, and those
+/// still in the strip, ended or not.
+#[cfg(unix)]
+fn names_by_conversation(held: &[std::sync::Arc<crate::planes::Held>]) -> BTreeMap<String, String> {
+    let mut names = BTreeMap::new();
+    for project in held {
+        for closed in purlis_core::chatrecords::every(project.root()) {
+            if let Some(id) = closed.chat.and_then(|chat| chat.resume) {
+                names.insert(id.as_str().to_owned(), closed.title);
+            }
+        }
+        for one in project.chats().open_now() {
+            if let Some(id) = crate::dispatches::conversation_of(project, one.session)
+                && let Some(name) = project.chats().shown_name(one.session)
+            {
+                names.insert(id, name);
+            }
+        }
+    }
+    names
 }
 
 /// **Everything the window has open**, in one walk of the projects it holds: each chat and
@@ -1438,12 +1539,13 @@ pub async fn device_runner(
     let (_, _, open) = what_is_open(&planes);
     #[cfg(unix)]
     {
+        let projects = planes.every_held();
         crate::answer("device_runner", "asking a runner how it is", move || {
             let name = format!("{pool}/{runner}");
             asking().once(
                 &name,
                 WAITS_AT_MOST,
-                || ask_runner(&pool, &runner, &name, &open),
+                || ask_runner(&pool, &runner, &name, &open, &projects),
                 || Ok(unanswered(contacts().last(&name))),
             )
         })
@@ -1469,6 +1571,7 @@ pub fn unanswered(last: Option<u64>) -> RunnerAsked {
         holds: NotOpenHere::default(),
         ran_this_week: None,
         held: false,
+        not_carried: Vec::new(),
     }
 }
 
@@ -1479,6 +1582,7 @@ fn ask_runner(
     runner: &str,
     name: &str,
     open: &OpenHere,
+    projects: &[std::sync::Arc<crate::planes::Held>],
 ) -> Result<RunnerAsked, String> {
     let config = purlis_core::machine::config_root()
         .ok_or_else(|| "There is no config home on this machine.".to_owned())?;
@@ -1496,6 +1600,12 @@ fn ask_runner(
             && ran.as_ref().is_ok_and(|ran| {
                 purlis_core::pools::drain_look(&kept, *ran) == purlis_core::pools::DrainLook::Held
             });
+    // Its chats are looked up by name only where some are left to name.
+    let not_carried = held
+        .then(|| crate::poolfollow::not_carried_by(&config, pool, runner))
+        .flatten()
+        .map(|left| not_carried_said(&left, &names_by_conversation(projects)))
+        .unwrap_or_default();
     let asked = answered(
         ran.map(|ran| ran.running),
         || {
@@ -1524,6 +1634,7 @@ fn ask_runner(
     Ok(RunnerAsked {
         ran_this_week: Some(u32::try_from(ran).unwrap_or(u32::MAX)),
         held,
+        not_carried,
         holds: not_open_here(&asked.holds, open, pool),
         standing: asked.standing,
         link: asked.link,

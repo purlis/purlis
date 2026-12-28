@@ -328,6 +328,7 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
@@ -340,6 +341,7 @@ mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
@@ -5781,6 +5783,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({
@@ -6005,6 +6010,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

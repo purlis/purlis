@@ -19,6 +19,7 @@ import { TaskQuietNotice } from "./TaskQuietNotice";
 import { ModeDiffersNotice } from "./ModeDiffersNotice";
 import { SignInNeededNotice } from "./SignInNeededNotice";
 import { MemoryEndedNotice } from "./MemoryEndedNotice";
+import { DiskFullNotice } from "./DiskFull";
 import { UndeclaredProgramNotice } from "./UndeclaredProgramNotice";
 import { LockOpenNotice } from "./LockOpenNotice";
 import { PersonaGrantsNotice } from "./PersonaGrantsNotice";
@@ -501,6 +502,8 @@ export function ChatNotices({
       <UndeclaredProgramNotice plane={plane} session={session} />
       {/* A process of its its runner ended for want of memory (#10429). */}
       <MemoryEndedNotice plane={plane} session={session} />
+      {/* The disk this task works on is almost full (#9010). */}
+      <DiskFullNotice plane={plane} session={session} />
       {/* A repo its route was given whose lock is open (G12b, #7208): once a day per repo. */}
       <LockOpenNotice plane={plane} session={session} />
       {/* An extension's offer of its view about this chat (#4769): one quiet note. */}

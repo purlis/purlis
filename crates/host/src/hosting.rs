@@ -162,12 +162,12 @@ pub trait Compose: Send + Sync + 'static {
         }
     }
 
-    /// **Told that `process`, a chat's program, uses the route `kept` opens again**
-    /// ([`Beside::keeps_its_route`]), as it is first kept past this host (#10603): between this
-    /// host's crash and the next one's start only that program runs, and a sweep by another purlis
-    /// is to leave its route. Blocking.
-    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
-        let _ = (kept, process);
+    /// **Told that `process`, the program of a chat of the project at `project`, uses the route
+    /// `kept` opens again** ([`Beside::keeps_its_route`]), as it is first kept past this host
+    /// (#10603): between this host's crash and the next one's start only that program runs, and a
+    /// sweep by another purlis is to leave its route. Blocking.
+    fn notes_who_uses_its_route(&self, project: &Path, kept: &serde_json::Value, process: u32) {
+        let _ = (project, kept, process);
     }
 
     /// **Removes what routes of ended chats left on disk** (#10465), once this host has taken back

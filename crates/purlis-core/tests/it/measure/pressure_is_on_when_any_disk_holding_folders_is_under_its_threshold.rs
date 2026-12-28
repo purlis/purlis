@@ -82,6 +82,29 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
 }
 
 #[test]
+fn a_small_disk_is_held_to_its_own_limits_and_says_its_own_step() {
+    // D-DISK-7: 40 GB is low under 10, and its step is 2. 12 GB free there is room enough.
+    let disks = two_disks(12 * GB, 40 * GB, 120 * GB, 1_000 * GB);
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let worker = worker_on(&disks, &clock);
+    then_idle(&clock, || worker.swept(&both_lanes(), &[]));
+    let alpha = || {
+        worker
+            .disks()
+            .disks
+            .into_iter()
+            .find(|disk| disk.mount == disks.alpha.display().to_string())
+            .expect("alpha's disk")
+    };
+    assert_eq!(alpha().pressure, Pressure::Off, "12 GB of 40 GB is not low");
+    assert_eq!(alpha().hysteresis, 2e9, "the step the window reads");
+
+    disks.volumes.set_free(&disks.alpha, 9 * GB);
+    advance_to_its_due(&clock, MINUTE);
+    assert_eq!(alpha().pressure, Pressure::On { threshold: 10e9 });
+}
+
+#[test]
 fn an_unreadable_disk_never_reads_as_plenty_of_space() {
     // Fails closed: a disk whose free space cannot be read keeps its last reading and its
     // pressure, and one never read is not shown at all, never as a disk with room.

@@ -2651,9 +2651,10 @@ struct Shared {
     runner_log: Mutex<crate::runnerlog::RunnerLog>,
     /// How many starts are waiting, off the hold's lock, for the runner to come back (#4415).
     holds_waiting: AtomicUsize,
-    /// Who logs each skill run that runner's log says started or ended, by the project's id: each
-    /// project held on it in the runner's own checkout (SK-20b, #3084).
-    skill_runs: Mutex<HashMap<String, crate::host::SkillRunsHeard>>,
+    /// Who logs each skill run that runner's log says started or ended, and tells what its looks
+    /// found (#10542), by the project's id: each project held on it in the runner's own checkout
+    /// (SK-20b, #3084).
+    skill_runs: Mutex<HashMap<String, crate::host::RunnerLinesHeard>>,
     /// This machine's config home, where how far each project logged its runner's skill runs is
     /// kept (#4219, [`purlis_core::runnercursors`]): none, and the link reads on from the log's
     /// end and keeps nothing, as before. The pairing of the runner a forge stream comes from is
@@ -2663,6 +2664,9 @@ struct Shared {
     skill_lines: Mutex<SkillLines>,
     /// Logs each skill line, and keeps how far, one at a time in the order they were read.
     skill_logger: Mutex<Option<std::sync::mpsc::Sender<SkillLogged>>>,
+    /// The projects a line was told to and not kept by, by id: how far each was told stays before
+    /// that line, and its next hold is told from there again (#10542).
+    behind: Arc<Mutex<std::collections::HashSet<String>>>,
     /// **The Start each program was started for** (#7864), by its id, until a view of it is
     /// first drawn: a pane attaches after the start that made it has returned, so its
     /// `view_first_frame` is told its Start here, and only the first view drawn of it is.
@@ -2707,26 +2711,40 @@ impl Shared {
     }
 }
 
-/// **The skill lines a link to a pool's runner read** (#4219): the newest
-/// [`MOST_SKILL_LINES_HELD`] of them, so a project held on the link after they came is told those
-/// past where it last logged, and the `seq` up to which each project held on it was told.
+/// **The skill lines a link to a pool's runner read** (#4219), and those of what its looks found in
+/// a chat's folders (#10542), told and counted as a skill line is: the newest
+/// [`MOST_SKILL_LINES_HELD`] of the one and [`MOST_FINDINGS_HELD`] of the other, so a project held
+/// on the link after they came is told those past where it last logged, and the `seq` up to which
+/// each project held on it was told.
 #[derive(Default)]
 struct SkillLines {
-    heard: std::collections::VecDeque<(u64, purlis_core::skilluse::relayed::Relayed)>,
+    heard: std::collections::VecDeque<(u64, purlis_core::runnerlines::RunnerLine)>,
+    /// What looks found, and the gaps one may have been in, apart from the skill runs: no number
+    /// of those lets go of one.
+    found: std::collections::VecDeque<(u64, purlis_core::runnerlines::RunnerLine)>,
     told_up_to: HashMap<String, u64>,
     /// The newest `seq` let go of to keep [`MOST_SKILL_LINES_HELD`]: a project whose cursor is
     /// below it missed lines, which is said ([`crate::runnerlog::RunnerLog::let_go`]).
     let_go_up_to: u64,
+    /// The same of the findings, to keep [`MOST_FINDINGS_HELD`]: told as a gap in the log is.
+    findings_let_go_up_to: u64,
 }
 
 /// The most skill lines a link holds for a project held on it after they came.
 const MOST_SKILL_LINES_HELD: usize = 1024;
 
-/// One line for the link's logger: told to a project's logger, then how far it was told kept.
+/// The most findings a link holds so. Fewer, as one may carry many paths.
+const MOST_FINDINGS_HELD: usize = 256;
+
+/// One line for the link's logger: told to a project's logger, then how far it was told kept,
+/// where it kept what it was told.
+#[derive(Default)]
 struct SkillLogged {
+    /// A project told from its kept cursor again from here on ([`Shared::behind`]).
+    again: Option<String>,
     tell: Option<(
-        crate::host::SkillRunsHeard,
-        purlis_core::skilluse::relayed::Relayed,
+        crate::host::RunnerLinesHeard,
+        purlis_core::runnerlines::RunnerLine,
     )>,
     keep: Option<KeptCursor>,
 }
@@ -2762,12 +2780,28 @@ impl Shared {
         let mut logger = lock(&self.skill_logger);
         let sender = logger.get_or_insert_with(|| {
             let (sender, lines) = std::sync::mpsc::channel::<SkillLogged>();
+            let behind = Arc::clone(&self.behind);
             std::thread::spawn(move || {
                 for line in lines {
-                    if let Some((tell, run)) = &line.tell {
-                        tell(None, run);
+                    if let Some(project) = &line.again {
+                        lock(&behind).remove(project);
                     }
-                    if let Some(kept) = &line.keep
+                    if let Some((tell, run)) = &line.tell
+                        && let Err(why) = tell(None, run)
+                    {
+                        tracing::warn!(
+                            "purlis: a line of a runner's log was not kept ({why}); it is told \
+                             again at the project's next hold"
+                        );
+                        if let Some(kept) = &line.keep {
+                            lock(&behind).insert(kept.project.clone());
+                        }
+                    }
+                    let keep = line
+                        .keep
+                        .as_ref()
+                        .filter(|kept| !lock(&behind).contains(&kept.project));
+                    if let Some(kept) = keep
                         && let Err(why) = purlis_core::runnercursors::keep(
                             &kept.config,
                             &kept.device,
@@ -2788,9 +2822,10 @@ impl Shared {
         }
     }
 
-    /// **`project` is held on the link, its runs told to `tell`** ([`HostLink::hear_skill_runs`]):
-    /// the lines held past its kept cursor first, and each read after.
-    fn hand_off(&self, project: &str, tell: crate::host::SkillRunsHeard) {
+    /// **`project` is held on the link, its runs told to `tell`** ([`HostLink::hear_runner_lines`]):
+    /// the lines held past its kept cursor first, and each read after. One held already is told
+    /// those again only where it did not keep one ([`Shared::behind`]).
+    fn hand_off(&self, project: &str, tell: crate::host::RunnerLinesHeard) {
         let shared = self;
         let (device, began_at) = {
             let log = lock(&shared.runner_log);
@@ -2806,36 +2841,48 @@ impl Shared {
         let from = kept.unwrap_or(began_at);
         // Held before the project is, as a line read takes it first (see `Shared::skill_line`).
         let mut lines = lock(&shared.skill_lines);
-        if lock(&shared.skill_runs)
+        let already = lock(&shared.skill_runs)
             .insert(project.to_owned(), Arc::clone(&tell))
-            .is_some()
-        {
+            .is_some();
+        let again = lock(&shared.behind).contains(project);
+        if already && !again {
             return;
         }
         let keep = |seq: u64| KeptCursor::of(config.as_deref(), device.as_deref(), project, seq);
-        let mut logged: Vec<SkillLogged> = lines
+        let gap = (
+            lines.findings_let_go_up_to,
+            purlis_core::runnerlines::RunnerLine::Missed,
+        );
+        let mut past: Vec<&(u64, purlis_core::runnerlines::RunnerLine)> = lines
             .heard
             .iter()
+            .chain(&lines.found)
+            .chain([&gap])
             .filter(|(seq, _)| *seq > from)
-            .map(|(seq, run)| SkillLogged {
-                tell: Some((Arc::clone(&tell), run.clone())),
-                keep: keep(*seq),
-            })
             .collect();
+        past.sort_by_key(|(seq, _)| *seq);
+        // A project with no cursor kept starts one where the link came up, before its first line
+        // is told, so one it does not keep is read again by a later link; one with a cursor keeps
+        // it again, so its runner counts as kept now and its cursors go after those of a runner
+        // nothing holds (#5657).
+        let mut logged = vec![SkillLogged {
+            again: again.then(|| project.to_owned()),
+            tell: None,
+            keep: keep(from),
+        }];
+        logged.extend(past.into_iter().map(|(seq, run)| SkillLogged {
+            again: None,
+            tell: Some((Arc::clone(&tell), run.clone())),
+            keep: keep(*seq),
+        }));
         // Lines past its cursor this link let go of before it was held: said, never skipped in
         // silence.
         let missed = lines.let_go_up_to > from;
-        let up_to = lines.heard.back().map_or(from, |(seq, _)| from.max(*seq));
+        let up_to = [lines.heard.back(), lines.found.back()]
+            .into_iter()
+            .flatten()
+            .fold(from, |up_to, (seq, _)| up_to.max(*seq));
         lines.told_up_to.insert(project.to_owned(), up_to);
-        // A project with no cursor kept starts one where the link came up; one with a cursor
-        // keeps it again, so its runner counts as kept now and its cursors go after those of a
-        // runner nothing holds (#5657).
-        if logged.is_empty() {
-            logged.push(SkillLogged {
-                tell: None,
-                keep: keep(from),
-            });
-        }
         // Handed to the logger before a line read after this can be: its keep never comes after
         // a later one's.
         shared.log(logged);
@@ -2847,13 +2894,13 @@ impl Shared {
 
     /// **A skill line of the runner's log came, read at `seq`** (#4219): held for a project held
     /// on the link later, and told to each held on it now that was not told it.
-    fn skill_line(&self, seq: u64, run: purlis_core::skilluse::relayed::Relayed) {
+    fn skill_line(&self, seq: u64, run: purlis_core::runnerlines::RunnerLine) {
         let device = lock(&self.runner_log).now().device;
         let config = lock(&self.cursors).clone();
         // Taken before the projects, as a project's hand-off takes it before it is held: a line
         // is either held for its hand-off or told it here, never neither.
         let mut lines = lock(&self.skill_lines);
-        let tells: Vec<(String, crate::host::SkillRunsHeard)> = lock(&self.skill_runs)
+        let tells: Vec<(String, crate::host::RunnerLinesHeard)> = lock(&self.skill_runs)
             .iter()
             .map(|(project, tell)| (project.clone(), Arc::clone(tell)))
             .collect();
@@ -2868,14 +2915,24 @@ impl Shared {
             }
             *up_to = seq;
             logged.push(SkillLogged {
+                again: None,
                 tell: Some((tell, run.clone())),
                 keep: KeptCursor::of(config.as_deref(), device.as_deref(), &project, seq),
             });
         }
-        lines.heard.push_back((seq, run));
+        if matches!(run, purlis_core::runnerlines::RunnerLine::SkillRun(_)) {
+            lines.heard.push_back((seq, run));
+        } else {
+            lines.found.push_back((seq, run));
+        }
         while lines.heard.len() > MOST_SKILL_LINES_HELD {
             if let Some((gone, _)) = lines.heard.pop_front() {
                 lines.let_go_up_to = gone;
+            }
+        }
+        while lines.found.len() > MOST_FINDINGS_HELD {
+            if let Some((gone, _)) = lines.found.pop_front() {
+                lines.findings_let_go_up_to = gone;
             }
         }
         drop(lines);
@@ -4934,7 +4991,8 @@ impl HostLink {
     }
 
     /// Tell `tell` each skill run the log of the runner this link is relayed to says started or
-    /// ended, for `project`, held there in the runner's own checkout (SK-20b, #3084), from now on.
+    /// ended, for `project`, held there in the runner's own checkout (SK-20b, #3084), and what its
+    /// looks found in a chat's folders (#10542), from now on.
     ///
     /// **From where this window last logged them** (#4219): the lines the link read past the
     /// project's kept cursor, those its runner wrote while no window read its log among them, are
@@ -4945,7 +5003,7 @@ impl HostLink {
     /// from its cursor. They go, unsaid, only where no hold comes before the runner is made
     /// again (its log goes with its home) or ever. Reading them sooner would mean a link, and a
     /// hold that wakes an idle runner (#4403), for each project at every window start.
-    pub(crate) fn hear_skill_runs(&self, project: &str, tell: crate::host::SkillRunsHeard) {
+    pub(crate) fn hear_runner_lines(&self, project: &str, tell: crate::host::RunnerLinesHeard) {
         self.shared.hand_off(project, tell);
     }
 
@@ -5861,14 +5919,21 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 let taken = lock(&shared.runner_log).heard(&event);
                 // A runner chat's skill run, logged in this machine's plane (SK-20b, #3084):
                 // once, as its line is first taken, by the link's logger, in turn, off the
-                // runtime, as it writes a file, and how far kept (#4219).
-                if taken && let Some(run) = purlis_core::skilluse::relayed::Relayed::of(&event) {
-                    shared.skill_line(event.seq, run);
+                // runtime, as it writes a file, and how far kept (#4219). What a look there found in
+                // a chat's folders is told the same way (#10542).
+                if taken && let Some(line) = purlis_core::runnerlines::RunnerLine::of(&event) {
+                    shared.skill_line(event.seq, line);
                 }
             }
             Told::Pushed(Pushed::Missed {
                 device, resumes_at, ..
-            }) => lock(&shared.runner_log).missed(&device, resumes_at),
+            }) => {
+                let last = lock(&shared.runner_log).missed(&device, resumes_at);
+                // What a look found may have been among them: told as a finding is (#10542).
+                if let Some(last) = last {
+                    shared.skill_line(last, purlis_core::runnerlines::RunnerLine::Missed);
+                }
+            }
             Told::Pushed(Pushed::LinkDown {
                 why,
                 key_changed,
@@ -6064,7 +6129,7 @@ pub struct HostedSessions {
     sent: Arc<crate::runnercode::Sent>,
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
-    skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
+    skill_runs: Arc<Mutex<Option<crate::host::RunnerLinesHeard>>>,
     /// The project's permission asks, as this machine's host holds them (#9756).
     asks: Arc<crate::hostedasks::AsksInTheHost>,
 }
@@ -6882,7 +6947,7 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
     // A runner that keeps the project in its own checkout logs its chats' skill runs there: the
     // window logs them here from its log (#3084). One on this machine's disk logs them here.
     if *kept_on_the_runner && let Some(tell) = lock(skill_runs).clone() {
-        link.hear_skill_runs(&project, tell);
+        link.hear_runner_lines(&project, tell);
     }
     link.when_reconnecting(Arc::clone(reconnects));
     // A runner holds it where it keeps its projects, `<data>/projects/<project id>`, and is sent
@@ -7316,7 +7381,7 @@ struct Holding {
     /// What the runner held of each repository after the window last sent it.
     sent: Arc<crate::runnercode::Sent>,
     /// Who logs the skill runs of the project's chats there (#3084).
-    skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
+    skill_runs: Arc<Mutex<Option<crate::host::RunnerLinesHeard>>>,
 }
 
 /// A project the session host saves for the window (#2002): asked for once the link is ready,
@@ -8720,7 +8785,7 @@ impl SessionHost for HostedSessions {
 
     /// Told to each link the project is held on in a runner's own checkout from its next hold
     /// ([`held_on`]): a pool's runner is told this as it is made, before its first chat.
-    fn when_skill_runs_heard(&self, tell: crate::host::SkillRunsHeard) {
+    fn when_runner_lines_heard(&self, tell: crate::host::RunnerLinesHeard) {
         *lock(&self.skill_runs) = Some(Arc::clone(&tell));
         // And to the link it is held on now, where it is held already: no hold comes for it.
         if !self.kept_on_the_runner {
@@ -8731,7 +8796,7 @@ impl SessionHost for HostedSessions {
             && let Ok(link) = self.connection.of_project(&self.root, Duration::ZERO)
             && link.id == on
         {
-            link.hear_skill_runs(&project, tell);
+            link.hear_runner_lines(&project, tell);
         }
     }
 

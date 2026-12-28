@@ -369,40 +369,59 @@ fn over_the_link(
     Ok((Box::new(doors), reopened))
 }
 
-/// **The folders `kept` names, this process's from now on**: each a folder purlis made in the one
-/// place it makes them, never a link and never anywhere else, whatever `kept` says.
-fn taken_over(kept: &Kept, again: &Again<'_>) -> Result<Vec<PathBuf>, String> {
-    let not_its_own = |at: &Path| format!("{} is not a folder of its route", at.display());
-    let named = |at: &Path| at.file_name()?.to_str().map(str::to_owned);
-    let is_a_run = named(&kept.dir)
-        .as_deref()
+fn not_its_own(at: &Path) -> String {
+    format!("{} is not a folder of its route", at.display())
+}
+
+/// `at`, where it is a real folder and no link.
+fn a_real_folder(at: &Path) -> Result<&Path, String> {
+    let is_one = std::fs::symlink_metadata(at).is_ok_and(|found| found.is_dir());
+    is_one.then_some(at).ok_or_else(|| not_its_own(at))
+}
+
+/// The run's folder `kept` names: one purlis made in `routes`, the one place it makes them, never a
+/// link and never anywhere else, whatever `kept` says.
+fn its_run_folder<'a>(kept: &'a Kept, routes: &Path) -> Result<&'a Path, String> {
+    let is_a_run = kept
+        .dir
+        .file_name()
+        .and_then(|name| name.to_str())
         .and_then(forgewire::pid_of_route_folder);
-    if kept.dir.parent() != Some(again.routes)
+    if kept.dir.parent() != Some(routes)
         || is_a_run.is_none()
         || kept.socket.parent() != Some(kept.dir.as_path())
     {
         return Err(not_its_own(&kept.dir));
     }
+    a_real_folder(&kept.dir)
+}
+
+/// The same for the wire folder `kept` names, if any, of the project at `root`, with no link on the
+/// way to it either.
+fn its_wire_folder<'a>(kept: &'a Kept, root: &Path) -> Result<Option<&'a Path>, String> {
+    let Some(wire) = &kept.wire else {
+        return Ok(None);
+    };
+    if !is_a_wire_folder_of(wire, root) {
+        return Err(not_its_own(wire));
+    }
+    crate::contain::no_link_on_the_way(root, wire).map_err(|why| why.to_string())?;
+    a_real_folder(wire).map(Some)
+}
+
+/// **The folders `kept` names, this process's from now on** ([`its_run_folder`],
+/// [`its_wire_folder`]).
+fn taken_over(kept: &Kept, again: &Again<'_>) -> Result<Vec<PathBuf>, String> {
+    let run = its_run_folder(kept, again.routes)?;
     let mut folders = Vec::new();
     let mut take = |at: &Path| -> Result<(), String> {
-        let is_one = std::fs::symlink_metadata(at).is_ok_and(|found| found.is_dir());
-        if !is_one {
-            return Err(not_its_own(at));
-        }
         forgewire::note_held(at).map_err(|why| why.to_string())?;
         folders.push(at.to_path_buf());
         Ok(())
     };
-    let taken = take(&kept.dir).and_then(|()| match &kept.wire {
-        Some(wire) => {
-            if !is_a_wire_folder_of(wire, again.root) {
-                return Err(not_its_own(wire));
-            }
-            crate::contain::no_link_on_the_way(again.root, wire).map_err(|why| why.to_string())?;
-            take(wire)
-        }
-        None => Ok(()),
-    });
+    let taken = take(run)
+        .and_then(|()| its_wire_folder(kept, again.root))
+        .and_then(|wire| wire.map_or(Ok(()), &mut take));
     if let Err(why) = taken {
         // What was taken before it is this chat's own, and goes now: no route is opened in it.
         drop(Folders(folders));
@@ -413,13 +432,29 @@ fn taken_over(kept: &Kept, again: &Again<'_>) -> Result<Vec<PathBuf>, String> {
 
 /// **Notes that `process`, the chat's program, uses the route `kept` opens again** (#10603), in each
 /// of its folders: the program outlives a crash of its host, so no sweep before the next one starts
-/// takes them. `kept` is what this process composed. Blocking.
-pub fn note_used(kept: &serde_json::Value, process: u32) -> io::Result<()> {
+/// takes them. `kept` is what this process composed for a chat of the project at `root`, and `routes`
+/// is where every run's route is made. Nothing is written unless both are folders the next host
+/// would take over: none is a link, or reached through one (#10781). Blocking.
+pub fn note_used(
+    routes: &Path,
+    root: &Path,
+    kept: &serde_json::Value,
+    process: u32,
+) -> io::Result<()> {
     let kept = Kept::read(kept).map_err(io::Error::other)?;
-    for folder in std::iter::once(&kept.dir).chain(&kept.wire) {
+    let run = its_run_folder(&kept, routes).map_err(io::Error::other)?;
+    let wire = its_wire_folder(&kept, root).map_err(io::Error::other)?;
+    for folder in std::iter::once(run).chain(wire) {
         forgewire::note_used(folder, process)?;
     }
     Ok(())
+}
+
+/// [`note_used`] on this machine.
+pub fn note_used_here(root: &Path, kept: &serde_json::Value, process: u32) -> io::Result<()> {
+    let routes = forgewire::route_root(&crate::sandbox::Machine::this())
+        .ok_or_else(|| io::Error::other("this machine has no forge route folder"))?;
+    note_used(&routes, root, kept, process)
 }
 
 /// The certificate at `new` written over the one at `copy`, in the file a chat's sandbox was given

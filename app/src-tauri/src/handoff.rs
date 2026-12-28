@@ -3199,6 +3199,7 @@ fn dispatch_telling(
                 dispatchgrant::InForce::read(root, Vec::new()).for_task_in(works_in.as_deref())
             }
         };
+        let at_work = crate::dispatched::at_work(held);
         let asked = held.chats().deciding_over(|open, starting| {
             dispatchdecision::asked_by_a_chat(
                 root,
@@ -3206,7 +3207,7 @@ fn dispatch_telling(
                 wanted.to.as_deref(),
                 &Moment {
                     open,
-                    working: &|chat| starting(chat) || still_working(held, chat),
+                    working: &|chat| starting(chat) || at_work(chat),
                     default: default.as_deref(),
                     grants: &grants,
                     profile: on.chosen.as_ref().err(),
