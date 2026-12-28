@@ -34,7 +34,7 @@ export function Inbox({
   onLook: (look: Look) => void;
 }) {
   const [homes, setHomes] = useState<PairedHome[]>();
-  const [at, setAt] = useState<"tabs" | "settings" | "adding">("tabs");
+  const [at, setAt] = useState<"tabs" | "settings" | "adding" | "again">("tabs");
   const [removing, setRemoving] = useState<string>();
   // What the last removal came to, until the person goes on from it.
   const [said, setSaid] = useState<string>();
@@ -113,7 +113,7 @@ export function Inbox({
 
   const over = (screen: ReactNode) => <Announced said={said}>{screen}</Announced>;
   if (homes === undefined) return over(null);
-  if (homes.length > 0 && at !== "adding")
+  if (homes.length > 0 && at !== "adding" && at !== "again")
     return over(
       <Live
         link={link}
@@ -125,6 +125,7 @@ export function Inbox({
         onRemove={(home, name) => void remove(home, name)}
         // Read again first: a computer may have said its name since.
         onAdd={() => void readHomes().then(() => go("adding"))}
+        onPairAgain={() => void readHomes().then(() => go("again"))}
         look={look}
         onLook={onLook}
         hello={hello}
@@ -135,7 +136,7 @@ export function Inbox({
       <div className="phone-live">
         <main className="phone">
           <PhonePage
-            title="Add a computer"
+            title={at === "again" ? "Pair again" : "Add a computer"}
             back={{
               to: "Settings",
               go: () => {
@@ -148,8 +149,10 @@ export function Inbox({
             <PairWithComputer
               native={pairing}
               beside={homes}
+              isAgain={at === "again"}
               onPaired={() => void readHomes()}
-              onDone={() => go("settings")}
+              // Paired again, the phone goes on with the computer it showed.
+              onDone={() => go(at === "again" ? "tabs" : "settings")}
             />
           </PhonePage>
         </main>

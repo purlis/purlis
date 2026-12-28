@@ -618,6 +618,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "set_task_screens",
             "set_update_channel",
             "settle_inbox_updates",
+            "settle_phone_key",
             "size_browser",
             "skill_acts",
             "skill_budget_preview",

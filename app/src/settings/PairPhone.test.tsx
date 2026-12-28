@@ -23,6 +23,7 @@ const WAITING: PhonePairingShown = {
   seconds_left: 95,
   used: true,
   waiting: "Sam's iPhone",
+  reads_only: false,
   tried: 0,
   ended: null,
 };

@@ -862,3 +862,21 @@ fn a_page_of_history_says_nothing_of_its_words_in_a_log() {
     assert!(said.contains("rows: 3"), "{said}");
     assert!(said.contains("earlier: Some(50)"), "{said}");
 }
+
+/// A number passed over is said to be, so nobody looks for what it brought.
+#[test]
+fn every_minor_version_is_told_of_where_the_version_is() {
+    let source = include_str!("lib.rs");
+    let (doc, _) = source.split_once("pub const VERSION:").unwrap();
+    let words: Vec<&str> = doc[doc.rfind("\n\n").unwrap()..]
+        .split_whitespace()
+        .collect();
+    let mut last = None;
+    for minor in 0..=VERSION.1 {
+        let name = format!("{}.{minor}", VERSION.0);
+        let at = words.iter().position(|word| *word == name);
+        assert!(at.is_some(), "{name} is not told of");
+        assert!(at > last, "{name} is told of out of its order");
+        last = at;
+    }
+}

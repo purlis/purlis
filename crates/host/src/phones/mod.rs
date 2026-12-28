@@ -76,11 +76,14 @@ const REFUSALS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// How long a new key waits for the person's press, in seconds: 7 days from when the phone gave it.
 pub(crate) const NEW_KEY_WAITS_SECS: u64 = 7 * 24 * 60 * 60;
 
-/// The most new keys one phone gives in each [`NEW_KEYS_EVERY`], over all its links: a list of
-/// phones that holds still long enough to press on.
-pub(crate) const MOST_NEW_KEYS: u32 = 3;
+/// The most new keys one phone gives in any [`NEW_KEYS_WITHIN_SECS`], over all its links and
+/// through a restart: a list of phones that holds still long enough to press on.
+pub(crate) const MOST_NEW_KEYS: usize = 3;
 
-const NEW_KEYS_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+const NEW_KEYS_WITHIN_SECS: u64 = 60 * 60;
+
+/// The most keys a record says the first giving of: past it, the one given longest ago goes.
+const MOST_KEYS_SEEN: usize = 16;
 
 /// The most screens one phone looks at in each [`LOOKS_EVERY`], over all its links: each watch of a
 /// screen and each page of history. Far above what a person opens: each asks a window for a view
@@ -126,8 +129,8 @@ pub(crate) const NO_LONGER_PAIRED: &str = "this phone is no longer paired with t
 const NO_KEY: &str = "this phone has no key to approve with. Pair it again to answer from it";
 
 /// What a phone is told that signed with another key than the one its record holds.
-const KEY_RETIRED: &str = "this is not signed by the key your computer holds for this phone, so \
-                           nothing was done. Open purlis on this phone and try again";
+const KEY_RETIRED: &str = "this is not signed by the key your computer holds for this phone. Open \
+                           purlis on this phone and try again";
 
 /// What a phone is told whose old key is past its last day. An app from before approval keys
 /// shows these words as they are.
@@ -141,6 +144,10 @@ pub(crate) const fn words_of(is: KeyIs) -> &'static str {
         KeyIs::PastItsDay => KEY_PAST_ITS_DAY,
     }
 }
+
+/// What a phone is told that gives a key again whose wait is over.
+const WAITED_TOO_LONG: &str = "this key waited too long for a press on your computer. Make a new \
+                               one on this phone";
 
 /// What was wrong with a phone's key, where `why` is what [`words_of`] says of it: an action's
 /// outcome is kept in its words alone, and no other refusal has these.
@@ -208,6 +215,47 @@ impl NewKey {
     }
 }
 
+/// **What a phone gave of new keys**, kept so that neither a restart nor a second giving of one
+/// key starts its hour or its wait again. No key is in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Gave {
+    /// When it gave its last keys, at most [`MOST_NEW_KEYS`].
+    at: Vec<u64>,
+    /// When it first gave each key it gave, at most [`MOST_KEYS_SEEN`].
+    first: Vec<FirstGiven>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FirstGiven {
+    /// The key's name ([`signed::key_name`]).
+    key: String,
+    at: u64,
+}
+
+impl Gave {
+    fn nothing(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The key named `key` is given at `now`: when it was first, or why it is not taken.
+    fn one_more(&mut self, key: String, now: u64) -> Result<u64, &'static str> {
+        // By the difference either way, so a clock set back holds no phone up for longer.
+        self.at.retain(|at| at.abs_diff(now) < NEW_KEYS_WITHIN_SECS);
+        if self.at.len() >= MOST_NEW_KEYS {
+            return Err("this phone made too many new keys in an hour. Wait, and try again");
+        }
+        self.at.push(now);
+        if let Some(seen) = self.first.iter().find(|one| one.key == key) {
+            return Ok(seen.at);
+        }
+        if self.first.len() >= MOST_KEYS_SEEN {
+            self.first.remove(0);
+        }
+        self.first.push(FirstGiven { key, at: now });
+        Ok(now)
+    }
+}
+
 /// What ran out in a phone's record, whose device id it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RanOut {
@@ -251,6 +299,9 @@ pub(crate) struct PhoneRecord {
     /// The new key it gave, until the person's press.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) waiting: Option<NewKey>,
+    /// What it gave of new keys.
+    #[serde(default, skip_serializing_if = "Gave::nothing")]
+    pub(crate) gave: Gave,
     pub(crate) paired_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_seen: Option<u64>,
@@ -315,6 +366,7 @@ impl RecordBefore {
             device_key: self.device_key,
             approves: HeldKey::old(self.signing_key, now),
             waiting: None,
+            gave: Gave::default(),
             paired_at: self.paired_at,
             last_seen: self.last_seen,
         }
@@ -402,8 +454,6 @@ pub(crate) struct Phones {
     looks: Mutex<Paced>,
     /// The same, of the conversations it began to follow.
     follows: Mutex<Paced>,
-    /// The same, of the new keys it gave.
-    new_keys: Mutex<Paced>,
     /// What every phone is shown, and its revisions.
     pub(crate) view: Mutex<view::View>,
 }
@@ -444,7 +494,8 @@ impl Drop for Linked {
 impl Phones {
     /// The phones kept in `folder` for the machine whose device id is `home`, read at `now`.
     /// Records from before approval keys are written again at once, each with its key's last day,
-    /// so a later start gives no day anew.
+    /// so a later start gives no day anew. Where that write fails they count as not read, and no
+    /// phone is let in: a day that was not kept would start again with each start.
     pub(crate) fn kept_in(folder: &Path, home: &str, now: u64) -> Self {
         let (records, before) = match read(&folder.join(PHONES), now) {
             Ok(read) => (Ok(read.records), read.before_approval_keys),
@@ -457,13 +508,15 @@ impl Phones {
         };
         let phones = Self::with(Some(folder.to_path_buf()), home, records);
         if before {
-            let state = phones.state();
+            let mut state = phones.state();
             if let Ok(records) = &state.records
                 && let Err(why) = phones.write(records)
             {
                 crate::say(&format!(
-                    "the last day of the paired phones' keys was not kept ({why})"
+                    "the last day of the paired phones' keys was not kept ({why}), so no phone is \
+                     let in"
                 ));
+                state.records = Err(why);
             }
         }
         phones
@@ -492,7 +545,6 @@ impl Phones {
             refusals: Mutex::default(),
             looks: Mutex::default(),
             follows: Mutex::default(),
-            new_keys: Mutex::default(),
             view: Mutex::default(),
         }
     }
@@ -551,16 +603,27 @@ impl Phones {
 
     /// **Keeps the record of a phone just paired**, durably, or says why not with nothing kept:
     /// one whose device id or any key is in a record already, or one past [`MOST_PHONES`]. Where
-    /// it `replaces` a phone, that one's record goes in the same write and its links end. What it
-    /// comes to is the phone it replaced, where that was still paired.
+    /// it `replaces` a phone, that one's record goes in the same write and its links end, and an
+    /// old key has that one's last day where it was earlier. What it comes to is the phone it
+    /// replaced, where that was still paired.
     pub(crate) fn pairs(
         &self,
-        record: PhoneRecord,
+        mut record: PhoneRecord,
         replaces: Option<&str>,
     ) -> Result<Option<String>, String> {
         let mut state = self.state();
         let mut records = state.records.clone()?;
         let before = records.len();
+        if let HeldKey::OldKey { until, .. } = &mut record.approves
+            && let Some(
+                HeldKey::OldKey { until: earlier, .. } | HeldKey::PastItsDay { until: earlier },
+            ) = records
+                .iter()
+                .find(|one| Some(one.device.as_str()) == replaces)
+                .map(|one| &one.approves)
+        {
+            *until = (*until).min(*earlier);
+        }
         records.retain(|one| Some(one.device.as_str()) != replaces);
         let replaced = replaces.filter(|_| records.len() < before);
         if records
@@ -636,31 +699,54 @@ impl Phones {
     }
 
     /// **Holds `new` as the key the phone `device` waits with** (ADR 0136 as amended 2026-12-26,
-    /// §4), in place of one that waited before, as the phone asked in an action the key
+    /// §4), in place of one that waited before, as the phone asked at `now` in an action the key
     /// `signed_by` signed, while that key is taken. It is durable, and signs nothing. Refused where
-    /// any record holds the key already, waiting or not.
+    /// any record holds the key already, waiting or not, and past [`MOST_NEW_KEYS`] in an hour. One
+    /// the phone gave before waits from when it first did.
     pub(crate) fn waits_with(
         &self,
         device: &str,
         signed_by: Option<&str>,
         now: u64,
-        new: NewKey,
+        new: &PhoneKey,
+        unlock: Unlock,
     ) -> Result<Result<(), String>, NotHeld> {
+        let key = hex(&new.written());
         let mut state = self.state();
         state.held(device, signed_by, now)?;
         let in_use = state
             .records
             .as_ref()
-            .is_ok_and(|all| all.iter().any(|one| one.holds(&new.key)));
+            .is_ok_and(|all| all.iter().any(|one| one.holds(&key)));
         if in_use {
             return Ok(Err("this key is in use already".to_owned()));
         }
-        Ok(self
-            .changes(&mut state, device, |one| {
+        let mut refused = None;
+        let held = self.changes(&mut state, device, |one| {
+            let given_at = match one.gave.one_more(signed::key_name(new), now) {
+                Ok(given_at) => given_at,
+                Err(why) => {
+                    refused = Some(why);
+                    return false;
+                }
+            };
+            let new = NewKey {
+                key,
+                unlock,
+                given_at,
+            };
+            if new.waits(now) {
                 one.waiting = Some(new);
-                true
-            })
-            .map(drop))
+            } else {
+                refused = Some(WAITED_TOO_LONG);
+            }
+            true
+        });
+        Ok(match (held, refused) {
+            (Err(why), _) => Err(why),
+            (Ok(_), Some(why)) => Err(why.to_owned()),
+            (Ok(_), None) => Ok(()),
+        })
     }
 
     /// **The person's press on the key named `name` that the phone `device` waits with**: where
@@ -691,14 +777,15 @@ impl Phones {
     }
 
     /// **Forgets the key named `name` of the phone `device`**, which says that it is gone: the one
-    /// that waits, or the one it approves with, and never another. Whether it held it.
+    /// that waits, or the approval key, and never another. An old key ends by its last day or by
+    /// the press alone, since nothing signs this word. Whether it held it.
     pub(crate) fn forgets_a_key(&self, device: &str, name: &str) -> Result<bool, String> {
         self.changes(&mut self.state(), device, |one| {
             let is_named = |key: &str| name_of(key).as_deref() == Some(name);
             if one.waiting.take_if(|new| is_named(&new.key)).is_some() {
                 return true;
             }
-            let held = one.approves.key().is_some_and(is_named);
+            let held = matches!(&one.approves, HeldKey::ApprovalKey { key, .. } if is_named(key));
             if held {
                 one.approves = HeldKey::Nothing {};
             }
@@ -945,12 +1032,6 @@ impl Phones {
     /// has: no more than [`MOST_FOLLOWS`] in a minute, whatever links it asks on.
     pub(crate) fn may_follow(&self, device: &str) -> bool {
         may_once_more(&self.follows, device, MOST_FOLLOWS, LOOKS_EVERY)
-    }
-
-    /// **Whether the phone `device` may give one more new key now**, which it then has: no more than
-    /// [`MOST_NEW_KEYS`] in an hour, whatever links it gives them on.
-    pub(crate) fn may_give_a_key(&self, device: &str) -> bool {
-        may_once_more(&self.new_keys, device, MOST_NEW_KEYS, NEW_KEYS_EVERY)
     }
 
     fn write(&self, phones: &[PhoneRecord]) -> Result<(), String> {

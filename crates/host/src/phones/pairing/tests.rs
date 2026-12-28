@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::phones::Gave;
 
 const HOME: &str = "01J9HME0000000000000000000";
 const PHONE: &str = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
@@ -18,6 +19,7 @@ fn record() -> PhoneRecord {
             until: u64::MAX,
         },
         waiting: None,
+        gave: Gave::default(),
         paired_at: 5,
         last_seen: None,
     }
