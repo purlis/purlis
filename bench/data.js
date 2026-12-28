@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798492184579,
+  "lastUpdate": 1798494450277,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90930,6 +90930,48 @@ window.BENCHMARK_DATA = {
             "value": 101.24055899999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.517, 99.857, 101.241, 101.341, 101.814 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3cca2377a5da274a971e3a1de3b53154dff4d130",
+          "message": "D-01: The give line in the created-branches record (#10658) (#10874)\n\n* Tests: a give line makes its receiver the head owner, and a damaged one makes none (#10658)\n\nThe tests alone, with only the declarations they need to compile: the writer\nanswers Unsupported and no reader honours the key yet, so they are red.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJG4NQ0AS5QGX8Y690XGGJ\nPurlis-Persona: steward\n\n* D-01: a give line makes its receiver the head owner, and a damaged one makes none (#10658)\n\nThe created-branches record gains a give: a line with a given key and no via.\nA build from before the key reads it as the receiver's, which may only add.\n\nA give leaves the tip where it was, so skipping a damaged one would leave the\nold owner standing at the forge's own tip: the branch is nobody's instead, and\nits name is held, until its next push or gone line.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJG4NQ0AS5QGX8Y690XGGJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T20:55:27Z",
+          "tree_id": "41dfb62f2366c6e867f75172c2d3384011188abd",
+          "url": "https://github.com/purlis/purlis/commit/3cca2377a5da274a971e3a1de3b53154dff4d130"
+        },
+        "date": 1798494428473,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5575865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.554, 0.558, 0.559, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.422258,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.363, 16.393, 16.422, 16.542, 16.670 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.17004449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.755, 102.129, 102.170, 102.545, 103.158 ms"
           }
         ]
       }
