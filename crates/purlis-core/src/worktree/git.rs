@@ -2207,6 +2207,10 @@ pub fn run_status_writing_index(dir: &Path, tuning: Tuning) -> Option<Result<Run
 /// touches after, is lost to every status once a later second's `add` or `commit` has written the
 /// index again. A file that save commits is tracked, and needs no cache to be seen.
 ///
+/// A move of the project onto other commits writes the index the same way, over whatever is
+/// unsaved. **Git commands a person runs by hand do too, and are out of scope here**: what they
+/// carry on stands until the folder changes, or until this runs again.
+///
 /// The operator's `core.untrackedCache=keep` is left alone: nothing would build that cache again.
 pub fn forget_untracked_cache(dir: &Path, tuning: Tuning) {
     if !tuning.untracked_cache {

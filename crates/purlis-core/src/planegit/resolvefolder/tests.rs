@@ -4,7 +4,7 @@
 //! Resolving off to the side, against real git: two clones of one plane whose words conflict.
 
 use super::*;
-use crate::planegit::tests::twoclones::{Two, commit, read, run, write};
+use crate::planegit::tests::twoclones::{Two, commit, made_in_the_indexs_second, read, run, write};
 
 const SHARED: &str = "one\ntwo\nthree\n";
 
@@ -584,4 +584,25 @@ fn a_file_settled_by_hand_that_holds_a_secret_is_refused_and_named() {
         assert!(why.contains("`notes.md`, line 2"), "{why}");
         root_is_as_it_was(&two, &before);
     }
+}
+
+/// git's untracked cache is built again once Continue has moved the project, so a file made in the
+/// second the last one was written is still seen.
+#[test]
+fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_after_continue() {
+    let two = conflicting();
+    write(&two.mine, "notes/kept.md", "kept\n");
+    commit(&two.mine, "notes");
+    assert_eq!(cut(&two.mine, "release"), Ok(vec!["shared.md".to_owned()]));
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    made_in_the_indexs_second(&two.mine, "notes/unsaved.md", "unsaved\n");
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    let seen = crate::planegit::changed_paths(&two.mine);
+    assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
 }

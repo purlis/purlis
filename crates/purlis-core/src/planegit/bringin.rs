@@ -177,8 +177,7 @@ pub(super) fn bring_in(root: &Path, target: &str, sign: bool, when: When) -> Bro
             super::said_sandbox_stops(&stops)
         ));
     }
-    // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
-    match git::run_untimed(root, &["reset", "-q", "--keep", &onto]) {
+    match super::move_keeping(root, &onto) {
         Ok(run) if run.ok() => BroughtIn::Moved(behind),
         Ok(run) => BroughtIn::Waiting(format!(
             "{target} comes in once nothing here is in the way: {}",

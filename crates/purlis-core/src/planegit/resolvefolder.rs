@@ -1163,8 +1163,7 @@ fn move_root(root: &Path, onto: &str) -> Result<(), String> {
             super::said_sandbox_stops(&stops)
         ));
     }
-    // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
-    match git::run_untimed(root, &["reset", "-q", "--keep", onto]) {
+    match super::move_keeping(root, onto) {
         Ok(run) if run.ok() => Ok(()),
         Ok(run) => {
             let in_the_way = in_the_way(&run.err);

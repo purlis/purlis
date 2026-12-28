@@ -5688,33 +5688,10 @@ mod held_back {
     /// touches after, is still named once the save has written the index in a later second.
     #[test]
     fn a_held_file_made_in_the_second_the_index_was_written_is_still_named() {
-        let next_second = || {
-            let now = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap();
-            std::thread::sleep(Duration::from_millis(1020 - u64::from(now.subsec_millis())));
-        };
-        let second = |path: PathBuf| {
-            let at = std::fs::metadata(path).unwrap().modified().unwrap();
-            at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()
-        };
         let fixture = committing();
         write(&fixture, "notes/kept.md", "kept\n");
         assert_eq!(fixture.just_save().0, 0);
-        let held = fixture.root.join("notes/held.md");
-        // The folder, the cache and the held file all in one second: tried again where a busy
-        // machine took longer.
-        let in_one_second = (0..20).any(|_| {
-            let _ = std::fs::remove_file(&held);
-            next_second();
-            std::fs::write(fixture.root.join("notes/passing.md"), "").unwrap();
-            std::fs::remove_file(fixture.root.join("notes/passing.md")).unwrap();
-            prime(&fixture.root);
-            write(&fixture, "notes/held.md", SECRET);
-            second(fixture.root.join("notes")) == second(fixture.root.join(".git/index"))
-        });
-        assert!(in_one_second, "the premise");
-        next_second();
+        twoclones::made_in_the_indexs_second(&fixture.root, "notes/held.md", SECRET);
         write(&fixture, "top.md", "saved\n");
 
         let (code, said) = fixture.just_save();
@@ -5724,6 +5701,36 @@ mod held_back {
         let seen = standing(&fixture.root);
         assert_eq!(seen.held.len(), 1, "{seen:?}");
         assert_eq!(seen.held[0].path, "notes/held.md");
+    }
+
+    /// The same after a save of named files, which never looks at the held one.
+    #[test]
+    fn a_save_of_named_files_leaves_a_held_file_it_never_looked_at_named() {
+        let fixture = committing();
+        write(&fixture, "notes/kept.md", "kept\n");
+        assert_eq!(fixture.just_save().0, 0);
+        twoclones::made_in_the_indexs_second(&fixture.root, "notes/held.md", SECRET);
+        write(&fixture, "top.md", "saved\n");
+        let mut said = String::new();
+
+        let code = save_paths(
+            &Request {
+                root: &fixture.root,
+                message: Some("one file"),
+                sign: false,
+                no_push: false,
+                cwd: &fixture.root,
+                provenance: None,
+                for_a_chat: false,
+            },
+            Trigger::Manual,
+            &["top.md".to_owned()],
+            &mut |line| said.push_str(&format!("{line}\n")),
+        );
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:top.md"]), "saved\n");
+        assert_eq!(held_paths(&fixture), ["notes/held.md"], "{said}");
     }
 
     /// Text in UTF-16 is read as the text it is, with a byte-order mark or without.

@@ -1921,6 +1921,23 @@ fn fetched_for_the_retry(root: &Path, helper: &str, https: &str, branch: &str) -
     )
 }
 
+/// **Moves the project at `root` onto `onto` with one `reset --keep`**, which refuses rather than
+/// write over unsaved work: a target brought in, a request that merged, and Resolve. Untimed: a
+/// reset checks out a tree, and a killed one leaves it half-written.
+///
+/// Each may run with files nobody has saved, a held one among them, so git's untracked cache is
+/// built again after it ([`git::forget_untracked_cache`]). The other ways commits come in need
+/// none of this: a fetch's fast-forward and the window's Update move only a project with nothing
+/// unsaved, and a save's own retry ends in the save, which builds it again where it holds a file.
+fn move_keeping(root: &Path, onto: &str) -> Result<git::Run, git::GitUnavailable> {
+    let moved = git::run_untimed(root, &["reset", "-q", "--keep", onto])?;
+    if moved.ok() {
+        git::forget_untracked_cache(root, git::Tuning::here());
+        let _ = git::run_status_writing_index(root, git::Tuning::here());
+    }
+    Ok(moved)
+}
+
 /// [`rebase_onto_fetched`], onto `onto`: the fetched commit for a save's retry, the remote-tracking
 /// branch for the window's Update ([`update::update`]).
 ///
@@ -3595,7 +3612,10 @@ fn save_staging(
     } else {
         let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
         // A file held back stays untracked, so what git remembers of its folder has to be right.
-        if attempt.held.as_ref().is_some_and(|held| !held.is_empty()) {
+        // A save of named files looks at no other, so it cannot say that nothing else is held.
+        if matches!(staging, Staging::Named(_))
+            || attempt.held.as_ref().is_some_and(|held| !held.is_empty())
+        {
             git::forget_untracked_cache(request.root, git::Tuning::here());
         }
         // Under the claim, where the save's own `add` and `commit` just wrote the index: the
