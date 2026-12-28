@@ -178,6 +178,8 @@ final class Linker {
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
     private let behind: Behind
+    /// The client of a pairing's computer: the tests bring one of their own.
+    private let clientOf: @MainActor (PinnedHome) -> Client?
     private var pinned: PinnedHome?
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
@@ -245,12 +247,18 @@ final class Linker {
         biometrics: Biometrics = Biometrics(),
         pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing },
         behind: Behind = Behind(),
-        center: NotificationCenter = .default
+        center: NotificationCenter = .default,
+        clientOf: @escaping @MainActor (PinnedHome) -> Client? = { home in
+            try? Client(
+                home: home.home, homeKey: home.key, address: home.address, port: home.port,
+                device: home.device)
+        }
     ) {
         self.keys = keys
         self.biometrics = biometrics
         self.pairing = pairing
         self.behind = behind
+        self.clientOf = clientOf
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -384,11 +392,12 @@ final class Linker {
     /// **Whether iOS ended `key`**, which gave `error` for a signature though Face ID or Touch ID
     /// was given: it finds the key no more, or the enrolled face or fingerprints are not the ones it
     /// was made with. Any other failure is only a failed signature. A key made before approval keys
-    /// does not end so.
+    /// says no enrolment, so it has ended only where iOS finds it no more.
     private func hasEnded(_ key: ApprovalKey, _ error: Error) -> Bool {
-        guard let madeUnder = key.madeUnder, found.stands == .ready else { return false }
-        return (error as? Keys.Failure) == .refused(errSecItemNotFound)
-            || found.enrolled != madeUnder
+        guard found.stands == .ready else { return false }
+        if (error as? Keys.Failure) == .refused(errSecItemNotFound) { return true }
+        guard let madeUnder = key.madeUnder else { return false }
+        return found.enrolled != madeUnder
     }
 
     /// `key` of the key set `id` is gone: the phone lets go of it and tells the computer, now or on
@@ -825,9 +834,7 @@ final class Linker {
             pinned = home
             trying = aside
             closedAtFirst = 0
-            client = try? Client(
-                home: home.home, homeKey: home.key, address: home.address, port: home.port,
-                device: home.device)
+            client = clientOf(home)
             // A pairing kept aside has no device id, so it made no answer to keep.
             if !aside, let kept = keys.keptAnswers(of: home.keys) {
                 client?.restore(kept: kept)
