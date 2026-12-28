@@ -1300,6 +1300,8 @@ pub fn remove_on(
     crate::notheld::recheck(&machine.config);
     // Nothing of it waits on chats any more (#2865).
     crate::poolfollow::forget_waiting(&machine.config, name);
+    // Its engine may be reached through no other pool, so its image goes now (#10755).
+    crate::poolfollow::unused_images_go(&machine.config, &docker);
     Ok(left_said(removed.and_then(|removed| removed.left())))
 }
 
@@ -1573,6 +1575,7 @@ pub async fn docker_pool_remove_held_runner(
                         host.connection().links_to_gone_runners_end(&machine.config);
                     }
                 }
+                crate::poolfollow::unused_images_go(&machine.config, &docker);
                 removed.left().map_or(Ok(()), Err)
             },
         )
@@ -1725,6 +1728,7 @@ pub async fn docker_pool_bring_back_held_runner(
                         host.connection().links_to_gone_runners_end(&machine.config);
                     }
                 }
+                crate::poolfollow::unused_images_go(&machine.config, &docker);
                 removed.left().map_or(Ok(()), Err)
             },
         )
