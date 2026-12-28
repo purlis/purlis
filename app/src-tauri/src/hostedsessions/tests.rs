@@ -4443,7 +4443,11 @@ fn a_pool_a_chat_ran_on_without_the_sandbox_is_untrusted_though_its_record_canno
 
 /// A runner's event log, as a stand-in keeps it: the lines a test writes into it (#3084).
 #[derive(Clone, Default)]
-struct RunnersLog(Arc<Mutex<Vec<session::Event>>>);
+struct RunnersLog(
+    Arc<Mutex<Vec<session::Event>>>,
+    /// How many of its first lines it let go of.
+    Arc<std::sync::atomic::AtomicU64>,
+);
 
 const RUNNERS_DEVICE: &str = "01JB0RUNNER0000000000000000";
 
@@ -4473,6 +4477,15 @@ struct RunnersLogFrom {
 
 impl purlis_host::ReadsLog for RunnersLogFrom {
     fn read(&mut self) -> Result<Vec<session::Pushed>, String> {
+        let gone = self.log.1.load(Ordering::SeqCst);
+        if self.after < gone {
+            let after = std::mem::replace(&mut self.after, gone);
+            return Ok(vec![session::Pushed::Missed {
+                device: RUNNERS_DEVICE.into(),
+                after,
+                resumes_at: gone + 1,
+            }]);
+        }
         let lines: Vec<session::Event> = self
             .log
             .0
@@ -4508,6 +4521,96 @@ impl purlis_host::Record for RunnersLog {
     }
 }
 
+use purlis_core::runnerlines::RunnerLine;
+
+/// The skill run `line` is.
+fn the_skill_run(line: &RunnerLine) -> purlis_core::skilluse::relayed::Relayed {
+    match line {
+        RunnerLine::SkillRun(run) => run.clone(),
+        other => panic!("no skill run: {other:?}"),
+    }
+}
+
+/// **#10542: what a runner's look found while no window was linked is told once one links again**,
+/// once, from the runner's own log.
+#[test]
+fn what_a_runners_look_found_while_no_window_was_linked_is_told_once_one_links_again() {
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let runtime = a_runtime();
+    let log = RunnersLog::default();
+    let runner = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    )
+    .recording_with(log.clone());
+    let desktop = runtime.block_on(async move { a_desktop_relaying_to(runner) });
+    let config = tempfile::tempdir().expect("this machine's config home");
+    let linked = |desktop: purlis_host::Hosting| {
+        let config = config.path().to_path_buf();
+        runtime
+            .block_on(async move {
+                let link = a_bare_link_to(purlis_host::Routed::new(desktop), || {}).await?;
+                HostLink::over_relayed_keeping(
+                    link,
+                    tokio::runtime::Handle::current(),
+                    || {},
+                    None,
+                    Some("builds"),
+                    Some(&config),
+                )
+                .await
+            })
+            .expect("the window's link is relayed")
+    };
+    let hearing = |link: &HostLink| {
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        link.hear_runner_lines(PROJECT, {
+            let told = Arc::clone(&told);
+            Arc::new(move |_pool, line| match line {
+                RunnerLine::Arrived(found) => {
+                    assert_eq!(found.project, PROJECT);
+                    told.lock().unwrap().extend(found.paths.clone());
+                    Ok(())
+                }
+                other => panic!("no finding: {other:?}"),
+            })
+        });
+        told
+    };
+    let found = |name: &str| {
+        log.write(
+            purlis_core::sandbox::arrived::AUDITED,
+            serde_json::json!({
+                "project": PROJECT,
+                "root": "/data/projects/p",
+                "paths": [format!("/data/projects/p/{name}")],
+                "unread": [],
+                "cut_short": false,
+            }),
+        );
+    };
+
+    let first = linked(desktop.clone());
+    let told = hearing(&first);
+    found(".envrc");
+    until("the first is told", || !told.lock().unwrap().is_empty());
+    until("how far it was told is kept", || {
+        purlis_core::runnercursors::logged_up_to(config.path(), RUNNERS_DEVICE, PROJECT) == Some(1)
+    });
+    drop(first);
+    found(".mcp.json");
+
+    let again = linked(desktop);
+    let told = hearing(&again);
+
+    until("the one found meanwhile is told", || {
+        !told.lock().unwrap().is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(*told.lock().unwrap(), [".mcp.json"]);
+    drop(again);
+}
+
 /// **A pool runner's chats' skill runs reach the window from the runner's own log** (SK-20b,
 /// #3084): through the desktop's host, which relays the window's link to the runner, each
 /// `skill.started` and `skill.ended` the runner writes is told once to whoever logs the runs of
@@ -4537,11 +4640,12 @@ fn a_runners_skill_runs_are_told_once_each_from_its_log_over_the_relayed_link() 
         })
         .expect("the window's link is relayed");
     let told: Arc<Mutex<Vec<Relayed>>> = Arc::default();
-    link.hear_skill_runs("01J9PRJCT00000000000000000", {
+    link.hear_runner_lines("01J9PRJCT00000000000000000", {
         let told = Arc::clone(&told);
-        Arc::new(move |pool, run| {
+        Arc::new(move |pool, line| {
             assert_eq!(pool, None, "a link knows no pool: its router says which");
-            told.lock().unwrap().push(run.clone());
+            told.lock().unwrap().push(the_skill_run(line));
+            Ok(())
         })
     });
 
@@ -4648,9 +4752,12 @@ fn a_runners_skill_runs_made_while_no_window_read_its_log_are_told_once_the_wind
     };
     let hearing = |link: &HostLink| {
         let told: Arc<Mutex<Vec<Relayed>>> = Arc::default();
-        link.hear_skill_runs(PROJECT, {
+        link.hear_runner_lines(PROJECT, {
             let told = Arc::clone(&told);
-            Arc::new(move |_pool, run| told.lock().unwrap().push(run.clone()))
+            Arc::new(move |_pool, line| {
+                told.lock().unwrap().push(the_skill_run(line));
+                Ok(())
+            })
         });
         told
     };
@@ -4717,9 +4824,12 @@ fn a_projects_hand_off_says_the_lines_let_go_past_its_cursor_and_hears_on_withou
     };
     let telling = || {
         let told: Arc<Mutex<Vec<String>>> = Arc::default();
-        let tell: crate::host::SkillRunsHeard = {
+        let tell: crate::host::RunnerLinesHeard = {
             let told = Arc::clone(&told);
-            Arc::new(move |_, run: &Relayed| told.lock().unwrap().push(run.run.clone()))
+            Arc::new(move |_, line| {
+                told.lock().unwrap().push(the_skill_run(line).run);
+                Ok(())
+            })
         };
         (told, tell)
     };
@@ -4727,7 +4837,7 @@ fn a_projects_hand_off_says_the_lines_let_go_past_its_cursor_and_hears_on_withou
     let shared = Shared::default();
     lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
     for seq in 1..=(MOST_SKILL_LINES_HELD as u64 + 3) {
-        shared.skill_line(seq, run(seq));
+        shared.skill_line(seq, RunnerLine::SkillRun(run(seq)));
     }
     assert!(!lock(&shared.runner_log).now().missed);
     let (told, tell) = telling();
@@ -4744,10 +4854,161 @@ fn a_projects_hand_off_says_the_lines_let_go_past_its_cursor_and_hears_on_withou
     let (told, tell) = telling();
     unsaid.hand_off("01J9PRJCT00000000000000000", tell);
     lock(&unsaid.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
-    unsaid.skill_line(1, run(1));
+    unsaid.skill_line(1, RunnerLine::SkillRun(run(1)));
     until("a line after its device was said is told", || {
         told.lock().unwrap().len() == 1
     });
+}
+
+/// #10542: lines the runner's log let go of before this window read them may have held a finding, so
+/// each project held on the link is told of the gap, where its cursor is before it.
+#[test]
+fn a_gap_in_a_runners_log_is_told_to_a_project_that_had_not_read_it() {
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let runtime = a_runtime();
+    let log = RunnersLog::default();
+    for _ in 0..3 {
+        log.write("hook.stop", serde_json::json!({}));
+    }
+    log.1.store(2, Ordering::SeqCst);
+    let config = tempfile::tempdir().expect("this machine's config home");
+    purlis_core::runnercursors::keep(config.path(), RUNNERS_DEVICE, PROJECT, 1).unwrap();
+    let runner = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    )
+    .recording_with(log);
+    let desktop = runtime.block_on(async move { a_desktop_relaying_to(runner) });
+    let kept_in = config.path().to_path_buf();
+    let link = runtime
+        .block_on(async move {
+            let link = a_bare_link_to(purlis_host::Routed::new(desktop), || {}).await?;
+            HostLink::over_relayed_keeping(
+                link,
+                tokio::runtime::Handle::current(),
+                || {},
+                None,
+                Some("builds"),
+                Some(&kept_in),
+            )
+            .await
+        })
+        .expect("the window's link is relayed");
+    let (told, tell) = told_as_words(|_| true);
+    link.hear_runner_lines(PROJECT, tell);
+
+    until("the gap is told", || !told.lock().unwrap().is_empty());
+    assert_eq!(*told.lock().unwrap(), ["a gap"]);
+    drop(link);
+}
+
+/// A finding of a chat's in a runner's log, naming `name`.
+fn a_finding(name: &str) -> RunnerLine {
+    RunnerLine::Arrived(purlis_core::sandbox::arrived::relayed::Relayed {
+        chat: "01K6W0RKER000000000000000B".into(),
+        project: "01J9PRJCT00000000000000000".into(),
+        at: 1_793_440_800,
+        paths: vec![name.into()],
+        unread: Vec::new(),
+        cut_short: false,
+    })
+}
+
+/// What a project held on a link was told, and what tells it: each line as a word, kept where
+/// `keeps` says so.
+fn told_as_words(
+    keeps: impl Fn(&str) -> bool + Send + Sync + 'static,
+) -> (Arc<Mutex<Vec<String>>>, crate::host::RunnerLinesHeard) {
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let tell: crate::host::RunnerLinesHeard = {
+        let told = Arc::clone(&told);
+        Arc::new(move |_, line| {
+            let word = match line {
+                RunnerLine::SkillRun(_) => "a skill run".to_owned(),
+                RunnerLine::Arrived(found) => found.paths.concat(),
+                RunnerLine::Missed => "a gap".to_owned(),
+            };
+            let kept = keeps(&word);
+            told.lock().unwrap().push(word);
+            kept.then_some(()).ok_or_else(|| "not now".to_owned())
+        })
+    };
+    (told, tell)
+}
+
+/// #10542: how far a project was told its runner's log never moves past a line it did not keep: the
+/// project is told from that line on again at its next hold, on this link or on a later one.
+#[test]
+fn a_finding_a_project_did_not_keep_is_told_again_at_its_next_hold() {
+    use purlis_core::runnercursors::logged_up_to;
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let config = tempfile::tempdir().expect("this machine's config home");
+    let shared = Shared::default();
+    *lock(&shared.cursors) = Some(config.path().to_path_buf());
+    lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
+    let up_to = || logged_up_to(config.path(), RUNNERS_DEVICE, PROJECT);
+
+    let (told, tell) = told_as_words(|word| word != ".envrc");
+    shared.hand_off(PROJECT, tell);
+    for (seq, name) in [(1, ".mcp.json"), (2, ".envrc"), (3, ".vscode")] {
+        shared.skill_line(seq, a_finding(name));
+    }
+    until("each is told", || told.lock().unwrap().len() == 3);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(up_to(), Some(1), "before the one not kept");
+
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    until("it is told from there again", || up_to() == Some(3));
+    assert_eq!(*told.lock().unwrap(), [".envrc", ".vscode"]);
+    // Held once more, with nothing owed, it is told nothing twice.
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    shared.skill_line(4, a_finding(".idea"));
+    until("the next is told", || !told.lock().unwrap().is_empty());
+    assert_eq!(*told.lock().unwrap(), [".idea"]);
+}
+
+/// #10542: no number of skill runs lets go of a finding that waits for its project's hold, and
+/// findings that were let go of are told as a gap, before those still held.
+#[test]
+fn a_finding_is_held_apart_from_skill_runs_and_one_let_go_of_is_told_as_a_gap() {
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let run = RunnerLine::SkillRun(purlis_core::skilluse::relayed::Relayed {
+        chat: "01K6W0RKER000000000000000B".into(),
+        run: "01K6RUN0000000000000000000".into(),
+        at_ms: 1_793_440_800_000,
+        line: purlis_core::skilluse::relayed::Line::Started {
+            skill: "review".into(),
+            started_by: purlis_core::skills::runs::StartedBy::SkillTool,
+            level: None,
+            tree: None,
+        },
+    });
+    let shared = Shared::default();
+    lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
+    shared.skill_line(1, a_finding(".envrc"));
+    for seq in 2..=(MOST_SKILL_LINES_HELD as u64 + 3) {
+        shared.skill_line(seq, run.clone());
+    }
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    until("the lines held are told", || {
+        told.lock().unwrap().len() >= MOST_SKILL_LINES_HELD
+    });
+    assert_eq!(told.lock().unwrap()[0], ".envrc");
+
+    let shared = Shared::default();
+    lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
+    for seq in 1..=(MOST_FINDINGS_HELD as u64 + 1) {
+        shared.skill_line(seq, a_finding(&format!("{seq}/.envrc")));
+    }
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    until("the findings held are told", || {
+        told.lock().unwrap().len() > MOST_FINDINGS_HELD
+    });
+    assert_eq!(told.lock().unwrap()[..2], ["a gap", "2/.envrc"]);
 }
 
 /// A hold is a runner's use as much as a skill line is: past the most cursors, an idle runner
@@ -4766,15 +5027,19 @@ fn a_projects_hold_keeps_its_runners_cursors_from_going_before_a_gone_runners() 
     *lock(&shared.cursors) = Some(config.path().to_path_buf());
     lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 40, Some(5));
 
-    shared.hand_off(PROJECT, Arc::new(|_, _| {}));
+    shared.hand_off(PROJECT, Arc::new(|_, _| Ok(())));
     let logged = Arc::new(std::sync::atomic::AtomicBool::new(false));
     shared.log(vec![SkillLogged {
+        again: None,
         tell: Some((
             {
                 let logged = Arc::clone(&logged);
-                Arc::new(move |_, _| logged.store(true, Ordering::SeqCst))
+                Arc::new(move |_, _| {
+                    logged.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
             },
-            purlis_core::skilluse::relayed::Relayed {
+            RunnerLine::SkillRun(purlis_core::skilluse::relayed::Relayed {
                 chat: "01K6W0RKER000000000000000B".into(),
                 run: "01K6RUN0000000000000000000".into(),
                 at_ms: 1_793_440_800_000,
@@ -4784,7 +5049,7 @@ fn a_projects_hold_keeps_its_runners_cursors_from_going_before_a_gone_runners() 
                     level: None,
                     tree: None,
                 },
-            },
+            }),
         )),
         keep: None,
     }]);

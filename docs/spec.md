@@ -626,8 +626,17 @@ confirm it (D-0082b). A row is added in the pull request that adds its job.
 | F3  | formula input: purlis's own base                                                                                                                                                                                                       | M1                                                                                                            | release absolute                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | #814                     | as M1                                                                                                                                                                                                                |
 | S   | search and index budgets                                                                                                                                                                                                               | as [ADR 0079](adr/0079-search-runs-on-derived-sqlite-indexes-one-per-project-clone-and-one-per-machine.md) §4 | as there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | KN-1, KN-2, KN-22, KN-32 | —                                                                                                                                                                                                                    |
 
-**Not a budget, a guard:** GL-15 warns when less than 20 GB of disk is left, and starts no new
-branch folder when less than 5 GB is.
+**Not a budget, a guard:** the disk guard (GL-15) goes by the size of the disk that holds the
+branch folders (ADR 0086, amended 2026-12-27; `sweep::Limits::on_disk`):
+
+- **Low**, when purlis says so (#10747): under the smaller of 50 GB and 25% of the disk, never under
+  10% of it. It stops being low one step above that.
+- **Floor**, when a new task waits for disk (#8208): under the smaller of 15 GB and 10%. The task
+  resumes by itself one step above that, and **Start anyway** starts it before.
+- **Step**: the smaller of 5 GB and 5%.
+
+A disk of 1 TB is low under 100 GB, one of 200 GB under 50 GB, and one of 20 GB under 5 GB, with
+its floor at 2 GB.
 
 ## Milestones
 

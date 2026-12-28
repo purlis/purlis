@@ -291,11 +291,12 @@ function PhonesTable({
 /** **A phone's new key, and the press that admits it** (ADR 0136 as amended 2026-12-26): it signs
  *  nothing until the person presses Use this key here. */
 function NewKey({ phone, waiting }: { phone: PhoneShown; waiting: PhoneWaitingKeyShown }) {
-  const [pressing, setPressing] = useState(false);
+  /** Which of the two was pressed, while it is on its way. */
+  const [pressed, setPressed] = useState<"use" | "drop">();
   const press = (useIt: boolean) => {
-    if (pressing) return;
-    setPressing(true);
-    void settle(phone, waiting, useIt).finally(() => setPressing(false));
+    if (pressed !== undefined) return;
+    setPressed(useIt ? "use" : "drop");
+    void settle(phone, waiting, useIt).finally(() => setPressed(undefined));
   };
   return (
     <div className="ui-phone-new-key" role="group" aria-label={`New key from ${phone.name}`}>
@@ -308,14 +309,16 @@ function NewKey({ phone, waiting }: { phone: PhoneShown; waiting: PhoneWaitingKe
         <Button
           variant="grants"
           aria-label={`Use this key for ${phone.name}`}
-          aria-disabled={pressing || undefined}
+          pending={pressed === "use"}
+          unavailable={pressed !== undefined}
           onPress={() => press(true)}
         >
           Use this key
         </Button>
         <Button
           aria-label={`Don't use it for ${phone.name}`}
-          aria-disabled={pressing || undefined}
+          pending={pressed === "drop"}
+          unavailable={pressed !== undefined}
           onPress={() => press(false)}
         >
           Don't use it

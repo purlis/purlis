@@ -188,6 +188,9 @@ export function renderPressed(
 ) {
   return (domProps: ComponentPropsWithRef<"button">) => {
     const off = String(domProps["aria-disabled"]) === "true";
+    // **At work** (`isPending`, #10789) takes no press either, but keeps its own colours: its words
+    // say what is under way, and faded on a fill they could not be read.
+    const working = domProps["data-pending" as keyof typeof domProps] !== undefined;
     // **Open** (#3524): the menu or the popover it is the trigger of is open, which React Aria
     // says only as `aria-expanded`; the family draws it from `data-open`, as a theme's
     // `button.root.open` reaches it. Never while it is unavailable.
@@ -242,7 +245,7 @@ export function renderPressed(
         aria-describedby={describedBy}
         data-hovered={off ? undefined : (hovered as string | undefined)}
         data-pressed={off ? undefined : (pressed as string | undefined)}
-        data-disabled={off ? "true" : (rest["data-disabled"] as string | undefined)}
+        data-disabled={off && !working ? "true" : (rest["data-disabled"] as string | undefined)}
         // A `data-open` a wrapper hands it (a context menu's, while it is open) is kept.
         data-open={open ? "" : (rest["data-open"] as string | undefined)}
         tabIndex={domProps.tabIndex ?? 0}

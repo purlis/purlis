@@ -15,7 +15,8 @@ const NEW: &str = "ghcr.io/purlis/purlis-runner@sha256:fedcba9876543210fedcba987
 
 /// A machine in `config` whose `docker` removes whatever it is asked to, and logs it. Every
 /// container it is asked of is still there: none was removed outside purlis (#4149). A home holds
-/// what `conversations` says, and none where nothing wrote it.
+/// what `conversations` says, and none where nothing wrote it. A copy of them to the pool's runner
+/// ends with no answer, as one cut short does, while `cut-short` is there.
 fn a_machine(config: &std::path::Path) -> Machine {
     let docker = config.join("docker");
     std::fs::write(
@@ -24,11 +25,14 @@ fn a_machine(config: &std::path::Path) -> Machine {
             "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in 'container ls') \
              for a in \"$@\"; do case $a in id=*) echo \"${{a#id=}}\" ;; esac; done ;; \
              'run --rm') case \"$*\" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; \
+             *'-carry '*) [ -e '{cut_short}' ] || cat '{conversations}' 2>/dev/null \
+             || echo 'conversations 0 0 0' ;; \
              *) cat '{conversations}' 2>/dev/null || echo 'conversations 0 0 0' ;; esac ;; \
              'info --format') case \"$*\" in *.ID*) echo engine-a ;; esac ;; esac\n\
              exit 0\n",
             config.join("log").display(),
             conversations = config.join("conversations").display(),
+            cut_short = config.join("cut-short").display(),
         ),
     )
     .unwrap();
@@ -2515,4 +2519,203 @@ fn a_second_look_at_a_draining_runner_waits_for_the_first() {
 
     assert!(!second_asked.load(Ordering::SeqCst));
     assert_eq!(names(&machine), ["first-fedcba98"]);
+}
+
+/// Whether runner `first` is held.
+fn first_is_held(config: &std::path::Path) -> bool {
+    purlis_core::runners::named(config, "first")
+        .unwrap()
+        .unwrap()
+        .held
+}
+
+/// Runner `first` is noted as made on `engine-a` with a home of its own, as one made since the mark
+/// is: nothing is carried from another by a look.
+fn first_was_made_since_the_mark(machine: &Machine) {
+    let locked = purlis_core::runners::lock(&machine.config);
+    purlis_core::runners::note_locked(
+        &machine.config,
+        "first",
+        |kept| {
+            kept.engine = Some("engine-a".to_owned());
+            kept.home_created = Some("2026-11-08T00:00:00Z".to_owned());
+        },
+        &locked,
+    )
+    .unwrap();
+}
+
+/// **An earlier older runner waits for a newer one's conversations to go first** (#10753): a chat
+/// that moved on with its pool has its later turns there, and an old copy would take their place.
+#[test]
+fn the_newest_older_runners_conversations_are_carried_first() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    let ours = machine.desktop_made().unwrap().pinned();
+    runners::succeed_locked(
+        config.path(),
+        "first",
+        &made("first-third", NEW, 'c'),
+        &answers("01JB0RUNNER0000000000000002"),
+        &ours,
+        &runners::lock(config.path()),
+    )
+    .unwrap();
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert!(names(&machine).contains(&"first".to_owned()), "{said:?}");
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("purlis-runner-first-carry"), "{log}");
+}
+
+/// **An older runner whose conversations are all carried goes without a press** (#10753): they are
+/// copied to the pool's runner once no chat is left on it, and then it is drained.
+#[test]
+fn an_older_runner_whose_conversations_are_carried_goes_without_a_press() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let running = follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
+    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{running:?}");
+    assert!(
+        only_looked(config.path()),
+        "nothing is copied from under a chat"
+    );
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    let copied = log.find("--name purlis-runner-first-carry");
+    let removed = log.find("container rm ");
+    assert!(copied.is_some() && copied < removed, "{log}");
+}
+
+/// **A copy cut short leaves the older runner whole, and the next look finishes it** (#10753): the
+/// look whose copy did not finish does not drain it either, so its container and its home stay. The
+/// next one copies them, and only then removes both.
+#[test]
+fn a_look_whose_copy_is_cut_short_removes_nothing_and_the_next_one_finishes() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+    let cut_short = config.path().join("cut-short");
+    std::fs::write(&cut_short, "").unwrap();
+    let log = || std::fs::read_to_string(config.path().join("log")).unwrap();
+    // Where in the log its container, and its home, are first removed.
+    let container_goes = |log: &str| {
+        log.find(&format!(
+            "container rm --force --volumes {}",
+            "a".repeat(64)
+        ))
+    };
+    let home_goes = |log: &str| {
+        log.match_indices("volume rm ")
+            .map(|(at, _)| at)
+            .find(|at| {
+                let line = log[*at..].lines().next().unwrap_or_default();
+                line.contains("purlis-runner-first-home")
+            })
+    };
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    let first_look = log();
+    assert!(first_look.contains("-first-read "), "{first_look}");
+    assert!(first_look.contains("-first-carry "), "{first_look}");
+    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(!first_is_held(config.path()));
+    assert_eq!(container_goes(&first_look), None, "{first_look}");
+    assert_eq!(home_goes(&first_look), None, "{first_look}");
+
+    std::fs::remove_file(&cut_short).unwrap();
+    std::fs::write(config.path().join("log"), "").unwrap();
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    let next_look = log();
+    let copied = next_look.find("-first-carry ").expect(&next_look);
+    assert!(
+        copied < container_goes(&next_look).expect(&next_look),
+        "{next_look}"
+    );
+    assert!(
+        copied < home_goes(&next_look).expect(&next_look),
+        "{next_look}"
+    );
+}
+
+/// **One held by an earlier purlis, or before its profile was kept, goes too** (#10753): a look
+/// carries what it holds, and it is looked at as any other.
+#[test]
+fn a_held_runner_whose_conversations_are_carried_later_goes_without_a_press() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    purlis_core::pools::hold(config.path(), "first").unwrap();
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    assert!(said[0].contains("held no more"), "{said:?}");
+}
+
+/// **A held runner with a chat open on it stays, and nothing is copied from it** (#10753).
+#[test]
+fn a_held_runner_with_a_chat_on_it_is_not_carried() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    purlis_core::pools::hold(config.path(), "first").unwrap();
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert!(first_is_held(config.path()));
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("purlis-runner-first-carry"), "{log}");
+}
+
+/// **What could not be carried is kept to be named** (#10753), for as long as the runner is held.
+#[test]
+fn a_conversation_that_could_not_be_carried_holds_the_runner_and_is_named() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    std::fs::write(
+        config.path().join("conversations"),
+        "left opencode - ses_abc\nconversations 3 1 1\n",
+    )
+    .unwrap();
+    assert_eq!(not_carried_by(config.path(), "first", "first"), None);
+
+    follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert!(first_is_held(config.path()));
+    let left = not_carried_by(config.path(), "first", "first").unwrap();
+    assert_eq!(left.rule, None);
+    assert_eq!(left.left.len(), 1);
+    assert_eq!(left.left[0].id.as_deref(), Some("ses_abc"));
+    assert_eq!(
+        left.left[0].why,
+        purlis_core::dockerpool::NotCopied::Opencode
+    );
+
+    forget_waiting_on(config.path(), "first", "first");
+    assert_eq!(not_carried_by(config.path(), "first", "first"), None);
 }

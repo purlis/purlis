@@ -75,6 +75,7 @@ export function AskDecision({
   holdsEvery = false,
   ready = true,
   busy,
+  pressed,
   reason,
   mayAct,
   confirm,
@@ -95,8 +96,10 @@ export function AskDecision({
   /** **What its answers let run is on screen** (#1146): an edit's change is drawn. Until then no
    *  answer is drawn, only the row's other links. */
   ready?: boolean;
-  /** An answer is on its way: every way says so, and a press sends nothing. */
+  /** An answer is on its way: a press sends nothing. */
   busy: boolean;
+  /** The option whose press is on its way (#10789): its button alone says it works. */
+  pressed?: string;
   /** Its Keep blocked takes a reason, which its chat is told (#1987). */
   reason: boolean;
   /** **The settle guard** (ADR 0097, #1695): whether a press of a grant on `way` may act now. */
@@ -132,11 +135,17 @@ export function AskDecision({
    *  plain. */
   const variantOf = (one: NoticeAction): ButtonVariant =>
     one.allows === true && grants ? "grants" : one.primary === true ? "primary" : "secondary";
+  /** Whether `option`'s button is the one at work, or off beside it. Where it asks once more, the
+   *  button pressed is the question's own. */
+  const work = (option: Offered, asksHere = false) => {
+    const pending = busy && pressed === option.id && (asking === option) === asksHere;
+    return { pending, unavailable: busy && !pending };
+  };
   const way = (option: Offered): NoticeAction => ({
     label: option.label,
     allows: option.allows,
     primary: option.preselected === true,
-    busy,
+    ...work(option),
     onPress: () => {
       if (confirmOf(option) !== undefined) {
         askAgain(asking === option ? undefined : option);
@@ -204,7 +213,7 @@ export function AskDecision({
                 fix={{
                   label: asking.label,
                   allows: true,
-                  busy,
+                  ...work(asking, true),
                   onPress: () => onAnswer(asking),
                 }}
                 mayAct={mayAct}

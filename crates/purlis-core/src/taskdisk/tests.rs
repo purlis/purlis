@@ -34,6 +34,21 @@ fn it_is_told_again_only_after_the_disk_recovered_a_step_past_the_floor() {
 }
 
 #[test]
+fn a_small_disk_is_told_of_by_its_own_floor_and_step() {
+    // A 20 GB disk: its floor is 2 GB, and a step is 1 GB.
+    let small = |gb: u64| Ok((gb * GB, 20 * GB));
+    let mut watch = Watch::default();
+    assert_eq!(watch.look(TASK, small(14)), Found::Nothing);
+    assert_eq!(watch.look(TASK, small(2)), Found::Nothing);
+    assert_eq!(watch.look(TASK, small(1)), Found::Fell { free: GB });
+    // Over the floor and not a step past it.
+    assert_eq!(watch.look(TASK, small(2)), Found::Nothing);
+    assert_eq!(watch.look(TASK, small(1)), Found::Nothing);
+    assert_eq!(watch.look(TASK, small(3)), Found::Recovered);
+    assert_eq!(watch.look(TASK, small(1)), Found::Fell { free: GB });
+}
+
+#[test]
 fn a_disk_that_cannot_be_read_is_neither_full_nor_recovered() {
     let unread = || Err(io::Error::other("no such folder"));
     let mut watch = Watch::default();

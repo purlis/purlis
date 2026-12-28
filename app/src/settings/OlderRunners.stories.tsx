@@ -205,7 +205,7 @@ export const Removing: Story = {
     const asked = await within(document.body).findByRole("alertdialog");
     await userEvent.click(within(asked).getByRole("button", { name: "Remove runner" }));
     await expect(
-      await canvas.findByRole("button", { name: "Removing runner builds-0a1b2c3d" }),
+      await canvas.findByRole("button", { name: "Remove runner builds-0a1b2c3d Working…" }),
     ).toHaveAttribute("aria-disabled", "true");
     await waitFor(() => expect(within(document.body).queryByRole("alertdialog")).toBeNull());
   },

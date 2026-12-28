@@ -5,15 +5,18 @@
 //! `docs/disk.md`): a task on a full disk may be unable to start any command, so it cannot say
 //! so itself.
 //!
-//! - **When**: the disk that holds a running task's folder has less free than the floor
-//!   ([`Limits::floor`]). Its asking chat is told **once**.
+//! - **When**: the disk that holds a running task's folder has less free than its floor
+//!   ([`DiskLimits::floor`], by the disk's size). Its asking chat is told **once**.
 //! - **Again** only after the disk recovered and fell again. It has recovered once it has the
-//!   floor and one step more free ([`Limits::hysteresis`]), so free space that moves about the
+//!   floor and one step more free ([`DiskLimits::resume`]), so free space that moves about the
 //!   floor is told once and not at every look.
 //! - **Free space that cannot be read changes nothing**: it is neither a full disk nor a
 //!   recovered one.
 //!
 //! Plain Rust that reads no disk and no clock: the app hands it each reading.
+//!
+//! [`DiskLimits::floor`]: crate::sweep::DiskLimits::floor
+//! [`DiskLimits::resume`]: crate::sweep::DiskLimits::resume
 
 use std::collections::HashSet;
 use std::io;
@@ -47,7 +50,7 @@ impl Watch {
             return Found::Nothing;
         };
         if self.told_of(task) {
-            if free < self.limits.floor.saturating_add(self.limits.hysteresis) {
+            if free < self.limits.on_disk(size).resume() {
                 return Found::Nothing;
             }
             self.under.remove(&task);
