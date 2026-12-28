@@ -155,6 +155,15 @@ impl Heads for NoRequest {
             .clone()
             .map_err(ForgeError::new)
     }
+
+    fn state(
+        &self,
+        _key: &WatchKey,
+        _caller: &Caller,
+        number: u64,
+    ) -> Result<purlis_core::forge::pr::State, ForgeError> {
+        Err(ForgeError::new(format!("nobody waits on request {number}")))
+    }
 }
 
 /// Each fetch made, by clone.
