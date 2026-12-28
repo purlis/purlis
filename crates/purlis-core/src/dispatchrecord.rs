@@ -73,7 +73,7 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Lineage, Link, TaskOn, lineage_of, link_on, task_on};
+pub use lineage::{Dispatches, Lineage, Link, TaskOn, lineage_of, link_on, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;

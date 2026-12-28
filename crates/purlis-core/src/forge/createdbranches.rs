@@ -543,26 +543,75 @@ fn owner_line_read(
     Ok(owner_that_stands(&text, host, repo_id, branch))
 }
 
-/// [`owner_line_read`] for a merge: an error too where a line after the branch's last push may be
-/// a newer one that does not read ([`hides_a_newer_push`]). One read of the file.
-fn newest_owner_read(
-    config_root: &Path,
-    host: &str,
-    repo_id: u64,
-    branch: &str,
-) -> io::Result<Option<Owner>> {
-    let text = match text_of(config_root) {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
-        read => read?,
-    };
-    if hides_a_newer_push(&text, host, repo_id, branch) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "a line that may be the branch's newest push does not read",
-        ));
-    }
-    Ok(owner_that_stands(&text, host, repo_id, branch))
+/// **The record as one read of the file found it**, for a merge, which asks it both who owns the
+/// head ([`merge_standing_in`]) and who ever pushed it ([`Self::pushers`]).
+#[derive(Debug)]
+pub struct Pushes {
+    path: PathBuf,
+    /// `None` where the file is there and did not read; empty where there is none.
+    text: Option<String>,
 }
+
+impl Pushes {
+    pub fn read(config_root: &Path) -> Self {
+        Self {
+            path: file_in(config_root),
+            text: match text_of(config_root) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => Some(String::new()),
+                read => read.ok(),
+            },
+        }
+    }
+
+    /// [`owner_line_read`] for a merge: unread too where a line after the branch's last push may
+    /// be a newer one that does not read ([`hides_a_newer_push`]).
+    fn newest_owner(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<Option<Owner>, NewestUnread> {
+        let text = self.text.as_deref().ok_or(NewestUnread)?;
+        if hides_a_newer_push(text, host, repo_id, branch) {
+            return Err(NewestUnread);
+        }
+        Ok(owner_that_stands(text, host, repo_id, branch))
+    }
+
+    /// **Who pushed `branch` of the repo `repo_id` on `host`, ever**: for a vouch, which no chat
+    /// that pushed the branch may give (#10645). A line that ended a record, or one another chat's
+    /// push came after, takes no chat off it.
+    ///
+    /// **Fail closed, unlike the other readers here**: any line that does not parse may be a push
+    /// of this very branch, so it makes the whole record unread. No file is a record of no pushes.
+    pub fn pushers(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<Pushers, PushersUnread> {
+        let unread = |line| PushersUnread {
+            path: self.path.clone(),
+            line,
+        };
+        let text = self.text.as_deref().ok_or_else(|| unread(None))?;
+        let mut chats = Vec::new();
+        for (at, line) in text.lines().enumerate() {
+            let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
+            let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
+            if of_it && !line.gone && !line.chat.is_empty() {
+                chats.push(line.chat);
+            }
+        }
+        let owner = standing(text, host, repo_id, Some(branch))
+            .pop()
+            .and_then(|(_, line)| owner_in(&line?));
+        Ok(Pushers { owner, chats })
+    }
+}
+
+/// The branch's newest push can't be told ([`Pushes::newest_owner`]).
+struct NewestUnread;
 
 /// Who the push line of `text` that stands for `branch` makes its owner.
 fn owner_that_stands(text: &str, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
@@ -602,7 +651,8 @@ fn owner_in(line: &Line) -> Option<Owner> {
     })
 }
 
-/// **Every chat the record says pushed a branch**, and the one whose line stands ([`pushers`]).
+/// **Every chat the record says pushed a branch**, and the one whose line stands
+/// ([`Pushes::pushers`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pushers {
     /// Whose push line stands, as [`owner_line`] answers.
@@ -617,46 +667,12 @@ impl Pushers {
     }
 }
 
-/// **The record is there and does not read whole** ([`pushers`]).
+/// **The record is there and does not read whole** ([`Pushes::pushers`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushersUnread {
     pub path: PathBuf,
     /// The first line that does not parse, from 1; `None` where the file itself did not read.
     pub line: Option<usize>,
-}
-
-/// **Who pushed `branch` of the repo `repo_id` on `host`, ever**, by one read of the record: for a
-/// vouch, which no chat that pushed the branch may give (#10645). A line that ended a record, or
-/// one another chat's push came after, takes no chat off it.
-///
-/// **Fail closed, unlike the other readers here**: any line that does not parse may be a push of
-/// this very branch, so it makes the whole record unread. No file is a record of no pushes.
-pub fn pushers(
-    config_root: &Path,
-    host: &str,
-    repo_id: u64,
-    branch: &str,
-) -> Result<Pushers, PushersUnread> {
-    let unread = |line| PushersUnread {
-        path: file_in(config_root),
-        line,
-    };
-    let text = match text_of(config_root) {
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Pushers::default()),
-        read => read.map_err(|_| unread(None))?,
-    };
-    let mut chats = Vec::new();
-    for (at, line) in text.lines().enumerate() {
-        let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
-        let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
-        if of_it && !line.gone && !line.chat.is_empty() {
-            chats.push(line.chat);
-        }
-    }
-    let owner = standing(&text, host, repo_id, Some(branch))
-        .pop()
-        .and_then(|(_, line)| owner_in(&line?));
-    Ok(Pushers { owner, chats })
 }
 
 /// **Why a push may not make a branch name**, so the refusal says what actually failed (#9217).
@@ -780,6 +796,25 @@ pub enum Standing {
     Not(Option<NotOwned>),
 }
 
+/// **What the app's records say of one merge**, each record read once: how the chat stands to the
+/// head, and what the vouches for it come to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtMerge {
+    pub standing: Standing,
+    /// **No merge is decided by this yet** (#10655): it is wired in with its refusals.
+    pub vouched: super::requestvouch::Vouched,
+}
+
+impl AtMerge {
+    /// `standing`, where no vouch counts.
+    pub fn unvouched(standing: Standing) -> Self {
+        Self {
+            standing,
+            vouched: super::requestvouch::Vouched::Nobody,
+        }
+    }
+}
+
 /// **How chat `chat` of the project `project_id` stands to the head `head` of a merge**, from one
 /// read of the record of created branches and at most one load of the dispatch records (#10639).
 /// `project_id` is `None` where it could not be read, and then no line is the chat's.
@@ -795,7 +830,18 @@ pub fn merge_standing(
     head: &HeadToMerge<'_>,
     link: &dyn Fn(&str) -> Link,
 ) -> Standing {
-    let owner = match newest_owner_read(config_root, head.host, head.repo_id, head.branch) {
+    merge_standing_in(&Pushes::read(config_root), project_id, chat, head, link)
+}
+
+/// [`merge_standing`], from the record as `pushes` read it.
+pub fn merge_standing_in(
+    pushes: &Pushes,
+    project_id: Option<&str>,
+    chat: &str,
+    head: &HeadToMerge<'_>,
+    link: &dyn Fn(&str) -> Link,
+) -> Standing {
+    let owner = match pushes.newest_owner(head.host, head.repo_id, head.branch) {
         Err(_) => return Standing::Not(Some(NotOwned::RecordUnread)),
         Ok(None) => return Standing::Not(Some(NotOwned::Nobody)),
         Ok(Some(owner)) => owner,
@@ -1736,7 +1782,11 @@ mod tests {
     #[test]
     fn every_chat_that_ever_pushed_a_branch_is_one_of_its_pushers() {
         let dir = tempfile::tempdir().unwrap();
-        let of = |branch: &str| pushers(dir.path(), "github.com", 7, branch).unwrap();
+        let of = |branch: &str| {
+            Pushes::read(dir.path())
+                .pushers("github.com", 7, branch)
+                .unwrap()
+        };
         assert_eq!(of("one"), Pushers::default(), "no record");
         let made = |branch: &str| CreatedBranch {
             host: "github.com".into(),
@@ -1761,7 +1811,10 @@ mod tests {
         assert!(one.has("chat-a") && one.has("chat-b") && !one.has("chat-c"));
         assert!(of("two").has("chat-c") && !of("two").has("chat-a"));
         for (host, id) in [("gitlab.com", 7), ("github.com", 8)] {
-            assert_eq!(pushers(dir.path(), host, id, "one"), Ok(Pushers::default()));
+            assert_eq!(
+                Pushes::read(dir.path()).pushers(host, id, "one"),
+                Ok(Pushers::default())
+            );
         }
     }
 
@@ -1777,10 +1830,16 @@ mod tests {
                 line,
             })
         };
-        assert_eq!(pushers(dir.path(), "github.com", 7, "one"), unread(Some(1)));
+        assert_eq!(
+            Pushes::read(dir.path()).pushers("github.com", 7, "one"),
+            unread(Some(1))
+        );
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
-        assert_eq!(pushers(dir.path(), "github.com", 7, "one"), unread(None));
+        assert_eq!(
+            Pushes::read(dir.path()).pushers("github.com", 7, "one"),
+            unread(None)
+        );
     }
 
     #[test]

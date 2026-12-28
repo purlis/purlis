@@ -55,6 +55,16 @@ export function useMarks(act: Home["act"], { snapshot, reached }: Shown) {
   /** The last mark whose lateness was dismissed. */
   const [lateRead, setLateRead] = useState(0);
   const last = useRef(0);
+  /** What waits to let go of each mark made: none once the page is gone. */
+  const waits = useRef<Set<ReturnType<typeof setTimeout>>>(undefined);
+  useEffect(() => {
+    const mine = new Set<ReturnType<typeof setTimeout>>();
+    waits.current = mine;
+    return () => {
+      waits.current = undefined;
+      mine.forEach(clearTimeout);
+    };
+  }, []);
 
   const mark = (ask: Ask, as: Mark) => {
     last.current += 1;
@@ -68,12 +78,21 @@ export function useMarks(act: Home["act"], { snapshot, reached }: Shown) {
     setSent((was) => [...was, { n, ask, as, isMade: false }]);
     act({ mark: { project: ask.project, item: ask.ask, digest: ask.digest, mark: as } }).then(
       ({ outcome }) => {
+        const waiting = waits.current;
+        // The page went before the answer came.
+        if (waiting === undefined) return;
         if ("done" in outcome) {
           setSent((was) => was.map((one) => (one.n === n ? { ...one, isMade: true } : one)));
-          setTimeout(letGo, SHOWN_WITHIN);
+          const wait = setTimeout(() => {
+            waiting.delete(wait);
+            letGo();
+          }, SHOWN_WITHIN);
+          waiting.add(wait);
         } else notMade(outcome);
       },
-      () => notMade({ not_known: {} }),
+      () => {
+        if (waits.current !== undefined) notMade({ not_known: {} });
+      },
     );
   };
 
