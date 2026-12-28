@@ -508,7 +508,7 @@ fn nothing_a_person_wrote_anywhere_in_the_item_is_in_what_op_is_shown_to_have_sa
       "files": [{"id": "file1", "name": "id_rsa_prod.pem", "size": 7}],
       "fields": [
         {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain",
-         "value": "call Dana\nmirror: https://bob:sw0rd@mirror/x"},
+         "value": "call Dana\nmirror: https://bob:sw0rd@mirror\nask ops@corp"},
         {"id": "f1", "section": {"id": "s1", "label": "Prod alerts"}, "type": "CONCEALED",
          "label": "Hand label", "value": "cr3d"}
     ]}"#;

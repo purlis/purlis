@@ -401,8 +401,13 @@ the keys and the command — never a value.
   `--op-item`), each secret a concealed field of it, read and written through the `op` CLI; a
   value reaches `op` on stdin, never in its arguments. A write sends the item back as `op`
   gave it with the one field changed, so an item you made by hand keeps its category, its
-  sections, its other fields and your own tags. Where 1Password refuses a write, purlis shows
-  what `op` said, with every value of the item masked. When `op` signs in with a
+  sections, its other fields and your own tags. A secret goes only into a
+  concealed field: where the item already has a field of that name of another type (a text or
+  URL field you added, or a built-in one such as `username`), 1Password would show it in plain
+  text, so purlis refuses the write and changes nothing. Use another key, or make a field you
+  added a password field in 1Password. Where 1Password refuses a write, purlis shows what `op`
+  said, with the new value and all you wrote in the item (its fields, title, URLs, sections,
+  files, notes and tags, as they were before the write) masked. When `op` signs in with a
   service-account token, purlis tells it not to read the 1Password app's own settings, which
   macOS keeps in that app's container: such a token never uses that app, and the read made
   macOS ask whether purlis may "access data from other apps" on every run (#1654). Without a

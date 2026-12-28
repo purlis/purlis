@@ -30,7 +30,10 @@
 //!
 //! **No secret ever reaches argv**, and no error carries a value: `op`'s stdout is never shown,
 //! nor what it said of a failed read. What it said on stderr of a failed write is shown with
-//! every value of the item masked ([`op_said`]).
+//! all a person wrote in the item masked, as the item was read, and the new value ([`Hidden`]).
+//!
+//! **A secret is written only into a concealed field.** One the item already has of another type
+//! is refused ([`concealed`]).
 
 use serde_json::{Map, Value};
 
@@ -44,7 +47,7 @@ use crate::tui::Markup;
 
 mod opsaid;
 
-use opsaid::op_said;
+use opsaid::{Hidden, op_said};
 
 /// Every item charter writes carries this tag, and `<TAG>:<vault>` (`purlis`, #1261). Nothing
 /// reads it back but the legacy-layout check, which looks for [`OLD_TAG`].
@@ -324,18 +327,12 @@ fn op_run(
     })
 }
 
-/// `_fail`: what failed, and a cause only where one was actually recognised. `wrote` is the item
-/// `op` was asked to write, where it was: its values are masked in what `op` is shown to have
-/// said. What it said of a read is never shown, since purlis cannot know the values it holds.
-fn fail(
-    ctx: &Ctx,
-    vault: &Vault,
-    what: &str,
-    ran: &Ran,
-    wrote: Option<&Map<String, Value>>,
-) -> VaultError {
+/// `_fail`: what failed, and a cause only where one was actually recognised. `wrote` is what a
+/// write hides, where `op` was asked for one: it is masked in what `op` is shown to have said.
+/// What it said of a read is never shown, since purlis cannot know the values it holds.
+fn fail(ctx: &Ctx, vault: &Vault, what: &str, ran: &Ran, wrote: Option<&Hidden>) -> VaultError {
     let write = wrote.is_some();
-    let said = wrote.map(|item| op_said(&ran.stderr, item));
+    let said = wrote.map(|hidden| op_said(&ran.stderr, hidden));
     let note = format!(
         "{what} failed (op exit {}){}.",
         ran.code,
@@ -583,17 +580,45 @@ fn fields_in(doc: &mut Map<String, Value>) -> &mut Vec<Value> {
     fields.as_array_mut().expect("an array was just put there")
 }
 
-/// Gives field `key` of `doc` `value`: the one [`fields_of`] reads under that name, else an
-/// empty one of that name, else a new concealed field. Nothing else of the item moves.
-fn put(doc: &mut Map<String, Value>, key: &str, value: &str) {
-    let fields = fields_in(doc);
-    let at = |fields: &[Value], held: bool| {
+/// Where a write of `key` goes in `fields`: the one [`fields_of`] reads under that name, else an
+/// empty one of that name.
+fn place_of(fields: &[Value], key: &str) -> Option<usize> {
+    let at = |held: bool| {
         fields.iter().position(|f| {
             f.as_object()
                 .is_some_and(|f| field_name(f) == key && f.contains_key("value") == held)
         })
     };
-    if let Some(at) = at(fields, true).or_else(|| at(fields, false))
+    at(true).or_else(|| at(false))
+}
+
+/// Refuses a write of `key` into a field `doc` has that is not concealed: 1Password and `op` show
+/// such a field in plain text. Its type is the person's to change, and a built-in one's
+/// (`username`) nobody's, so purlis changes neither.
+fn concealed(vault: &Vault, doc: &Map<String, Value>, key: &str) -> Result<(), VaultError> {
+    let fields = doc.get("fields").and_then(Value::as_array);
+    let Some(field) = fields.and_then(|fields| fields.get(place_of(fields, key)?)) else {
+        return Ok(());
+    };
+    let kind = field.get("type").and_then(Value::as_str);
+    if kind == Some("CONCEALED") {
+        return Ok(());
+    }
+    Err(VaultError::new(format!(
+        "field '{key}' of 1Password item '{}' is not a concealed one (its type is {}), and \
+         1Password shows such a field in plain text, so purlis will not write a secret into it. \
+         Nothing was changed. Store the secret under another key, or, for a field you added \
+         yourself, make it a password field in 1Password, then retry.",
+        op_item_unchecked(vault),
+        kind.unwrap_or("not given")
+    )))
+}
+
+/// Gives field `key` of `doc` `value`: the one at [`place_of`], else a new concealed field.
+/// Nothing else of the item moves.
+fn put(doc: &mut Map<String, Value>, key: &str, value: &str) {
+    let fields = fields_in(doc);
+    if let Some(at) = place_of(fields, key)
         && let Some(field) = fields[at].as_object_mut()
     {
         if let Some(old) = field.get_mut("value") {
@@ -652,11 +677,13 @@ fn tag(doc: &mut Map<String, Value>, vault: &Vault) {
     doc.insert("tags".into(), Value::Array(tags));
 }
 
-/// `_write`: the item becomes exactly `doc`; the template travels on stdin.
+/// `_write`: the item becomes exactly `doc`; the template travels on stdin. `hidden` is what a
+/// refusal masks.
 fn write(
     ctx: &Ctx,
     vault: &Vault,
     mut doc: Wiped<Map<String, Value>>,
+    hidden: &Hidden,
     creating: bool,
 ) -> Result<(), VaultError> {
     let v = op_vault(vault)?;
@@ -677,7 +704,7 @@ fn write(
     };
     let ran = op_run(ctx, vault, &argv, Some(&template))?;
     if ran.code != 0 {
-        return Err(fail(ctx, vault, &what, &ran, doc.as_object()));
+        return Err(fail(ctx, vault, &what, &ran, Some(hidden)));
     }
     Ok(())
 }
@@ -692,8 +719,10 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
     let item = op_item(vault)?;
     let creating = doc.is_none();
     let mut doc = doc.unwrap_or_else(|| Wiped(new_item(&item)));
+    concealed(vault, &doc, key)?;
+    let hidden = Hidden::of(&doc).and(value);
     put(&mut doc, key, value);
-    write(ctx, vault, doc, creating)?;
+    write(ctx, vault, doc, &hidden, creating)?;
     match get(ctx, vault, key) {
         Ok(got) if got.as_str() == value => Ok(()),
         Ok(_) => Err(VaultError::new(format!(
@@ -735,8 +764,9 @@ pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
             vault.name
         )));
     };
+    let hidden = Hidden::of(&doc);
     take_out(&mut doc, key);
-    write(ctx, vault, doc, false)
+    write(ctx, vault, doc, &hidden, false)
 }
 
 /// `health`: whether the item is reachable and how many fields it holds. Never a value.
