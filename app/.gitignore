@@ -26,3 +26,5 @@ dist-ssr
 # pictures a failed screenshot comparison keeps.
 storybook-static
 .vitest
+/prototype/dist
+/prototype/shots
