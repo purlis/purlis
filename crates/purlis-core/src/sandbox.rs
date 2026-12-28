@@ -3010,6 +3010,11 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::forge::etag::DIR),
                 Access::ReadWrite,
             );
+            // Usage data (#10706): the person's answer, this machine's ID and every body sent are
+            // the window's alone, to read as well as to change.
+            for file in crate::usagedata::FILES {
+                deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
+            }
             // The forge-write log (#741): what the window and each chat wrote to a forge. A chat
             // neither reads another's writes nor writes a line that was never a write.
             deny(

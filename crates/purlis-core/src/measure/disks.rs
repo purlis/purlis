@@ -143,7 +143,7 @@ impl Disks {
             tracing::info!(
                 mount = %mount.display(),
                 free,
-                threshold = Pressure::threshold(size, &self.limits),
+                threshold = self.limits.on_disk(size).low,
                 ?pressure,
                 "disk pressure changed"
             );
@@ -188,7 +188,7 @@ impl Disks {
                 read_at: read.at,
                 pressure: read.pressure.clone(),
                 waiting_for_disk: Vec::new(),
-                hysteresis: bytes(self.limits.hysteresis),
+                hysteresis: bytes(self.limits.on_disk(read.size).step),
             })
             .collect();
         let mut notices: BTreeMap<String, Vec<DiskNotice>> = BTreeMap::new();

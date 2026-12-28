@@ -215,6 +215,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// **Whether the chat's own harness is speaking**: no helper of it, and under the conversation
+    /// the board holds for the chat now (`now`, read after the board took the report). A harness
+    /// nested in the chat names another conversation, or one the board refused (ADR 0024).
+    pub fn is_the_chats_own(&self, now: Option<&str>) -> bool {
+        self.agent.is_none()
+            && matches!(&self.conversation, Conversation::Named(said) if now == Some(said.as_str()))
+    }
+
     /// The report a hook makes, read from its environment and its payload.
     ///
     /// `payload` is the harness's JSON on stdin. It is read for one field and never required:

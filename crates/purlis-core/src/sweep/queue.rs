@@ -13,9 +13,9 @@
 //!   in the platform's background class. Best effort: where the wrapper cannot be started, or
 //!   exits 70, the child runs plain and [`Queue::ran_plain`] says so, for A4.2's doctor row.
 //! - **One at a time, two at the floor**: [`super::Limits::deleters`] children run at once, or
-//!   [`super::Limits::deleters_at_floor`] where the entry's disk has less free than
-//!   [`super::Limits::floor`]. At the floor a throttled child is stopped and an unthrottled one
-//!   started on what is left: the same call, which finishes the entry by the remainder rule.
+//!   [`super::Limits::deleters_at_floor`] where the entry's disk has less free than its
+//!   [`super::DiskLimits::floor`]. At the floor a throttled child is stopped and an unthrottled
+//!   one started on what is left: the same call, which finishes the entry by the remainder rule.
 //! - **A lock another holds is tried again later, never at once**: the mark waits
 //!   [`super::Limits::deleter_lock_retry`], doubled each time up to
 //!   [`super::Limits::deleter_lock_retry_most`], and a pass never starts a mark twice for a
@@ -171,8 +171,8 @@ impl Spawner for Spawned {
 
 /// **How much room the entries' disk has** (the `Volume` reading; a fake in tests).
 pub trait Room: Sync {
-    /// The free bytes.
-    fn free(&self) -> io::Result<u64>;
+    /// The free bytes and the disk's size, as [`crate::measure::Volume::free`] answers them.
+    fn free(&self) -> io::Result<(u64, u64)>;
 }
 
 /// The room of the filesystem holding a folder, read with no process (`statfs`/`statvfs`).
@@ -180,15 +180,16 @@ pub trait Room: Sync {
 pub struct DiskOf(pub PathBuf);
 
 impl Room for DiskOf {
-    fn free(&self) -> io::Result<u64> {
-        crate::measure::volume::free(&self.0).map(|(free, _)| free)
+    fn free(&self) -> io::Result<(u64, u64)> {
+        crate::measure::volume::free(&self.0)
     }
 }
 
 #[cfg(any(test, feature = "test-support"))]
 impl Room for super::volume::FullVolume {
-    fn free(&self) -> io::Result<u64> {
-        Ok(super::volume::FullVolume::free(self).unwrap_or(u64::MAX))
+    fn free(&self) -> io::Result<(u64, u64)> {
+        let free = super::volume::FullVolume::free(self).unwrap_or(u64::MAX);
+        Ok((free, self.size()))
     }
 }
 
@@ -446,7 +447,7 @@ impl<'a> Queue<'a> {
         loop {
             let now = self.time.monotonic();
             let at_floor = match self.room.free() {
-                Ok(free) => free < self.limits.floor,
+                Ok((free, size)) => free < self.limits.on_disk(size).floor,
                 Err(why) => {
                     tracing::warn!("purlis: the deleter could not read the disk's room: {why}");
                     false

@@ -2407,6 +2407,9 @@ impl Held {
         crate::chatlisting::closed(&self.id, session);
         // Nothing else is remembered of it, and a command waiting on it is told (#1441).
         crate::dispatched::closed(self, session, task_of);
+        if let Some(id) = &ended {
+            crate::dispatched::never_woken(self, id);
+        }
         // **Whatever waited on it waits no more** (#1491): the chat that asked for it and
         // every chat above that one may have held an end of turn for it, and a task of its
         // own may have been paused on a question to it. However it went: stopped, closed,
@@ -2589,9 +2592,7 @@ impl Held {
     /// offered, only once the host has answered. Where the act fails the latch goes again,
     /// unless the program's end was already heard as the hibernation.
     pub fn hibernate_chat(&self, session: u32) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Operator(None))
-        })
+        self.hibernate_in_turn(session, Asked::Operator(None))
     }
 
     /// **Hibernates rested chat `session` by the app's own hand** (SC-4g, #7636), with cause
@@ -2605,9 +2606,7 @@ impl Held {
         session: u32,
         over: &dyn Fn() -> bool,
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Idle(over))
-        })
+        self.hibernate_in_turn(session, Asked::Idle(over))
     }
 
     /// [`Self::hibernate_chat`], once its caller has asked the person about the chat's own work,
@@ -2620,9 +2619,7 @@ impl Held {
         session: u32,
         named: &[String],
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Operator(Some(named)))
-        })
+        self.hibernate_in_turn(session, Asked::Operator(Some(named)))
     }
 
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
@@ -2634,9 +2631,7 @@ impl Held {
         &self,
         session: u32,
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Stopped)
-        })?;
+        self.hibernate_in_turn(session, Asked::Stopped)?;
         // A turn still open ended with its program (#5405).
         if let Some((id, cwd)) = self.turn_place(session) {
             self.turns.program_ended(self.root(), &id, &cwd);
@@ -2652,6 +2647,22 @@ impl Held {
         session: u32,
     ) -> Result<(), crate::hibernation::Refused> {
         self.hibernate_in_its_turn(session, Asked::Operator(None))
+    }
+
+    /// [`Self::hibernate_in_its_turn`], in the chat's lane. Where it gave way, a tell queued while
+    /// it was under way is for a chat that is awake, and goes out now (#10646).
+    fn hibernate_in_turn(
+        &self,
+        session: u32,
+        asked: Asked<'_>,
+    ) -> Result<(), crate::hibernation::Refused> {
+        let hibernated = self
+            .lanes
+            .in_turn(session, || self.hibernate_in_its_turn(session, asked));
+        if hibernated.is_err() {
+            crate::dispatched::room_later(self);
+        }
+        hibernated
     }
 
     fn hibernate_in_its_turn(
@@ -4396,6 +4407,8 @@ pub struct Planes {
     ask_rules: Option<purlis_core::askrules::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
+    /// Told each fact of Usage data as it happens in any plane (#10706).
+    usage_data: purlis_core::usagedata::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
     ready: crate::projectready::Teller,
     /// Told each step of a smart close in any plane (ADR 0064).
@@ -4884,6 +4897,7 @@ impl Planes {
             push_asks: None,
             ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
+            usage_data: purlis_core::usagedata::to_no_one(),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
             stops: Arc::new(|_| {}),
@@ -5325,6 +5339,13 @@ impl Planes {
     /// every answer.
     pub fn telling_prerequisites(mut self, told: crate::prerequisites::Teller) -> Self {
         self.prerequisites_told = told;
+        self
+    }
+
+    /// Tells `told` each fact of Usage data as it happens in a plane this registry holds
+    /// (#10706). Told on the thread that heard it, so `told` answers at once.
+    pub fn telling_usage_data(mut self, told: purlis_core::usagedata::Teller) -> Self {
+        self.usage_data = told;
         self
     }
 
@@ -5778,6 +5799,7 @@ impl Planes {
         // saved closes its tab (ADR 0064). Weak for the handoff's reason.
         held.hooks.when_reported({
             let held = Arc::downgrade(&held);
+            let usage_data = Arc::clone(&self.usage_data);
             Arc::new(move |report| {
                 if let Some(held) = held.upgrade() {
                     crate::smartclose::reported(&held, report);
@@ -5801,6 +5823,9 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether that was it answering, for Usage data (#10706): the same
+                    // report, its own harness's alone.
+                    crate::usagedata::heard(&usage_data, report, now.as_deref());
                     // And the folder it works in now, where a relative path in its pane starts
                     // (#6367): the same report, its own harness's alone.
                     held.chats().heard_folder(report, now.as_deref());

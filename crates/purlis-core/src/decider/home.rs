@@ -5,12 +5,13 @@
 //! [`Decides`], injected into the session host as what composes and runs its chats is, opens one
 //! [`Home`] for each project the host holds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::*;
+use crate::attendance::ClaudeCodeMode;
 use crate::dispatchliveness::Did;
 use crate::dispatchrecord::{Drawing, Running};
 use crate::hookwire::Output;
@@ -58,7 +59,22 @@ struct Holds {
     /// The fact of each chat a window that took the project had not put back yet: what it is told
     /// of that chat later is held to it.
     away: Vec<Away>,
+    /// Each chat known only by what a window that holds the project no more told, while another
+    /// holds it (#10773): nothing is answered from its facts until that one tells it, and what
+    /// the home hears of it is still kept.
+    aside: BTreeSet<u32>,
+    /// What each chat with no fact here yet reported that may lower one, each once: its first
+    /// fact is held to it (#10773).
+    early: HashMap<u32, Vec<Lowers>>,
+    /// Each link that holds the project now.
+    links: BTreeSet<u64>,
+    /// The link whose window told the facts in use.
+    by: Option<u64>,
 }
+
+/// What a report says that may lower its chat's fact, as [`Fact::heard`] reads it: its bypass bit
+/// and its mode. What it does to the fact turns on how the chat was started.
+type Lowers = (bool, Option<ClaudeCodeMode>);
 
 /// What the home keeps of a chat no window names now.
 struct Away {
@@ -92,13 +108,29 @@ impl Home {
     /// A chat the home already holds, by its number and its id, is never made more attended by a
     /// telling: what the home heard while no window was there stands, also where a window puts
     /// the chat back only after it told every chat it had.
-    pub fn keep(&self, telling: Telling) -> HomeHolds {
+    ///
+    /// `link` is the window's. Refused, with nothing kept, from a link that holds the project no
+    /// more while another does; and for a change alone, from a window that is not the one the
+    /// facts in use are from. Refused, a window tells every chat it has, which is taken whoever
+    /// told last: so two windows there at once each tell twice at most for a change of their own,
+    /// and neither tells again for the other's.
+    pub fn keep(&self, link: u64, telling: Telling) -> Result<HomeHolds, String> {
         if telling.accepted {
             crate::secrets::seal::read_the_key_again();
         }
         let mut holds = lock(&self.holds);
         let mut lower = HomeHolds::default();
+        if !holds.links.is_empty() && !holds.links.contains(&link) {
+            return Err("this link holds the project no more".to_owned());
+        }
+        if !telling.whole && holds.by != Some(link) {
+            return Err(
+                "the home has not every chat of this window's, so it takes no change of one alone"
+                    .to_owned(),
+            );
+        }
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
+        holds.by = Some(link);
         if telling.whole {
             holds.put_away();
         }
@@ -114,14 +146,17 @@ impl Home {
                 before.and_then(|held| held.attendance),
                 holds.back(one.chat, one.id.as_deref()),
             );
-            if let Some(held) = held {
-                let said = one.attendance.unwrap_or(held);
-                let kept = said.no_more_attended_than(held);
+            if let Some(said) = one.attendance.or(held) {
+                let mut kept = held.map_or(said, |held| said.no_more_attended_than(held));
+                for (unattended, mode) in holds.early.remove(&one.chat).unwrap_or_default() {
+                    kept.lowered_by(unattended, mode);
+                }
                 if kept.unattended() && !said.unattended() {
                     lower.unattended.push((one.chat, one.id.clone()));
                 }
                 one.attendance = Some(kept);
             }
+            holds.aside.remove(&one.chat);
             holds.chats.insert(one.chat, one);
         }
         if let Some(project) = telling.project {
@@ -137,7 +172,23 @@ impl Home {
         for chat in telling.gone {
             holds.close(chat);
         }
-        lower
+        Ok(lower)
+    }
+
+    /// **`link` holds the project now**: a window took it. Where the one that told the home its
+    /// chats is gone, what it told is put aside until this one tells its own (#10773).
+    pub fn held_by(&self, link: u64) {
+        let mut holds = lock(&self.holds);
+        holds.links.insert(link);
+        holds.left_behind();
+    }
+
+    /// **`link` holds the project no more.** Where another does, what this one told is put aside.
+    /// Where none does, the home goes on answering from it.
+    pub fn let_go_by(&self, link: u64) {
+        let mut holds = lock(&self.holds);
+        holds.links.remove(&link);
+        holds.left_behind();
     }
 
     /// The board said `chat` moved, at `now` in seconds since 1970.
@@ -146,21 +197,28 @@ impl Home {
     }
 
     /// **The channel admitted `line`**: a report lowers its chat's attendance, whoever else
-    /// hears it, and never raises it. A command the chat ran is when it was last heard from.
+    /// hears it, and never raises it. One of a chat with no fact here yet is kept for its first.
+    /// A command the chat ran is when it was last heard from.
     pub fn heard(&self, line: &Line) {
         let mut holds = lock(&self.holds);
         match line {
             Line::Report(report) => {
                 if let Some(one) = holds.chats.get_mut(&report.chat) {
-                    if let Some(fact) = &mut one.attendance {
-                        fact.heard(report);
+                    match &mut one.attendance {
+                        Some(fact) => fact.heard(report),
+                        None => holds.heard_early(report),
                     }
                     return;
                 }
+                let mut away = false;
                 for one in &mut holds.away {
                     if one.chat == report.chat {
                         one.fact.heard(report);
+                        away = true;
                     }
+                }
+                if !away {
+                    holds.heard_early(report);
                 }
             }
             Line::Output(output) if matches!(output.turn_output, Output::Ran { .. }) => {
@@ -221,6 +279,41 @@ impl Home {
 }
 
 impl Holds {
+    /// **Puts aside what a window told, where it holds the project no more and another does**: it
+    /// may be out of date, and only the window that is there can say.
+    fn left_behind(&mut self) {
+        let told_by_one_gone = self.by.is_some_and(|by| !self.links.contains(&by));
+        if told_by_one_gone && !self.links.is_empty() {
+            self.put_aside();
+            self.by = None;
+        }
+    }
+
+    fn put_aside(&mut self) {
+        self.aside = self.chats.keys().copied().collect();
+        self.project = ProjectFacts::default();
+    }
+
+    /// Chat `chat`'s facts, where they are answered from.
+    fn in_use(&self, chat: u32) -> Option<&ChatFacts> {
+        self.chats
+            .get(&chat)
+            .filter(|_| !self.aside.contains(&chat))
+    }
+
+    /// Keeps what `report` says that may lower the first fact of its chat.
+    fn heard_early(&mut self, report: &crate::hookwire::Report) {
+        let detail = &report.detail;
+        let said = (detail.unattended, detail.claude_code_mode);
+        if said == (false, None) {
+            return;
+        }
+        let early = self.early.entry(report.chat).or_default();
+        // Each once, the last last: it is what names the mode that differed.
+        early.retain(|one| *one != said);
+        early.push(said);
+    }
+
     /// Chat `chat` is closed. A chat kept away that had the same number and another id is not it.
     fn close(&mut self, chat: u32) {
         let open = self.chats.get(&chat).map(|one| one.id.clone());
@@ -230,6 +323,7 @@ impl Holds {
                 .is_some_and(|id| one.id.is_some() && one.id != *id);
             one.chat != chat || another
         });
+        self.early.remove(&chat);
         self.forget(chat);
     }
 
@@ -237,6 +331,7 @@ impl Holds {
         self.chats.remove(&chat);
         self.moved.remove(&chat);
         self.told.remove(&chat);
+        self.aside.remove(&chat);
     }
 
     /// **Keeps the fact of every chat held**, as a window takes the project: it puts its chats
@@ -271,13 +366,20 @@ impl Holds {
         fact
     }
 
-    /// Whether chat `chat` is held only as one no window names now, and is unattended.
+    /// Whether chat `chat` is held only as one no window there names now, and is unattended: by
+    /// the fact kept of it, or, with none, by what it reported however it was started.
     fn away_unattended(&self, chat: u32) -> bool {
-        !self.chats.contains_key(&chat)
-            && self
+        let early = self.early.get(&chat).into_iter().flatten();
+        if Fact::unattended_by(early.filter_map(|(_, mode)| *mode)) {
+            return true;
+        }
+        match self.chats.get(&chat) {
+            Some(one) => self.aside.contains(&chat) && one.attendance.is_some_and(Fact::unattended),
+            None => self
                 .away
                 .iter()
-                .any(|one| one.chat == chat && one.fact.unattended())
+                .any(|one| one.chat == chat && one.fact.unattended()),
+        }
     }
 }
 
@@ -301,11 +403,13 @@ impl Record for Reading<'_> {
     }
 
     fn chat(&self, chat: u32) -> Option<ChatFacts> {
-        lock(&self.home.holds).chats.get(&chat).cloned()
+        lock(&self.home.holds).in_use(chat).cloned()
     }
 
     fn chats(&self) -> Vec<ChatFacts> {
-        lock(&self.home.holds).chats.values().cloned().collect()
+        let holds = lock(&self.home.holds);
+        let open = holds.chats.keys().filter_map(|chat| holds.in_use(*chat));
+        open.cloned().collect()
     }
 
     fn project(&self) -> ProjectFacts {
@@ -406,11 +510,19 @@ impl purlis_host::Decider for Home {
         }
     }
 
-    fn told(&self, facts: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn held_by(&self, link: u64) {
+        Home::held_by(self, link);
+    }
+
+    fn let_go_by(&self, link: u64) {
+        Home::let_go_by(self, link);
+    }
+
+    fn told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         // A fixed message: serde's own text can quote what the window sent.
         let telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
-        serde_json::to_value(self.keep(telling)).map_err(|why| why.to_string())
+        serde_json::to_value(self.keep(link, telling)?).map_err(|why| why.to_string())
     }
 
     fn heard(&self, _number: u32, line: &serde_json::Value) {
