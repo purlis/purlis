@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798463601256,
+  "lastUpdate": 1798464664397,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90510,6 +90510,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8173405,
             "unit": "ms",
             "extra": "median of 5 runs: 100.798, 101.684, 101.817, 101.947, 102.363 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "7f8886ca3472b0a453f4780137b04987c9fe010e",
+          "message": "B-08a: a task waiting on its request ends when the request merges or closes (#10650) (#10843)\n\n* B-08a: tests for how a waiting task ends when its request merges or closes (#10650)\n\nThe tests, with the code they call in place and switched off\n(requestended::BUILT), so CI shows them red first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQ0PBBKJ2N68T9MVYYPVM4\nPurlis-Persona: steward\n\n* B-08a: the plane format says how a waiting task's record ends (#10650)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQ0PBBKJ2N68T9MVYYPVM4\nPurlis-Persona: steward\n\n* B-08a: a waiting task ends when the merge watch reads that its request merged or closed (#10650)\n\nThe new tests wait on the virtual clock, not the real one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQ0PBBKJ2N68T9MVYYPVM4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T12:32:57Z",
+          "tree_id": "b0f92952afaa0dac49975fd77728565a0555206c",
+          "url": "https://github.com/purlis/purlis/commit/7f8886ca3472b0a453f4780137b04987c9fe010e"
+        },
+        "date": 1798464643705,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.496003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.476, 0.493, 0.496, 0.499, 0.509 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3607265,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.327, 16.349, 16.361, 16.416, 16.739 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1789425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.489, 101.017, 101.179, 102.004, 102.263 ms"
           }
         ]
       }
