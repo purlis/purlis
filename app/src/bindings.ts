@@ -9520,6 +9520,11 @@ export type ChatNoticed = {
 	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
 	 */
 	memory_ended: MemoryEndedShown | null,
+	/**
+	 *  **The disk this task works on is almost full** (#9010, `crate::taskdisk`): said on its row
+	 *  and in a Notice on its pane, until the disk has room again. Only a task is told of it.
+	 */
+	disk_full: DiskFullShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -10343,6 +10348,14 @@ export type Disk = {
 	 *  further step. The window reads it here and never holds the number.
 	 */
 	hysteresis: number | null,
+};
+
+/**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
+export type DiskFullShown = {
+	/**  The line, in purlis's words ([`purlis_core::taskdisk::in_window`]). */
+	said: string,
+	/**  When purlis found it so: another fall is another Notice. */
+	at: string,
 };
 
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */

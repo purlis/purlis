@@ -13481,6 +13481,9 @@ mod cancels;
 /// message (#1981).
 mod reports_from_last_message;
 
+/// A task's full disk is told to the chat that asked, by purlis (#9010).
+mod full_disk;
+
 /// Closing a finished task whose chat has closed already, before or after a restart (#10458).
 mod closes_finished;
 
