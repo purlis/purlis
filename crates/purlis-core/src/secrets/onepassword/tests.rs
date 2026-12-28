@@ -102,12 +102,12 @@ fn eng() -> Vault {
 /// An item with two secrets, a field that holds none, one known only by its id, and one with
 /// an empty id.
 const ITEM: &str = r#"{"id": "item1", "title": "charter-team", "fields": [
-    {"id": "a1", "label": "B", "value": "bee"},
-    {"id": "a2", "label": "A", "value": "ay"},
-    {"id": "notes", "label": "notesPlain"},
-    {"id": "idonly", "label": "", "value": "z"},
-    {"id": "nulllabel", "label": null, "value": "w"},
-    {"id": "", "label": "C", "value": "sea"}
+    {"id": "a1", "type": "CONCEALED", "label": "B", "value": "bee"},
+    {"id": "a2", "type": "CONCEALED", "label": "A", "value": "ay"},
+    {"id": "notes", "type": "STRING", "label": "notesPlain"},
+    {"id": "idonly", "type": "CONCEALED", "label": "", "value": "z"},
+    {"id": "nulllabel", "type": "CONCEALED", "label": null, "value": "w"},
+    {"id": "", "type": "CONCEALED", "label": "C", "value": "sea"}
 ]}"#;
 
 /// `(label, id, value)` of every field of a template, in its order.
@@ -381,13 +381,46 @@ fn a_new_field_never_takes_the_id_of_another() {
 }
 
 #[test]
-fn an_empty_field_of_that_name_is_filled_in_its_place() {
+fn an_empty_concealed_field_of_that_name_is_filled_in_its_place() {
+    let item = r#"{"title": "charter-team", "category": "PASSWORD", "fields": [
+        {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password"},
+        {"id": "K", "type": "CONCEALED", "label": "K", "value": "kay"}
+    ]}"#;
     let fake = Fake::new(&[]);
-    fake.answers("get", BY_HAND).answers("read", "n0te");
-    set(&fake.ctx, &eng(), "notesPlain", "n0te").unwrap();
-    let mut asked: Value = serde_json::from_str(BY_HAND).unwrap();
-    asked["fields"][0]["value"] = "n0te".into();
+    fake.answers("get", item).answers("read", "n3w-pass");
+    set(&fake.ctx, &eng(), "password", "n3w-pass").unwrap();
+    let mut asked: Value = serde_json::from_str(item).unwrap();
+    asked["fields"][0]["value"] = "n3w-pass".into();
     assert_eq!(fake.template("edit")["fields"], asked["fields"]);
+}
+
+#[test]
+fn a_secret_is_never_written_into_a_field_1password_shows_in_plain_text() {
+    // A built-in text field, a URL a person added, and an empty note.
+    for (key, kind) in [
+        ("username", "STRING"),
+        ("HOOK", "URL"),
+        ("notesPlain", "STRING"),
+    ] {
+        let fake = Fake::new(&[]);
+        fake.answers("get", BY_HAND).answers("read", "n3w-s3cret");
+        let e = set(&fake.ctx, &eng(), key, "n3w-s3cret").unwrap_err();
+        assert!(
+            e.message.starts_with(&format!(
+                "field '{key}' of 1Password item 'charter-team' is not a concealed one (its type \
+                 is {kind})"
+            )),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("Nothing was changed"), "{}", e.message);
+        assert!(!e.message.contains("n3w-s3cret"), "{}", e.message);
+        assert_eq!(
+            fake.calls(),
+            ["item get charter-team --vault Eng --format json --reveal"],
+            "nothing was written"
+        );
+    }
 }
 
 #[test]
@@ -464,6 +497,77 @@ fn no_value_of_the_item_is_in_what_op_is_shown_to_have_said() {
         assert!(shown.contains("***"), "{shown}");
         assert!(shown.ends_with("here"), "the rest is said: {shown}");
     }
+}
+
+#[test]
+fn nothing_a_person_wrote_anywhere_in_the_item_is_in_what_op_is_shown_to_have_said() {
+    let item = r#"{"id": "item9", "title": "payroll-bot", "version": 7, "category": "LOGIN",
+      "tags": ["t4gged-thing"], "additional_information": "add3d-info",
+      "urls": [{"label": "website", "primary": true, "href": "https://user:pw@host"}],
+      "sections": [{"id": "s1", "label": "Prod alerts"}],
+      "files": [{"id": "file1", "name": "id_rsa_prod.pem", "size": 7}],
+      "fields": [
+        {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain",
+         "value": "call Dana\nmirror: https://bob:sw0rd@mirror/x"},
+        {"id": "f1", "section": {"id": "s1", "label": "Prod alerts"}, "type": "CONCEALED",
+         "label": "Hand label", "value": "cr3d"}
+    ]}"#;
+    for (said, hidden) in [
+        ("bad url https://user:pw@host here", "pw"),
+        // The password alone, as a parser may quote it, and one inside a note.
+        ("bad password pw here", "pw"),
+        ("bad password sw0rd here", "sw0rd"),
+        ("bad user bob here", "bob"),
+        ("item payroll-bot here", "payroll"),
+        ("section Prod alerts here", "alerts"),
+        ("file id_rsa_prod.pem here", "rsa"),
+        ("note call Dana here", "Dana"),
+        ("field Hand label here", "label"),
+        ("tag t4gged-thing here", "t4gged"),
+        ("info add3d-info here", "add3d"),
+    ] {
+        let fake = Fake::new(&[]);
+        fake.answers("get", item).fails("edit", 1, said);
+        let e = set(&fake.ctx, &eng(), "NEW", "fr3sh-topic").unwrap_err();
+        let shown = op_said(&e).join("\n");
+        assert!(!shown.contains(hidden), "{hidden} in {shown}");
+        assert!(shown.contains("***"), "{shown}");
+        assert!(shown.ends_with("here"), "the rest is said: {shown}");
+    }
+}
+
+#[test]
+fn what_op_itself_names_in_an_item_is_still_said() {
+    let item = r#"{"id": "item9", "title": "charter-team", "version": 7, "category": "PASSWORD",
+      "files": [{"id": "file1", "name": "a.pem", "size": 12}],
+      "fields": [
+        {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password",
+         "value": "cr3d"}
+    ]}"#;
+    let said = "[ERROR] 12:07 field password of a PASSWORD item, type CONCEALED";
+    let fake = Fake::new(&[]);
+    fake.answers("get", item).fails("edit", 1, said);
+    let e = set(&fake.ctx, &eng(), "NEW", "fr3sh-topic").unwrap_err();
+    assert_eq!(op_said(&e), [said]);
+}
+
+#[test]
+fn a_value_the_write_replaces_or_removes_is_not_in_what_op_is_shown_to_have_said() {
+    let item = r#"{"title": "charter-team", "category": "PASSWORD", "fields": [
+        {"id": "k", "type": "CONCEALED", "label": "KEY", "value": "0ld-s3cret"}
+    ]}"#;
+    let refused = || {
+        let fake = Fake::new(&[]);
+        fake.answers("get", item)
+            .fails("edit", 1, "was 0ld-s3cret here");
+        fake
+    };
+    let fake = refused();
+    let replaced = set(&fake.ctx, &eng(), "KEY", "fr3sh-topic").unwrap_err();
+    assert_eq!(op_said(&replaced), ["was *** here"]);
+    let fake = refused();
+    let removed = delete(&fake.ctx, &eng(), "KEY").unwrap_err();
+    assert_eq!(op_said(&removed), ["was *** here"]);
 }
 
 #[test]
