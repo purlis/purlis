@@ -1218,6 +1218,48 @@ fn a_fresh_repository_is_checked_out_at_the_branch_with_its_uncommitted_work_and
     assert_eq!(git(&runner, &["rev-parse", "HEAD"]), fix);
 }
 
+/// #10542: a chat's look on a runner does not name what its desktop sent beside it, and does name
+/// what appears in it afterwards.
+#[cfg(unix)]
+#[test]
+fn a_look_on_the_runner_does_not_name_what_the_desktop_sent() {
+    use crate::sandbox::arrived;
+    use purlis_host::Code as _;
+    const CHAT: &str = "01M6M3VNN8GNE85XEV3194WJE6";
+    let world = World::new();
+    std::fs::create_dir_all(world.desktop.join(".vscode")).unwrap();
+    commit(&world.desktop, ".vscode/tasks.json", "{}\n");
+    let watched = arrived::Watched {
+        folders: vec![world.project.clone()],
+        ..arrived::Watched::default()
+    };
+    arrived::begin(&world.project, CHAT, None, &watched).unwrap();
+    let into = world.bundle_path("fix.bundle");
+    let sent = bundle_branch(&world.desktop, None, "fix", &[], &into, &world.scratch()).unwrap();
+
+    Moves::in_home(world.top.join("home"))
+        .take(
+            &world.project,
+            "workspaces/app/web",
+            Some(&into),
+            &wire_refs(sent.refs),
+            Some("refs/heads/fix"),
+        )
+        .expect("taken");
+
+    let repo = world.runner_repo();
+    assert!(repo.join(".vscode/tasks.json").is_file(), "checked out");
+    let look = || {
+        arrived::look(&world.project, CHAT, None)
+            .unwrap()
+            .expect("a record")
+            .new
+    };
+    assert_eq!(look(), Vec::<String>::new());
+    std::fs::write(repo.join(".envrc"), "x\n").unwrap();
+    assert_eq!(look(), [repo.join(".envrc").display().to_string()]);
+}
+
 /// **The desktop sends `fix` whole, with its uncommitted work, naming it to check out**, as a
 /// chat's start does into a runner that holds nothing.
 fn send_fix_checked_out(world: &World) -> Result<Vec<Ref>, Refused> {

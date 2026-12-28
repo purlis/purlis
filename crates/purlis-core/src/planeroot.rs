@@ -2180,7 +2180,9 @@ fn walk_line_as_written(
                 first()
             };
             if let Some((sub, post, unread)) = words {
-                let writes = spliced || !GIT_READS.contains(&sub.as_str());
+                let writes = spliced
+                    || !GIT_READS.contains(&sub.as_str())
+                    || crate::branchgit::writes_a_named_file(&sub, &post);
                 *wrote |= writes;
                 // `before + env`, in that order: an assignment on THIS invocation overrides an
                 // export.

@@ -1560,6 +1560,10 @@ pub async fn docker_pool_remove_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let removed = purlis_core::pools::remove_held(
                     &machine.config,
                     &docker,
@@ -1705,13 +1709,29 @@ pub async fn docker_pool_bring_back_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
-                let brought = purlis_core::pools::bring_back(
-                    &machine.config,
-                    &docker,
-                    &runner,
-                    Some(&unpair),
-                )
-                .map_err(|why| refused_said(&why.to_string()))?;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A look carried them while this waited its turn (#10753): that is what was asked.
+                if !still_held(&machine, &runner)? {
+                    return Ok(());
+                }
+                let bring_back = || {
+                    purlis_core::pools::bring_back(&machine.config, &docker, &runner, Some(&unpair))
+                        .map_err(|why| refused_said(&why.to_string()))
+                };
+                let mut brought = bring_back()?;
+                // The pool's runner may not keep their profile yet: it does now, where it can.
+                if !brought.no_place.is_empty()
+                    && crate::poolprofiles::kept_for_a_carry(
+                        &machine.config,
+                        kept.pool(),
+                        &brought.no_place,
+                    )
+                {
+                    brought = bring_back()?;
+                }
                 let Some(removed) = brought.removed else {
                     return Err(left_behind_said(
                         &runner,
@@ -1739,6 +1759,21 @@ pub async fn docker_pool_bring_back_held_runner(
         let _ = (app, runner);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// Whether `runner` is still a draining runner that waits for its conversations, as Devices shows
+/// it: noted held, or as a look will note it. One Docker says nothing of may be.
+#[cfg(unix)]
+fn still_held(machine: &Machine, runner: &str) -> Result<bool, String> {
+    let kept = purlis_core::runners::named(&machine.config, runner)
+        .map_err(|why| refused_said(&why.to_string()))?
+        .filter(|kept| kept.draining);
+    Ok(kept.is_some_and(|kept| {
+        kept.held
+            || machine.ran(&kept).map_or(true, |ran| {
+                purlis_core::pools::drain_look(&kept, ran) == purlis_core::pools::DrainLook::Held
+            })
+    }))
 }
 
 /// What the window says when `left` of the `found` files of the held runner `runner`'s

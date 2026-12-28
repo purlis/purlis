@@ -46,11 +46,17 @@
  *   and hidden from a screen reader, so the button's name and words stay its words alone; the
  *   key is said by `aria-keyshortcuts`, which the caller gives. `shortcutOff` keeps its room,
  *   undrawn, while the key does not press it, so a choice widens nothing (R163).
+ * - **At work** (#10789): `pending` draws a turning mark in the icon's place, keeps the button's
+ *   size and the keyboard's focus, takes no press, and is announced, as React Aria's `isPending`
+ *   does. An `onPress` that returns a promise is pending by itself until that settles, a refusal
+ *   included. `pendingSays` is what it says meanwhile ("Pushing…"), its room kept at rest. The
+ *   buttons beside it are `unavailable`: off for now, and never dropping the focus.
  */
 import {
   Children,
   createContext,
   useContext,
+  useRef,
   useState,
   type ComponentPropsWithRef,
   type CSSProperties,
@@ -59,11 +65,13 @@ import {
 } from "react";
 import {
   Button as AriaButton,
+  ProgressBar as AriaProgressBar,
   ToggleButton as AriaToggleButton,
   type ButtonProps as AriaButtonProps,
+  type PressEvent,
   type ToggleButtonProps as AriaToggleButtonProps,
 } from "react-aria-components";
-import { LockOpen } from "lucide-react";
+import { LoaderCircle, LockOpen } from "lucide-react";
 import { discloses, pressable, renderPressed, usePressTip, type Native } from "../pressable";
 import { Tipped, type Tip } from "../tooltip/Tooltip";
 
@@ -112,8 +120,18 @@ interface Drawn extends Native {
 }
 
 export interface ButtonProps
-  extends Drawn, Omit<AriaButtonProps, "className" | "style" | "children" | "render"> {
+  extends
+    Drawn,
+    Omit<AriaButtonProps, "className" | "style" | "children" | "render" | "isPending"> {
   children?: ReactNode;
+  /** **What its press started is still at work**, where its owner knows it: see the family's
+   *  "At work". A press whose handler returns a promise needs none. */
+  pending?: boolean;
+  /** What it says while pending, true of what is under way: "Checking…", "Pushing…". */
+  pendingSays?: string;
+  /** **Off for now, keeping the focus**: a button beside the one at work, or one whose act lacks
+   *  something the screen says. */
+  unavailable?: boolean;
 }
 
 /** The variants a button drawn inline takes: the ghosts, which draw no ground (#3264), and the
@@ -147,7 +165,7 @@ export interface ToggleButtonProps
 /** The variants a toggle is drawn in. */
 export type ToggleVariant = Extract<ButtonVariant, "secondary" | "ghost">;
 
-export type IconButtonProps = Omit<ButtonProps, "children" | "icon" | "variant"> & {
+export type IconButtonProps = Omit<ButtonProps, "children" | "icon" | "variant" | "pendingSays"> & {
   /** The icon, which is all the button shows. */
   icon: ReactNode;
   /** Not `grants`: an answer that grants says its words beside its lock (ADR 0097 §6). */
@@ -242,14 +260,101 @@ function GrantsLock() {
   );
 }
 
+/** What a screen reader hears of a button at work whose words do not say so. */
+export const WORKING = "Working…";
+
+/** The mark of a button at work, in its icon's place, or over its words where it has no icon. */
+function Turning({ over = false }: { over?: boolean }) {
+  return (
+    <span data-scope="button" data-part="icon" data-over={over ? "" : undefined} aria-hidden="true">
+      <LoaderCircle className="spinning" />
+    </span>
+  );
+}
+
+/**
+ * **The words of a button that says something else while it works**: both are laid out in one
+ * cell, so it is as wide at rest as at work (#2800). The one not said is drawn by the stylesheet
+ * from `data-text`, so it is in neither the button's words nor its name.
+ */
+function Phase({
+  says,
+  working,
+  marked,
+  children,
+}: {
+  says: string;
+  working: boolean;
+  /** The mark stands with these words, since the button has no icon whose place it takes. */
+  marked: boolean;
+  children: ReactNode;
+}) {
+  const kept = (text: string, mark: boolean) => (
+    <span data-scope="button" data-part="kept" aria-hidden="true">
+      {mark && <LoaderCircle />}
+      <span data-text={text} />
+    </span>
+  );
+  return (
+    <span data-scope="button" data-part="phase">
+      <span data-scope="button" data-part="said">
+        {working && marked && <Turning />}
+        {working ? labelled(says) : labelled(children)}
+      </span>
+      {working
+        ? kept(
+            Children.toArray(children)
+              .filter((one) => typeof one !== "object")
+              .join(""),
+            false,
+          )
+        : kept(says, marked)}
+    </span>
+  );
+}
+
+/**
+ * **A button's work**: its owner's `pending`, or its own while the promise its `onPress` returned
+ * is out. A second press before the first is drawn starts nothing. A rejection ends it and goes
+ * on to the window, as it did: the button hides no refusal.
+ */
+function useWork({ pending = false, unavailable, onPress, ...rest }: ButtonProps) {
+  const [own, setOwn] = useState(false);
+  const out = useRef(false);
+  const press = (event: PressEvent) => {
+    if (out.current) return;
+    const answer: unknown = onPress?.(event);
+    if (!(answer instanceof Promise)) return;
+    out.current = true;
+    setOwn(true);
+    void answer.finally(() => {
+      out.current = false;
+      setOwn(false);
+    });
+  };
+  const working = pending || own;
+  return {
+    working,
+    props: {
+      ...rest,
+      onPress: onPress === undefined ? undefined : press,
+      ...(working ? { isPending: true, "aria-busy": true } : {}),
+      ...(unavailable === true ? { "aria-disabled": true } : {}),
+    },
+  };
+}
+
 function useDrawn(
   props: Drawn & {
     children?: ReactNode;
     isDisabled?: boolean;
     "aria-label"?: string;
     inline?: boolean;
+    type?: "button" | "submit" | "reset";
+    pendingSays?: string;
   },
   iconOnly = false,
+  working = false,
 ) {
   const rowSize = useContext(RowSize);
   const {
@@ -264,6 +369,7 @@ function useDrawn(
     tooltip,
     shortcut,
     shortcutOff = false,
+    pendingSays,
     ...rest
   } = props;
   const tip = usePressTip(props["aria-label"], tooltip, iconOnly, props.isDisabled === true);
@@ -272,11 +378,35 @@ function useDrawn(
   // keys a handler does not stop going on, a disabled button with a hint that keeps the focus
   // and does nothing, and the element.
   const { native, aria, own } = pressable(rest, tip);
+  // A submit button at work stays its form's (#3636), which React Aria would make a plain one: a
+  // form with no submit button is sent by Enter in its lone field.
+  if (working && props.type !== undefined) native.type = props.type;
+  const hasIcon = icon !== undefined && icon !== null;
+  const led = hasIcon || variant === "grants";
+  const phased = !iconOnly && pendingSays !== undefined;
+  const words = phased ? (
+    <Phase says={pendingSays} working={working} marked={!led}>
+      {children}
+    </Phase>
+  ) : (
+    labelled(children)
+  );
   const content = (
     <>
-      {variant === "grants" ? <GrantsLock /> : null}
-      {icon !== undefined && icon !== null ? <Icon>{icon}</Icon> : null}
-      {iconOnly ? null : labelled(children)}
+      {working ? (
+        led || !phased ? (
+          <Turning over={!led} />
+        ) : null
+      ) : (
+        <>
+          {variant === "grants" ? <GrantsLock /> : null}
+          {hasIcon ? <Icon>{icon}</Icon> : null}
+        </>
+      )}
+      {iconOnly ? null : words}
+      {working && !phased ? (
+        <AriaProgressBar isIndeterminate aria-label={WORKING} className="sr-only" />
+      ) : null}
       {iconOnly || shortcut === undefined || shortcut === "" ? null : (
         <Shortcut keys={shortcut} off={shortcutOff} />
       )}
@@ -301,8 +431,9 @@ function useDrawn(
 }
 
 /** **A button**: words, an icon before them if it has one, in a variant and a size. */
-export function Button(props: ButtonProps & Inline) {
-  const { drawn, surface, reason } = useDrawn(props);
+export function Button(given: ButtonProps & Inline) {
+  const { working, props } = useWork(given);
+  const { drawn, surface, reason } = useDrawn(props, false, working);
   return (
     <Tipped surface={surface}>
       <AriaButton {...(drawn as AriaButtonProps)} />
@@ -315,8 +446,9 @@ export function Button(props: ButtonProps & Inline) {
  * **An icon button**: square at its size, named by its `aria-label`, which its tooltip shows;
  * its `tooltip` is a second line under the name.
  */
-export function IconButton(props: IconButtonProps) {
-  const { drawn, surface, reason } = useDrawn(props as Drawn, true);
+export function IconButton(given: IconButtonProps) {
+  const { working, props } = useWork(given as ButtonProps);
+  const { drawn, surface, reason } = useDrawn(props, true, working);
   return (
     <Tipped surface={surface}>
       <AriaButton {...(drawn as AriaButtonProps)} />
