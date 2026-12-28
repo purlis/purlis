@@ -283,7 +283,8 @@ async fn each_move_the_window_makes_is_made_on_the_hosts_board_in_order() {
 }
 
 /// The host follows a chat's prompt by it (#10601): whose the bytes are, where the window said,
-/// and that they never arrived, where they did not.
+/// and that they never arrived, where they did not. A terminal's own report that did not arrive
+/// changes nothing of the prompt, so nothing is said of it.
 #[tokio::test]
 async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
     let host = a_host();
@@ -303,6 +304,10 @@ async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
     types(Some(Whose::Purlis), b"three")
         .await
         .expect_err("it takes nothing");
+    types(Some(Whose::Terminal), b"four")
+        .await
+        .expect_err("it takes nothing");
+    types(None, b"five").await.expect_err("it takes nothing");
 
     assert_eq!(host.runs.last().seen().typed, b"onetwo");
     assert_eq!(
@@ -311,6 +316,9 @@ async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
             "1 typed one by Some(Person)",
             "1 typed two by None",
             "1 typed three by Some(Purlis)",
+            "1 was not typed",
+            "1 typed four by Some(Terminal)",
+            "1 typed five by None",
             "1 was not typed",
         ]
     );

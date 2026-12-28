@@ -1762,8 +1762,9 @@ impl Held {
                     }
                     let typed = self.chats.sessions().input_of(session, whose, bytes);
                     host = Some(sent.elapsed());
-                    // Some of it may have reached the prompt.
-                    if typed.is_err() {
+                    // Some of it may have reached the prompt. A terminal's own report puts
+                    // nothing there.
+                    if typed.is_err() && whose != Whose::Terminal {
                         self.closing.no_longer_known(session);
                     }
                     typed

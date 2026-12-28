@@ -2812,7 +2812,8 @@ impl Hosting {
     }
 
     /// Types `bytes` into `program`, whose they are as the client said. A chat's channel is told
-    /// first, and told again where they did not reach it (#10601).
+    /// first, and told again where they did not reach it (#10601), unless they are the terminal's own
+    /// report, which changes nothing of what the chat's prompt holds.
     fn write(
         &self,
         program: &str,
@@ -2841,7 +2842,9 @@ impl Hosting {
             channel.typed(*number, whose, bytes);
         }
         running.write(bytes).map_err(|why| {
-            if let Some((channel, number)) = &follows {
+            if let Some((channel, number)) = &follows
+                && whose != Some(session::Whose::Terminal)
+            {
                 channel.not_typed(*number);
             }
             not_started(why)
