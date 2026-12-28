@@ -3016,6 +3016,28 @@ impl Ledger {
         self.nudged(chat, seen)
     }
 
+    /// **The line [`Self::nudge_step_at`] took `landed` for was not typed**, the chat's prompt not
+    /// being empty as it was to be: all of it is left for the next line. A phone's message only
+    /// where one is still kept.
+    pub fn not_nudged(&mut self, chat: u32, landed: Vec<Landed>) {
+        if landed.contains(&Landed::ReportOwed)
+            && let Some(entry) = self.tasks.get_mut(&chat)
+        {
+            entry.report_asked = false;
+        }
+        let phone_waits = self.talk.holds_from_a_phone(chat);
+        let since = self.landed.remove(&chat).unwrap_or_default();
+        let mut left: Vec<Landed> = Vec::new();
+        for one in landed.into_iter().chain(since) {
+            if !left.contains(&one) && (one != Landed::FromAPhone || phone_waits) {
+                left.push(one);
+            }
+        }
+        if !left.is_empty() {
+            self.landed.insert(chat, left);
+        }
+    }
+
     /// What was left for chat `chat`'s next turn, taken where it takes a line.
     fn nudged(&mut self, chat: u32, seen: Seen) -> Vec<Landed> {
         if !seen.takes_a_line() {

@@ -124,7 +124,8 @@ use purlis_core::hookwire::{Answer, Report};
 use purlis_core::reopen::{HandedFrom, Mode, Owed};
 use purlis_core::state::{Event, State};
 
-use crate::planes::Held;
+use crate::planes::{Held, NotTyped};
+use crate::smartclose::NotEmpty;
 
 /// What one project's app remembers of its dispatched tasks, and who is waiting on them.
 #[derive(Debug, Default)]
@@ -4429,7 +4430,16 @@ pub fn from_a_phone(
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
     let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
-    tell_the_chat(held, chat);
+    // Its prompt is read again as the line is typed: where it is not empty then, the message is
+    // taken back at once, unless the chat has it all the same.
+    if let Err(not_empty) = told(held, chat)
+        && crate::turnfeed::phone_message_came_to(held, chat, number, sent.as_ref(), true)
+            == Some(purlis_core::dispatched::PhoneMessage::TakenBack)
+    {
+        return AskOutcome::Refused {
+            why: refused_by_its_prompt(not_empty),
+        };
+    }
     let until = std::time::Instant::now() + HANDED_WITHIN;
     // Done only where the chat's hook read it: one no longer kept for another reason (its line
     // not taken, its chat closed) was never handed over.
@@ -4483,9 +4493,23 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
                 .to_owned(),
         );
     }
-    let (left, cause) = held.closing().left_in_prompt_and_why(chat);
+    match held.closing().left_in_prompt_and_why(chat) {
+        (InPrompt::Nothing, _) => None,
+        (left, cause) => Some(refused_by_its_prompt(NotEmpty::Holds(left, cause))),
+    }
+}
+
+/// What a phone is told of a chat whose prompt is not known to be empty, for `not_empty`.
+fn refused_by_its_prompt(not_empty: NotEmpty) -> String {
+    let (left, cause) = match not_empty {
+        NotEmpty::Holds(left, cause) => (left, cause),
+        NotEmpty::BeingTypedIn => {
+            return "this chat is being typed in on your computer, so nothing was sent. Send it \
+                    again in a moment"
+                .to_owned();
+        }
+    };
     let why = match left {
-        InPrompt::Nothing => return None,
         InPrompt::Words => {
             "this chat has words not sent on your computer, so nothing was sent. Open the chat \
              there and press Enter to send them or Backspace to delete them, then send it again"
@@ -4501,9 +4525,9 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
              nothing was sent. Open the chat there and send it a message, then send yours again"
         }
         // Only a line sent there, and its turn, make it known again.
-        InPrompt::NotKnown => return Some(not_known(cause)),
+        InPrompt::Nothing | InPrompt::NotKnown => return not_known(cause),
     };
-    Some(why.to_owned())
+    why.to_owned()
 }
 
 /// What a phone is told of a chat whose prompt is not known to be empty: why, and what makes it
@@ -4734,27 +4758,33 @@ fn end_look_after(held: &Held, task: u32, after: Duration, looked: Looked) {
 /// questions of tasks it dispatched, and a message from the chat that dispatched it. Answers
 /// whether a line was typed.
 fn tell_the_chat(held: &Held, chat: u32) -> bool {
+    told(held, chat).unwrap_or(false)
+}
+
+/// [`tell_the_chat`], saying where a phone's message was left as it was: its line is typed only at
+/// a prompt known to be empty, read again as the line is typed.
+fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
     // **A hibernated chat has no program to type into** (SC-4j, #7639): what was left for it
     // stays, for the run it wakes as. A report never wakes it; a tell does (`told_or_woken`).
     if hibernated_or_in_flight(held, chat) {
-        return false;
+        return Ok(false);
     }
     // A chat the person is stopping, or its own chat cancelling, is typed that stop's one line
     // and no other.
     if held.stopping().in_its_last_turn(chat) {
-        return false;
+        return Ok(false);
     }
     // A session whose tasks the person is stopping all at once is typed one line for all of
     // their words, once the last has ended (#1498).
     if held.stopping().holds_word_for(chat) {
-        return false;
+        return Ok(false);
     }
     let seen = seen(held, chat);
-    // Read before the line takes its turn in the chat's lane: a key typed in between is not seen.
+    // Read again as the line is typed, for a phone's message ([`Held::type_at_an_empty_prompt`]).
     let prompt = held.closing().left_in_prompt(chat);
     let landed = held.tasks().ledger().nudge_step_at(chat, seen, prompt);
     if landed.is_empty() {
-        return false;
+        return Ok(false);
     }
     let line = dispatched::nudge(&landed);
     // A line for a phone's message alone is no message of its own: that message is kept already.
@@ -4763,26 +4793,42 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
         .any(|one| *one != dispatched::Landed::FromAPhone)
         .then(|| crate::turnfeed::sent(held, chat, &line))
         .flatten();
-    if let Err(why) = type_line(held, chat, &line) {
+    let typed = if landed.contains(&dispatched::Landed::FromAPhone) {
+        held.type_at_an_empty_prompt(chat, &line_as_sent(&line))
+    } else {
+        type_line(held, chat, &line).map_err(NotTyped::Refused)
+    };
+    if let Err(why) = typed {
         crate::turnfeed::not_sent(held, sent);
+        let why = match why {
+            NotTyped::Refused(why) => why,
+            NotTyped::NotEmpty(not_empty) => {
+                held.tasks().ledger().not_nudged(chat, landed);
+                return Err(not_empty);
+            }
+        };
         tracing::warn!(
             "purlis: chat {chat} was not told what was left for it ({why}); it reaches its \
              next turn"
         );
-        return false;
+        return Ok(false);
     }
     // The line starts a turn: a task that had reported is working again from now (#1485),
     // and a chat whose end was held is about to work (#1491).
     held.tasks().ledger().line_typed(chat);
     line_typed_into(held, chat);
-    true
+    Ok(true)
 }
 
 /// One line and Enter, as a smart close's prompt is sent: a bracketed paste, then a carriage
 /// return, in one write.
 fn type_line(held: &Held, chat: u32, line: &str) -> Result<(), String> {
-    let bytes = format!("{}\r", crate::curation::bracketed(line));
-    held.type_in_turn(chat, bytes.as_bytes())
+    held.type_in_turn(chat, &line_as_sent(line))
+}
+
+/// The bytes [`type_line`] types for `line`.
+fn line_as_sent(line: &str) -> Vec<u8> {
+    format!("{}\r", crate::curation::bracketed(line)).into_bytes()
 }
 
 /// A report reached the project from chat `report.chat`'s harness: whatever was waiting for

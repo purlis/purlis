@@ -255,6 +255,54 @@ fn a_message_from_a_phone_the_chat_never_took_is_not_kept_as_sent() {
     assert_eq!(kept(&held, chat), []);
 }
 
+/// #10601: a phone's message checks the prompt again at the moment it is typed.
+#[test]
+fn a_message_from_a_phone_checks_the_prompt_again_as_its_line_is_typed() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    let pane_sends = |bytes: &'static [u8]| {
+        std::thread::scope(|scope| {
+            scope.spawn(|| held.queue_operator_input(chat, bytes.to_vec()));
+        });
+    };
+    pane_sends(b"abc");
+    held.in_its_lane(chat, || {});
+
+    let why = std::thread::scope(|scope| {
+        let sending = held.in_its_lane(chat, || {
+            host.refuses_next_input("the session host did not answer");
+            pane_sends(b"\x1b[I");
+            pane_sends(b"\x7f\x7f\x7f");
+            let sending =
+                scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".into(), None));
+            let started = std::time::Instant::now();
+            while held.waits_in_its_lane(chat) < 3 {
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "its line never waited"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            sending
+        });
+        match sending.join().expect("answered") {
+            AskOutcome::Refused { why } => why,
+            other => panic!("its prompt is not known: {other:?}"),
+        }
+    });
+
+    assert_eq!(why, crate::dispatched::not_known(Unsure::NotDelivered));
+    assert_eq!(host.typed(chat), [b"abc".to_vec()]);
+    assert_eq!(kept(&held, chat), [], "nothing is kept as waiting");
+    assert!(
+        !held.tasks().ledger().background_turn(chat, false),
+        "no line of purlis's is about to begin a turn"
+    );
+}
+
 /// Waits until purlis's line is typed into chat `chat`.
 fn until_typed(held: &Held, chat: u32) {
     let started = std::time::Instant::now();

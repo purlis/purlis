@@ -10469,6 +10469,122 @@ fn keys_dropped_behind_a_report_that_failed_leave_the_prompt_not_known() {
 }
 
 #[test]
+fn what_is_refused_is_logged_the_same_for_a_key_and_a_report_on_both_paths() {
+    for (sent, queued) in [
+        (&b"x"[..], true),
+        (b"x", false),
+        (FOCUS_IN, true),
+        (FOCUS_IN, false),
+    ] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.refuses_input(Some("the session host did not answer"));
+
+        if queued {
+            the_pane_sends(&held, session, sent);
+            held.lanes.in_turn(session, || {});
+        } else {
+            assert!(held.operator_input(session, sent).is_err(), "it is taken");
+        }
+
+        assert_eq!(
+            held.input_refusals.lines(),
+            [format!(
+                "purlis: what a pane sent chat {session} did not reach it: the session host did \
+                 not answer"
+            )],
+            "queued: {queued}"
+        );
+    }
+}
+
+/// What typing `line` at chat `session`'s empty prompt comes to, asked while the lane is held, with
+/// `meanwhile` done once it waits there.
+fn typed_at_an_empty_prompt(
+    held: &Arc<Held>,
+    session: u32,
+    line: &[u8],
+    meanwhile: impl FnOnce(),
+) -> Result<(), super::NotTyped> {
+    std::thread::scope(|scope| {
+        let typing = held.lanes.in_turn(session, || {
+            let waiting = held.lanes.waiting(session);
+            let typing = scope.spawn(|| held.type_at_an_empty_prompt(session, line));
+            assert!(becomes(|| held.lanes.waiting(session) == waiting + 1));
+            meanwhile();
+            typing
+        });
+        typing.join().expect("it types")
+    })
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_where_the_prompt_is_empty_as_its_turn_comes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        // A report is no key.
+        the_pane_sends(&held, session, FOCUS_IN);
+    });
+    assert!(typed.is_ok(), "{typed:?}");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(session),
+        [b"a line\r".to_vec(), FOCUS_IN.to_vec()]
+    );
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_not_typed_where_a_key_came_before_its_turn() {
+    use crate::smartclose::NotEmpty;
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        the_pane_sends(&held, session, b"x");
+    });
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::Holds(
+                InPrompt::Words,
+                _
+            )))
+        ),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"x".to_vec()]);
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_not_typed_while_keys_followed_wait_behind_it() {
+    use crate::smartclose::NotEmpty;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    the_pane_sends(&held, session, b"abc");
+    held.lanes.in_turn(session, || {});
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        the_pane_sends(&held, session, b"\x7f\x7f\x7f");
+    });
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::BeingTypedIn))
+        ),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(session),
+        [b"abc".to_vec(), b"\x7f\x7f\x7f".to_vec()]
+    );
+    // Once they are there, it is typed.
+    held.type_at_an_empty_prompt(session, b"a line\r")
+        .expect("the prompt is empty");
+}
+
+#[test]
 fn a_wheel_over_a_hibernated_chat_neither_wakes_it_nor_is_held() {
     // #10601: held as if typed, it woke the chat, and was then followed as keys in its prompt.
     let dir = tempfile::tempdir().expect("a directory");

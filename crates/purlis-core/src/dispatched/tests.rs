@@ -364,6 +364,31 @@ fn a_prompt_not_known_to_be_empty_holds_back_a_line_for_a_phone_though_a_turn_en
 }
 
 #[test]
+fn a_line_not_typed_leaves_what_it_was_for_to_the_next_one() {
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
+    let number = ledger.from_a_phone(ASKER, "go on".to_owned());
+    let landed = ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing);
+    assert_eq!(landed.len(), 2, "{landed:?}");
+
+    ledger.not_nudged(ASKER, landed.clone());
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        landed
+    );
+
+    // A message taken back meanwhile needs no line.
+    assert_eq!(
+        ledger.phone_message_taken_back(ASKER, number),
+        PhoneMessage::TakenBack
+    );
+    ledger.not_nudged(ASKER, landed);
+    let left = ledger.nudge_step(ASKER, WAITING);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(!left.contains(&Landed::FromAPhone), "{left:?}");
+}
+
+#[test]
 fn keys_that_left_the_prompt_empty_still_hold_back_a_line_about_a_report() {
     let mut ledger = Ledger::default();
     ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));

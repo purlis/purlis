@@ -55,8 +55,9 @@ pub struct InputRefused {
     pub why: String,
 }
 
-/// How many refusals of one chat's input the log says within [`REFUSALS_LOGGED_WITHIN`]: a host
-/// that has stopped answering refuses each report and key in a row.
+/// How many refusals of one chat's input, for one reason, the log says within
+/// [`REFUSALS_LOGGED_WITHIN`]: a host that has stopped answering refuses each report and key in a
+/// row.
 const REFUSALS_LOGGED: usize = 3;
 
 /// The while [`REFUSALS_LOGGED`] is counted over.
@@ -64,15 +65,13 @@ const REFUSALS_LOGGED_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// **What the log says of what a pane sent its chat that was refused** (#10601): the chat's number
 /// and why, and nothing of what was sent, not its length nor what sort of input it was.
-pub struct RefusedLog(purlis_core::brokered::Rate);
-
-impl Default for RefusedLog {
-    fn default() -> Self {
-        Self(purlis_core::brokered::Rate::new(
-            REFUSALS_LOGGED,
-            REFUSALS_LOGGED_WITHIN,
-        ))
-    }
+#[derive(Default)]
+pub struct RefusedLog {
+    /// When each chat's refusals for each reason were logged, within the while they count for.
+    logged: Mutex<HashMap<(u32, String), VecDeque<std::time::Instant>>>,
+    /// Every line logged.
+    #[cfg(test)]
+    lines: Mutex<Vec<String>>,
 }
 
 impl RefusedLog {
@@ -80,15 +79,42 @@ impl RefusedLog {
     pub fn say(&self, session: u32, why: &str, now: std::time::Instant) {
         if let Some(line) = self.line(session, why, now) {
             tracing::warn!("{line}");
+            #[cfg(test)]
+            self.lines.lock().expect("the lines").push(line);
         }
     }
 
-    /// The line to log, or none past the chat's limit.
+    /// Every line logged so far.
+    #[cfg(test)]
+    pub fn lines(&self) -> Vec<String> {
+        self.lines.lock().expect("the lines").clone()
+    }
+
+    /// The line to log, or none past the limit of the chat and the reason.
     fn line(&self, session: u32, why: &str, now: std::time::Instant) -> Option<String> {
-        self.0
-            .allow(session, now)
-            .is_ok()
-            .then(|| format!("purlis: what a pane sent chat {session} did not reach it: {why}"))
+        let why = neutral(why);
+        let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
+        logged.retain(|_, times| {
+            times.retain(|at| now.saturating_duration_since(*at) < REFUSALS_LOGGED_WITHIN);
+            !times.is_empty()
+        });
+        let times = logged.entry((session, why.to_owned())).or_default();
+        if times.len() >= REFUSALS_LOGGED {
+            return None;
+        }
+        times.push_back(now);
+        Some(format!(
+            "purlis: what a pane sent chat {session} did not reach it: {why}"
+        ))
+    }
+}
+
+/// `why` as the log says it: the same words whether a key or a report was refused.
+fn neutral(why: &str) -> &str {
+    match why {
+        crate::hibernation::HOLDS_NO_MORE => "purlis can hold no more for it until it is ready",
+        LANE_STILL_BUSY => "its host has not yet taken what was sent before",
+        _ => why,
     }
 }
 
@@ -379,6 +405,12 @@ impl Lanes {
         work()
     }
 
+    /// How much waits in chat `session`'s lane.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self, session: u32) -> usize {
+        self.lock().get(&session).map_or(0, |lane| lane.jobs.len())
+    }
+
     /// Whether this thread has chat `session`'s lane now.
     fn holds(&self, session: u32) -> bool {
         let key = self.key();
@@ -446,8 +478,24 @@ mod tests {
         }
         assert_eq!(said(7, start), None, "past the limit");
         assert!(said(8, start).is_some(), "another chat has its own");
+        assert!(
+            log.line(7, "it timed out", start).is_some(),
+            "another reason has its own"
+        );
         let later = start + REFUSALS_LOGGED_WITHIN + Duration::from_secs(1);
         assert!(said(7, later).is_some(), "said again after a while");
+    }
+
+    #[test]
+    fn the_log_says_no_reason_that_tells_what_sort_of_input_was_refused() {
+        for why in [
+            RECONNECTING,
+            LANE_STILL_BUSY,
+            crate::hibernation::HOLDS_NO_MORE,
+        ] {
+            let said = neutral(why);
+            assert!(!said.contains("type"), "{said}");
+        }
     }
 
     #[test]
