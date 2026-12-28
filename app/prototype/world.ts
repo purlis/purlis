@@ -108,16 +108,17 @@ export function chatsOf(project: number, size: Size): Made[] {
 }
 
 /** Which chats of the front project ask, wait or failed: by session, fixed. */
-const asksOf = (session: number, size: Size) => (size.noise ? session % 8 === 2 : session === 2);
-const failedOf = (session: number, size: Size) => size.noise && session % 13 === 5;
+const asksOf = (session: number, size: Size, project: number) =>
+  project === 0 ? (size.noise ? session % 8 === 2 : session === 2) : size.noise && project % 3 === 1 && session % 17 === 2 * project;
+const failedOf = (session: number, size: Size, project: number) => size.noise && project % 3 !== 2 && session % 13 === 5;
 
 export function statesOf(project: number, size: Size): Moved[] {
   const all = chatsOf(project, size);
-  const queue = all.filter((one) => asksOf(one.chat.session, size)).map((one) => one.chat.session);
+  const queue = all.filter((one) => asksOf(one.chat.session, size, project)).map((one) => one.chat.session);
   return all.map(({ chat }, at) => {
     const s = chat.session;
-    const failed = failedOf(s, size);
-    const asks = asksOf(s, size);
+    const failed = failedOf(s, size, project);
+    const asks = asksOf(s, size, project);
     const running = !asks && !failed && s % 3 !== 0;
     return {
       plane: rootOf(project), session: s, state: running ? "running" : "waiting",
@@ -175,7 +176,7 @@ const YES_NO: Offered[] = [
 export function asksWaiting(project: number, size: Size): Shown[] {
   const all = chatsOf(project, size);
   const name = (session: number | null | undefined) => all.find((one) => one.chat.session === session);
-  return all.filter((one) => asksOf(one.chat.session, size)).map(({ chat }, at): Shown => {
+  return all.filter((one) => asksOf(one.chat.session, size, project)).map(({ chat }, at): Shown => {
     const chain: string[] = [];
     for (let one = name(chat.session); one; one = name(one.chat.from?.chat)) chain.unshift(one.chat.name);
     const base = { session: chat.session, ask: `ask:${chat.session}`, chain, since: ago(0.05 + at * 0.4), options: [] as Offered[] };

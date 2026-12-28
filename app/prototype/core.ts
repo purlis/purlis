@@ -1,4 +1,8 @@
 // PROTOTYPE (#10888), throwaway: never merged.
+import type { ThemeInForce } from "../src/bindings";
+import darkPicture from "./specimen/calm-dark-chromium.png?inline";
+import lightPicture from "./specimen/calm-light-chromium.png?inline";
+import type { Answers } from "./answer-types";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import quiet from "virtual:quiet-answers";
 import faces from "virtual:purlis-faces";
@@ -28,11 +32,11 @@ export function invent(scene: Scene, light: boolean): void {
   const at = (args: Args) => Math.max(0, roots.indexOf(String(args.plane ?? roots[0])));
   const answered = new Set<string>();
   const asks = (args: Args) => ({
-    plane: args.plane,
+    plane: String(args.plane),
     with_asking_chat: [],
     asks: world.asksWaiting(at(args), size).filter((one) => !answered.has(one.ask)),
   });
-  const known: Record<string, (args: Args) => unknown> = {
+  const known: Answers = {
     ...answers(size),
     plane_at_launch: () => ({ plane: null, from: null, why: null }),
     planes_to_restore: () => ({
@@ -107,6 +111,11 @@ export function invent(scene: Scene, light: boolean): void {
       return { view: session, columns: 80, rows: 40, scrollback: 1000, newline: null, older: 0 };
     },
     theme_font: ({ asset }) => faces[String(asset)] ?? null,
+    // The window's own picture stands for every theme's: only the shipped colours are drawn here.
+    theme_specimen: ({ appearance }) => ({
+      png: (appearance === "light" ? lightPicture : darkPicture).split(",")[1],
+      width: 960, height: 540, millis: 40, appearance: appearance === "light" ? "light" : "dark",
+    }),
     theme_in_force: () => inForce(light),
     theme_in_force_at: () => inForce(light),
   };
@@ -133,7 +142,7 @@ export function invent(scene: Scene, light: boolean): void {
     }
     if (cmd.startsWith("plugin:")) return null;
     asked.push(cmd);
-    const answer = Object.hasOwn(known, cmd) ? known[cmd] : undefined;
+    const answer = Object.hasOwn(known, cmd) ? (known as Record<string, (args: Args) => unknown>)[cmd] : undefined;
     if (answer !== undefined) return answer(args);
     if (!Object.hasOwn(quiet, cmd)) unknown.add(cmd);
     return structuredClone(quiet[cmd] ?? null);
@@ -156,8 +165,8 @@ export function invent(scene: Scene, light: boolean): void {
   }
 }
 
-const inForce = (light: boolean) => ({
-  theme: themes.purlis[light ? "light" : "dark"],
+const inForce = (light: boolean): ThemeInForce => ({
+  theme: themes.purlis[light ? "light" : "dark"] as ThemeInForce["theme"],
   complaints: [],
   follows_system: false,
   floors: null,

@@ -4,7 +4,8 @@
 //   npm run window:shoot -- --scene busy,calm --theme dark,light --browser chromium,webkit
 //
 // Also: --settings you.theme (a Settings page), --size 1440x900, --out <folder>, --press "<css>"
-// (clicks it, then takes the picture), --rebuild, --errors (prints the console's errors).
+// (clicks it, then takes the picture), --rebuild, --errors (prints the console's errors),
+// --squint (blurred, for the hierarchy check).
 // `openWindow` is for a session's own script: it hands back a Playwright page.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -118,6 +119,8 @@ async function main() {
             }
             const said = [scene, settings, theme, name].filter(Boolean).join("-");
             const file = join(out, `${said}.png`);
+            // --squint: only what stands out is left, for the hierarchy check.
+            if (given.squint) await page.addStyleTag({ content: "#root { filter: blur(6px) }" });
             await page.screenshot({ path: file });
             console.log(file);
             const unknown = await page.evaluate(() => [...globalThis.purlisPrototype.unknown]);

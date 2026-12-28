@@ -1,0 +1,250 @@
+# The audit list
+
+One fixed list for judging a surface of the window (#10888, for the map #10887). Every audit and
+every prototype uses it, so that two sessions reach comparable scores.
+
+**0 is poor, 3 is the bar.** The bar is the map's first ruling: calm. What needs the person and
+what they are working on is visible; the rest is quiet or one step away.
+
+## How to score a surface
+
+1. Work in `app/`. Use the window at rest: scene `busy`, dark, 1440 x 900, Chromium. Say so if
+   you used anything else.
+2. Take the pictures:
+   `npm run window:shoot -- --scene busy` and `npm run window:shoot -- --scene busy --squint --out prototype/shots/squint`
+3. Get the numbers: `npm run window:count -- --scene busy --surface <surface>`. Its `scores` are
+   checks 1, 2, 4, 5, 7, 12, 13 and 14. **Copy them; do not adjust them.** If a number is
+   wrong, say why beside the score.
+4. Score the other eight yourself, in the order below, from the limits written there. Count
+   first, then read the score off the table. If you are between two scores, take the lower one.
+5. Hand in the table at the end, with the evidence for each score: what you counted, by name.
+
+Surfaces: `window`, `title-bar`, `rail`, `left`, `tabs`, `pane`, `right`, `panel-left`,
+`panel-right`, `status-bar`, `settings`. Choose which view a side shows with the scene
+(`left-explorer`, `right-updates`). Limits are for one panel. For `window` and `settings` the
+script multiplies the limits of checks 1, 2, 4 and 14 by four, since they hold about four panels.
+
+**A surface is only what is inside its element.** Its icons in the bar beside it belong to that
+bar, not to it.
+
+## The checks
+
+### Noise
+
+**1. How many things ask for attention at rest?** _Counted: `noise.signals`_, the marks, fills
+and words in a strong colour.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| 0 to 3. One amber hand on the one chat that asks | 4 to 7 | 8 to 14 | 15 or more. Every row has a coloured mark, so none stands out |
+
+**2. How many controls are drawn before anyone points at anything?** _Counted: `noise.controls`._
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| 0 to 6. A filter and a New button; a row's own buttons come on hover or focus | 7 to 12 | 13 to 20 | 21 or more. Each row draws its own row of buttons |
+
+**3. Is the same fact said twice?** Take the facts below in turn. For each one, count every place
+**inside this surface** that says it about the same thing, in words, a number, an icon or a
+colour. Each place after the first is one repeat. An icon beside the word it stands for is one
+place, not two.
+
+- the surface's own name
+- the name of the workspace or project
+- the name of a chat, task or file
+- the state of one chat (working, needs you, failed)
+- how many things wait
+- when it happened
+
+Count a repeat once for a kind of row, not once for each row.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| No repeat | 1. The count is on the filter and in the heading | 2 or 3 | 4 or more |
+
+### Alignment and spacing
+
+**4. Do the words line up?** _Counted: `alignment.strayEdges`_, the left edges only one piece of
+text starts at.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| 0 or 1. Heading, filter and rows start on one line | 2 to 4 | 5 to 8 | 9 or more. Each line starts at a place of its own |
+
+**5. Is there one spacing rhythm?** _Counted: how many different `alignment.gaps`._
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| 1 to 3. 4, 8 and 16 px | 4 or 5 | 6 or 7 | 8 or more |
+
+### Hierarchy
+
+**6. Does the most important thing stand out?** First write down the surface's **one thing**, from
+this table:
+
+| Surface | Its one thing |
+| --- | --- |
+| window | the ask that waits on the person |
+| title-bar | which workspace is in front |
+| rail | which project is in front |
+| chats | the chats that need the person |
+| tabs, pane | the chat in front |
+| asks | what is asked, in its own words |
+| updates | the newest update not read yet |
+| any list | the row that is chosen, or the first row when none is |
+| settings | the name of the page shown |
+
+Then look at the `--squint` picture, only at this surface. List the three strongest shapes, from
+the strongest: the largest area of strong contrast first, then a strong colour. Find the one
+thing in your list.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| It is first | Second | Third | Not in the list, or its words are cut so it cannot be read |
+
+**7. Are there few steps of text?** _Counted: how many different `type.steps`_, size and weight
+together.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| 1 to 3. Heading, body, small | 4 | 5 or 6 | 7 or more |
+
+### Consistency between surfaces
+
+**8. Is it built like its neighbours?** Compare it with the Memory panel (`panel-right`, scene
+`busy`) on these six, and count the ones that differ. One the surface has no use for does not
+count.
+
+1. Heading: same size and weight, sentence case, on the left.
+2. Close: an × at the right end of the heading's line.
+3. Search or filter: a full-width field directly under the heading.
+4. Rows: 30 px high, one line each.
+5. The chosen row: the same fill and left mark as in the Repos panel.
+6. Numbers and dates: at the right end of the row, small and grey.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| None differs | 1 | 2 | 3 or more |
+
+### What a press does
+
+**9. Can you tell what a press will do?** Take three controls: the surface's main button or first
+row, the first control that has only an icon, and the last control in it. Before pressing each,
+write down what you expect from the picture alone, with no tooltip. Press it
+(`--press "<selector>"`, as below), and compare. If a surface has no icon-only control, take the
+second control.
+
+A guess is right when the thing that opens, moves or changes is the one you named. "Opens a menu"
+is right for ⋯, whatever is in the menu.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| Three right | Two. The two-squares icon tiled every chat, not just this one | One | None |
+
+### Feedback
+
+**10. Does the thing you pressed answer?** For the same three presses, look at the pressed thing,
+or at what it opened, in the picture taken half a second later (`window:shoot --press`). An
+answer is any visible change that says the press arrived.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| All three answer, and `firstChangeMs` is 100 or less for each | All three answer, one or more slower than that | One does not answer | Two or more do not |
+
+A loaded machine is slow: run a slow press three times and take the fastest.
+
+### Motion
+
+**11. Is movement short, and still at rest?** From `--press` read `moving` (what moved, and for
+how many ms), and from the numbers read `motion.loopsAtRest`. Count each of these once:
+
+- something loops at rest
+- something moves for longer than 200 ms
+- something other than `opacity`, `transform`, `translate`, `scale` or a colour moves, so other
+  things shift
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| None of them | One. A count shrinks for 250 ms | Two | All three |
+
+Nothing moving at all is a 3: check 10 already asks for an answer.
+
+### Reading ease
+
+**12. Can the words be read whole?** _Counted: `reading.cut` as a share of `reading.texts`._
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| Up to 5% cut | Up to 15% | Up to 30% | More. Most chat names end in "…" |
+
+**13. Does it meet WCAG 2.2 AA?** _Counted: places in `wcag`_, as axe finds them.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| None | 1 or 2 | 3 to 5 | 6 or more |
+
+**14. Are targets big enough?** _Counted: `targets.under24px`._
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| None | 1 or 2 | 3 to 6 | 7 or more |
+
+### Keyboard
+
+**15. How far is the content by keyboard?** Run `npm run window:count -- --scene busy --keys 90`.
+Count the stops **inside this surface** before the first stop on its content: a row, a card, a
+setting or the terminal. A line marked "no ring on it" needs a look at a picture; take one point
+off, once, if a stop truly shows no focus.
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| 0 to 2 | 3 or 4 | 5 to 7 | 8 or more, or the content is never reached |
+
+### Copy
+
+**16. Would a new person understand the words?** Take the first ten different pieces of the
+window's own text in the surface, from the top left, reading across and then down. Skip names
+and text a person or a chat wrote. If there are fewer than ten, take them all. A piece fails if
+any of these is true:
+
+- it needs a word a new person has not met on this screen ("persona", "forge" and "pool" fail
+  unless something beside them explains them)
+- a button does not start with a verb, and is not a noun that names the place it opens
+- a number or a mark stands alone with nothing that says what it counts
+- a sentence has more than 25 words
+- it is cut, so its meaning is lost
+
+| 3 | 2 | 1 | 0 |
+| --- | --- | --- | --- |
+| None fails | 1 | 2 or 3 | 4 or more |
+
+## Pressing something
+
+`npm run window:count -- --surface asks --press "text=Deny"` presses it and prints what changed,
+how soon, what moved and what the core was asked. `npm run window:shoot -- --press "text=Deny"`
+takes the picture after it. The value is a Playwright selector:
+`[aria-label="New chat"]`, `role=button[name="Deny"]`, `[role=row] >> nth=0`.
+
+## What to hand in
+
+| # | Check | Score | Evidence |
+| --- | --- | --- | --- |
+| 1 | Signals | | |
+| 2 | Controls at rest | | |
+| 3 | Said twice | | |
+| 4 | Left edges | | |
+| 5 | Spacing | | |
+| 6 | Hierarchy | | |
+| 7 | Text steps | | |
+| 8 | Like its neighbours | | |
+| 9 | Guessed presses | | |
+| 10 | Answers a press | | |
+| 11 | Motion | | |
+| 12 | Cut words | | |
+| 13 | WCAG | | |
+| 14 | Small targets | | |
+| 15 | Keyboard | | |
+| 16 | Copy | | |
+
+Then the total out of 48, and the three lowest checks. **The low checks matter more than the
+total**: a surface with one 0 is not at the bar, whatever its total.

@@ -18,6 +18,7 @@
     "test:stories": "vitest run --project \"stories *\"",
     "window": "vite --config prototype/vite.config.ts",
     "window:shoot": "node prototype/shoot.mjs",
+    "window:count": "node prototype/count.mjs",
     "storybook": "storybook dev --port 6006 --no-open",
     "e2e": "wdio run e2e/wdio.conf.ts",
     "e2e:relaunch": "node ../tools/relaunch.mjs",

@@ -11,10 +11,9 @@ import type {
 } from "../src/bindings";
 import { aFolder, aModel, aRepo, aWorkspace, FINISHED, NOT_READ, UNFINISHED } from "../src/ReposView.fixtures";
 import { withGroups } from "../src/workRows.fixtures";
+import type { Answers } from "./answer-types";
 import type { Size } from "./world";
 import { MEMORIES, PERSONAS, REPOS, vaults, workRows, WORKSPACES } from "./world";
-
-type Args = Record<string, unknown>;
 
 const HOUR = 3_600_000;
 const ago = (hours: number) => Date.now() - hours * HOUR;
@@ -90,6 +89,15 @@ const skill = (name: string, description: string, over: Partial<StudioSkill> = {
   archived: false, pinned_by: [], ...over,
 });
 
+const SKILLS = [
+  skill("release-notes", "Write the release notes from the merged changes, in the team's voice."),
+  skill("migration-check", "Check a migration for locks, long scans and a way back before it runs.", { pinned: true }),
+  skill("invoice-rounding", "How invoices round, and the three cases that broke before.", { level: "workspace", label: "workspace" }),
+  skill("plain-words", "Rewrite a paragraph so a person outside the team can follow it.", { level: "persona", label: "writer" }),
+  skill("accessibility-reading-with-a-screen-reader-and-a-keyboard", "Walk a page with the keyboard and a screen reader and write down what is wrong."),
+  skill("old-deploy", "The deploy by hand, before the pipeline.", { archived: true, on: false }),
+];
+
 const pool = (name: string, over: Partial<PoolRow> = {}): PoolRow => ({
   name, image: "registry.example.com/runner:12", limits: { cpus: "4", memory_mib: 8192, processes: 512, tmp_mib: 1024 },
   suspend_after: "30m", ...over,
@@ -142,7 +150,7 @@ const FILES_CHANGED = [
 
 const harness = (name: string, title: string) => ({ name, title, label: title, lines: ["Signed in"], cannot_type: null });
 
-export const answers = (size: Size): Record<string, (args: Args) => unknown> => ({
+export const answers = (size: Size): Answers => ({
   report_consent: () => ({ crash_reports: false, agent_drafts: false, always_send: null, asked: true, crash_notice: null }),
   plane_pins: () => ({
     project: true, workspaces: WORKSPACES.slice(0, Math.min(5, size.workspaces)), missing: [],
@@ -188,13 +196,13 @@ export const answers = (size: Size): Record<string, (args: Args) => unknown> => 
   // Files and repos.
   plane_tree: ({ folder }) => ({ entries: listing(String(folder ?? "")), more: 0 }),
   workspace_tree: ({ folder }) => ({
-    entries: folder ? listing(String(folder)) : [...REPOS.map((name) => entry(name, "folder")), ...listing("")],
+    entries: listing(String(folder ?? "")),
     more: 0, repos: REPOS.map((name) => ({ name, inside_repos: false })),
   }),
   branch_tree: ({ folder }) => ({ entries: listing(String(folder ?? "")), more: 0 }),
   piece_file: () => ({ kind: "text", text: SOURCE }),
   plane_file: () => ({ kind: "text", text: SOURCE }),
-  workspace_file: () => ({ kind: "text", text: SOURCE }),
+  workspace_file: () => ({ file: { kind: "text", text: SOURCE }, managed: false, view: null }),
   repos_changed: ({ repos }) => (repos as string[]).map((repo, at) => ({ repo, changes: at < 2 ? changes[at] : null, trouble: null })),
   branch_status: () => ({ changes: FILES_CHANGED, refused: [], folders: changes, more: 0, base: "main" }),
   what_changed: () => ({
@@ -228,7 +236,6 @@ export const answers = (size: Size): Record<string, (args: Args) => unknown> => 
       1,
       size.noise ? 3 : 0,
     ),
-  workspace_repos: () => REPOS,
   plane_saving: () => ({
     stage: "changed", changed: ["purlis.md", "personas/writer/persona.md"], ahead: 0, pr: null, request: "pull request", blocked: null,
     branch: "main", pushes: true, behind: 0, pushFailed: null, live: [], conflicts: [], conflictKeys: {}, notice: null, mode: "push",
@@ -251,7 +258,7 @@ export const answers = (size: Size): Record<string, (args: Args) => unknown> => 
     place: "checkout-flow", body: PROSE, persona_hosts: [], resume_holds: true, persona_hosts_locked: null, persona_hosts_wait: false,
     dispatches: [{ persona: "reviewer", task: "Review the storefront change", outcome: "done" }], session: null,
   }),
-  memory_scopes: () => [{ kind: "workspace", name: WORKSPACES[0] }, ...PERSONAS.map((name) => ({ kind: "persona", name })), { kind: "shared" }],
+  memory_scopes: () => [{ kind: "workspace" as const, name: WORKSPACES[0] }, ...PERSONAS.map((name) => ({ kind: "persona" as const, name })), { kind: "shared" as const }],
   task_brief: () => ({
     name: "Write the failing test first", brief: PROSE, kept: "whole", inert: null, asker: "Make the basket survive a reload", by_person: false,
     sent: iso(1), persona: "writer", place: "checkout-flow", folder: null, branch: BRANCHES[0],
@@ -283,16 +290,18 @@ export const answers = (size: Size): Record<string, (args: Args) => unknown> => 
     on: size.noise, workspace: workspace ?? WORKSPACES[0], persona: persona ?? "steward", workspaces: WORKSPACES,
     personas: PERSONAS.map((name) => ({ name, role: null, dispatched_into: [] })),
     levels: [{ level: { at: "project", local: false }, label: "project" }],
-    skills: [
-      skill("release-notes", "Write the release notes from the merged changes, in the team's voice."),
-      skill("migration-check", "Check a migration for locks, long scans and a way back before it runs.", { pinned: true }),
-      skill("invoice-rounding", "How invoices round, and the three cases that broke before.", { level: "workspace", label: "workspace" }),
-      skill("plain-words", "Rewrite a paragraph so a person outside the team can follow it.", { level: "persona", label: "writer" }),
-      skill("accessibility-reading-with-a-screen-reader-and-a-keyboard", "Walk a page with the keyboard and a screen reader and write down what is wrong."),
-      skill("old-deploy", "The deploy by hand, before the pipeline.", { archived: true, on: false }),
-    ],
-    harnesses: [{ harness: "claude", title: "Claude Code", skills: [], repo_left_out: [], same_left_out: [], own: null, plugins_off: [] }],
-    clashes: [], first: { starts: false, unmoved: null }, pins_refused: null, not_supported: [], router: null, places: [], levels_to_confirm: null,
+    skills: SKILLS,
+    harnesses: [{ harness: "claude", title: "Claude Code", skills: SKILLS.filter((one) => one.on), repo_left_out: [], same_left_out: [], own: null, plugins_off: [] }],
+    clashes: [], first: { starts: false, unmoved: null }, pins_refused: null, not_supported: [],
+    router: {
+      said: "purlis lists the skills a chat asks for most, and an index skill holds the rest.", problem: false, extension: null, chats: [],
+      grade: null, graded: null, written: null, past_limits: [], preview: "Nothing is hidden for this prompt.",
+      budget: [
+        { program: "Claude Code", key: "claude", skills: 40, chars: 16000, skills_said: "purlis's own", chars_said: "purlis's own", skills_here: null, chars_here: null },
+        { program: "Codex", key: "codex", skills: 25, chars: 8000, skills_said: "this project", chars_said: "purlis's own", skills_here: 25, chars_here: null },
+      ],
+    },
+    places: [], levels_to_confirm: null,
     needs: [
       { id: "release-notes", kind: "review", title: "release-notes", tag: "project", reason: "A chat changed it while it ran. Chats get the change once you accept it.", fix: { kind: "accept", folder: "skills/release-notes" }, fix_label: "Accept it", fix_does: "Commits it, so chats started after that get it." },
     ],
@@ -310,8 +319,8 @@ export const answers = (size: Size): Record<string, (args: Args) => unknown> => 
     cards: [card("purlis", "Purlis"), card("purlis-classic", "Purlis Classic"), card("harbour", "Harbour at night", { from: "Your themes folder", folder: true })],
     yours: { theme: "purlis", appearance: "dark", from: null, options: {} }, drawn: "purlis", level: "you", from: "you", chosen: "purlis", options: [], theirs: null,
   }),
-  theme_levels_adopt: () => null,
-  project_theme: () => ({ options: [{ value: "purlis-dark", label: "purlis-dark (built in)" }, { value: "purlis-light", label: "purlis-light (built in)" }, { value: "system", label: "Follow the system" }], picked: null, file: null, draws: null, why: null }),
+  theme_levels_adopt: () => [],
+  project_theme: () => ({ options: [{ value: "purlis-dark", label: "purlis-dark (built in)" }, { value: "purlis-light", label: "purlis-light (built in)" }, { value: "system", label: "Follow the system" }], picked: null, file: null, draws: null, why: null, colour: null, ignored: [], local_left_out: null }),
   machine_profiles: () => [
     { name: "claude", kind: "claude", harness: "Claude Code", origin: "built-in", folder: "~/.claude", imported_at: null, imported_from: null, signs_in: "browser", standing: "Signed in", plans: [], pinned: null, installed: "2.4.1", offered: null, sandbox_only: false, commands_can_read_sign_in: null, icon: { glyph: "claude", own: null, monogram: "C" } },
     { name: "evenings", kind: "codex", harness: "Codex", origin: "made here", folder: "~/profiles/evenings", imported_at: null, imported_from: null, signs_in: "browser", standing: null, plans: [], pinned: null, installed: "1.9.0", offered: "1.10.0", sandbox_only: false, commands_can_read_sign_in: null, icon: { glyph: "codex", own: null, monogram: "E" } },

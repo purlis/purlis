@@ -3,7 +3,7 @@
 import "../.storybook/handed";
 import { themes } from "virtual:purlis-handed";
 import { invent } from "./core";
-import { idOf, chatsOf, rootOf } from "./world";
+import { idOf, chatsOf, rootOf, WORKSPACES } from "./world";
 import { SCENES } from "./scenes";
 
 const asked = new URLSearchParams(location.search);
@@ -66,7 +66,10 @@ if (settings !== null) {
   const { showSettingsLink } = await import("../src/settings/show");
   // The window hears it once its project is in front.
   setTimeout(
-    () => showSettingsLink({ group: settings } as Parameters<typeof showSettingsLink>[0], rootOf(0)),
+    () => showSettingsLink(
+        (settings.startsWith("workspace.") ? { group: settings, workspace: WORKSPACES[0] } : { group: settings }) as Parameters<typeof showSettingsLink>[0],
+        rootOf(0),
+      ),
     1500,
   );
 }
