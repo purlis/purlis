@@ -64,7 +64,7 @@ function doing({
     cancel: {
       children: done ? "Close" : "Cancel",
       reserve: ["Cancel", "Close"],
-      isDisabled: running,
+      unavailable: running,
     },
     main: {
       children: act,

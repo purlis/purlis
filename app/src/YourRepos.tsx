@@ -125,7 +125,7 @@ export function YourRepos({
                     variant="pick"
                     title={repo.path}
                     line={`${repo.host} · ${repo.login}`}
-                    isDisabled={busy}
+                    unavailable={busy}
                     onPress={() => onPick(repo.url)}
                   >
                     {repo.project && <Badge>purlis project</Badge>}
