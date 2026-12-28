@@ -166,13 +166,8 @@ import {
   stopRepoClones,
   useRepoClones,
 } from "./repoClones";
-import {
-  StartChat,
-  pickerAnswerUnsent,
-  refusedSaid,
-  typedIn,
-  type RunsOnInPicker,
-} from "./StartChat";
+import { StartChat, pickerAnswerUnsent, type RunsOnInPicker } from "./StartChat";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { withDetails } from "./startDetails";
 import {
   handedSaid,

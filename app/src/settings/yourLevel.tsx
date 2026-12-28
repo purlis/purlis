@@ -89,7 +89,7 @@ function PlainFiles({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
   const move = (name: string) => {
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .moveVaultToKeychain(plane, name)
       .then((answer) => setSaid(answer.status === "ok" ? answer.data : answer.error))
       .catch((err: unknown) => setSaid(`purlis could not move ${name}: ${String(err)}`))
@@ -120,7 +120,7 @@ function PlainFiles({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
                 {!one.movable ? (
                   <span>— registered in the team's file: the team moves it.</span>
                 ) : mayMove() ? (
-                  <Button isDisabled={busy} onPress={() => move(one.name)}>
+                  <Button unavailable={busy} onPress={() => move(one.name)}>
                     {`Move ${one.name} to the keychain`}
                   </Button>
                 ) : null}
@@ -177,7 +177,7 @@ function Waiting({ plane, ids, text }: { plane: PlaneId; ids: RowIds; text: stri
   const confirm = (persona: string | null, level: string) => {
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .confirmSandboxLevel(plane, persona, level)
       .then((answer) => setSaid(answer.status === "ok" ? answer.data : answer.error))
       .catch((err: unknown) => setSaid(`purlis could not confirm it: ${String(err)}`))
@@ -209,7 +209,7 @@ function Waiting({ plane, ids, text }: { plane: PlaneId; ids: RowIds; text: stri
             return (
               <li key={one.persona ?? ""}>
                 <span>{waitingSaid(one)}</span>{" "}
-                <Button isDisabled={busy} onPress={() => confirm(one.persona, one.level)}>
+                <Button unavailable={busy} onPress={() => confirm(one.persona, one.level)}>
                   {`Confirm ${level} ${whose}`}
                 </Button>
               </li>

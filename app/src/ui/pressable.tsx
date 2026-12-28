@@ -189,8 +189,11 @@ export function renderPressed(
   return (domProps: ComponentPropsWithRef<"button">) => {
     const off = String(domProps["aria-disabled"]) === "true";
     // **At work** (`isPending`, #10789) takes no press either, but keeps its own colours: its words
-    // say what is under way, and faded on a fill they could not be read.
-    const working = domProps["data-pending" as keyof typeof domProps] !== undefined;
+    // say what is under way, and faded on a fill they could not be read. So does one whose press
+    // is held and not yet shown (`data-held`), which would flash.
+    const working = ["data-pending", "data-held"].some(
+      (name) => domProps[name as keyof typeof domProps] !== undefined,
+    );
     // **Open** (#3524): the menu or the popover it is the trigger of is open, which React Aria
     // says only as `aria-expanded`; the family draws it from `data-open`, as a theme's
     // `button.root.open` reaches it. Never while it is unavailable.

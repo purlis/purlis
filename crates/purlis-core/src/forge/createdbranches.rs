@@ -555,6 +555,63 @@ fn owner_in(line: &Line) -> Option<Owner> {
     })
 }
 
+/// **Every chat the record says pushed a branch**, and the one whose line stands ([`pushers`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pushers {
+    /// Whose push line stands, as [`owner_line`] answers.
+    pub owner: Option<Owner>,
+    chats: Vec<String>,
+}
+
+impl Pushers {
+    /// Whether chat `chat` has a push line on the branch, standing or not.
+    pub fn has(&self, chat: &str) -> bool {
+        self.chats.iter().any(|pushed| pushed == chat)
+    }
+}
+
+/// **The record is there and does not read whole** ([`pushers`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushersUnread {
+    pub path: PathBuf,
+    /// The first line that does not parse, from 1; `None` where the file itself did not read.
+    pub line: Option<usize>,
+}
+
+/// **Who pushed `branch` of the repo `repo_id` on `host`, ever**, by one read of the record: for a
+/// vouch, which no chat that pushed the branch may give (#10645). A line that ended a record, or
+/// one another chat's push came after, takes no chat off it.
+///
+/// **Fail closed, unlike the other readers here**: any line that does not parse may be a push of
+/// this very branch, so it makes the whole record unread. No file is a record of no pushes.
+pub fn pushers(
+    config_root: &Path,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+) -> Result<Pushers, PushersUnread> {
+    let unread = |line| PushersUnread {
+        path: file_in(config_root),
+        line,
+    };
+    let text = match text_of(config_root) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Pushers::default()),
+        read => read.map_err(|_| unread(None))?,
+    };
+    let mut chats = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
+        let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
+        if of_it && !line.gone && !line.chat.is_empty() {
+            chats.push(line.chat);
+        }
+    }
+    let owner = standing(&text, host, repo_id, Some(branch))
+        .pop()
+        .and_then(|(_, line)| owner_in(&line?));
+    Ok(Pushers { owner, chats })
+}
+
 /// **Why a push may not make a branch name**, so the refusal says what actually failed (#9217).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameHold {
@@ -1531,6 +1588,58 @@ mod tests {
         // `one` is gone from the list, and the next sweep starts after `two` all the same.
         let (then, _) = asking(dir.path(), swept.next, 1, &|_| Ok(true));
         assert_eq!(then, ["three"]);
+    }
+
+    /// Who a vouch is refused to (#10645): every chat that ever pushed the branch, whoever owns
+    /// it now and whatever ended its record.
+    #[test]
+    fn every_chat_that_ever_pushed_a_branch_is_one_of_its_pushers() {
+        let dir = tempfile::tempdir().unwrap();
+        let of = |branch: &str| pushers(dir.path(), "github.com", 7, branch).unwrap();
+        assert_eq!(of("one"), Pushers::default(), "no record");
+        let made = |branch: &str| CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: branch.into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        };
+        let route = Some(Via::Route);
+        record_via(dir.path(), PROJECT, "chat-a", &[made("one")], route).unwrap();
+        forget(dir.path(), PROJECT, "chat-a", &[made("one")]).unwrap();
+        assert_eq!(of("one").owner, None);
+        assert!(of("one").has("chat-a"));
+        let both = [made("one"), made("two")];
+        record_via(dir.path(), PROJECT, "chat-b", &both, route).unwrap();
+        record(dir.path(), "another-project", "chat-c", &[made("two")]).unwrap();
+
+        let one = of("one");
+        assert_eq!(one.owner.as_ref().map(|o| o.chat.as_str()), Some("chat-b"));
+        assert_eq!(one.owner, owner_line(dir.path(), "github.com", 7, "one"));
+        assert!(one.has("chat-a") && one.has("chat-b") && !one.has("chat-c"));
+        assert!(of("two").has("chat-c") && !of("two").has("chat-a"));
+        for (host, id) in [("gitlab.com", 7), ("github.com", 8)] {
+            assert_eq!(pushers(dir.path(), host, id, "one"), Ok(Pushers::default()));
+        }
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_leaves_a_branchs_pushers_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file_in(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}\n").unwrap();
+        let unread = |line| {
+            Err(PushersUnread {
+                path: path.clone(),
+                line,
+            })
+        };
+        assert_eq!(pushers(dir.path(), "github.com", 7, "one"), unread(Some(1)));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(pushers(dir.path(), "github.com", 7, "one"), unread(None));
     }
 
     #[test]

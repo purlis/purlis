@@ -47,6 +47,8 @@ pub enum BiometryStands {
     OffForPurlis,
     /// The phone has neither.
     NoneHere,
+    /// iOS says that it can't be used now, for no reason above.
+    Unavailable,
 }
 
 /// **The keys the phone holds for a home**, by their public halves (SEC1).
@@ -84,6 +86,7 @@ pub(crate) enum ReadsOnly {
     NotSetUp,
     OffForPurlis,
     NoneHere,
+    Unavailable,
     /// The enrolled face or fingerprints changed, which ended the key.
     KeyGone,
     /// The home holds no key of this phone's: it pairs again.
@@ -128,6 +131,9 @@ pub(crate) struct Phone {
 pub(crate) struct Going {
     /// The home is reached: what it said is what it holds now.
     pub(crate) reached: bool,
+    /// The home said on the link open now what this phone approves with. What it said on an
+    /// earlier link may have changed since, and other news may come first on this one.
+    pub(crate) told: bool,
     /// A new key is being given to the home, and nothing says yet what came of it.
     pub(crate) giving: bool,
     /// Some action of this phone has no outcome yet.
@@ -173,8 +179,8 @@ pub(crate) fn keys_now(approves: Option<&Approves>, held: &HeldKeys, going: Goin
         signs == Some(WhichKey::Next) || approves.waiting == next || going.giving;
     KeysNow {
         signs,
-        forget_signing: going.reached && first_is_over && signing.is_some(),
-        forget_next: going.reached && next.is_some() && !next_is_wanted,
+        forget_signing: going.told && first_is_over && signing.is_some(),
+        forget_next: going.told && next.is_some() && !next_is_wanted,
     }
 }
 
@@ -197,6 +203,7 @@ pub(crate) fn shown(
         _ if signs.is_none() && waits => Some(ReadsOnly::Waiting),
         _ if signs.is_none() => Some(ReadsOnly::NoKey),
         BiometryStands::Locked => Some(ReadsOnly::Locked),
+        BiometryStands::Unavailable => Some(ReadsOnly::Unavailable),
         BiometryStands::Ready => None,
     };
     let old_until = match approves.map(|approves| &approves.with) {

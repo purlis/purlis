@@ -100,6 +100,8 @@ struct Keys {
         case noPasscode
         /// The person did not unlock.
         case unlockCancelled
+        /// A key that approves was to sign with no Face ID or Touch ID given for it.
+        case noUnlock
         /// The phone has a pairing with this computer, under another key of the computer's.
         case otherKey
         /// The Keychain or the Secure Enclave refused.
@@ -348,9 +350,10 @@ struct Keys {
 
     /// `bytes` signed by the key set `id`'s `kind` key (ECDSA over SHA-256, DER). A key that
     /// approves signs only with `unlock`, the Face ID or Touch ID the person gave for this one act
-    /// (`Biometrics.ask`); the device key needs none.
+    /// (`Biometrics.ask`), and throws without it; the device key needs none.
     func sign(_ bytes: Data, with kind: Kind, of id: String, unlock: LAContext? = nil) throws -> Data {
-        try enclave.sign(bytes, tag: tag(kind, id), unlock: unlock)
+        guard kind == .device || unlock != nil else { throw Failure.noUnlock }
+        return try enclave.sign(bytes, tag: tag(kind, id), unlock: unlock)
     }
 
     /// Forgets all it can of the key set `id`. Whether nothing of it is left.

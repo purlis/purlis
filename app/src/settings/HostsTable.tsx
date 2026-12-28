@@ -49,6 +49,9 @@ export function addedSaid(added: HostAdded | undefined, now: Date): string {
   return `${when} · ${added.by === "you" ? "you" : "a chat's block"}`;
 }
 
+/** What a press answers: a promise, while what it started is out. */
+type Working = void | Promise<void>;
+
 /**
  * **Your hosts, as a table** (#2919, prototype A of `prototype/settings-page`, R65, R67–R74): the
  * table family's, in its rounded frame, which keeps its least width and scrolls sideways. A row
@@ -77,13 +80,14 @@ export function HostsTable({
   entries: readonly CollectionEntry[];
   /** A write is on its way: every act waits for it. */
   busy: boolean;
-  onConfirm: (entry: CollectionEntry) => void;
-  onRemove: (entry: CollectionEntry) => void;
+  /** Each answers once it is done, so that the button pressed is the one at work (#10789). */
+  onConfirm: (entry: CollectionEntry) => Working;
+  onRemove: (entry: CollectionEntry) => Working;
   /** Confirms each of `hosts`, waiting, in turn: `every` waiting host (Confirm all), or the
    *  rows chosen. */
-  onConfirmAll: (hosts: readonly string[], every: boolean) => void;
+  onConfirmAll: (hosts: readonly string[], every: boolean) => Working;
   /** Removes each of `hosts` in turn. */
-  onRemoveAll: (hosts: readonly string[]) => void;
+  onRemoveAll: (hosts: readonly string[]) => Working;
   onAdd: () => void;
   /** Add host, where the keyboard comes back to from the form it opens. */
   addRef: Ref<HTMLButtonElement>;
@@ -103,9 +107,9 @@ export function HostsTable({
   // What is chosen and still on screen: a host the filter or a write took away is not acted on.
   const picked = rows.filter((one) => chosen === "all" || chosen.has(hostOf(one)));
   const waiting = entries.filter((one) => one.status === "waiting");
-  const done = (then: () => void) => {
+  const done = (then: () => Working) => {
     setChosen(new Set());
-    then();
+    return then();
   };
   let empty: ReactNode = "No host of your own yet. Add host adds one.";
   if (query.trim() !== "") empty = noMatchSaid(HOST, query);
@@ -122,7 +126,8 @@ export function HostsTable({
         bulk={
           <>
             <Button
-              isDisabled={busy || !picked.some((one) => one.status === "waiting")}
+              isDisabled={!picked.some((one) => one.status === "waiting")}
+              unavailable={busy}
               onPress={() =>
                 done(() =>
                   onConfirmAll(picked.filter((one) => one.status === "waiting").map(hostOf), false),
@@ -133,7 +138,7 @@ export function HostsTable({
             </Button>
             <Button
               variant="ghost"
-              isDisabled={busy}
+              unavailable={busy}
               onPress={() => done(() => onRemoveAll(picked.map(hostOf)))}
             >
               Remove
@@ -145,7 +150,7 @@ export function HostsTable({
             {waiting.length > 0 && (
               <Button
                 variant="primary"
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => onConfirmAll(waiting.map(hostOf), true)}
               >
                 {`Confirm all ${waiting.length} waiting`}
@@ -204,7 +209,7 @@ export function HostsTable({
                   {one.status === "waiting" && (
                     <Button
                       size="sm"
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`Confirm ${written}`}
                       onPress={() => onConfirm(one)}
                     >
@@ -216,7 +221,7 @@ export function HostsTable({
                   <Button
                     variant="ghost"
                     size="sm"
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`Remove ${written}`}
                     onPress={() => onRemove(one)}
                   >

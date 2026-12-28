@@ -270,6 +270,10 @@ fn a_file_is_denied_by_where_its_name_puts_it() {
         ".envrc",
         ".githooks/pre-commit",
         "/p/.claude/commands/x.md",
+        // As a disk that folds case compares names.
+        "PURLIS.TOML",
+        "purli\u{17f}.toml",
+        ".v\u{17f}code/tasks.json",
     ] {
         assert!(path_is_denied(denied, root), "{denied}");
     }
@@ -375,6 +379,17 @@ fn the_names_looked_for_in_the_root_are_the_ones_a_checkout_would_write() {
             &["held.toml", "gone.toml", "conf/held", "mise.*.toml"]
         ),
         ["held.toml", "conf/held", "mise.production.toml"]
+    );
+    // One the pattern fits only as a disk that folds case compares names, by the name it has there.
+    std::fs::write(dir.path().join("MISE.prod.toml"), "").unwrap();
+    std::fs::write(dir.path().join("mi\u{17f}e.test.toml"), "").unwrap();
+    assert_eq!(
+        found_in(dir.path(), &["mise.*.toml"]),
+        [
+            "MISE.prod.toml",
+            "mise.production.toml",
+            "mi\u{17f}e.test.toml"
+        ]
     );
 }
 
