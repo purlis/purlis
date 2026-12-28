@@ -109,12 +109,16 @@ fn facts() -> mergehold::Facts {
             ci: Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset: mergehold::Ruleset::Protects,
         gaps: "the gaps of the lock".to_owned(),
         approved_by: None,
         squash: false,
         read_at: 40,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     }
 }
 

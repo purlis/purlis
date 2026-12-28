@@ -89,7 +89,7 @@ function EarlierLines({
     above !== undefined && !reading && above.failed === undefined && above.earlier === undefined;
   return (
     <>
-      <Button size="touch" onPress={read} aria-disabled={reading || none || undefined}>
+      <Button size="touch" onPress={read} pending={reading} unavailable={none}>
         Show earlier lines
       </Button>
       <p className="phone-said ui-text-secondary" role="status">

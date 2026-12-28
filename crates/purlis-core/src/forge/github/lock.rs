@@ -122,6 +122,7 @@ fn protection(
 
     let mut rulesets = Vec::new();
     let mut sign_in_can_bypass = None;
+    let mut checks_bypassed: Vec<String> = Vec::new();
     for id in ruleset_ids(asker, caller, &repo, path)? {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
@@ -137,6 +138,15 @@ fn protection(
         {
             sign_in_can_bypass = Some(sign_in_can_bypass == Some(true) || can);
         }
+        if can_bypass == Some(true) {
+            for branch in std::iter::once(&default_branch).chain(publishing) {
+                if requires_checks_on(&detail, &ruleset, branch, &default_branch)
+                    && !checks_bypassed.contains(branch)
+                {
+                    checks_bypassed.push(branch.clone());
+                }
+            }
+        }
         rulesets.push(ruleset);
     }
     let mut protection = Protection {
@@ -146,6 +156,7 @@ fn protection(
         rulesets,
         classic: Vec::new(),
         sign_in_can_bypass,
+        checks_bypassed,
         // GitHub's CI route is not read yet: the lock says nothing of it here.
         ci: None,
         roles_only: false,
@@ -403,6 +414,21 @@ fn ruleset_of(
     )))
 }
 
+/// Whether `ruleset`, read from `detail`, requires checks of a request into `branch`.
+fn requires_checks_on(
+    detail: &Value,
+    ruleset: &Ruleset,
+    branch: &str,
+    default_branch: &str,
+) -> bool {
+    let has_rule = detail["rules"].as_array().is_some_and(|rules| {
+        rules
+            .iter()
+            .any(|rule| rule["type"].as_str() == Some("required_status_checks"))
+    });
+    has_rule && lock::applies_to(ruleset, branch, default_branch)
+}
+
 /// A ref pattern list: none is an empty list, which targets nothing.
 fn patterns(list: &Value, ruleset: &str) -> Result<Vec<String>, String> {
     match list {
@@ -587,11 +613,31 @@ mod tests {
             rulesets: vec![ruleset],
             classic: Vec::new(),
             sign_in_can_bypass: None,
+            checks_bypassed: Vec::new(),
             ci: None,
             roles_only: false,
             unread_group_rules: None,
             nested_tags_unconfirmed: false,
         }
+    }
+
+    /// #10785: a ruleset that only requires checks locks no ref, so whether the sign-in can bypass
+    /// it is read apart: of the branches it applies to, and never of a ruleset with no such rule.
+    #[test]
+    fn a_ruleset_requires_checks_only_where_it_has_the_rule_and_applies() {
+        let on = |rules: Value, branch: &str| {
+            let mut detail = detail("Repository", json!([]));
+            detail["rules"] = rules;
+            let (ruleset, _) = ruleset_of(&detail, &who(), true).unwrap().unwrap();
+            requires_checks_on(&detail, &ruleset, branch, "main")
+        };
+        let checks = || json!([{"type": "required_status_checks", "parameters": {}}]);
+        assert!(on(checks(), "main"));
+        assert!(!on(checks(), "docs"));
+        assert!(!on(
+            json!([{"type": "update"}, {"type": "deletion"}]),
+            "main"
+        ));
     }
 
     fn deploy_key_entry() -> Value {

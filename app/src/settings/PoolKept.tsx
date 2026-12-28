@@ -424,27 +424,29 @@ export function PoolConnection({
     setCheckedIn(undefined);
     setWhy(undefined);
     setKept(false);
-    void meetPoolMachine(plane, pool, wanted).then((said) => {
-      setRuns(undefined);
-      if (said.status === "error") setWhy(said.error);
-      else if (said.data.state === "not_met") setWhy(said.data.why);
-      else setCheckedIn({ plane, met: said.data });
-    });
+    void meetPoolMachine(plane, pool, wanted)
+      .then((said) => {
+        if (said.status === "error") setWhy(said.error);
+        else if (said.data.state === "not_met") setWhy(said.data.why);
+        else setCheckedIn({ plane, met: said.data });
+      })
+      .finally(() => setRuns(undefined));
   };
   const trust = (fingerprint: string) => {
     if (plane === undefined || busy) return;
     setRuns("trusting");
     setWhy(undefined);
-    void trustPoolMachine(plane, pool, wanted, fingerprint).then((refused) => {
-      setRuns(undefined);
-      if (refused !== undefined) {
-        setWhy(refused);
-        return;
-      }
-      setCheckedIn(undefined);
-      setTyped(undefined);
-      setKept(true);
-    });
+    void trustPoolMachine(plane, pool, wanted, fingerprint)
+      .then((refused) => {
+        if (refused !== undefined) {
+          setWhy(refused);
+          return;
+        }
+        setCheckedIn(undefined);
+        setTyped(undefined);
+        setKept(true);
+      })
+      .finally(() => setRuns(undefined));
   };
   return (
     <PoolGroup title="Connection">

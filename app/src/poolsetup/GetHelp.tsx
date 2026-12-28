@@ -41,7 +41,7 @@ export function GetHelp({ step, error }: { step: string; error?: string }) {
   };
   return (
     <>
-      <Button variant="secondary" onPress={press} isDisabled={busy}>
+      <Button variant="secondary" onPress={press} pending={busy}>
         Get help
       </Button>
       {refused && (

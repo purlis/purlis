@@ -57,6 +57,8 @@ impl Hosting {
     /// Waits, on a thread of its own, to be the home, and opens its projects then.
     fn opens_them_once_it_is_the_home(&self) {
         let host = Arc::downgrade(&self.inner);
+        // What a project's channel asks of the runtime later is asked of the one opening it.
+        let runtime = tokio::runtime::Handle::try_current().ok();
         let waits = std::thread::Builder::new()
             .name("purlisd-waits-to-be-home".into())
             .spawn(move || {
@@ -75,6 +77,7 @@ impl Hosting {
                     }
                     // Devices are served by now: none opens or leaves one meanwhile.
                     let _turn = hosting.inner.homes_turn.blocking_lock();
+                    let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
                     hosting.opens_each_that_may(homes.as_ref());
                     return;
                 }
@@ -230,6 +233,7 @@ impl Hosting {
                     gone.extend(state.projects.remove(at));
                     // Nobody holds it now: it is saved no more, as after a let go.
                     saving.extend(state.saving.remove(at));
+                    self.home_asks_let_go(state, [at]);
                 }
             }
             (!ends.is_empty(), gone, saving)

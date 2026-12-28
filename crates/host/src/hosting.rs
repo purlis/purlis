@@ -53,6 +53,7 @@
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
 mod at_home;
+mod of_home_asks;
 mod of_phone_feeds;
 mod of_phone_follows;
 mod of_phone_reads;
@@ -2651,18 +2652,16 @@ impl Hosting {
         came_to.unwrap_or(AskOutcome::NotKnown {})
     }
 
-    /// Hands an accepted answer to the window its ask came from, and waits for how it ended.
+    /// Has an accepted answer carried out by whoever gave the ask, its home ([`Self::carried_by_the_home`])
+    /// or its window, and waits for how it ended.
     ///
     /// **A phone's is handed over only while the phone is paired and the key that signed it is
     /// taken**, under the lock its removal and its key's end take (ADR 0136 §8), so none it was
     /// still making is carried out after that.
-    async fn carried_by_the_window(
-        &self,
-        by: &By,
-        project: &str,
-        ask: &str,
-        answer: &str,
-    ) -> AskOutcome {
+    async fn carried_out(&self, by: &By, project: &str, ask: &str, answer: &str) -> AskOutcome {
+        if let Some(outcome) = self.carried_by_the_home(by, project, ask, answer).await {
+            return outcome;
+        }
         let hand_over = || {
             let mut state = self.state();
             let state = &mut *state;
@@ -2872,6 +2871,7 @@ impl Hosting {
             Ok(channel) => {
                 if let Some(channel) = &channel {
                     channel.windows_linked(self.windows_linked_now());
+                    channel.asks_moved_tells(self.home_asks_moved(at));
                     if let Some(decider) = self
                         .inner
                         .decide
@@ -3020,6 +3020,7 @@ impl Hosting {
         let saving = gone.is_some().then(|| state.saving.remove(&at)).flatten();
         if gone.is_some() {
             state.unheld_since.remove(&at);
+            self.home_asks_let_go(&mut state, [&at]);
         }
         if !holds_it_still {
             let state = &mut *state;
@@ -3087,6 +3088,7 @@ impl Hosting {
                 }
             }
             state.projects = kept.into_iter().collect();
+            self.home_asks_let_go(&mut state, gone.iter().map(|(at, _)| at));
             gone.into_iter().map(|(_, held)| held).collect()
         };
         // Their hook channels stop outside the hold, as a let go's does; the ones kept are told
@@ -6671,6 +6673,7 @@ impl Hosting {
                 .iter()
                 .filter_map(|at| state.projects.remove(at))
                 .collect();
+            self.home_asks_let_go(&mut state, &due);
             let saving: Vec<Box<dyn Saving>> = due
                 .iter()
                 .filter_map(|at| state.saving.remove(at))
@@ -7014,11 +7017,7 @@ impl AtWork {
         }
         // The id is on disk before anything is done for it.
         let outcome = match self.begin(named, now).await {
-            Ok(Ok(Known::New)) => {
-                hosting
-                    .carried_by_the_window(by, &once.project, ask, answer)
-                    .await
-            }
+            Ok(Ok(Known::New)) => hosting.carried_out(by, &once.project, ask, answer).await,
             Ok(Ok(_)) | Err(_) => AskOutcome::NotKnown {},
             Ok(Err(why)) => {
                 let outcome = AskOutcome::Refused {
