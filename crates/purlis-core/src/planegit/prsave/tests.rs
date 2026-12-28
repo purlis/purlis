@@ -671,3 +671,26 @@ fn what_is_kept_of_a_request_keeps_every_field_a_newer_build_put_there() {
     newer["pr"]["merge"]["checks"] = serde_json::json!([]);
     assert_eq!(stored(), newer);
 }
+
+/// git's untracked cache is built again once the project is on what merged, so a file made in the
+/// second the last one was written is still seen.
+#[test]
+fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_once_a_request_merged() {
+    use crate::planegit::tests::twoclones::{Two, made_in_the_indexs_second, read, write};
+    let two = Two::new(&[("notes/kept.md", "kept\n")]);
+    write(&two.theirs, "theirs.md", "theirs\n");
+    two.land_theirs("theirs");
+    made_in_the_indexs_second(&two.mine, "notes/unsaved.md", "unsaved\n");
+
+    let moved = onto_what_merged(
+        &two.mine,
+        "refs/remotes/origin/release",
+        "pull request #7",
+        "release",
+    );
+
+    assert_eq!(moved, Ok(()));
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    let seen = crate::planegit::changed_paths(&two.mine);
+    assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
+}

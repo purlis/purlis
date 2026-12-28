@@ -9,7 +9,7 @@ use super::*;
 
 const PLANE_WS: &str = "workspaces/alpha";
 
-use super::super::tests::twoclones::{Two, commit, read, run, write};
+use super::super::tests::twoclones::{Two, commit, made_in_the_indexs_second, read, run, write};
 
 const CHARTER: &str = "# alpha\n\n## Vision\n\nShip it\n\n## Context\n\nOne.\n\nTwo.\n\nThree.\n\n## Sessions\n\nNo session records yet.\n";
 
@@ -103,6 +103,25 @@ fn a_file_with_uncommitted_work_in_the_way_waits_and_loses_nothing() {
     assert!(matches!(came, BroughtIn::Waiting(_)), "{came:?}");
     assert_eq!(two.head(), before);
     assert_eq!(read(&two.mine, "shared.md"), "not committed\n");
+}
+
+/// git's untracked cache is built again after the move, so a file made in the second the last one
+/// was written is still seen.
+#[test]
+fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_once_a_target_is_in() {
+    let two = Two::new(&[("notes/kept.md", "kept\n")]);
+    write(&two.theirs, "theirs.md", "theirs\n");
+    two.land_theirs("theirs");
+    made_in_the_indexs_second(&two.mine, "notes/unsaved.md", "unsaved\n");
+
+    assert_eq!(
+        bring_in(&two.mine, "release", false, When::Moved),
+        BroughtIn::Moved(1)
+    );
+
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    let seen = crate::planegit::changed_paths(&two.mine);
+    assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
 }
 
 #[test]
