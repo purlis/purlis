@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { DevicesShown, DiskHeld, PoolNamedBy, RunnerAsked } from "./bindings";
 import { DevicesView } from "./DevicesView";
 import { answerWithinForTests, forgetDevicesForTests } from "./devices";
+import { usePools } from "./pools";
 import { userEvent } from "@testing-library/user-event";
 import { findGrid } from "./ui/table/table.testkit";
 
@@ -109,8 +110,8 @@ beforeEach(() => {
   disk = {
     state: "read",
     pools: [
-      { pool: "builds", kilobytes: 1_750_000, not_listed: 0 },
-      { pool: "qa", kilobytes: 2_000, not_listed: 0 },
+      { pool: "builds", kilobytes: 1_750_000, not_listed: 0, size_not_known: 0 },
+      { pool: "qa", kilobytes: 2_000, not_listed: 0, size_not_known: 0 },
     ],
   };
   removed = [];
@@ -394,6 +395,28 @@ describe("DevicesView", () => {
     expect(screen.getByText("Cannot connect to the Docker daemon").tagName).toBe("BDI");
   });
 
+  it("says a home Docker listed with no size as size not known", async () => {
+    disk = {
+      state: "read",
+      pools: [
+        { pool: "builds", kilobytes: 2_000, not_listed: 0, size_not_known: 1 },
+        { pool: "qa", kilobytes: 0, not_listed: 1, size_not_known: 0 },
+      ],
+    };
+    render(<DevicesView />);
+    const table = await findGrid(screen, "Use per pool and person");
+    await waitFor(() =>
+      expect(
+        within(within(table).getByRole("row", { name: /builds/ })).getByText(
+          "2.0 MB, 1 with size not known",
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      within(within(table).getByRole("row", { name: /qa/ })).getByText("1 not listed"),
+    ).toBeInTheDocument();
+  });
+
   it("offers a held runner's Notice alone, and its Discard asks twice before anything goes", async () => {
     asked = { ...asked, "qa/qa": { ...(asked["qa/qa"] as RunnerAsked), held: true } };
     render(<DevicesView />);
@@ -653,6 +676,10 @@ describe("DevicesView", () => {
       await screen.findByText(/runner builds's home volume could not be removed/),
     ).toBeInTheDocument();
     await waitFor(() => expect(devicesRead).toBeGreaterThan(read));
+    // Settings › Pools does not say it too (D-3533-2, #3856).
+    const store = renderHook(() => usePools());
+    expect(store.result.current.said).toBeUndefined();
+    expect(store.result.current.removing).toBeUndefined();
   });
 
   it("asks the same question as Settings, naming what names the pool", async () => {
