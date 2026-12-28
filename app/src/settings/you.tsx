@@ -31,6 +31,7 @@ import { readinessGroup } from "./readiness";
 import { notificationsGroup } from "./notifications";
 import { diagnosticsGroup } from "./diagnostics";
 import { reportsGroup } from "./reports";
+import { usageDataGroup } from "./usageData";
 import { profilesGroup } from "./profiles";
 import { THEME_GROUP, themeRows } from "./themeGallery";
 import { minimumContrast, reduceMotion, yourColours } from "./youLook";
@@ -94,6 +95,7 @@ export function youGroups(plane?: string, workspace?: string): SettingsGroup[] {
     },
     notificationsGroup(plane),
     reportsGroup(plane),
+    usageDataGroup(),
     diagnosticsGroup(),
     thisMachineGroup(),
     browserLimitsGroup(),
