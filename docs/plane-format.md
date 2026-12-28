@@ -3949,10 +3949,10 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
   standing, **as it is at `HEAD`** (`git show HEAD:.charter-scan-allow.toml`), never
   from the working tree or the index. A chat's `pre-push` reads the remote's copy (ADR 0074). Each
   value found in a file is asked about on its own, so an allowed one never answers for another.
-- **Saved by:** no save. Every save, the window's Save included, holds a change to it back, names it
-  and saves the rest: an edit, a new file, its removal and a move, under either name. The person
-  commits an edit of their own with git, from their own terminal. A change that arrives in the
-  remote's commits comes in with them.
+- **Saved by:** no save, of the project or of a repo. Every save, the window's Save included, holds a
+  change to it back, names it and saves the rest: an edit, a new file, its removal and a move, under
+  either name. The person commits an edit of their own with git, from their own terminal. A change
+  that arrives in the remote's commits comes in with them.
 - **Merged:** as a set of entries. A save that brings in the remote's changes keeps what either side
   has, less what either took out, so two machines that each add an entry have nothing to settle.
   Where both changed `[builtin]`, the remote's stands; a side that is not TOML gives way to the
@@ -9981,12 +9981,20 @@ rewritten.
 - **Status:** **internal**. The files purlis holds back from a save for a value in them (ADR 0141),
   from when one is first seen: `path` from the top of the project, and `reason`, `value` or
   `unreadable`. Never the value, a line of the file or anything made from either. A file here that
-  can no longer be read as text stays held. It leaves the list once it reads clean, is let through
-  by the allowlist, or is gone.
+  can no longer be read as text stays held, and so does one of the same file name where the file
+  here is gone, so a move does not let it go. `purlis workspace rename` moves its entries to the
+  workspace's new name. A file leaves the list once a look read it and found nothing the allowlist
+  does not let through, or once it is gone. An allowlist entry does not clear one that cannot be
+  read, and a read that failed clears nothing: a binary that belongs in the project is committed
+  from the person's own terminal.
+- **Compatibility:** a key this build does not know is kept, on the file and on each entry. A file of
+  a newer `version` is read and never written. One that is not JSON of this shape is written again
+  from the journal's list and what is held now.
 - **Tier:** Clone state — rebuilt from the files as they are, except for one that can no longer be
   read. Deleted ⇒ the newest `held` list of [`save-journal.jsonl`](#save-journaljsonl) stands in.
 - **Written by:** `crates/purlis-core/src/planegit/heldbefore.rs`, from every look at the project's
-  standing and every save.
+  standing, every save and a workspace's rename, under the state folder's lock and from what is
+  there then. A look takes out only what was there when it began.
 - **Read by:** the standing, a save, and Continue in a resolve folder.
 - **Git:** gitignored (under `/.charter/`).
 

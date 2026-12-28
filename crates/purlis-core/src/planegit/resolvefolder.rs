@@ -786,7 +786,7 @@ fn settled_tree(
         if markers_in(&bytes) {
             return Err(Settled::Refused(said_markers(path, "still has")));
         }
-        holds_no_secret(root, resolving, path, &bytes, say)?;
+        holds_no_secret(root, resolving, path, &bytes, false, say)?;
         rows.push(ondisk::Row {
             path: path.clone(),
             from: ondisk::Source::File {
@@ -810,7 +810,7 @@ fn settled_tree(
             .collect();
         let text = settings_chosen(root, &resolving.ours, &resolving.theirs, file, &theirs_for)
             .map_err(|why| Settled::Refused(format!("`{file}` could not be settled: {why}.")))?;
-        holds_no_secret(root, resolving, file, text.as_bytes(), say)?;
+        holds_no_secret(root, resolving, file, text.as_bytes(), false, say)?;
         staged_as(folder, file, &text).map_err(|why| {
             Settled::Refused(format!(
                 "`{file}` could not be staged: {}",
@@ -840,7 +840,7 @@ fn settled_tree(
             ))
         })?;
     if indexes.is_empty() {
-        return in_the_tree(root, folder, resolving, tree);
+        return in_the_tree(root, folder, resolving, tree, &indexes);
     }
     for (index, text) in &indexes {
         staged_as(folder, index, text).map_err(|why| {
@@ -851,18 +851,23 @@ fn settled_tree(
         })?;
     }
     let tree = written_tree(folder)?;
-    in_the_tree(root, folder, resolving, tree)
+    in_the_tree(root, folder, resolving, tree, &indexes)
 }
 
 /// `tree`, what is committed, where the save's scan finds nothing ([`holds_no_secret`]) in any file
 /// that was in conflict or is not as the folder was cut, and none of the first still has git's
 /// markers. The folder and its index are any chat's to write while they are looked at; a tree is
 /// not, so this look is the one that decides. A file that cannot be read from it refuses.
+///
+/// `indexes` are the memory indexes purlis wrote, by path. One that is as it was written is asked
+/// only about a value this machine's own commit does not have in it ([`holds_no_secret`]): purlis
+/// writes it again from both sides' lines each time, so nobody can take a value out of it here.
 fn in_the_tree(
     root: &Path,
     folder: &Path,
     resolving: &Resolving,
     tree: String,
+    indexes: &BTreeMap<String, String>,
 ) -> Result<String, Settled> {
     let changed = ondisk::listed(
         folder,
@@ -883,6 +888,8 @@ fn in_the_tree(
             crate::personas::one_line(&why)
         ))
     })?;
+    #[cfg(test)]
+    super::tests::before_the_tree_is_read(folder);
     let paths: BTreeSet<&String> = resolving.conflicted.iter().chain(&changed).collect();
     for path in paths {
         let bytes = blob_in(folder, &tree, path).map_err(|why| {
@@ -901,7 +908,10 @@ fn in_the_tree(
                 return Err(Settled::Refused(said_markers(path, "is staged with")));
             }
             // One purlis does not read was named when it was looked at first.
-            holds_no_secret(root, resolving, path, &bytes, &mut |_| {})?;
+            let written = indexes
+                .get(path)
+                .is_some_and(|text| text.as_bytes() == bytes.as_slice());
+            holds_no_secret(root, resolving, path, &bytes, written, &mut |_| {})?;
         }
     }
     Ok(tree)
@@ -911,7 +921,14 @@ fn in_the_tree(
 fn blob_in(folder: &Path, tree: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
     let run = git::run(
         folder,
-        &["ls-tree", "-z", "--full-tree", tree, "--", path],
+        &[
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            tree,
+            "--",
+            &super::literally(path),
+        ],
         git::READ,
     )
     .map_err(|unavailable| unavailable.to_string())?;
@@ -942,12 +959,14 @@ fn blob_in(folder: &Path, tree: &str, path: &str) -> Result<Option<Vec<u8>>, Str
 /// The allowlist is the one the two sides' committed entries merged to, as the folder was cut,
 /// never one written in the folder since. A value the remote's side has in the same file is not
 /// asked about: this commit does not publish it. A file purlis cannot read as text is named, as a
-/// save names it, and refused where a save held it back.
+/// save names it, and refused where a save held it back. Nor is a value asked about in an index
+/// purlis has `written` where this machine's own commit has it there.
 fn holds_no_secret(
     root: &Path,
     resolving: &Resolving,
     path: &str,
     bytes: &[u8],
+    written: bool,
     say: Sink,
 ) -> Result<(), Settled> {
     if crate::scanallow::is_the_file(path) {
@@ -958,7 +977,7 @@ fn holds_no_secret(
     }
     let found = match super::found_in(path, bytes) {
         Ok(found) => found,
-        Err(_) if super::heldbefore::held(root, path) => {
+        Err(_) if super::heldbefore::Before::of(root).has(path) => {
             return Err(Settled::Refused(format!(
                 "`{path}` was held back, and purlis can no longer read it as \
                  text. Make it plain text in the resolve folder, then Continue."
@@ -975,18 +994,20 @@ fn holds_no_secret(
         return Ok(());
     }
     let allowlist = crate::diffscan::allowlist_in(root, &resolving.tree);
-    let theirs = super::raw(
-        root,
-        &["cat-file", "blob", &format!("{}:{path}", resolving.theirs)],
-    )
-    .and_then(|bytes| super::found_in(path, &bytes).ok())
-    .unwrap_or_default();
+    let known_in = |commit: &str| {
+        super::raw(root, &["cat-file", "blob", &format!("{commit}:{path}")])
+            .and_then(|bytes| super::found_in(path, &bytes).ok())
+            .unwrap_or_default()
+    };
+    let mut known = known_in(&resolving.theirs).to_vec();
+    if written {
+        known.extend(known_in(&resolving.ours).iter().cloned());
+    }
     let judged = super::not_allowed(&allowlist, path, &found);
-    let Some(one) = judged.into_iter().find(|one| {
-        !theirs
-            .iter()
-            .any(|known| known.fingerprint == one.fingerprint)
-    }) else {
+    let Some(one) = judged
+        .into_iter()
+        .find(|one| !known.iter().any(|had| had.fingerprint == one.fingerprint))
+    else {
         return Ok(());
     };
     let at = one

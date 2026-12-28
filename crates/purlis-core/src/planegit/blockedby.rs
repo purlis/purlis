@@ -14,7 +14,7 @@
 //! names.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::secretshape::{Certainty, Sighting};
@@ -99,7 +99,7 @@ pub struct HeldFile {
 
 impl HeldFile {
     /// `path` held back for `reason`, which is no value in it.
-    pub(super) fn whole(path: &str, reason: HeldFor) -> Self {
+    pub(crate) fn whole(path: &str, reason: HeldFor) -> Self {
         Self {
             path: path.to_owned(),
             reason,
@@ -188,8 +188,7 @@ pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
     let gone: Vec<&String> = others
         .into_iter()
         .filter(|path| {
-            std::fs::symlink_metadata(root.join(path)).is_err()
-                && !files.iter().any(|one| one.path == **path)
+            super::nothing_at(&root.join(path)) && !files.iter().any(|one| one.path == **path)
         })
         .collect();
     super::movedfrom::name_before(root, &mut files, &gone);
@@ -225,7 +224,7 @@ pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
 struct Judge<'r> {
     root: &'r Path,
     allowlist: OnceCell<crate::scanallow::Allowlist>,
-    held_before: OnceCell<HashSet<String>>,
+    held_before: OnceCell<super::heldbefore::Before>,
 }
 
 impl<'r> Judge<'r> {
@@ -243,7 +242,9 @@ impl<'r> Judge<'r> {
         if crate::scanallow::is_the_file(path) {
             return Some(HeldFile::whole(path, HeldFor::Allowlist));
         }
-        std::fs::symlink_metadata(root.join(path)).ok()?;
+        if super::nothing_at(&root.join(path)) {
+            return None;
+        }
         // Only memory and refs are asked where they lead: git lists nothing below a linked
         // folder, and a link elsewhere is committed as the link.
         if super::memory_or_ref(path)
@@ -252,13 +253,13 @@ impl<'r> Judge<'r> {
             return Some(HeldFile::whole(path, why));
         }
         let read = super::read_on_disk(root, path);
-        // A file held back for a value stays held once it can no longer be read as text: nothing
-        // says the value is gone.
+        // A file held back for a value stays held once it can no longer be read as text, under
+        // the name it was moved to as well: nothing says the value is gone.
         if read.unread
             && self
                 .held_before
-                .get_or_init(|| super::heldbefore::paths(root))
-                .contains(path)
+                .get_or_init(|| super::heldbefore::Before::of(root))
+                .has(path)
         {
             return Some(HeldFile::whole(path, HeldFor::Unreadable));
         }

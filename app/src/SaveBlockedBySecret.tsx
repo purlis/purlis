@@ -121,7 +121,7 @@ function wayOut(one: SecretAt): string {
     case "outside":
       return "Move it into the project, then save again.";
     case "unreadable":
-      return "Make it plain text or remove it, then save again.";
+      return "Make it plain text or remove it, then save again. If it belongs here as it is, commit it yourself in a terminal.";
     default:
       return "Settle that, then save again.";
   }
