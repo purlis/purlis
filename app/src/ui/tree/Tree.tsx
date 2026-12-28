@@ -15,7 +15,8 @@
  * - **The WAI-ARIA tree's keys** (APG "Tree View"): one Tab stop, the row last focused; ↑ ↓,
  *   Home and End; → opens a closed row and moves into an open one's first child; ← closes an
  *   open row and moves from a closed one to its parent; typing finds a row by its `textValue`;
- *   Enter runs the row's action. On an open row with controls of its own, → moves into them, as
+ *   Enter runs the row's action, and only that (#10885), or folds a row that has none, as a
+ *   press does. On an open row with controls of its own, → moves into them, as
  *   the APG treegrid's does (#3198). React Aria draws it as a `treegrid` of rows (D-2911-T-1), the
  *   one tree it builds, whose rows may hold their own buttons.
  * - **The twist** (`twist`): a row with rows under it draws its chevron, the twist, in the step
@@ -106,9 +107,16 @@ interface Drawing {
   twist: TwistAt;
   fixed: boolean;
   stopAt?: Key;
+  /** Told by a row as a press runs its own action, which then folds nothing (`useFolds`). */
+  ranItsOwn: () => void;
 }
 
-const TreeDrawing = createContext<Drawing>({ size: "md", twist: "lead", fixed: false });
+const TreeDrawing = createContext<Drawing>({
+  size: "md",
+  twist: "lead",
+  fixed: false,
+  ranItsOwn: () => {},
+});
 
 export interface TreeProps<T extends object> extends Omit<
   AriaTreeProps<T>,
@@ -404,6 +412,42 @@ function treeRowHeard<E extends HTMLElement>(): { heard: HearsParts; attach: Ref
 }
 
 /**
+ * **A tree's folds, where a row with an action of its own runs only that** (#10885): React Aria
+ * folds a row with rows under it on a press wherever the tree itself has no `onAction` and
+ * chooses nothing, and runs the row's own action besides, in one call: the action, then the
+ * fold (`useGridListItem`). So a row says that its action ran (`ranItsOwn`), and the fold that
+ * follows in the same call is let go. The twist and the arrows run no action, so they fold as
+ * ever, and so does a press on a row with no action of its own.
+ *
+ * The folds are always handed to React Aria, the owner's or, where it keeps none
+ * (`defaultExpandedKeys`), the tree's own here: a fold React Aria kept itself could not be let go.
+ */
+function useFolds({
+  expandedKeys,
+  defaultExpandedKeys,
+  onExpandedChange,
+}: Pick<AriaTreeProps<object>, "expandedKeys" | "defaultExpandedKeys" | "onExpandedChange">) {
+  const [own, setOwn] = useState<Set<Key>>(() => new Set(defaultExpandedKeys));
+  const ran = useRef(false);
+  const ranItsOwn = useCallback(() => {
+    ran.current = true;
+    // A row with nothing under it has no fold to let go: the next one is a person's.
+    queueMicrotask(() => {
+      ran.current = false;
+    });
+  }, []);
+  const onFold = (keys: Set<Key>) => {
+    if (ran.current) {
+      ran.current = false;
+      return;
+    }
+    setOwn(keys);
+    onExpandedChange?.(keys);
+  };
+  return { expanded: expandedKeys ?? own, onFold, ranItsOwn };
+}
+
+/**
  * **A tree**: rows that may hold rows under them, which fold open and closed (or never, `fixed`),
  * may be chosen (`selectionMode`), and run something (`onAction`).
  */
@@ -423,13 +467,23 @@ export function Tree<T extends object>({
   onRowKey,
   drawnInPart = false,
   ref,
+  expandedKeys,
+  defaultExpandedKeys,
   onExpandedChange,
   ...rest
 }: TreeProps<T>) {
+  const { expanded, onFold, ranItsOwn } = useFolds({
+    expandedKeys,
+    defaultExpandedKeys,
+    onExpandedChange,
+  });
   const said = useSaid("aria-multiselectable", choosesMany ? "true" : undefined, ref);
   const own = useCollectionElement(keys, said);
   const onKeyDownCapture = useTreeKeys(fixed, onRowKey);
-  const drawing = useMemo(() => ({ size, twist, fixed, stopAt }), [size, twist, fixed, stopAt]);
+  const drawing = useMemo(
+    () => ({ size, twist, fixed, stopAt, ranItsOwn }),
+    [size, twist, fixed, stopAt, ranItsOwn],
+  );
   const [laid, setLaid] = useState<Laid>(UNLAID);
   // A tree drawn in part reads its room between rows and around them from its own CSS, as it is
   // drawn, so the layout places rows where the stylesheet would.
@@ -460,7 +514,8 @@ export function Tree<T extends object>({
             <AriaTree
               {...rest}
               // A tree that never folds keeps what its owner says is open.
-              onExpandedChange={fixed ? undefined : onExpandedChange}
+              expandedKeys={expanded}
+              onExpandedChange={fixed ? undefined : onFold}
               ref={drawnInPart ? measured : own}
               dragAndDropHooks={mayDrag || draggable ? drag : undefined}
               className={className}
@@ -635,7 +690,10 @@ export interface TreeRowProps {
   children?: ReactNode;
   /** It has rows under it that are not drawn yet (a folder not read): it draws its twist. */
   hasChildItems?: boolean;
-  /** Run when it is pressed, or Enter is pressed on it. */
+  /**
+   * Run when it is pressed, or Enter is pressed on it, **and nothing else is** (#10885): a row
+   * with rows under it folds by its twist and the arrows alone. Without one, a press folds it.
+   */
   onAction?: () => void;
   /** It cannot be used. */
   isDisabled?: boolean;
@@ -722,9 +780,16 @@ export function TreeRow<T extends object>({
   className,
   style,
   ref,
+  onAction,
   ...rest
 }: TreeRowProps) {
-  const { size, twist, fixed, stopAt } = useContext(TreeDrawing);
+  const { size, twist, fixed, stopAt, ranItsOwn } = useContext(TreeDrawing);
+  const act =
+    onAction &&
+    (() => {
+      ranItsOwn();
+      onAction();
+    });
   const owned = useRowMenu(menu);
   const tipped = useRowTip(tip, tipToPointer);
   const { heard, ref: described } = useTreeRowHeard(ref);
@@ -749,6 +814,7 @@ export function TreeRow<T extends object>({
   return (
     <AriaTreeItem<T>
       {...mergeProps(rest, owned.handlers, tipped.hover)}
+      onAction={act}
       ref={element}
       value={{ carries } as T}
       data-unavailable={unavailable || undefined}
