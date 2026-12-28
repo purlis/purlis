@@ -6908,6 +6908,41 @@ mod the_allowlist {
         }
     }
 
+    /// Moved with nothing in it changed, to its other name or to one that is no allowlist's: what is
+    /// committed keeps it under the name it had.
+    #[test]
+    fn a_move_of_the_allowlist_leaves_it_committed_under_its_old_name() {
+        let [new, old] = [crate::scanallow::NEW_FILE, crate::scanallow::FILE];
+        assert_ne!(new, old, "the premise");
+        for (from, to) in [(old, new), (new, old), (new, "kept.toml")] {
+            for staged in [false, true] {
+                let fixture = Fixture::plane();
+                commit(&fixture, from, &entry("one-value"));
+                std::fs::write(fixture.root.join("other.md"), "more\n").unwrap();
+                std::fs::rename(fixture.root.join(from), fixture.root.join(to)).unwrap();
+                if staged {
+                    run(&fixture.root, &["add", "-A"]);
+                }
+
+                let (code, said) = saved_as(&fixture.root, Trigger::Manual);
+
+                let case = format!("{from} to {to}, staged {staged}: {said}");
+                assert_eq!(code, 0, "{case}");
+                assert!(said.contains(ALLOWLIST_CHANGED), "{case}");
+                assert_eq!(ask(&fixture.root, &["show", "HEAD:other.md"]), "more\n");
+                assert_eq!(
+                    ask(&fixture.root, &["show", &format!("HEAD:{from}")]),
+                    entry("one-value"),
+                    "{case}"
+                );
+                if crate::scanallow::is_the_file(to) {
+                    assert_eq!(ask(&fixture.root, &["ls-files", to]), "", "{case}");
+                }
+                assert!(fixture.root.join(to).is_file(), "{case}");
+            }
+        }
+    }
+
     /// One made after the look, and before the staging.
     #[test]
     fn a_change_to_the_allowlist_made_while_a_save_works_is_not_taken() {
