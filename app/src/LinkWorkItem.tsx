@@ -57,7 +57,8 @@ export function LinkWorkItem({
         // A verb and what it acts on, and what it is doing while it does it (#630).
         children: linking ? "Linking…" : "Link work item",
         reserve: ["Link work item", "Linking…"],
-        isDisabled: linking,
+        "aria-disabled": linking || undefined,
+        "aria-busy": linking,
         onPress: link,
       }}
     >

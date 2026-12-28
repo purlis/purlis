@@ -91,7 +91,8 @@ export function ForgeCiPermission({
       main={{
         children: done ? "Done" : step.at === "ended" ? "Try again" : "Open GitHub in your browser",
         reserve: ["Open GitHub in your browser", "Try again", "Done"],
-        isDisabled: step.at === "asking",
+        "aria-disabled": step.at === "asking" || undefined,
+        "aria-busy": step.at === "asking",
         onPress: () => {
           if (step.at === "done") onDone();
           else if (step.at === "ended") {
