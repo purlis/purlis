@@ -2053,10 +2053,11 @@ impl Heeding {
         }
     }
 
-    /// Link `link` to the host ended. Where the lines came over it, every `secret exec`'s
-    /// input ends, and nothing kept of one is kept on. A link the lines no longer come over
-    /// changes nothing.
+    /// Link `link` to the host ended. Every permission ask held here that came over it is let
+    /// go of, as its host has let go of the hook (#10619). Where the lines came over it still,
+    /// every `secret exec`'s input ends, and nothing kept of one is kept on.
     pub fn unlinked(&self, link: u64) {
+        self.let_go_of_the_asks_over(link);
         let mut on = lock(&self.link);
         if *on == Some(link) {
             *on = None;
@@ -2075,6 +2076,18 @@ impl Heeding {
     /// Lost over a link the lines no longer come over, no input changes, as [`Self::unlinked`]
     /// does.
     pub fn lost_its_host(&self, link: u64) {
+        self.let_go_of_the_asks_over(link);
+        let Some((_on, mut inputs)) = self.inputs_on(link) else {
+            return;
+        };
+        let execs: Vec<u64> = inputs.by_exec.keys().copied().collect();
+        for exec in execs {
+            inputs.input_ended(exec);
+        }
+    }
+
+    /// Lets go of every permission ask that came over `link`, as [`Left::Lost`].
+    fn let_go_of_the_asks_over(&self, link: u64) {
         let going: Vec<LetGo> = {
             let mut held = lock(&self.held);
             // One taken and not yet held is let go of as it is held.
@@ -2093,13 +2106,6 @@ impl Heeding {
         // Told out of the hold: the window's hearing takes its own locks.
         for left in going {
             left(Left::Lost);
-        }
-        let Some((_on, mut inputs)) = self.inputs_on(link) else {
-            return;
-        };
-        let execs: Vec<u64> = inputs.by_exec.keys().copied().collect();
-        for exec in execs {
-            inputs.input_ended(exec);
         }
     }
 

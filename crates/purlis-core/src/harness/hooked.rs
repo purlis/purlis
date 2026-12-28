@@ -826,8 +826,16 @@ impl HookAsks {
 
     /// **Lets go of every lapsed ask of the chats `of` names, and of each answer kept for one**
     /// (#10619): they may be asked, and answered, elsewhere from now. Whether an ask went.
-    pub fn let_go_of_lapsed(&self, _of: &dyn Fn(&str) -> bool) -> bool {
-        false
+    pub fn let_go_of_lapsed(&self, of: &dyn Fn(&str) -> bool) -> bool {
+        // `of` is asked with nothing held: what it reads takes locks of its own.
+        let mut going = self.lapsing().chats();
+        going.retain(|chat| of(chat));
+        let mut lapsing = self.lapsing();
+        let before = lapsing.listed(Instant::now()).len();
+        for chat in &going {
+            lapsing.forget(chat);
+        }
+        lapsing.listed(Instant::now()).len() < before
     }
 
     /// Chat `chat` ended: none of its lapsed asks, nor any answer waiting for it, is kept.
