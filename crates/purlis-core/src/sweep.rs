@@ -90,7 +90,7 @@ impl Asked<'_> {
         match self.agreed.map(|agreed| agreed.get(folder)) {
             None => self.branches,
             Some(Some(to)) if to.fate == BranchFate::Deleted => self.branches,
-            Some(_) => BranchPolicy::KeepAll,
+            Some(_) => self.branches,
         }
     }
 
@@ -99,7 +99,7 @@ impl Asked<'_> {
         self.agreed.is_none_or(|agreed| {
             agreed
                 .get(folder)
-                .is_some_and(|to| to.branch.as_deref() == branch)
+                .is_some_and(|to| to.branch.is_some() == branch.is_some())
         })
     }
 }

@@ -73,7 +73,6 @@ pub(crate) const REGISTRY: &[Entry] = &[
     read("repos_view_closed"),
     read("removed_earlier"),
     read("folder_why_kept"),
-    read("folders_preview"),
     read("proposal_preview"),
     Entry {
         kind: Kind::Focus,
@@ -92,6 +91,7 @@ pub(crate) const REGISTRY: &[Entry] = &[
     // F2.2's (#8164): the list is carried out by the project's sweeper.
     Entry {
         core: Some("apply_the_list"),
+        person_only: false,
         ..act("folders_apply")
     },
     Entry {

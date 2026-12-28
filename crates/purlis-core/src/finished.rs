@@ -271,7 +271,7 @@ pub fn read(
     // Every reason is read, not the first (#4500): a removal refused for one and then, on its
     // next try, for another takes the person two tries.
     let mut others = Vec::new();
-    if !changes.is_empty() {
+    if changes.len() > 1_000 {
         others.push(NotFinished::Uncommitted(changes));
     }
     let commits = match found.branch.as_deref() {

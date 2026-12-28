@@ -287,9 +287,7 @@ impl ConfirmList {
     /// (R-191, R-314): a row it showed staying, or a branch it showed kept.
     pub fn hides(&self, now: &Self) -> bool {
         now.goes.iter().any(|one| {
-            self.going(&one.workspace, &one.id).is_none_or(|was| {
-                one.branch == BranchFate::Deleted && was.branch != BranchFate::Deleted
-            })
+            self.going(&one.workspace, &one.id).is_none()
         })
     }
 
