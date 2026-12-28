@@ -615,6 +615,8 @@ pub struct Held {
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
     app_clock: Mutex<Option<Arc<dyn purlis_core::forge::budget::Time>>>,
+    /// What the merge watch was last told waits on a request here (#10650).
+    requests_told: crate::requestends::Told,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
     /// sweeper's steps of each thing they hear, and by a cut or a claim. Started with the
     /// sweeper, where the registry was told where events go; stopped before it.
@@ -3575,6 +3577,8 @@ impl Held {
         // recovery may read the marks now (R-147), and the run handed below recovers first.
         self.arrival_followed
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        // A task put back waiting on its request has its repo read from now (#10650).
+        crate::requestends::told_later(self);
         if let Some(sweeper) = self
             .sweeper
             .lock()
@@ -3652,6 +3656,11 @@ impl Held {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// What the merge watch was last told waits on a request here ([`crate::requestends`]).
+    pub(crate) fn requests_told(&self) -> &crate::requestends::Told {
+        &self.requests_told
     }
 
     /// The limits its sweeper was built with (R-003); `None` where it has none.
@@ -8046,6 +8055,7 @@ impl Planes {
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
             arrival_followed: Arc::default(),
+            requests_told: crate::requestends::Told::default(),
             deleting: std::sync::OnceLock::new(),
             app_clock: Mutex::new(None),
             repos_events: Mutex::new(None),

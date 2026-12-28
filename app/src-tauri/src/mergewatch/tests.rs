@@ -981,3 +981,65 @@ fn the_folders_on_a_pushed_branch_are_the_listings_on_that_branch() {
         Vec::new()
     );
 }
+
+/// #10650: with no window shown, only the repo a task waits on a request of is read, though no
+/// folder of it is listed, and none is once nobody waits or the project is let go of.
+#[test]
+fn while_hidden_only_a_repo_a_task_waits_on_is_read_at_the_background_pace() {
+    let bench = Bench::over(Fake::merging());
+    let plane = Path::new("/one");
+    let token = bench.watches.holding(plane);
+    bench
+        .watches
+        .listed(plane, "alpha", &listing("alpha", &["api"], 1));
+    let waits = |repos: &[&str]| {
+        let clones = repos
+            .iter()
+            .map(|repo| Bench::clone_at("/one", "alpha", repo));
+        bench.watches.waiting(plane, token, clones.collect());
+    };
+    bench.shown.store(false, Ordering::SeqCst);
+    bench.watches.focus(MergeFocus::Hidden);
+    let until_due = |at: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while bench.clock.waiting_for() != [at] {
+            assert!(
+                std::time::Instant::now() < until,
+                "{:?}",
+                bench.clock.waiting_for()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    until_due(u64::MAX);
+    assert_eq!(bench.fake.count(), 0, "nothing is read while hidden");
+
+    waits(&["site"]);
+    // Its first read comes within an interval, and then one an interval.
+    bench.clock.advance(15 * MINUTE);
+    let read = || -> Vec<String> { bench.fake.sent().into_iter().map(|s| s.path).collect() };
+    let until = std::time::Instant::now() + Duration::from_secs(20);
+    while read().is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!read().is_empty() && read().iter().all(|path| path == "acme/site"));
+
+    waits(&[]);
+    until_due(u64::MAX);
+    assert_eq!(
+        bench
+            .watches
+            .watched()
+            .into_values()
+            .flatten()
+            .collect::<Vec<_>>(),
+        ["acme/api"],
+        "the clone with no folder is watched no more"
+    );
+
+    waits(&["site"]);
+    bench.watches.let_go(plane, token);
+    assert!(bench.watches.watched().is_empty(), "let go of");
+    waits(&["site"]);
+    assert!(bench.watches.watched().is_empty(), "and told too late");
+}

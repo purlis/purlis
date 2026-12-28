@@ -798,6 +798,13 @@ pub enum PersonSaid {
     /// purlis's own note, with the way to start it again. `number` is minted for it alone
     /// ([`Talk::stopped_word`]).
     StoppedWaiting { number: u32, word: StoppedWord },
+    /// **The request a task this chat dispatched waited on merged or closed, so the task ends**
+    /// (#10650): purlis's own note. `number` is minted for it alone
+    /// ([`Talk::request_ended_word`]).
+    RequestEnded {
+        number: u32,
+        word: crate::requestended::Word,
+    },
     /// **What became of a tell of this chat's that waited for room under a task limit**
     /// (#10646): purlis's own note. `number` is minted for it alone ([`Talk::went_out_word`]).
     WentOut { number: u32, word: WentOutWord },
@@ -969,6 +976,7 @@ impl PersonSaid {
             | Self::McpServer { number, .. }
             | Self::Quiet { number, .. }
             | Self::StoppedWaiting { number, .. }
+            | Self::RequestEnded { number, .. }
             | Self::WentOut { number, .. }
             | Self::DiskFull { number, .. }
             | Self::QuestionLost { number }
@@ -2074,6 +2082,22 @@ impl Talk {
         said.push(PersonSaid::StoppedWaiting { number, word });
     }
 
+    /// **Keeps purlis's note to chat `chat` that the request its task `word.chat` waited on
+    /// ended** (#10650): handed to its next turn as purlis's other words are. The note that the
+    /// task's program had stopped goes, since no message can start it again.
+    pub fn request_ended_word(&mut self, chat: u32, word: crate::requestended::Word) {
+        if !crate::requestended::BUILT {
+            return;
+        }
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        let said = self.person.entry(chat).or_default();
+        said.retain(|one| {
+            !matches!(one, PersonSaid::StoppedWaiting { word: was, .. } if was.chat == word.chat)
+        });
+        said.push(PersonSaid::RequestEnded { number, word });
+    }
+
     /// **Keeps purlis's note to chat `chat` of what became of its queued tell to task
     /// `word.chat`** (#10646), as [`Self::quiet_word`] keeps its own: one note a task, the latest.
     pub fn went_out_word(&mut self, chat: u32, word: WentOutWord) {
@@ -2424,6 +2448,11 @@ impl Talk {
                 *chat = new;
             }
             if let PersonSaid::StoppedWaiting { word, .. } = said
+                && word.chat == old
+            {
+                word.chat = new;
+            }
+            if let PersonSaid::RequestEnded { word, .. } = said
                 && word.chat == old
             {
                 word.chat = new;
@@ -3127,6 +3156,7 @@ pub fn person_said(said: &PersonSaid) -> String {
         PersonSaid::McpServer { word, .. } => mcp_said(word),
         PersonSaid::Quiet { word, .. } => quiet_said(word),
         PersonSaid::StoppedWaiting { word, .. } => stopped_said(word),
+        PersonSaid::RequestEnded { word, .. } => crate::requestended::said(word),
         PersonSaid::WentOut { word, .. } => went_out_said(word),
         PersonSaid::DiskFull { word, .. } => disk_said(word),
         PersonSaid::QuestionLost { .. } => QUESTION_LOST.to_owned(),
