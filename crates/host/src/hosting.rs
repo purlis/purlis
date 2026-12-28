@@ -2808,6 +2808,39 @@ impl Hosting {
             .ok_or_else(|| no_such_program(program))
     }
 
+    /// Types `bytes` into `program`, whose they are as the client said. A chat's channel is told
+    /// first, and told again where they did not reach it (#10601).
+    fn write(
+        &self,
+        program: &str,
+        bytes: &[u8],
+        whose: Option<session::Whose>,
+    ) -> Result<(), Refusal> {
+        let (running, follows) = {
+            let state = self.state();
+            let hosted = state
+                .programs
+                .get(program)
+                .ok_or_else(|| no_such_program(program))?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(&hosted.at)?.channel.clone())
+                .flatten();
+            (
+                Arc::clone(&hosted.running),
+                channel.map(|channel| (channel, hosted.number)),
+            )
+        };
+        if let Some((channel, number)) = &follows {
+            channel.typed(*number, whose, bytes);
+        }
+        running.write(bytes).map_err(|why| {
+            if let Some((channel, number)) = &follows {
+                channel.not_typed(*number);
+            }
+            not_started(why)
+        })
+    }
+
     /// The programs it holds, as `version` lists them: a browser only from 1.6 on, so a client
     /// one version behind never takes one for a chat.
     fn list(&self, version: Version) -> Vec<Chat> {
@@ -5817,8 +5850,8 @@ impl session::Host for Hosting {
                 peer.views().close(ViewId(view));
                 Ok(Answer::Done)
             }
-            Command::Write { chat, bytes } => {
-                self.running(&chat)?.write(&bytes).map_err(not_started)?;
+            Command::Write { chat, bytes, whose } => {
+                self.write(&chat, &bytes, whose)?;
                 Ok(Answer::Done)
             }
             Command::Resize { chat, cols, rows } => self.resize(

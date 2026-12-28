@@ -36,6 +36,7 @@ use crate::state::kept::ByTheRecord;
 mod decides;
 mod handed;
 mod holds;
+mod prompts;
 mod record;
 pub use record::{how_its_run_ended, its_run_ends, its_run_hibernates};
 mod turns;
@@ -1084,6 +1085,7 @@ impl purlis_host::Hear for HookChannels {
             .clone()
             .map(|reader| Arc::new(HostedTurns::new(path.to_path_buf(), reader)));
         let begun = Arc::new(TurnsBegun::default());
+        let prompts = Arc::new(prompts::Prompts::default());
         let looks = self.looks_at_folders.then(|| {
             Arc::new(Looks {
                 root: path.to_path_buf(),
@@ -1104,6 +1106,7 @@ impl purlis_host::Hear for HookChannels {
                 heard_from: {
                     let turns = turns.clone();
                     let begun = Arc::clone(&begun);
+                    let prompts = Arc::clone(&prompts);
                     let looks = looks.clone();
                     let (decider, board) = (Arc::clone(&decider), board.clone());
                     Box::new(move |chat, heard| {
@@ -1112,6 +1115,7 @@ impl purlis_host::Hear for HookChannels {
                         }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
+                        prompts.heard(chat, heard, std::time::Instant::now(), &board.board());
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
                         }
@@ -1190,6 +1194,7 @@ impl purlis_host::Hear for HookChannels {
             board,
             turns,
             begun,
+            prompts,
             decider,
             holds,
             sharing,
@@ -1340,6 +1345,8 @@ struct HookChannel {
     turns: Option<Arc<HostedTurns>>,
     /// How many turns each chat has begun, as its hooks said (#9764).
     begun: Arc<TurnsBegun>,
+    /// What each chat's prompt is known to hold (#10601).
+    prompts: Arc<prompts::Prompts>,
     /// What answers its chats' quick questions here (#10617), once the host gives it.
     decider: TheDecider,
     /// The permission asks that wait here (#10619).
@@ -1425,6 +1432,7 @@ impl HookChannel {
         self.relaying.commits_nowhere(number);
         self.tokens.forget(number);
         self.begun.forget(number);
+        self.prompts.forget(number);
         if let Some(decider) = self.decider.get() {
             decider.closed(number);
         }
@@ -1470,6 +1478,17 @@ impl purlis_host::Channel for HookChannel {
     fn bind(&self, number: u32, pid: u32) {
         shares_memory(self.sharing.as_ref(), number, pid);
         its_program_is(&self.tokens, &self.board, number, pid);
+        self.prompts.starts_empty(number);
+    }
+
+    fn typed(&self, number: u32, whose: Option<session::Whose>, bytes: &[u8]) {
+        let board_says = prompts::chat_is(&self.board.board(), number);
+        self.prompts
+            .typed(number, whose, bytes, std::time::Instant::now(), board_says);
+    }
+
+    fn not_typed(&self, number: u32) {
+        self.prompts.not_typed(number);
     }
 
     fn ended(&self, number: u32, pid: u32) {
@@ -1481,6 +1500,7 @@ impl purlis_host::Channel for HookChannel {
             }
             self.holds.chat_ended(number);
             self.board.runs_here_no_more(number);
+            self.prompts.forget(number);
             if let Some(turns) = &self.turns {
                 turns.program_ended(number);
             }

@@ -4,7 +4,7 @@
 //! Why what a chat's prompt holds is not known (#10601): the one cause the phone's refusal and
 //! the log name. **A name only**: never the words, the key, how many, or how long.
 //!
-//! It decides nothing. What a prompt is known to hold is [`super::line::Followed::left`]'s answer.
+//! It decides nothing. What a prompt is known to hold is [`super::Followed::left`]'s answer.
 
 /// What made a chat's prompt no longer known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,8 +34,7 @@ pub enum Unsure {
 }
 
 impl Unsure {
-    /// Every cause, for a test that reads what each says.
-    #[cfg(test)]
+    /// Every cause.
     pub const ALL: [Self; 11] = [
         Self::NotFromItsStart,
         Self::SentInATurn,

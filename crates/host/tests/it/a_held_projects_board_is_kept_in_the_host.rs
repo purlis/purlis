@@ -21,7 +21,7 @@ use purlis_host::{Channel, Compose, HandOn, Hear, Hosting, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link::{self, Acceptor};
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, Events, Exit, ProgramKind, Reporting, StartProgram,
+    self, Answer, Client, Command, Events, Exit, ProgramKind, Reporting, StartProgram, Whose,
 };
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
@@ -93,6 +93,15 @@ impl Channel for KeepingChannel {
     fn ended(&self, _number: u32, _pid: u32) {}
 
     fn forget(&self, _number: u32) {}
+
+    fn typed(&self, number: u32, whose: Option<Whose>, bytes: &[u8]) {
+        let bytes = String::from_utf8_lossy(bytes);
+        self.0.say(format!("{number} typed {bytes} by {whose:?}"));
+    }
+
+    fn not_typed(&self, number: u32) {
+        self.0.say(format!("{number} was not typed"));
+    }
 
     fn replied(&self, _id: u64, _reply: Value) {}
 
@@ -270,6 +279,40 @@ async fn each_move_the_window_makes_is_made_on_the_hosts_board_in_order() {
             {"chat": 1, "moved": {"move": "opened"}},
             {"chat": 1, "moved": {"move": "ignored"}},
         ]})
+    );
+}
+
+/// The host follows a chat's prompt by it (#10601): whose the bytes are, where the window said,
+/// and that they never arrived, where they did not.
+#[tokio::test]
+async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
+    let host = a_host();
+    let window = host.holding().await;
+    let chat = window.starts().await;
+    let types = |whose, bytes: &'static [u8]| {
+        window.client.call(Command::Write {
+            chat: chat.clone(),
+            bytes: bytes.to_vec(),
+            whose,
+        })
+    };
+
+    types(Some(Whose::Person), b"one").await.expect("typed");
+    types(None, b"two").await.expect("typed");
+    host.runs.last().seen().takes_no_keys = Some("its terminal went away".to_owned());
+    types(Some(Whose::Purlis), b"three")
+        .await
+        .expect_err("it takes nothing");
+
+    assert_eq!(host.runs.last().seen().typed, b"onetwo");
+    assert_eq!(
+        host.kept.said()[1..],
+        [
+            "1 typed one by Some(Person)",
+            "1 typed two by None",
+            "1 typed three by Some(Purlis)",
+            "1 was not typed",
+        ]
     );
 }
 

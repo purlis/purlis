@@ -65,15 +65,13 @@ use std::time::{Duration, Instant};
 use purlis_core::active::Place;
 use purlis_core::dispatched::InPrompt;
 use purlis_core::hookwire::{Answer, Report, SessionSaved};
+use purlis_core::promptline as line;
 use purlis_core::reopen::Reopened;
 use purlis_core::state::State;
 
 use crate::planes::{Held, PlaneId, Planes};
 
-mod line;
-mod unsure;
-pub use line::ChatIs;
-pub use unsure::Unsure;
+pub use purlis_core::promptline::{ChatIs, Unsure};
 
 /// What the chat is sent: one line naming charter's `purlis-smart-close` skill in words, never a
 /// `/slash` command, so every harness that reaches charter's skills can act on it (ADR 0063).
@@ -658,19 +656,9 @@ impl Closing {
         } else {
             ChatIs::AtRest
         };
-        if is_a_digit && chat_is == ChatIs::ShowingAPrompt {
-            return None;
-        }
         let lapse_after = self.lines_lapse_after();
         let submitted = self.change(session, |line| {
-            if chat_is.at_rest() && bytes.contains(&b'\r') {
-                line.lapse(at, lapse_after);
-            }
-            let submitted = line.follow_while(chat_is, bytes);
-            if submitted.is_some() {
-                line.moved(at);
-            }
-            submitted
+            line.person_typed(chat_is, bytes, at, lapse_after)
         });
         let sent = submitted.as_ref().map(line::Line::len);
         if submitted.is_some_and(|line| line.is_smart_close()) && chat_is.at_rest() {

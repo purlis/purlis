@@ -133,6 +133,7 @@ fn every_command() -> Vec<Command> {
         Command::Write {
             chat: CHAT.into(),
             bytes: b"y".to_vec(),
+            whose: None,
         },
         Command::Resize {
             chat: CHAT.into(),

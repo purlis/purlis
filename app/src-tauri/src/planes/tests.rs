@@ -10302,9 +10302,49 @@ fn a_prompt_typed_after_the_intent_is_held_then_wakes_the_chat_and_reaches_its_w
 
     assert_eq!(host.typed(woken), [b"go on".to_vec()]);
     assert_eq!(
+        host.typed_by(woken),
+        [purlis_session_protocol::session::Whose::PersonAsItWoke]
+    );
+    assert_eq!(
         held.closing().left_in_prompt(woken),
         purlis_core::dispatched::InPrompt::Words,
         "its prompt holds what it was handed"
+    );
+}
+
+#[test]
+fn what_is_typed_into_a_chat_says_whose_it_is() {
+    // #10601: the session host follows the chat's prompt by it.
+    use purlis_session_protocol::session::Whose;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_heard_at_rest(
+        &held,
+        dir.path(),
+        purlis_core::ownwork::Said::default(),
+        false,
+    );
+    let before = host.typed_by(session).len();
+
+    held.operator_input(session, b"go on").expect("typed");
+    held.operator_input(session, b"\x1b[I").expect("typed");
+    held.operator_input(session, b"\x1b[<64;3;4M")
+        .expect("typed");
+    held.type_in_turn(session, b"a line of purlis's\r")
+        .expect("typed");
+    held.put_in_prompt_in_turn(session, b"a prompt")
+        .expect("typed");
+
+    assert_eq!(
+        host.typed_by(session)[before..],
+        [
+            Whose::Person,
+            Whose::Terminal,
+            Whose::Terminal,
+            Whose::Purlis,
+            Whose::PurlisPutThere,
+        ]
     );
 }
 

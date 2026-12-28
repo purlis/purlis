@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The line the person has typed into a chat's pane since their last Enter, read from their own
-//! keys (#1361). It is what a smart-close pass is issued on: a `UserPromptSubmit` report comes
-//! from inside the chat, where anything can send one, and the person's keys never do.
+//! keys (#1361): followed by the window, and by the session host for its own copy (#10601). It is
+//! what a smart-close pass is issued on: a `UserPromptSubmit` report comes from inside the chat,
+//! where anything can send one, and the person's keys never do.
 //!
 //! **Known, or not.** Printable keys, a paste and Backspace are followed; Ctrl+C empties the
 //! line, as the harnesses' own prompts do. Anything else — an arrow, Tab, a history key, the
@@ -38,9 +39,10 @@
 
 use std::time::{Duration, Instant};
 
-use purlis_core::dispatched::InPrompt;
+use crate::dispatched::InPrompt;
 
-use super::unsure::Unsure;
+mod unsure;
+pub use unsure::Unsure;
 
 /// The longest line followed, as a bound on what is held per chat. Words after the command
 /// count, so it is room for a sentence, not for the command alone.
@@ -143,6 +145,14 @@ impl Followed {
         self.line = Line::default();
     }
 
+    /// `bytes` were typed, and nobody said whose they are: what they did to the prompt is not
+    /// known, and a line among them may begin the next turn.
+    pub fn typed_by_no_one_said(&mut self, bytes: &[u8]) {
+        self.lose(Unsure::NotFollowed);
+        self.line = Line::Unknown;
+        self.may_take_no_line |= bytes.contains(&b'\r');
+    }
+
     /// purlis puts text in the prompt, for the person to send.
     pub fn put_there(&mut self) {
         self.put_there = true;
@@ -216,6 +226,30 @@ impl Followed {
     #[cfg(test)]
     pub fn follow(&mut self, bytes: &[u8]) -> Option<Line> {
         self.follow_while(ChatIs::AtRest, bytes)
+    }
+
+    /// The person's `bytes`, typed at `at`, are followed as [`Self::follow_while`] says, answering
+    /// the line they sent. **A digit that picks an option of the prompt its harness shows is not
+    /// followed**: it goes to that prompt, which takes it with no Enter. The lines no turn took
+    /// `within` this long are let go of first ([`Self::lapse`]).
+    pub fn person_typed(
+        &mut self,
+        chat_is: ChatIs,
+        bytes: &[u8],
+        at: Instant,
+        within: Duration,
+    ) -> Option<Line> {
+        if chat_is == ChatIs::ShowingAPrompt && matches!(bytes, [b'0'..=b'9']) {
+            return None;
+        }
+        if chat_is.at_rest() && bytes.contains(&b'\r') {
+            self.lapse(at, within);
+        }
+        let submitted = self.follow_while(chat_is, bytes);
+        if submitted.is_some() {
+            self.moved(at);
+        }
+        submitted
     }
 
     /// Follows the person's `bytes`, typed while the chat is as `chat_is` says, answering the
@@ -351,7 +385,7 @@ impl Line {
     }
 
     /// Whether this is the person asking for purlis's smart-close skill as a slash command, by
-    /// its name or one that reads as it ([`purlis_core::state::smart_close_typed`]), alone or with
+    /// its name or one that reads as it ([`crate::state::smart_close_typed`]), alone or with
     /// words after it, or a prefix of one that a picker completes ([`picks_smart_close`]).
     pub fn is_smart_close(&self) -> bool {
         let Self::Typed(typed) = self else {
@@ -361,7 +395,7 @@ impl Line {
             return false;
         };
         let typed = typed.trim();
-        purlis_core::state::smart_close_typed(typed) || picks_smart_close(typed)
+        crate::state::smart_close_typed(typed) || picks_smart_close(typed)
     }
 }
 
@@ -369,9 +403,9 @@ impl Line {
 /// namespace or none, long enough to reach [`FLOOR`] letters past them. What a picker completes;
 /// the hook still has to hear the name it completed to ([`Line::is_smart_close`]).
 fn picks_smart_close(typed: &str) -> bool {
-    let namespace = purlis_core::names::SKILL_NAMESPACE;
-    let own = purlis_core::skills::RESERVED_PREFIX;
-    let Some(leaf) = purlis_core::state::SMART_CLOSE_SKILL.strip_prefix(own) else {
+    let namespace = crate::names::SKILL_NAMESPACE;
+    let own = crate::skills::RESERVED_PREFIX;
+    let Some(leaf) = crate::state::SMART_CLOSE_SKILL.strip_prefix(own) else {
         return false;
     };
     std::iter::once("")

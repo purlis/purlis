@@ -50,6 +50,8 @@ pub struct Seen {
     process: Option<Process>,
     /// How many times it was asked to draw its whole screen again.
     pub drawn_again: usize,
+    /// Why it takes nothing typed to it from now on, where it does not.
+    pub takes_no_keys: Option<String>,
 }
 
 /// A process that does nothing for a stand-in: one this test started, or one it took over.
@@ -195,6 +197,10 @@ impl Source for Paged {
 
 impl Running for StandIn {
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        let refuses = self.seen().takes_no_keys.clone();
+        if let Some(why) = refuses {
+            return Err(why);
+        }
         self.seen().typed.extend_from_slice(bytes);
         self.writes(bytes);
         Ok(())
