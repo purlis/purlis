@@ -1291,6 +1291,9 @@ struct Hosted {
     number: u32,
     run: Option<String>,
     running: Arc<dyn Running>,
+    /// Held while bytes are typed into it, so its channel is told of them in the order its program
+    /// reads them, whichever link each came over (#10601).
+    typing: Arc<Mutex<()>>,
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
@@ -2816,7 +2819,7 @@ impl Hosting {
         bytes: &[u8],
         whose: Option<session::Whose>,
     ) -> Result<(), Refusal> {
-        let (running, follows) = {
+        let (running, typing, follows) = {
             let state = self.state();
             let hosted = state
                 .programs
@@ -2827,9 +2830,13 @@ impl Hosting {
                 .flatten();
             (
                 Arc::clone(&hosted.running),
+                Arc::clone(&hosted.typing),
                 channel.map(|channel| (channel, hosted.number)),
             )
         };
+        let _typing = typing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((channel, number)) = &follows {
             channel.typed(*number, whose, bytes);
         }
@@ -3533,6 +3540,7 @@ impl Hosting {
                     number,
                     run: start.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process,
                     cwd: start
@@ -3854,6 +3862,7 @@ impl Hosting {
                 number: 0,
                 run: start.run.clone(),
                 running: Arc::clone(&running),
+                typing: Arc::default(),
                 size: Size { columns, rows },
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.

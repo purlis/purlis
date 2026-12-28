@@ -458,6 +458,22 @@ impl Closing {
         }
     }
 
+    /// Chat `session`'s own run began a tool at `at` ([`line::Followed::own_tool_began`]).
+    pub fn own_tool_began(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.own_tool_began();
+            line.moved(at);
+        }
+    }
+
+    /// A turn of chat `session`'s own ended with work of its own out, which may wake it
+    /// ([`line::Followed::work_is_out`]).
+    pub fn work_is_out(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.work_is_out();
+        }
+    }
+
     /// A prompt of chat `session`'s own was heard late, at `at`
     /// ([`line::Followed::prompt_heard_late`]).
     pub fn prompt_heard_late(&self, session: u32, at: Instant) {
@@ -678,7 +694,7 @@ impl Closing {
         let submitted = self.change(session, |line| {
             line.person_typed(chat_is, bytes, at, lapse_after)
         });
-        let sent = submitted.as_ref().map(line::Line::len);
+        let sent = submitted.as_ref().map(line::Line::typed_len);
         if submitted.is_some_and(|line| line.is_smart_close()) && chat_is.at_rest() {
             self.submitted().insert(session, at);
         }

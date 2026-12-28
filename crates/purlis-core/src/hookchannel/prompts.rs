@@ -10,8 +10,10 @@
 //!
 //! **One value for a chat's run, in memory alone.** It is empty as the chat's program starts here
 //! ([`Prompts::starts_empty`]) and gone as the program ends. A chat this host took back from the
-//! last one is not known: keys may have gone in between. What is typed is held only until its
-//! Enter, as the window holds it, and is never written, logged or answered.
+//! last one is not known: keys may have gone in between.
+//!
+//! **What is typed is not kept** ([`Followed::without_words`]): the host holds how many characters
+//! are in the prompt and which are backslashes, as only the window asks which words were sent.
 //!
 //! **The bytes say whose they are** ([`Whose`]). Bytes that do not say, from a window older than
 //! that word, leave the prompt not known until the person sends a line.
@@ -40,7 +42,7 @@ impl Kept {
     /// A chat whose keys are followed from now, not from its start.
     fn from_now() -> Self {
         Self {
-            line: Followed::from_now(),
+            line: Followed::from_now().without_words(),
             in_a_turn: false,
         }
     }
@@ -59,7 +61,7 @@ impl Prompts {
     /// here.
     pub(super) fn starts_empty(&self, number: u32) {
         let kept = Kept {
-            line: Followed::default(),
+            line: Followed::default().without_words(),
             in_a_turn: false,
         };
         self.kept().insert(number, kept);
@@ -145,6 +147,9 @@ impl Prompts {
                 kept.in_a_turn = true;
             }
             Event::Stop | Event::StopFailure => {
+                if report.detail.work_is_out() {
+                    kept.line.work_is_out();
+                }
                 kept.line.own_turn_ended();
                 kept.line.moved(at);
                 kept.in_a_turn = false;
@@ -154,8 +159,8 @@ impl Prompts {
         }
     }
 
-    /// **A tool of the chat's own began outside a turn**: its turn's prompt was not heard, as the
-    /// window reads the same line (#8904), and the turn begins here.
+    /// A tool of the chat's own began ([`Followed::own_tool_began`]). **Outside a turn, the turn
+    /// begins here**: its prompt was not heard, as the window reads the same line (#8904).
     fn a_tool_began(&self, number: u32, said: &Doing, at: Instant, board: &Board) {
         if said.agent.is_some()
             || said.helpers_unnamed
@@ -165,10 +170,8 @@ impl Prompts {
         {
             return;
         }
-        if let Some(kept) = self.kept().get_mut(&number)
-            && !kept.in_a_turn
-        {
-            kept.line.own_turn_made_up();
+        if let Some(kept) = self.kept().get_mut(&number) {
+            kept.line.own_tool_began();
             kept.line.moved(at);
             kept.in_a_turn = true;
         }
@@ -232,6 +235,7 @@ mod tests {
     /// A chat that started here, was heard from and rests, with the board that says so.
     fn at_rest() -> (Prompts, Board) {
         let mut board = Board::default();
+        board.opened(CHAT, Some(crate::harness::Harness::ClaudeCode), None);
         let prompts = Prompts::default();
         prompts.starts_empty(CHAT);
         for event in [Event::SessionStart, Event::UserPromptSubmit, Event::Stop] {
@@ -333,6 +337,35 @@ mod tests {
     }
 
     #[test]
+    fn the_words_typed_are_not_kept() {
+        let (prompts, board) = at_rest();
+        for chat in [CHAT, CHAT + 1] {
+            let person = Some(Whose::Person);
+            prompts.typed(
+                chat,
+                person,
+                b"go on",
+                Instant::now(),
+                chat_is(&board, CHAT),
+            );
+            assert_eq!(prompts.left(chat), InPrompt::Words);
+            assert!(!prompts.kept()[&chat].line.holds_words());
+        }
+    }
+
+    #[test]
+    fn a_prompt_heard_and_then_drained_too_takes_no_second_line() {
+        // Its hook gave up on an answer that came late, so its line was heard and kept as well.
+        let (prompts, mut board) = at_rest();
+        typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        says(&prompts, &mut board, Event::Stop);
+        typed(&prompts, &board, Some(Whose::Person), b"and on\r");
+        prompts.heard_late(&late(ITS_PID), Instant::now(), &board);
+        assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
+    }
+
+    #[test]
     fn a_prompt_heard_late_clears_the_line_whose_turn_ended_with_no_beginning() {
         let (prompts, mut board) = at_rest();
         typed(&prompts, &board, Some(Whose::Person), b"go on\r");
@@ -344,24 +377,55 @@ mod tests {
         assert_eq!(prompts.left(CHAT), InPrompt::Nothing);
     }
 
+    /// A tool of chat 7's, begun by process `pid`, or by its helper `agent`.
+    fn tool(pid: u32, agent: Option<&str>) -> Heard {
+        Heard::Doing(Doing {
+            chat: CHAT,
+            doing: crate::doing::Said::Began {
+                kind: crate::doing::Kind::Command,
+                name: None,
+            },
+            agent: agent.map(str::to_owned),
+            helpers_unnamed: false,
+            speaker: Speaker {
+                pid: Some(pid),
+                conversation: Conversation::Named("its-own".to_owned()),
+            },
+        })
+    }
+
+    #[test]
+    fn a_line_taken_into_the_turn_it_was_sent_in_leaves_the_next_one_sent_at_rest() {
+        let (prompts, mut board) = at_rest();
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        prompts.heard(CHAT, &tool(ITS_PID, None), Instant::now(), &board);
+        says(&prompts, &mut board, Event::Stop);
+        typed(&prompts, &board, Some(Whose::Person), b"and on\r");
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        assert_eq!(prompts.left(CHAT), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_turn_that_ended_with_work_out_leaves_a_tool_to_take_no_line() {
+        let (prompts, mut board) = at_rest();
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        let Heard::Report(mut ended) = report(Event::Stop, ITS_PID, None) else {
+            unreachable!("a report")
+        };
+        ended.detail.helpers_at_work = true;
+        prompts.heard(CHAT, &Heard::Report(ended), Instant::now(), &board);
+        // The board says no more of that work by the time the line is sent.
+        says(&prompts, &mut board, Event::Stop);
+        typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+        prompts.heard(CHAT, &tool(ITS_PID, None), Instant::now(), &board);
+        assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
+    }
+
     #[test]
     fn a_tool_begun_outside_a_turn_clears_the_line_and_its_late_prompt_clears_no_other() {
         let (prompts, mut board) = at_rest();
-        let tool = |pid, agent: Option<&str>| {
-            Heard::Doing(Doing {
-                chat: CHAT,
-                doing: crate::doing::Said::Began {
-                    kind: crate::doing::Kind::Command,
-                    name: None,
-                },
-                agent: agent.map(str::to_owned),
-                helpers_unnamed: false,
-                speaker: Speaker {
-                    pid: Some(pid),
-                    conversation: Conversation::Named("its-own".to_owned()),
-                },
-            })
-        };
         typed(&prompts, &board, Some(Whose::Person), b"go on\r");
         for other in [tool(ITS_PID + 1, None), tool(ITS_PID, Some("a-helper"))] {
             prompts.heard(CHAT, &other, Instant::now(), &board);

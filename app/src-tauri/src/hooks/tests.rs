@@ -3853,21 +3853,64 @@ fn exec_through(
 fn a_prompt_heard_late_is_told_from_the_host_its_chat_is_on_alone() {
     use purlis_core::hookwire::{PromptHeardLate, Speaker, relay::Heard};
     let (hooks, here, builds) = routed_hearing();
-    let told: Arc<Mutex<Vec<PromptUnheard>>> = Arc::default();
+    let (tells, told) = std::sync::mpsc::channel();
     hooks.when_prompt_unheard({
-        let told = Arc::clone(&told);
-        Arc::new(move |unheard| told.lock().unwrap().push(unheard))
+        let tells = Mutex::new(tells);
+        Arc::new(move |unheard| tells.lock().unwrap().send(unheard).unwrap())
     });
+    let late = |chat| {
+        Heard::PromptLate(PromptHeardLate {
+            chat,
+            speaker: Speaker::default(),
+        })
+    };
+    let heard = || match told.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(PromptUnheard::Late(late)) => late.chat,
+        other => panic!("not a prompt heard late: {other:?}"),
+    };
+
+    here.take(1, 1, late(7), Arc::new(|_| {}));
+    here.take(1, 2, late(3), Arc::new(|_| {}));
+    assert_eq!(heard(), 3, "chat 7 is not this machine's host's");
+    builds.take(2, 1, late(7), Arc::new(|_| {}));
+    assert_eq!(heard(), 7);
+}
+
+/// A prompt drained after its turn's end was said is heard after that end, however slowly the end
+/// is taken.
+#[test]
+fn a_prompt_heard_late_is_told_in_its_place_among_the_reports() {
+    use purlis_core::hookwire::{Conversation, PromptHeardLate, Report, Speaker, relay::Heard};
+    let (hooks, _here, builds) = routed_hearing();
+    let (tells, told) = std::sync::mpsc::channel();
+    hooks.when_reported({
+        let tells = Mutex::new(tells.clone());
+        Arc::new(move |_: &Report| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            tells.lock().unwrap().send("the end of its turn").unwrap();
+        })
+    });
+    hooks.when_prompt_unheard({
+        let tells = Mutex::new(tells);
+        Arc::new(move |_| tells.lock().unwrap().send("its prompt").unwrap())
+    });
+    let ended = Report {
+        chat: 7,
+        event: purlis_core::state::Event::Stop,
+        conversation: Conversation::Named("one".to_owned()),
+        pid: None,
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
     let late = PromptHeardLate {
         chat: 7,
         speaker: Speaker::default(),
     };
-
-    here.take(1, 1, Heard::PromptLate(late.clone()), Arc::new(|_| {}));
-    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
-
-    builds.take(2, 1, Heard::PromptLate(late.clone()), Arc::new(|_| {}));
-    assert_eq!(*told.lock().unwrap(), [PromptUnheard::Late(late)]);
+    builds.take(2, 1, Heard::Report(ended), Arc::new(|_| {}));
+    builds.take(2, 2, Heard::PromptLate(late), Arc::new(|_| {}));
+    let next = || told.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(next(), Ok("the end of its turn"));
+    assert_eq!(next(), Ok("its prompt"));
 }
 
 /// A runner's host says the commit it made for a chat of its own (#9796), and no other host says

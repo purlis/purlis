@@ -4961,7 +4961,12 @@ fn heard_now(held: &Held, report: &Report) {
         let now = std::time::Instant::now();
         match report.event {
             Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),
-            Event::Stop | Event::StopFailure => held.closing().own_turn_ended(report.chat, now),
+            Event::Stop | Event::StopFailure => {
+                if report.detail.work_is_out() {
+                    held.closing().work_is_out(report.chat);
+                }
+                held.closing().own_turn_ended(report.chat, now);
+            }
             _ => {}
         }
     }

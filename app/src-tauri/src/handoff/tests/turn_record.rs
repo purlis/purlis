@@ -651,6 +651,25 @@ fn a_turn_counts_for_the_prompt_only_where_the_chat_s_own_run_began_it() {
     assert_eq!(held.closing().left_in_prompt(chat), InPrompt::Nothing);
 }
 
+#[test]
+fn a_line_a_chat_took_into_its_turn_leaves_the_next_one_sent_at_rest() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, b"go on\r").expect("typed");
+    // Taken as a tool came back: its prompt is heard, and the turn goes on to another tool.
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    runs_a_command(&held, chat, None);
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+
+    held.operator_input(chat, b"and on\r").expect("typed");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::Nothing);
+}
+
 /// A line the person sends that may be a command of the harness's own, and begin no turn.
 const COMMAND_LINE: &[u8] = b"/a-command\r";
 

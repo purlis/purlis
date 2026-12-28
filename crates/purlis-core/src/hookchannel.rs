@@ -470,8 +470,9 @@ pub fn watching_spools(after: Duration, drain: impl Fn(u32) + Send + 'static) ->
 
 /// Chat `chat`'s spool in `dir`, of the project at `root`, drained into `log` while the host
 /// runs, where it holds a line ([`watching_spools`]). `late` is told each prompt of the chat's own
-/// among them, once it is recorded (#10601): a copy of a line that was heard is not one, since the
-/// drain hands on none of those.
+/// among them, once it is recorded (#10601). **It may have been heard too**: a line the window took
+/// too slowly was heard here, and its hook kept it all the same. Only a copy of a recorded line is
+/// left out, so who is told must count no second turn for it.
 pub fn drain_while_running(
     dir: &Path,
     root: &Path,

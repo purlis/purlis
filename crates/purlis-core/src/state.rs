@@ -211,6 +211,14 @@ pub struct Detail {
     pub folder: Option<std::path::PathBuf>,
 }
 
+impl Detail {
+    /// On a `Stop`: whether the chat's own work is still out, which may wake it for a turn no line
+    /// began.
+    pub fn work_is_out(&self) -> bool {
+        self.helpers_at_work || !self.own_work.is_nothing()
+    }
+}
+
 /// **Which kind of error ended a turn** (#5718), read from the harness's own category of it
 /// (Claude Code's `StopFailure` `error`), never from what it printed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

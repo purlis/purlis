@@ -5988,7 +5988,8 @@ impl Planes {
             })
         });
         // What the chat's prompt is known to hold is told of a prompt no hook was heard to say as it
-        // was sent (#10601). Weak for the handoff's reason.
+        // was sent, and of the tools that say whose turn runs (#10601). Weak for the handoff's
+        // reason.
         held.hooks.when_prompt_unheard({
             let held = Arc::downgrade(&held);
             Arc::new(move |unheard| {
@@ -5998,6 +5999,9 @@ impl Planes {
                 match unheard {
                     crate::hooks::PromptUnheard::MadeUp { chat } => {
                         held.closing.next_prompt_is_made_up(chat);
+                    }
+                    crate::hooks::PromptUnheard::ToolBegan { chat } => {
+                        held.closing.own_tool_began(chat, std::time::Instant::now());
                     }
                     crate::hooks::PromptUnheard::Late(late) => {
                         let its_own = held.hooks.board().spoken_by(late.chat, &late.speaker);

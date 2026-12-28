@@ -478,12 +478,15 @@ pub struct Relayed {
     asks_told: crate::asking::Telling,
 }
 
-/// A prompt of a chat's own that no hook was heard to say as it was sent (#10601).
+/// A prompt of a chat's own that no hook was heard to say as it was sent, or what says which turn
+/// one belongs to (#10601).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptUnheard {
     /// The app made it up from a tool the chat began ([`a_prompt_it_missed`]): told just before the
     /// report of it is, which reads as a heard one.
     MadeUp { chat: u32 },
+    /// The chat's own run began a tool: the prompts heard so far are of the turn that runs.
+    ToolBegan { chat: u32 },
     /// It was drained from what the chat's hooks kept.
     Late(purlis_core::hookwire::PromptHeardLate),
 }
@@ -499,6 +502,25 @@ fn tell_prompt_unheard(listener: &Mutex<Option<PromptsUnheard>>, unheard: Prompt
         .clone();
     if let Some(listener) = listener {
         listener(unheard);
+    }
+}
+
+/// Tells `listener`'s slot that the chat's own run began a tool, where `said` says so and the chat
+/// is not stopped on a prompt its harness shows.
+fn tell_a_tool_began(
+    listener: &Mutex<Option<PromptsUnheard>>,
+    board: &Mutex<Board>,
+    said: &purlis_core::hookwire::Doing,
+) {
+    if said.agent.is_some() || said.helpers_unnamed || !said.doing.starts_a_tool_of_its_own() {
+        return;
+    }
+    let its_own = {
+        let board = held_board(board);
+        board.spoken_by(said.chat, &said.speaker) && !board.waits_on_its_prompt(said.chat)
+    };
+    if its_own {
+        tell_prompt_unheard(listener, PromptUnheard::ToolBegan { chat: said.chat });
     }
 }
 
@@ -651,10 +673,6 @@ impl Relayed {
             }
             return;
         }
-        if let purlis_core::hookwire::relay::Heard::PromptLate(late) = heard {
-            tell_prompt_unheard(&self.prompt_unheard, PromptUnheard::Late(late));
-            return;
-        }
         if let purlis_core::hookwire::relay::Heard::MemoryEnded(ended) = heard {
             let told = self
                 .memory_ended
@@ -724,10 +742,16 @@ impl Relayed {
             let (lines, heard_in_order) = std::sync::mpsc::channel::<FromItsRunner>();
             let heeding = Arc::clone(&self.heeding);
             let pool = self.pool.clone();
+            let prompt_unheard = Arc::clone(&self.prompt_unheard);
             let spawned = std::thread::Builder::new()
                 .name("purlis-hook-lines".into())
                 .spawn(move || {
                     for (reached, (link, id, heard, reply)) in heard_in_order {
+                        // Among the reports, so an end said before it is heard before it (#10601).
+                        if let purlis_core::hookwire::relay::Heard::PromptLate(late) = heard {
+                            tell_prompt_unheard(&prompt_unheard, PromptUnheard::Late(late));
+                            continue;
+                        }
                         heard_reaching(pool.clone(), reached, || {
                             heeding.hear(link, id, heard, reply)
                         });
@@ -3017,6 +3041,7 @@ impl Hooks {
                 let moved = Arc::clone(&moved);
                 let plane = plane.clone();
                 let doing_heard = Arc::clone(&doing_heard);
+                let prompt_unheard = Arc::clone(&prompt_unheard);
                 let told_of = Arc::clone(&told_of);
                 Box::new(move |said| {
                     // A tool its own run began while the board has its turn ended: the turn's
@@ -3025,6 +3050,7 @@ impl Hooks {
                     if let Some(missed) = a_prompt_it_missed(&board, &said) {
                         told_of(&missed, false).ok();
                     }
+                    tell_a_tool_began(&prompt_unheard, &board, &said);
                     // Activity of the chat's own run, for a task's quiet stretch (#1981).
                     if said.agent.is_none()
                         && held_board(&board).spoken_by(said.chat, &said.speaker)
@@ -3905,13 +3931,14 @@ impl Hooks {
     }
 
     /// A chat's tool hook's line of what it is doing, as the socket hears it, as far as the
-    /// board is concerned: the prompt the app missed for a turn it began
+    /// board and the chat's prompt are concerned: the prompt the app missed for a turn it began
     /// ([`a_prompt_it_missed`]) is heard as [`Self::hear_as_the_socket_does`] hears a report.
     #[cfg(test)]
     pub(crate) fn doing_as_the_socket_does(&self, said: &purlis_core::hookwire::Doing) {
         if let Some(missed) = a_prompt_it_missed(&self.board, said) {
             self.hear_as_the_socket_does(&missed);
         }
+        tell_a_tool_began(&self.prompt_unheard, &self.board, said);
     }
 
     /// Whoever is told what a chat's turn put out ([`Self::when_output`]), told `output` as the
