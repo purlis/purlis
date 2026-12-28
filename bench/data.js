@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798456199289,
+  "lastUpdate": 1798459255997,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90426,6 +90426,48 @@ window.BENCHMARK_DATA = {
             "value": 100.88514950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.106, 100.816, 100.885, 101.006, 101.738 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2739bb0b7c6da106f234e01bdeb1b2d90e241c9a",
+          "message": "C1-02: A merge is carried only pinned to the forge's head, and only on a head the chat or its task pushed (#10651) (#10830)\n\n* Tests: a merge is pinned and owned whether or not the forge deletes the head (#10651)\n\nRed on main: a merge of a head the forge keeps is carried whoever pushed it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXDWR0XGKF70X25M2YTGT7M\nPurlis-Persona: steward\n\n* A chat merges only a head it or its own task pushed, pinned, whether or not the forge deletes it (#10651)\n\nThe kept-head arm now checks the pin and the owner as the deleting arm does.\nA hold says whose the head is, or that the chat runs elsewhere, and a task the\nperson gave is no longer its asking chat's to merge or take up.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXDWR0XGKF70X25M2YTGT7M\nPurlis-Persona: steward\n\n* A native host's own route says why it holds a merge, and a runner's is held under an accepted log (#10651)\n\nThe merge-queue test through the real gh gives the chat its own push of the head\nit enqueues.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXDWR0XGKF70X25M2YTGT7M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T11:08:05Z",
+          "tree_id": "735440c0c6e599790dbbc87ca8a597f6d866bedd",
+          "url": "https://github.com/purlis/purlis/commit/2739bb0b7c6da106f234e01bdeb1b2d90e241c9a"
+        },
+        "date": 1798459236287,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6842269999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.664, 0.683, 0.684, 0.694, 0.703 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5289455,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.245, 16.311, 16.529, 16.718, 16.766 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.99116599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.841, 101.769, 101.991, 102.035, 103.346 ms"
           }
         ]
       }
