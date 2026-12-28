@@ -696,6 +696,8 @@ fn a_closed_chat_lets_go_of_the_resolve_it_was_started_for() {
     std::fs::write(root.join(".gitignore"), "/charter.local.toml\n").expect("ignored");
     git(root, &["add", "charter.toml", ".gitignore"]);
     git(root, &["commit", "-qm", "seed"]);
+    // Its own settings again, now the project is a repository of its own.
+    crate::sandboxing::no_claude_sandbox_here_for_tests(root);
     let folder = planegit::resolve::folder(root);
     git(
         root,
