@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798452391929,
+  "lastUpdate": 1798454399213,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90342,6 +90342,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4266275,
             "unit": "ms",
             "extra": "median of 5 runs: 100.750, 100.904, 101.427, 101.775, 102.575 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9be9d728441ec819cca43e03f32b503a9d9740a5",
+          "message": "A 1Password write sends the item back as op gave it, and says why op refused (#10837)\n\n* Tests for a 1Password edit that sends the item back as op gave it, says why op refused, and keeps the ask\n\nThese fail on this commit: purlis rebuilds the item it edits, drops what op said, and the ask does not say to type the value again. The fix is the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW41Q06SV49271WEKS5358E\nPurlis-Persona: steward\n\n* A 1Password write sends the item back as op gave it, and says why op refused\n\npurlis rebuilt the item it edits: category PASSWORD, every field concealed, no sections, no empty built-in field, no tag of the person's. It now changes the one field and leaves the rest. A refused write shows what op said on stderr with every value of the item masked, and op 2.34.0's own refusals each have a sentence and a cause. A refused Fill says to type the value again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW41Q06SV49271WEKS5358E\nPurlis-Persona: steward\n\n* The recorded 1Password writes expect the item as op gave it\n\nThe stand-in op of three recorded scenarios checks the template it is handed. What a set and an rm send moved on purpose: the item as read, one field changed. A create sends what it always did. No recorded answer of purlis's changed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW41Q06SV49271WEKS5358E\nPurlis-Persona: steward\n\n* A refused Fill says to type the value again on the chat's pane too\n\nThe pane draws a Secret ask with its own notice, not the Inbox's row, so it said only the refusal over an emptied box.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW41Q06SV49271WEKS5358E\nPurlis-Persona: steward\n\n* Tests for a mask of the whole 1Password item as read, and no secret written into plain text\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXNZQYP0EZX2098W05CQVWY\nPurlis-Persona: steward\n\n* The mask covers the whole 1Password item as it was read, and no secret goes into a plain-text field\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXNZQYP0EZX2098W05CQVWY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T09:32:19Z",
+          "tree_id": "475e6e520a2bb955f52f8943c9fd66bfaebc969b",
+          "url": "https://github.com/purlis/purlis/commit/9be9d728441ec819cca43e03f32b503a9d9740a5"
+        },
+        "date": 1798454373423,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3670745,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.353, 0.359, 0.367, 0.373, 0.382 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3051085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.206, 16.234, 16.305, 16.415, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.80144250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.066, 101.361, 101.801, 101.966, 102.815 ms"
           }
         ]
       }
