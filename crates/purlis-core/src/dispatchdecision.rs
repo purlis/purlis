@@ -806,8 +806,23 @@ pub const MOST_WAITING_PER_LINEAGE: usize = 16;
 ///
 /// Nothing calls it yet: the report path does once a report starts the wait.
 pub fn no_room_to_wait(task: u32, open: &[(u32, &crate::reopen::Chat)]) -> Option<String> {
-    let _ = (task, open);
-    None
+    let its = record(task, open)?;
+    let root = its.lineage_root();
+    let waiting = open
+        .iter()
+        .filter(|(number, chat)| {
+            *number != task
+                && chat.lineage_root() == root
+                && chat
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| from.report.request().is_some())
+        })
+        .count();
+    (waiting >= MOST_WAITING_PER_LINEAGE).then(|| {
+        let name = crate::reopen::shown_name(its, None);
+        crate::waitingwords::at_the_cap(&name, MOST_WAITING_PER_LINEAGE)
+    })
 }
 
 /// The lineage of chat `asking` among `open`, the chats the app has open by its number for

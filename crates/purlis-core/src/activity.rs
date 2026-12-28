@@ -335,7 +335,17 @@ pub fn lines_of(record: &Record, depth: u32) -> Vec<Line> {
     for later in earlier {
         lines.push(sent(lines.len(), later));
     }
-    if let (Some(report), Some(ended)) = (&record.report, &record.ended) {
+    // A task that ended while it waited on its request ends with the last report it sent, whose
+    // line stands where it was sent (#10649).
+    let drawn = |report: &dispatchrecord::Report| {
+        record
+            .earlier
+            .last()
+            .is_some_and(|last| last.report == *report)
+    };
+    if let (Some(report), Some(ended)) = (&record.report, &record.ended)
+        && !drawn(report)
+    {
         let kind = match report.outcome {
             Outcome::Stopped => Kind::Stopped,
             _ => Kind::Report,

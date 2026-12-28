@@ -6,6 +6,16 @@
 //! Every sentence is purlis's own. A chat's name, a task's and a repo's are data, each held inside
 //! its code span.
 
+use crate::askoutcome::code;
+
+/// Request `request`, of `repo` where its dispatch says which.
+fn request_of(request: u64, repo: Option<&str>) -> String {
+    match repo {
+        Some(repo) => format!("request {request} of {}", code(repo)),
+        None => format!("request {request}"),
+    }
+}
+
 /// Who can still merge a request once the task that opened it has ended, as one chat is told.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,10 +28,21 @@ pub enum StillMerges {
     OnlyThePerson,
 }
 
+impl StillMerges {
+    fn say(&self) -> String {
+        match self {
+            Self::ThisChat => "this chat can still merge it".to_owned(),
+            Self::Chat(name) => format!("{} can still merge it", code(name)),
+            Self::OnlyThePerson => "only the person can merge it now".to_owned(),
+        }
+    }
+}
+
 /// **That request `request` stays open past its task's end, and who can still merge it.**
 pub fn still_open(request: u64, repo: Option<&str>, merges: &StillMerges) -> String {
-    let _ = (request, repo, merges);
-    String::new()
+    let request = request_of(request, repo);
+    let rest = request.strip_prefix('r').unwrap_or(&request);
+    format!("R{rest} is still open; {}.", merges.say())
 }
 
 /// What became of a waiting task, as a chat above it is told.
@@ -51,27 +72,100 @@ pub struct WaitWord {
 
 /// [`WaitWord`], as the chat is told it.
 pub fn wait_said(word: &WaitWord) -> String {
-    let _ = word;
-    String::new()
+    let (task, chat) = (code(&word.task), word.chat);
+    let repo = word.repo.as_deref();
+    let said = match &word.became {
+        Became::WaitsOn { ended } => format!(
+            "{} ended. {task} (chat {chat}) still waits on {}, and this chat can send it a fix \
+             with `dispatch_tell`.",
+            code(ended),
+            request_of(word.request, repo)
+        ),
+        Became::EndedWith { ended } => format!(
+            "{} ended, and {task} (chat {chat}) ended with it. {}",
+            code(ended),
+            still_open(word.request, repo, &StillMerges::OnlyThePerson)
+        ),
+        Became::ClosedByThePerson { merges } => format!(
+            "the person closed {task} (chat {chat}), which had reported. {}",
+            still_open(word.request, repo, merges)
+        ),
+    };
+    format!("⬢ purlis: {said} This line is purlis's own.")
 }
 
 /// **The one Inbox update for every waiting task that ended with chat `ended`** (R-090): the
 /// request of each in `waited`, by its repo.
 pub fn ended_with(ended: &str, waited: &[(Option<String>, u64)]) -> String {
-    let _ = (ended, waited);
-    String::new()
+    // Fewer are named where all of them would be cut short in the Inbox.
+    (1..=waited.len())
+        .rev()
+        .map(|named| ended_naming(ended, waited, named))
+        .find(|said| said.chars().count() <= crate::inboxupdates::MOST_SAID)
+        .unwrap_or_else(|| ended_naming(ended, waited, waited.len().min(1)))
+}
+
+fn ended_naming(ended: &str, waited: &[(Option<String>, u64)], named: usize) -> String {
+    let mut repos: Vec<(Option<&str>, Vec<u64>)> = Vec::new();
+    for (repo, request) in &waited[..named] {
+        let repo = repo.as_deref();
+        match repos.iter_mut().find(|(of, _)| *of == repo) {
+            Some((_, requests)) => requests.push(*request),
+            None => repos.push((repo, vec![*request])),
+        }
+    }
+    let mut parts: Vec<String> = repos
+        .into_iter()
+        .map(|(repo, mut requests)| {
+            requests.sort_unstable();
+            requests.dedup();
+            if let [request] = requests.as_slice() {
+                return request_of(*request, repo);
+            }
+            let numbers: Vec<String> = requests.iter().map(u64::to_string).collect();
+            let of = repo
+                .map(|repo| format!(" of {}", code(repo)))
+                .unwrap_or_default();
+            format!("requests {}{of}", listed(&numbers))
+        })
+        .collect();
+    if named < waited.len() {
+        parts.push(format!("{} more", waited.len() - named));
+    }
+    let requests = listed(&parts);
+    let ended = code(ended);
+    match waited.len() {
+        1 => format!(
+            "{ended} ended. 1 task waiting on a request ended: {requests}. Merge it in the \
+             Review tab."
+        ),
+        tasks => format!(
+            "{ended} ended. {tasks} tasks waiting on requests ended: {requests}. Merge them in \
+             the Review tab."
+        ),
+    }
+}
+
+/// `parts`, as a sentence lists them.
+fn listed(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// **Why task `task` ends at its report** (R-085): `most` tasks of its lineage already wait.
 pub fn at_the_cap(task: &str, most: usize) -> String {
-    let _ = (task, most);
-    String::new()
+    format!(
+        "{} ended at its report: {most} tasks of this lineage already wait on requests.",
+        code(task)
+    )
 }
 
 /// What a waiting task that is closed reported, where no report of its is kept any more.
 pub fn reported_and_waited_on(request: u64) -> String {
-    let _ = request;
-    String::new()
+    format!("The task reported done, and ended while it waited on request {request}.")
 }
 
 #[cfg(test)]

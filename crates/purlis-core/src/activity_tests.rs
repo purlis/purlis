@@ -412,6 +412,45 @@ fn a_handoff_is_not_a_task_and_is_on_no_timeline() {
 }
 
 #[test]
+fn a_task_that_ended_while_it_waited_on_its_request_has_its_last_report_once() {
+    let (_d, root) = project();
+    let id = started(
+        &root,
+        &steward(),
+        &chat(2, "w"),
+        "build it",
+        "2026-09-24T10:00:00Z",
+    );
+    let sent = dispatchrecord::Ending {
+        report: Some(dispatchrecord::Report {
+            outcome: Outcome::Done,
+            text: "Built it.".to_owned(),
+            changed: Default::default(),
+            rest: Default::default(),
+        }),
+        usage: None,
+    };
+    let when = at("2026-09-24T10:05:00Z");
+    assert!(dispatchrecord::reported_while_waiting(&root, &id, sent, when).unwrap());
+    let record = dispatchrecord::read(&root, &id).unwrap();
+    let ending = dispatchrecord::ended_waiting(&record, 12, None, None);
+    let closed = at("2026-09-24T11:00:00Z");
+    assert!(dispatchrecord::close_as(&root, &id, ending, None, None, closed).unwrap());
+
+    let lines = timeline(&root, &steward()).lines;
+    let reports: Vec<&Line> = lines
+        .iter()
+        .filter(|line| line.kind == Kind::Report)
+        .collect();
+    assert_eq!(reports.len(), 1, "{:?}", read(&lines));
+    assert!(
+        reports[0].at.starts_with("2026-09-24T10:05"),
+        "{}",
+        reports[0].at
+    );
+}
+
+#[test]
 fn a_task_the_person_stopped_ends_its_lines_with_stopped() {
     let (_d, root) = project();
     let id = started(

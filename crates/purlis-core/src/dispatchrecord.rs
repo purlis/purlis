@@ -3182,8 +3182,16 @@ pub fn ended_waiting(
     kept: Option<String>,
     usage: Option<Usage>,
 ) -> Ending {
-    let _ = (request, kept);
-    ended_unreported(record, usage)
+    let last = record.earlier.last().map(|earlier| earlier.report.clone());
+    Ending {
+        report: Some(last.unwrap_or_else(|| Report {
+            outcome: Outcome::Done,
+            text: kept.unwrap_or_else(|| crate::waitingwords::reported_and_waited_on(request)),
+            changed: Changed::default(),
+            rest: Default::default(),
+        })),
+        usage,
+    }
 }
 
 /// **When the record `file` holds is aged from**, for [`crate::retention`] to collect it 30

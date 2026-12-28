@@ -672,6 +672,18 @@ pub(crate) fn ended(held: &Held, session: u32) {
         }
         return;
     };
+    // One that waited on its request had reported: it ends with the last report it sent (#10649).
+    if let Some((_, request)) = crate::dispatched::waiting_on_its_request(held, session) {
+        let kept = held
+            .tasks()
+            .ledger()
+            .report(session)
+            .map(|kept| kept.report.summary.clone());
+        let ending = dispatchrecord::ended_waiting(&record, request, kept, spent(held, session));
+        close(held, &record, ending, None, None);
+        ended_in(held, session, &record);
+        return;
+    }
     let ending = dispatchrecord::ended_unreported(&record, spent(held, session));
     // purlis's own word for a chat that went owing a report, said as the app's fact.
     let by = record

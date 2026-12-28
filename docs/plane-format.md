@@ -8280,7 +8280,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     its time, and keeps the one before here. Where the chat that asked had gone, `undelivered`
     then names the later report's file, so a reopened asking chat is handed that one, once.
     **A task waiting on its request keeps each report it sends here too** (#10641): its record is
-    still open, with no `ended` and no `report`, and `at` is when that report was delivered. At
+    still open, with no `ended` and no `report`, and `at` is when that report was delivered.
+    One that is closed while it waits ends with its last one as its `report` too (#10649). At
     most 8, the newest kept. Absent for a task that reported once, which is every record written
     before the key.
 

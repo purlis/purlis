@@ -1831,6 +1831,11 @@ fn closes_with(held: &Held, chat: u32, from: &HandedFrom) -> ClosesWith {
     if from.mode != Mode::Task || !(from.report.reported() || from.report == Owed::Failed) {
         return ClosesWith::Stays;
     }
+    // One that waits on its request ends only once no chat is left to send it a fix, which is
+    // looked at after the close (`crate::waitends`, #10649).
+    if from.report.request().is_some() {
+        return ClosesWith::Stays;
+    }
     let glance = held.board().glance(chat);
     // Waiting on work of its own is at work through it (#3878).
     if glance.state == State::Running || glance.own_work || asks(held, chat) {
