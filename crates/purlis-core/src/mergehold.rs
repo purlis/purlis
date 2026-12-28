@@ -1679,7 +1679,7 @@ impl Waits {
     pub fn digest(&self) -> String {
         use sha2::Digest;
         let facts = self.facts.digest(self.act);
-        if self.recorded == Recorded::default() || self.recorded != Recorded::default() {
+        if self.recorded == Recorded::default() {
             return facts;
         }
         // Written out as Rust quotes it, so no name can stand for two.
@@ -2270,7 +2270,7 @@ impl Holds {
             return false;
         };
         let said = one.recorded.kept(said);
-        if said == one.recorded || said != one.recorded {
+        if said == one.recorded {
             return false;
         }
         // An ask nobody was asked of yet, and that said nothing yet, is told of no change.

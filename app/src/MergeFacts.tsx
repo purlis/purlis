@@ -1,6 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { OwnerSaid, VouchSaid } from "./MergeRecords";
+import { Inert } from "./ui/secret-ask/SecretAsk";
 import type { LookShown, MergeShown, RulesetShown } from "./bindings";
 
 /** **The gap beside merge protection** (R-151, phase 1's wording): what purlis's hold can't stop. */
@@ -107,6 +109,10 @@ const clock = (secs: number) =>
  * forge by someone else, or neither, with the commits since they looked; and a flag where the
  * chat didn't push the head, by the pushes purlis recorded.
  *
+ * What purlis itself says of it (#10656) stands around them: the rule that held it comes first,
+ * the chat that pushed the head is named in place of that flag where purlis's record names one,
+ * and what the chats said of the head comes after it.
+ *
  * Every fact is the forge's, read with the app's own login. **The title comes last, as text the
  * chat may have written** (Q248): it is drawn as plain text, never as markdown or a link, and
  * nothing purlis says follows it, so no title can read as purlis's words.
@@ -114,13 +120,26 @@ const clock = (secs: number) =>
 export function MergeFacts({ facts }: { facts: MergeShown }) {
   return (
     <span className="merge-facts">
+      {facts.reason !== null && (
+        <>
+          <Inert text={facts.reason} />{" "}
+        </>
+      )}
       {`Into ${facts.base}, opened by ${facts.author}. ${checksSaid(facts)} `}
       <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
       {facts.changed !== null && ` Since you were asked, ${facts.changed}.`}
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
-      {!facts.pushed_here && ` ${NOT_PUSHED_HERE}`}
+      {!facts.pushed_here && (
+        <> {facts.owner === null ? NOT_PUSHED_HERE : <OwnerSaid owner={facts.owner} />}</>
+      )}
+      {facts.vouch !== null && (
+        <>
+          {" "}
+          <VouchSaid vouch={facts.vouch} />
+        </>
+      )}
       {" Title, as the chat may have written it: "}
       <span className="merge-title">{facts.title}</span>
     </span>

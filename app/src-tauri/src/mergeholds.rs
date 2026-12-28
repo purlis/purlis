@@ -323,7 +323,7 @@ impl MergeHolds {
 
     /// **The record made what waits now** (#10656): written only where it changed.
     pub fn keep_record(&self) {
-        let Some(record) = self.record_of_waiting().filter(|_| false) else {
+        let Some(record) = self.record_of_waiting() else {
             return;
         };
         let now: Vec<_> = self
@@ -1734,7 +1734,7 @@ fn raise(
         Raised::Already => {}
         Raised::TooMany => {
             const { assert!(mergehold::AT_MOST_PER_CHAT == 3) };
-            return Err("Too many merges wait already.".to_owned());
+            return Err("Three of this chat's merges already wait for the person.".to_owned());
         }
     }
     let said = head

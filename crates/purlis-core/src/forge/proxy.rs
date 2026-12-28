@@ -1186,11 +1186,9 @@ impl ForgeProxy {
                     && let Some(named) = policy.held_graphql_merge(&head, inbound.body, objects)
                 {
                     let said = match named {
-                        Ok(requested) => sink.ask_held_by(
-                            chat,
-                            &requested,
-                            held_by(&merging).as_deref().filter(|_| false),
-                        ),
+                        Ok(requested) => {
+                            sink.ask_held_by(chat, &requested, held_by(&merging).as_deref())
+                        }
                         // Held only because this machine has not accepted the policy (#8647):
                         // said, so the chat can tell the person what to press.
                         Err(why) if self.merges.unaccepted() => format!(
@@ -1377,11 +1375,9 @@ impl ForgeProxy {
         use crate::heldact::{Recognised, said};
         let sink = self.held.as_ref()?;
         match policy.held_reading(head, body)? {
-            Recognised::Hold(requested) => Some(sink.ask_held_by(
-                chat,
-                &requested,
-                held_by(merging).as_deref().filter(|_| false),
-            )),
+            Recognised::Hold(requested) => {
+                Some(sink.ask_held_by(chat, &requested, held_by(merging).as_deref()))
+            }
             Recognised::Refuse(why) => Some(said::refused_request(&why)),
             Recognised::Other => None,
         }

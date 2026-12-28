@@ -64,9 +64,6 @@ pub fn read(
     number: u64,
     at: &HeadAt,
 ) -> Recorded {
-    if number > 0 {
-        return Recorded::default();
-    }
     // Nothing is recorded of a head in another repo, and the record may still be unreadable.
     let (repo_id, branch) = at
         .from
