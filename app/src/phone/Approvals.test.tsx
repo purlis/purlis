@@ -188,7 +188,7 @@ describe("the step to a new key", () => {
     expect(screen.getByText("Use Face ID to make the new key.")).toBeInTheDocument();
     const work = screen.getByRole("button", { name: /^Continue/ });
     expect(work).toHaveAttribute("aria-busy", "true");
-    expect(work.querySelector(".spinning")).not.toBeNull();
+    await waitFor(() => expect(work.querySelector(".spinning")).not.toBeNull());
     await user.click(work);
     expect(out.changeKey).toHaveBeenCalledTimes(1);
   });

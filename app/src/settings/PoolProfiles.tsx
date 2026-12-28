@@ -235,7 +235,7 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
           <Button
             size="sm"
             aria-label={`Sign in: ${row.name} on pool ${pool}`}
-            isDisabled={out?.running === true}
+            unavailable={out?.running === true}
             onPress={() => open(row)}
           >
             Sign in
@@ -251,7 +251,7 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
               key={one.id}
               size="sm"
               aria-label={`Sign in to ${one.title}: ${row.name} on pool ${pool}`}
-              isDisabled={out?.running === true}
+              unavailable={out?.running === true}
               onPress={() =>
                 drivenPlan(row.kind, one.id) ? open(row, one.id) : signIn(row, one.id)
               }
@@ -266,7 +266,7 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
           <Button
             size="sm"
             aria-label={`Sign in: ${row.name} on pool ${pool}`}
-            isDisabled={out?.running === true}
+            unavailable={out?.running === true}
             onPress={() => signIn(row)}
           >
             Sign in
@@ -320,7 +320,8 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
             variant="ghost"
             size="sm"
             aria-label={`Sign out: ${row.name} on pool ${pool}`}
-            isDisabled={out?.running === true}
+            pending={out?.running === true && out.name === row.name}
+            unavailable={out?.running === true}
             onPress={() => {
               setRemoving(undefined);
               setOut({ name: row.name, running: false });
@@ -367,7 +368,7 @@ function Profiles({ pool, plane }: { pool: string; plane: string | undefined }) 
               variant="ghost"
               size="sm"
               aria-label={`Remove ${row.name} from pool ${pool}`}
-              isDisabled={out?.running === true}
+              unavailable={out?.running === true}
               onPress={() => setRemoving(row.name)}
             >
               Remove
