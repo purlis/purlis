@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use purlis_core::forge::Forge;
 use purlis_core::forge::createdbranches::{
-    CreatedBranch, HeadToMerge, NameHold, OwnedTip, Standing,
+    AtMerge, CreatedBranch, HeadToMerge, NameHold, OwnedTip,
 };
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::listener::{
@@ -159,7 +159,7 @@ impl Recorded for ItsRecord {
     ) -> Option<OwnedTip> {
         self.record.own_tip(project, chat, host, repo_id, branch)
     }
-    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> Standing {
+    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> AtMerge {
         self.record.standing(project, chat, head)
     }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
