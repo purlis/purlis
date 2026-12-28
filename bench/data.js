@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798435662274,
+  "lastUpdate": 1798436050161,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89880,6 +89880,48 @@ window.BENCHMARK_DATA = {
             "value": 101.425621,
             "unit": "ms",
             "extra": "median of 5 runs: 101.388, 101.415, 101.426, 101.861, 102.508 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "23380e64c43cb121796c98fd7041c7b206ee4dab",
+          "message": "Guards read what a runner, a find, xargs and a versioned shell are handed (#10768) (#10783)\n\n* Rows: more commands a redirection, xargs, find, a runner or a brace hides (#10768)\n\nThe rows alone, to be seen red: a class a test, each asked wherever its command written plainly is\nrefused, with the reads and ordinary commands each class lets through.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Guards read what a runner, a find, xargs and a versioned shell are handed (#10768)\n\nThe shared word reading writes out the command each of these runs, so every guard asks of it\nwhat it asks of the plain command. The branch claim reads the same texts, and counts a git that\nis told to write a file as a writer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Rows: a quoted descriptor, a quoted dash, and long lines xargs hands a find or a runner (#10768)\n\nThe tests alone, to be seen red: two classes that still hide a command, and the shapes whose\nreading grows with the square of the line.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Read what xargs hands a find or a runner in one pass, and quoted descriptors and dashes as words (#10768)\n\nWhat a placed word may run is read up to a bound, and a runner whose command may start in too\nmany places is refused. The branch claim collects a line's assignments once. A descriptor counts\nonly where it is bare, and a flag by its text past its quotes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Rows: numbers one shell reads as words, filled-in dashes, and a chain of runners (#10768)\n\nThe tests alone, to be seen red.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Read a number before a redirection both ways, a filled-in dash as a flag, and a cut find or a chain of runners as unread (#10768)\n\nA number zsh reads as a word and bash as a descriptor, and a word before &> that bash reads\nas one, are asked of every arm both ways. A word that begins with what the shell fills in may\nbe a flag. Where the words a find may run are cut short, only a first word that is the program\nis read as whole. What xargs appends to is read four runners deep. A variable counts as outside\nthe plane only by its plain name.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Marker: this run draws the guard oracle's whole list; the next commit removes it (#10768)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n* Remove the guard oracle marker: the whole list ran clean (#10768)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVXBXNGJXW87YEWRSQ1RK8A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T03:52:21Z",
+          "tree_id": "228500b1be2ac71ccf432876420bbbc9002dbef8",
+          "url": "https://github.com/purlis/purlis/commit/23380e64c43cb121796c98fd7041c7b206ee4dab"
+        },
+        "date": 1798436026910,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.572144,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.558, 0.564, 0.572, 0.573, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2085635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.189, 16.204, 16.209, 16.236, 16.359 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1814995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.608, 100.969, 101.181, 101.512, 101.782 ms"
           }
         ]
       }
