@@ -267,6 +267,25 @@ fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
         [Milestone::FirstChatAnswered]
     );
 
+    // Nor can any in a store that is not one purlis wrote, or one whose row does not read.
+    let spoiled = tempfile::tempdir().unwrap();
+    let _no_chat_in_it = a_project(spoiled.path(), Some(0));
+    assert_eq!(passed(spoiled.path(), now), []);
+    for store in [
+        "not a store".to_owned(),
+        format!(
+            r#"{{"version":{},"recents":[{{"plane":"not/absolute"}}]}}"#,
+            machine::VERSION
+        ),
+    ] {
+        std::fs::write(machine::file(spoiled.path()), &store).unwrap();
+        assert_eq!(
+            passed(spoiled.path(), now),
+            [Milestone::FirstChatAnswered],
+            "{store}"
+        );
+    }
+
     // And a yes there keeps the milestone back.
     let recording = Arc::new(Recording::new(TERMS));
     let data = data(used.path(), &recording);

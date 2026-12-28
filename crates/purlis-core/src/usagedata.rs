@@ -38,6 +38,7 @@ pub use purlis_usage_data::{
 };
 
 use crate::hookwire::Report;
+use crate::machine::Dropped;
 use crate::netlog;
 use crate::state;
 
@@ -157,6 +158,11 @@ pub fn answer(
 pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
     let machine = crate::machine::read(config_root);
     let had_a_chat = machine.unreadable.is_some()
+        // What it read and could not take: the whole store, or a project no one can then ask.
+        || machine
+            .dropped
+            .iter()
+            .any(|one| matches!(one, Dropped::TheStore(_) | Dropped::Recent { .. }))
         || machine.store.device.as_ref().is_some_and(|device| {
             let age = i128::from(now.as_second()) - i128::from(device.created);
             age > i128::from(NEW_FOR.as_secs())
