@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798443027508,
+  "lastUpdate": 1798444163217,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90132,6 +90132,48 @@ window.BENCHMARK_DATA = {
             "value": 101.350067,
             "unit": "ms",
             "extra": "median of 5 runs: 100.668, 101.217, 101.350, 101.579, 101.612 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "00bff2d02aaeb3f9849a8e39cf93a4232ceda1cb",
+          "message": "The home stops answering from what a window that went told it (#10773) (#10824)\n\n* WIP: the home is told which link holds the project and tells it (#10773)\n\n* The home stops answering from what a window that went told it (#10773)\n\n* WIP: one gate decides whether a project may open, and a list of the projects a home holds (#10618)\n\nThe trust gate moves from the desktop to the core and the desktop calls it. The kept list is a\nstub here, with its tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a session host may be the home of a project, stubbed, with its tests (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: purlis serve is given its homes, with the test of the real binary and the docs (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take out #10618's first part: it comes in a pull request of its own\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home takes facts only from the window they are from, while its link lasts (#10773)\n\nA late message from a link that has gone is refused, and so is a change from a window that did not\ntell the facts in use: it tells every chat again. A hold whose link ended before it was carried out\nholds nothing. A chat's early report answers for it where its mode says enough by itself. Formatted.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T06:39:57Z",
+          "tree_id": "f49e1b0d0af9c4e7e43dbf85cdcb9cf257524cb9",
+          "url": "https://github.com/purlis/purlis/commit/00bff2d02aaeb3f9849a8e39cf93a4232ceda1cb"
+        },
+        "date": 1798444145575,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37056049999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.346, 0.359, 0.371, 0.377, 0.387 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.382421,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.281, 16.288, 16.382, 16.460, 16.540 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3994895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.330, 100.917, 101.399, 101.790, 101.862 ms"
           }
         ]
       }
