@@ -193,6 +193,8 @@ function core(open: Filed[], ended: FinishedTask[] = []) {
         below: [],
         stopping: false,
         reported: false,
+        can_merge: null,
+        any_can_merge: null,
       };
     if (cmd === "finished_tasks") return ended;
     if (cmd === "plane_sidebar")

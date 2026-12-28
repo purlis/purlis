@@ -200,6 +200,60 @@ impl Lineage {
         asker
     }
 
+    /// **The plain asking-chat chain** (#10649): the chat that asked for this one, the chat that
+    /// asked for that one, and so on, nearest first, whatever kind of dispatch each was. It finds
+    /// whom to tell, and says nothing of who may do anything ([`Self::above`] does).
+    pub fn asked_by(&self) -> Vec<Asked> {
+        let mut chain: Vec<Asked> = Vec::new();
+        while chain.len() < self.hops {
+            let at = chain.last().map_or(self.chat.as_str(), |one| &one.id);
+            let asker = super::worked_in(&self.records, at).find_map(|record| {
+                Some(Asked {
+                    id: record.asker.chat.id.clone()?,
+                    name: record.asker.chat.name.clone(),
+                })
+            });
+            match asker {
+                Some(asker)
+                    if asker.id != self.chat && chain.iter().all(|one| one.id != asker.id) =>
+                {
+                    chain.push(asker);
+                }
+                _ => break,
+            }
+        }
+        chain
+    }
+
+    /// **Which open chat this one, a task waiting on its request, still waits for a fix from**
+    /// (#10649): its asking chat, or one that may wake it ([`Self::above`]). `open` says whether
+    /// the chat of an id is open.
+    ///
+    /// **A record that did not read ends nothing**: where one may name this chat or a chat on
+    /// the way up, the answer is [`WaitsFor::NotKnown`].
+    pub fn waits_for(&self, open: impl Fn(&str) -> bool) -> WaitsFor {
+        let chain = self.asked_by();
+        let named = |text: &str| {
+            text.contains(&self.chat) || chain.iter().any(|one| text.contains(&one.id))
+        };
+        let Some(asker) = chain.first() else {
+            return WaitsFor::NotKnown;
+        };
+        if !self.whole || self.unread.iter().any(|(_, text)| named(text)) {
+            return WaitsFor::NotKnown;
+        }
+        if open(&asker.id) {
+            return WaitsFor::ItsAskingChat;
+        }
+        let still: Vec<&Asked> = chain.iter().filter(|one| open(&one.id)).collect();
+        match still.iter().find(|one| self.above(&one.id)) {
+            Some(may_wake) => WaitsFor::ChatAbove((*may_wake).clone()),
+            None => WaitsFor::Nobody {
+                tell: still.first().map(|one| (*one).clone()),
+            },
+        }
+    }
+
     /// Whether the chat this was loaded for is a task of chat `parent` on `branch`, the branch
     /// purlis cut for it, and whether it has ended. `None` is no link.
     ///
@@ -274,6 +328,26 @@ pub enum Link {
     /// None of these plainly: lineage is denied, a record does not read, a dispatch of another
     /// kind links them, or it is more than one step.
     Unsaid,
+}
+
+/// A chat on the plain asking-chat chain, as the dispatch record below it names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub id: String,
+    pub name: String,
+}
+
+/// Whom a task waiting on its request still waits for a fix from ([`Lineage::waits_for`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaitsFor {
+    /// The records do not say plainly, so nothing is decided by them.
+    NotKnown,
+    /// The chat that asked for it is open.
+    ItsAskingChat,
+    /// The chat that asked for it is not, and this is the nearest open one that may wake it.
+    ChatAbove(Asked),
+    /// No open chat may wake it. `tell` is the nearest open one on the plain chain.
+    Nobody { tell: Option<Asked> },
 }
 
 /// How far a chat's own task on the branch purlis cut for it has come ([`task_on`]).

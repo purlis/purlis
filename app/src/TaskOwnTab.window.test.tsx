@@ -230,6 +230,8 @@ function core(open: Listed[], { running = [], spared = [], updated = [], fresh }
           below: [],
           stopping: false,
           reported: false,
+          can_merge: null,
+          any_can_merge: null,
         };
       }
       if (cmd === "restart_chat") {
