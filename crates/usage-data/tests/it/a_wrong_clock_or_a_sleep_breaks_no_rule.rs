@@ -5,7 +5,7 @@
 //! makes a second send in a day, a send that says when purlis was opened, or a list that is lost.
 
 use jiff::{SignedDuration, Timestamp};
-use purlis_usage_data::{Carried, LOOK_EVERY, Outcome, UsageData};
+use purlis_usage_data::{Carried, FILE, LOOK_EVERY, Outcome, UsageData};
 
 use crate::support::{ANSWERED, Rig, at, days, hours, minutes};
 
@@ -320,6 +320,21 @@ fn a_fact_told_minutes_after_a_nap_does_not_hide_the_nap() {
     let look = at(DAY_ONE) + minutes(20);
     assert_eq!(device.send_due(&*rig.recording, look).unwrap(), None);
     assert_eq!(rig.run(&device, look + minutes(10), minutes(1)), 1);
+}
+
+#[test]
+fn a_second_fact_does_not_put_off_a_send_that_is_due() {
+    let rig = Rig::new();
+    let device = said_yes(&rig, minutes(10));
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    device.send_due(&*rig.recording, at(DAY_ONE)).unwrap();
+    let due = rig.json(FILE)["send_at"].clone();
+    rig.forget_what_was_told();
+    // Due at 09:10, and purlis was awake all along: the next look sends both.
+    let second = at(DAY_ONE) + minutes(11);
+    assert!(device.record(ANSWERED, second).unwrap());
+    assert_eq!(rig.json(FILE)["send_at"], due);
+    assert!(device.send_due(&*rig.recording, second).unwrap().is_some());
 }
 
 #[test]
