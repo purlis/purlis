@@ -31,6 +31,7 @@ use crate::files::Reader;
 use crate::hookwire::relay::{Keeping, Relaying};
 use crate::state::kept::ByTheRecord;
 
+mod decides;
 mod handed;
 mod record;
 pub use record::{how_its_run_ended, its_run_ends, its_run_hibernates};
@@ -1092,6 +1093,7 @@ impl purlis_host::Hear for HookChannels {
                     .collect(),
             })
         });
+        let decider = TheDecider::default();
         let relaying = Relaying::keeping(
             board.handing_on(hand_on),
             Keeping {
@@ -1100,7 +1102,11 @@ impl purlis_host::Hear for HookChannels {
                     let turns = turns.clone();
                     let begun = Arc::clone(&begun);
                     let looks = looks.clone();
+                    let (decider, board) = (Arc::clone(&decider), board.clone());
                     Box::new(move |chat, heard| {
+                        if let Some(decider) = decider.get() {
+                            decides::heard(&**decider, chat, heard, !board.window_holds());
+                        }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
                         if let Some(turns) = &turns {
@@ -1123,6 +1129,7 @@ impl purlis_host::Hear for HookChannels {
                 },
             },
         );
+        relaying.deciding_with(decides::asked_of(Arc::clone(&decider), board.clone()));
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
         // (#2047).
         relaying.of_project_at(path);
@@ -1168,6 +1175,7 @@ impl purlis_host::Hear for HookChannels {
             board,
             turns,
             begun,
+            decider,
             sharing,
             reading: Mutex::new(Some(reading)),
         })))
@@ -1299,6 +1307,9 @@ impl Looks {
     }
 }
 
+/// The channel's decider, once the host has given it ([`purlis_host::Channel::decides_with`]).
+type TheDecider = Arc<std::sync::OnceLock<Arc<dyn purlis_host::Decider>>>;
+
 /// One held project's hook channel in the host.
 struct HookChannel {
     socket: PathBuf,
@@ -1313,6 +1324,8 @@ struct HookChannel {
     turns: Option<Arc<HostedTurns>>,
     /// How many turns each chat has begun, as its hooks said (#9764).
     begun: Arc<TurnsBegun>,
+    /// What answers its chats' quick questions here (#10617), once the host gives it.
+    decider: TheDecider,
     /// How its chats share the runner's memory, and its number there (#10429).
     sharing: Option<(crate::runnermemory::Sharing, u64)>,
     reading: Mutex<Option<crate::hookwire::Reading>>,
@@ -1394,6 +1407,9 @@ impl HookChannel {
         self.relaying.commits_nowhere(number);
         self.tokens.forget(number);
         self.begun.forget(number);
+        if let Some(decider) = self.decider.get() {
+            decider.closed(number);
+        }
         crate::hostedchats::forget(&self.root, number);
         // And where its window closed it before it ended.
         crate::forge::apptoken::chat_ended(&self.root, number);
@@ -1441,6 +1457,9 @@ impl purlis_host::Channel for HookChannel {
         // A token the operator minted for it goes as it ends, window or no window (#4207, #3808):
         // not where the chat has started again under this number since.
         if self.tokens.program_ended(number, pid) {
+            if let Some(decider) = self.decider.get() {
+                decider.ended(number);
+            }
             self.board.runs_here_no_more(number);
             if let Some(turns) = &self.turns {
                 turns.program_ended(number);
@@ -1528,7 +1547,11 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn moved(&self, number: u32, moved: serde_json::Value) {
-        self.board.moved(number, moved);
+        if self.board.moved(number, moved)
+            && let Some(decider) = self.decider.get()
+        {
+            decider.moved(number);
+        }
     }
 
     fn board(&self) -> Result<serde_json::Value, String> {
@@ -1540,6 +1563,19 @@ impl purlis_host::Channel for HookChannel {
     fn no_window(&self) {
         self.relaying.let_go();
         self.board.window_went();
+        if let Some(decider) = self.decider.get() {
+            decider.no_window();
+        }
+    }
+
+    fn decides_with(&self, decider: Arc<dyn purlis_host::Decider>) {
+        let _ = self.decider.set(decider);
+    }
+
+    fn home_told(&self, facts: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.decider
+            .get()
+            .map_or(Ok(serde_json::Value::Null), |decider| decider.told(facts))
     }
 
     /// A window holds the project: the logins and undeclared runs that waited for one are
@@ -1555,6 +1591,9 @@ impl purlis_host::Channel for HookChannel {
 
     fn ended_with_no_window(&self, number: u32, exit: &session::Exit) {
         self.board.ended(number, exit);
+        if let Some(decider) = self.decider.get() {
+            decider.moved(number);
+        }
     }
 
     /// Under this host's own idle check, read off the board kept here while it is held (#5427).

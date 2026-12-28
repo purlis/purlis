@@ -11,6 +11,8 @@
  *   a second tap on the row that opened it answers nothing. An Allow then waits
  *   for the phone's own unlock. An unlock that answers after Cancel, after the ask changed or
  *   after the card has gone sends nothing. A Deny needs no unlock.
+ * - **While the phone is reading only, Allow is off and a line says why** (`Approvals.tsx`), with the
+ *   way out. A Deny stays.
  * - **An answer is bound to what was read**: it names the ask's digest, and an ask that changes
  *   while it is open says so and starts its answers again.
  * - **While the computer is not reached, only what allows nothing is offered** (#9765): a Deny
@@ -26,8 +28,11 @@ import { Button, ButtonRow } from "../ui/button/Button";
 import { Card } from "../ui/card/Card";
 import { Fact, Facts } from "../ui/card/Facts";
 import { SETTLE_MS } from "../noticeSettle";
+import { ReadsOnly, unlockName } from "./Approvals";
 import {
   mayAllow,
+  type Approval,
+  type ApprovalWays,
   type Ask,
   type Choice,
   type Doing,
@@ -61,10 +66,14 @@ function Answers({
   kept,
   act,
   unlock,
+  approval,
+  ways,
   settleMs,
 }: {
   ask: Ask;
   reached: boolean;
+  approval?: Approval;
+  ways?: ApprovalWays;
   gone: boolean;
   /** The answer this phone keeps for the ask as it is shown, where there is one. */
   kept?: KeptAnswer;
@@ -141,7 +150,7 @@ function Answers({
       },
       () => {
         if (turn.current !== mine) return;
-        const why = "the phone gave no reason.";
+        const why = "the phone gave no reason";
         setAt({ is: "unlocking", choice, at: { is: "failed", why } });
       },
     );
@@ -190,6 +199,7 @@ function Answers({
     drawn = (
       <UnlockStep
         at={at.at}
+        name={unlockName(approval)}
         label={oneLine(choice.label)}
         onAgain={() => askToUnlock(choice)}
         onCancel={() => {
@@ -215,12 +225,14 @@ function Answers({
               : "This can't be allowed from a phone. Open it on your computer to read it whole."}
           </p>
         )}
+        {reached && mayAllow(ask) && <ReadsOnly approval={approval} ways={ways} />}
         {choices.length > 0 && (
           <ButtonRow size="touch" role="group" aria-label="Answers">
             {choices.map((choice) => (
               <Button
                 key={choice.id}
                 variant={choice.allows ? "grants" : "secondary"}
+                isDisabled={choice.allows && approval?.reads_only !== undefined}
                 onPress={() => choose(choice)}
               >
                 {oneLine(choice.label)}
@@ -264,6 +276,8 @@ export function AskPage({
   back,
   act,
   unlock,
+  approval,
+  ways,
   onChat,
   settleMs = SETTLE_MS,
 }: {
@@ -280,6 +294,9 @@ export function AskPage({
   back: Back;
   act: Home["act"];
   unlock: Unlock;
+  /** What this phone approves with, or why it is reading only. */
+  approval?: Approval;
+  ways?: ApprovalWays;
   /** Opens the chat that asks, where the home holds it. */
   onChat?: () => void;
   /** How long an Allow waits after it is drawn. */
@@ -314,6 +331,8 @@ export function AskPage({
           kept={kept}
           act={act}
           unlock={unlock}
+          approval={approval}
+          ways={ways}
           settleMs={settleMs}
         />
       </Card>

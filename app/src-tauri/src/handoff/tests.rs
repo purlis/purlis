@@ -17101,6 +17101,18 @@ fn a_report_the_socket_hears_lowers_the_fact_and_the_record_keeps_it() {
     assert!(kept.unattended, "{kept:?}");
 }
 
+/// The app takes `line` for its chat's enforcement log, or says why not.
+fn policy_line(
+    held: &Held,
+    id: &PlaneId,
+    line: &purlis_core::hookwire::PolicyLogAsk,
+) -> Result<(), String> {
+    match crate::homefacts::answer(held, id, &Ask::PolicyLog(line.clone()), &|| true) {
+        Some(Answer::Policy { .. }) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
 #[test]
 fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_port() {
     // The re-review of #6992, S3: a line a chat's process hands over is checked before it is
@@ -17123,9 +17135,10 @@ fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_p
     // A3 is `guards.plane`'s (Q308b).
     let guard = purlis_core::toolgate::Arm::PlaneRootBranch.id();
 
-    policy_line(&held, &line(asking, "guards.plane", guard, None)).expect("kept");
+    policy_line(&held, &id, &line(asking, "guards.plane", guard, None)).expect("kept");
     policy_line(
         &held,
+        &id,
         &line(
             asking,
             "asks",
@@ -17164,7 +17177,7 @@ fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_p
         ),
         (line(asking + 1000, "guards.plane", guard, None), "a chat"),
     ] {
-        assert!(policy_line(&held, &refused).is_err(), "{why}");
+        assert!(policy_line(&held, &id, &refused).is_err(), "{why}");
     }
     assert_eq!(enforcement::read_log(&plane.root, &chat_id).len(), 2);
     assert!(

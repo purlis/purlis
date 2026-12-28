@@ -483,6 +483,7 @@ fn a_merge_held_only_because_the_policy_is_not_accepted_names_that_and_not_the_l
             spelled: Resolved::all(Mode::Enforce).spelled(),
             unaccepted: vec!["guards.merge".to_owned()],
             pressed: false,
+            unchecked: false,
         }),
     );
     let reason = chat.denial("gh pr merge 12", "default").expect("refused");

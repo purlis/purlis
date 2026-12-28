@@ -409,6 +409,19 @@ p.phone-title {
   display: none;
 }
 
+/* **What this phone approves with, or why it can't** (`Approvals.tsx`): the words, then the way out,
+   as wide as its label. */
+.phone-approval {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.phone-approval > p {
+  margin: 0;
+}
+
 /* **The composer** at the foot of a chat, right on the safe area, whose empty room is all it
    needs under it (#10128). */
 .phone-foot {

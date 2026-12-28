@@ -1978,6 +1978,20 @@ impl Connection {
         self.phones_done(Command::RemovePhone { device })
     }
 
+    /// The person's press on the new key `key` the phone `device` made: use it, or drop it.
+    pub(crate) fn settle_phone_key(
+        &self,
+        device: String,
+        key: String,
+        use_it: bool,
+    ) -> Result<(), String> {
+        self.phones_done(Command::SettlePhoneKey {
+            device,
+            key,
+            use_it,
+        })
+    }
+
     /// Turns the route phones come in on on or off. This process plans chats too, so the port is
     /// kept from them here as the host keeps it there.
     pub(crate) fn set_phone_route(
@@ -5878,8 +5892,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
-            // The paired phones: the window asks for them where it shows them (#9758).
-            Told::Pushed(Pushed::PhonesChanged {}) => {}
+            // The paired phones: every window hears it, and asks for them where it shows them
+            // (#9758).
+            Told::Pushed(Pushed::PhonesChanged {}) => crate::phones::changed(),
             // Whether a paired phone has the person, for the notifier's away (1.120, #9757).
             Told::Pushed(Pushed::AtAPhone { at }) => {
                 said_at_a_phone = at;
@@ -6996,6 +7011,11 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
             }
         };
         relayed.keep_with(link.board_keeper(&project), kept);
+        // The host is the project's home, and answers its chats' quick questions from what this
+        // window tells it (#10617, ADR 0134). An older one hands each to the window as before.
+        if link.version() >= purlis_session_protocol::session::DECIDES {
+            relayed.home().tell_through(home_teller(&link, &project));
+        }
     }
     // What the host still runs, or ran, in the project from before this window: each chat a
     // put back finds here is reattached rather than started again (#2006). A host started
@@ -7617,6 +7637,26 @@ impl crate::hostedasks::Host for AsksHost {
             Ok(Answer::Phones(now)) if !now.phones.is_empty()
         )
     }
+}
+
+/// What tells the host over `link`, which holds `project`, what the window knows of its chats
+/// (#10617). It waits for the answer, so it is called on a thread of its own.
+fn home_teller(link: &Arc<HostLink>, project: &str) -> crate::homefacts::Teller {
+    let (link, project) = (Arc::downgrade(link), project.to_owned());
+    Arc::new(move |telling| {
+        let link = link.upgrade().ok_or("its link ended")?;
+        let facts = serde_json::to_value(telling).map_err(|why| why.to_string())?;
+        let told = Command::TellHome {
+            project: project.clone(),
+            facts,
+        };
+        match link.call_within(told, ANSWER_WITHIN)? {
+            Answer::HomeHolds(holds) => {
+                serde_json::from_value(holds).map_err(|why| why.to_string())
+            }
+            _ => Err("it answered something else".to_owned()),
+        }
+    })
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.
