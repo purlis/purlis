@@ -204,12 +204,10 @@ impl Home {
     }
 
     /// Chat `chat` read `value` from a vault in its own process, or, where that is empty, one that
-    /// may not be told: masked here from now on, or this home relies on its masks no more. Whether
-    /// it is masked.
-    fn a_chat_read(&self, chat: u32, value: &str) -> bool {
-        let Some(relies) = &self.relies else {
-            return false;
-        };
+    /// may not be told: masked here from now on, or this home relies on its masks no more. Where it is
+    /// masked, answers when this home began ([`HomeHolds::since`]).
+    fn a_chat_read(&self, chat: u32, value: &str) -> Option<u64> {
+        let relies = self.relies.as_ref()?;
         // Told with nothing held: whoever masks again as it is learned may ask this home.
         let teller = Arc::clone(lock(&self.holds).tellers.entry(chat).or_default());
         let kept =
@@ -219,7 +217,7 @@ impl Home {
         } else {
             relies.word.one_was_lost();
         }
-        kept
+        kept.then_some(relies.since)
     }
 
     /// No window took the value chat `chat` read: the next one is told that it may repeat what
@@ -665,11 +663,8 @@ impl purlis_host::Decider for Home {
         };
         // The window is asked too, where one is there: it alone answers.
         if let Ask::VaultValueRead(read) = &ask {
-            return if self.a_chat_read(read.chat, &read.value) {
-                Decided::KeptHere
-            } else {
-                Decided::NotMine
-            };
+            let kept = self.a_chat_read(read.chat, &read.value);
+            return kept.map_or(Decided::NotMine, Decided::KeptHere);
         }
         let board = || {
             let mut board = Board::default();

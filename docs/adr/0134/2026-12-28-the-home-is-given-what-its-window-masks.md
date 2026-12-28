@@ -30,7 +30,8 @@ chat may repeat, so only a window allowed an ask (#10619, under #10606).*
   - as the host starts again.
 - **A window says it of no chat it cannot be sure of**: one whose conversation began before the home
   did, one the home named as having read what no window took, and none at all once the window itself
-  could not take something it was told that the home does not mask either.
+  could not take something it was told that the home does not mask either, or once the home that alone
+  kept it has gone.
 - **It is judged again as an Allow is carried out**, not only as the ask is shown. Where the trust
   ended meanwhile, the Allow is refused, and every client that saw the ask whole is shown a mask.
 - **With no window there, the home adds what its chats tell it to its own masks.** What a command

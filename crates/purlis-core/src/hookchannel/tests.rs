@@ -1879,7 +1879,7 @@ fn a_channel_tells_its_home_what_its_window_masks_and_what_may_put_that_out_of_d
     let read = Ask::VaultValueRead(VaultValueReadAsk {
         chat: CHAT,
         value: "read-with-a-window-with-no-room-Hd6".to_owned(),
-        kept_at_home: false,
+        kept_at_home: None,
     });
     let token = ChatToken::from(reporting.token.as_str());
     let answer = Asking::on(Path::new(&reporting.socket), Some(token))

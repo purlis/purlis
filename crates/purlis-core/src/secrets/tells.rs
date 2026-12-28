@@ -65,7 +65,7 @@ pub(super) fn the_app(ctx: &Ctx, value: &str) -> Told {
         } else {
             value.to_owned()
         },
-        kept_at_home: false,
+        kept_at_home: None,
     });
     let answer = Asking::on(std::path::Path::new(&socket), ChatToken::read(&env))
         .and_then(|mut asking| asking.ask(&told, A_VALUE_IS_TOLD_WITHIN));

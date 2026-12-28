@@ -1563,7 +1563,7 @@ fn the_window_is_told_an_asker_hung_up_until_its_ask_is_answered() {
             ask: Ask::Ticket { chat: 3 },
             alive: false,
             tells: false,
-            kept_at_home: false,
+            kept_at_home: None,
         },
         nothing,
     );
@@ -3146,7 +3146,7 @@ fn a_value_no_window_said_it_took_is_told_of_before_its_line_is_over() {
         Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
             chat: 3,
             value: "q7z9".to_owned(),
-            kept_at_home: false,
+            kept_at_home: None,
         })
     };
     let why = "no room".to_owned();
@@ -3174,7 +3174,7 @@ fn a_line_lost_after_it_was_handed_on_is_open_until_the_window_goes_and_its_valu
         let read = crate::hookwire::VaultValueReadAsk {
             chat: 3,
             value: "q7z9".to_owned(),
-            kept_at_home: false,
+            kept_at_home: None,
         };
         (host.answer)(42, Ask::VaultValueRead(read))
     });
@@ -3263,7 +3263,7 @@ fn a_line_that_may_hand_a_value_is_told_of_before_a_window_has_it_and_until_it_i
         Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
             chat,
             value: "q7z9".to_owned(),
-            kept_at_home: false,
+            kept_at_home: None,
         })
     };
     let (host, went) = a_host_saying_what_goes(true);
@@ -3388,7 +3388,7 @@ fn a_chat_that_only_waits_as_the_window_goes_was_handed_nothing() {
 /// #10619: a window learns from the home alone that the home masks a value: no chat's line says so.
 #[test]
 fn a_window_is_told_which_value_its_chats_home_keeps_and_no_line_says_so_itself() {
-    for kept in [true, false] {
+    for kept in [Some(9), None] {
         let (window, holding) = a_window();
         let said = Arc::new(Mutex::new(Vec::new()));
         let mut hearing = the_windows(&window, &holding);
@@ -3421,18 +3421,18 @@ fn a_window_is_told_which_value_its_chats_home_keeps_and_no_line_says_so_itself(
             })
         });
         *host.lock().unwrap() = Some(Arc::clone(&relaying));
-        relaying.deciding_with(Box::new(move |_, _| kept.then_some(Decision::KeptHere)));
+        relaying.deciding_with(Box::new(move |_, _| kept.map(Decision::KeptHere)));
         let hearing = relaying.hearing(Arc::new(ChatTokens::default()));
         let read = crate::hookwire::VaultValueReadAsk {
             chat: 3,
             value: "q7z9".to_owned(),
-            kept_at_home: !kept,
+            kept_at_home: Some(7),
         };
         (hearing.answer)(42, Ask::VaultValueRead(read));
         assert_eq!(*said.lock().unwrap(), [kept]);
     }
     let line = serde_json::json!({
-        "vault_value_read": {"chat": 3, "value": "q7z9", "kept_at_home": true}
+        "vault_value_read": {"chat": 3, "value": "q7z9", "kept_at_home": 9}
     });
     assert!(serde_json::from_value::<Ask>(line).is_err());
 }

@@ -247,7 +247,7 @@ fn a_window_that_refused_a_value_never_says_its_home_has_them_all() {
     assert!(sent.lock().unwrap().iter().any(says_a_word));
     sent.lock().unwrap().clear();
 
-    let mut says_so_after = |chat: u32, value: &str, kept_at_home: bool| {
+    let mut says_so_after = |chat: u32, value: &str, kept_at_home: Option<u64>| {
         let read = purlis_core::hookwire::VaultValueReadAsk {
             chat,
             value: value.to_owned(),
@@ -262,8 +262,57 @@ fn a_window_that_refused_a_value_never_says_its_home_has_them_all() {
 
     // One its home masks is known there, also where its chat has just closed.
     let closed = session + 1;
-    assert!(says_so_after(closed, "read-as-its-chat-closed-Yk4", true));
-    assert!(!says_so_after(session, "", false));
+    assert!(says_so_after(
+        closed,
+        "read-as-its-chat-closed-Yk4",
+        Some(0)
+    ));
+    assert!(!says_so_after(session, "", None));
+    held.chats().end_all();
+}
+
+/// #10619: a value this window refused and one home alone keeps is known to nobody once that home has
+/// gone, and a chat that began after may have been handed it.
+#[cfg(unix)]
+#[test]
+fn a_value_only_a_home_that_has_gone_kept_is_one_nobody_knows() {
+    let refuses = |held: &Held, home: u64| {
+        let read = purlis_core::hookwire::VaultValueReadAsk {
+            chat: 999,
+            value: "kept-by-one-home-alone-Zt5".to_owned(),
+            kept_at_home: Some(home),
+        };
+        let answer = crate::vaults::value_read_in_chat(held, &read);
+        assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    };
+    // What a home that began at `since` is sent as this window comes to it, by a link of its own.
+    let comes_to = |held: &Held, since: u64| {
+        let (home, sent) = a_home_that_takes_masks(since, Vec::new());
+        assert!(home.tell(held, &mut Said::default(), &mut Unknown::new()));
+        let sent = sent.lock().unwrap().clone();
+        assert!(!sent.is_empty(), "it is told of the chats");
+        sent
+    };
+    let is_of_the_masks = |one: &Sent| *one == Sent::Part || says_a_word(one);
+
+    let (_dir, _planes, held, _session) = a_held_chat();
+    assert!(comes_to(&held, 4).iter().any(says_a_word));
+    refuses(&held, 4);
+    assert!(held.values_told().kept_all());
+    assert!(comes_to(&held, 4).iter().any(says_a_word), "the same home");
+
+    let sent = comes_to(&held, 5);
+
+    assert!(!held.values_told().kept_all());
+    assert!(!sent.iter().any(is_of_the_masks), "{sent:?}");
+    assert!(!comes_to(&held, 4).iter().any(is_of_the_masks), "for good");
+    held.chats().end_all();
+
+    // A line of the home that has gone is heard only once the next is there.
+    let (_dir, _planes, held, _session) = a_held_chat();
+    assert!(comes_to(&held, 5).iter().any(says_a_word));
+    refuses(&held, 4);
+    assert!(!held.values_told().kept_all());
     held.chats().end_all();
 }
 

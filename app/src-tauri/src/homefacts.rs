@@ -437,6 +437,9 @@ impl HomeTold {
         let facts = said
             .unsaid(of, &chats, &project, accepted)
             .unwrap_or_default();
+        if let Some(since) = since {
+            held.values_told().home_is(since);
+        }
         let known = OfAProject {
             kept_all: held.values_told().kept_all(),
         };

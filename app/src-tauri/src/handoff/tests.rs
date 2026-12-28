@@ -3529,7 +3529,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
         Ask::VaultValueRead(purlis_core::hookwire::VaultValueReadAsk {
             chat,
             value: "Zx33-qv7-Wm2-kp9Rt".to_owned(),
-            kept_at_home: false,
+            kept_at_home: None,
         }),
         // What of the chat was ended for want of memory (#10429): a read, a runner's to answer.
         Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk {

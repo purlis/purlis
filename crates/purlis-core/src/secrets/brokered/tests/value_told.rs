@@ -198,7 +198,7 @@ fn a_line_that_tells_a_value_never_says_it_in_a_log() {
     let ask = Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
         chat: 7,
         value: TOKEN.to_owned(),
-        kept_at_home: false,
+        kept_at_home: None,
     });
     let said = format!("{ask:?}");
     assert!(said.contains('7') && !said.contains(TOKEN), "{said}");

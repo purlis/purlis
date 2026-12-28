@@ -493,16 +493,17 @@ fn read_here_also(root: &std::path::Path, chat: u32, now: std::time::Instant) ->
 /// Refused, with nothing remembered, for a chat this app does not hold open, a value that may not
 /// be told (`purlis_core::secrets::tells::may_be_told`), and one there is no room for, of its chat
 /// or of all of them, which the app's log then says by its chat alone. One its chat's home masks
-/// already is not counted as a value nobody knows ([`ValuesTold::kept_all`]): the home names its
-/// chat itself.
+/// already is not counted as a value nobody knows ([`ValuesTold::kept_all`]) for as long as that
+/// home is there: it names its chat itself.
 pub(crate) fn value_read_in_chat(
     held: &crate::planes::Held,
     read: &purlis_core::hookwire::VaultValueReadAsk,
 ) -> purlis_core::hookwire::Answer {
     use purlis_core::secrets::seen::NotKept;
     let no = |why: &str| {
-        if !read.kept_at_home {
-            held.values_told().refused_one();
+        match read.kept_at_home {
+            Some(home) => held.values_told().refused_one_kept_by(home),
+            None => held.values_told().refused_one(),
         }
         purlis_core::hookwire::Answer::No {
             why: why.to_owned(),
@@ -551,9 +552,19 @@ pub(crate) fn value_read_in_chat(
 #[derive(Default)]
 pub(crate) struct ValuesTold {
     chats: std::sync::Mutex<Tellers>,
-    /// One was refused that no home keeps: this window does not know every value its chats read
+    /// One was refused that no home there keeps: this window does not know every value its chats read
     /// (#10619).
     refused: std::sync::atomic::AtomicBool,
+    homes: std::sync::Mutex<Homes>,
+}
+
+/// The project's homes, each by when it began (`HomeHolds::since`).
+#[derive(Default)]
+struct Homes {
+    /// The one that holds the project, as it last said.
+    now: Option<u64>,
+    /// The one that alone keeps a value this window refused.
+    alone_keeps_one: Option<u64>,
 }
 
 type Tellers = std::collections::BTreeMap<u32, std::sync::Arc<purlis_core::secrets::seen::Teller>>;
@@ -571,8 +582,36 @@ impl ValuesTold {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
-    /// Whether every value the project's chats told was taken, here or by their home, since it was
-    /// opened here: only then is its home told that it has all this window masks (#10619).
+    /// A value a chat read was not taken here, and the home that began at `home` keeps it: refused,
+    /// once that home has gone ([`Self::home_is`]).
+    fn refused_one_kept_by(&self, home: u64) {
+        let mut homes = self.homes();
+        let is_another = |one: Option<u64>| one.is_some_and(|one| one != home);
+        if is_another(homes.now) || is_another(homes.alone_keeps_one) {
+            self.refused_one();
+        }
+        homes.alone_keeps_one = Some(home);
+    }
+
+    /// **The project's home is the one that began at `home`** (#10619), told before that home is told
+    /// anything of what this window masks. What another alone kept is known to nobody now, and a chat
+    /// that began since may have been handed it.
+    pub(crate) fn home_is(&self, home: u64) {
+        let mut homes = self.homes();
+        homes.now = Some(home);
+        if homes.alone_keeps_one.is_some_and(|kept| kept != home) {
+            self.refused_one();
+        }
+    }
+
+    fn homes(&self) -> std::sync::MutexGuard<'_, Homes> {
+        self.homes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Whether every value the project's chats told was taken, here or by the home there is now, since
+    /// it was opened here: only then is its home told that it has all this window masks (#10619).
     pub(crate) fn kept_all(&self) -> bool {
         !self.refused.load(std::sync::atomic::Ordering::SeqCst)
     }

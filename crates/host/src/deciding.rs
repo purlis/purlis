@@ -42,8 +42,9 @@ pub enum Decided {
     /// The answer where no window is there. The home cannot check something a window may be able
     /// to, and answers as strictly as that asks.
     WithNoWindow(Value),
-    /// The window's, as [`Self::NotMine`], and what it told is masked here from now on (#10619).
-    KeptHere,
+    /// The window's, as [`Self::NotMine`], and what it told is masked here from now on (#10619), for
+    /// as long as this decider goes on, which began then, in milliseconds since 1970.
+    KeptHere(u64),
     /// Not its question, or not a chat it knows: the window's.
     NotMine,
 }

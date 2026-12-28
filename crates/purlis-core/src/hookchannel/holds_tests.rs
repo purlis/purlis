@@ -614,13 +614,13 @@ fn reads_in(asks: &HomeAsks, chat: u32, value: &str) -> bool {
     let read = Ask::VaultValueRead(VaultValueReadAsk {
         chat,
         value: value.to_owned(),
-        kept_at_home: false,
+        kept_at_home: None,
     });
     let read = serde_json::to_value(read).unwrap();
     let decided = asks.telling(|home| home.decide(&read, &Alone));
     // The window is asked too.
     match decided.expect("there is a decider") {
-        purlis_host::Decided::KeptHere => true,
+        purlis_host::Decided::KeptHere(_) => true,
         purlis_host::Decided::NotMine => false,
         other => panic!("{other:?}"),
     }

@@ -88,10 +88,10 @@ pub enum Heard {
         /// host, which is sent [`Replied::Alive`] in its place.
         #[serde(default)]
         tells: bool,
-        /// Whether the chat's home masks the value `ask` tells already ([`Decision::KeptHere`],
-        /// #10619). Unsaid by an older host, which keeps none.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        kept_at_home: bool,
+        /// The home of the chat, where it masks the value `ask` tells already, by when it began
+        /// ([`Decision::KeptHere`], #10619). Unsaid by an older host, which keeps none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_at_home: Option<u64>,
     },
     /// A [`StartedByHand`]. Nothing is replied.
     StartedByHand(StartedByHand),
@@ -576,8 +576,9 @@ pub enum Decision {
     Answered(Answer),
     /// The answer where no window is there to give a better one.
     WithNoWindow(Answer),
-    /// The window's to answer, and what the ask told is masked here from now on (#10619).
-    KeptHere,
+    /// The window's to answer, and what the ask told is masked here from now on (#10619), by the home
+    /// that began then, in milliseconds since 1970.
+    KeptHere(u64),
 }
 
 /// What answers a chat's question in its home, told whether its asker still waits; none for one
@@ -1162,12 +1163,12 @@ impl Relaying {
             Some(Decision::Answered(answer)) => return answer,
             Some(Decision::WithNoWindow(answer)) => {
                 return self
-                    .from_a_window(tokens, connection, ask, false)
+                    .from_a_window(tokens, connection, ask, None)
                     .unwrap_or(answer);
             }
-            Some(Decision::KeptHere) => {
+            Some(Decision::KeptHere(since)) => {
                 return self
-                    .from_a_window(tokens, connection, ask, true)
+                    .from_a_window(tokens, connection, ask, Some(since))
                     .unwrap_or_else(nobody);
             }
             None => {}
@@ -1221,18 +1222,18 @@ impl Relaying {
 
     /// [`Self::answer`], for an ask this host does not answer itself: handed on to the window.
     fn by_the_window(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
-        self.from_a_window(tokens, connection, ask, false)
+        self.from_a_window(tokens, connection, ask, None)
             .unwrap_or_else(nobody)
     }
 
-    /// The window's answer to `ask`, told whether what it tells is `kept_at_home`; none where no
+    /// The window's answer to `ask`, told which home keeps what that tells; none where no
     /// window is there to give one.
     fn from_a_window(
         self: &Arc<Self>,
         tokens: &ChatTokens,
         connection: u64,
         mut ask: Ask,
-        kept_at_home: bool,
+        kept_at_home: Option<u64>,
     ) -> Option<Answer> {
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
@@ -1591,7 +1592,7 @@ impl Relaying {
             ask,
             alive: false,
             tells: false,
-            kept_at_home: false,
+            kept_at_home: None,
         };
         let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
             nobody_took(value);

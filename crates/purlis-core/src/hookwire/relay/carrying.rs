@@ -299,7 +299,7 @@ impl Relaying {
             ask,
             alive: false,
             tells: false,
-            kept_at_home: false,
+            kept_at_home: None,
         }) else {
             return Came::Waits;
         };
