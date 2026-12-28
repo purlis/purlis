@@ -429,6 +429,25 @@ describe("each alert in the Inbox", () => {
     expect(await screen.findByRole("tab", { name: /Saving/ })).toBeInTheDocument();
   });
 
+  it("says an open resolve at once, and since when only once that is a day", async () => {
+    rows = [
+      {
+        severity: "bad",
+        subject: "open resolve",
+        detail: "a resolve is open, and every save waits with it",
+        workspaces: [],
+        since: Math.floor(Date.now() / 1000) - 60,
+        way: { kind: "open-resolve", files: 1 },
+      },
+    ];
+    const said = row(await drawer(), "open-resolve");
+    expect(said).toHaveTextContent("Resolve open");
+    expect(said).toHaveTextContent(
+      "1 file waits in the resolve folder, and every save waits with it. Finish or abort it in Saving.",
+    );
+    expect(said).not.toHaveTextContent("since");
+  });
+
   it("has one entry for a held file, a decision for a guess and a problem for a key", async () => {
     const held = (path: string, severity: string, detail: string): AlertRow => ({
       severity,

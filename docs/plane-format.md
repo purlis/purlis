@@ -389,6 +389,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`save-branch.json`](#save-branchjson)
   - [`save-journal.jsonl`](#save-journaljsonl)
   - [`not-a-secret.json`](#not-a-secretjson)
+  - [`keys-told.json`](#keys-toldjson)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
   - [`skills-deleted-gone/<commit>-<digest>`](#skills-deleted-gonecommit-digest)
@@ -6896,7 +6897,8 @@ always does. Two differences show (#1413):
   remote's, as TOML; empty otherwise) and `at` (epoch seconds: when the person opened it). Since
   #10581 also `made` (each conflicted path with the SHA-256 of the file as purlis left it),
   `remade` (epoch seconds: when purlis last made the folder again, or `null`) and `waits_on` (the
-  held-back paths that stopped the last Continue). A record without them reads as before: with no
+  held-back paths that stopped the last Continue), and `chats` (the lasting ids of the chats started
+  to settle it that are still open: while there is one, the folder is not made again). A record without them reads as before: with no
   `made`, the folder is never made again.
 - **Status:** **internal** — what the window's Resolve holds about the resolve folder it cut
   (#5824 F7, D2). Written once the folder is ready, read by the standing, Continue, Skip and
@@ -9948,6 +9950,17 @@ rewritten.
   window, with `rewrite::replace`.
 - **Git:** gitignored (under `/.charter/`).
 
+### `keys-told.json`
+- **Format:** a JSON array of the held keys the person was told of: `path` (the file, from the top
+  of the project), `kind` (what kind of key, in words) and `nth` (which one of that kind in the
+  file, from 1). Never the value, nor a hash of it.
+- **Status:** **internal**. A key a save holds back is told once while it is held (ADR 0141, #10580),
+  restarts included. One no longer held is taken out, so held again it is told again. Deleted ⇒ each
+  key still held is told once more.
+- **Tier:** Clone state — what this machine was told.
+- **Written by:** `app/src-tauri/src/heldkeys.rs`, with `rewrite::replace`.
+- **Git:** gitignored (under `/.charter/`).
+
 ### `save-journal.jsonl`
 - **Format:** JSON Lines, one object per save attempt, appended. Capped at the newest 500
   lines.
@@ -10013,7 +10026,8 @@ rewritten.
   root untouched, and the folder is found again on the next start. Chats go on writing at the
   root meanwhile; `reset --keep` refuses rather than overwrite a file one changed, and says
   which. When a fetch finds the remote has moved, purlis makes the folder again in place while
-  nothing in it was edited; with an edit in it the folder is kept as it is, and Continue commits
+  nothing in it was edited and no chat started to settle it is open; otherwise the folder is kept
+  as it is, and Continue commits
   that work before it brings the newer commits in (ADR 0141, #10581). Where a save made at the
   root meanwhile changes the lines that were settled, Continue makes the folder again from that
   save and the settled merge (ADR 0051, noted 2026-12-28).

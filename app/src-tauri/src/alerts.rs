@@ -64,7 +64,7 @@ pub(crate) enum AlertWay {
     OpenProject { path: String },
     /// The project's Saving view, where a save is resolved.
     Saving,
-    /// **A resolve open for a day** (#10581): the Saving view, where it is finished or aborted.
+    /// **An open resolve** (#10581): the Saving view, where it is finished or aborted.
     /// `files` still conflict in it, and the row's `since` is when it was opened.
     OpenResolve { files: u32 },
     /// **A save's red request** (`save-request-red`; the operator's rulings P1 and P2,
@@ -194,29 +194,24 @@ fn beside_the_indicator(alert: &alerts::Alert) -> Option<alerts::Alert> {
 /// caught is said at once: that save never goes through without somebody.
 const BLOCKED_FOR: f64 = 600.0;
 
-/// How long a resolve may stay open before the Inbox says so, once (D2.5, #10581).
-const RESOLVE_OPEN_FOR: u64 = 24 * 60 * 60;
-
-/// What the Inbox calls a resolve left open.
+/// What the Inbox calls an open resolve.
 pub(crate) const OPEN_RESOLVE: &str = "open resolve";
 
-/// **The Inbox's alert for a resolve opened at `at`**, in seconds since the epoch, once it has
-/// been open for [`RESOLVE_OPEN_FOR`]: every save waits with it.
-fn resolve_open(files: usize, at: u64, now: f64) -> Option<AlertRow> {
+/// **The Inbox's alert for a resolve opened at `at`**, in seconds since the epoch: at once, since
+/// no save reaches the team while it is open. The window says since when once that is a day.
+fn resolve_open(files: usize, at: u64) -> AlertRow {
     #[allow(clippy::cast_precision_loss)]
     let since = at as f64;
-    #[allow(clippy::cast_precision_loss)]
-    let long = RESOLVE_OPEN_FOR as f64;
-    (now - since >= long).then(|| AlertRow {
+    AlertRow {
         severity: "bad".to_owned(),
         subject: OPEN_RESOLVE.to_owned(),
-        detail: "a resolve is still open, and every save waits with it".to_owned(),
+        detail: "a resolve is open, and every save waits with it".to_owned(),
         workspaces: Vec::new(),
         since: Some(since),
         way: AlertWay::OpenResolve {
             files: u32::try_from(files).unwrap_or(u32::MAX),
         },
-    })
+    }
 }
 
 /// What the Inbox calls a held file, and what it calls a value marked *Not a secret*.
@@ -412,10 +407,10 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
         way: AlertWay::Saving,
     };
     let why = standing.blocked.as_deref()?;
-    // An open resolve is the person's own press, under way: said once it was left for a day.
+    // An open resolve is said at once: until it is done, nothing saved here reaches the team.
     if standing.stopped_by == Some(planegit::RESOLVING) {
         return planegit::resolve::resolving(root)
-            .and_then(|open| resolve_open(standing.conflicts.len(), open.at, now));
+            .map(|open| resolve_open(standing.conflicts.len(), open.at));
     }
     // Otherwise from when the cause began, read from the cause itself: the push record for a
     // conflict or a stranded push, the journal line that recorded a branch mismatch. No cause

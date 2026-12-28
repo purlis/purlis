@@ -2397,6 +2397,10 @@ impl Held {
         }
         let ended = id.filter(|id| !self.chats.id_is_open(id));
         self.dispatch_grants.chat_closed(session, ended.as_deref());
+        // One set to sleep comes back to the files it read, so it keeps its resolve.
+        if let Some(id) = ended.as_deref().filter(|_| !hibernated) {
+            crate::savefix::chat_closed(&self.root, id);
+        }
         // What it asked for and waited on goes with it, and so does how it was taken to run:
         // a chat started again in its place is marked afresh.
         self.held_dispatches.forget(session);

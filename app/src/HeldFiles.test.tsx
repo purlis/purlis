@@ -263,6 +263,17 @@ describe("a file the save holds back", () => {
     expect(screen.queryByRole("button", { name: /Not a secret/ })).toBeNull();
   });
 
+  it("says which press is at work, and turns the others off without dropping the keyboard", async () => {
+    mockIPC(() => new Promise(() => undefined));
+    draw([NOTE, file("other.md", [{ ...GUESS, mark: "mark-other" }])]);
+    const [pressed, other] = screen.getAllByRole("button", { name: "Not a secret" });
+    await userEvent.click(pressed);
+    await waitFor(() => expect(other).toHaveAttribute("aria-disabled", "true"));
+    expect(pressed).toHaveFocus();
+    expect(pressed).toHaveAttribute("data-pending");
+    expect(other).not.toHaveAttribute("data-pending");
+  });
+
   it("turns the answer off, with why, in a project that is read-only", async () => {
     const asked = core();
     draw([NOTE], { off: "This project is read-only." });

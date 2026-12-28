@@ -7286,7 +7286,7 @@ export type AlertWay =
 /**  The project's Saving view, where a save is resolved. */
 { kind: "saving" } | 
 /**
- *  **A resolve open for a day** (#10581): the Saving view, where it is finished or aborted.
+ *  **An open resolve** (#10581): the Saving view, where it is finished or aborted.
  *  `files` still conflict in it, and the row's `since` is when it was opened.
  */
 { kind: "open-resolve"; files: number } | 

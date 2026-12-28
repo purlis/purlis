@@ -162,6 +162,10 @@ export function HeldFiles({
   const answerLabel = (found: SecretFound) =>
     asksTwice(found) ? `${NOT_A_SECRET}…` : NOT_A_SECRET;
 
+  /** The press at work says so; every other one waits for it, as for a save. */
+  const atWork = (found: SecretFound) => sending === found.mark;
+  const waits = (found: SecretFound) => !atWork(found) && (busy || sending !== undefined);
+
   const drawn = (one: SecretAt) => {
     const [only, ...others] = one.findings;
     const gone = settled[one.path] ?? [];
@@ -173,7 +177,8 @@ export function HeldFiles({
       fixes.push({
         label: answerLabel(only),
         onPress: () => answer(one.path, only),
-        busy: busy || sending !== undefined,
+        pending: atWork(only),
+        unavailable: waits(only),
         off,
       });
     const ago = heldAgo(one, clockNow());
@@ -207,7 +212,9 @@ export function HeldFiles({
                     size="sm"
                     aria-label={`${answerLabel(found)}: ${found.line === null ? "no line" : `line ${found.line}`}`}
                     onPress={() => answer(one.path, found)}
-                    isDisabled={busy || sending !== undefined || off !== undefined}
+                    pending={atWork(found)}
+                    unavailable={waits(found)}
+                    isDisabled={off !== undefined}
                     tooltip={off}
                   >
                     {answerLabel(found)}

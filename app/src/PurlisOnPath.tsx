@@ -61,7 +61,7 @@ export function OnPathControl({ ids, state }: { ids: RowIds; state: OnPath }) {
         <p className="ui-setting-help ui-text-secondary">{codeSpans(standing.unavailable)}</p>
       ) : (
         <>
-          <Button aria-disabled={busy || undefined} onPress={() => void (busy || installOnPath())}>
+          <Button pending={busy} onPress={() => void installOnPath()}>
             {INSTALL}
           </Button>
           {busy && <p className="ui-setting-help ui-text-secondary">Waiting for macOS…</p>}

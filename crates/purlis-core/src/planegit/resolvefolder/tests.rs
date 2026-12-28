@@ -652,6 +652,7 @@ fn a_newer_commit_that_changes_the_settled_lines_opens_a_new_resolve_with_the_re
 fn a_save_here_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resolution_in_it() {
     let two = conflicting();
     cut(&two.mine, "release").unwrap();
+    given_to(&Claim::of(&two.mine).unwrap(), &two.mine, "chat-a").unwrap();
     write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
     write(
         &two.mine,
@@ -670,6 +671,8 @@ fn a_save_here_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resol
     let marked = read(&folder(&two.mine), "shared.md");
     assert!(marked.contains("one, both"), "{marked}");
     assert!(marked.contains("one, mine again"), "{marked}");
+    assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-a"]);
+    let_go_by(&two.mine, "chat-a", Duration::ZERO);
 
     // The remote moves before anybody edits it: what was settled is still in it.
     remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
@@ -724,6 +727,56 @@ fn a_resolve_folder_nobody_edited_is_made_again_when_the_remote_moves() {
         carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
         Settled::Replayed
     );
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
+/// A chat reads the files before it writes any, so an open one keeps the folder it was handed.
+#[test]
+fn a_resolve_folder_a_chat_was_started_for_is_kept_until_that_chat_closes() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    for chat in ["chat-a", "chat-b", "chat-a"] {
+        let claim = Claim::of(&two.mine).unwrap();
+        given_to(&claim, &two.mine, chat).unwrap();
+    }
+    let given = resolving(&two.mine).unwrap();
+    assert_eq!(given.chats, ["chat-a", "chat-b"]);
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+    follow(&two.mine);
+    assert_eq!(resolving(&two.mine).unwrap(), given);
+    assert!(!folder(&two.mine).join("newer.md").exists());
+    assert_eq!(newer(&two.mine), 1, "and it is said to be out of date");
+
+    // One of the two is still at it, and a chat it was not given to changes nothing.
+    let_go_by(&two.mine, "chat-a", Duration::ZERO);
+    let_go_by(&two.mine, "chat-c", Duration::ZERO);
+    follow(&two.mine);
+    assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-b"]);
+    assert_eq!(newer(&two.mine), 1);
+
+    let_go_by(&two.mine, "chat-b", Duration::ZERO);
+    follow(&two.mine);
+    assert_eq!(read(&folder(&two.mine), "newer.md"), "newer\n");
+    assert_eq!(newer(&two.mine), 0);
+}
+
+/// With the chat still open, Continue brings the newer commits in after what it settled.
+#[test]
+fn a_folder_kept_for_its_chat_still_continues_with_the_newer_commits() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    given_to(&Claim::of(&two.mine).unwrap(), &two.mine, "chat-a").unwrap();
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+    follow(&two.mine);
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
     assert_eq!(read(&two.mine, "newer.md"), "newer\n");
 }
 

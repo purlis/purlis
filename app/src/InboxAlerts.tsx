@@ -23,7 +23,7 @@ import { Notice, type NoticeAction } from "./Notice";
 import { RequestMerge } from "./SavingMerge";
 import { projectThemeChanged } from "./projectTheme";
 import { clockNow } from "./rowClock";
-import { tellSaved, whenSaid, whileSaving } from "./saving";
+import { openForADay, tellSaved, whenSaid, whileSaving } from "./saving";
 import {
   sayAboutThisMachine,
   THEME_FOLDER_OFFERED,
@@ -296,7 +296,7 @@ function ThisProject({
               reread={does.reread}
             />
           );
-        // A resolve left open for a day (#10581).
+        // An open resolve (#10581).
         if (way.kind === "open-resolve")
           return (
             <OpenResolveRow
@@ -517,11 +517,11 @@ function NotASecretRow({
   );
 }
 
-/** The cause of the Notice about a resolve left open, the kind Notices groups it by. */
+/** The cause of the Notice about an open resolve, the kind Notices groups it by. */
 export const OPEN_RESOLVE_CAUSE = "open-resolve";
 
 /**
- * **A resolve open for a day** (#10581): one entry, however long it stays, with its age from when
+ * **An open resolve** (#10581): one entry, however long it stays, with its age from when
  * it was opened. It goes when the resolve is finished or aborted, in the Saving view.
  */
 function OpenResolveRow({
@@ -533,22 +533,25 @@ function OpenResolveRow({
   since?: number | null;
   onOpenSaving: () => void;
 }) {
+  const long = since != null && openForADay(since, clockNow());
+  const one = files === 1;
+  const count = one ? "1 file" : `${files} files`;
+  const now =
+    files === 0 ? "A resolve is open" : `${count} ${one ? "waits" : "wait"} in the resolve folder`;
   const waited =
     files === 0
       ? "A resolve has been open"
-      : files === 1
-        ? "1 file has waited in the resolve folder"
-        : `${files} files have waited in the resolve folder`;
-  const when = since == null ? "" : ` since ${whenSaid(since, new Date(clockNow()))}`;
+      : `${count} ${one ? "has" : "have"} waited in the resolve folder`;
+  const says = long ? `${waited} since ${whenSaid(since, new Date(clockNow()))}` : now;
   return (
     <Notice
       cause={OPEN_RESOLVE_CAUSE}
       tone="trouble"
-      label="Resolve still open"
+      label={long ? "Resolve still open" : "Resolve open"}
       since={since}
       link={{ label: "Go to Saving", onPress: onOpenSaving }}
     >
-      {`${waited}${when}, and every save waits with ${files > 1 ? "them" : "it"}. Finish or abort it in Saving.`}
+      {`${says}, and every save waits with ${files > 1 ? "them" : "it"}. Finish or abort it in Saving.`}
     </Notice>
   );
 }

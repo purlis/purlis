@@ -39,6 +39,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +164,9 @@ pub struct Resolving {
     /// too. The standing says which are still held.
     #[serde(default)]
     pub waits_on: Vec<String>,
+    /// The lasting ids of the chats started to settle it that are still open ([`given_to`]).
+    #[serde(default)]
+    pub chats: Vec<String>,
 }
 
 /// A settings key both sides changed, each its own way, with both values as TOML writes them.
@@ -231,6 +235,11 @@ pub fn resolving(root: &Path) -> Option<Resolving> {
         Open::Resolving(resolving) => Some(*resolving),
         Open::None | Open::NotOurs(_) => None,
     }
+}
+
+/// [`resolving`], or what a press says where there is none.
+fn resolving_or_why(root: &Path) -> Result<Resolving, String> {
+    resolving(root).ok_or_else(|| NONE_OPEN.to_owned())
 }
 
 /// What the plane at `root` has of a resolve.
@@ -327,12 +336,17 @@ fn lacks(root: &Path, resolving: &Resolving) -> u32 {
 /// folder nobody has edited is made again from the latest commits, in place, so a terminal open
 /// there stays in it. Where those commits leave nothing to settle, the folder goes, and the next
 /// save brings them in. One with an edit is kept as it is ([`newer`]), and so is one that holds
-/// what was settled in the folder before it.
+/// what was settled in the folder before it, and one a chat was started to settle, for as long as
+/// that chat is open: it may have read the files and written none yet.
 pub(super) fn follow(root: &Path) {
     let Some(held) = resolving(root) else {
         return;
     };
-    if lacks(root, &held) == 0 || holds_a_settled_merge(root, &held) || !untouched(root, &held) {
+    if !held.chats.is_empty()
+        || lacks(root, &held) == 0
+        || holds_a_settled_merge(root, &held)
+        || !untouched(root, &held)
+    {
         return;
     }
     let Ok(merge) = Merge::of(root, &held.target) else {
@@ -364,6 +378,36 @@ pub(super) fn follow(root: &Path) {
         clear(root);
     }
     super::touch(root);
+}
+
+/// **A chat was started to settle the open resolve**, by its lasting id: from now until
+/// [`let_go_by`], [`follow`] leaves the folder as that chat reads it. Under the caller's [`Claim`],
+/// taken before the chat starts, so the folder is never made again between the two.
+pub fn given_to(_claim: &Claim, root: &Path, chat: &str) -> Result<(), String> {
+    let mut held = resolving_or_why(root)?;
+    if held.chats.iter().any(|one| one == chat) {
+        return Ok(());
+    }
+    held.chats.push(chat.to_owned());
+    write_record(root, &held)
+}
+
+/// The chat of the lasting id `chat` closed: where it was started to settle the open resolve, the
+/// next fetch may make the folder again. Waits up to `bound` for a save that is running; one that
+/// runs longer leaves the folder kept, which loses nobody's work.
+pub fn let_go_by(root: &Path, chat: &str, bound: Duration) {
+    let given = |held: &Resolving| held.chats.iter().any(|one| one == chat);
+    if !resolving(root).is_some_and(|held| given(&held)) {
+        return;
+    }
+    let Some(_claim) = Claim::within(root, bound) else {
+        return;
+    };
+    // Read again under the claim: a Continue may have made another folder since.
+    if let Some(mut held) = resolving(root).filter(given) {
+        held.chats.retain(|one| one != chat);
+        let _ = write_record(root, &held);
+    }
 }
 
 /// Whether the side merged in is one settled here and not the remote's own: making the folder
@@ -630,6 +674,7 @@ fn filled(
             remade,
             made,
             waits_on: Vec::new(),
+            chats: Vec::new(),
         },
     )
 }
@@ -892,7 +937,13 @@ fn settled_against_newer(
         &["update-ref", &format!("refs/heads/{BRANCH}"), &merge.ours],
         WRITE,
     ))
-    .and_then(|()| filled(root, &resolving.target, &merge, resolving.at, None));
+    .and_then(|()| filled(root, &resolving.target, &merge, resolving.at, None))
+    .and_then(|()| {
+        // The chat that settles it may go on in the folder.
+        let mut made = resolving_or_why(root)?;
+        made.chats.clone_from(&resolving.chats);
+        write_record(root, &made)
+    });
     if let Err(why) = made {
         // Half made, so it goes; what was settled is a commit, and is named.
         clear(root);
