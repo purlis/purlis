@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798432322000,
+  "lastUpdate": 1798433324711,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89796,6 +89796,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1558815,
             "unit": "ms",
             "extra": "median of 5 runs: 100.847, 100.969, 101.156, 101.342, 102.717 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dce4cc6ff9cba72cee41a27fdbaaed9a6dcfc10f",
+          "message": "A route's used-by names a process, not only a pid (#10781) (#10819)\n\nThe note of a chat's program on its route and wiring folders holds when\nthat process started and in which boot, as the host record does, so a pid\ngiven to another process keeps no dead folder. It is written only in\nfolders the next host would take over, and through no link. A test holds\nthat update notes are forgotten by a gone folder's whole path.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T02:59:47Z",
+          "tree_id": "25ca16659b097d62fa3e067c2822687dca21261f",
+          "url": "https://github.com/purlis/purlis/commit/dce4cc6ff9cba72cee41a27fdbaaed9a6dcfc10f"
+        },
+        "date": 1798433303709,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5191905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.510, 0.519, 0.519, 0.519, 0.531 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2307295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.160, 16.218, 16.231, 16.239, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.73883950000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.805, 100.451, 100.739, 101.479, 101.966 ms"
           }
         ]
       }
