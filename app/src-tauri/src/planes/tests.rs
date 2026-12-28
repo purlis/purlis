@@ -10535,7 +10535,7 @@ fn a_line_for_an_empty_prompt_is_typed_where_the_prompt_is_empty_as_its_turn_com
 }
 
 #[test]
-fn a_line_for_an_empty_prompt_is_not_typed_where_a_key_came_before_its_turn() {
+fn a_line_for_an_empty_prompt_is_typed_only_where_it_is_still_empty_as_its_turn_comes() {
     use crate::smartclose::NotEmpty;
     use purlis_core::dispatched::InPrompt;
     let dir = tempfile::tempdir().expect("a directory");
@@ -10558,7 +10558,7 @@ fn a_line_for_an_empty_prompt_is_not_typed_where_a_key_came_before_its_turn() {
 }
 
 #[test]
-fn a_line_for_an_empty_prompt_is_not_typed_while_keys_followed_wait_behind_it() {
+fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_way() {
     use crate::smartclose::NotEmpty;
     let dir = tempfile::tempdir().expect("a directory");
     let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
