@@ -31,6 +31,7 @@ use tokio::io::duplex;
 const PROJECT: &str = "01J9PRJCT00000000000000000";
 const PATIENCE: Duration = Duration::from_secs(5);
 const CHAT: u32 = 3;
+const MASKED: &str = "Run a command: ****";
 
 static HELD: std::sync::LazyLock<Credentials> =
     std::sync::LazyLock::new(|| Credentials::mint().unwrap());
@@ -58,6 +59,23 @@ impl Home {
     /// The hook of `ask` went away unanswered.
     fn withdraws(&self, ask: &str) {
         self.asks.lock().unwrap().retain(|one| one.ask != ask);
+        self.tell();
+    }
+
+    /// `ask` is a mask from now on, as the home stopped relying on what it masks.
+    fn masks(&self, ask: &str) {
+        for one in self
+            .asks
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|one| one.ask == ask)
+        {
+            one.says = MASKED.into();
+            for choice in &mut one.choices {
+                choice.in_the_window = choice.allows;
+            }
+        }
         self.tell();
     }
 
@@ -282,6 +300,33 @@ async fn of_two_clients_that_answer_at_once_the_first_wins_and_the_other_is_told
         "approval"
     };
     assert_eq!(lost, AskOutcome::AnsweredElsewhere { by: first.into() });
+}
+
+#[tokio::test]
+async fn an_ask_masked_with_no_window_is_a_mask_to_every_client_and_an_older_allow_is_refused() {
+    let project = tempfile::tempdir().unwrap();
+    let (host, home, window) = a_host(project.path()).await;
+    goes(window).await;
+    home.raises("A");
+    let (shell, mut heard) = linked(&host, Scope::Approval).await;
+    let whole = read(&shell, &mut heard).await;
+
+    home.masks("A");
+    let (other, mut told) = linked(&host, Scope::Approval).await;
+    for snapshot in [
+        read(&shell, &mut heard).await,
+        read(&other, &mut told).await,
+    ] {
+        assert_eq!(snapshot.asks[0].shown.says, MASKED);
+    }
+    // Given on what the client saw before.
+    let answered = answers(&shell, &whole, "allow").await;
+
+    let AskOutcome::Changed { ask: Some(now) } = answered.outcome else {
+        panic!("it was given on another ask: {answered:?}");
+    };
+    assert_eq!(now.shown.says, MASKED);
+    assert!(home.given().is_empty(), "no answer reached the hook");
 }
 
 #[tokio::test]

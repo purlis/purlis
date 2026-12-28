@@ -27,6 +27,7 @@ chat may repeat, so only a window allowed an ask (#10619, under #10606).*
   whole. A home that reads vaults itself (#10630) settles it there.
 
 **Not yet:** no exit of today's desktop app leaves its chats running and says a last word. Quit goes
-to the background while a paired device needs the host, and Stop ends the chats. So a client's Allow
-with no window at all is what the home does once an exit leaves them. A window that is open still
-takes a chat's ask first. It becomes a client of the home in the last part of #10619.
+to the background while a paired device needs the host, and Stop ends the chats. The app starts
+to say it with #10607, where the window closes and the chats keep running, and from then on a
+client's Allow works with no window at all. A window that is open still takes a chat's ask first. It
+becomes a client of the home in a later part of #10619, and the cool-off is read there in the last.
