@@ -4359,3 +4359,37 @@ fn a_waiting_tasks_report_keeps_every_field_a_newer_build_put_in_its_record() {
     assert_eq!(added["report"]["text"], "Fixed again.");
     assert_eq!(now, newer);
 }
+
+#[test]
+fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_names() {
+    let (_dir, root) = project();
+    let mut opening = a_handoff();
+    opening.place.worktree = Some(Worktree {
+        repo: "app".to_owned(),
+        piece: "check-prod".to_owned(),
+        branch: Some("check-prod".to_owned()),
+        there_before: false,
+        removed: None,
+        kept: Vec::new(),
+        rest: Default::default(),
+    });
+    let record = open(&root, opening, at("2026-10-01T10:00:00Z")).unwrap();
+
+    let ending = ended_reporting(
+        &record,
+        Outcome::Blocked,
+        "no access",
+        Some("pushed to branch main"),
+        None,
+    );
+
+    let report = ending.report.unwrap();
+    assert_eq!(report.outcome, Outcome::Blocked);
+    assert_eq!(report.text, "no access");
+    assert_eq!(
+        report.changed.said.as_deref(),
+        Some("pushed to branch main")
+    );
+    assert_eq!(report.changed.branch.as_deref(), Some("check-prod"));
+    assert_eq!(ending.usage, None);
+}
