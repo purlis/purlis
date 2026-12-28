@@ -1128,6 +1128,57 @@ mod tests {
         assert!(!file_in(dir.path()).exists());
     }
 
+    /// Q-M10 and R-126: a line purlis can't read may be a branch's newest push, so no older line
+    /// is taken for it. A push recorded after the damage is the newest again.
+    #[test]
+    fn a_merge_is_no_chats_while_the_newest_line_of_its_branch_may_be_one_that_does_not_read() {
+        let stands = |dir: &Path| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch: "cut",
+                sha: &"a".repeat(40),
+                request: Some(7),
+                base_ref: Some("main"),
+            };
+            matches!(
+                merge_standing(dir, Some(PROJECT), "a", &head, &|_| None),
+                Standing::Own(_)
+            )
+        };
+        let push = |dir: &Path, branch: &str| {
+            record_via(dir, PROJECT, "a", &[made(branch)], Some(Via::Route)).unwrap();
+        };
+        let host_reported = format!(
+            r#"{{"project_id":"{PROJECT}","chat":"b","host":"github.com","repo":"o/r","repo_id":7,"branch":"cut","tip":"{}","via":"host"}}"#,
+            "a".repeat(40)
+        );
+        let no_repo_id = format!(
+            r#"{{"project_id":"{PROJECT}","chat":"b","host":"github.com","repo":"o/r","branch":"cut","tip":"{}"}}"#,
+            "a".repeat(40)
+        );
+        for (what, line) in [
+            ("a line cut short", r#"{"project_id":"01J00000"#),
+            ("not JSON", "not json"),
+            ("a push reported by a native host", &host_reported),
+            ("a line with no repo id", &no_repo_id),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            push(dir.path(), "cut");
+            assert!(stands(dir.path()), "{what}: as it was");
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(file_in(dir.path()))
+                .unwrap();
+            writeln!(file, "{line}").unwrap();
+            assert!(!stands(dir.path()), "{what}");
+            push(dir.path(), "other");
+            assert!(!stands(dir.path()), "{what}, then another branch's push");
+            push(dir.path(), "cut");
+            assert!(stands(dir.path()), "{what}, then its own next push");
+        }
+    }
+
     #[test]
     fn a_name_is_held_by_another_while_another_chats_record_of_it_stands() {
         let dir = tempfile::tempdir().unwrap();

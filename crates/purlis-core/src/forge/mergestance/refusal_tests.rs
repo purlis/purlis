@@ -58,3 +58,88 @@ fn a_merge_refused_for_a_waiting_policy_says_it_isnt_accepted_until_the_person_a
     let held = refused_merge_said(PolicyMergeStance::of(root.path(), None));
     assert!(held.contains("isn't allowed by `guards.merge`"), "{held}");
 }
+
+/// §3.1's first row (R-136): each way the route runs `guards.merge` as `enforce` holds a merge of
+/// the chat's own head, pinned to it, for the person. The first is a project on the default
+/// `watch`, which never opted in.
+#[test]
+fn a_chats_own_head_waits_for_the_person_wherever_the_route_enforces_merges() {
+    let (root, _home) = app_plane("[policy]\ntemplate = \"watch\"\n");
+    press(root.path());
+    let carried =
+        |chain: Option<&str>| own_head_is_carried(PolicyMergeStance::of(root.path(), chain));
+    assert!(!carried(None), "watch, with no opt-in");
+    commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
+    assert!(!carried(None), "opted in, not accepted");
+    press(root.path());
+    assert!(carried(None), "accepted");
+    let strict = enforcement::Resolved::strict().spelled();
+    assert!(!carried(Some(&strict)), "the chat's chain");
+    commit(root.path(), "[policy]\nguards.merge = \"enforce\"\n");
+    assert!(!carried(None), "the file's word");
+}
+
+/// Whether the route of `stance` sends a merge of request 7 of `acme/app`, whose head the forge
+/// keeps and the chat pushed itself, pinned to it.
+fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
+    use crate::forge::proxy::{
+        AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
+        ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, RequestHead,
+        TokenKind,
+    };
+    struct Signed;
+    impl CredentialSource for Signed {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Ok(Credential {
+                token_kind: TokenKind::Oauth,
+                secret: crate::secrets::keyring::Secret::new("a-token".to_owned()),
+                account: None,
+            })
+        }
+    }
+    struct Seven;
+    impl ObjectRepo for Seven {
+        fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
+            None
+        }
+        fn pull_head(&self, _: Kind, _: &str, _: u16, _: PullRef<'_>) -> Option<PullHead> {
+            Some(PullHead {
+                repo: "acme/app".to_owned(),
+                branch: "mine".to_owned(),
+                oid: "1".repeat(40),
+                deletes_on_merge: Some(false),
+                number: Some(7),
+                base_ref: Some("main".to_owned()),
+            })
+        }
+    }
+    let proxy = ForgeProxy::new(Box::new(Signed), Box::new(Seven))
+        .with_merge_stance(std::sync::Arc::new(stance));
+    let chat = ChatId::new("chat-1");
+    let pin = "1".repeat(40);
+    let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
+        .expect("a repo")
+        .with_own_branches(&[("mine", &pin)]);
+    let sentinel = proxy.enrol(&chat, vec![repo]);
+    let head = RequestHead::new(
+        "PUT",
+        "api.github.com",
+        443,
+        "/repos/acme/app/pulls/7/merge",
+    );
+    let out = proxy.handle(
+        &chat,
+        &Inbound {
+            head: &head,
+            headers: &[
+                (
+                    "Authorization".to_owned(),
+                    format!("Bearer {}", sentinel.expose()),
+                ),
+                ("Content-Type".to_owned(), "application/json".to_owned()),
+            ],
+            body: format!(r#"{{"sha":"{pin}"}}"#).as_bytes(),
+        },
+    );
+    matches!(out, Outcome::Forward(_))
+}

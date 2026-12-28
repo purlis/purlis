@@ -5537,10 +5537,28 @@ fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for()
     assert!(scene.routes.is_live("job-1"));
 }
 
-/// Chat `chat` enqueues pull request 7 of `acme/app`, whose head is `task/work` at `1` * 40 and
-/// goes once merged, pinned to it, under `guards.merge` = `log`: through a proxy that reads who
-/// owns a head as a route of the app does ([`owning_by_the_record`]).
+/// Chat `chat` enqueues pull request 7 of `acme/app`, whose head is `task/work` at `1` * 40,
+/// pinned to it, under `guards.merge` = `log`: through a proxy that reads who owns a head as a
+/// route of the app does ([`owning_by_the_record`]), and the same whether the forge deletes the
+/// head once merged or keeps it.
 fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outcome {
+    let [deleted, kept] =
+        [true, false].map(|deletes| enqueue_where_the_forge(deletes, recorded, project, chat));
+    assert_eq!(
+        matches!(kept, Outcome::Forward(_)),
+        matches!(deleted, Outcome::Forward(_)),
+        "a kept head is held to what a deleted one is: {kept:?}, {deleted:?}"
+    );
+    deleted
+}
+
+/// [`enqueue_as`], on a forge that `deletes` the head once merged or keeps it.
+fn enqueue_where_the_forge(
+    deletes: bool,
+    recorded: &Arc<FakeRecorded>,
+    project: &Path,
+    chat: &str,
+) -> Outcome {
     use purlis_core::forge::proxy::{
         CredentialError, CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef,
     };
@@ -5554,7 +5572,9 @@ fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outco
             })
         }
     }
-    struct Seven;
+    struct Seven {
+        deletes: bool,
+    }
     impl ObjectRepo for Seven {
         fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
             (id == "PR_7").then(|| Node::new("acme/app", "PullRequest"))
@@ -5564,7 +5584,7 @@ fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outco
                 repo: "acme/app".to_owned(),
                 branch: "task/work".to_owned(),
                 oid: "1".repeat(40),
-                deletes_on_merge: Some(true),
+                deletes_on_merge: Some(self.deletes),
                 number: Some(7),
                 base_ref: Some("main".to_owned()),
             })
@@ -5576,7 +5596,9 @@ fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outco
     );
     let recorded: Arc<dyn Recorded> = recorded.clone();
     let proxy = owning_by_the_record(
-        ForgeProxy::new(Box::new(Signed), Box::new(Seven)).with_merge_stance(Arc::new(stance)),
+        ForgeProxy::new(Box::new(Signed), Box::new(Seven { deletes }))
+            .with_held(Box::new(Asked))
+            .with_merge_stance(Arc::new(stance)),
         &recorded,
         project,
         chat,
@@ -5611,6 +5633,192 @@ fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outco
             body: body.as_bytes(),
         },
     )
+}
+
+/// The person is asked, and that is all the chat is told of it.
+struct Asked;
+impl HeldSink for Asked {
+    fn ask(&self, _: &ChatId, _: &purlis_core::heldact::Requested) -> String {
+        "asked".to_owned()
+    }
+}
+
+/// The project's held acts are asked of [`Asked`].
+struct AskedHere;
+impl HeldSinks for AskedHere {
+    fn sink(&self, _: &Path, _: Arc<dyn SessionOfRun>) -> Option<Box<dyn HeldSink>> {
+        Some(Box::new(Asked))
+    }
+    fn push_gate(
+        &self,
+        _: &Path,
+        _: Arc<dyn SessionOfRun>,
+        _: Arc<ForgeProxy>,
+    ) -> Option<Arc<dyn PushGate>> {
+        None
+    }
+}
+
+/// R-017: a chat on a runner, or on a native host, whose merges reach this desktop by the same
+/// forward, has every merge held, and is told that is why. A merge refused for its own shape is
+/// told of that alone, and a chat on this desktop is told nothing of runners.
+#[test]
+fn a_merge_by_a_chat_on_a_runner_is_held_and_says_that_is_why() {
+    const WHY: &str = " Held whatever `guards.merge` says: this chat runs on a runner or a native \
+                       host, where purlis carries no merge without the person.";
+    let stubs = Seams::stubs();
+    let scene = Scene::made(
+        None,
+        stubs.pin,
+        Arc::new(|project, floors| {
+            Arc::new(purlis_core::forge::mergestance::PolicyMergeStance::for_chat(project, floors))
+        }),
+        Arc::new(AskedHere),
+        stubs.protection,
+    );
+    scene.listener.no_socket.store(true, Ordering::SeqCst);
+    lock(&scene.pairing.runs).insert("run-r".to_owned(), PathBuf::from("/p/one"));
+    let RunnerForward::Desktop(away) = scene.routes.for_runner(&runner(), "chat-r", "run-r") else {
+        panic!("the runner's chat has a route");
+    };
+    let here = scene.start("chat-1", "run-1", "/p/one");
+    let told = |run: &str, sentinel: &str, body: &str| {
+        let sent = ("PUT", "api.github.com", "/repos/acme/app/pulls/7/merge");
+        let json = "application/json";
+        match send_raw(&scene, run, sentinel, sent, json, body.as_bytes()) {
+            Outcome::Held(held) => held.said,
+            out => panic!("{run}: {out:?}"),
+        }
+    };
+    let pinned = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
+    assert_eq!(
+        told("run-r", &away.sentinel, &pinned),
+        format!("asked{WHY}")
+    );
+    assert!(!told("run-r", &away.sentinel, "{}").contains("Held whatever"));
+    assert_eq!(told("run-1", &here.sentinel, &pinned), "asked");
+}
+
+/// What holds a merge of another chat's head is said by that chat's name (R-039, R-141), and only
+/// where the records show it: a chat above the owner by more than one step, or one whose task the
+/// person gave, is not told that it started neither.
+#[test]
+fn a_merge_of_another_chats_head_says_whose_it_is_and_why_it_is_not_this_chats() {
+    use purlis_core::dispatchrecord::{
+        self, Asker, ChatRef, Mode, Opening, Place, Worker, Worktree,
+    };
+    const NOT_ABOVE: &str = "`the owner` pushed the head of request 7; this chat didn't start it, \
+                             nor did a task it started.";
+    const UNSAID: &str = "this chat does not own the head at the forge's tip.";
+    let now = "2026-12-25T05:00:00Z".parse().unwrap();
+    let chat = |id: &str| ChatRef {
+        chat: 1,
+        id: Some(id.to_owned()),
+        name: if id == "owner" { "the owner" } else { "a chat" }.to_owned(),
+        persona: Some("steward".to_owned()),
+    };
+    type Change = fn(&mut Opening);
+    type Dispatches = &'static [(&'static str, &'static str)];
+    let cases: [(&str, Dispatches, Change, &str); 6] = [
+        (
+            "another chat's task",
+            &[("boss", "owner")],
+            |_| (),
+            NOT_ABOVE,
+        ),
+        (
+            "the chat's own task as another persona",
+            &[("me", "owner")],
+            |task| task.persona = Some("tester".to_owned()),
+            "`the owner` runs as another persona.",
+        ),
+        (
+            "its task's second branch",
+            &[("me", "owner")],
+            |task| task.place.worktree.as_mut().unwrap().branch = Some("task/first".to_owned()),
+            "`task/work` was not cut by a chat in this lineage.",
+        ),
+        (
+            "two steps below",
+            &[("me", "middle"), ("middle", "owner")],
+            |_| (),
+            UNSAID,
+        ),
+        (
+            "a task the person gave",
+            &[("me", "owner")],
+            |task| task.asker.by_person = true,
+            UNSAID,
+        ),
+        (
+            "a chat nobody dispatched",
+            &[],
+            |_| (),
+            "another chat pushed the head of request 7; this chat didn't start it, nor did a \
+             task it started.",
+        ),
+    ];
+    for (case, dispatches, change, why) in cases {
+        let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let project = std::fs::canonicalize(dir.path()).unwrap();
+        let recorded = Arc::new(FakeRecorded::default());
+        let real = prod::ConfirmedRecorded::new(config.path().to_owned());
+        assert!(recorded.real.set(real).is_ok());
+        for (asker, worker) in dispatches {
+            let mut opening = Opening {
+                mode: Mode::Task,
+                asker: Asker {
+                    chat: chat(asker),
+                    workspace: Some("alpha".into()),
+                    ..Asker::default()
+                },
+                persona: Some("steward".into()),
+                worker: Worker {
+                    chat: chat(worker),
+                    ..Worker::default()
+                },
+                task: None,
+                place: Place {
+                    workspace: Some("alpha".into()),
+                    folder: None,
+                    worktree: Some(Worktree {
+                        repo: "app".into(),
+                        piece: "work".into(),
+                        branch: Some("task/work".into()),
+                        there_before: false,
+                        removed: None,
+                        kept: Vec::new(),
+                        rest: Default::default(),
+                    }),
+                    rest: Default::default(),
+                },
+                brief: "do it".into(),
+                report_owed: true,
+            };
+            change(&mut opening);
+            dispatchrecord::open(&project, opening, now).unwrap();
+        }
+        recorded.record_created(
+            &project,
+            "owner",
+            &[CreatedBranch {
+                host: "github.com".into(),
+                repo: "acme/app".into(),
+                repo_id: Some(7),
+                branch: "task/work".into(),
+                tip: "1".repeat(40),
+                fast_forward_only: false,
+            }],
+        );
+        let ends = format!("Held whatever `guards.merge` says: {why}");
+        for deletes in [true, false] {
+            let out = enqueue_where_the_forge(deletes, &recorded, &project, "me");
+            assert!(
+                matches!(&out, Outcome::Held(held) if held.said.ends_with(&ends)),
+                "{case}, deletes: {deletes}: {out:?}"
+            );
+        }
+    }
 }
 
 /// **A pool runner's push counts for the chat that dispatched it exactly as a local child's
@@ -5838,7 +6046,7 @@ fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
             dispatchrecord::reads::taken(),
             createdbranches::reads::taken(),
         );
-        let out = enqueue_as(&scene.recorded, &project, who);
+        let out = enqueue_where_the_forge(true, &scene.recorded, &project, who);
         (
             matches!(out, Outcome::Forward(_)),
             dispatchrecord::reads::taken(),
