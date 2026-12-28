@@ -812,6 +812,7 @@ fn a_chats_merge_stance_is_made_with_the_policy_of_the_chain_that_dispatched_it(
 fn a_runners_chat_is_made_its_merge_stance_with_the_strict_chain() {
     // A runner's chat carries no record of its chain here, so `for_runner` holds its merges: the
     // chain it names is `strict`, and no project policy, opted in and accepted or not, loosens it.
+    // Its stance is told that it runs elsewhere, which alone holds them too (R-017).
     let chains: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
     let kept = chains.clone();
     let scene = Scene::with_seams(
@@ -819,6 +820,7 @@ fn a_runners_chat_is_made_its_merge_stance_with_the_strict_chain() {
         Seams::stubs().pin,
         Arc::new(
             move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
+                assert!(floors.away, "a runner's chat runs elsewhere");
                 kept.lock().unwrap().push((floors.chain)());
                 Arc::new(purlis_core::forge::mergestance::HoldMerges)
             },

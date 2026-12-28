@@ -79,6 +79,22 @@ fn a_chats_own_head_waits_for_the_person_wherever_the_route_enforces_merges() {
     assert!(!carried(None), "the file's word");
 }
 
+/// R-017: a chat on a runner or a native host has a merge of its own head held in a project whose
+/// person accepted `guards.merge` = `log` or `off`, which carries the same merge of a chat here.
+/// Nothing but where it runs holds it: its chain is empty.
+#[test]
+fn a_chat_that_runs_elsewhere_has_its_merge_held_where_the_person_accepted_that_merges_go_through()
+{
+    for mode in ["log", "off"] {
+        let (root, _home) = app_plane(&format!("[policy]\nguards.merge = \"{mode}\"\n"));
+        press(root.path());
+        let carried =
+            |floors| own_head_is_carried(PolicyMergeStance::for_chat(root.path(), floors));
+        assert!(carried(ChatFloors::fixed(None)), "{mode}: a chat here");
+        assert!(!carried(ChatFloors::away(None)), "{mode}: a chat elsewhere");
+    }
+}
+
 /// Whether the route of `stance` sends a merge of request 7 of `acme/app`, whose head the forge
 /// keeps and the chat pushed itself, pinned to it.
 fn own_head_is_carried(stance: PolicyMergeStance) -> bool {

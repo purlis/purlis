@@ -82,6 +82,22 @@ impl MergeStance for HoldMerges {
     fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
 }
 
+/// Every merge is held, and the chat is told it is because of where it runs
+/// ([`MergeStance::away`]): for a native host's own route.
+pub struct HoldAway;
+
+impl MergeStance for HoldAway {
+    fn mode(&self) -> Mode {
+        Mode::Enforce
+    }
+
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
+
+    fn away(&self) -> bool {
+        true
+    }
+}
+
 /// How a forwarded merge is recorded: the chat, and the repo as `host/owner/repo`.
 type Record = Box<dyn Fn(&str, &str) + Send + Sync>;
 

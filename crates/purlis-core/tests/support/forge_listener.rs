@@ -12,6 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use purlis_core::forge::createdbranches::{OwnedTip, Standing};
 use purlis_core::forge::proxy::listener::{
     ChatCa, Dial, Limits, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Wiring,
     serve_plain, serve_terminated,
@@ -134,6 +135,20 @@ impl ObjectRepo for KeptHeads {
     }
 }
 
+/// A record that says the chat pushed every head itself, and left it at `head` once a test says it.
+fn own_push_at(
+    head: Arc<OnceLock<String>>,
+) -> impl Fn(&purlis_core::forge::createdbranches::HeadToMerge<'_>) -> Standing + Send + Sync {
+    move |_| {
+        head.get().map_or(Standing::Not(None), |tip| {
+            Standing::Own(OwnedTip {
+                tip: tip.clone(),
+                fast_forward_only: false,
+            })
+        })
+    }
+}
+
 pub struct NoDial;
 
 impl Dial for NoDial {
@@ -197,16 +212,7 @@ impl World {
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
         head: Arc<OnceLock<String>>,
     ) -> Self {
-        use purlis_core::forge::createdbranches::{OwnedTip, Standing};
-        let pushed = head.clone();
-        let own = move |_: &purlis_core::forge::createdbranches::HeadToMerge<'_>| {
-            pushed.get().map_or(Standing::Not(None), |tip| {
-                Standing::Own(OwnedTip {
-                    tip: tip.clone(),
-                    fast_forward_only: false,
-                })
-            })
-        };
+        let own = own_push_at(head.clone());
         Self::build_with(
             ForgeProxy::new(Box::new(Creds), Box::new(KeptHeads(head)))
                 .with_standing(Arc::new(own)),
@@ -378,15 +384,19 @@ impl World {
     }
 
     /// [`Self::with_objects`], the acts that are held handed to `held`, which asks the person, as
-    /// the app wires its proxy, and `guards.merge` read from `stance`.
+    /// the app wires its proxy, and `guards.merge` read from `stance`. The chat pushed every head
+    /// itself, and left it at `head`.
     #[allow(dead_code)]
     pub fn holding_with_objects(
         objects: Box<dyn ObjectRepo>,
         held: Box<dyn purlis_core::forge::proxy::HeldSink>,
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        head: Arc<OnceLock<String>>,
     ) -> Self {
         Self::build_with(
-            ForgeProxy::new(Box::new(Creds), objects).with_held(held),
+            ForgeProxy::new(Box::new(Creds), objects)
+                .with_held(held)
+                .with_standing(Arc::new(own_push_at(head))),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
