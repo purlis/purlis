@@ -323,8 +323,8 @@ fn a_first_answer_under_do_not_track_is_never_told_later_as_the_first() {
 #[cfg(unix)]
 #[test]
 fn its_folder_is_its_own_and_the_persons_alone() {
-    use std::os::unix::fs::PermissionsExt;
     purlis_core::unsteered!();
+    use std::os::unix::fs::PermissionsExt;
     let root = tempfile::tempdir().unwrap();
     let folder = machine::dir(root.path()).join(DIR);
     let mode = || std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
