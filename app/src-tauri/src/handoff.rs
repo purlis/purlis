@@ -765,6 +765,7 @@ fn report_under(
     home: Option<purlis_core::handback::Home>,
 ) -> Result<(Answer, Option<u32>), String> {
     use purlis_core::handback;
+    use purlis_core::taskreport::Lands;
 
     let from = held.chats().handed_from(chat).ok_or_else(|| {
         // A chat reopened from a finished task is an ordinary chat (#1485, V100-8): the task
@@ -777,64 +778,16 @@ fn report_under(
              from it"
         )
     })?;
-    // **A task's stop takes a report only while one is owed** (#1488): one that reported
-    // before the person's stop was recorded ended by itself, and has no second report. A chat
-    // handed its work may send its stop's one report whatever it owed, as before.
-    let last_words = last_words && (from.mode == Mode::Handoff || from.report == Owed::Due);
-    match (from.report, from.mode) {
-        (Owed::Due, Mode::Task) => {}
-        _ if last_words => {}
-        // **A task kept open reports once more** (#1768): its report came out blocked, or the
-        // person took it up again after it. Not once the person's stop is recorded: a task
-        // that had reported has no report of its stop's (#1488).
-        (Owed::Again, Mode::Task) if !held.stopping().is_stopping(chat) => {}
-        // **A task waiting on its request reports each fix it was told** (#10641), and goes on
-        // waiting. A cancel of it takes its last report (#10636), which ends the wait.
-        (Owed::Waiting { .. }, Mode::Task) if !held.stopping().is_stopping(chat) => {}
-        // **A handoff owes no report** (#1515, #1471): the work moved to a chat the person
-        // reads themselves. Whatever its record says it owes, outside its stop's one turn.
-        (_, Mode::Handoff) => {
-            return Err(format!(
-                "this chat was handed its work, and a handoff owes no report, so '{}' is not \
-                 waiting on one. Say what you found to the person instead",
-                from.name
-            ));
-        }
-        (Owed::Nothing, Mode::Task) => {
-            return Err(format!(
-                "'{}' is not waiting on a report from this chat",
-                from.name
-            ));
-        }
-        (Owed::Sent | Owed::Again | Owed::Waiting { .. }, Mode::Task) => {
-            return Err(format!(
-                "this chat has already reported to '{}', and a dispatched task gets one \
-                 report — already reported",
-                from.name
-            ));
-        }
-        // purlis reported for it (#1443): its program had ended, or its tab was closed and
-        // reopened, before it said a word. That was the task's one report.
-        (Owed::Failed, _) => {
-            return Err(format!(
-                "purlis already told '{}' that this chat ended without a report, and a task \
-                 gets one report — already reported. Say what you found to the person instead",
-                from.name
-            ));
-        }
-    }
-    // **Every report says how the work ended** (#1471): a line without it was written by an
-    // older `purlis handoff report`, and is answered with the command that sends one. That
-    // holds for a chat an older build opened by a handoff that asked for a report, too, which
-    // is read as a task (#1519).
-    let Some(said) = task else {
-        return Err(format!(
-            "this chat owes '{}' a report, and a report says how the work ended. Send it with \
-             `purlis dispatch report --outcome done \"<what you did and found>\"`, or \
-             --outcome blocked or failed",
-            from.name
-        ));
-    };
+    // Whether it is taken is the core's rule (#2226), from this app's record of the chat.
+    let taken = purlis_core::taskreport::taken(
+        &from,
+        task,
+        purlis_core::taskreport::Stop {
+            stopping: held.stopping().is_stopping(chat),
+            asked_for_it: last_words,
+        },
+    )?;
+    let (said, last_words) = (taken.said, taken.last_words);
     // **Which kind of report it is, is this app's record of how the chat was started**, never
     // what the line says. A handed-off chat's stop report is delivered as its words alone: a
     // handoff has no outcome of a task's (#1471). What it said of how it ended is still what
@@ -850,45 +803,27 @@ fn report_under(
     // branch as its own. What it says of branches rides `changed`, quoted as its words.
     let cut_for_it =
         crate::dispatches::branch_of(held, chat).map(|branch| handback::Branch { home, ..branch });
-    // What changed is the chat's words too, and held to the rule its report is.
     let task = match task {
         None => None,
-        Some(said) => Some(handback::Task {
-            // A cancelled task's outcome is the app's record, whatever its chat says (#1441).
-            outcome: crate::dispatched::outcome_for(held, chat, said.outcome)?,
-            changed: match said.changed.as_deref() {
-                None => None,
-                Some(changed) => {
-                    Some(purlis_core::handoff::report_summary(changed).map_err(|bad| bad.say())?)
-                }
+        Some(said) => Some(purlis_core::taskreport::task_part(
+            &from,
+            said,
+            purlis_core::taskreport::Known {
+                outcome: crate::dispatched::outcome_for(held, chat, said.outcome)?,
+                record: crate::restored::its_session_record(held, chat)
+                    .and_then(|path| handback::record_path(&path)),
+                stepped_in: crate::dispatched::stepped_in(held, chat),
+                branch: cut_for_it,
             },
-            record: crate::restored::its_session_record(held, chat)
-                .and_then(|path| handback::record_path(&path)),
-            by_person: from.by_person,
-            unreported: false,
-            // The app's own record of the person's keys in that pane, and only the fact
-            // (#1442).
-            stepped_in: crate::dispatched::stepped_in(held, chat),
-            branch: cut_for_it,
-        }),
+        )?),
     };
     // The dispatch's record ends with the report (#1452), saying how it ended: a task's
     // outcome as the app holds it, and a handed-off chat's as it said it (#1471). Nobody
     // cancels a handoff, so a handoff that says so is recorded as done.
-    let outcome = match task.as_ref().map_or(said_outcome, |task| task.outcome) {
-        handback::Outcome::Blocked => purlis_core::dispatchrecord::Outcome::Blocked,
-        handback::Outcome::Failed => purlis_core::dispatchrecord::Outcome::Failed,
-        // A task its asking chat cancelled is recorded as that, and not as a failure of the
-        // work (D-1441-15, D-T59-j5).
-        handback::Outcome::Cancelled if task.is_some() => {
-            purlis_core::dispatchrecord::Outcome::Cancelled
-        }
-        handback::Outcome::Cancelled | handback::Outcome::Done => {
-            purlis_core::dispatchrecord::Outcome::Done
-        }
-        // purlis's word alone (#1981), refused from a chat by `outcome_for` before here.
-        handback::Outcome::LastMessage => purlis_core::dispatchrecord::Outcome::LastMessage,
-    };
+    let outcome = purlis_core::taskreport::recorded_as(
+        task.as_ref().map_or(said_outcome, |task| task.outcome),
+        from.mode,
+    );
     // What it says changed is kept on the record with the report's text (#1452).
     let changed = task.as_ref().and_then(|task| task.changed.clone());
     // **A report a task sends once the person's stop is recorded is the stop's report**
@@ -897,56 +832,43 @@ fn report_under(
     // quoted as data and names what was stopped below. The stop was recorded under the lock
     // this is taken under, so the two are in one order: a report that landed first was an
     // ordinary report, and the task had ended by itself.
-    let the_stop_s = (last_words && task.is_some()).then(|| handback::Stopped {
-        wrote: true,
-        task: true,
-        by_person: from.by_person,
-        // Its session record is named by the report's own part.
-        record: None,
-        below: held.stopping().ended_below(chat),
-        // purlis's stop at a limit the person set, where it was that (#1512).
-        limit: held.stopping().limit_of(chat),
-        // Named by the report's own part.
-        branch: None,
+    let the_stop_s = (last_words && task.is_some()).then(|| {
+        purlis_core::taskreport::stopped_reporting(
+            &from,
+            held.stopping().ended_below(chat),
+            held.stopping().limit_of(chat),
+        )
     });
     let delivered = deliver(held, chat, &from, summary.clone(), task, the_stop_s)?;
-    // A task's report that came out blocked leaves it one more (#1768), unless it is its
-    // stop's: the stop ends it.
-    let blocked = from.mode == Mode::Task
-        && !last_words
-        && outcome == purlis_core::dispatchrecord::Outcome::Blocked;
     // Only its request ends a waiting task's wait, whatever its report says (#10641).
     let waits = goes_on_waiting(held, chat, &from);
     if !waits {
-        held.chats()
-            .owes(chat, if blocked { Owed::Again } else { Owed::Sent });
+        held.chats().owes(
+            chat,
+            purlis_core::taskreport::owes_after(from.mode, outcome, last_words),
+        );
     }
     // A report a chat sends in the one turn its stop gave it is still a stop's: the person
     // ended it, whatever it says of itself, and its row does not fold (#1485).
-    let by = last_words.then_some(match held.stopping().limit_of(chat) {
-        Some(_) => purlis_core::dispatchrecord::EndedBy::Limit,
-        None => purlis_core::dispatchrecord::EndedBy::Person,
-    });
-    let way = last_words.then_some(purlis_core::dispatchrecord::EndedWay::Stopped);
-    if waits {
-        crate::dispatches::reported_while_waiting(
-            held,
-            chat,
-            outcome,
-            &summary,
-            changed.as_deref(),
-        );
-    } else if from.report == Owed::Again {
-        // The one more report (#1768): its record ends with it, and keeps the one before.
-        let taken_over =
-            crate::dispatches::reported_again(held, chat, outcome, &summary, changed.as_deref());
-        // **A task the person took up again is still not ended by purlis** (#1485): their
-        // key stood its end down for good, and this report does not bring one back.
-        if taken_over {
-            held.tasks().ledger().end_stood_down(chat);
+    let (by, way) =
+        purlis_core::taskreport::stopped_by(last_words, held.stopping().limit_of(chat).is_some());
+    let changed = changed.as_deref();
+    match purlis_core::taskreport::lands(&from, waits) {
+        Lands::WhileItWaits => {
+            crate::dispatches::reported_while_waiting(held, chat, outcome, &summary, changed);
         }
-    } else {
-        crate::dispatches::reported(held, chat, outcome, &summary, changed.as_deref(), by, way);
+        Lands::OnceMore => {
+            let taken_over =
+                crate::dispatches::reported_again(held, chat, outcome, &summary, changed);
+            // **A task the person took up again is still not ended by purlis** (#1485): their
+            // key stood its end down for good, and this report does not bring one back.
+            if taken_over {
+                held.tasks().ledger().end_stood_down(chat);
+            }
+        }
+        Lands::AsItsEnd => {
+            crate::dispatches::reported(held, chat, outcome, &summary, changed, by, way);
+        }
     }
     // **Whether its program is now to be ended is the ledger's own word**, set as the report
     // was delivered (#1485): from what this app holds of that delivery, never from a record on
@@ -985,7 +907,7 @@ fn report_under(
 /// **Whether a report of task `chat`, dispatched as `from`, leaves it waiting on its request**
 /// (#10641): it waits on one, and its asking chat is not cancelling it.
 fn goes_on_waiting(held: &Held, chat: u32, from: &HandedFrom) -> bool {
-    from.report.request().is_some() && !held.stopping().is_cancelling(chat)
+    purlis_core::taskreport::goes_on_waiting(from, held.stopping().is_cancelling(chat))
 }
 
 /// Where [`deliver`] left what a chat said.
@@ -1023,7 +945,8 @@ pub(crate) fn deliver(
     task: Option<purlis_core::handback::Task>,
     stopped: Option<purlis_core::handback::Stopped>,
 ) -> Result<Delivered, String> {
-    use purlis_core::handback::{self, For, Handback};
+    use purlis_core::handback::{self, For};
+    use purlis_core::taskreport::{self, Goes};
 
     let was_stopped = stopped.is_some();
     let chats = held.chats().open_now();
@@ -1047,55 +970,34 @@ pub(crate) fn deliver(
     } else {
         from.name.clone()
     };
-    // **A report from a chat on a pool's runner names the pool** after the chat, as its
-    // messages do (`crate::dispatched`), so the chat that asked knows it came from a runner:
-    // by the router's record of where the reporting chat runs, whoever's line is heard now.
-    let said_from = match held.chats().pool_of(chat) {
-        Some(pool) => purlis_core::dispatchtalk::from_a_pool(&child_name, &pool),
-        None => child_name.clone(),
-    };
-    let report = Handback {
-        // The stop's word is purlis's own line, so the name is written as that line can
-        // carry it (D-T59-j11). So is a task's report, the app's or its own: its heading is
-        // purlis's and draws the name in a code span. A handoff's name is a chat's, as it
-        // stands.
-        from: if was_stopped || task.is_some() {
-            handback::in_purlis_s_line(&said_from)
-        } else {
-            said_from
-        },
-        from_workspace: child
+    // By the router's record of where the reporting chat runs, whoever's line is heard now.
+    let pool = held.chats().pool_of(chat);
+    let sender = taskreport::Sender {
+        name: &child_name,
+        pool: pool.as_deref(),
+        workspace: child
             .cwd
             .as_deref()
             .and_then(|cwd| workspace_of(held.root(), cwd))
-            .map_or_else(|| from.workspace.clone(), Place::Workspace),
-        to: to.clone(),
-        to_workspace: from.workspace.clone(),
-        summary,
-        task,
-        answered: None,
-        stopped,
+            .map(Place::Workspace),
     };
-    // **A task the person started, whose tab chat is gone, is the person's and nobody
-    // else's** (D-1443-9): its report is not handed to whichever chat starts next in that
-    // workspace, which never asked for it and would read it as its own business. It stays
-    // with the persona chat, and that chat is marked as needing the person.
-    if !parent_open && from.by_person {
-        return Ok(Delivered {
-            to,
-            kept_for: Some(handback::FOR_THE_PERSON.to_owned()),
-            reached_the_chat: false,
-            file: None,
-        });
-    }
+    let report = taskreport::written(from, sender, &to, summary, task, stopped);
+    let whose = match taskreport::goes_to(from, parent_open) {
+        Goes::ToTheAsker => For::Chat(from.chat),
+        Goes::ToItsWorkspace => For::Place(&from.workspace),
+        // It stays with the persona chat, and that chat is marked as needing the person.
+        Goes::ToThePerson => {
+            return Ok(Delivered {
+                to,
+                kept_for: Some(handback::FOR_THE_PERSON.to_owned()),
+                reached_the_chat: false,
+                file: None,
+            });
+        }
+    };
     // A waiting task's report of a fix ends nothing, and is the latest of several (#10641).
     let waits = !was_stopped && goes_on_waiting(held, chat, from);
     let again = waits || from.report == Owed::Again;
-    let whose = if parent_open {
-        For::Chat(from.chat)
-    } else {
-        For::Place(&from.workspace)
-    };
     let kept = handback::leave_at(held.root(), whose, &report)
         .map_err(|why| format!("the report could not be kept ({why})"))?;
     // **Kept for a workspace because the chat that asked has gone**: a task's record says so,
@@ -1165,19 +1067,15 @@ fn came_to_nothing(
     task: Option<&purlis_core::handback::Task>,
     summary: &str,
 ) -> Option<purlis_core::state::FailedTask> {
-    use purlis_core::handback::Outcome;
     use purlis_core::state::{FailedTask, HowFailed};
 
     let task = task?;
-    let (how, why) = if task.unreported {
-        (HowFailed::Unreported, "")
-    } else if task.outcome == Outcome::LastMessage {
-        // The person reads what it said: purlis sent it, and the task did not (#1981).
-        (HowFailed::LastMessage, "")
-    } else if matches!(task.outcome, Outcome::Failed | Outcome::Blocked) {
-        (HowFailed::Failed, summary)
+    let how = purlis_core::taskreport::flagged(task)?;
+    // Only a task that said itself that it came to nothing says why.
+    let why = if how == HowFailed::Failed {
+        summary
     } else {
-        return None;
+        ""
     };
     // Named, and told apart from every other failure, by its dispatch record: its finished
     // row carries the same id. A task with no record is named by its chat.
@@ -1221,13 +1119,10 @@ pub type Deciding<'a> = std::sync::MutexGuard<'a, ()>;
 /// or stopped: that is [`operator_stopped`]'s to say.
 pub fn unreported(held: &Held, chat: u32, _deciding: &Deciding<'_>) {
     let sessions = held.chats().sessions();
-    let text = if sessions.lost_with_its_runner(chat) {
-        purlis_core::handback::ENDED_WITH_ITS_RUNNER
-    } else if sessions.lost_left_behind(chat).is_some() {
-        purlis_core::handback::ENDED_LEFT_BEHIND
-    } else {
-        purlis_core::handback::UNREPORTED
-    };
+    let text = purlis_core::taskreport::ended_saying(
+        sessions.lost_with_its_runner(chat),
+        sessions.lost_left_behind(chat).is_some(),
+    );
     unreported_as(held, chat, text);
 }
 
@@ -1242,11 +1137,9 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
         return;
     };
     let settled = settled_by_its_host(held, chat);
-    // Its host marks a report it settles as owed, and a hand-over takes that mark. **But never
-    // for a task the person started** (D-1443-9): it is owed to no chat, so none was told.
     if let Some(settled) = settled
         .as_ref()
-        .filter(|one| one.undelivered.is_none() && !one.asker.by_person)
+        .filter(|one| purlis_core::taskreport::told_by_its_host(one))
     {
         told_already(held, chat, &from, settled);
         return;
@@ -1296,11 +1189,9 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
 /// program ended while no window held the project (`dispatchrecord::ended_unwatched`), and this
 /// window, which still holds the report as owed, is now told of that same end.
 fn settled_by_its_host(held: &Held, chat: u32) -> Option<purlis_core::dispatchrecord::Record> {
-    use purlis_core::dispatchrecord::{EndedBy, latest_for};
-
     let me = crate::dispatches::chat_ref(held, chat)?;
-    latest_for(held.root(), &me)
-        .filter(|record| !record.running() && record.ended_by == Some(EndedBy::Unreported))
+    purlis_core::dispatchrecord::latest_for(held.root(), &me)
+        .filter(purlis_core::taskreport::settled_by_its_host)
 }
 
 /// **Task `chat`'s report was left in `left` for the chat that asked**: its ended dispatch owes it
@@ -1484,17 +1375,15 @@ pub(crate) fn operator_stopped(
         return;
     }
     if tell {
-        let stopped = handback::Stopped {
-            wrote: wrote && !task,
-            task,
-            by_person: task && from.by_person,
+        let known = purlis_core::taskreport::StoppedChat {
+            wrote,
             record: crate::restored::its_session_record(held, chat)
                 .and_then(|path| handback::record_path(&path)),
-            below: if task { below } else { Vec::new() },
-            limit: held.stopping().limit_of(chat).filter(|_| task),
-            // Where the stopped task's work is, by the app's record of what it cut (#1472).
-            branch: crate::dispatches::branch_of(held, chat).filter(|_| task),
+            below,
+            limit: held.stopping().limit_of(chat),
+            branch: crate::dispatches::branch_of(held, chat),
         };
+        let stopped = purlis_core::taskreport::stopped(&from, known);
         if let Err(why) = deliver(held, chat, &from, String::new(), None, Some(stopped)) {
             // Still owed where it was: the chat's close tries once more.
             tracing::warn!(
@@ -1509,16 +1398,8 @@ pub(crate) fn operator_stopped(
         // Its dispatch's record ends here too, in the app's own words and under a word of
         // its own (#1452, D-T59-j10): the person closed it, or purlis did at a limit the
         // person set (#1512), and it did not fail by itself.
-        let (by, text) = match held.stopping().limit_of(chat) {
-            Some(_) => (
-                purlis_core::dispatchrecord::EndedBy::Limit,
-                handback::CLOSED_AT_A_LIMIT,
-            ),
-            None => (
-                purlis_core::dispatchrecord::EndedBy::Person,
-                handback::CLOSED,
-            ),
-        };
+        let (by, text) =
+            purlis_core::taskreport::closed_by(held.stopping().limit_of(chat).is_some());
         crate::dispatches::reported(
             held,
             chat,
