@@ -969,7 +969,9 @@ pub(crate) fn reported_sending(
 /// again meanwhile, closes nothing: the person is told that the record is written and the tab kept
 /// open, and may close it there.
 pub(crate) fn written_at_home(held: &Held, wrote: &purlis_core::decider::WroteRecord) {
-    let Some(listed) = purlis_core::sessionrecord::saved(held.root(), &wrote.path) else {
+    let Some(listed) =
+        purlis_core::sessionrecord::saved(held.root(), &held.root().join(&wrote.path))
+    else {
         return;
     };
     held.chats().wrote_record(wrote.chat, &listed.shown);

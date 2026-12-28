@@ -1156,6 +1156,8 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
     let record = dispatchrecord::latest_for(held.root(), &me)?;
     let settled = record.settled_at_home.as_ref()?;
     let reached = record.undelivered.is_none() && !from.by_person;
+    // One the chat that asked was handed since, as it came back, needs nobody.
+    let unread = settled.unread && (record.undelivered.is_some() || from.by_person);
     held.chats().owes(chat, settled.owes);
     if let Err(why) = dispatchrecord::settlement_known(held.root(), &record.id, &settled.id) {
         tracing::warn!("purlis: a report settled at home still says so ({why})");
@@ -1177,7 +1179,13 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
         // It was left for its asker already, so there is no file here for a wait to take back.
         crate::dispatched::reported_with_its_asker_gone(held, chat, from.chat, report);
     }
-    held.board().reported_to_its_asker(chat);
+    // As one taken here: a report no chat reads is the person's to read, unless its task ends.
+    let shown = if unread && !held.tasks().ledger().ending(chat) {
+        Shown::NeedsThePerson
+    } else {
+        Shown::Reported
+    };
+    show(held, chat, shown, &from.name);
     held.rows_changed();
     Some(reached.then_some(from.chat))
 }

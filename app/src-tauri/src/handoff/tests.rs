@@ -3173,6 +3173,76 @@ fn a_blocked_task_whose_parent_has_closed_still_waits_for_the_person() {
     );
 }
 
+/// Task `task` reported `outcome` to its project's home while no window was there (#2226), and
+/// this window takes it over. `unread` says it reached no chat.
+fn settled_at_its_home(
+    held: &Held,
+    task: u32,
+    outcome: purlis_core::dispatchrecord::Outcome,
+    owes: Owed,
+    unread: bool,
+) {
+    use purlis_core::dispatchrecord;
+
+    let record = record_of(held, task);
+    let settled = dispatchrecord::settled_at_home(
+        held.root(),
+        &record.id,
+        dispatchrecord::AtHome {
+            lands: purlis_core::taskreport::Lands::AsItsEnd,
+            ending: dispatchrecord::ended_reporting(
+                &record,
+                outcome,
+                "Forty are stuck.",
+                None,
+                None,
+            ),
+            owes,
+            undelivered: unread.then_some(None),
+            unread,
+        },
+        jiff::Timestamp::now(),
+    );
+    assert!(matches!(settled, Ok(true)), "{settled:?}");
+    super::settled_at_home(held, task);
+}
+
+#[test]
+fn a_blocked_report_its_home_could_hand_to_no_chat_is_raised_by_the_window_that_comes_back() {
+    let (_plane, _host, _planes, held, _asking, task) = a_pretend_task();
+    let asker = held.chats().handed_from(task).expect("a task").name;
+
+    settled_at_its_home(
+        &held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        true,
+    );
+
+    assert_eq!(
+        held.hooks().board().needs_of(task),
+        [purlis_core::state::Need::ReportUndelivered { asker }]
+    );
+    assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
+#[test]
+fn a_blocked_report_its_home_handed_to_the_chat_that_asked_asks_nothing_of_the_person() {
+    let (_plane, _host, _planes, held, _asking, task) = a_pretend_task();
+
+    settled_at_its_home(
+        &held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        false,
+    );
+
+    assert!(held.hooks().board().needs_of(task).is_empty());
+    assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
 // ----- stopped by the person (#1448) -----
 
 fn open_chats(held: &Held) -> Vec<u32> {

@@ -52,7 +52,7 @@ pub fn taken<'a>(
     // **A cancel's one report is an ordinary report** (#1459): its outcome is `cancelled`, and it
     // carries no word of a stop. Only the person's stop, or purlis's at a limit they set, makes a
     // report the stop's last words.
-    let last_words = stop.asked_for_it;
+    let last_words = stop.asked_for_it && !stop.cancelling;
     // **A task's stop takes a report only while one is owed** (#1488): one that reported
     // before the person's stop was recorded ended by itself, and has no second report. A chat
     // handed its work may send its stop's one report whatever it owed, as before.
@@ -105,6 +105,11 @@ pub fn taken<'a>(
             from.name
         ));
     };
+    // A handoff's outcome is the chat's own word on its record, but for the one purlis alone says
+    // (#1981). A task's is settled by what its holder knows ([`outcome_for`]).
+    if from.mode == Mode::Handoff && said.outcome == handback::Outcome::LastMessage {
+        return Err(crate::dispatched::NOT_LAST_MESSAGE.to_owned());
+    }
     Ok(Taken { said, last_words })
 }
 
@@ -156,11 +161,7 @@ pub struct Known {
 /// the same sentence. What it says of branches rides there, quoted as its words.
 pub fn task_part(from: &HandedFrom, said: &TaskReport, known: Known) -> Result<Task, String> {
     Ok(Task {
-        outcome: if known.cancelled {
-            handback::Outcome::Cancelled
-        } else {
-            said.outcome
-        },
+        outcome: outcome_for(known.cancelled, said.outcome)?,
         changed: match said.changed.as_deref() {
             None => None,
             Some(changed) => {
@@ -244,7 +245,7 @@ pub fn recorded_as(outcome: handback::Outcome, mode: Mode) -> dispatchrecord::Ou
 /// send its own. A task waiting on its request goes on waiting, and is not asked of here.
 pub fn owes_after(mode: Mode, outcome: dispatchrecord::Outcome, last_words: bool) -> Owed {
     use dispatchrecord::Outcome;
-    let more = outcome == Outcome::Blocked;
+    let more = matches!(outcome, Outcome::Blocked | Outcome::LastMessage);
     if mode == Mode::Task && !last_words && more {
         Owed::Again
     } else {

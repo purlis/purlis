@@ -59,7 +59,7 @@ impl Home {
     /// Chat `chat`, where no window holds the project and one told the home of it.
     fn alone_with(&self, chat: u32) -> Option<ChatFacts> {
         let holds = lock(&self.holds);
-        if holds.links.len() < usize::MAX {
+        if !holds.links.is_empty() {
             return None;
         }
         holds.in_use(chat).cloned()
@@ -171,6 +171,7 @@ impl Home {
                 ending,
                 owes,
                 undelivered,
+                unread: says.goes != Goes::ToTheAsker,
             },
             jiff::Timestamp::now(),
         );

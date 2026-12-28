@@ -701,6 +701,10 @@ pub struct SettledAtHome {
     pub id: String,
     /// What the task's chat owes since.
     pub owes: crate::reopen::Owed,
+    /// The report reached no chat, so the window that comes back tells the person of it, as of one
+    /// it took itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 /// What a home settles a report with ([`settled_at_home`]).
@@ -713,6 +717,8 @@ pub struct AtHome {
     /// Set where the report reached no chat: the name it is kept under for its workspace, where it
     /// has one ([`Undelivered`]).
     pub undelivered: Option<Option<String>>,
+    /// See [`SettledAtHome::unread`]: a task the person started is owed to no workspace.
+    pub unread: bool,
 }
 
 /// Who ended a dispatch, where the app knows it was not the persona chat's own report alone.
@@ -1520,6 +1526,7 @@ pub fn settled_at_home(
         record.settled_at_home = Some(SettledAtHome {
             id: mint(),
             owes: settling.owes,
+            unread: settling.unread,
         });
         true
     })

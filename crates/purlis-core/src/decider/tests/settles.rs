@@ -186,8 +186,10 @@ fn a_report_whose_asker_is_not_there_is_kept_for_its_workspace_and_owed() {
         })
     );
     assert!(handback::take(root, For::Chat(ASKER)).is_empty());
-    let owed = dispatchrecord::read(root, &id).and_then(|one| one.undelivered);
-    assert!(owed.expect("owed").kept.is_some());
+    let record = dispatchrecord::read(root, &id).expect("its record");
+    assert!(record.undelivered.expect("owed").kept.is_some());
+    // So the window that comes back tells the person.
+    assert!(record.settled_at_home.expect("settled at home").unread);
 }
 
 #[test]
