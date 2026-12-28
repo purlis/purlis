@@ -1537,13 +1537,17 @@ impl Held {
     /// before, and waiting for the host's answer. A pane's own keys go by
     /// [`Self::queue_operator_input`] instead, which waits on nothing.
     pub fn operator_input(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
+        let mut typing = crate::smartclose::typed_by_the_operator(bytes)
+            .then(|| Typing::sets_off(&self.closing, session));
         self.operator_typing(session, bytes);
         let typed = self.typed_in_turn(session, bytes, false);
+        if typed.is_ok()
+            && let Some(typing) = &mut typing
+        {
+            typing.reached = true;
+        }
+        drop(typing);
         if let Err(why) = &typed {
-            // They were followed as they were typed.
-            if crate::smartclose::typed_by_the_operator(bytes) {
-                self.closing.no_longer_known(session);
-            }
             self.input_refusals
                 .say(session, why, std::time::Instant::now());
         }
@@ -1567,18 +1571,14 @@ impl Held {
     fn queue_key(self: &Arc<Self>, session: u32, bytes: Vec<u8>, timed: bool) {
         let now = move || timed.then(std::time::Instant::now);
         let asked = now();
-        self.operator_typing(session, &bytes);
-        let entered = asked.map(|asked| asked.elapsed());
-        let held = Arc::clone(self);
         // The terminal's own answer (a focus report, a cursor or device reply, a mouse report)
         // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633), and one
         // that is not taken changes nothing of what the prompt is known to hold (#10601).
         let answering = !crate::smartclose::typed_by_the_operator(&bytes);
-        let mut typing = (!answering).then(|| Typing {
-            held: Arc::clone(self),
-            session,
-            reached: false,
-        });
+        let mut typing = (!answering).then(|| Typing::sets_off(&self.closing, session));
+        self.operator_typing(session, &bytes);
+        let entered = asked.map(|asked| asked.elapsed());
+        let held = Arc::clone(self);
         let key = match entered {
             Some(entered) if !answering => tracing::info_span!(
                 "key",
@@ -1697,15 +1697,44 @@ impl Held {
         self.typed_in_turn(session, bytes, true)
     }
 
+    /// [`Self::type_in_turn`], where chat `session`'s prompt is known to be empty as the turn comes
+    /// ([`crate::smartclose::Closing::prompt_is_empty`]). Where it is not, nothing is typed.
+    pub fn type_at_an_empty_prompt(&self, session: u32, bytes: &[u8]) -> Result<(), NotTyped> {
+        let mut not_empty = None;
+        let typed = self.typed_in_turn_if(session, bytes, true, || {
+            not_empty = self.closing.prompt_is_empty(session).err();
+            not_empty.is_none()
+        });
+        match not_empty {
+            Some(why) => Err(NotTyped::NotEmpty(why)),
+            None => typed.map_err(NotTyped::Refused),
+        }
+    }
+
     /// [`Self::type_in_turn`], where `by_purlis` says the bytes are purlis's own and not the
     /// person's: a line of purlis's begins a turn that takes no line of theirs.
     fn typed_in_turn(&self, session: u32, bytes: &[u8], by_purlis: bool) -> Result<(), String> {
+        self.typed_in_turn_if(session, bytes, by_purlis, || true)
+    }
+
+    /// [`Self::typed_in_turn`], where `may` answers yes, asked as the turn comes.
+    fn typed_in_turn_if(
+        &self,
+        session: u32,
+        bytes: &[u8],
+        by_purlis: bool,
+        may: impl FnOnce() -> bool,
+    ) -> Result<(), String> {
         let started = std::time::Instant::now();
         let mut host = None;
         let typed =
             self.lanes
                 .in_turn_within(session, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let sent = std::time::Instant::now();
+                    if !may() {
+                        host = Some(std::time::Duration::ZERO);
+                        return Ok(());
+                    }
                     // A line begins a turn the board does not show yet: no hibernation, which
                     // takes its turn in this lane, ends the program under it (#7677).
                     if submits_a_line(bytes) {
@@ -1721,6 +1750,18 @@ impl Held {
                 });
         typed_slowly(session, started.elapsed(), host);
         typed?
+    }
+
+    /// Runs `work` as the holder of chat `session`'s lane.
+    #[cfg(test)]
+    pub(crate) fn in_its_lane<T>(&self, session: u32, work: impl FnOnce() -> T) -> T {
+        self.lanes.in_turn(session, work)
+    }
+
+    /// How much waits in chat `session`'s lane.
+    #[cfg(test)]
+    pub(crate) fn waits_in_its_lane(&self, session: u32) -> usize {
+        self.lanes.waiting(session)
     }
 
     /// Whether chat `session` can be sent anything now: not while its runner is reconnecting,
@@ -9314,19 +9355,38 @@ const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_milli
 
 /// **What the person typed in a pane, on its way to the chat's program** (#10601). It was followed
 /// into the chat's prompt as it was typed, so where it does not get there, what the prompt holds is
-/// not known: refused, or dropped behind another send that was.
+/// not known: refused, dropped behind another send that was, or cut off by a panic.
 struct Typing {
-    held: Arc<Held>,
+    closing: Arc<crate::smartclose::Closing>,
     session: u32,
     reached: bool,
 }
 
-impl Drop for Typing {
-    fn drop(&mut self) {
-        if !self.reached {
-            self.held.closing.no_longer_known(self.session);
+impl Typing {
+    /// Said before the keys are followed ([`crate::smartclose::Closing::keys_set_off`]).
+    fn sets_off(closing: &Arc<crate::smartclose::Closing>, session: u32) -> Self {
+        closing.keys_set_off(session);
+        Self {
+            closing: Arc::clone(closing),
+            session,
+            reached: false,
         }
     }
+}
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.closing.keys_arrived(self.session, self.reached);
+    }
+}
+
+/// Why a line was not typed at an empty prompt ([`Held::type_at_an_empty_prompt`]).
+#[derive(Debug)]
+pub enum NotTyped {
+    /// The prompt is not known to be empty.
+    NotEmpty(crate::smartclose::NotEmpty),
+    /// It was not taken, as [`Held::type_in_turn`] says it.
+    Refused(String),
 }
 
 /// **Whether `bytes` typed into a chat submit a line**, which begins a turn of it (#7677): every

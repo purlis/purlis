@@ -1065,8 +1065,17 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
         .collect()
 }
 
+/// One report [`hand_to`] left for the chat that asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedOver {
+    /// The dispatch's record.
+    pub id: String,
+    /// The file it waits in for that chat's next turn.
+    pub file: PathBuf,
+}
+
 /// **Hands the reports [`take_back`] took to chat `chat`**, the chat that asked, reopened and
-/// started: each is left for its own next turn. Answers how many were left.
+/// started: each is left for its own next turn. Answers each one left, with its file.
 ///
 /// **Left first, then claimed** ([`dispatchrecord::delivered_late`], under the store's lock):
 /// the app dying between the two leaves the report with the chat and still owed on its
@@ -1074,8 +1083,8 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
 /// the one whose claim comes second takes back what it left. A copy kept for the workspace
 /// again meanwhile goes with the claim. **A report that cannot be written for the chat is
 /// given back** as a start that did not happen gives it back ([`give_back`]).
-pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> usize {
-    let mut handed = 0;
+pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> Vec<HandedOver> {
+    let mut handed = Vec::new();
     for one in owing {
         let owed =
             dispatchrecord::read(root, &one.id).is_some_and(|record| record.undelivered.is_some());
@@ -1091,7 +1100,10 @@ pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> usize {
                 if let Some(name) = claimed.kept.as_deref() {
                     handback::withdraw(root, name);
                 }
-                handed += 1;
+                handed.push(HandedOver {
+                    id: one.id.clone(),
+                    file,
+                });
             }
             // Handed over by another reopen meanwhile: this copy is not the chat's to read.
             _ => handback::took(root, &file),

@@ -19,13 +19,18 @@
 use std::path::Path;
 
 use crate::chatrecords::ChatRecord;
-use crate::dispatchrecord::lineage_of;
+use crate::dispatchrecord::Dispatches;
 use crate::reopen::Chat;
 
 /// The lineage root of chat `id` in the project at `root`, whose open chats are `open`. `None`
 /// where the app's records do not say.
 pub fn read(root: &Path, open: &[Chat], id: &str) -> Option<String> {
-    kept(root, open)?.root_of(id)
+    read_in(&Dispatches::of(root), open, id)
+}
+
+/// [`read`], with the project's dispatch records as `dispatches` reads them.
+pub fn read_in(dispatches: &Dispatches<'_>, open: &[Chat], id: &str) -> Option<String> {
+    kept(dispatches.root(), open)?.root_of(dispatches, id)
 }
 
 /// `named`, the lineage root a closed chat's record names, where the app still knows it for one:
@@ -36,22 +41,20 @@ pub fn standing(root: &Path, open: &[Chat], named: &str) -> Option<String> {
 
 /// What the app keeps of the project at `root`'s chats. `None` where the store of closed ones does
 /// not read, which is never one that says no chat has closed.
-fn kept<'a>(root: &'a Path, open: &'a [Chat]) -> Option<Kept<'a>> {
+fn kept<'a>(root: &Path, open: &'a [Chat]) -> Option<Kept<'a>> {
     Some(Kept {
-        root,
         open,
         closed: crate::chatrecords::every_strictly(root)?,
     })
 }
 
 struct Kept<'a> {
-    root: &'a Path,
     open: &'a [Chat],
     closed: Vec<ChatRecord>,
 }
 
 impl Kept<'_> {
-    fn root_of(&self, id: &str) -> Option<String> {
+    fn root_of(&self, dispatches: &Dispatches<'_>, id: &str) -> Option<String> {
         let mut seen: Vec<String> = Vec::new();
         let mut at = id.to_owned();
         while !seen.contains(&at) {
@@ -67,7 +70,7 @@ impl Kept<'_> {
             }
             // Nearly every chat has its root on its own record: the dispatch records are read only
             // here, one step up, and none is an answer where any of them could not be opened.
-            let asker = lineage_of(self.root, &at, 1).asker()?.to_owned();
+            let asker = dispatches.lineage(&at, 1).asker()?.to_owned();
             seen.push(std::mem::replace(&mut at, asker));
         }
         None
@@ -87,7 +90,19 @@ impl Kept<'_> {
         self.open
             .iter()
             .find(|chat| chat.identity.id.as_deref() == Some(id))
-            .or_else(|| crate::chatrecords::of_id(&self.closed, id)?.chat.as_ref())
+            .or_else(|| self.closed(id)?.chat.as_ref())
+    }
+
+    /// The record of chat `id`'s close, where no open chat goes on from it under another id. A
+    /// chat reopened keeps its id and the record of its close stays, so in a copy of the project,
+    /// where the open one is given a new id, that record names the original (#10655). They are one
+    /// chat by its number, which the project deals once.
+    fn closed(&self, id: &str) -> Option<&ChatRecord> {
+        let record = crate::chatrecords::of_id(&self.closed, id)?;
+        let goes_on = self.open.iter().any(|chat| {
+            chat.number == Some(record.number) || chat.earlier.contains(&record.number)
+        });
+        (!goes_on).then_some(record)
     }
 }
 
