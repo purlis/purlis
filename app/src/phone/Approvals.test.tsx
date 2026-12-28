@@ -86,8 +86,13 @@ describe("why the phone is reading only", () => {
     ],
     [
       "not_set_up",
-      "Face ID isn't set up, so this phone is reading only. Set it up in Settings, Face ID & Passcode.",
-      "Touch ID isn't set up, so this phone is reading only. Set it up in Settings, Touch ID & Passcode.",
+      "Face ID isn't set up, so this phone is reading only. Set it up in Settings, Face ID & Passcode, then pair again.",
+      "Touch ID isn't set up, so this phone is reading only. Set it up in Settings, Touch ID & Passcode, then pair again.",
+    ],
+    [
+      "unavailable",
+      "Face ID can't be used right now, so this phone is reading only. Leave purlis and open it again, then try again.",
+      "Touch ID can't be used right now, so this phone is reading only. Leave purlis and open it again, then try again.",
     ],
     [
       "key_gone",
@@ -117,7 +122,7 @@ describe("why the phone is reading only", () => {
     expect(out.pairAgain).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["locked", "not_set_up", "none_here", "waiting"] as const)(
+  it.each(["locked", "not_set_up", "none_here", "unavailable", "waiting"] as const)(
     "draws no button where the way out is not here: %s",
     (why) => {
       phone({ unlock: "face", reads_only: why });

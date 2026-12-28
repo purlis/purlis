@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import CryptoKit
 import LocalAuthentication
 import Security
 import XCTest
@@ -26,6 +27,43 @@ final class SoftwareBiometrics {
                 return unlock
             })
     }
+}
+
+/// A computer that holds the old key and takes a new one, in place of Rust's client, which needs a
+/// computer to link with. It keeps what each key signed.
+private final class TakesAKey: Client, @unchecked Sendable {
+    static let ofItself = Data("the new key's own words".utf8)
+    static let whole = Data("the whole action".utf8)
+    private(set) var given: Data?
+    private(set) var proof: Data?
+    private(set) var signature: Data?
+    private(set) var forgotten: [String] = []
+
+    override func connect(linkKey: Data) throws -> Data { Data() }
+    override func closed() -> LinkEnded { .wentAway }
+    override func tick() -> ClientStep { ClientStep(send: Data(), events: []) }
+    override func answers() -> String { "[]" }
+    override func approval(
+        held: HeldKeys, biometry: Biometry, stands: BiometryStands, gone: Bool
+    ) -> String? { nil }
+    override func keys(held: HeldKeys) -> KeysNow {
+        KeysNow(signs: .signing, forgetSigning: false, forgetNext: false)
+    }
+    override func giveKey(key: Data, biometry: Biometry) -> NewKey? {
+        given = key
+        return NewKey(action: "A", signs: Self.ofItself)
+    }
+    override func proveKey(action: String, proof: Data) -> Made {
+        self.proof = proof
+        let made = Prepared(action: action, needsUnlock: true, signs: Self.whole, reason: "")
+        return Made(prepared: made, refused: nil)
+    }
+    override func act(action: String, signature: Data?) -> ClientStep {
+        self.signature = signature
+        let acted = #"{"class":"done","outcome":{"done":{}}}"#
+        return ClientStep(send: Data(), events: [.acted(action: action, acted: acted)])
+    }
+    override func forget(action: String) { forgotten.append(action) }
 }
 
 /// **What this phone approves with** (ADR 0136 as amended 2026-12-26), with keys and a Face ID made
@@ -92,10 +130,17 @@ final class ApprovalTests: XCTestCase {
         return (link(), pinned, next)
     }
 
-    private func link() -> Linker {
-        let linker = Linker(
-            keys: keys, biometrics: person.biometrics, pairing: { false },
-            center: NotificationCenter())
+    private func link(with client: Client? = nil) -> Linker {
+        let linker: Linker
+        if let client {
+            linker = Linker(
+                keys: keys, biometrics: person.biometrics, pairing: { false },
+                center: NotificationCenter(), clientOf: { _ in client })
+        } else {
+            linker = Linker(
+                keys: keys, biometrics: person.biometrics, pairing: { false },
+                center: NotificationCenter())
+        }
         linkers.append(linker)
         linker.start()
         linker.took(ClientStep(send: Data(), events: [.linked]))
@@ -125,6 +170,13 @@ final class ApprovalTests: XCTestCase {
         }
         XCTAssertEqual(
             Biometrics.stands(LAError.Code.biometryNotAvailable.rawValue, hasNone: true), .noneHere)
+    }
+
+    func testAReasonThisAppDoesNotKnowIsNotTakenAsReadyNorAsLocked() {
+        for code in [LAError.Code.notInteractive.rawValue, 4242, nil] {
+            XCTAssertEqual(
+                Biometrics.stands(code, hasNone: false), .unavailable, "\(String(describing: code))")
+        }
     }
 
     func testCancellingIsNotTakenAsAFaceIDThatCannotBeUsed() {
@@ -158,14 +210,58 @@ final class ApprovalTests: XCTestCase {
         XCTAssertTrue(zip(enclave.unlocks, person.given).allSatisfy { $0 === $1 })
     }
 
-    func testOnePromptCoversBothKeysOfTheStep() async throws {
-        let (linker, pinned, next) = try linkedWithANextKey()
+    private func signed(_ bytes: Data, _ signature: Data?, by half: Data) throws -> Bool {
+        let key = try P256.Signing.PublicKey(x963Representation: half)
+        let signature = try P256.Signing.ECDSASignature(
+            derRepresentation: try XCTUnwrap(signature))
+        return key.isValidSignature(signature, for: bytes)
+    }
+
+    func testChangingTheKeyAsksOnceForBothSignaturesAndKeepsTheOldKey() async throws {
+        let pinned = try keys.pair(try aside())
         let old = try XCTUnwrap(try kept().signing)
-        let came = await linker.signatures(
-            [(Data([1]), next), (Data([2]), old)], of: pinned.keys, reason: "Make a new key")
-        guard case .made(let made) = came else { return XCTFail("\(came)") }
-        XCTAssertEqual(made.count, 2)
+        let client = TakesAKey(noHandle: Client.NoHandle())
+        let linker = link(with: client)
+
+        let came = await linker.changeKey()
+
+        XCTAssertEqual(came["is"] as? String, "given", "\(came)")
         XCTAssertEqual(person.asked.count, 1)
+        XCTAssertEqual(enclave.unlocks.count, 2)
+        let unlock = try XCTUnwrap(person.given.first)
+        XCTAssertTrue(enclave.unlocks.allSatisfy { $0 === unlock })
+        let new = try XCTUnwrap(client.given)
+        XCTAssertTrue(try signed(TakesAKey.ofItself, client.proof, by: new))
+        XCTAssertTrue(try signed(TakesAKey.whole, client.signature, by: old.half))
+        XCTAssertEqual(try kept().signing, old)
+        XCTAssertEqual(try kept().next?.half, new)
+        XCTAssertEqual(try keys.publicKey(old.slot, of: pinned.keys), old.half)
+    }
+
+    func testADeclinedChangeOfTheKeyGivesNothingAndKeepsTheOldKeyAlone() async throws {
+        _ = try keys.pair(try aside())
+        let old = try XCTUnwrap(try kept().signing)
+        let client = TakesAKey(noHandle: Client.NoHandle())
+        let linker = link(with: client)
+        person.refuses = .declined
+
+        let came = await linker.changeKey()
+
+        XCTAssertEqual(came["is"] as? String, "declined", "\(came)")
+        XCTAssertNil(client.signature)
+        XCTAssertEqual(client.forgotten, ["A"])
+        XCTAssertEqual(try kept(), ApprovalKeys(signing: old))
+    }
+
+    func testAKeyThatApprovesSignsNothingWithoutFaceIDOrTouchID() throws {
+        let pinned = try keys.pair(try aside())
+        _ = try giveANextKey(pinned)
+        for kind in [Keys.Kind.signing, .approval] {
+            XCTAssertThrowsError(try keys.sign(Data([7]), with: kind, of: pinned.keys)) { error in
+                XCTAssertEqual(error as? Keys.Failure, .noUnlock, "\(kind)")
+            }
+        }
+        XCTAssertNoThrow(try keys.sign(Data([7]), with: .device, of: pinned.keys))
     }
 
     func testADeclinedPromptSignsNothing() async throws {
@@ -260,6 +356,15 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(try kept(), ApprovalKeys(signing: old))
     }
 
+    func testAKeyFromBeforeApprovalKeysThatIOSFindsNoMoreHasEnded() async throws {
+        let (linker, pinned) = try linked()
+        let old = try XCTUnwrap(try kept().signing)
+        XCTAssertNil(old.madeUnder)
+        enclave.failsToSign = errSecItemNotFound
+        _ = await linker.signatures([(Data([7]), old)], of: pinned.keys, reason: "Allow")
+        XCTAssertEqual(try kept(), ApprovalKeys(gone: old.half))
+    }
+
     func testRemovingAPairingForgetsBothKeysItApprovesWith() throws {
         let pinned = try keys.pair(try aside())
         _ = try giveANextKey(pinned)
@@ -314,7 +419,16 @@ final class ApprovalTests: XCTestCase {
         XCTAssertEqual(none, .ended("no_passcode", said: nil))
         let locked = await madeFor(.locked).outcome
         XCTAssertEqual(locked, .ended("unlock_locked", said: nil))
+        let unavailable = await madeFor(.unavailable).outcome
+        XCTAssertEqual(unavailable, .ended("unlock_unavailable", said: nil))
         XCTAssertEqual(enclave.count, 0)
+    }
+
+    func testAPairingSaysLockedOnlyWhereFaceIDIsLocked() {
+        XCTAssertEqual(Pairer.unusable(.locked), "unlock_locked")
+        for stands in [BiometryStands.ready, .notSetUp, .offForPurlis, .noneHere, .unavailable] {
+            XCTAssertEqual(Pairer.unusable(stands), "unlock_unavailable", "\(stands)")
+        }
     }
 
     func testAPairingTheComputerPutInTheOldOnesPlaceTakesItHereToo() throws {

@@ -496,6 +496,9 @@ pub fn answer(
         // chat's sandbox, on the route of the run of the chat whose token the line carries, and
         // only of a repository recorded for that run. Never a route or a chat the line names.
         Ask::RemoteRefs(asked) => remote_refs_answer(held, asked.chat, &asked.url),
+        // What the chat says of a request's head (#10645): who says it is the chat whose token
+        // the line carries, by the app's record of it, never by a word of the line.
+        Ask::Vouch(asked) => vouch_answer(held, &asked),
         // Where a pool's link stands (#7865, ruling Q8): read from the links this window keeps,
         // typed words and numbers only. No ticket, for the record's reason: it reads.
         Ask::PoolStatus(asked) => pool_status_answer(held, &asked.pool),
@@ -3199,6 +3202,7 @@ fn dispatch_telling(
                 dispatchgrant::InForce::read(root, Vec::new()).for_task_in(works_in.as_deref())
             }
         };
+        let at_work = crate::dispatched::at_work(held);
         let asked = held.chats().deciding_over(|open, starting| {
             dispatchdecision::asked_by_a_chat(
                 root,
@@ -3206,7 +3210,7 @@ fn dispatch_telling(
                 wanted.to.as_deref(),
                 &Moment {
                     open,
-                    working: &|chat| starting(chat) || still_working(held, chat),
+                    working: &|chat| starting(chat) || at_work(chat),
                     default: default.as_deref(),
                     grants: &grants,
                     profile: on.chosen.as_ref().err(),
@@ -5475,4 +5479,30 @@ fn remote_refs_answer(_: &Held, _chat: u32, _url: &str) -> Answer {
     Answer::No {
         why: "this chat has no forge route".to_owned(),
     }
+}
+
+/// The answer to a chat's vouch for a request's head ([`Ask::Vouch`], #10645).
+#[cfg(feature = "forge-wiring")]
+fn vouch_answer(held: &Held, asked: &purlis_core::hookwire::VouchAsk) -> Answer {
+    use purlis_core::repocmd::Say;
+    use purlis_core::tui::Markup;
+    // A chat on a pool's runner or a native host, by the link its line came over or the app's own
+    // record of where it runs.
+    if crate::runnerdispatches::heard_from_a_pool(held, asked.chat).is_some() {
+        return no(crate::forgeroute::vouching::NotVouched::Elsewhere.to_string());
+    }
+    let session = crate::forgeroute::ChatSession::new(held.root(), asked.chat);
+    let open = held.chats().record().chats;
+    match crate::forgeroute::vouching::vouch(&session, &open, asked) {
+        Ok(said) => Answer::Said {
+            lines: vec![Say::Plain(Markup::new().text(said))],
+            code: 0,
+        },
+        Err(why) => no(why),
+    }
+}
+
+#[cfg(not(feature = "forge-wiring"))]
+fn vouch_answer(_: &Held, _: &purlis_core::hookwire::VouchAsk) -> Answer {
+    no("this chat has no forge route".to_owned())
 }

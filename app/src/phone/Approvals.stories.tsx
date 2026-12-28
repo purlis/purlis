@@ -128,7 +128,9 @@ export const Locked: Story = {
 export const TouchIDNotSetUp: Story = {
   args: { shown: approving({ unlock: "touch", reads_only: "not_set_up" }) },
   play: async ({ canvas }) => {
-    await expect(canvas.getByText(/Set it up in Settings, Touch ID & Passcode\.$/)).toBeVisible();
+    await expect(
+      canvas.getByText(/Set it up in Settings, Touch ID & Passcode, then pair again\.$/),
+    ).toBeVisible();
   },
 };
 

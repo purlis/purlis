@@ -27,7 +27,7 @@ import {
 import { Choice, Field } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
 import { PairPhone } from "./PairPhone";
-import { approvesSaid, keyChangedSaid, newKeySaid } from "./phoneKeyWords";
+import { approvesSaid, keyChangedSaid, newKeySaid, shortKey } from "./phoneKeyWords";
 
 /**
  * **You › This machine › Phones** (#9759, #9760; ADR 0136): the phones paired with this
@@ -304,6 +304,9 @@ function NewKey({ phone, waiting }: { phone: PhoneShown; waiting: PhoneWaitingKe
         {changed[phone.device] === waiting.key
           ? keyChangedSaid(waiting, new Date())
           : newKeySaid(phone.name, waiting, new Date())}
+      </p>
+      <p className="ui-text-secondary">
+        Key <code className="ui-text-code">{shortKey(waiting.key)}</code>
       </p>
       <ButtonRow>
         <Button

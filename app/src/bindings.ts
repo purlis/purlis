@@ -687,6 +687,16 @@ export const commands = {
 	 *  the sent list Settings › You › Reports shows. Empty on a machine with no config home.
 	 */
 	reportsSent: () => typedError<SentReport[], string>(__TAURI_INVOKE("reports_sent")),
+	/**
+	 *  What this machine holds of Usage data: the answer, what waits, and every send with its exact
+	 *  bytes. The window's alone. On a blocking thread.
+	 */
+	usageData: () => typedError<UsageDataStanding, string>(__TAURI_INVOKE("usage_data")),
+	/**
+	 *  Keeps the person's answer about Usage data. A no deletes the ID and everything waiting; a yes
+	 *  is refused by a build that has nobody to send it to. The window's alone.
+	 */
+	answerUsageData: (yes: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -10343,7 +10353,7 @@ export type Disk = {
 	 */
 	waiting_for_disk: WaitingTask[],
 	/**
-	 *  **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
 	 *  off at its threshold plus this, and a dismissed notice comes back once free space falls a
 	 *  further step. The window reads it here and never holds the number.
 	 */
@@ -24816,6 +24826,64 @@ export type UpdateReview = {
 
 /**  What the person did with updates: Mark read, or Dismiss. */
 export type UpdateSettled = "read" | "dismissed";
+
+/**  The person's answer, and what it was an answer to. */
+export type UsageDataAnswer = {
+	yes: boolean,
+	/**  The UTC day it was given, `YYYY-MM-DD`. */
+	day: string,
+	/**  The company, the recipient and the notice's version, or none where this build had none. */
+	terms: UsageDataTerms | null,
+};
+
+/**  What came of a send. */
+export type UsageDataOutcome = "taken" | 
+/**  The service did not take it, and it is not sent again. */
+"refused" | 
+/**  No answer came: it may have arrived, and what it held is sent again on another day. */
+"no_answer";
+
+/**  Whether this machine keeps and sends Usage data, and why not. */
+export type UsageDataSends = "yes" | 
+/**  This build has nobody to send it to. */
+"no_recipient" | 
+/**  Not answered, or an answer purlis cannot read. */
+"not_answered" | "said_no" | 
+/**  A yes, and `DO_NOT_TRACK` is set. */
+"do_not_track" | 
+/**  A yes to another company, recipient or notice: the person is to be asked again. */
+"other_terms";
+
+/**  One send, with exactly the bytes that left. */
+export type UsageDataSent = {
+	/**  When it left, UTC, RFC 3339. */
+	at: string,
+	/**  The service it was sent to. */
+	to: string,
+	bytes: string,
+	outcome: UsageDataOutcome,
+};
+
+/**  Usage data as this machine holds it. */
+export type UsageDataStanding = {
+	sends: UsageDataSends,
+	/**  None while unanswered, which purlis reads as no. */
+	answer: UsageDataAnswer | null,
+	/**  This machine's random ID, while there is one. */
+	id: string | null,
+	/**  The IDs it had before, for as long as what was sent under them can exist. */
+	previous_ids: string[],
+	/**  Exactly what the next send holds, while something waits. */
+	waiting: string | null,
+	/**  Every send, newest first. */
+	sent: UsageDataSent[],
+};
+
+export type UsageDataTerms = {
+	company: string,
+	recipient: string,
+	notice: number,
+};
 
 /**  One turn of the trend. */
 export type UsageTurn = {

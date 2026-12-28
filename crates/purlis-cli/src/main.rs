@@ -76,6 +76,7 @@ mod statusline;
 mod theme;
 mod themepreview;
 mod voice;
+mod vouching;
 mod whereworking;
 
 /// One line of a ported command, in the voice purlis says it in.

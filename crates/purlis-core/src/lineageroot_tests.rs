@@ -322,3 +322,36 @@ fn a_root_that_was_carried_is_read_and_one_that_was_unknown_stays_so() {
     asked(&root, TOP, MIDDLE, "steward", Mode::Task);
     assert_eq!(read(&root, &[mine(TOP), chat], MIDDLE), None);
 }
+
+/// A record that names a root names a chat whose own root is itself (#10645). One that names a
+/// chat of yet another root contradicts it, so it is neither's.
+#[test]
+fn a_root_naming_a_chat_whose_own_root_is_another_is_no_root() {
+    let (_dir, root) = project();
+    let mut carries = resumed(MIDDLE, OTHER);
+    carries.identity.root = Some(CarriedRoot::Of(TOP.to_owned()));
+    let open = [mine(TOP), carries, dispatched(LAST, Some(MIDDLE))];
+    assert_eq!(read(&root, &open, MIDDLE).as_deref(), Some(TOP));
+    assert_eq!(read(&root, &open, LAST), None);
+    assert_eq!(standing(&root, &open, MIDDLE), None);
+    assert_eq!(standing(&root, &open, TOP).as_deref(), Some(TOP));
+}
+
+/// A file of the store that can't be opened may be the record that says who asked (#10645).
+#[test]
+fn a_dispatch_record_that_cannot_be_opened_gives_no_root_to_a_walk_and_changes_no_written_one() {
+    let (_dir, root) = project();
+    asked(&root, TOP, LAST, "steward", Mode::Task);
+    let open = [
+        mine(TOP),
+        dispatched(LAST, None),
+        dispatched(MIDDLE, Some(TOP)),
+    ];
+    assert_eq!(read(&root, &open, LAST).as_deref(), Some(TOP));
+    let unopenable = dispatchrecord::dir(&root).join("01K6R00T0000000000000000ZZ.json");
+    std::fs::create_dir(&unopenable).unwrap();
+    assert_eq!(read(&root, &open, LAST), None);
+    assert_eq!(read(&root, &open, MIDDLE).as_deref(), Some(TOP));
+    std::fs::remove_dir(&unopenable).unwrap();
+    assert_eq!(read(&root, &open, LAST).as_deref(), Some(TOP));
+}

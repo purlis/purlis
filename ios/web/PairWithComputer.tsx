@@ -89,8 +89,9 @@ export function PairWithComputer({
   const [had] = useState(beside);
   const gone = useRef(false);
   const stands = useStands(native);
-  // A locked one comes back by itself, and the phone pairs once it has.
-  const onlyReads = stands !== undefined && stands.stands !== "ready" && stands.stands !== "locked";
+  // One that is locked, or can't be used now, comes back by itself, and the phone pairs once it has.
+  const onlyReads =
+    stands !== undefined && !["ready", "locked", "unavailable"].includes(stands.stands);
   const underWay = step.at === "pairing" || step.at === "number";
   useEffect(() => onUnderWay?.(underWay), [underWay, onUnderWay]);
 

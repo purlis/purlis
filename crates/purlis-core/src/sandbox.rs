@@ -1302,7 +1302,7 @@ pub const PLANTED: [Planted; BESIDES_MISE.len() + MISE_CONFIGS.len()] = {
 /// filled under another name is moved to one; at the floor `mise` is held as an entry, and what mise
 /// runs in one by its own names ([`Planted::at_the_floor`]). `miserc.toml` is read only in `.config`: it is held
 /// anywhere, as `mise.toml` and `mise` are, so no folder that holds one is moved to `.config`.
-pub const MISE_CONFIGS: [&str; 23] = [
+pub const MISE_CONFIGS: [&str; 27] = [
     ".tool-versions",
     "mise.toml",
     "mise.*.toml",
@@ -1327,6 +1327,12 @@ pub const MISE_CONFIGS: [&str; 23] = [
     ".miserc.*.toml",
     ".rtx.toml",
     ".rtx.*.toml",
+    // The lock file beside a config (#10736): the version of each tool, and the address and the
+    // checksum mise installs it by. One a chat wrote would choose what the person's mise runs.
+    "mise.lock",
+    "mise.*.lock",
+    ".mise.lock",
+    ".mise.*.lock",
 ];
 
 /// mise's folder in a project, whose configs are named below it in [`MISE_CONFIGS`] too: at the
@@ -3010,6 +3016,11 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::forge::etag::DIR),
                 Access::ReadWrite,
             );
+            // Usage data (#10706): the person's answer, this machine's ID and every body sent are
+            // the window's alone, to read as well as to change.
+            for file in crate::usagedata::FILES {
+                deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
+            }
             // The forge-write log (#741): what the window and each chat wrote to a forge. A chat
             // neither reads another's writes nor writes a line that was never a write.
             deny(

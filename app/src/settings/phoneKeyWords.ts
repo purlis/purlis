@@ -40,6 +40,9 @@ function whenSaid(at: number, now: Date): string {
 export const newKeySaid = (name: string, waiting: PhoneWaitingKeyShown, now: Date): string =>
   `${name} made a new key ${whenSaid(waiting.given_at, now)}, so that it approves with ${unlockSaid(waiting.with)} only.`;
 
+/** The start of a key's hash, which names it: enough to tell one new key from another. */
+export const shortKey = (key: string): string => key.slice(0, 12);
+
 /** What a press says that named a key the phone has replaced since. */
 export const keyChangedSaid = (waiting: PhoneWaitingKeyShown, now: Date): string =>
   `This phone's new key changed ${whenSaid(waiting.given_at, now)}. Check your iPhone, then press again.`;

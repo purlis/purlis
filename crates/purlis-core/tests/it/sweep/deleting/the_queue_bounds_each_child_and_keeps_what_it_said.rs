@@ -73,7 +73,7 @@ fn the_queue_bounds_each_child_and_keeps_what_it_said() {
     let passed = std::thread::scope(|scope| {
         let pass = scope.spawn(|| q.pass());
         clock.until_waiting(1);
-        room.set_free(Some(limits.floor - 1));
+        room.set_free(Some(limits.on_disk(room.size()).floor - 1));
         clock.advance(u64::try_from(limits.deleter_poll.as_millis()).unwrap());
         let mut advances = 0;
         while !pass.is_finished() {
@@ -134,7 +134,7 @@ fn the_queue_bounds_each_child_and_keeps_what_it_said() {
         );
         q.later(mark);
         // Plain: started as the queue starts it at the floor, with no wrapper.
-        room.set_free(Some(limits.floor - 1));
+        room.set_free(Some(limits.on_disk(room.size()).floor - 1));
         let passed = driven_for(&q, &clock, &limits, Duration::from_secs(20));
         assert_eq!(passed.overran, 0, "it ended by itself: {passed:?}");
         assert_eq!(passed.done, [mark], "{passed:?}");

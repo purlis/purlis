@@ -248,8 +248,8 @@ impl WeeklyClaim {
     /// The claim, when this check is the machine's first of the week and the week could be
     /// noted; `None` otherwise, and always under `DO_NOT_TRACK`.
     fn take() -> Option<WeeklyClaim> {
-        use purlis_core::updates::{DO_NOT_TRACK, IsoWeek, do_not_track, weekly_due};
-        if do_not_track(std::env::var_os(DO_NOT_TRACK).as_deref()) {
+        use purlis_core::updates::{IsoWeek, opted_out_here, weekly_due};
+        if opted_out_here() {
             return None;
         }
         let root = purlis_core::machine::config_root()?;

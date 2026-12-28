@@ -97,6 +97,35 @@ impl Lineage {
             )
     }
 
+    /// Whether every file of the store was read or opened, and none that does not read as a record
+    /// names the chat this was loaded for: whether [`Self::above`]'s *no* is what the store says,
+    /// and not only what it could not.
+    pub fn reads(&self) -> bool {
+        self.whole
+            && !self
+                .unread
+                .iter()
+                .any(|(_, text)| text.contains(&self.chat))
+    }
+
+    /// **The one chat every dispatch the chat this was loaded for worked names as its asker**,
+    /// whatever its mode, persona or workspace. `None` where there is none, where they disagree or
+    /// one is not as the app writes it, and where the store does not say ([`Self::reads`]).
+    pub fn asker(&self) -> Option<&str> {
+        if !self.reads() {
+            return None;
+        }
+        let mut asker = None;
+        for record in super::worked_in(&self.records, &self.chat) {
+            let by = record.asker.chat.id.as_deref()?;
+            if !super::sound(record) || asker.is_some_and(|other| other != by) {
+                return None;
+            }
+            asker = Some(by);
+        }
+        asker
+    }
+
     /// Whether the chat this was loaded for is a task of chat `parent` on `branch`, the branch
     /// purlis cut for it, and whether it has ended. `None` is no link.
     pub fn task_on(&self, parent: &str, branch: &str) -> Option<TaskOn> {
