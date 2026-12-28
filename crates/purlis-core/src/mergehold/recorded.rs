@@ -13,9 +13,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::forge::createdbranches::{self, Via};
+use crate::forge::createdbranches::{self, HeadToMerge, Via};
 use crate::forge::pr::HeadAt;
-use crate::forge::requestvouch::{self, Verdict};
+use crate::forge::requestvouch::{self, Vouched};
 
 /// How long an ask waits on [`read`], which opens two files of this machine and nothing else: a
 /// hook may be waiting on the ask. The watch reads again what came later.
@@ -56,7 +56,9 @@ pub enum Vouch {
 /// the repo's forge at `host`, for the project `project_id` (`None` where its id can't be read).
 /// Files alone: no forge, and no record of a dispatch.
 ///
-/// Whether a vouching chat still counts is not asked here.
+/// Which vouches stand is [`requestvouch::at_merge`]'s to say. Whether the chat of a *ready* may
+/// still vouch is not asked here, since that reads the dispatch records: the row says what the
+/// chats said, and the merge judges whether it counts.
 pub fn read(
     config_root: &Path,
     project_id: Option<&str>,
@@ -69,26 +71,22 @@ pub fn read(
         .from
         .as_ref()
         .map_or((0, ""), |from| (from.repo_id, from.branch.as_str()));
-    let project = project_id.unwrap_or_default();
-    let vouch = match requestvouch::vouched(config_root, project, host, repo_id, branch, &at.sha) {
-        Err(unread) => Vouch::Unread {
+    let head = HeadToMerge {
+        host,
+        repo_id,
+        branch,
+        sha: &at.sha,
+        request: Some(number),
+        base_ref: Some(&at.base),
+    };
+    let vouch = match requestvouch::at_merge(config_root, project_id, &head, &|_| true) {
+        Vouched::Ready(chat) => Vouch::Ready(chat),
+        Vouched::NotReady(chat) => Vouch::NotReady(chat),
+        Vouched::Nobody => Vouch::Nobody,
+        Vouched::Unread(unread) => Vouch::Unread {
             path: unread.path,
             line: unread.line,
         },
-        Ok(vouches) => {
-            let by = |verdict| {
-                vouches
-                    .iter()
-                    .find(|one| {
-                        one.verdict == verdict && one.request == number && one.base_ref == at.base
-                    })
-                    .map(|one| one.chat.clone())
-            };
-            by(Verdict::NotReady)
-                .map(Vouch::NotReady)
-                .or_else(|| by(Verdict::Ready).map(Vouch::Ready))
-                .unwrap_or(Vouch::Nobody)
-        }
     };
     // A line the person's Allow wrote is no push of the chat's.
     let owner = createdbranches::owner_line(config_root, host, repo_id, branch)

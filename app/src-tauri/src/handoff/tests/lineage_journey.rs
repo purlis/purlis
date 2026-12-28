@@ -252,6 +252,7 @@ impl Lineage {
         );
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&over) as Arc<_>);
+        held.merge_holds().records_in_for_a_test(&config);
         let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
         Self {
             host,
@@ -434,6 +435,8 @@ impl Lineage {
         );
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        held.merge_holds()
+            .records_in_for_a_test(&self.dir.path().join("config"));
         Self {
             host,
             held,
@@ -544,6 +547,12 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
         told.contains(&raised[0].says),
         "the 403 names the ask the window lists: {told}"
     );
+    // The route's own record of the task's push names the head's owner on the row (#10656).
+    let crate::asking::AnswerPath::MergeHold { facts, .. } = &raised[0].answer else {
+        panic!("a merge hold's path: {:?}", raised[0].answer)
+    };
+    assert!(facts.owner.is_some(), "{facts:?}");
+    assert_eq!(facts.vouch, Some(crate::asking::VouchShown::Nobody));
     assert!(!world.is_merged(&request));
     assert!(world.let_through(world.steward).is_empty());
     assert!(world.updates().is_empty());

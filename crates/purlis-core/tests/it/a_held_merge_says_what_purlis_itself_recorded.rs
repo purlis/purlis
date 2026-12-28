@@ -104,6 +104,14 @@ fn a_vouch_counts_for_its_own_request_and_base_and_a_not_ready_is_said_over_a_re
         Some(Vouch::NotReady("chat-not".to_owned()))
     );
 
+    // Its later word on another request, or into another base, does not take this one back.
+    vouches(root, "chat-not", Verdict::Ready, 13, "main");
+    vouches(root, "chat-not", Verdict::Ready, 12, "release");
+    assert_eq!(
+        read(root, &at()).vouch,
+        Some(Vouch::NotReady("chat-not".to_owned()))
+    );
+
     let moved = HeadAt {
         sha: MOVED.to_owned(),
         ..at()

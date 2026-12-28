@@ -122,6 +122,9 @@ pub struct MergeHolds {
     /// project's forge ([`MergeHolds::forge_over_for_a_test`], #9752).
     #[cfg(test)]
     read_over_for_a_test: Mutex<Option<ReadOver>>,
+    /// Where a test set it, the folder of the app's own records ([`MergeHolds::records_in`]).
+    #[cfg(test)]
+    records_in_for_a_test: Mutex<Option<PathBuf>>,
 }
 
 /// The transport a test's project reads requests over (#9752).
@@ -703,6 +706,32 @@ impl MergeHolds {
         assert!(holds.queued().is_empty(), "the watch is done with it");
     }
 
+    /// **What purlis recorded of a merge is read in `folder`** (#10656), in place of this
+    /// machine's own store.
+    #[cfg(test)]
+    pub(crate) fn records_in_for_a_test(&self, folder: &Path) {
+        *self
+            .records_in_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(folder.to_owned());
+    }
+
+    /// The folder of the app's records of pushes and vouches.
+    #[cfg(not(test))]
+    fn records_in(&self) -> Option<PathBuf> {
+        crate::forgeaccounts::config_root().ok()
+    }
+
+    /// The folder a test named ([`Self::records_in_for_a_test`]), and nothing where it named none:
+    /// this machine's own store is not a test's to read.
+    #[cfg(test)]
+    fn records_in(&self) -> Option<PathBuf> {
+        self.records_in_for_a_test
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The backend a request of the repo `on` names is read with: the project's forge, or the
     /// transport a test set ([`MergeHolds::forge_over_for_a_test`]).
     fn reads_with(&self, on: &OnForge) -> Box<dyn ForgeBackend> {
@@ -1006,7 +1035,7 @@ impl Project for Held {
         number: u64,
         at: &purlis_core::forge::pr::HeadAt,
     ) -> Option<Recorded> {
-        let config_root = crate::forgeaccounts::config_root().ok()?;
+        let config_root = self.merge_holds().records_in()?;
         let root = Held::root(self).to_path_buf();
         // As the forge route names the host in the records it writes.
         let host = purlis_core::forge::confirmed::address_of(&on.forge.host)
