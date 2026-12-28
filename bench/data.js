@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798476825929,
+  "lastUpdate": 1798477109765,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90720,6 +90720,48 @@ window.BENCHMARK_DATA = {
             "value": 101.57520450000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.216, 101.329, 101.575, 101.960, 102.021 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "97efd4bf49890ec8889f32bb39b07dc8e65a3b53",
+          "message": "Runner image base: weekly pin for 2026-12-28 (#10854)\n\nTakes the digest the runner-image-base bot built on 2026-12-28 (run\n52303020527, pins commit d21e8de974). The upstream source image is\nunchanged; the rebuild picks up the week's package updates. CI builds use\nthis pin; releases install packages fresh.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M6DXRMV9Z66A6VB0924XV43K\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T16:02:57Z",
+          "tree_id": "fa7f524276206bfa7bb225caa60cd562e2bc3441",
+          "url": "https://github.com/purlis/purlis/commit/97efd4bf49890ec8889f32bb39b07dc8e65a3b53"
+        },
+        "date": 1798477088863,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.732268,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.717, 0.722, 0.732, 0.733, 0.738 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.556995999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.473, 16.547, 16.557, 16.674, 16.686 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.201101,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.087, 102.109, 102.201, 102.237, 102.355 ms"
           }
         ]
       }
