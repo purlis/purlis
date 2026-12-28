@@ -728,10 +728,13 @@ impl HookAsks {
     }
 }
 
+pub mod homes;
 pub mod lapsed;
 
 #[cfg(test)]
 mod edit_tests;
+#[cfg(test)]
+mod homes_tests;
 #[cfg(test)]
 mod lapsed_tests;
 #[cfg(test)]
