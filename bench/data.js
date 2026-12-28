@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798478422124,
+  "lastUpdate": 1798481564037,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90804,6 +90804,48 @@ window.BENCHMARK_DATA = {
             "value": 101.61213599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.531, 101.084, 101.612, 102.229, 102.317 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "13f30d6890358455d0c25cb1bd20d3dbce53bd17",
+          "message": "A task that ended with no window there is reported once to the chat that asked (#2226) (#10855)\n\n* Test: a task that ended with no window there is reported once to its asker (#2226)\n\nRed on purpose: the session host settles the dispatch, and the window that comes back still\nholds the report as owed, so by reading it leaves a second one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task that ended with no window there is reported once to its asker (#2226)\n\nIts session host had ended its record as unreported, and the window that came back still held the\nreport as owed: the launch handed over the host's word, and the program's end made a second one.\nThe window now takes the host's settlement as the task's one end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task's end its host settled is told once in every order (#2226)\n\nReview of #10855. The person's own task, which its host marks as owed to no chat, is still\nreported to its tab. An asker handed the host's word as it came back is woken for it, and a wait\ntakes that word's file back. The claim is made once the record has ended, so a host still settling\nas the window links leaves nothing owed, and a report another handed over meanwhile is taken back.\nA copy kept after the host's mark is named on the record, so it goes with the hand-over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: a wait says it has the report before its copy goes (#2226)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T17:18:19Z",
+          "tree_id": "1c9722365ffbf577b5ca5129f1ab931b6cb59030",
+          "url": "https://github.com/purlis/purlis/commit/13f30d6890358455d0c25cb1bd20d3dbce53bd17"
+        },
+        "date": 1798481541531,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.455892,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.439, 0.441, 0.456, 0.463, 0.464 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.640796,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.534, 16.596, 16.641, 16.703, 16.706 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.958558,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.873, 101.882, 101.959, 102.087, 102.801 ms"
           }
         ]
       }
