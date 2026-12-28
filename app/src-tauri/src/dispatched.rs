@@ -4430,30 +4430,24 @@ pub fn from_a_phone(
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
     let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
-    // Its prompt is read again as the line is typed: where it is not empty then, the message is
-    // taken back at once, unless the chat has it all the same.
-    if let Err(not_empty) = told(held, chat)
-        && crate::turnfeed::phone_message_came_to(held, chat, number, sent.as_ref(), true)
-            == Some(purlis_core::dispatched::PhoneMessage::TakenBack)
-    {
-        return AskOutcome::Refused {
-            why: refused_by_its_prompt(not_empty),
-        };
-    }
-    let until = std::time::Instant::now() + HANDED_WITHIN;
-    // Done only where the chat's hook read it: one no longer kept for another reason (its line
-    // not taken, its chat closed) was never handed over.
-    let came_to = loop {
-        // Out of time, it is taken back under the hold the hook hands it under: the chat has it,
-        // it never will, or the line typed for it is still to start its turn, which then hands
-        // it over.
-        let out_of_time = std::time::Instant::now() >= until;
-        if let Some(came_to) =
-            crate::turnfeed::phone_message_came_to(held, chat, number, sent.as_ref(), out_of_time)
-        {
-            break came_to;
+    let came_to = match told(held, chat) {
+        // Its prompt is read as the line is typed too: where it is not empty then, the message is
+        // taken back at once, unless the chat has it all the same. **What it came to is asked
+        // once**: a message taken back is waited on no more, so a second answer is of nothing.
+        Err(not_empty) => {
+            match crate::turnfeed::phone_message_came_to(held, chat, number, sent.as_ref(), true) {
+                Some(purlis_core::dispatched::PhoneMessage::TakenBack) | None => {
+                    // What else keeps a phone's message out by now, a program that ended say, is
+                    // told before what the prompt held.
+                    return AskOutcome::Refused {
+                        why: takes_none_from_a_phone(held, chat)
+                            .unwrap_or_else(|| refused_by_its_prompt(not_empty)),
+                    };
+                }
+                Some(came_to) => came_to,
+            }
         }
-        std::thread::sleep(HANDED_LOOKED_AT_EVERY);
+        Ok(_) => handed_or_out_of_time(held, chat, number, sent.as_ref()),
     };
     match came_to {
         purlis_core::dispatched::PhoneMessage::Handed => AskOutcome::Done {},
@@ -4464,6 +4458,31 @@ pub fn from_a_phone(
         },
         // Neither sent nor refused: the phone looks at the chat before it sends again.
         purlis_core::dispatched::PhoneMessage::OnItsWay => AskOutcome::NotKnown {},
+    }
+}
+
+/// Waits for what the message from a phone kept for chat `chat` as `number` comes to, no longer
+/// than [`HANDED_WITHIN`].
+fn handed_or_out_of_time(
+    held: &Held,
+    chat: u32,
+    number: u32,
+    sent: Option<&crate::turnfeed::Sent>,
+) -> purlis_core::dispatched::PhoneMessage {
+    let until = std::time::Instant::now() + HANDED_WITHIN;
+    // Done only where the chat's hook read it: one no longer kept for another reason (its line
+    // not taken, its chat closed) was never handed over.
+    loop {
+        // Out of time, it is taken back under the hold the hook hands it under: the chat has it,
+        // it never will, or the line typed for it is still to start its turn, which then hands
+        // it over.
+        let out_of_time = std::time::Instant::now() >= until;
+        if let Some(came_to) =
+            crate::turnfeed::phone_message_came_to(held, chat, number, sent, out_of_time)
+        {
+            return came_to;
+        }
+        std::thread::sleep(HANDED_LOOKED_AT_EVERY);
     }
 }
 
@@ -4761,9 +4780,9 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
     told(held, chat).unwrap_or(false)
 }
 
-/// [`tell_the_chat`], saying where a phone's message was left as it was: its line is typed only at
-/// a prompt known to be empty, read again as the line is typed.
-fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
+/// [`tell_the_chat`], saying where the chat's prompt kept a phone's message back: its line is typed
+/// only at a prompt known to be empty, as it is taken up and as it is typed.
+pub(crate) fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
     // **A hibernated chat has no program to type into** (SC-4j, #7639): what was left for it
     // stays, for the run it wakes as. A report never wakes it; a tell does (`told_or_woken`).
     if hibernated_or_in_flight(held, chat) {
@@ -4780,11 +4799,18 @@ fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
         return Ok(false);
     }
     let seen = seen(held, chat);
-    // Read again as the line is typed, for a phone's message ([`Held::type_at_an_empty_prompt`]).
-    let prompt = held.closing().left_in_prompt(chat);
-    let landed = held.tasks().ledger().nudge_step_at(chat, seen, prompt);
+    // And as the line is typed, for a phone's message ([`Held::type_at_an_empty_prompt`]).
+    let (prompt, cause) = held.closing().left_in_prompt_and_why(chat);
+    let (landed, begun) = {
+        let mut ledger = held.tasks().ledger();
+        let landed = ledger.nudge_step_at(chat, seen, prompt);
+        (landed, ledger.turns_begun(chat))
+    };
     if landed.is_empty() {
-        return Ok(false);
+        return match prompt {
+            InPrompt::Nothing => Ok(false),
+            left => Err(NotEmpty::Holds(left, cause)),
+        };
     }
     let line = dispatched::nudge(&landed);
     // A line for a phone's message alone is no message of its own: that message is kept already.
@@ -4803,7 +4829,7 @@ fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
         let why = match why {
             NotTyped::Refused(why) => why,
             NotTyped::NotEmpty(not_empty) => {
-                held.tasks().ledger().not_nudged(chat, landed);
+                held.tasks().ledger().not_nudged(chat, landed, begun);
                 return Err(not_empty);
             }
         };

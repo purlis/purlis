@@ -1548,6 +1548,8 @@ pub(crate) mod pretend {
         refusing_input: Mutex<Option<String>>,
         /// Why it refuses the next thing typed, and that alone ([`Pretend::refuses_next_input`]).
         refusing_next_input: Mutex<Option<String>>,
+        /// Whether it panics at the next thing typed ([`Pretend::panics_at_next_input`]).
+        panicking_at_next_input: AtomicBool,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
         refusing_numbers: Mutex<Vec<(u32, String)>>,
         /// How long each start takes ([`Pretend::takes`]).
@@ -2084,6 +2086,13 @@ pub(crate) mod pretend {
             *lock(&self.seen.refusing_next_input) = Some(why.to_owned());
         }
 
+        /// Panics at the next thing typed, and takes what comes after it.
+        pub fn panics_at_next_input(&self) {
+            self.seen
+                .panicking_at_next_input
+                .store(true, Ordering::SeqCst);
+        }
+
         /// Refuses a start asked for under `number` with `why`, and starts every other: what
         /// a launch meets when one chat's program will not start and the rest do.
         pub fn refuses_number(&self, number: u32, why: &str) {
@@ -2529,6 +2538,13 @@ pub(crate) mod pretend {
             if let Some(why) = lock(&self.seen.refusing_next_input).take() {
                 return Err(why);
             }
+            assert!(
+                !self
+                    .seen
+                    .panicking_at_next_input
+                    .swap(false, Ordering::SeqCst),
+                "the pretend host was told to panic"
+            );
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())

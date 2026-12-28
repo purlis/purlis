@@ -10470,32 +10470,69 @@ fn keys_dropped_behind_a_report_that_failed_leave_the_prompt_not_known() {
 
 #[test]
 fn what_is_refused_is_logged_the_same_for_a_key_and_a_report_on_both_paths() {
-    for (sent, queued) in [
-        (&b"x"[..], true),
-        (b"x", false),
-        (FOCUS_IN, true),
-        (FOCUS_IN, false),
+    for (why, logged) in [
+        (
+            "the session host did not answer",
+            "the session host did not answer",
+        ),
+        (
+            crate::inputlanes::LANE_STILL_BUSY,
+            "its host has not yet taken what was sent before",
+        ),
+        (
+            crate::hibernation::HOLDS_NO_MORE,
+            "purlis can hold no more for it until it is ready",
+        ),
     ] {
-        let dir = tempfile::tempdir().expect("a directory");
-        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
-        host.refuses_input(Some("the session host did not answer"));
+        for (sent, queued) in [
+            (&b"x"[..], true),
+            (b"x", false),
+            (FOCUS_IN, true),
+            (FOCUS_IN, false),
+        ] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+            host.refuses_input(Some(why));
 
-        if queued {
-            the_pane_sends(&held, session, sent);
-            held.lanes.in_turn(session, || {});
-        } else {
-            assert!(held.operator_input(session, sent).is_err(), "it is taken");
+            if queued {
+                the_pane_sends(&held, session, sent);
+                held.lanes.in_turn(session, || {});
+            } else {
+                assert!(held.operator_input(session, sent).is_err(), "it is taken");
+            }
+
+            assert_eq!(
+                held.input_refusals.lines(),
+                [format!(
+                    "purlis: what a pane sent chat {session} did not reach it: {logged}"
+                )],
+                "queued: {queued}"
+            );
         }
-
-        assert_eq!(
-            held.input_refusals.lines(),
-            [format!(
-                "purlis: what a pane sent chat {session} did not reach it: the session host did \
-                 not answer"
-            )],
-            "queued: {queued}"
-        );
     }
+}
+
+#[test]
+fn keys_are_no_longer_on_their_way_once_they_are_there_refused_or_cut_off_by_a_panic() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+
+    held.operator_input(session, b"x").expect("it is taken");
+    assert_eq!(held.closing().keys_under_way(session), 0, "there");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.panics_at_next_input();
+    let cut_off = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        held.operator_input(session, b"\x7f")
+    }));
+    assert!(cut_off.is_err(), "precondition: it panicked");
+    assert_eq!(held.closing().keys_under_way(session), 0, "cut off");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::NotKnown);
+
+    host.refuses_next_input("the session host did not answer");
+    assert!(held.operator_input(session, b"x").is_err(), "it is taken");
+    assert_eq!(held.closing().keys_under_way(session), 0, "refused");
 }
 
 /// What typing `line` at chat `session`'s empty prompt comes to, asked while the lane is held, with

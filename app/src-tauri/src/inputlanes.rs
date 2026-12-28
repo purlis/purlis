@@ -60,7 +60,11 @@ pub struct InputRefused {
 /// row.
 const REFUSALS_LOGGED: usize = 3;
 
-/// The while [`REFUSALS_LOGGED`] is counted over.
+/// How many refusals of one chat's input the log says within that while, whatever their reasons: a
+/// reason with a number or a time in it is another each time.
+const REFUSALS_LOGGED_FOR_A_CHAT: usize = 3 * REFUSALS_LOGGED;
+
+/// The while [`REFUSALS_LOGGED`] and [`REFUSALS_LOGGED_FOR_A_CHAT`] are counted over.
 const REFUSALS_LOGGED_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// **What the log says of what a pane sent its chat that was refused** (#10601): the chat's number
@@ -90,7 +94,7 @@ impl RefusedLog {
         self.lines.lock().expect("the lines").clone()
     }
 
-    /// The line to log, or none past the limit of the chat and the reason.
+    /// The line to log, or none past the limit of the chat, or of the chat and the reason.
     fn line(&self, session: u32, why: &str, now: std::time::Instant) -> Option<String> {
         let why = neutral(why);
         let mut logged = self.logged.lock().unwrap_or_else(PoisonError::into_inner);
@@ -98,6 +102,14 @@ impl RefusedLog {
             times.retain(|at| now.saturating_duration_since(*at) < REFUSALS_LOGGED_WITHIN);
             !times.is_empty()
         });
+        let of_the_chat: usize = logged
+            .iter()
+            .filter(|((chat, _), _)| *chat == session)
+            .map(|(_, times)| times.len())
+            .sum();
+        if of_the_chat >= REFUSALS_LOGGED_FOR_A_CHAT {
+            return None;
+        }
         let times = logged.entry((session, why.to_owned())).or_default();
         if times.len() >= REFUSALS_LOGGED {
             return None;
@@ -484,6 +496,32 @@ mod tests {
         );
         let later = start + REFUSALS_LOGGED_WITHIN + Duration::from_secs(1);
         assert!(said(7, later).is_some(), "said again after a while");
+    }
+
+    #[test]
+    fn refusals_of_one_chat_are_logged_a_few_times_though_each_has_a_reason_of_its_own() {
+        let log = RefusedLog::default();
+        let start = std::time::Instant::now();
+        let said = |chat, at| {
+            (0..100)
+                .filter(|n| {
+                    log.line(chat, &format!("no answer in {n} ms"), at)
+                        .is_some()
+                })
+                .count()
+        };
+        assert_eq!(said(7, start), REFUSALS_LOGGED_FOR_A_CHAT);
+        assert_eq!(
+            said(8, start),
+            REFUSALS_LOGGED_FOR_A_CHAT,
+            "another chat has its own"
+        );
+        let later = start + REFUSALS_LOGGED_WITHIN + Duration::from_secs(1);
+        assert_eq!(
+            said(7, later),
+            REFUSALS_LOGGED_FOR_A_CHAT,
+            "said again after a while"
+        );
     }
 
     #[test]

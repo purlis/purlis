@@ -371,7 +371,8 @@ fn a_line_not_typed_leaves_what_it_was_for_to_the_next_one() {
     let landed = ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing);
     assert_eq!(landed.len(), 2, "{landed:?}");
 
-    ledger.not_nudged(ASKER, landed.clone());
+    let begun = ledger.turns_begun(ASKER);
+    ledger.not_nudged(ASKER, landed.clone(), begun);
     assert_eq!(
         ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
         landed
@@ -382,10 +383,32 @@ fn a_line_not_typed_leaves_what_it_was_for_to_the_next_one() {
         ledger.phone_message_taken_back(ASKER, number),
         PhoneMessage::TakenBack
     );
-    ledger.not_nudged(ASKER, landed);
+    ledger.not_nudged(ASKER, landed, begun);
     let left = ledger.nudge_step(ASKER, WAITING);
     assert_eq!(left.len(), 1, "{left:?}");
     assert!(!left.contains(&Landed::FromAPhone), "{left:?}");
+}
+
+#[test]
+fn a_line_not_typed_leaves_nothing_to_the_next_one_where_a_turn_began_meanwhile() {
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    let begun = ledger.turns_begun(ASKER);
+    let landed = ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing);
+    assert_eq!(landed.len(), 2, "{landed:?}");
+
+    // The person's own line begins a turn, whose hook reads the message.
+    ledger.turn_began(ASKER);
+    assert_eq!(ledger.talk.read_from_person(ASKER).len(), 1);
+    ledger.not_nudged(ASKER, landed, begun);
+    ledger.turn_ended(ASKER);
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        Vec::new(),
+        "that turn was handed it all"
+    );
 }
 
 #[test]

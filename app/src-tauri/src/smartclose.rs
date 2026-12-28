@@ -535,6 +535,12 @@ impl Closing {
         }
     }
 
+    /// How many times the person's keys are on their way to chat `session`'s prompt.
+    #[cfg(test)]
+    pub fn keys_under_way(&self, session: u32) -> usize {
+        self.under_way().get(&session).copied().unwrap_or_default()
+    }
+
     /// **Whether chat `session`'s prompt is empty now**, asked by who holds the chat's lane: known
     /// to be, with no key of the person's followed that is not there yet. A key followed after this
     /// waits in the lane behind who asked.
@@ -673,16 +679,15 @@ impl Closing {
         sent
     }
 
-    /// What is left in chat `session`'s prompt, as far as it could be followed
-    /// ([`line::Followed::left`]): not known where its keys were not followed from its start.
+    /// [`Self::left_in_prompt_and_why`], without the why.
+    #[cfg(test)]
     pub fn left_in_prompt(&self, session: u32) -> InPrompt {
-        self.lines()
-            .get(&session)
-            .map_or(InPrompt::NotSeen, line::Followed::left)
+        self.left_in_prompt_and_why(session).0
     }
 
-    /// [`Self::left_in_prompt`], and why it is not known where it is not: one read, so the cause is
-    /// of the answer it stands beside.
+    /// What is left in chat `session`'s prompt, as far as it could be followed
+    /// ([`line::Followed::left`]), and why it is not known where it is not, as where its keys were
+    /// not followed from its start: one read, so the cause is of the answer it stands beside.
     pub fn left_in_prompt_and_why(&self, session: u32) -> (InPrompt, Unsure) {
         self.lines()
             .get(&session)

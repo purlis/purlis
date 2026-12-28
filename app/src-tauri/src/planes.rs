@@ -1535,15 +1535,16 @@ impl Held {
     /// before, and waiting for the host's answer. A pane's own keys go by
     /// [`Self::queue_operator_input`] instead, which waits on nothing.
     pub fn operator_input(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
-        let person = crate::smartclose::typed_by_the_operator(bytes);
-        if person {
-            self.closing.keys_set_off(session);
-        }
+        let mut typing = crate::smartclose::typed_by_the_operator(bytes)
+            .then(|| Typing::sets_off(&self.closing, session));
         self.operator_typing(session, bytes);
         let typed = self.typed_in_turn(session, bytes, false);
-        if person {
-            self.closing.keys_arrived(session, typed.is_ok());
+        if typed.is_ok()
+            && let Some(typing) = &mut typing
+        {
+            typing.reached = true;
         }
+        drop(typing);
         if let Err(why) = &typed {
             self.input_refusals
                 .say(session, why, std::time::Instant::now());
@@ -1572,7 +1573,7 @@ impl Held {
         // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633), and one
         // that is not taken changes nothing of what the prompt is known to hold (#10601).
         let answering = !crate::smartclose::typed_by_the_operator(&bytes);
-        let mut typing = (!answering).then(|| Typing::sets_off(self, session));
+        let mut typing = (!answering).then(|| Typing::sets_off(&self.closing, session));
         self.operator_typing(session, &bytes);
         let entered = asked.map(|asked| asked.elapsed());
         let held = Arc::clone(self);
@@ -9344,19 +9345,19 @@ const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_milli
 
 /// **What the person typed in a pane, on its way to the chat's program** (#10601). It was followed
 /// into the chat's prompt as it was typed, so where it does not get there, what the prompt holds is
-/// not known: refused, or dropped behind another send that was.
+/// not known: refused, dropped behind another send that was, or cut off by a panic.
 struct Typing {
-    held: Arc<Held>,
+    closing: Arc<crate::smartclose::Closing>,
     session: u32,
     reached: bool,
 }
 
 impl Typing {
     /// Said before the keys are followed ([`crate::smartclose::Closing::keys_set_off`]).
-    fn sets_off(held: &Arc<Held>, session: u32) -> Self {
-        held.closing.keys_set_off(session);
+    fn sets_off(closing: &Arc<crate::smartclose::Closing>, session: u32) -> Self {
+        closing.keys_set_off(session);
         Self {
-            held: Arc::clone(held),
+            closing: Arc::clone(closing),
             session,
             reached: false,
         }
@@ -9365,7 +9366,7 @@ impl Typing {
 
 impl Drop for Typing {
     fn drop(&mut self) {
-        self.held.closing.keys_arrived(self.session, self.reached);
+        self.closing.keys_arrived(self.session, self.reached);
     }
 }
 
