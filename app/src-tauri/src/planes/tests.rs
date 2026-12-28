@@ -10662,6 +10662,27 @@ fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_
 }
 
 #[test]
+fn a_line_for_an_empty_prompt_whose_turn_never_comes_is_said_not_to_have_been_typed() {
+    use crate::smartclose::NotEmpty;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = held.lanes.in_turn(session, || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| held.type_at_an_empty_prompt(session, b"a line\r"))
+                .join()
+                .expect("it answers")
+        })
+    });
+    assert!(
+        matches!(typed, Err(super::NotTyped::NotEmpty(NotEmpty::NotAsked))),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert!(host.typed(session).is_empty());
+}
+
+#[test]
 fn a_wheel_over_a_hibernated_chat_neither_wakes_it_nor_is_held() {
     // #10601: held as if typed, it woke the chat, and was then followed as keys in its prompt.
     let dir = tempfile::tempdir().expect("a directory");

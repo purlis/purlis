@@ -1709,14 +1709,18 @@ impl Held {
     /// [`Self::type_in_turn`], where chat `session`'s prompt is known to be empty as the turn comes
     /// ([`crate::smartclose::Closing::prompt_is_empty`]). Where it is not, nothing is typed.
     pub fn type_at_an_empty_prompt(&self, session: u32, bytes: &[u8]) -> Result<(), NotTyped> {
-        let mut not_empty = None;
+        let mut asked = None;
         let typed = self.typed_in_turn_if(session, bytes, Whose::Purlis, || {
-            not_empty = self.closing.prompt_is_empty(session).err();
-            not_empty.is_none()
+            let empty = self.closing.prompt_is_empty(session);
+            asked = Some(empty);
+            empty.is_ok()
         });
-        match not_empty {
-            Some(why) => Err(NotTyped::NotEmpty(why)),
-            None => typed.map_err(NotTyped::Refused),
+        match asked {
+            // The turn never came, so nothing was typed for certain. Any other refusal may be a lost
+            // answer to a line that was.
+            None => Err(NotTyped::NotEmpty(crate::smartclose::NotEmpty::NotAsked)),
+            Some(Err(why)) => Err(NotTyped::NotEmpty(why)),
+            Some(Ok(())) => typed.map_err(NotTyped::Refused),
         }
     }
 

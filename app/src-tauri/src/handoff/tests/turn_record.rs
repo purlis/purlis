@@ -400,6 +400,31 @@ fn a_phone_is_told_that_its_chat_s_program_ended_while_its_line_waited() {
 }
 
 #[test]
+fn a_message_from_a_phone_is_refused_at_once_where_the_chat_still_takes_what_was_sent_before() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    let why = held.in_its_lane(chat, || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| refused_at_once(&held, chat))
+                .join()
+                .expect("it answers")
+        })
+    });
+
+    assert_eq!(
+        why,
+        "this chat is still taking what was sent to it before, so nothing was sent. Send it again \
+         in a moment"
+    );
+    assert_eq!(host.typed(chat), Vec::<Vec<u8>>::new());
+}
+
+#[test]
 fn a_line_for_a_phone_s_message_says_at_once_that_the_prompt_holds_words() {
     let plane = a_plane_with_personas();
     let host = Pretend::default();

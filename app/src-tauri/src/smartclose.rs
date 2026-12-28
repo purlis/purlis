@@ -276,6 +276,8 @@ pub enum NotEmpty {
     Holds(InPrompt, Unsure),
     /// Keys of the person's are on their way to it.
     BeingTypedIn,
+    /// It was never asked: what was sent to the chat before was still being taken.
+    NotAsked,
 }
 
 /// The `/purlis-smart-close`s with no pass behind them, by chat, and the chats a no-record watch is

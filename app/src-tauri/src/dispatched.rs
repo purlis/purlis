@@ -4589,6 +4589,11 @@ fn refused_by_its_prompt(not_empty: NotEmpty) -> String {
                     again in a moment"
                 .to_owned();
         }
+        NotEmpty::NotAsked => {
+            return "this chat is still taking what was sent to it before, so nothing was sent. \
+                    Send it again in a moment"
+                .to_owned();
+        }
     };
     let why = match left {
         InPrompt::Words => {
