@@ -159,6 +159,8 @@ pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
 #[cfg(unix)]
+pub mod homeprojects;
+#[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;
 pub mod hookstate;
@@ -253,6 +255,7 @@ pub mod profilesignin;
 pub mod profilestore;
 pub mod profiletrust;
 pub mod programs;
+pub mod projectgate;
 pub mod projectgit;
 pub mod projectindex;
 pub mod proposed;
