@@ -7,12 +7,13 @@
 
 use std::time::Duration;
 
+use purlis_core::forge::requestvouch::posting::COMMENT_WITHIN;
 use purlis_core::hookwire::{Answer, Ask, NOTHING_ANSWERS};
 use purlis_core::repocmd::Say;
 
-/// How long the app may take: it asks the forge twice, each for at most 10 seconds, and may wait
-/// 5 for its record.
-const RECORDED_WITHIN: Duration = Duration::from_secs(40);
+/// How long the app may take: it asks the forge twice, each for at most 10 seconds, may wait 5 for
+/// its record, and then posts the comment.
+const RECORDED_WITHIN: Duration = Duration::from_secs(40).saturating_add(COMMENT_WITHIN);
 
 /// The app's answer to a vouch with these arguments.
 pub fn vouch(args: &serde_json::Map<String, serde_json::Value>) -> Result<String, String> {

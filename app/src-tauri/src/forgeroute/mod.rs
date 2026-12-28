@@ -337,7 +337,9 @@ pub trait Recorded: Send + Sync {
         false
     }
     /// **Records what `chat` says of the head `head`** (#10645), where `chat` may vouch for it:
-    /// judged here, from the app's own records read now, for *ready* and *not ready* alike.
+    /// judged here, from the app's own records read now, for *ready* and *not ready* alike. A
+    /// vouch whose comment can't be posted ([`purlis_core::forge::proxy::vouch_comment`]) is not
+    /// recorded. The answer holds the comment, which the caller posts.
     /// `open` is the project's open chats. Any doubt records nothing, and says why and who can
     /// act. None records anything by default.
     fn vouch(
@@ -346,9 +348,9 @@ pub trait Recorded: Send + Sync {
         _open: &[purlis_core::reopen::Chat],
         _chat: &str,
         _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-        _verdict: purlis_core::forge::requestvouch::Verdict,
-    ) -> Result<(), vouching::NotVouched> {
-        Err(vouching::NotVouched::HeadUnread)
+        _said: &vouching::Said<'_>,
+    ) -> Result<vouching::Vouched, vouching::NotVouched> {
+        Err(vouching::NotVouched::NoRoute)
     }
 }
 
