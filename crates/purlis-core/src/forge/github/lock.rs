@@ -123,6 +123,7 @@ fn protection(
     let mut rulesets = Vec::new();
     let mut sign_in_can_bypass = None;
     let mut checks_bypassed: Vec<String> = Vec::new();
+    let mut checks_bypass_unsaid: Vec<String> = Vec::new();
     for id in ruleset_ids(asker, caller, &repo, path)? {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
@@ -138,12 +139,17 @@ fn protection(
         {
             sign_in_can_bypass = Some(sign_in_can_bypass == Some(true) || can);
         }
-        if can_bypass == Some(true) {
+        let said = match can_bypass {
+            Some(true) => Some(&mut checks_bypassed),
+            None => Some(&mut checks_bypass_unsaid),
+            Some(false) => None,
+        };
+        if let Some(said) = said {
             for branch in std::iter::once(&default_branch).chain(publishing) {
                 if requires_checks_on(&detail, &ruleset, branch, &default_branch)
-                    && !checks_bypassed.contains(branch)
+                    && !said.contains(branch)
                 {
-                    checks_bypassed.push(branch.clone());
+                    said.push(branch.clone());
                 }
             }
         }
@@ -157,6 +163,7 @@ fn protection(
         classic: Vec::new(),
         sign_in_can_bypass,
         checks_bypassed,
+        checks_bypass_unsaid,
         // GitHub's CI route is not read yet: the lock says nothing of it here.
         ci: None,
         roles_only: false,
@@ -570,8 +577,13 @@ fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::Arc;
+
     use serde_json::json;
+
+    use super::*;
+    use crate::forge::recorded::Recorded;
+    use crate::forge::{Forge, Kind};
 
     fn who() -> SignIn {
         SignIn {
@@ -614,6 +626,7 @@ mod tests {
             classic: Vec::new(),
             sign_in_can_bypass: None,
             checks_bypassed: Vec::new(),
+            checks_bypass_unsaid: Vec::new(),
             ci: None,
             roles_only: false,
             unread_group_rules: None,
@@ -638,6 +651,114 @@ mod tests {
             json!([{"type": "update"}, {"type": "deletion"}]),
             "main"
         ));
+    }
+
+    /// The facts [`facts`] reads of a repo whose rulesets are `details`, each as GitHub's "Get a
+    /// repository ruleset" answers it, for the default branch `main` and the branch `nightly`.
+    fn read_with(details: &[Value]) -> Facts {
+        let rest = |path: &str, code: u16, out: &Value| {
+            json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
+                   "reply": {"code": i32::from(code != 200), "out": out.to_string(),
+                             "err": if code == 200 { "" } else { "gh: Branch not protected (HTTP 404)" },
+                             "status": code}})
+        };
+        let listed: Vec<Value> = details
+            .iter()
+            .map(|one| json!({"id": one["id"], "target": one["target"]}))
+            .collect();
+        let repo = "repos/acme/api";
+        let unprotected = json!({"message": "Branch not protected", "status": "404"});
+        let mut exchanges = vec![
+            rest("user", 200, &json!({"login": "octo-person", "id": 1000001})),
+            rest(
+                repo,
+                200,
+                &json!({"id": 2000001, "default_branch": "main", "permissions": {"admin": true}}),
+            ),
+            rest(
+                &format!("{repo}/rulesets?includes_parents=true&per_page=100&page=1"),
+                200,
+                &json!(listed),
+            ),
+        ];
+        exchanges.extend(details.iter().map(|one| {
+            let path = format!("{repo}/rulesets/{}?includes_parents=true", one["id"]);
+            rest(&path, 200, one)
+        }));
+        for branch in ["main", "nightly"] {
+            let path = format!("{repo}/branches/{branch}/protection");
+            exchanges.push(rest(&path, 404, &unprotected));
+        }
+        let text = json!({"source": "GitHub REST API version 2022-11-28, documented shape",
+                          "exchanges": exchanges});
+        let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
+        let facts = Forge::default_of(Kind::GitHub)
+            .backend_over(recorded.clone())
+            .lock_facts(&Caller::command(), "acme/api", &["nightly".to_owned()]);
+        assert_eq!(recorded.unspent(), Vec::new(), "recorded and never asked");
+        facts
+    }
+
+    /// A ruleset that only requires checks of `main`, which GitHub says the sign-in can bypass as
+    /// `can_bypass` words it.
+    fn checks_ruleset(id: u64, can_bypass: Value) -> Value {
+        let mut detail = detail("Repository", json!([]));
+        detail["id"] = json!(id);
+        detail["rules"] = json!([{
+            "type": "required_status_checks",
+            "parameters": {
+                "strict_required_status_checks_policy": false,
+                "required_status_checks": [{"context": "ci", "integration_id": 15368}],
+            },
+        }]);
+        detail["current_user_can_bypass"] = can_bypass;
+        detail
+    }
+
+    /// #10785: the branches whose required checks the sign-in can bypass are those of a ruleset
+    /// GitHub says it can bypass, in each word GitHub has for it, that requires checks there.
+    #[test]
+    fn a_bypassable_ruleset_of_required_checks_names_the_branches_it_is_on() {
+        let bypassed = |detail: Value| read_with(&[detail]).read.unwrap().checks_bypassed;
+        for word in ["always", "pull_requests_only", "exempt"] {
+            assert_eq!(
+                bypassed(checks_ruleset(101, json!(word))),
+                ["main"],
+                "{word}"
+            );
+        }
+        for not in [json!("never"), Value::Null] {
+            assert_eq!(
+                bypassed(checks_ruleset(101, not.clone())),
+                Vec::<String>::new(),
+                "{not}"
+            );
+        }
+        let mut no_checks = detail("Repository", json!([]));
+        no_checks["current_user_can_bypass"] = json!("always");
+        assert_eq!(bypassed(no_checks), Vec::<String>::new());
+    }
+
+    /// #10785: where GitHub does not say whether the sign-in can bypass a ruleset of required
+    /// checks, that is unknown and never "cannot": it says nothing over what was known before. One
+    /// ruleset it can bypass is enough, whatever is unsaid of another.
+    #[test]
+    fn a_ruleset_github_says_no_bypass_word_of_leaves_the_bypass_unknown() {
+        let skips = |words: &[Value]| {
+            let details: Vec<Value> = (101..)
+                .zip(words)
+                .map(|(id, word)| checks_ruleset(id, word.clone()))
+                .collect();
+            read_with(&details).skips_checks("main")
+        };
+        let (never, always) = (json!("never"), json!("always"));
+        assert_eq!(skips(&[Value::Null]), None);
+        assert_eq!(skips(&[never.clone(), Value::Null]), None);
+        assert_eq!(skips(&[Value::Null, always.clone()]), Some(true));
+        assert_eq!(skips(&[always, Value::Null]), Some(true));
+        assert_eq!(skips(&[never]), Some(false));
+        let elsewhere = read_with(&[checks_ruleset(101, Value::Null)]);
+        assert_eq!(elsewhere.skips_checks("nightly"), Some(false));
     }
 
     fn deploy_key_entry() -> Value {
