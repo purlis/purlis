@@ -2980,6 +2980,27 @@ fn abort_puts_away_a_rebase_or_merge_an_older_build_left_at_the_root() {
     }
 }
 
+/// git's untracked cache is built again once Abort has put the stop away, so a file made in the
+/// second the last one was written is still seen.
+#[test]
+fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_after_abort_at_the_root() {
+    for stopped in [
+        a_rebase_stopped_on_a_conflict,
+        a_merge_stopped_on_a_conflict,
+    ] {
+        let fixture = Fixture::plane();
+        twoclones::write(&fixture.root, "notes/kept.md", "kept\n");
+        twoclones::commit(&fixture.root, "notes");
+        stopped(&fixture);
+        twoclones::made_in_the_indexs_second(&fixture.root, "notes/unsaved.md", "unsaved\n");
+
+        assert_eq!(resolve::abort(&fixture.root), resolve::Settled::Aborted);
+
+        let seen = changed_paths(&fixture.root);
+        assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
+    }
+}
+
 #[test]
 fn a_rebase_stopped_with_every_file_added_is_still_said_to_be_a_rebase() {
     // Review of qw382: with nothing left unmerged, the window offered a chat, which may not

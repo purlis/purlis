@@ -88,6 +88,8 @@ pub fn abort(root: &Path) -> Settled {
             }
         ));
     }
+    // git put the project back over whatever is unsaved, a held file among it.
+    super::remember_the_folders_again(root);
     super::touch(root);
     Settled::Aborted
 }
