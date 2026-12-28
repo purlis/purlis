@@ -3992,6 +3992,19 @@ fn a_waiting_tasks_report_keeps_the_answers_on_their_way_to_it() {
 }
 
 #[test]
+fn a_chat_is_typed_one_line_when_a_waiting_task_below_it_loses_the_chat_that_asked() {
+    assert_eq!(
+        nudge(&[Landed::Wait(9)]),
+        "purlis: purlis notes what became of a task below this chat that waited on its request \
+         (chat 9). It is attached to this turn as context."
+    );
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::Wait(TASK));
+    ledger.followed(TASK, 12);
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), vec![Landed::Wait(12)]);
+}
+
+#[test]
 fn a_chat_is_typed_one_line_when_what_it_queued_for_a_task_goes_out() {
     assert_eq!(
         nudge(&[Landed::WentOut(9)]),

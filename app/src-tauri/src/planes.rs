@@ -342,6 +342,9 @@ pub(crate) struct AfterClose {
     /// Its read-here folders just before it closed, where no session of it is left open: they go
     /// (#9961), and one a start makes since does not.
     gone: Vec<String>,
+    /// The chat itself, where no session of it is left open: the tasks waiting below it are
+    /// looked at (#10649).
+    ended: Option<crate::waitends::Ended>,
 }
 
 /// A gate a test puts before a close's files ([`Held::closed_after`]), for one project by its
@@ -2096,6 +2099,15 @@ impl Held {
         closed
     }
 
+    /// **The person closed chat `session`** by its tab: [`Self::close_chat`], and the chat above
+    /// a task that waited on its request is told who can still merge it (#10649).
+    pub fn close_chat_by_the_person(&self, session: u32) -> Result<(), String> {
+        let waited = crate::waitends::Closing::of(self, session);
+        let closed = self.close_chat(session);
+        crate::dispatched::waiting_task_closed(self, waited);
+        closed
+    }
+
     /// A chat started by chat `above` has closed, and the lock its close held is let go:
     /// `above` is typed purlis's line where something was left for it and it takes one (the
     /// word that the person stopped a task of its), and it and every chat above it are looked
@@ -2115,9 +2127,12 @@ impl Held {
     /// **And first, what each close under that hold left to do to files** ([`AfterClose`],
     /// #8558), in the order the chats closed.
     pub(crate) fn stops_carry_on(&self) {
-        for after in self.stopping.closed_since() {
+        let mut ended = Vec::new();
+        for mut after in self.stopping.closed_since() {
+            ended.extend(after.ended.take());
             self.closed_after(after);
         }
+        crate::waitends::chats_ended(self, ended);
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::stopping::carry_pending(&me);
         }
@@ -2179,6 +2194,9 @@ impl Held {
     /// their stops do, each after its one short turn, and the window is told of each.
     pub fn close_chat_stopping(&self, session: u32, close: bool) -> Vec<u32> {
         let above = self.chats.handed_from(session).map(|from| from.chat);
+        let waited = close
+            .then(|| crate::waitends::Closing::of(self, session))
+            .flatten();
         let mut closed = Vec::new();
         {
             let deciding = self.chats.deciding();
@@ -2196,6 +2214,7 @@ impl Held {
         if close {
             self.told_of_a_close(above);
         }
+        crate::dispatched::waiting_task_closed(self, waited);
         closed
     }
 
@@ -2390,6 +2409,7 @@ impl Held {
             .filter(|(id, _)| !self.chats.starting_again(session, id))
             .map(|(_, folders)| folders)
             .unwrap_or_default();
+        let shown = self.chats.shown_name(session).unwrap_or_default();
         let closed = self.chats.close(session);
         self.stopping.has_closed(session);
         if hibernated && !gone_as_one {
@@ -2452,6 +2472,7 @@ impl Held {
             } else {
                 Vec::new()
             },
+            ended: ended.map(|id| crate::waitends::Ended { id, name: shown }),
         };
         (closed, after)
     }
@@ -2467,6 +2488,7 @@ impl Held {
             timeline,
             screen,
             gone: read_here,
+            ended: _,
         } = after;
         #[cfg(test)]
         tests_pause::at_the_files_of_a_close(&self.root);

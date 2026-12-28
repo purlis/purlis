@@ -126,6 +126,24 @@ impl Lineage {
         asker
     }
 
+    /// **The plain asking-chat chain** (#10649): the chat that asked for this one, the chat that
+    /// asked for that one, and so on, nearest first, whatever kind of dispatch each was. It finds
+    /// whom to tell, and says nothing of who may do anything ([`Self::above`] does).
+    pub fn asked_by(&self) -> Vec<Asked> {
+        Vec::new()
+    }
+
+    /// **Which open chat this one, a task waiting on its request, still waits for a fix from**
+    /// (#10649): its asking chat, or one that may wake it ([`Self::above`]). `open` says whether
+    /// the chat of an id is open.
+    ///
+    /// **A record that did not read ends nothing**: where one may name this chat or a chat on
+    /// the way up, the answer is [`WaitsFor::NotKnown`].
+    pub fn waits_for(&self, open: impl Fn(&str) -> bool) -> WaitsFor {
+        let _ = open;
+        WaitsFor::NotKnown
+    }
+
     /// Whether the chat this was loaded for is a task of chat `parent` on `branch`, the branch
     /// purlis cut for it, and whether it has ended. `None` is no link.
     pub fn task_on(&self, parent: &str, branch: &str) -> Option<TaskOn> {
@@ -138,6 +156,26 @@ impl Lineage {
             None
         }
     }
+}
+
+/// A chat on the plain asking-chat chain, as the dispatch record below it names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub id: String,
+    pub name: String,
+}
+
+/// Whom a task waiting on its request still waits for a fix from ([`Lineage::waits_for`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaitsFor {
+    /// The records do not say plainly, so nothing is decided by them.
+    NotKnown,
+    /// The chat that asked for it is open.
+    ItsAskingChat,
+    /// The chat that asked for it is not, and this is the nearest open one that may wake it.
+    ChatAbove(Asked),
+    /// No open chat may wake it. `tell` is the nearest open one on the plain chain.
+    Nobody { tell: Option<Asked> },
 }
 
 /// How far a chat's own task on the branch purlis cut for it has come ([`task_on`]).

@@ -377,6 +377,7 @@ pub mod updates;
 pub mod usage;
 pub mod usagedata;
 pub mod version;
+pub mod waitingwords;
 pub mod wakeline;
 pub mod wallclock;
 #[cfg(unix)]

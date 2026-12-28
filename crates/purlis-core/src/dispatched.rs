@@ -223,8 +223,14 @@ pub enum Answered {
     PassedOn { to: String },
     /// Task `of`, called `name`, is being cancelled; its report follows as any report does.
     Cancelling { of: u32, name: String },
-    /// Finished task `of`, called `name`, is closed (#1981 D-4).
-    Closed { of: u32, name: String },
+    /// Finished task `of`, called `name`, is closed (#1981 D-4). `left` is what is left of one
+    /// that waited on its request: that the request is open, and who can still merge it (#10649).
+    Closed {
+        of: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<String>,
+    },
     /// This chat's task numbered `waiting` on a question about the sandbox, called `name`, is
     /// cancelled (#9940): it never started and never will, so no report comes from it.
     CancelledWaiting { waiting: u32, name: String },
@@ -1028,6 +1034,9 @@ pub enum Landed {
     /// purlis's note of what became of a message this chat sent this task, which waited for room
     /// under a task limit (#10646).
     WentOut(u32),
+    /// purlis's note of what became of this task below the chat, which waited on its request
+    /// (#10649).
+    Wait(u32),
     /// purlis's note that the disk this task, which the chat dispatched, works on is almost full
     /// (#9010).
     DiskFull(u32),
@@ -1488,6 +1497,10 @@ pub fn nudge(landed: &[Landed]) -> String {
         Landed::WentOut(chat) => Some(*chat),
         _ => None,
     });
+    let waits = chats(|one| match one {
+        Landed::Wait(chat) => Some(*chat),
+        _ => None,
+    });
     let disks = chats(|one| match one {
         Landed::DiskFull(chat) => Some(*chat),
         _ => None,
@@ -1585,6 +1598,18 @@ pub fn nudge(landed: &[Landed]) -> String {
             many.join(", ")
         )),
     }
+    match waits.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes what became of a task below this chat that waited on its request (chat \
+             {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes what became of tasks below this chat that waited on their requests \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
     match disks.as_slice() {
         [] => {}
         [one] => said.push(format!(
@@ -1608,20 +1633,21 @@ pub fn nudge(landed: &[Landed]) -> String {
         + quiet.len()
         + stopped.len()
         + went_out.len()
+        + waits.len()
         + disks.len()
         == 1;
-    // purlis's own note on a quiet or a stopped task, on a queued message or on a task's disk, is
-    // purlis's words, and is not said to be quoted.
-    let only_purlis_s =
-        !(quiet.is_empty() && stopped.is_empty() && went_out.is_empty() && disks.is_empty())
-            && reports.is_empty()
-            && ended.is_empty()
-            && questions.is_empty()
-            && from_above == 0
-            && !person_answered
-            && !from_a_phone
-            && !ask_answered
-            && answered_for.is_empty();
+    // purlis's own note on a quiet, a stopped or a waiting task, on a queued message or on a task's
+    // disk, is purlis's words, and is not said to be quoted.
+    let own_notes = [&quiet, &stopped, &went_out, &waits, &disks];
+    let only_purlis_s = own_notes.iter().any(|notes| !notes.is_empty())
+        && reports.is_empty()
+        && ended.is_empty()
+        && questions.is_empty()
+        && from_above == 0
+        && !person_answered
+        && !from_a_phone
+        && !ask_answered
+        && answered_for.is_empty();
     let attached = match (one, only_purlis_s) {
         (true, true) => "It is attached to this turn as context.",
         (false, true) => "They are attached to this turn as context.",
@@ -1836,6 +1862,7 @@ impl Ledger {
                 Landed::Quiet(of)
                 | Landed::StoppedWaiting(of)
                 | Landed::WentOut(of)
+                | Landed::Wait(of)
                 | Landed::DiskFull(of) => *of != chat,
             });
         }
@@ -1883,6 +1910,7 @@ impl Ledger {
                     | Landed::Quiet(of)
                     | Landed::StoppedWaiting(of)
                     | Landed::WentOut(of)
+                    | Landed::Wait(of)
                     | Landed::DiskFull(of)
                         if *of == old =>
                     {
@@ -2585,6 +2613,7 @@ impl Ledger {
                 | Landed::Quiet(_)
                 | Landed::StoppedWaiting(_)
                 | Landed::WentOut(_)
+                | Landed::Wait(_)
                 | Landed::DiskFull(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,

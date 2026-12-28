@@ -190,3 +190,134 @@ fn a_file_that_cannot_be_opened_anywhere_in_the_store_puts_nobody_above() {
     std::fs::create_dir(dir(&root).join(format!("{}.json", mint()))).unwrap();
     assert!(!above());
 }
+
+// ---- whom a waiting task waits for, and whom is told (#10649). The plain chain alone: who may merge
+// is tested with the merges ----
+
+/// The names of the chats on chat `of`'s plain chain, nearest first.
+fn plain_chain(root: &Path, of: usize) -> Vec<Option<String>> {
+    let chain = lineage_of(root, &id(of), ABOVE_MAX_HOPS).asked_by();
+    chain.into_iter().map(|one| Some(one.id)).collect()
+}
+
+/// Whom chat `of` waits for where the chats of `open` are open.
+fn waited_for(root: &Path, of: usize, open: &[usize]) -> WaitsFor {
+    let open: Vec<String> = open.iter().map(|n| id(*n)).collect();
+    lineage_of(root, &id(of), ABOVE_MAX_HOPS).waits_for(|chat| open.iter().any(|one| one == chat))
+}
+
+/// The id of the chat above that `waits` names.
+fn above_it(waits: WaitsFor) -> Option<String> {
+    match waits {
+        WaitsFor::ChatAbove(chat) => Some(chat.id),
+        _ => None,
+    }
+}
+
+/// The id of the chat that is told as nobody is left, or that nobody is.
+fn nobody_and_told(waits: WaitsFor) -> Option<Option<String>> {
+    match waits {
+        WaitsFor::Nobody { tell } => Some(tell.map(|chat| chat.id)),
+        _ => None,
+    }
+}
+
+/// Changes the record of chat `worker`'s dispatch.
+fn changed(root: &Path, worker: usize, change: impl FnOnce(&mut Record)) {
+    let mut record = list(root)
+        .into_iter()
+        .find(|one| one.worker.chat.id == Some(id(worker)))
+        .unwrap();
+    change(&mut record);
+    stored(root, &record);
+}
+
+#[test]
+fn the_plain_chain_is_every_chat_that_asked_nearest_first_whatever_kind_each_dispatch_was() {
+    let (_d, root) = a_path(3);
+    changed(&root, 2, |record| record.mode = Mode::Handoff);
+    changed(&root, 1, |record| {
+        record.persona = Some("steward".to_owned())
+    });
+    assert_eq!(
+        plain_chain(&root, 3),
+        [Some(id(2)), Some(id(1)), Some(id(0))]
+    );
+    assert!(plain_chain(&root, 0).is_empty());
+}
+
+#[test]
+fn a_waiting_task_waits_for_its_asking_chat_then_for_the_nearest_open_chat_that_may_wake_it() {
+    let (_d, root) = a_path(3);
+    assert_eq!(waited_for(&root, 3, &[0, 1, 2]), WaitsFor::ItsAskingChat);
+    assert_eq!(above_it(waited_for(&root, 3, &[0, 1])), Some(id(1)));
+    assert_eq!(above_it(waited_for(&root, 3, &[0])), Some(id(0)));
+    assert_eq!(nobody_and_told(waited_for(&root, 3, &[])), Some(None));
+    assert_eq!(nobody_and_told(waited_for(&root, 3, &[7])), Some(None));
+}
+
+#[test]
+fn a_handoff_or_another_persona_on_the_way_up_leaves_nobody_to_wait_for_but_a_chat_to_tell() {
+    let breaks: [fn(&mut Record); 2] = [
+        |record| record.mode = Mode::Handoff,
+        |record| record.asker.chat.persona = Some("steward".to_owned()),
+    ];
+    for (worker, broken) in breaks.into_iter().flat_map(|one| [(1, one), (2, one)]) {
+        let (_d, root) = a_path(2);
+        changed(&root, worker, broken);
+        assert_eq!(waited_for(&root, 2, &[0, 1]), WaitsFor::ItsAskingChat);
+        assert_eq!(
+            nobody_and_told(waited_for(&root, 2, &[0])),
+            Some(Some(id(0))),
+            "chat {worker}'s dispatch"
+        );
+    }
+}
+
+#[test]
+fn a_record_that_does_not_read_on_the_way_up_leaves_a_waiting_task_undecided() {
+    for worker in [1, 2] {
+        let (_d, root) = a_path(2);
+        torn(&root, worker);
+        assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown, "{worker}");
+    }
+    let (_d, root) = a_path(2);
+    let unopenable = dir(&root).join(format!("{}.json", mint()));
+    std::fs::create_dir(&unopenable).unwrap();
+    assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown);
+    std::fs::remove_dir(&unopenable).unwrap();
+    // One that names nobody on the way up is no doubt about it.
+    std::fs::write(&unopenable, "{ \"torn").unwrap();
+    assert_eq!(nobody_and_told(waited_for(&root, 2, &[])), Some(None));
+    assert_eq!(waited_for(&root, 9, &[]), WaitsFor::NotKnown, "no record");
+}
+
+#[test]
+fn a_waiting_task_that_is_closed_ends_with_the_last_report_it_sent_and_did_not_fail() {
+    let (_d, root) = a_path(1);
+    let record = list(&root).remove(0);
+    let said = |record: &Record, kept: Option<&str>| {
+        let ending = ended_waiting(record, 12, kept.map(str::to_owned), None);
+        let report = ending.report.unwrap();
+        assert_eq!(report.outcome, Outcome::Done);
+        report.text
+    };
+    assert_eq!(
+        said(&record, None),
+        "The task reported done, and ended while it waited on request 12."
+    );
+    assert_eq!(said(&record, Some("Built it.")), "Built it.");
+    let again = Ending {
+        report: Some(Report {
+            outcome: Outcome::Done,
+            text: "Fixed the build.".to_owned(),
+            changed: Changed::default(),
+            rest: Default::default(),
+        }),
+        usage: None,
+    };
+    let now = at("2026-11-24T09:30:00Z");
+    assert!(reported_while_waiting(&root, &record.id, again, now).unwrap());
+    let record = read(&root, &record.id).unwrap();
+    assert_eq!(said(&record, Some("Built it.")), "Fixed the build.");
+}

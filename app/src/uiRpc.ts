@@ -20188,6 +20188,16 @@ export type TaskEnding = {
 	 *  one. Ending it then tells the chat that asked nothing more.
 	 */
 	reported: boolean,
+	/**
+	 *  The chat that can still merge the request it waits on once it has ended, as its row names
+	 *  it. Nothing where no chat can, or where it waits on no request.
+	 */
+	can_merge: string | null,
+	/**
+	 *  Whether any chat can still merge that request, or only the person. Nothing where it waits
+	 *  on no request.
+	 */
+	any_can_merge: boolean | null,
 };
 
 /**  One file a task changed. */

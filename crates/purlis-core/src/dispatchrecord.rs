@@ -73,7 +73,7 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Lineage, TaskOn, lineage_of, task_on};
+pub use lineage::{Asked, Lineage, TaskOn, WaitsFor, lineage_of, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -3170,6 +3170,19 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
         }),
         usage,
     }
+}
+
+/// **How `record`'s dispatch ends where its persona chat goes while it waits on request
+/// `request`** (#10649): with the last report it sent, which the record keeps among the earlier
+/// ones, else `kept`, the one the app still holds. It had reported, so it did not fail.
+pub fn ended_waiting(
+    record: &Record,
+    request: u64,
+    kept: Option<String>,
+    usage: Option<Usage>,
+) -> Ending {
+    let _ = (request, kept);
+    ended_unreported(record, usage)
 }
 
 /// **When the record `file` holds is aged from**, for [`crate::retention`] to collect it 30

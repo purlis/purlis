@@ -20,6 +20,7 @@ const WORDED = [
   "crates/purlis-core/src/doctor/fix/vouches_aside.rs",
   "app/src-tauri/src/forgeroute/vouching.rs",
   "crates/purlis-cli/src/vouching.rs",
+  "crates/purlis-core/src/waitingwords.rs",
 ];
 
 /** What the window calls a place of its own, which a sentence may name. */

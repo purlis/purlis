@@ -160,6 +160,8 @@ pub struct Tasks {
     /// The sleeping tasks a tell was left for, which wait for room under the task limits, and
     /// those let through and not woken yet (#10646). Never held while another lock is taken.
     for_room: Mutex<Vec<ForRoom>>,
+    /// The chats that ended and whose waiting tasks are still to be looked at (#10649).
+    ended: Mutex<Vec<crate::waitends::Ended>>,
 }
 
 /// One sleeping task told while it waits on its request, until it is awake (#10646).
@@ -207,6 +209,19 @@ pub const NOT_RESUMED: &str = "It could not be reopened: its harness ended at on
 pub const MOST_WAITS_A_CHAT: usize = 16;
 
 impl Tasks {
+    /// `ended` are no longer open: kept until the tasks waiting below them are looked at.
+    pub(crate) fn chats_ended(&self, ended: Vec<crate::waitends::Ended>) {
+        self.ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(ended);
+    }
+
+    /// The chats kept by [`Self::chats_ended`], which are looked at now.
+    pub(crate) fn take_ended(&self) -> Vec<crate::waitends::Ended> {
+        std::mem::take(&mut *self.ended.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
     fn for_room(&self) -> MutexGuard<'_, Vec<ForRoom>> {
         self.for_room.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1999,6 +2014,12 @@ enum Wake {
     Typed(u32),
     /// A task waiting on its request may be at rest: it is hibernated (#10641).
     Rest(u32),
+    /// Chats above tasks waiting on their requests ended, or a `launch` settled (#10649).
+    Waits {
+        launch: bool,
+    },
+    /// The person closed a task that waited on its request (#10649).
+    WaitClosed(crate::waitends::Closing),
 }
 
 thread_local! {
@@ -2051,6 +2072,26 @@ fn wake_now(held: &Held, wake: Wake) {
         }
         Wake::Typed(chat) => held.deliver_held(chat),
         Wake::Rest(chat) => rests(held, chat),
+        Wake::Waits { launch } => crate::waitends::look(held, launch),
+        Wake::WaitClosed(closed) => crate::waitends::closed_by_the_person(held, &closed),
+    }
+}
+
+/// The tasks waiting on their requests are looked at, on a thread of its own, since a look reads
+/// dispatch records and may end a program: nothing where none waits.
+pub(crate) fn look_at_waits(held: &Held, launch: bool) {
+    if held.chats().any_waits_on_its_request() {
+        woken_later(held, Wake::Waits { launch });
+    } else {
+        held.tasks().take_ended();
+    }
+}
+
+/// The person closed `waited`, a task that waited on its request, where it was one: the chat above
+/// it is told, on a thread of its own.
+pub(crate) fn waiting_task_closed(held: &Held, waited: Option<crate::waitends::Closing>) {
+    if let Some(closed) = waited {
+        woken_later(held, Wake::WaitClosed(closed));
     }
 }
 
@@ -2085,7 +2126,7 @@ fn told_awake(held: &Held, chat: u32) -> bool {
 
 /// Task `task`'s record of who dispatched it and the number of the request it waits on, where it
 /// waits on one (#10636).
-fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
+pub(crate) fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
     let from = held.chats().handed_from(task)?;
     let request = from.report.request()?;
     (from.mode == Mode::Task).then_some((from, request))
@@ -4063,7 +4104,11 @@ fn cancel_not_open(held: &Held, asker: u32, of: u32) -> Option<Result<Answer, St
         jiff::Timestamp::now(),
     );
     Some(match ended {
-        Ok(_) => Ok(task(Answered::Closed { of, name })),
+        Ok(_) => Ok(task(Answered::Closed {
+            of,
+            name,
+            left: None,
+        })),
         Err(why) => Err(format!(
             "purlis could not end the dispatch of '{}' (chat {of}): {why}. The Dispatches \
              tab shows it.",
@@ -5044,7 +5089,7 @@ pub fn said(held: &Held, output: purlis_core::hookwire::TurnOutput) {
 /// in one order.
 fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Answer, String> {
     let asked = std::time::Instant::now();
-    let (name, above, worker) = {
+    let (name, above, worker, waited) = {
         let deciding = held.chats().deciding();
         steps.waited = asked.elapsed();
         let locked = std::time::Instant::now();
@@ -5070,13 +5115,14 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         // by them below, once the lock is let go, and not by reading every record in the
         // store (#8558).
         let worker = crate::dispatches::chat_ref(held, of);
+        let waited = crate::waitends::Closing::of(held, of);
         if let Err(why) = held.close_chat_held(of, &deciding) {
             tracing::warn!(
                 "purlis: task chat {of}, closed by its asking chat, did not end cleanly ({why})"
             );
         }
         steps.closing = locked.elapsed();
-        (name, from.chat, worker)
+        (name, from.chat, worker, waited)
     };
     held.stops_carry_on();
     held.told_of_a_close(Some(above));
@@ -5100,8 +5146,9 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
     }) {
         crate::finished::clear_asked_by(held, asker, &record.id);
     }
+    let left = waited.map(|closed| closed.left(held, held.chats().id_of(asker).as_deref()));
     steps.row = clearing.elapsed();
-    Ok(task(Answered::Closed { of, name }))
+    Ok(task(Answered::Closed { of, name, left }))
 }
 
 /// How long a close's steps took (#8558), said where the ask was slow: the wait for the lock a
@@ -5174,6 +5221,7 @@ fn close_ended(
     Ok(task(Answered::Closed {
         of,
         name: purlis_core::personas::one_line(&name),
+        left: None,
     }))
 }
 

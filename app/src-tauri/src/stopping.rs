@@ -1691,6 +1691,10 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         .handed_from(session)
         .filter(|from| from.mode == purlis_core::dispatchdecision::Mode::Task)
         .map(|from| from.chat);
+    // A task purlis stops at a limit is not the person's to be said closed.
+    let waited = (tell && !held.stopping().limited().contains_key(&session))
+        .then(|| crate::waitends::Closing::of(held, session))
+        .flatten();
     let closed = {
         let deciding = held.chats().deciding();
         // Read under the hold: a report taken a moment ago has named them already.
@@ -1723,6 +1727,7 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         // And it is looked at as a chat that may have nothing left to wait on (#1491).
         crate::dispatched::told_or_settled(held, asker);
     }
+    crate::dispatched::waiting_task_closed(held, waited);
     held.tell_stop(session, StopPhase::Stopped);
 }
 
@@ -2166,6 +2171,12 @@ pub struct TaskEnding {
     /// Its report is settled: it reported, or purlis said in its place that it went without
     /// one. Ending it then tells the chat that asked nothing more.
     pub reported: bool,
+    /// The chat that can still merge the request it waits on once it has ended, as its row names
+    /// it. Nothing where no chat can, or where it waits on no request.
+    pub can_merge: Option<String>,
+    /// Whether any chat can still merge that request, or only the person. Nothing where it waits
+    /// on no request.
+    pub any_can_merge: Option<bool>,
 }
 
 /// [`TaskEnding`] for chat `session` of `held`, or why it is not a task that can be ended.
@@ -2199,7 +2210,14 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
     };
     let keyed = held.tasks().ledger().keyed(session);
     let settled = from.report != purlis_core::reopen::Owed::Due;
+    let waits = from.report.request().is_some();
+    let can_merge = waits
+        .then(|| held.chats().id_of(session))
+        .flatten()
+        .and_then(|id| crate::waitends::can_merge(held, &id));
     Ok(TaskEnding {
+        any_can_merge: waits.then_some(can_merge.is_some()),
+        can_merge: can_merge.map(|chat| chat.name),
         working: !settled && !seen.ended && (seen.running || seen.asking),
         no_report: dispatched::report_turn(seen, keyed, from.report)
             .err()
@@ -2222,15 +2240,21 @@ fn end_a_task(held: &Arc<Held>, session: u32, way: Way, below: bool) -> Result<(
 /// and why not where it cannot, and the tasks still at work below it.
 // Its plane is a `PlaneId` the registry vouches for. **The window's alone, over Tauri's IPC**
 // (`purlis_session_protocol::ui::WINDOW_ONLY`): no link serves it, as none serves `answer_ask`.
+// Off the window's thread: for a task that waits on its request it reads dispatch records.
 #[tauri::command]
 #[specta::specta]
-pub fn task_ending(
+pub async fn task_ending(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     session: u32,
 ) -> Result<TaskEnding, String> {
     let held = planes.held(&plane)?;
-    task_ending_of(&held, session)
+    crate::answer(
+        "task_ending",
+        "reading what ending a task does",
+        move || task_ending_of(&held, session),
+    )
+    .await
 }
 
 /// Ends a task, the way you chose: `report` gives it one short turn to say what it did, where
