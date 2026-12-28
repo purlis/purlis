@@ -161,6 +161,9 @@ pub struct Tasks {
     /// The sleeping tasks a tell was left for, which wait for room under the task limits, and
     /// those let through and not woken yet (#10646). Never held while another lock is taken.
     for_room: Mutex<Vec<ForRoom>>,
+    /// The reports of earlier runs handed to a chat that came back (`crate::restored`), by their
+    /// dispatch record's id: the chat, and the file each was left in for its next turn (#2226).
+    handed_over: Mutex<HashMap<String, (u32, std::path::PathBuf)>>,
 }
 
 /// One sleeping task told while it waits on its request, until it is awake (#10646).
@@ -210,6 +213,24 @@ pub const MOST_WAITS_A_CHAT: usize = 16;
 impl Tasks {
     fn for_room(&self) -> MutexGuard<'_, Vec<ForRoom>> {
         self.for_room.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Dispatch `id`'s report was left in `file` for chat `asker`, which came back.
+    pub(crate) fn handed_over(&self, id: String, asker: u32, file: std::path::PathBuf) {
+        self.handed_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, (asker, file));
+    }
+
+    /// The chat dispatch `id`'s report was handed to, and the file it still waits in: none where
+    /// this run handed over none, or a turn has read it. Answered once.
+    pub(crate) fn still_handed_over(&self, id: &str) -> Option<(u32, std::path::PathBuf)> {
+        self.handed_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id)
+            .filter(|(_, file)| file.is_file())
     }
 
     /// Chat `sender` told sleeping task `task`, `key` in the record of messages: it waits after
@@ -2000,6 +2021,8 @@ enum Wake {
     Typed(u32),
     /// A task waiting on its request may be at rest: it is hibernated (#10641).
     Rest(u32),
+    /// The merge watch is told which requests tasks wait on now (#10650).
+    Requests,
 }
 
 thread_local! {
@@ -2052,6 +2075,7 @@ fn wake_now(held: &Held, wake: Wake) {
         }
         Wake::Typed(chat) => held.deliver_held(chat),
         Wake::Rest(chat) => rests(held, chat),
+        Wake::Requests => crate::requestends::told_now(held),
     }
 }
 
@@ -2086,7 +2110,7 @@ fn told_awake(held: &Held, chat: u32) -> bool {
 
 /// Task `task`'s record of who dispatched it and the number of the request it waits on, where it
 /// waits on one (#10636).
-fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
+pub(crate) fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
     let from = held.chats().handed_from(task)?;
     let request = from.report.request()?;
     (from.mode == Mode::Task).then_some((from, request))
@@ -2488,6 +2512,44 @@ pub(crate) fn program_stopped(held: &Held, task: u32, below: Vec<String>) {
         ledger.landed(from.chat, dispatched::Landed::StoppedWaiting(task));
     }
     wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
+}
+
+/// [`crate::requestends::told_now`], on a thread of its own.
+pub(crate) fn requests_told_later(held: &Held) {
+    woken_later(held, Wake::Requests);
+}
+
+/// **The request task `task` waited on ended** (#10650): its program is set to end
+/// ([`purlis_core::dispatched::Ledger::wait_over`]). Answers whether a turn of it is under way,
+/// which it ends with. Under the caller's hold of the lock a report is taken under.
+pub(crate) fn wait_over(held: &Held, task: u32) -> bool {
+    let (seen, asleep) = (seen(held, task), hibernated_or_in_flight(held, task));
+    held.tasks().ledger().wait_over(task, seen, asleep)
+}
+
+/// **The chat that asked for task `word.chat` is told its request ended** (#10650), where it is
+/// open: purlis's own note, for its next turn, and its line where it takes one. The task, unless
+/// it is `in_a_turn`, is looked at to end once it has had its moment.
+pub(crate) fn request_ended(
+    held: &Held,
+    from: &HandedFrom,
+    word: purlis_core::requestended::Word,
+    in_a_turn: bool,
+) {
+    let task = word.chat;
+    if held.chats().recorded_chat(from.chat).is_some() {
+        {
+            let mut ledger = held.tasks().ledger();
+            ledger.talk.request_ended_word(from.chat, word);
+            ledger.landed(from.chat, dispatched::Landed::RequestEnded(task));
+        }
+        wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
+    }
+    held.tasks().changed();
+    if !in_a_turn {
+        let moment = dispatched::A_TURN_SETTLES_WITHIN;
+        end_look_after(held, task, moment, Looked::WaitedOut);
+    }
 }
 
 /// Whether chat `chat` is hibernated, or its act of hibernation is in flight.
@@ -5349,6 +5411,8 @@ pub fn moved(held: &Held, chat: u32) {
     }
     // A task that reported, or ended, may leave room for a tell that waits for it (#10646).
     room_later(held);
+    // And its report may have started it waiting on its request (#10650).
+    crate::requestends::told_later(held);
     held.tasks().changed();
 }
 
@@ -5394,6 +5458,7 @@ pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
         never_woken(held, &gone.key);
     }
     room_later(held);
+    crate::requestends::told_later(held);
     held.tasks().changed();
 }
 

@@ -3939,6 +3939,50 @@ fn a_waiting_task_is_cancelled_whether_or_not_its_program_runs() {
     assert!(!ledger.cancelled_while_waiting(TASK));
 }
 
+/// #10650: a waiting task whose request ended is ended at once asleep, at rest, or where it was
+/// never heard from, and in a turn as that turn ends, however long it takes.
+#[test]
+fn a_waiting_task_whose_request_ended_ends_at_rest_or_as_its_turn_does() {
+    for (seen, asleep) in [(WAITING, false), (RUNNING, true), (ENDED, false)] {
+        let mut ledger = Ledger::default();
+        assert!(!ledger.wait_over(TASK, seen, asleep), "{seen:?}");
+        assert!(ledger.ending(TASK), "{seen:?}");
+        assert_eq!(
+            ledger.end_step(
+                TASK,
+                if asleep { WAITING } else { seen },
+                false,
+                Looked::WaitedOut
+            ),
+            Ends::End,
+            "{seen:?}"
+        );
+    }
+
+    let mut ledger = Ledger::default();
+    assert!(ledger.wait_over(TASK, RUNNING, false), "its turn goes on");
+    let look = |ledger: &mut Ledger, seen, looked| ledger.end_step(TASK, seen, false, looked);
+    assert_eq!(look(&mut ledger, RUNNING, Looked::WaitedOut), Ends::Hold);
+    assert_eq!(look(&mut ledger, WAITING, Looked::Moved), Ends::Settle);
+    assert_eq!(look(&mut ledger, WAITING, Looked::Settled), Ends::End);
+}
+
+#[test]
+fn the_asking_chat_is_typed_one_line_for_a_request_that_ended_though_its_task_has_closed() {
+    assert_eq!(
+        nudge(&[Landed::RequestEnded(9)]),
+        "purlis: purlis notes that the request a task this chat dispatched waited on has ended \
+         (chat 9). It is attached to this turn as context."
+    );
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::RequestEnded(TASK));
+    ledger.forget(TASK, Some((ASKER, "check the queue")));
+    assert_eq!(
+        ledger.nudge_step(ASKER, WAITING),
+        vec![Landed::RequestEnded(TASK)]
+    );
+}
+
 #[test]
 fn a_waiting_task_owes_a_report_at_its_turns_end_only_awake_and_for_a_fix_it_was_told() {
     let from = waiting_on_its_request();

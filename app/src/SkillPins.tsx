@@ -86,7 +86,7 @@ export function SkillPinsRefusedLine({
         <Button
           size="sm"
           aria-label={`Remove it, the pin ${JSON.stringify(bad)} of ${pinnerSaid(refused.by)}`}
-          isDisabled={busy}
+          unavailable={busy}
           onPress={() => onRemove(bad)}
         >
           Remove it
@@ -129,7 +129,7 @@ export function SkillPinnedBy({
                 <Button
                   size="sm"
                   aria-label={`Unpin ${name} for ${pinnerSaid(by)}`}
-                  isDisabled={busy}
+                  unavailable={busy}
                   onPress={() => onUnpin(by)}
                 >
                   Unpin

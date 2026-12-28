@@ -197,7 +197,7 @@ export function DeletedList({
                 <Button
                   size="sm"
                   aria-label={`Bring all back: ${said}`}
-                  isDisabled={busy}
+                  unavailable={busy}
                   tooltip={busy ? BUSY : undefined}
                   onPress={() => onBringAllBack?.(one)}
                 >

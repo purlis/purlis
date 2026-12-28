@@ -151,7 +151,7 @@ impl Recorded for OneRepo {
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-    ) -> purlis_core::forge::createdbranches::Standing {
+    ) -> purlis_core::forge::createdbranches::AtMerge {
         self.record.standing(project, chat, head)
     }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
