@@ -2150,8 +2150,8 @@ fn left(sleeps: bool) -> dispatchtalk::Delivered {
 
 /// **Lets through every told task there is room to wake** (#10646), in the order they were told:
 /// each counts as running from here, so its wake is on its way before the next is asked of. The
-/// ones it answers are for whoever asked to wake, once it has let go of `_deciding`, which the counts
-/// are held still under.
+/// ones it answers are for whoever asked to wake, once it has let go of `_deciding`, which the
+/// counts are held still under.
 fn let_through(held: &Held, _deciding: &crate::handoff::Deciding<'_>) -> Vec<u32> {
     let waiting: Vec<ForRoom> = held
         .tasks()
