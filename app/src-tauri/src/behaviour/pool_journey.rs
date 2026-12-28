@@ -641,7 +641,8 @@ fn in_the_journey(
 
     step("an update is followed");
     // Follow an update: new chats start on a runner of the new image, the old one keeps its
-    // chat until it ends, and then it is removed and its sign-ins follow.
+    // chat until it ends, and is then kept for its conversations (#10737). Once they are brought
+    // back it is removed, and its sign-ins follow.
     let chats_on = |to: &ToARunner| crate::runnerlinks::chats_on(to);
     // What the runner holds is proved against this project's folder, as a window's own drain
     // proves it against each project the machine knows.
@@ -735,26 +736,9 @@ fn in_the_journey(
         .input(old_chat, b"\x1b")
         .expect("the chat on the draining runner is reached");
     target.sessions.close(old_chat).expect("it closes");
-    let deadline = Instant::now() + LONG;
-    let said = loop {
-        let said = crate::poolfollow::follow_and_drain(
-            machine,
-            None,
-            &chats_on,
-            &left_on,
-            &crate::runnerlinks::repos_held_on,
-        );
-        if said.iter().any(|line| line.contains("had no chat left")) {
-            break said;
-        }
-        assert!(Instant::now() < deadline, "it never drained: {said:?}");
-        std::thread::sleep(Duration::from_secs(1));
-    };
-    assert_eq!(
-        crate::poolfollow::waiting_on(&machine.config, pool),
-        0,
-        "{said:?}"
-    );
+    let old = its_older_runner_is_held(machine, None, &chats_on, &left_on);
+    assert_eq!(crate::poolfollow::waiting_on(&machine.config, pool), 0);
+    its_conversations_come_back(machine, &old);
     assert_eq!(
         target.sessions.reconnecting(),
         Vec::<u32>::new(),
@@ -794,27 +778,13 @@ fn in_the_journey(
 
     step("an update with no chat running");
     // The plain way (#4248): nothing runs, and the project's link is still on the old runner. The
-    // update replaces it at once, its sign-ins follow, and a new chat just starts on the new one.
-    // The closed chat's branches come back on a thread of their own, and the runner waits for
-    // them: the first look may find their fetch still running.
-    let deadline = Instant::now() + LONG;
-    let mut image = Some(first);
-    loop {
-        let said = crate::poolfollow::follow_and_drain(
-            machine,
-            image,
-            &chats_on,
-            &left_on,
-            &crate::runnerlinks::repos_held_on,
-        );
-        if said.iter().any(|line| line.contains("had no chat left")) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "it never drained: {said:?}");
-        image = None;
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    // old runner is kept for its closed chat's conversation (#10737), its sign-ins with it. Once
+    // the pool's runner keeps the profile and the conversation is brought back, the sign-ins
+    // follow, and a new chat just starts on the new one.
+    let old = its_older_runner_is_held(machine, Some(first), &chats_on, &left_on);
     assert_eq!(crate::poolfollow::waiting_on(&machine.config, pool), 0);
+    the_row_says(machine, pool, &Standing::SignedOut);
+    its_conversations_come_back(machine, &old);
     let updated = the_runner(machine, pool);
     assert_ne!(
         updated.container(),
@@ -886,6 +856,51 @@ fn in_the_journey(
         0,
         "{said:?}"
     );
+}
+
+/// Looks, the first time at an update to `image`, until the older runner is held for its chats'
+/// conversations (#10737), and its name. A closed chat's branches come back on a thread of their
+/// own, and the runner waits for them: the first look may find their fetch still running.
+fn its_older_runner_is_held(
+    machine: &Machine,
+    mut image: Option<&purlis_core::dockerpool::Image>,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+) -> String {
+    let deadline = Instant::now() + LONG;
+    loop {
+        let said = crate::poolfollow::follow_and_drain(
+            machine,
+            image.take(),
+            chats_on,
+            left_on,
+            &crate::runnerlinks::repos_held_on,
+        );
+        if let Some(held) = purlis_core::runners::draining(&machine.config)
+            .expect("read")
+            .into_iter()
+            .find(|kept| kept.held)
+        {
+            assert!(
+                said.iter()
+                    .any(|line| line.contains("holds its chats' conversations")),
+                "{said:?}"
+            );
+            return held.name().to_owned();
+        }
+        assert!(Instant::now() < deadline, "it was never held: {said:?}");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Brings the held runner `name`'s conversations back to the pool's runner, as the person's press
+/// does, and with none left behind the runner goes.
+fn its_conversations_come_back(machine: &Machine, name: &str) {
+    let brought = purlis_core::pools::bring_back(&machine.config, &machine.docker, name, None)
+        .expect("its conversations are brought back");
+    assert!(brought.found > 0, "{brought:?}");
+    assert_eq!(brought.left, 0, "{brought:?}");
+    assert!(brought.removed.is_some_and(|removed| removed.forgotten));
 }
 
 /// Whether `file` is anywhere under `folder`.
