@@ -48,6 +48,8 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 mod a_locked_read_here_spool;
 #[cfg(unix)]
 mod the_event_logs_folder;
+#[cfg(unix)]
+mod what_its_prompt_hook_reports;
 
 /// What Claude Code is given as its API key: a literal, not a credential. Only the stand-in
 /// below reads it, and it accepts anything.
