@@ -45,8 +45,66 @@ pub fn taken<'a>(
     task: Option<&'a TaskReport>,
     stop: Stop,
 ) -> Result<Taken<'a>, String> {
-    let _ = (from, task, stop);
-    unimplemented!()
+    let last_words = stop.asked_for_it;
+    // **A task's stop takes a report only while one is owed** (#1488): one that reported
+    // before the person's stop was recorded ended by itself, and has no second report. A chat
+    // handed its work may send its stop's one report whatever it owed, as before.
+    let last_words = last_words && (from.mode == Mode::Handoff || from.report == Owed::Due);
+    match (from.report, from.mode) {
+        (Owed::Due, Mode::Task) => {}
+        _ if last_words => {}
+        // **A task kept open reports once more** (#1768): its report came out blocked, or the
+        // person took it up again after it. Not once the person's stop is recorded: a task
+        // that had reported has no report of its stop's (#1488).
+        (Owed::Again, Mode::Task) if !stop.stopping => {}
+        // **A task waiting on its request reports each fix it was told** (#10641), and goes on
+        // waiting. A cancel of it takes its last report (#10636), which ends the wait.
+        (Owed::Waiting { .. }, Mode::Task) if !stop.stopping => {}
+        // **A handoff owes no report** (#1515, #1471): the work moved to a chat the person
+        // reads themselves. Whatever its record says it owes, outside its stop's one turn.
+        (_, Mode::Handoff) => {
+            return Err(format!(
+                "this chat was handed its work, and a handoff owes no report, so '{}' is not \
+                 waiting on one. Say what you found to the person instead",
+                from.name
+            ));
+        }
+        (Owed::Nothing, Mode::Task) => {
+            return Err(format!(
+                "'{}' is not waiting on a report from this chat",
+                from.name
+            ));
+        }
+        (Owed::Sent | Owed::Again | Owed::Waiting { .. }, Mode::Task) => {
+            return Err(format!(
+                "this chat has already reported to '{}', and a dispatched task gets one \
+                 report — already reported",
+                from.name
+            ));
+        }
+        // purlis reported for it (#1443): its program had ended, or its tab was closed and
+        // reopened, before it said a word. That was the task's one report.
+        (Owed::Failed, _) => {
+            return Err(format!(
+                "purlis already told '{}' that this chat ended without a report, and a task \
+                 gets one report — already reported. Say what you found to the person instead",
+                from.name
+            ));
+        }
+    }
+    // **Every report says how the work ended** (#1471): a line without it was written by an
+    // older `purlis handoff report`, and is answered with the command that sends one. That
+    // holds for a chat an older build opened by a handoff that asked for a report, too, which
+    // is read as a task (#1519).
+    let Some(said) = task else {
+        return Err(format!(
+            "this chat owes '{}' a report, and a report says how the work ended. Send it with \
+             `purlis dispatch report --outcome done \"<what you did and found>\"`, or \
+             --outcome blocked or failed",
+            from.name
+        ));
+    };
+    Ok(Taken { said, last_words })
 }
 
 /// What the holder of a task that reports knows of it, and its chat does not say.
@@ -68,8 +126,20 @@ pub struct Known {
 /// it. What it says changed is the chat's words, held to the rule its report is, and refused in
 /// the same sentence. What it says of branches rides there, quoted as its words.
 pub fn task_part(from: &HandedFrom, said: &TaskReport, known: Known) -> Result<Task, String> {
-    let _ = (from, said, known);
-    unimplemented!()
+    Ok(Task {
+        outcome: known.outcome,
+        changed: match said.changed.as_deref() {
+            None => None,
+            Some(changed) => {
+                Some(crate::handoff::report_summary(changed).map_err(|bad| bad.say())?)
+            }
+        },
+        record: known.record,
+        by_person: from.by_person,
+        unreported: false,
+        stepped_in: known.stepped_in,
+        branch: known.branch,
+    })
 }
 
 /// **The word that a report is the one its task's stop asked for** (#1488, V100-6): purlis's own,
@@ -77,15 +147,21 @@ pub fn task_part(from: &HandedFrom, said: &TaskReport, known: Known) -> Result<T
 /// `limit` where it was purlis's stop at one the person set (#1512). Its session record and its
 /// branch are named by the report's own part.
 pub fn stopped_reporting(from: &HandedFrom, below: Vec<String>, limit: Option<Reached>) -> Stopped {
-    let _ = (from, below, limit);
-    unimplemented!()
+    Stopped {
+        wrote: true,
+        task: true,
+        by_person: from.by_person,
+        record: None,
+        below,
+        limit,
+        branch: None,
+    }
 }
 
 /// **Whether a report of the task dispatched as `from` leaves it waiting on its request**
 /// (#10641): it waits on one, and the chat that asked is not `cancelling` it.
 pub fn goes_on_waiting(from: &HandedFrom, cancelling: bool) -> bool {
-    let _ = (from, cancelling);
-    unimplemented!()
+    from.report.request().is_some() && !cancelling
 }
 
 /// How a report lands on its dispatch's record.
@@ -103,55 +179,79 @@ pub enum Lands {
 /// **How a report of the chat dispatched as `from` lands on its record**. `waits` says it goes on
 /// waiting on its request ([`goes_on_waiting`]).
 pub fn lands(from: &HandedFrom, waits: bool) -> Lands {
-    let _ = (from, waits);
-    unimplemented!()
+    if waits {
+        Lands::WhileItWaits
+    } else if from.report == Owed::Again {
+        Lands::OnceMore
+    } else {
+        Lands::AsItsEnd
+    }
 }
 
 /// **What the dispatch's record says of a report** (#1452) that says `outcome`, of a chat
 /// started as `mode`: a task's outcome as its holder has it, and a handed-off chat's as it said
 /// it (#1471). Nobody cancels a handoff, so a handoff that says so is recorded as done.
 pub fn recorded_as(outcome: handback::Outcome, mode: Mode) -> dispatchrecord::Outcome {
-    let _ = (outcome, mode);
-    unimplemented!()
+    match outcome {
+        handback::Outcome::Blocked => dispatchrecord::Outcome::Blocked,
+        handback::Outcome::Failed => dispatchrecord::Outcome::Failed,
+        // A task its asking chat cancelled is recorded as that, and not as a failure of the
+        // work (D-1441-15, D-T59-j5).
+        handback::Outcome::Cancelled if mode == Mode::Task => dispatchrecord::Outcome::Cancelled,
+        handback::Outcome::Cancelled | handback::Outcome::Done => dispatchrecord::Outcome::Done,
+        // purlis's word alone (#1981), refused from a chat before its report is taken.
+        handback::Outcome::LastMessage => dispatchrecord::Outcome::LastMessage,
+    }
 }
 
 /// **What a chat owes once a report of it recorded as `outcome` is delivered.** A task's report
 /// that came out blocked leaves it one more (#1768), unless it is its stop's (`last_words`): the
 /// stop ends it. A task waiting on its request goes on waiting, and is not asked of here.
 pub fn owes_after(mode: Mode, outcome: dispatchrecord::Outcome, last_words: bool) -> Owed {
-    let _ = (mode, outcome, last_words);
-    unimplemented!()
+    let blocked = mode == Mode::Task && !last_words && outcome == dispatchrecord::Outcome::Blocked;
+    if blocked { Owed::Again } else { Owed::Sent }
 }
 
 /// **Who ended a chat that reported, and how**, for its record. A report a chat sends in the one
 /// turn its stop gave it (`last_words`) is still a stop's: the person ended it, or purlis `at a
 /// limit` they set (#1512), whatever it says of itself, and its row does not fold (#1485).
 pub fn stopped_by(last_words: bool, at_a_limit: bool) -> (Option<EndedBy>, Option<EndedWay>) {
-    let _ = (last_words, at_a_limit);
-    unimplemented!()
+    let by = last_words.then_some(if at_a_limit {
+        EndedBy::Limit
+    } else {
+        EndedBy::Person
+    });
+    (by, last_words.then_some(EndedWay::Stopped))
 }
 
 /// **Who closed a task that had not reported**, and the words its record ends with (#1452,
 /// D-T59-j10): the person closed it, or purlis did at a limit the person set (#1512), and it did
 /// not fail by itself.
 pub fn closed_by(at_a_limit: bool) -> (EndedBy, &'static str) {
-    let _ = at_a_limit;
-    unimplemented!()
+    if at_a_limit {
+        (EndedBy::Limit, handback::CLOSED_AT_A_LIMIT)
+    } else {
+        (EndedBy::Person, handback::CLOSED)
+    }
 }
 
 /// **What is said of a task whose program ended on its own before it reported** (#1443): that it
 /// went without a report, or that it ended `with_its_runner`, gone for good (#4420), or was
 /// `left_behind` on another engine (#8473).
 pub fn ended_saying(with_its_runner: bool, left_behind: bool) -> &'static str {
-    let _ = (with_its_runner, left_behind);
-    unimplemented!()
+    if with_its_runner {
+        handback::ENDED_WITH_ITS_RUNNER
+    } else if left_behind {
+        handback::ENDED_LEFT_BEHIND
+    } else {
+        handback::UNREPORTED
+    }
 }
 
 /// **Whether `record` is of a dispatch its session host ended as unreported** (#2226): its
 /// program ended while no window held the project ([`dispatchrecord::ended_unwatched`]).
 pub fn settled_by_its_host(record: &Record) -> bool {
-    let _ = record;
-    unimplemented!()
+    !record.running() && record.ended_by == Some(EndedBy::Unreported)
 }
 
 /// **Whether the chat that asked was handed its host's word already**, of a dispatch that is
@@ -159,8 +259,7 @@ pub fn settled_by_its_host(record: &Record) -> bool {
 /// that mark. **But never for a task the person started** (D-1443-9): it is owed to no chat, so
 /// none was told.
 pub fn told_by_its_host(settled: &Record) -> bool {
-    let _ = settled;
-    unimplemented!()
+    settled.undelivered.is_none() && !settled.asker.by_person
 }
 
 /// What the holder of a stopped chat knows of it, for the word that says so ([`stopped`]).
@@ -183,15 +282,35 @@ pub struct StoppedChat {
 /// task alone. That it wrote a last report is said of a handed-off chat alone: a task that sent
 /// one was told of as it reported (#1488).
 pub fn stopped(from: &HandedFrom, chat: StoppedChat) -> Stopped {
-    let _ = (from, chat);
-    unimplemented!()
+    let task = from.mode == Mode::Task;
+    Stopped {
+        wrote: chat.wrote && !task,
+        task,
+        by_person: task && from.by_person,
+        record: chat.record,
+        below: if task { chat.below } else { Vec::new() },
+        limit: chat.limit.filter(|_| task),
+        // Where the stopped task's work is, by the holder's record of what was cut (#1472).
+        branch: chat.branch.filter(|_| task),
+    }
 }
 
 /// **How the task whose report is `task` came to nothing**, which the chat that asked is flagged
 /// for (#1491): `None` for one that finished as done or cancelled.
 pub fn flagged(task: &Task) -> Option<HowFailed> {
-    let _ = task;
-    unimplemented!()
+    if task.unreported {
+        Some(HowFailed::Unreported)
+    } else if task.outcome == handback::Outcome::LastMessage {
+        // The person reads what it said: purlis sent it, and the task did not (#1981).
+        Some(HowFailed::LastMessage)
+    } else if matches!(
+        task.outcome,
+        handback::Outcome::Failed | handback::Outcome::Blocked
+    ) {
+        Some(HowFailed::Failed)
+    } else {
+        None
+    }
 }
 
 /// Where what a chat says to the chat that asked goes.
@@ -211,8 +330,11 @@ pub enum Goes {
 /// asked is open and its program still runs: one that has ended never fires the prompt its report
 /// waits for.
 pub fn goes_to(from: &HandedFrom, asker_reads: bool) -> Goes {
-    let _ = (from, asker_reads);
-    unimplemented!()
+    match (asker_reads, from.by_person) {
+        (true, _) => Goes::ToTheAsker,
+        (false, true) => Goes::ToThePerson,
+        (false, false) => Goes::ToItsWorkspace,
+    }
 }
 
 /// The chat a hand-back is from, by its holder's own record of it.
@@ -237,8 +359,30 @@ pub fn written(
     task: Option<Task>,
     stopped: Option<Stopped>,
 ) -> Handback {
-    let _ = (from, sender, to, summary, task, stopped);
-    unimplemented!()
+    // **A report from a chat on a pool's runner names the pool** after the chat, as its
+    // messages do, so the chat that asked knows it came from a runner.
+    let said_from = match sender.pool {
+        Some(pool) => crate::dispatchtalk::from_a_pool(sender.name, pool),
+        None => sender.name.to_owned(),
+    };
+    Handback {
+        // The stop's word is purlis's own line, so the name is written as that line can
+        // carry it (D-T59-j11). So is a task's report, purlis's or its own: its heading is
+        // purlis's and draws the name in a code span. A handoff's name is a chat's, as it
+        // stands.
+        from: if stopped.is_some() || task.is_some() {
+            handback::in_purlis_s_line(&said_from)
+        } else {
+            said_from
+        },
+        from_workspace: sender.workspace.unwrap_or_else(|| from.workspace.clone()),
+        to: to.to_owned(),
+        to_workspace: from.workspace.clone(),
+        summary,
+        task,
+        answered: None,
+        stopped,
+    }
 }
 
 #[cfg(test)]

@@ -3225,8 +3225,26 @@ pub fn ended_reporting(
     changed: Option<&str>,
     usage: Option<Usage>,
 ) -> Ending {
-    let _ = (record, outcome, text, changed, usage);
-    unimplemented!()
+    Ending {
+        report: Some(Report {
+            outcome,
+            text: text.to_owned(),
+            // What it says changed is the chat's own words, kept as said (#1452). The branch
+            // is the one the app cut for it (#1453), from this record and never from the
+            // report.
+            changed: Changed {
+                said: changed.map(str::to_owned),
+                branch: record
+                    .place
+                    .worktree
+                    .as_ref()
+                    .and_then(|tree| tree.branch.clone()),
+                ..Changed::default()
+            },
+            rest: Default::default(),
+        }),
+        usage,
+    }
 }
 
 /// **When the record `file` holds is aged from**, for [`crate::retention`] to collect it 30
