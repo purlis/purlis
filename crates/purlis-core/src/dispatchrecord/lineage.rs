@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use super::{ABOVE_MAX_HOPS, Record, above_by, lineage_allows_under, lineage_merges_under};
+use super::{ABOVE_MAX_HOPS, Mode, Record, above_by, lineage_allows_under, lineage_merges_under};
 
 /// **What the store says of one chat and the chats above it**, loaded once ([`lineage_of`]).
 /// It answers for that chat alone, and no further up than it was loaded.
@@ -81,15 +81,10 @@ impl Lineage {
     /// Whether chat `a` is above the chat this was loaded for, in at most the steps it was loaded
     /// for: [`super::above`]'s answer over the whole store.
     pub fn above(&self, a: &str) -> bool {
-        let links: Vec<(&str, &str)> = self
-            .links
-            .iter()
-            .map(|(worker, asker)| (worker.as_str(), asker.as_str()))
-            .collect();
         self.whole
             && above_by(
                 &self.records,
-                &links,
+                &self.links(),
                 &self.unread,
                 a,
                 &self.chat,
@@ -97,9 +92,53 @@ impl Lineage {
             )
     }
 
+    /// The worker and the asking chat of every dispatch in the store.
+    fn links(&self) -> Vec<(&str, &str)> {
+        self.links
+            .iter()
+            .map(|(worker, asker)| (worker.as_str(), asker.as_str()))
+            .collect()
+    }
+
+    /// Whether every file of the store was read or opened, and none that does not read as a record
+    /// names the chat this was loaded for: whether [`Self::above`]'s *no* is what the store says,
+    /// and not only what it could not.
+    pub fn reads(&self) -> bool {
+        self.whole
+            && !self
+                .unread
+                .iter()
+                .any(|(_, text)| text.contains(&self.chat))
+    }
+
+    /// **The one chat every dispatch the chat this was loaded for worked names as its asker**,
+    /// whatever its mode, persona or workspace. `None` where there is none, where they disagree or
+    /// one is not as the app writes it, and where the store does not say ([`Self::reads`]).
+    pub fn asker(&self) -> Option<&str> {
+        if !self.reads() {
+            return None;
+        }
+        let mut asker = None;
+        for record in super::worked_in(&self.records, &self.chat) {
+            let by = record.asker.chat.id.as_deref()?;
+            if !super::sound(record) || asker.is_some_and(|other| other != by) {
+                return None;
+            }
+            asker = Some(by);
+        }
+        asker
+    }
+
     /// Whether the chat this was loaded for is a task of chat `parent` on `branch`, the branch
     /// purlis cut for it, and whether it has ended. `None` is no link.
+    ///
+    /// **`parent` must be above it too** ([`Self::above`]): a task the person gave from
+    /// `parent`'s tab, or one a second chat gave as well, is not `parent`'s, to merge or to take
+    /// up (#10651).
     pub fn task_on(&self, parent: &str, branch: &str) -> Option<TaskOn> {
+        if !self.above(parent) {
+            return None;
+        }
         let (records, unread, chat) = (&self.records, &self.unread, &self.chat);
         if lineage_allows_under(self.whole, records, unread, parent, chat, branch) {
             Some(TaskOn::Ended)
@@ -109,6 +148,61 @@ impl Lineage {
             None
         }
     }
+
+    /// [`Self::task_on`], and where there is no such link, why, as far as the records show it
+    /// plainly.
+    pub fn link_on(&self, parent: &str, branch: &str) -> Link {
+        if let Some(task) = self.task_on(parent, branch) {
+            return Link::Task(task);
+        }
+        let chat = self.chat.as_str();
+        let names_either = |text: &str| text.contains(chat) || text.contains(parent);
+        if !self.whole || self.unread.iter().any(|(_, text)| names_either(text)) {
+            return Link::Unsaid;
+        }
+        let worked: Vec<&Record> = super::worked_in(&self.records, chat).collect();
+        let by_parent = |r: &Record| r.asker.chat.id.as_deref() == Some(parent);
+        if self.above(parent) && worked.iter().any(|r| by_parent(r)) {
+            // Cut for one of its tasks, while another runs: not a branch nobody cut.
+            let cut = worked
+                .iter()
+                .any(|r| super::is_task_on(r, parent, chat, branch));
+            return if cut { Link::Unsaid } else { Link::NotCut };
+        }
+        let name = || worked.last().map(|r| r.worker.chat.name.clone());
+        let as_another = |r: &Record| {
+            r.mode == Mode::Task
+                && super::sound(r)
+                && by_parent(r)
+                && r.asker.chat.persona.is_some()
+                && r.persona.is_some()
+                && r.asker.chat.persona != r.persona
+        };
+        if !worked.is_empty() && worked.iter().all(|r| as_another(r)) {
+            return Link::AnotherPersona { name: name() };
+        }
+        if super::comes_back(&self.links(), chat, &[parent]) {
+            return Link::Unsaid;
+        }
+        Link::NotAbove { name: name() }
+    }
+}
+
+/// **How a chat stands to the chat that last pushed a branch** ([`link_on`]). Only [`Self::Task`]
+/// lets anything through: the rest say why a merge is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// Its own task, one step below it, on the branch purlis cut for that task.
+    Task(TaskOn),
+    /// Its own task, on a branch purlis did not cut for it.
+    NotCut,
+    /// It gave that chat its task, as another persona. `name` is what the person calls it.
+    AnotherPersona { name: Option<String> },
+    /// No dispatch leads from it to that chat, at any distance.
+    NotAbove { name: Option<String> },
+    /// None of these plainly: lineage is denied, a record does not read, a dispatch of another
+    /// kind links them, or it is more than one step.
+    Unsaid,
 }
 
 /// How far a chat's own task on the branch purlis cut for it has come ([`task_on`]).
@@ -132,4 +226,28 @@ pub fn task_on(project: &Path, parent: &str, child: &str, branch: &str) -> Optio
         return None;
     }
     lineage_of(project, child, 1).task_on(parent, branch)
+}
+
+/// [`task_on`], and why there is no such link ([`Lineage::link_on`]), from the same one load: what
+/// a merge asks. A chat is named as the person named it, where it is open; else by its record.
+pub fn link_on(project: &Path, parent: &str, child: &str, branch: &str) -> Link {
+    if !crate::enforcement::lineage_in_force(project) {
+        return Link::Unsaid;
+    }
+    let named = |name| open_name(project, child).or(name);
+    match lineage_of(project, child, 1).link_on(parent, branch) {
+        Link::AnotherPersona { name } => Link::AnotherPersona { name: named(name) },
+        Link::NotAbove { name } => Link::NotAbove { name: named(name) },
+        link => link,
+    }
+}
+
+/// What the person calls chat `chat` of `project`, where it is open.
+fn open_name(project: &Path, chat: &str) -> Option<String> {
+    crate::reopen::read_strictly(project)
+        .ok()??
+        .chats
+        .into_iter()
+        .find(|open| open.identity.id.as_deref() == Some(chat))
+        .map(|open| open.name)
 }

@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
@@ -38,6 +38,7 @@ function core(phones: () => PhoneShown[]): string[] {
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.useRealTimers();
 });
 
 describe("the notice that a phone's new key waits for a press", () => {
@@ -58,6 +59,28 @@ describe("the notice that a phone's new key waits for a press", () => {
     await userEvent.click(screen.getByRole("button", { name: "Open paired phones" }));
     expect(onOpenPhones).toHaveBeenCalled();
     expect(asked).not.toContain("settle_phone_key");
+  });
+
+  it("reads again where the first read failed, until one is answered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fails = true;
+    const asked = core(() => {
+      if (fails) throw "the session host did not answer";
+      return [WAITING];
+    });
+    const reads = () => asked.filter((cmd) => cmd === "phones_shown").length;
+    render(<PhoneNewKeyNotice onOpenPhones={() => {}} />);
+    await waitFor(() => expect(reads()).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(reads()).toBeGreaterThan(1);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    fails = false;
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(await screen.findByRole("status")).toHaveTextContent("Sam's iPhone made a new key");
+    const answered = reads();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(reads()).toBe(answered);
   });
 
   it("comes as a phone makes its key, and goes once it was pressed", async () => {

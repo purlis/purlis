@@ -2985,6 +2985,7 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::PoolStandings(_)
                 | Ask::VaultReadHere(_)
                 | Ask::EndedForMemory(_)
+                | Ask::Vouch(_)
                 | Ask::VaultValueRead(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
@@ -6046,4 +6047,23 @@ fn a_back_off_sleeps_somewhere_in_the_second_half_of_its_pause_and_not_always_th
         jittered(std::time::Duration::ZERO),
         std::time::Duration::ZERO
     );
+}
+
+#[test]
+fn a_vouch_crosses_the_wire_unchanged_and_one_that_names_a_project_is_not_read() {
+    // #10645: which project it is for is the app's record of the chat, never a word of the line.
+    let ask = Ask::Vouch(Box::new(VouchAsk {
+        chat: 7,
+        repo: "acme/app".to_owned(),
+        request: 12,
+        sha: "a".repeat(40),
+        verdict: crate::forge::requestvouch::Verdict::NotReady,
+        summary: "The parser drops the last line.".to_owned(),
+    }));
+    assert_eq!(ask.chat(), 7);
+    let mut line = serde_json::to_value(&ask).unwrap();
+    assert_eq!(line["vouch"]["verdict"], "not ready");
+    assert_eq!(serde_json::from_value::<Ask>(line.clone()).unwrap(), ask);
+    line["vouch"]["project_id"] = "another".into();
+    assert!(serde_json::from_value::<Ask>(line).is_err());
 }

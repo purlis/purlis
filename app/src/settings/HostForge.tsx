@@ -156,7 +156,7 @@ export function HostForge({ pool, plane }: { pool: string; plane: string | undef
                     <Button
                       size="sm"
                       aria-label={`${giveSays}: ${row.host}`}
-                      isDisabled={busy !== undefined}
+                      unavailable={busy !== undefined}
                       onPress={() => setGiving(row)}
                     >
                       {`${giveSays}…`}
@@ -167,7 +167,8 @@ export function HostForge({ pool, plane }: { pool: string; plane: string | undef
                       variant="ghost"
                       size="sm"
                       aria-label={`Revoke token: ${row.host}`}
-                      isDisabled={busy !== undefined}
+                      pending={busy === row.host}
+                      unavailable={busy !== undefined}
                       onPress={() => setRevoking(row)}
                     >
                       Revoke…

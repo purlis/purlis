@@ -1094,7 +1094,8 @@ export function DispatchGrantsList({
           <Button
             variant={offer.grants === true ? "grants" : "secondary"}
             key={key}
-            isDisabled={busy || (offer.machine !== true && readOnly !== undefined)}
+            isDisabled={offer.machine !== true && readOnly !== undefined}
+            unavailable={busy}
             tooltip={offer.machine === true ? undefined : readOnly}
             data-ask={key}
             data-line={line}
@@ -1126,15 +1127,15 @@ export function DispatchGrantsList({
       }}
     >
       <p id={`${ids.id}-confirm`}>{ask.says}</p>
-      <Button ref={no} isDisabled={busy} onPress={cancel}>
+      <Button ref={no} unavailable={busy} onPress={cancel}>
         Cancel
       </Button>
       <Button
         variant={ask.grants === true ? "grants" : "secondary"}
         ref={yes}
-        isDisabled={busy}
+        unavailable={busy}
         aria-describedby={`${ids.id}-confirm`}
-        onPress={() => void confirm()}
+        onPress={() => confirm()}
       >
         {ask.yes}
       </Button>
@@ -1265,7 +1266,8 @@ export function DispatchGrantsList({
         )}{" "}
         <Button
           variant="grants"
-          isDisabled={busy || where === ""}
+          isDisabled={where === ""}
+          unavailable={busy}
           data-ask={key}
           data-line={ADD}
           aria-label={named(offer)}

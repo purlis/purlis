@@ -488,9 +488,11 @@ const add: LiveSetting = {
     const [name, setName] = useState("");
     const [kind, setKind] = useState("claude");
     const [sandboxOnly, setSandboxOnly] = useState(false);
+    const [adding, setAdding] = useState(false);
     const submit = () => {
       const named = name.trim();
       if (named === "" || now.busy) return;
+      setAdding(true);
       void acting(
         () => commands.machineProfileCreate(named, kind, sandboxOnly),
         (done) => {
@@ -499,7 +501,7 @@ const add: LiveSetting = {
             ? `${named}: made for sandboxed chats only, with nothing imported. Its first chat signs in through the harness's own sign-in.`
             : importedSays(named, done);
         },
-      );
+      ).finally(() => setAdding(false));
     };
     return {
       grouped: true,
@@ -553,7 +555,12 @@ const add: LiveSetting = {
             )}
           />
           <SettingActions>
-            <Button type="submit" isDisabled={now.busy || name.trim() === ""}>
+            <Button
+              type="submit"
+              isDisabled={name.trim() === ""}
+              pending={adding}
+              unavailable={now.busy}
+            >
               Add profile
             </Button>
           </SettingActions>

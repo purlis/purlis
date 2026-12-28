@@ -2369,7 +2369,7 @@ pub fn kind_of(path: &Path, place: &Place<'_>) -> Kind {
 /// starts with none of the chat's environment, was told it is (#2460).
 pub fn kind_of_in(path: &Path, place: &Place<'_>, temp: &Path) -> Kind {
     let path = lexical(&place.cwd.join(path));
-    if under_a_planted_name(&named_parts(&path), of_its_own)
+    if is_spelled_as_a_planted_name(&path, of_its_own)
         || in_a_mise_folder(&from_within(&path, &[place.chat, place.root]))
     {
         return Kind::ProtectedFile;
@@ -2488,9 +2488,32 @@ fn per_user_folder(path: &Path) -> Option<Vec<&std::ffi::OsStr>> {
 /// ([`crate::sandbox::PLANTED`]).
 ///
 /// A lock file git writes beside one (`.git/config.lock`) is that file: git is refused there
-/// first. Under a folder called `mise` only as [`in_a_mise_folder`] says.
+/// first. Under a folder called `mise` only as [`in_a_mise_folder`] says. Under any spelling a disk
+/// that folds case takes for the name, as the sandbox's rules hold it (#10736).
 pub(crate) fn is_planted(path: &Path) -> bool {
-    under_a_planted_name(&named_parts(path), of_its_own) || in_a_mise_folder(path)
+    is_spelled_as_a_planted_name(path, of_its_own) || in_a_mise_folder(path)
+}
+
+/// Whether `path` is, or is under, one of the protected names `which` picks, compared as a disk
+/// that folds case compares them ([`crate::casefold::folded`]).
+fn is_spelled_as_a_planted_name(
+    path: &Path,
+    which: impl Fn(&crate::sandbox::Planted) -> bool,
+) -> bool {
+    static FOLDED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        crate::sandbox::PLANTED
+            .iter()
+            .map(|planted| crate::casefold::folded(planted.path))
+            .collect()
+    });
+    let path = PathBuf::from(crate::casefold::folded(&path.to_string_lossy()));
+    under_one_of(
+        &path,
+        crate::sandbox::PLANTED
+            .iter()
+            .zip(FOLDED.iter().map(String::as_str))
+            .filter(|(planted, _)| which(planted)),
+    )
 }
 
 /// Whether `planted` says by itself what is held: any but the whole `mise` folder, a name that a
@@ -2502,9 +2525,9 @@ fn of_its_own(planted: &crate::sandbox::Planted) -> bool {
 /// Whether `path` is, or is under, a `mise` folder a chat is kept from. From the top of the disk,
 /// not one mise or purlis keeps for itself ([`crate::sandbox::keeps_mises_own`]).
 fn in_a_mise_folder(path: &Path) -> bool {
-    let parts = named_parts(path);
+    let parts = names_of(path);
     parts.iter().enumerate().any(|(at, part)| {
-        *part == crate::sandbox::MISE_FOLDER
+        crate::casefold::folded(part) == crate::sandbox::MISE_FOLDER
             && !(path.is_absolute() && crate::sandbox::keeps_mises_own(&parts[..at]))
     })
 }
@@ -2513,7 +2536,7 @@ fn in_a_mise_folder(path: &Path) -> bool {
 /// ([`crate::sandbox::MISE_CONFIGS`]).
 fn is_a_mise_config(path: &Path) -> bool {
     in_a_mise_folder(path)
-        || under_a_planted_name(&named_parts(path), |planted| {
+        || is_spelled_as_a_planted_name(path, |planted| {
             of_its_own(planted) && crate::sandbox::MISE_CONFIGS.contains(&planted.path)
         })
 }
@@ -2536,50 +2559,74 @@ fn from_within(path: &Path, folders: &[&Path]) -> PathBuf {
 /// below a `node_modules` keeps its names held.
 ///
 /// **An answer that no chat writes `path`**, which a run handed a vault's value rests on. So a
-/// folder called `mise` is no reason for it: a chat that works in one writes there.
+/// folder called `mise` is no reason for it: a chat that works in one writes there. Nor is another
+/// spelling of a held name, which is a name of its own on a disk that does not fold case.
 pub(crate) fn is_held_by_name(project: &Path, path: &Path, packages: bool) -> bool {
-    let parts = named_parts(path.strip_prefix(project).unwrap_or(path));
-    let is_packages = |part: &&str| *part == crate::sandbox::seatbelt::NODE_MODULES;
-    let inside = parts.iter().position(is_packages);
+    let below = path.strip_prefix(project).unwrap_or(path);
+    let inside = below
+        .iter()
+        .position(|part| part == crate::sandbox::seatbelt::NODE_MODULES);
     match inside {
         Some(at) if packages => {
-            under_a_planted_name(&parts, |planted| {
+            under_a_planted_name(below, |planted| {
                 of_its_own(planted) && !planted.is_shipped()
-            }) || under_a_planted_name(&parts[..at], |planted| {
-                of_its_own(planted) && planted.reach == crate::sandbox::Reach::AndBelow
-            })
+            }) || {
+                // With the `node_modules` itself, so a folder above it is never read as a lock.
+                let above: PathBuf = below.iter().take(at + 1).collect();
+                under_a_planted_name(&above, |planted| {
+                    of_its_own(planted) && planted.reach == crate::sandbox::Reach::AndBelow
+                })
+            }
         }
-        _ => under_a_planted_name(&named_parts(path), of_its_own),
+        _ => under_a_planted_name(path, of_its_own),
     }
 }
 
-/// The names `path` is made of, a git lock file by the file it locks.
-fn named_parts(path: &Path) -> Vec<&str> {
-    let mut parts: Vec<&str> = path
-        .components()
+/// The names `path` is made of.
+fn names_of(path: &Path) -> Vec<&str> {
+    path.components()
         .filter_map(|part| match part {
             Component::Normal(name) => name.to_str(),
             _ => None,
         })
-        .collect();
-    if let Some(last) = parts.last_mut() {
-        *last = last.strip_suffix(".lock").unwrap_or(last);
-    }
-    parts
+        .collect()
 }
 
-/// Whether `parts` is, or is under, one of the protected names `which` picks.
-fn under_a_planted_name(parts: &[&str], which: impl Fn(&crate::sandbox::Planted) -> bool) -> bool {
-    crate::sandbox::PLANTED.iter().any(|planted| {
-        if planted.path.contains("**") || !which(planted) {
-            return false;
-        }
-        let wanted = planted.path.split('/').count();
-        parts.windows(wanted).enumerate().any(|(at, here)| {
-            crate::sandbox::are_parts(planted.path, here)
-                && (planted.reach == crate::sandbox::Reach::AndBelow || at + wanted == parts.len())
+/// Whether `path` is, or is under, one of the protected names `which` picks, as it is spelled.
+fn under_a_planted_name(path: &Path, which: impl Fn(&crate::sandbox::Planted) -> bool) -> bool {
+    under_one_of(
+        path,
+        crate::sandbox::PLANTED
+            .iter()
+            .map(|planted| (planted, planted.path))
+            .filter(|(planted, _)| which(planted)),
+    )
+}
+
+/// Whether `path` is, or is under, one of `planted`, each with the name it is compared by. A lock
+/// file git writes is the file it locks as well as itself, since a protected name may end in
+/// `.lock` too (`mise.lock`).
+fn under_one_of<'a>(
+    path: &Path,
+    planted: impl Iterator<Item = (&'a crate::sandbox::Planted, &'a str)>,
+) -> bool {
+    let parts = names_of(path);
+    let mut locked = parts.clone();
+    if let Some(last) = locked.last_mut() {
+        *last = last.strip_suffix(".lock").unwrap_or(last);
+    }
+    planted
+        .filter(|(_, name)| !name.contains("**"))
+        .any(|(planted, name)| {
+            let wanted = name.split('/').count();
+            [&parts, &locked].into_iter().any(|parts| {
+                parts.windows(wanted).enumerate().any(|(at, here)| {
+                    crate::sandbox::are_parts(name, here)
+                        && (planted.reach == crate::sandbox::Reach::AndBelow
+                            || at + wanted == parts.len())
+                })
+            })
         })
-    })
 }
 
 /// `path` with `.` and `..` taken out, without asking the file system.
