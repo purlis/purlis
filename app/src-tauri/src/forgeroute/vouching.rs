@@ -7,6 +7,9 @@
 //! Who vouches is the chat of the run, never a word of the ask. Whether that chat may is
 //! [`super::prod::ConfirmedRecorded`]'s to judge ([`Recorded::vouch`]).
 //!
+//! Each vouch that stands is then posted as a new comment on its request (#10648), as the same
+//! run. The record is what counts: a comment that could not be posted takes nothing back.
+//!
 //! **Tier** (ADR 0069): nothing is stored here; the record is
 //! [`purlis_core::forge::requestvouch`]'s.
 //!
@@ -14,13 +17,30 @@
 
 use std::fmt;
 
+use purlis_core::dispatchrecord::ABOVE_MAX_HOPS;
 use purlis_core::forge::createdbranches::{HeadToMerge, PushersUnread};
 use purlis_core::forge::proxy::{AllowedRepo, ChatId};
-use purlis_core::forge::requestvouch::{NotRecorded, Verdict};
+use purlis_core::forge::requestvouch::comment::NotPostable;
+use purlis_core::forge::requestvouch::posting::{COMMENT_WITHIN, NotPosted, posted};
+use purlis_core::forge::requestvouch::{NotRecorded, Recorded, Verdict};
 use purlis_core::hookwire::VouchAsk;
 use purlis_core::reopen::{A_CHAT_NOT_NAMED, Chat};
 
 use super::{ChatSession, ForgeRoutes, objects, routes};
+
+/// What a chat says of a head.
+#[derive(Debug, Clone, Copy)]
+pub struct Said<'a> {
+    pub verdict: Verdict,
+    pub summary: &'a str,
+}
+
+/// A vouch that stands, and the comment to post of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vouched {
+    pub recorded: Recorded,
+    pub comment: String,
+}
 
 /// **Why nothing was recorded.** What the chat is told ends with who can act.
 #[derive(Debug)]
@@ -48,9 +68,16 @@ pub enum NotVouched {
     FromAFork {
         request: u64,
     },
+    /// No request was named.
+    NoRequest,
+    /// The forge names no branch the request merges into.
+    NoBase {
+        request: u64,
+    },
     ProjectIdUnread,
     PushesUnread(PushersUnread),
     DispatchesUnread,
+    ClosedChatsUnread,
     PushedIt {
         branch: String,
         request: u64,
@@ -78,6 +105,8 @@ pub enum NotVouched {
     OwnersLineageUnknown {
         request: u64,
     },
+    /// It may vouch, and its comment can't be posted.
+    NotPostable(NotPostable),
     /// It may vouch, and the record did not take it.
     NotRecorded(NotRecorded),
 }
@@ -124,6 +153,14 @@ impl fmt::Display for NotVouched {
                 "The head of request {request} is in another repo, where purlis records no push, \
                  so no chat can vouch for it. The person can merge it."
             ),
+            Self::NoRequest => f.write_str(
+                "Nothing was recorded: no request was named. Vouch again with the request's number.",
+            ),
+            Self::NoBase { request } => write!(
+                f,
+                "Nothing was recorded: the forge names no branch request {request} merges into, \
+                 so no chat can vouch for it. The person can look at it on the forge."
+            ),
             Self::ProjectIdUnread => f.write_str(
                 "Nothing was recorded: purlis can't read this project's id. Only the person can \
                  repair it; tell them so.",
@@ -143,6 +180,10 @@ impl fmt::Display for NotVouched {
             Self::DispatchesUnread => f.write_str(
                 "Nothing was recorded: purlis can't read every record of which chat started \
                  which. Only the person can repair them; tell them so.",
+            ),
+            Self::ClosedChatsUnread => f.write_str(
+                "Nothing was recorded: purlis can't read its record of closed chats, so it can't \
+                 tell which lineage a chat is in. Only the person can repair it; tell them so.",
             ),
             Self::PushedIt { branch, request } => write!(
                 f,
@@ -166,7 +207,8 @@ impl fmt::Display for NotVouched {
             Self::SameLineage { request } => write!(
                 f,
                 "This chat is in the same lineage as the one that pushed the head of request \
-                 {request} and isn't above it, so it can't vouch for it. {WHO_CAN}"
+                 {request} and isn't above it by {ABOVE_MAX_HOPS} steps or fewer, so it can't \
+                 vouch for it. {WHO_CAN}"
             ),
             Self::Resumed { from } if from == A_CHAT_NOT_NAMED => write!(
                 f,
@@ -187,6 +229,7 @@ impl fmt::Display for NotVouched {
                 "purlis can't tell which lineage the chat that pushed the head of request \
                  {request} is in, so this chat can't vouch for it. A chat above that one can."
             ),
+            Self::NotPostable(why) => why.fmt(f),
             Self::NotRecorded(why) => why.fmt(f),
         }
     }
@@ -263,19 +306,60 @@ impl ForgeRoutes {
             request: Some(request),
             base_ref: Some(&now.base),
         };
-        self.seams
+        let said = Said {
+            verdict: asked.verdict,
+            summary: &asked.summary,
+        };
+        let vouched = self
+            .seams
             .recorded
-            .vouch(&project, open, &chat, &head, asked.verdict)?;
-        Ok(format!(
-            "Recorded: this chat said request {request} of `{}` is {} at `{}`.",
+            .vouch(&project, open, &chat, &head, &said)?;
+        // With no lock held: the forge is asked again.
+        let on_it = posted(
+            &lookup,
+            &ChatId::new(&run),
+            &repo,
+            request,
+            &vouched.comment,
+            COMMENT_WITHIN,
+        );
+        if let Err(NotPosted::Failed(why) | NotPosted::Unanswered(why)) = &on_it {
+            tracing::warn!(
+                "purlis: a vouch stands, and its comment on request {request} of {} was not \
+                 posted: {why}",
+                repo.path()
+            );
+        }
+        let what = format!(
+            "request {request} of `{}` is {} at `{}`",
             repo.path(),
             match asked.verdict {
                 Verdict::Ready => "ready",
                 Verdict::NotReady => "not ready",
             },
             short(&now.sha)
-        ))
+        );
+        Ok(told(vouched.recorded, &what, request, &on_it))
     }
+}
+
+/// What the chat is told of a vouch that stands. One whose comment may be there though no answer
+/// said so is not told to vouch again, which would post it twice.
+fn told(recorded: Recorded, what: &str, request: u64, on_it: &Result<(), NotPosted>) -> String {
+    let stands = format!("It stands, and nothing was written: this chat already said {what}.");
+    let first = match (recorded, on_it) {
+        (Recorded::Written, Ok(())) => return format!("Recorded: this chat said {what}."),
+        (Recorded::Stood, Ok(())) => {
+            return format!("{stands} The comment on request {request} was posted again.");
+        }
+        (Recorded::Written, Err(_)) => "Recorded.",
+        (Recorded::Stood, Err(_)) => &stands,
+    };
+    let after = match on_it {
+        Err(NotPosted::Unanswered(_)) => "",
+        _ => "; vouch again at the same head to post it",
+    };
+    format!("{first} The comment on request {request} could not be posted{after}.")
 }
 
 /// The one repo of `allowed` that `named` names, `owner/name` or `host/owner/name`.

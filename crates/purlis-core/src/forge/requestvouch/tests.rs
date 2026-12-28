@@ -337,3 +337,72 @@ fn the_record_is_this_users_alone() {
         .mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+/// R-073.
+#[test]
+fn a_vouch_the_chat_already_gave_writes_nothing_and_stands() {
+    let config = tempfile::tempdir().unwrap();
+    let ready = vouch(CHAT, Verdict::Ready);
+    let lines = || std::fs::read_to_string(file_in(config.path())).unwrap();
+    assert_eq!(record(config.path(), &ready).unwrap(), Recorded::Written);
+    let once = lines();
+
+    let again = Vouch {
+        sha: SHA.to_uppercase(),
+        at: "2026-12-27T00:00:00+00:00".into(),
+        ..ready.clone()
+    };
+    assert_eq!(record(config.path(), &again).unwrap(), Recorded::Stood);
+    assert_eq!(lines(), once);
+    // Another chat's vouch between them changes nothing of this one's.
+    let other = vouch(OTHER, Verdict::NotReady);
+    assert_eq!(record(config.path(), &other).unwrap(), Recorded::Written);
+    assert_eq!(record(config.path(), &again).unwrap(), Recorded::Stood);
+}
+
+/// The chat's last word is what counts, so a word it took back is written again.
+#[test]
+fn a_vouch_that_says_anything_else_than_the_chats_last_one_is_written() {
+    let config = tempfile::tempdir().unwrap();
+    let ready = vouch(CHAT, Verdict::Ready);
+    let steps = [
+        ready.clone(),
+        vouch(CHAT, Verdict::NotReady),
+        ready.clone(),
+        Vouch {
+            request: 13,
+            ..ready.clone()
+        },
+        Vouch {
+            base_ref: "release".into(),
+            ..ready.clone()
+        },
+        Vouch {
+            sha: "0".repeat(40),
+            ..ready.clone()
+        },
+    ];
+    for step in &steps {
+        assert_eq!(record(config.path(), step).unwrap(), Recorded::Written);
+    }
+    assert_eq!(
+        std::fs::read_to_string(file_in(config.path()))
+            .unwrap()
+            .lines()
+            .count(),
+        steps.len()
+    );
+}
+
+#[test]
+fn a_vouch_that_was_not_recorded_says_who_can_act() {
+    assert_eq!(
+        NotRecorded::Incomplete("repo").to_string(),
+        "Nothing was recorded: the vouch has no usable repo. That is a fault in purlis; tell the \
+         person, who can report it."
+    );
+    assert_eq!(
+        NotRecorded::Write(io::Error::other("the disk is full")).to_string(),
+        "Nothing was recorded: the disk is full. Vouch again; if it fails again, tell the person."
+    );
+}
