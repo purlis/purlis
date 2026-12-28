@@ -1628,6 +1628,9 @@ pub(crate) fn a_host(folder: &Path, data: &Path) -> purlis_host::Hosting {
     )
     .recording_with(kept)
     .saving_with(crate::hostsaving::InTheHost)
+    .deciding_with(purlis_core::decider::Decides::as_the_app(
+        crate::hostsaving::as_the_window,
+    ))
 }
 
 /// A link from host A to `host_b`, over the link between hosts on an in-memory stream: what

@@ -997,7 +997,7 @@ describe("an ask's answers", () => {
     const { act: acts, user } = phone({ unlock: () => unlocked.promise });
     await openTheAsk(user);
     await user.click(button("Allow once"));
-    expect(screen.getByText("Unlock your phone to answer: Allow once.")).toBeInTheDocument();
+    expect(screen.getByText("Use Face ID to answer: Allow once.")).toBeInTheDocument();
     expect(acts).not.toHaveBeenCalled();
     await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
     await screen.findByText("Answered: Allow once.");
@@ -1092,7 +1092,7 @@ describe("an ask's answers", () => {
     });
     await openTheAsk(user);
     await user.click(button("Allow once"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    await screen.findByText("Face ID didn't go through, so nothing was sent.");
     expect(acts).not.toHaveBeenCalled();
     await user.click(button("Try again"));
     await screen.findByText("Answered: Allow once.");
@@ -1494,7 +1494,7 @@ describe("a running chat", () => {
     await openOrderPage(user);
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
     await user.click(button("Send"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    await screen.findByText("Face ID didn't go through, so nothing was sent.");
     expect(acts).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
   });
@@ -1656,7 +1656,7 @@ describe("a new chat", () => {
     });
     await compose(user);
     await user.click(button("Start chat"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was started.");
+    await screen.findByText("Face ID didn't go through, so nothing was started.");
     expect(acts).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
   });

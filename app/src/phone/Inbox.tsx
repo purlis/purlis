@@ -22,6 +22,9 @@
  * while the computer is not reached: a mark is made only on a link. One made just before the link
  * went is sent again on the next, for five minutes, and the Inbox says it is late.
  *
+ * **Why the phone is reading only, and the step to a new key for approvals**, stand under the title
+ * (`Approvals.tsx`): both are about every ask in the list.
+ *
  * **The answers this phone keeps for a day are listed last** (#9765): each Deny made without
  * signal, waiting to be sent or with what it came to, so one sent after its ask has gone is still
  * told, for example that the ask was already answered on the computer.
@@ -32,17 +35,20 @@ import { backAtSaid, type SnoozeFor } from "../AsksSnooze";
 import { Notice } from "../Notice";
 import { clockNow } from "../rowClock";
 import { Badge, Count } from "../ui/badge/Badge";
+import { Card } from "../ui/card/Card";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { Dialog } from "../ui/dialog/Dialog";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import type { RowAction } from "../ui/list/RowSwipe";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
+import { hasKeyStep, KeyStep, ReadsOnly } from "./Approvals";
 import { chatRow } from "./Chats";
 import { stateOf, stateSaid, stuckOrFailed } from "./grouped";
 import {
   chatOf,
   isSeen,
+  type ApprovalWays,
   type Ask,
   type ByMark,
   type Chat,
@@ -188,6 +194,7 @@ export function PhoneInbox({
   asks: { waiting, snoozed },
   conversation,
   act,
+  ways,
   heading,
   end,
   standing,
@@ -201,6 +208,8 @@ export function PhoneInbox({
   conversation: Home["conversation"];
   /** Sends a mark. */
   act: Home["act"];
+  /** What gets this phone approving again. */
+  ways?: ApprovalWays;
   /** Its heading, which takes the keyboard where the row that was left is gone. */
   heading?: (element: HTMLHeadingElement | null) => void;
   /** What stands at the bar's end: the computer button. */
@@ -279,6 +288,12 @@ export function PhoneInbox({
   return (
     <PhonePage title="Inbox" large heading={heading} end={end}>
       {standing}
+      {hasKeyStep(shown.approval) && (
+        <Card as="section" aria-label="This phone's approvals">
+          <KeyStep approval={shown.approval} ways={ways} />
+        </Card>
+      )}
+      <ReadsOnly approval={shown.approval} ways={ways} />
       {marks.isLate && (
         <Notice cause="phone-mark-late" onDismiss={marks.dismissLate}>
           {MARK_LATE}

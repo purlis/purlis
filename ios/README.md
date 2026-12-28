@@ -56,12 +56,13 @@ As ADR 0136 §4 has it. The page asks `pair`; Swift scans the code (`Scanner.swi
 it, so the pairing code stays in Rust, and a code naming an address outside a private network is
 refused before a key is made. Swift then makes a key set for that computer and keeps it aside
 before it connects (`Keys.swift`): the link key in the Keychain, on this device only, and the
-device and signing keys in the Secure Enclave, the signing key usable only after the phone's
-unlock. Swift carries the connection with Network's TCP, never over a cellular network
+device and approval keys in the Secure Enclave, the approval key usable only after Face ID or Touch
+ID, and never after the passcode in its place. A phone with neither set up makes no approval key, and
+pairs as reading only. Swift carries the connection with Network's TCP, never over a cellular network
 (`Pairer.swift`); every byte on it is Rust's `Pairing`: the WebSocket upgrade, the hello, Noise
 `XKpsk0` and the sealed frames. The page hears the six digits only once the computer waits for
 them, then `paired` or why not. Only a pairing that pairs takes the place of the one the phone
-had; one that does not forgets its own key set, unless the phone introduced itself and the
+had, and one with the same computer takes the old record's place there too; one that does not forgets its own key set, unless the phone introduced itself and the
 connection ended before the computer said, when the set is kept for #9912's ordinary link to find
 out (ADR 0136 §4, step 10). A pairing that pairs, and Remove pairing, forget every other key set
 kept aside for that computer, so a removed pairing never comes back. Keychain items are updated in
@@ -88,12 +89,18 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   from the cursor. iOS tells an app nothing of the lock itself: the link is closed as iOS says the
   phone's protected files are about to lock, which comes some time after.
 - **An action.** The page names what it acts on; Rust makes the action from its own view, so the
-  words the unlock asks for, and the bytes the signing key signs, are the computer's. An Allow, a
-  message and Remove pairing ask for the phone's unlock; a Deny and a stop do not. Each action
+  words the unlock asks for, and the bytes the approval key signs, are the computer's. An Allow, a
+  start, a message and Remove pairing ask for Face ID or Touch ID; a Deny and a stop do not. Each action
   keeps its id until its outcome comes, and goes again under it on the next link, once the
   computer has had its settle time. An Allow, a message, a stop and Remove pairing are made only
   while the computer is reached, and one with no outcome after five minutes, linked or not, is
   dropped and the page told: an Allow is never queued (ADR 0135 §4, ruled in #9775).
+- **What the phone approves with** (ADR 0136 as amended 2026-12-26). `Biometrics.swift` looks at how
+  Face ID or Touch ID stands and asks for it; Rust's `approval.rs` says from the computer's snapshot
+  which key signs, which one goes, and why the phone is reading only. A phone paired before approval
+  keys makes a new one as the person chooses **Continue**, and signs with the old one until someone
+  presses **Use this key** at the computer. A key that ended with the enrolled face or fingerprints is
+  reported to the computer, and the phone pairs again.
 - **A Deny or a reply is kept for a day** (#9765). Made with or without signal, it waits for its
   outcome for up to 24 hours by the phone's clock, through a close of the app: Rust says what it
   keeps, and Swift writes it in a Keychain item of the pairing's key set (`<key set>/kept`, on
@@ -141,7 +148,7 @@ and the app's version and client protocol.
 
 ## Try it on your own iPhone
 
-You need a Mac with Xcode, an iPhone with a passcode set, a free or paid Apple developer account
+You need a Mac with Xcode, an iPhone with Face ID or Touch ID set up, a free or paid Apple developer account
 signed in to Xcode (Xcode > Settings > Accounts), and purlis on the same Mac or another computer
 on the same Wi-Fi network as the phone.
 
@@ -159,12 +166,13 @@ on the same Wi-Fi network as the phone.
 5. **On the computer, open purlis's Settings > Phones**, turn on **Let phones connect**, choose the Wi-Fi network under **Network**, and
    choose **Pair a phone**.
 6. **On the phone, choose Scan pairing code**, allow the camera and the local network when asked,
-   scan the code, unlock when asked, and type the six digits the phone shows into the computer.
+   scan the code, use Face ID or Touch ID when asked, and type the six digits the phone shows into the computer.
    Once, before typing them, lock the phone or switch to another app and come back: the digits
-   still pair it, and the next step follows.7. **The phone shows the computer's Inbox.** Make a chat ask for something on the computer: the
+   still pair it, and the next step follows.
+7. **The phone shows the computer's Inbox.** Make a chat ask for something on the computer: the
    ask appears on the phone without reopening the app. Open it and press **Allow once** (the phone
-   asks for Face ID or the passcode) or **Deny**, and the chat goes on once. Open a running chat to
-   send it a message (after the unlock) or stop it.
+   asks for Face ID or Touch ID) or **Deny**, and the chat goes on once. Open a running chat to
+   send it a message (after Face ID or Touch ID) or stop it.
 8. **Turn Wi-Fi off on the phone, or quit purlis on the computer:** the Inbox says the computer
    can't be reached and offers no answer, and comes back by itself once it can.
 9. **Switch to another app and come back** (#10363). A simulator shows none of this:
@@ -176,7 +184,18 @@ on the same Wi-Fi network as the phone.
    - From a chat's **Screen**, the app switcher shows the cover, and coming back shows that the
      screen has stopped, with **Follow it again**.
 10. **The computer button at the top of a tab, then Remove pairing**
-   removes the phone on the computer too, after the unlock.
+   removes the phone on the computer too, after Face ID or Touch ID.
+11. **What only a real iPhone shows of approvals** (ADR 0136 as amended 2026-12-26). Try it on one with
+   Face ID, and on one with Touch ID:
+   - The prompt offers no passcode.
+   - After five failed tries the phone says it is reading only, with Allow off and Deny there. Lock the
+     iPhone, unlock it with its passcode and come back: Allow is back.
+   - Turn Face ID off for purlis in the phone's Settings: the line says so, with **Open Settings**.
+   - Change the enrolled face, or add a fingerprint, then try an Allow: the phone says that it changed
+     and offers **Pair again**. Pair it: the computer still lists one phone. Try an alternate appearance
+     too, and note whether it does the same.
+   - On a phone paired with an earlier build, choose **Continue** on the Inbox: one prompt, then the
+     phone waits. Press **Use this key** on the computer: the phone goes on with no further step.
 
 Run `sh ios/build.sh aarch64-apple-ios` again after each change to the page or the Rust. To go back
 to the simulator, run `sh ios/build.sh` (or `sh ios/test.sh`).
