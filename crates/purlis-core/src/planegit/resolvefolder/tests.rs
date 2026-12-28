@@ -560,8 +560,9 @@ fn a_file_settled_by_hand_that_holds_a_secret_is_refused_and_named() {
     let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
     let secret = "words\npassword: hunter2is\n";
     for settled in [secret.as_bytes().to_vec(), wide(secret)] {
-        let two = Two::new(&[("notes.md", "seed\n")]);
+        let two = Two::new(&[("notes.md", "seed\n"), ("shared.md", SHARED)]);
         write(&two.mine, "notes.md", "mine\n");
+        write(&two.mine, "shared.md", &SHARED.replace("one", "one, mine"));
         commit(&two.mine, "mine");
         std::fs::remove_file(two.theirs.join("notes.md")).unwrap();
         two.land_theirs("theirs");

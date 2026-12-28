@@ -2540,7 +2540,7 @@ fn every_save_attempt_is_one_line_of_the_journal_saying_how_it_ended() {
 }
 
 #[test]
-fn a_secret_the_scan_caught_is_journalled_as_blocked_and_a_commit_mode_as_committed() {
+fn a_secret_the_scan_caught_is_journalled_as_held_and_a_commit_mode_as_committed() {
     let fixture = Fixture::plane();
     std::fs::write(
         fixture.root.join("personas/steward/memory/m.md"),
@@ -2548,7 +2548,7 @@ fn a_secret_the_scan_caught_is_journalled_as_blocked_and_a_commit_mode_as_commit
     )
     .unwrap();
     let _ = fixture.just_save();
-    assert_eq!(journal(&fixture.root)[0]["outcome"], "blocked");
+    assert_eq!(journal(&fixture.root)[0]["outcome"], "held");
 
     let fixture = Fixture::plane();
     fixture.with_settings("[plane]\nmode = \"commit\"\n");
@@ -4059,26 +4059,30 @@ fn a_conflict_names_the_files_it_is_in() {
 }
 
 #[test]
-fn a_save_the_secret_scan_refused_is_blocked_until_a_save_goes_through() {
+fn a_file_the_secret_scan_held_back_is_named_and_blocks_nothing_until_a_clean_save() {
     let fixture = Fixture::plane();
+    let note = "personas/steward/memory/m.md";
     std::fs::write(
-        fixture.root.join("personas/steward/memory/m.md"),
+        fixture.root.join(note),
         "token: ghp_0123456789abcdefghijklmnopqrstuvwxyz\n",
     )
     .unwrap();
     let _ = fixture.just_save();
 
     let got = standing(&fixture.root);
-    assert_eq!(got.stage, Stage::Blocked, "{got:?}");
-    assert!(
-        got.blocked.as_deref().unwrap_or("").contains("secret"),
-        "{got:?}"
-    );
+    assert_eq!(got.stage, Stage::Changed, "{got:?}");
+    assert_eq!(got.blocked, None, "{got:?}");
+    assert_eq!(held_paths(&fixture), [note]);
 
-    std::fs::write(fixture.root.join("personas/steward/memory/m.md"), "clean\n").unwrap();
+    std::fs::write(fixture.root.join(note), "clean\n").unwrap();
     let (code, said) = fixture.just_save();
     assert_eq!(code, 0, "{said}");
-    assert_ne!(standing(&fixture.root).stage, Stage::Blocked);
+    let got = standing(&fixture.root);
+    assert!(got.held.is_empty(), "{got:?}");
+    assert!(
+        !matches!(got.stage, Stage::Changed | Stage::Blocked),
+        "{got:?}"
+    );
 }
 
 #[test]
@@ -4126,14 +4130,17 @@ fn a_memory_file_deleted_is_saved_because_a_deletion_carries_no_secret() {
 
 #[test]
 fn a_block_resolved_by_hand_clears_without_a_save() {
-    // A secret the scan caught: blocked while the file is unsaved, not once it is gone.
+    // A secret the scan caught: held back while the file is there, not once it is gone. It blocks
+    // nothing else, so the plane has unsaved work and is not blocked.
     let fixture = Fixture::plane();
     let leak = fixture.root.join("personas/steward/memory/m.md");
     std::fs::write(&leak, "token: ghp_0123456789abcdefghijklmnopqrstuvwxyz\n").unwrap();
     let _ = fixture.just_save();
-    assert_eq!(standing(&fixture.root).stage, Stage::Blocked);
+    let got = standing(&fixture.root);
+    assert_eq!(got.stage, Stage::Changed, "{got:?}");
+    assert_eq!(got.held.len(), 1, "{got:?}");
     std::fs::remove_file(&leak).unwrap();
-    assert_ne!(standing(&fixture.root).stage, Stage::Blocked);
+    assert!(standing(&fixture.root).held.is_empty());
 
     // The plane on another branch than [plane] branch: blocked while it is, not after.
     let fixture = Fixture::plane();
@@ -5675,6 +5682,48 @@ mod held_back {
             assert_eq!(ask(&fixture.root, &["ls-files", old]), "");
             assert_eq!(ask(&fixture.root, &["show", &format!("HEAD:{new}")]), body);
         }
+    }
+
+    /// A held file made in the second git's untracked cache was written, in a folder nothing
+    /// touches after, is still named once the save has written the index in a later second.
+    #[test]
+    fn a_held_file_made_in_the_second_the_index_was_written_is_still_named() {
+        let next_second = || {
+            let now = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(1020 - u64::from(now.subsec_millis())));
+        };
+        let second = |path: PathBuf| {
+            let at = std::fs::metadata(path).unwrap().modified().unwrap();
+            at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs()
+        };
+        let fixture = committing();
+        write(&fixture, "notes/kept.md", "kept\n");
+        assert_eq!(fixture.just_save().0, 0);
+        let held = fixture.root.join("notes/held.md");
+        // The folder, the cache and the held file all in one second: tried again where a busy
+        // machine took longer.
+        let in_one_second = (0..20).any(|_| {
+            let _ = std::fs::remove_file(&held);
+            next_second();
+            std::fs::write(fixture.root.join("notes/passing.md"), "").unwrap();
+            std::fs::remove_file(fixture.root.join("notes/passing.md")).unwrap();
+            prime(&fixture.root);
+            write(&fixture, "notes/held.md", SECRET);
+            second(fixture.root.join("notes")) == second(fixture.root.join(".git/index"))
+        });
+        assert!(in_one_second, "the premise");
+        next_second();
+        write(&fixture, "top.md", "saved\n");
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:top.md"]), "saved\n");
+        let seen = standing(&fixture.root);
+        assert_eq!(seen.held.len(), 1, "{seen:?}");
+        assert_eq!(seen.held[0].path, "notes/held.md");
     }
 
     /// Text in UTF-16 is read as the text it is, with a byte-order mark or without.
