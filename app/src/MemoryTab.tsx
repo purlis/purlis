@@ -94,7 +94,8 @@ export function MemoryTab({
   const isNew = at.slug === DRAFT;
   const [said, setSaid] = useState<{ memory?: MemoryView | null; trouble?: string }>();
   const draft = useDraft(plane, key);
-  const [saving, setSaving] = useState(false);
+  /** The press at work: Save, or Overwrite over what the store holds now. */
+  const [saving, setSaving] = useState<"save" | "overwrite">();
   const [refused, setRefused] = useState<string>();
   /** Why the project is read-only, when it is: Save and Overwrite are off with it (#826). */
   const readOnly = useReadOnlySaid();
@@ -147,7 +148,7 @@ export function MemoryTab({
       onSaved(written);
     };
     const save = async (overwrite: boolean) => {
-      setSaving(true);
+      setSaving(overwrite ? "overwrite" : "save");
       setRefused(undefined);
       try {
         if (isNew) {
@@ -170,7 +171,7 @@ export function MemoryTab({
       } catch (err: unknown) {
         setRefused(String(err));
       } finally {
-        setSaving(false);
+        setSaving(undefined);
       }
     };
     const submit = (event: FormEvent) => {
@@ -245,7 +246,8 @@ export function MemoryTab({
               {stale.now !== null && (
                 <Button
                   variant="danger"
-                  isDisabled={saving || readOnly !== undefined}
+                  pending={saving === "overwrite"}
+                  isDisabled={readOnly !== undefined}
                   tooltip={readOnly}
                   onPress={() => void save(true)}
                 >
@@ -264,7 +266,8 @@ export function MemoryTab({
           <Button
             variant="primary"
             type="submit"
-            isDisabled={saving || stale !== undefined || readOnly !== undefined}
+            pending={saving === "save"}
+            isDisabled={stale !== undefined || readOnly !== undefined}
             tooltip={readOnly}
           >
             Save
@@ -442,7 +445,8 @@ function MoveMemory({
         <SettingActions>
           <Button
             variant="primary"
-            isDisabled={target === undefined || moving}
+            pending={moving}
+            isDisabled={target === undefined}
             onPress={() => void move()}
           >
             Move

@@ -121,15 +121,13 @@ export function BrowserTimeline({ plane, chat }: { plane: string; chat: string }
             </p>
             <ButtonRow size="sm">
               <Button
-                aria-disabled={chosen.length === 0 ? true : undefined}
+                unavailable={chosen.length === 0}
                 tooltip={
                   chosen.length === 0
                     ? "Pick the screenshots first: nothing is attached that you did not pick."
                     : undefined
                 }
-                onPress={() => {
-                  if (chosen.length > 0) setAttaching(true);
-                }}
+                onPress={() => setAttaching(true)}
               >
                 Attach browser proof…
               </Button>

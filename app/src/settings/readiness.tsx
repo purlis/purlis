@@ -74,7 +74,7 @@ function readiness(plane: PlaneId): LiveSetting {
         control: (ids) => (
           <div role="group" aria-labelledby={ids.labelledBy} aria-describedby={ids.describedBy}>
             <Verdict read={read} />
-            <Button onPress={() => void check()} isDisabled={read.state === "reading"}>
+            <Button onPress={check} unavailable={read.state === "reading"}>
               Check again
             </Button>
           </div>

@@ -7,6 +7,7 @@ import type { Offered, RunShown, SecretShown, Shown } from "./bindings";
 import type { RunGiven } from "./asks";
 import { Badge } from "./ui/badge/Badge";
 import { Button } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import { Checkbox } from "./ui/choice/Checkbox";
 import { Segment, SegmentedControl } from "./ui/choice/Radio";
 import { TextField } from "./ui/field/Field";
@@ -147,6 +148,9 @@ export function SecretAskNotice({
     Object.values(fields).some((one) => one.with === "entry") ? entries : undefined,
   );
 
+  /** The answer whose press is being sent. */
+  const [sent, send] = usePressed<"keep" | "act" | "vault">(busy);
+
   if (!secret && !run) return null;
   const persona = secret?.persona ?? run?.persona ?? "";
   const vault = secret?.vault ?? run?.vault ?? "";
@@ -214,7 +218,12 @@ export function SecretAskNotice({
     return undefined;
   };
 
-  const press = (option: Offered | undefined, fills: boolean, said: string) => {
+  const press = (
+    which: "keep" | "act" | "vault",
+    option: Offered | undefined,
+    fills: boolean,
+    said: string,
+  ) => {
     if (option === undefined || busy) return;
     if (fills) {
       const why = notYet();
@@ -223,6 +232,7 @@ export function SecretAskNotice({
         return;
       }
     }
+    send(which);
     onAnswer(option, fills ? read : declined, said);
   };
 
@@ -282,7 +292,7 @@ export function SecretAskNotice({
     if (!start || !chordSends(event.nativeEvent)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) press(action, true, actionSaid);
+    if (!event.repeat) press("act", action, true, actionSaid);
   };
 
   return (
@@ -305,7 +315,8 @@ export function SecretAskNotice({
         vault={vault}
         vaultAllow={vaultAllow}
         busy={busy}
-        onVaultAllow={() => press(vaultAllow, true, vaultAllow?.label ?? "")}
+        allowing={sent === "vault"}
+        onVaultAllow={() => press("vault", vaultAllow, true, vaultAllow?.label ?? "")}
       />
       <ChatWords chat={chat} secret={secret} run={run} />
       {keys.map((key) => (
@@ -362,9 +373,9 @@ export function SecretAskNotice({
           <Button
             size="sm"
             variant="ghost"
-            aria-disabled={busy || undefined}
-            aria-busy={busy || undefined}
-            onPress={() => press(keep, false, keepSaid)}
+            pending={sent === "keep"}
+            unavailable={busy}
+            onPress={() => press("keep", keep, false, keepSaid)}
             data-testid="sa-not-now"
           >
             {keepSaid}
@@ -374,9 +385,9 @@ export function SecretAskNotice({
           <Button
             size="sm"
             variant={actionGrants ? "grants" : "secondary"}
-            aria-disabled={busy || undefined}
-            aria-busy={busy || undefined}
-            onPress={() => press(action, true, actionSaid)}
+            pending={sent === "act"}
+            unavailable={busy}
+            onPress={() => press("act", action, true, actionSaid)}
             data-testid="sa-primary"
           >
             {actionSaid}
@@ -417,6 +428,7 @@ function Facts({
   vault,
   vaultAllow,
   busy,
+  allowing,
   onVaultAllow,
 }: {
   secret: SecretShown | undefined;
@@ -426,6 +438,8 @@ function Facts({
   vault: string;
   vaultAllow: Offered | undefined;
   busy: boolean;
+  /** Whether the vault's Allow is being sent. */
+  allowing: boolean;
   onVaultAllow: () => void;
 }) {
   if (secret) {
@@ -501,8 +515,8 @@ function Facts({
                 <Button
                   size="sm"
                   variant="grants"
-                  aria-disabled={busy || undefined}
-                  aria-busy={busy || undefined}
+                  pending={allowing}
+                  unavailable={busy}
                   onPress={onVaultAllow}
                   data-testid="sa-vault-allow"
                 >
@@ -958,6 +972,7 @@ export function RunFacts({ run }: { run: RunShown }) {
       vault={run.vault}
       vaultAllow={undefined}
       busy={false}
+      allowing={false}
       onVaultAllow={() => undefined}
     />
   );

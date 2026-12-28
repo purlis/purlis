@@ -78,6 +78,7 @@ export function SecretValueDialog({
       cancel={{ isDisabled: busy, onPress: onCancel }}
       main={{
         children: doing,
+        // eslint-disable-next-line purlis/button-at-work -- the value leaves its box at the press, so from then on it is in the call (#9953)
         isDisabled: !ready,
         "aria-disabled": writing || undefined,
         "aria-busy": writing,

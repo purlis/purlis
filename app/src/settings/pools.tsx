@@ -527,6 +527,7 @@ export function RemovePool({
         children: discarding.length > 0 ? "Remove pool…" : "Remove pool",
         variant: "danger",
         onPress: () => (discarding.length > 0 ? setAgain(true) : onRemove([])),
+        // eslint-disable-next-line purlis/button-at-work -- the question is still being read: what the press lacks, not that it is at work
         isDisabled: named.state === "reading" || held.state === "reading",
       }}
     />

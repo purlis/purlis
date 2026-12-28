@@ -16,7 +16,8 @@
  * nor an `isDisabled` that names a busy flag, which drops the keyboard to the page (#9835). A
  * press reaches the core through helpers and parents no rule here can follow, so this holds how a
  * button says it works, and not that every one does: a handler that returns its promise does.
- * **It is off in the files still to move** ({@link off}), a list that only shrinks.
+ * A dialog's or a review page's `main` and `alternative` are read too, where they are written as
+ * an object: one built elsewhere and passed by name is not.
  */
 
 import { attributeOf, classStrings } from "../familyLint.js";
@@ -53,23 +54,91 @@ const buttonFamily = {
   },
 };
 
-/** The names a busy flag goes by in the window, as `busyMains.guard.test.ts` lists them. */
-const BUSY =
-  /^(?:busy|pending|loading|checking|saving|running|sending|deleting|making|removing|working|adding|creating|marking|writing|renaming|pinning|unpinning|stopping|starting|signing|answering|publishing|opening|closing|copying|moving|updating|applying|submitting|fetching|comparing|pairing|regenerating)$/;
+/** **An act under way, by its name's form**: `busy`, `pending`, or a word in -ing (`saving`,
+ *  `savingLimit`, a phase's `"recording"`), so a flag nobody thought to list is caught too. */
+const BUSY = /(?:^busy|Busy|^pending|Pending|[a-z]ing)(?=[A-Z]|$)/;
 
-/** The first busy flag `node`'s expression names, a member's name (`now.busy`) included. What a
- *  function in it does is no part of what it is. */
-function busyFlagIn(node) {
-  if (!node || typeof node.type !== "string" || /Function/.test(node.type)) return undefined;
-  if (node.type === "Identifier") return BUSY.test(node.name) ? node.name : undefined;
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "parent") continue;
-    for (const child of [value].flat()) {
-      const found = child && typeof child === "object" ? busyFlagIn(child) : undefined;
-      if (found !== undefined) return found;
-    }
+/** Words in -ing that name no act under way. */
+const NO_ACT =
+  /^(?:existing|heading|meaning|missing|nothing|remaining|setting|string|thing|warning)$/;
+
+const saysBusy = (word) => BUSY.test(word) && !NO_ACT.test(word);
+
+/** What `id` holds, where it is a `const` of the file: the nearest one, as the scope has it. */
+function constOf(context, id) {
+  for (let scope = context.sourceCode.getScope(id); scope !== null; scope = scope.upper) {
+    const found = scope.set.get(id.name)?.defs[0];
+    if (found === undefined) continue;
+    const isConst = found.type === "Variable" && found.parent.kind === "const";
+    return isConst && found.node.id.type === "Identifier" ? found.node.init : undefined;
   }
   return undefined;
+}
+
+/**
+ * The first busy flag `node`'s expression names, a member's name (`now.busy`) included, and one
+ * folded into a `const` it names (`const ready = named && !making`), one level down. What a
+ * function in it does, and what a call is given, is no part of what it is. `covered` is a name
+ * the answer shows its tooltip for, which keeps the focus.
+ */
+function busyFlagIn(context, node, { covered } = {}) {
+  const read = (at, follow) => {
+    if (!at || typeof at.type !== "string" || /Function/.test(at.type)) return undefined;
+    if (at.type === "Identifier") {
+      if (at.name === covered) return undefined;
+      if (saysBusy(at.name)) return at.name;
+      return follow ? read(constOf(context, at), false) : undefined;
+    }
+    if (at.type === "Literal")
+      return typeof at.value === "string" && saysBusy(at.value) ? at.value : undefined;
+    // A hook's name says what it reads (`useSaving`), not that something is at work.
+    if (at.type === "CallExpression")
+      return /^use[A-Z]/.test(at.callee.name ?? "") ? undefined : read(at.callee, false);
+    // A flag has no members: `adding.length` and `editing.title` are of what is added or edited.
+    if (at.type === "MemberExpression") return read(at.property, false);
+    for (const [key, value] of Object.entries(at)) {
+      if (key === "parent") continue;
+      for (const child of [value].flat()) {
+        const found = child && typeof child === "object" ? read(child, follow) : undefined;
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return read(node, true);
+}
+
+/** The object literals an answer is given as: itself, or each branch of a condition. */
+function literals(node) {
+  if (node?.type === "JSXExpressionContainer") return literals(node.expression);
+  if (node?.type === "ObjectExpression") return [node];
+  if (node?.type === "ConditionalExpression")
+    return [...literals(node.consequent), ...literals(node.alternate)];
+  if (node?.type === "LogicalExpression") return literals(node.right);
+  return [];
+}
+
+const valueOf = (object, key) =>
+  object.properties.find((one) => one.type === "Property" && one.key.name === key)?.value;
+
+/** The name a tooltip is there for exactly when it holds: `why` itself, or the flag of
+ *  `busy ? BUSY : undefined`. */
+function tippedBy(tip) {
+  if (tip?.type === "Identifier") return tip.name;
+  return tip?.type === "ConditionalExpression" && tip.alternate.name === "undefined"
+    ? tip.test.name
+    : undefined;
+}
+
+/**
+ * Whether a tooltip is always there, so its disabled answer keeps the focus (#3116): given, never
+ * left out by a condition, and no bare name, which may hold `undefined`. A constant in capitals
+ * is taken as there, as a string or a call is.
+ */
+function alwaysTipped(tip) {
+  if (tip === undefined || tip.type === "ConditionalExpression") return false;
+  if (tip.type === "LogicalExpression" || tip.type === "MemberExpression") return false;
+  return tip.type !== "Identifier" || /^[A-Z][A-Z\d_]*$/.test(tip.name);
 }
 
 const buttonAtWork = {
@@ -81,11 +150,30 @@ const buttonAtWork = {
         "`{{name}}` by hand: the button whose press is at work is `pending`, and one off beside it is `unavailable` (docs/ui-primitives.md).",
       disabled:
         "`isDisabled` by the busy flag `{{name}}` drops the keyboard's focus: the button whose press is at work is `pending`, and one off beside it is `unavailable` (docs/ui-primitives.md).",
+      answer:
+        'This answer\'s `isDisabled` by the busy flag `{{name}}` drops the keyboard\'s focus, so a refusal finds it on the page: say `"aria-disabled"` and `"aria-busy"` while it works, and keep `isDisabled` for what the act lacks (#9835).',
     },
     schema: [],
   },
   create(context) {
+    /** A dialog's or a review page's `main` or `alternative`, given as an object. */
+    const answers = (value) => {
+      for (const answer of literals(value)) {
+        const disabled = valueOf(answer, "isDisabled");
+        const tip = valueOf(answer, "tooltip");
+        if (disabled === undefined || alwaysTipped(tip)) continue;
+        const name = busyFlagIn(context, disabled, { covered: tippedBy(tip) });
+        if (name !== undefined)
+          context.report({ node: disabled, messageId: "answer", data: { name } });
+      }
+    };
     return {
+      JSXAttribute(node) {
+        if (/^(?:main|alternative)$/.test(node.name.name)) answers(node.value);
+      },
+      Property(node) {
+        if (/^(?:main|alternative)$/.test(node.key.name)) answers(node.value);
+      },
       JSXOpeningElement(node) {
         if (node.name.type !== "JSXIdentifier" || !/^(?:Icon)?Button$/.test(node.name.name)) return;
         for (const name of ["aria-busy", "aria-disabled"]) {
@@ -93,7 +181,8 @@ const buttonAtWork = {
           if (at) context.report({ node: at, messageId: "byHand", data: { name } });
         }
         const disabled = attributeOf(node, "isDisabled");
-        const name = busyFlagIn(disabled?.value);
+        const tip = attributeOf(node, "tooltip")?.value?.expression;
+        const name = busyFlagIn(context, disabled?.value, { covered: tippedBy(tip) });
         if (name !== undefined)
           context.report({ node: disabled, messageId: "disabled", data: { name } });
       },
@@ -105,57 +194,4 @@ const buttonAtWork = {
 export const rules = {
   "button-family": buttonFamily,
   "button-at-work": buttonAtWork,
-};
-
-/**
- * **The files `button-at-work` is still off in** (#10789): each writes by hand how a button works
- * and is to move. **Only shrinks**: `lint.test.ts` fails on one that has nothing left to move.
- */
-export const off = {
-  "button-at-work": [
-    "src/AgentIdentityTab.tsx",
-    "src/AnswerQuestion.tsx",
-    "src/ArtifactRegenerate.tsx",
-    "src/ArtifactTab.tsx",
-    "src/BlockWaysOut.tsx",
-    "src/BrowserProof.tsx",
-    "src/BrowserTimeline.tsx",
-    "src/BrowserView.tsx",
-    "src/CreateOnForge.tsx",
-    "src/DevicesView.tsx",
-    "src/Doctor.tsx",
-    "src/FinishedTasks.tsx",
-    "src/FirstRun.tsx",
-    "src/FirstTaskTab.tsx",
-    "src/GitIdentityForm.tsx",
-    "src/GitLabAccessTab.tsx",
-    "src/GitMissing.tsx",
-    "src/ImportCliLogin.tsx",
-    "src/MakeItAProject.tsx",
-    "src/MemoryTab.tsx",
-    "src/Notice.tsx",
-    "src/PanelList.tsx",
-    "src/PassOnNotice.tsx",
-    "src/PersonaProfileMissing.tsx",
-    "src/ProposedChangeTab.tsx",
-    "src/QuizClosing.tsx",
-    "src/RaiseLimit.tsx",
-    "src/RepoInstructionsTab.tsx",
-    "src/ReportDraftNotices.tsx",
-    "src/RunnerWriteTab.tsx",
-    "src/SandboxBlockNotice.tsx",
-    "src/SandboxChoose.tsx",
-    "src/SavingUpdate.tsx",
-    "src/SavingView.tsx",
-    "src/SecretAskNotice.tsx",
-    "src/StartChat.tsx",
-    "src/TaskBlocksNotice.tsx",
-    "src/TaskEnd.tsx",
-    "src/Updates.tsx",
-    "src/VaultSignIn.tsx",
-    "src/VaultTab.tsx",
-    "src/VaultVariables.tsx",
-    "src/WorkItemPane.tsx",
-    "src/WorkspaceRepos.tsx",
-  ],
 };
