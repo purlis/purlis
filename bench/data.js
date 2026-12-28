@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798436050161,
+  "lastUpdate": 1798436239155,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89922,6 +89922,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1814995,
             "unit": "ms",
             "extra": "median of 5 runs: 100.608, 100.969, 101.181, 101.512, 101.782 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fbf0a0694540dbd6bc13191032a36f7062646de7",
+          "message": "The host that runs a chat looks at its folders as its turns end (closes #10542) (#10813)\n\n* The host that runs a chat looks at its folders as its turns end (#10542)\n\nA runner's host and a native SSH host record a sandboxed chat's folders at its start and look at\nthem at the end of each turn, as the desktop app does for its own chats. What is found is written\nin the host's event log; the window reads it from its kept cursor and shows it in the Inbox.\nADR 0067 is amended, and SECURITY.md and the plane format say what runs where.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Add the shared look, its relayed findings, their tests and the ADR amendment (#10542)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Move field-offset to 0.3.8, since 0.3.6 was yanked\n\nThe licences and advisories job refuses a yanked crate.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The composed start's look test opens by shedding the shell's steering\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests for the completeness of the look on a chat's host (#10542)\n\nThe tests come first, with what they check still off, so that CI shows each of them failing. The\nnext commit turns it on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The look on a chat's host says when it is not complete (#10542)\n\nA host says once that a check is incomplete where it has no record of a sandboxed chat, could not\nrecord its start, or its look failed, and looks at each chat that ran on as its channel opens. The\nwindow's cursor stays before a finding that was not kept, findings are held apart from skill runs,\nand a gap in a runner's log is told on the Notices of that pool's chats.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a pool's returning chats records one in a workspace (#10542)\n\nThe helper that makes the record puts the chat at the project's root, where chats run on this\nmachine, so the test's own folder was lost. It is set on the record now.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T04:03:29Z",
+          "tree_id": "3feaed87c6618f75da91e016619c00391c932a67",
+          "url": "https://github.com/purlis/purlis/commit/fbf0a0694540dbd6bc13191032a36f7062646de7"
+        },
+        "date": 1798436218158,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7016635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.692, 0.702, 0.712, 0.717 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.524974,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.271, 16.314, 16.525, 16.688, 16.689 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5020825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.641, 100.890, 101.502, 101.630, 101.971 ms"
           }
         ]
       }
