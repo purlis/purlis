@@ -12,6 +12,7 @@
 
 use purlis_client_protocol::{self as protocol, pairing::Scanned};
 
+pub mod approval;
 pub mod client;
 mod kept;
 mod link;
@@ -36,6 +37,8 @@ pub enum BridgeError {
     NoRandomness,
     #[error("the pairing is not at that step")]
     NotNow,
+    #[error("the computer's purlis is too old to pair a phone that only reads")]
+    HomeNeedsUpdate,
 }
 
 /// What a snapshot holds, counted.

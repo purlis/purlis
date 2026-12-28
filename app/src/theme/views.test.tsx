@@ -1231,8 +1231,8 @@ const DEVICES_SHOWN = {
 const DEVICES_DISK = {
   state: "read",
   pools: [
-    { pool: "builds", kilobytes: 1_750_000, not_listed: 0 },
-    { pool: "qa", kilobytes: 2_000, not_listed: 1 },
+    { pool: "builds", kilobytes: 1_750_000, not_listed: 0, size_not_known: 0 },
+    { pool: "qa", kilobytes: 2_000, not_listed: 1, size_not_known: 1 },
   ],
 };
 
@@ -1244,6 +1244,7 @@ const DEVICE_ANSWERS = {
   holds: { open: [], browsers_open: [], chats: 2, browsers: 1 },
   ran_this_week: 7200,
   held: false,
+  not_carried: [],
 };
 
 /** A runner's answer in each other state a Devices row draws. */

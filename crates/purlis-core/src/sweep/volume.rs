@@ -30,6 +30,8 @@ pub struct Syncs {
 struct State {
     /// The bytes still free; `None` for room without end.
     free: Option<u64>,
+    /// The disk's size; `None` for one without end.
+    size: Option<u64>,
     syncs: Syncs,
     removes_fail: bool,
 }
@@ -54,6 +56,16 @@ impl FullVolume {
     /// The room left.
     pub fn free(&self) -> Option<u64> {
         self.held().free
+    }
+
+    /// Sets the disk's size to `bytes`; it is without end until then.
+    pub fn set_size(&self, bytes: u64) {
+        self.held().size = Some(bytes);
+    }
+
+    /// The disk's size.
+    pub fn size(&self) -> u64 {
+        self.held().size.unwrap_or(u64::MAX)
     }
 
     /// Makes every remove fail with `ENOSPC`, or not.

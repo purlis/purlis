@@ -215,6 +215,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// **Whether the chat's own harness is speaking**: no helper of it, and under the conversation
+    /// the board holds for the chat now (`now`, read after the board took the report). A harness
+    /// nested in the chat names another conversation, or one the board refused (ADR 0024).
+    pub fn is_the_chats_own(&self, now: Option<&str>) -> bool {
+        self.agent.is_none()
+            && matches!(&self.conversation, Conversation::Named(said) if now == Some(said.as_str()))
+    }
+
     /// The report a hook makes, read from its environment and its payload.
     ///
     /// `payload` is the harness's JSON on stdin. It is read for one field and never required:
@@ -2796,12 +2804,18 @@ pub enum Answer {
     /// amended 2026-11-26): only then does the hook run this answer without its start's floor
     /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
     /// the floor holds.
+    ///
+    /// **`unchecked`: nobody could verify what the person accepted** (#10617), so every family is
+    /// enforced and a refusal says that, never that the policy is not accepted. Said by a home that
+    /// is not purlis's app with no window there. An older asker ignores it and enforces the same.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pressed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unchecked: bool,
     },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.

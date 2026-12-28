@@ -105,6 +105,8 @@
 //! 1.129's paired phones with what each approves with, one of them with a new key that waits, a
 //! phone that pairs as reading only, and the press on that key (ADR 0136 as amended 2026-12-26,
 //! id 299).
+//! 1.130's word of what a window knows of a held project's chats, and what the home holds of them
+//! (#10617, id 300).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

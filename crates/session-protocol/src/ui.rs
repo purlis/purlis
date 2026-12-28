@@ -214,6 +214,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     // #9760): the person's at this machine alone. Its session host takes them from no other link.
     "phones_shown",
     "remove_phone",
+    "settle_phone_key",
     "set_phone_route",
     "pair_phone",
     "confirm_phone",
@@ -796,6 +797,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     "keep_report_consent",
     // The reports this machine sent, with their bytes (#5689): the person's own record.
     "reports_sent",
+    // The person's answer about Usage data (#10706, ADR 0083), what waits and what was sent:
+    // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
+    "usage_data",
+    "answer_usage_data",
     // Settings › Diagnostics' detailed remote log (#7864): what this machine writes to its own
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",
@@ -1223,6 +1228,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Letting an older runner go with work no fetch brings (ruled 2026-11-07): that work goes
     // with it, so the person's press alone.
     "docker_pool_let_runner_go",
+    // Removing an older runner by hand (#10184): its home goes with it, and what only it holds, so
+    // the person's press alone.
+    "docker_pool_remove_older_runner",
     // The runner image this version's release names (2026-10-30): the Add a pool dialog's
     // default image, read through the updater, for the person's own window.
     "runner_image_of_this_version",

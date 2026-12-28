@@ -161,6 +161,7 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homefacts;
 mod homepush;
 mod hooks;
 mod host;
@@ -328,6 +329,7 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
@@ -340,6 +342,7 @@ mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
@@ -4165,6 +4168,8 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
+        // The event something of the paired phones changed on.
+        .constant("PHONES_CHANGED", phones::PHONES_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
         // Every step of the step contract, by its name in the log (#7865): what the window's
@@ -4518,7 +4523,11 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         .saving_with(hostsaving::InTheHost)
         // Said to each window that links, which may be of another build (#10478).
         .built_as(ownbuild::here())
-        .making_way();
+        .making_way()
+        // Its chats' quick questions are answered here, a window there or not (#10617).
+        .deciding_with(purlis_core::decider::Decides::as_the_app(
+            hostsaving::as_the_window,
+        ));
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
@@ -5096,6 +5105,13 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::runners::telling_of_sign_ins(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
+                }));
+            }
+            // A paired phone's new key raises its Notice, and a press on it puts it away.
+            {
+                let window = app.handle().clone();
+                phones::telling_of_changes(Box::new(move || {
+                    let _ = window.emit(phones::PHONES_CHANGED, ());
                 }));
             }
             // A pool that gained its proof is no longer said to wait for a first chat in a Pools
@@ -5755,6 +5771,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({
@@ -5981,6 +6000,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

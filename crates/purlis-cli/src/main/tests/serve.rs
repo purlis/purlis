@@ -80,3 +80,11 @@ fn serve_refuses_to_install_and_run_in_front_or_remove_at_once() {
         assert!(kept(refused).is_err(), "{refused:?} was taken");
     }
 }
+
+/// #10542: the chats `purlis serve` runs, on a runner or over SSH, are looked at by it and by
+/// nothing else.
+#[test]
+fn serve_looks_at_the_folders_of_the_chats_it_runs() {
+    let hooks = hooks_heard_here(purlis_core::hookchannel::EventLog::on_this_machine());
+    assert!(hooks.looks_at_folders());
+}

@@ -1361,8 +1361,10 @@ impl Held {
     }
 
     /// The gate of automatic hibernation: something it reads may have changed (SC-4g, #7636).
+    /// So may something the project's home is told of its chats (#10617).
     pub fn poke_the_gate(&self) {
         self.gate.poke();
+        self.hooks.home().changed();
     }
 
     /// The window is told chat `session` is hibernated.
@@ -2405,6 +2407,9 @@ impl Held {
         crate::chatlisting::closed(&self.id, session);
         // Nothing else is remembered of it, and a command waiting on it is told (#1441).
         crate::dispatched::closed(self, session, task_of);
+        if let Some(id) = &ended {
+            crate::dispatched::never_woken(self, id);
+        }
         // **Whatever waited on it waits no more** (#1491): the chat that asked for it and
         // every chat above that one may have held an end of turn for it, and a task of its
         // own may have been paused on a question to it. However it went: stopped, closed,
@@ -2587,9 +2592,7 @@ impl Held {
     /// offered, only once the host has answered. Where the act fails the latch goes again,
     /// unless the program's end was already heard as the hibernation.
     pub fn hibernate_chat(&self, session: u32) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Operator(None))
-        })
+        self.hibernate_in_turn(session, Asked::Operator(None))
     }
 
     /// **Hibernates rested chat `session` by the app's own hand** (SC-4g, #7636), with cause
@@ -2603,9 +2606,7 @@ impl Held {
         session: u32,
         over: &dyn Fn() -> bool,
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Idle(over))
-        })
+        self.hibernate_in_turn(session, Asked::Idle(over))
     }
 
     /// [`Self::hibernate_chat`], once its caller has asked the person about the chat's own work,
@@ -2618,9 +2619,7 @@ impl Held {
         session: u32,
         named: &[String],
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Operator(Some(named)))
-        })
+        self.hibernate_in_turn(session, Asked::Operator(Some(named)))
     }
 
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
@@ -2632,9 +2631,7 @@ impl Held {
         &self,
         session: u32,
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Stopped)
-        })?;
+        self.hibernate_in_turn(session, Asked::Stopped)?;
         // A turn still open ended with its program (#5405).
         if let Some((id, cwd)) = self.turn_place(session) {
             self.turns.program_ended(self.root(), &id, &cwd);
@@ -2650,6 +2647,22 @@ impl Held {
         session: u32,
     ) -> Result<(), crate::hibernation::Refused> {
         self.hibernate_in_its_turn(session, Asked::Operator(None))
+    }
+
+    /// [`Self::hibernate_in_its_turn`], in the chat's lane. Where it gave way, a tell queued while
+    /// it was under way is for a chat that is awake, and goes out now (#10646).
+    fn hibernate_in_turn(
+        &self,
+        session: u32,
+        asked: Asked<'_>,
+    ) -> Result<(), crate::hibernation::Refused> {
+        let hibernated = self
+            .lanes
+            .in_turn(session, || self.hibernate_in_its_turn(session, asked));
+        if hibernated.is_err() {
+            crate::dispatched::room_later(self);
+        }
+        hibernated
     }
 
     fn hibernate_in_its_turn(
@@ -4394,6 +4407,8 @@ pub struct Planes {
     ask_rules: Option<purlis_core::askrules::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
+    /// Told each fact of Usage data as it happens in any plane (#10706).
+    usage_data: purlis_core::usagedata::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
     ready: crate::projectready::Teller,
     /// Told each step of a smart close in any plane (ADR 0064).
@@ -4882,6 +4897,7 @@ impl Planes {
             push_asks: None,
             ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
+            usage_data: purlis_core::usagedata::to_no_one(),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
             stops: Arc::new(|_| {}),
@@ -5326,6 +5342,13 @@ impl Planes {
         self
     }
 
+    /// Tells `told` each fact of Usage data as it happens in a plane this registry holds
+    /// (#10706). Told on the thread that heard it, so `told` answers at once.
+    pub fn telling_usage_data(mut self, told: purlis_core::usagedata::Teller) -> Self {
+        self.usage_data = told;
+        self
+    }
+
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many
     /// of its chats came back, or failed, with why none was put back.
     pub fn telling_project_ready(mut self, ready: crate::projectready::Teller) -> Self {
@@ -5463,6 +5486,8 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // The project's home is told what this window knows of its chats, as it changes (#10617).
+        held.hooks.home().follows(Arc::downgrade(&held));
         // This machine's session host is given its permission asks each time they move, and has
         // this window carry out each answer it takes (#9756).
         held.chats.sessions().keeps_asks_of(Arc::new(AsksOf(
@@ -5474,6 +5499,7 @@ impl Planes {
             move |asking| {
                 if let Some(held) = held.upgrade() {
                     held.chats.sessions().asks_moved();
+                    held.hooks.home().changed();
                     crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
@@ -5557,8 +5583,13 @@ impl Planes {
                 .spawn(move || warm(&config, &root));
         }
         // Stuck? and work left behind (#6014): told to the window with the chats' other news.
-        held.noticed
-            .held_as(Arc::downgrade(&held), Arc::clone(&self.noticed));
+        held.noticed.held_as(Arc::downgrade(&held), {
+            let (told, home) = (Arc::clone(&self.noticed), Arc::clone(held.hooks.home()));
+            Arc::new(move |noticed| {
+                home.changed();
+                told(noticed);
+            })
+        });
         // What becomes of its chats' browsers, in its event log (#2842). A `Weak`, as the
         // answer below holds one: the plane's browsers must not keep a closed plane alive.
         held.browsers.saying({
@@ -5768,6 +5799,7 @@ impl Planes {
         // saved closes its tab (ADR 0064). Weak for the handoff's reason.
         held.hooks.when_reported({
             let held = Arc::downgrade(&held);
+            let usage_data = Arc::clone(&self.usage_data);
             Arc::new(move |report| {
                 if let Some(held) = held.upgrade() {
                     crate::smartclose::reported(&held, report);
@@ -5791,6 +5823,9 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether that was it answering, for Usage data (#10706): the same
+                    // report, its own harness's alone.
+                    crate::usagedata::heard(&usage_data, report, now.as_deref());
                     // And the folder it works in now, where a relative path in its pane starts
                     // (#6367): the same report, its own harness's alone.
                     held.chats().heard_folder(report, now.as_deref());
@@ -6272,6 +6307,7 @@ impl Planes {
             let asks = Arc::clone(&self.asks);
             Arc::new(move || {
                 if let Some(strong) = weak.upgrade() {
+                    strong.hooks.home().changed();
                     asks(strong.asks());
                 }
             })
@@ -7247,7 +7283,19 @@ impl Planes {
         let mut host = (self.hosting)(reporting, &root);
         // On the host itself, before the chats share it (#6508's review): every start reaches it.
         host.stopped_by(Arc::clone(&self.kill_switch));
+        // Every change of the chats' record may be one the project's home is told of (#10617).
+        let recorder: Box<dyn Fn(&reopen::Record) + Send + Sync> = {
+            let home = Arc::clone(hooks.home());
+            Box::new(move |record| {
+                recorder(record);
+                home.changed();
+            })
+        };
         let mut chats = Chats::on_host(recorder, host, root.clone());
+        chats.tell_starts_to(Box::new({
+            let home = Arc::clone(hooks.home());
+            move || home.changed()
+        }));
         // What the session host hands on from the hook channel it owns for this plane (#2000).
         if let Some(relayed) = hooks.relayed_from_the_host() {
             chats.sessions().hear_through(relayed);
@@ -7841,14 +7889,32 @@ impl Planes {
                 });
             }));
         }
-        // A pool runner's chats' skill runs, logged in this plane's skill log (SK-20b, #3084).
+        // A pool runner's chats' skill runs, logged in this plane's skill log (SK-20b, #3084), and
+        // what its looks found in their folders, told in this plane's Inbox (#10542).
         {
             let me = Arc::clone(&me);
             chats
                 .sessions()
-                .when_skill_runs_heard(Arc::new(move |pool, run| {
-                    if let Some(held) = me.get().and_then(std::sync::Weak::upgrade) {
-                        held.chats.skill_run_heard(pool, run);
+                .when_runner_lines_heard(Arc::new(move |pool, line| {
+                    use purlis_core::runnerlines::RunnerLine;
+                    let held = me
+                        .get()
+                        .and_then(std::sync::Weak::upgrade)
+                        .ok_or("the project is not open")?;
+                    match line {
+                        RunnerLine::SkillRun(run) => {
+                            held.chats.skill_run_heard(pool, run);
+                            Ok(())
+                        }
+                        RunnerLine::Arrived(found) => {
+                            let name = held.chats.shown_name_of(&found.chat);
+                            crate::arrived::heard(held.root(), pool, name.as_deref(), found)
+                        }
+                        RunnerLine::Missed => crate::arrived::missed(
+                            held.root(),
+                            pool,
+                            &held.chats.sandboxed_on(pool),
+                        ),
                     }
                 }));
         }
@@ -7926,11 +7992,14 @@ impl Planes {
         // restart, as a task's open question is (#5079).
         let secret_asks = Arc::new(purlis_core::secrets::ask::Asks::kept(&root));
         chats.ask_secrets_in(Arc::clone(&secret_asks));
+        let home_told = Arc::clone(hooks.home());
         // Its prerequisites, each change told whole to every window (ADR 0130 §2), evaluated
         // first by their watch, off this thread: the project's open.
         let prerequisites = Arc::new(purlis_core::prerequisites::Kept::new({
             let (told, plane) = (Arc::clone(&self.prerequisites_told), id.clone());
+            let home = Arc::clone(&home_told);
             Arc::new(move |list: &purlis_core::prerequisites::List| {
+                home.changed();
                 told(crate::prerequisites::Prerequisites::of(plane.clone(), list));
             })
         }));
@@ -8049,7 +8118,13 @@ impl Planes {
             lines_typed: crate::hibernation::LinesTyped::default(),
             shown_for_phones: crate::phonereads::ShownByThePage::default(),
             values_told: crate::vaults::ValuesTold::default(),
-            hibernation_told: Arc::clone(&self.hibernation_told),
+            hibernation_told: {
+                let told = Arc::clone(&self.hibernation_told);
+                Arc::new(move |changed| {
+                    home_told.changed();
+                    told(changed);
+                })
+            },
             looked: crate::autohibernate::LookedAt::default(),
             rests_for: purlis_core::hibernateafter::Kept::default(),
             gate: Arc::clone(&self.hibernate_gate),

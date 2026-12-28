@@ -68,6 +68,9 @@ the forge first, and holds the merge when either of these is true:
 - the forge does not say whether it will delete the head, and the head is not the chat's, or its
   task's, as above.
 
+The same read names the request's number and the branch it merges into. A merge whose read does
+not say them, or is not answered within 10 seconds, is held, whoever owns the head.
+
 A head the chat owns is carried only at the tip the forge says now, and only when the merge is
 pinned to that very tip. So on a repo with *Automatically delete head branches* on, a chat's
 merge of another chat's pull request waits for your press, and so does one of its grandchild's.

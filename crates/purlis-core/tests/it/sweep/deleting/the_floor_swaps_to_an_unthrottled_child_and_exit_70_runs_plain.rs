@@ -49,7 +49,7 @@ fn the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain() {
     let passed = std::thread::scope(|scope| {
         let pass = scope.spawn(|| q.pass());
         clock.until_waiting(1);
-        room.set_free(Some(limits.floor - 1));
+        room.set_free(Some(limits.on_disk(room.size()).floor - 1));
         clock.advance(limits.deleter_poll.as_millis() as u64);
         // Each later wait of the pass's moved on, a bounded number of times.
         let mut advances = 0;

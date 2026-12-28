@@ -8837,6 +8837,26 @@ fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_th
     assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
 }
 
+/// #10556: that restart is under way, and is what starts it on the newer sign-in as well.
+#[test]
+fn a_sign_in_while_a_refused_chats_restart_is_under_way_owes_it_no_second_one() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+    assert_eq!(
+        chats.carry_on_where_signed_in(session, |_, _| true),
+        Looked::Owed
+    );
+    // As the restart takes what the chat is owed.
+    lock(&chats.owed).clear();
+
+    let carrying_on = chats.signed_in_again("builds", "work");
+
+    assert_eq!(carrying_on.owed, Vec::<u32>::new());
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+}
+
 /// #10472: a chat that has worked since the sign-in holds one that works, so a refusal weeks
 /// later is of that one, and there is no new one to carry on.
 #[test]
@@ -8967,7 +8987,10 @@ fn a_restart_a_sign_in_owed_is_not_made_once_the_chats_runner_drains() {
 
     let refused = chats.restart(session, SIZE).expect_err("it is not made");
 
-    assert!(refused.contains("press Resume right away"), "{refused}");
+    assert!(
+        refused.contains("end this chat and press Resume, which"),
+        "{refused}"
+    );
     assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
     assert!(chats.chat_at(session).is_some(), "its run goes on");
     assert!(
@@ -13427,6 +13450,52 @@ fn a_runners_chat_has_the_skills_its_runner_said_it_armed_it_with_4218() {
         "once reattached"
     );
     let _ = chats.close(3);
+}
+
+/// #10542: whose check is incomplete where a pool's log has a gap: the sandboxed chats open here that
+/// run on that pool, and those still coming back whose record says so.
+#[test]
+fn the_sandboxed_chats_of_a_pool_are_those_open_on_it_and_those_coming_back_to_it() {
+    let plane = tempfile::tempdir().expect("a plane");
+    let config = tempfile::tempdir().expect("this machine's config home");
+    std::fs::write(plane.path().join(purlis_core::plane::MANIFEST), "").expect("charter.toml");
+    let workspace = plane.path().join("workspaces/alpha");
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let host = Pretend::default();
+    host.on_a_runner();
+    let mut chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(host.clone()),
+        plane.path().to_path_buf(),
+    );
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+    let ids = |pool: &str| -> Vec<String> {
+        chats
+            .sandboxed_on(Some(pool))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let mut record = left_running_in(
+        plane.path(),
+        Chat {
+            runs_on: Some(purlis_core::machine::StartChoice::Pool("builds".into())),
+            ..a_resumable_chat_in(plane.path())
+        },
+    );
+    record.chats[0].cwd = Some(workspace);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    assert_eq!(ids("builds"), [CHAT_ID]);
+    assert_eq!(ids("other"), Vec::<String>::new());
+
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    host.runs_on_pool(session, "builds");
+    let open = chats.id_of(session).expect("its id");
+    assert!(ids("builds/fresh-0123456789abcdef").contains(&open));
+    assert!(!ids("other").contains(&open));
+    let _ = chats.close(session);
 }
 
 /// #4219 (SK-20c): a runner's lines come as the link comes up, before a chat the window puts back

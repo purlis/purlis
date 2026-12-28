@@ -834,7 +834,7 @@ impl MergeStance for Unaccepted {
         Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &purlis_core::forge::proxy::Merging) {}
 
     fn unaccepted(&self) -> bool {
         true
@@ -1099,7 +1099,7 @@ impl MergeStance for Asked {
         Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &purlis_core::forge::proxy::Merging) {}
 
     fn unaccepted(&self) -> bool {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

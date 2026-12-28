@@ -2942,6 +2942,14 @@ pub struct OnLoan<'a> {
     pub lock: &'a std::fs::File,
 }
 
+/// **A fetch whose silence is counted says what arrives, however few objects it is** (#10494). git
+/// hands a pack of fewer than `fetch.unpackLimit` objects, a hundred unless told, to
+/// `unpack-objects`, which writes no progress to a pipe: a commit of twenty large pictures on a
+/// slow link was silent from its first byte to its last, and was stopped as stuck. Every other
+/// pack goes to `index-pack`, which writes about once a second while bytes come. The cost is that
+/// a small fetch leaves a small pack, where it left loose objects.
+const SAYS_WHAT_ARRIVES: [&str; 2] = ["fetch.unpackLimit=1", "transfer.unpackLimit=1"];
+
 /// What reads git's stderr as it is written: each chunk, as text. For the one fetch whose
 /// `--progress` lines say how far a first fill has got ([`run_network_stalling`]).
 pub type Watch = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
@@ -3135,6 +3143,9 @@ fn run_network_shaped(
         pass.extend(route.pass.iter().cloned());
     }
     config.extend(loopback_http(args).map(str::to_owned));
+    if stall.is_some() {
+        config.extend(SAYS_WHAT_ARRIVES.map(str::to_owned));
+    }
     if loan.is_some() {
         // A clean-up git leaves behind would keep the lock, and has no token. A dead transfer is
         // git's own to end where this process is no longer there to.

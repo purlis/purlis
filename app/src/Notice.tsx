@@ -148,6 +148,14 @@ export type NoticeAction = {
    *  pressed, and a press sends nothing (an Undo in flight, #1190). `aria-disabled` and not
    *  `disabled`, so the keyboard stays on it rather than dropping to the page (#1700). */
   busy?: boolean;
+  /** **The press of this one is at work** (#10789): the button draws its turning mark and keeps
+   *  the focus. Beside it, the others are `unavailable`, so one button alone says it works. A
+   *  Notice still to move says `busy`, which marks no button as the one pressed. */
+  pending?: boolean;
+  /** What the button says while `pending`, true of what is under way. */
+  pendingSays?: string;
+  /** Off while another way out is at work. */
+  unavailable?: boolean;
   /** Why this way out is off, when it is: a read-only project's sentence for an answer that
    *  writes the project's files (#826). Drawn, said as its tooltip, and `aria-disabled` as a
    *  busy one is, so the keyboard stays on it; a press sends nothing. */
@@ -170,6 +178,13 @@ export type NoticeAction = {
    *  link in the card's head. Elsewhere it is a way like any other. */
   go?: boolean;
 };
+
+/** How a link's button says its press is at work, or that another's is (#10789). */
+const workOf = ({ pending, pendingSays, unavailable }: NoticeAction) => ({
+  pending,
+  pendingSays,
+  unavailable,
+});
 
 type Ways = {
   /** What charter can do about it on a press, in the order they read. */
@@ -480,7 +495,7 @@ export function Notice(props: NoticeProps) {
               />
             ))}
             {link && (
-              <Button size="sm" onPress={link.onPress} data-way="link">
+              <Button size="sm" onPress={link.onPress} {...workOf(link)} data-way="link">
                 {link.label}
               </Button>
             )}
@@ -522,7 +537,7 @@ export function Notice(props: NoticeProps) {
         <FixWay key={fix.label} fix={fix} mayAct={mayAct} />
       ))}
       {link && (
-        <Button size="sm" onPress={link.onPress} data-way="link">
+        <Button size="sm" onPress={link.onPress} {...workOf(link)} data-way="link">
           {link.label}
         </Button>
       )}
@@ -753,7 +768,13 @@ function NoticeViewRow({
                 />
               ))}
               {link && (
-                <Button size="sm" variant="quiet-link" onPress={link.onPress} data-way="link">
+                <Button
+                  size="sm"
+                  variant="quiet-link"
+                  onPress={link.onPress}
+                  {...workOf(link)}
+                  data-way="link"
+                >
                   {link.label}
                 </Button>
               )}
@@ -816,7 +837,19 @@ function NoticeGlyph({ tone }: { tone: NoticeTone }) {
 /** **A way out that fixes**, on a pane's line or row, and on a decision's row in Asks (#5998):
  *  Allow in its own look, and every press asks the place it stands in first (`mayAct`, #1695). */
 export function FixWay({
-  fix: { button, label, allows, opens, busy, off, onPress, disclosure },
+  fix: {
+    button,
+    label,
+    allows,
+    opens,
+    busy,
+    pending,
+    pendingSays,
+    unavailable,
+    off,
+    onPress,
+    disclosure,
+  },
   mayAct,
   variant = allows === true ? "grants" : "secondary",
   lead = false,
@@ -841,6 +874,9 @@ export function FixWay({
       aria-controls={opens?.open ? opens.id : undefined}
       aria-disabled={busy || off !== undefined || undefined}
       aria-busy={busy || undefined}
+      pending={pending}
+      pendingSays={pendingSays}
+      unavailable={unavailable}
       tooltip={off}
       onPress={
         busy || off !== undefined
@@ -1015,7 +1051,13 @@ function BandRow({
             <FixWay key={fix.label} fix={fix} mayAct={mayAct} />
           ))}
           {link && (
-            <Button size="sm" variant="link" onPress={link.onPress} data-way="link">
+            <Button
+              size="sm"
+              variant="link"
+              onPress={link.onPress}
+              {...workOf(link)}
+              data-way="link"
+            >
               {link.label}
             </Button>
           )}

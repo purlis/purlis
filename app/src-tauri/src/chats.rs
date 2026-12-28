@@ -568,6 +568,22 @@ struct Running {
     reports_verified: bool,
 }
 
+/// Open chat `number`, as its questions are answered from its record ([`Chats::facts`]).
+fn facts_of_open(number: u32, one: &Running) -> purlis_core::decider::ChatFacts {
+    purlis_core::decider::ChatFacts {
+        chat: number,
+        id: one.chat.identity.id.clone(),
+        name: purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)),
+        persona: one.chat.persona.clone(),
+        harness: one.harness.map(|harness| harness.name().to_owned()),
+        workspace: one.workspace.clone(),
+        from: one.chat.from.clone(),
+        lineage: one.chat.lineage_root().map(str::to_owned),
+        run_started: purlis_core::awareness::run_started(&one.chat.identity),
+        ..Default::default()
+    }
+}
+
 /// **Whether the plane's skills reach a chat starting now** (#3445, #3466): a chat
 /// `reattaching` from the session host keeps the flag its first start read, `recorded`, where its
 /// record has one; any other start reads the Skill studio's flag now (`read`).
@@ -1185,6 +1201,8 @@ pub struct Chats {
     /// record each will have: decided, not yet open, and counted as if they were. Each is
     /// taken out when its start ends, whichever way ([`Reserved`]). **In memory only.**
     reserved: Mutex<HashMap<u32, Chat>>,
+    /// Told as a chat's start is reserved and as it ends, for the project's home (#10617).
+    starts_told: Option<Box<dyn Fn() + Send + Sync>>,
     /// The persona each chat that is starting runs as, from its announcement until it is open
     /// or its start fails (qw381): what a chat whose start outlasts the wait for its record is
     /// held to before purlis names one of its MCP servers. **In memory only.**
@@ -1242,9 +1260,9 @@ pub struct Chats {
     /// by name and whether a turn is under way (#5750, [`Own`]).
     own_work: Mutex<HashMap<u32, Own>>,
     /// **The chats on a pool stopped at a sign-in that was refused** (#10472), by number: each is
-    /// owed a restart once its profile is signed in there again ([`Self::signed_in_again`]), and
-    /// is let go as soon as it moves again. In memory alone: after a relaunch *Restart* on the
-    /// chat is the way back.
+    /// owed a restart once its profile is signed in there again ([`Self::signed_in_again`],
+    /// [`Self::carry_on_where_signed_in`]), and is let go then, or as soon as it moves again. In
+    /// memory alone: after a relaunch *Restart* on the chat is the way back.
     stopped_at_sign_in: Mutex<std::collections::HashSet<u32>>,
     /// **The chats that were open on a pool as their profile was signed in there again**
     /// (#10472), by number: each may still hold the sign-in from before, and hear only at its next
@@ -1271,7 +1289,7 @@ pub struct Chats {
     /// **In memory only.**
     going: crate::goingaway::Going,
     /// **Which running chats the person's Accept reached** (#7729; ADR 0125 as amended
-    /// 2026-11-26): what the hook's answer ([`Self::pressed_since_started`]) and each chat's forge
+    /// 2026-11-26): what the hook's answer ([`Self::facts_of`]) and each chat's forge
     /// route read. **In memory only**: an app restart puts every start's floor back.
     presses: Arc<purlis_core::enforcement::Presses>,
     /// **What the host recorded of each re-attached chat's start**, by its stable id (#7729,
@@ -2153,6 +2171,7 @@ impl Chats {
             briefs: crate::rebrief::Sent::default(),
             dispatching: Mutex::new(()),
             reserved: Mutex::new(HashMap::new()),
+            starts_told: None,
             starting_as: Mutex::new(HashMap::new()),
             named_while_starting: Mutex::new(HashMap::new()),
             starting_at: Mutex::new(HashMap::new()),
@@ -2958,6 +2977,18 @@ impl Chats {
     /// different program's idea of these events.
     pub fn arming_with(&mut self, shipped: crate::Shipped) {
         self.shipped = shipped;
+    }
+
+    /// Calls `told` each time a chat's start is reserved or that ends: set before any chat is
+    /// started. Called with no lock of its own held; it returns at once.
+    pub(crate) fn tell_starts_to(&mut self, told: Box<dyn Fn() + Send + Sync>) {
+        self.starts_told = Some(told);
+    }
+
+    fn starts_moved(&self) {
+        if let Some(told) = &self.starts_told {
+            told();
+        }
     }
 
     /// Keeps each open chat's skill stamp in `skills_now`, which the app's sweep of the levels'
@@ -4018,7 +4049,7 @@ impl Chats {
     /// that it was refused ([`Self::heard_own_work`]) only has it asked, and owes nothing. Not
     /// where the chat has moved again, or was owed one by a sign-in, while it was asked, nor
     /// where it stays on an older runner ([`Self::stays_on_an_older_runner`]). Where it is not
-    /// signed in, or the restart then fails, the chat waits for the next sign-in.
+    /// signed in, the chat waits for the next sign-in.
     pub fn carry_on_where_signed_in(
         &self,
         session: u32,
@@ -4030,7 +4061,9 @@ impl Chats {
         if !signed_in(&pool, &profile) {
             return Looked::NotSignedIn;
         }
-        if !lock(&self.stopped_at_sign_in).contains(&session) {
+        // Taken, as a sign-in takes it: one made while that restart is under way owes no second
+        // (#10556). A restart that fails is owed still.
+        if !lock(&self.stopped_at_sign_in).remove(&session) {
             return Looked::Moved;
         }
         if self.stays_on_an_older_runner(session, &pool) {
@@ -7352,13 +7385,16 @@ impl Chats {
                     },
                 )?;
                 // What is in its folders as it starts, before its program can change them. A
-                // chat on a runner keeps its folders there, and a chat with no id cannot be
-                // told of.
+                // chat on a runner keeps its folders there, where its host records them (#10542),
+                // and a chat with no id cannot be told of.
                 if let (false, Some(id)) = (on_the_runner, identity.id.as_deref()) {
                     crate::arrived::began(
                         applied.root(),
                         id,
-                        &purlis_core::reopen::shown_name(chat, harness.map(Harness::name)),
+                        Some(&purlis_core::reopen::shown_name(
+                            chat,
+                            harness.map(Harness::name),
+                        )),
                         applied.arrived_watch(
                             chat.cwd.as_deref(),
                             &purlis_core::sandbox::Machine::this(),
@@ -8631,6 +8667,80 @@ impl Chats {
         ))
     }
 
+    /// What the window calls the chat whose own id is `id`: one open here, or one still coming
+    /// back.
+    pub fn shown_name_of(&self, id: &str) -> Option<String> {
+        let is_it = |chat: &Chat| chat.identity.id.as_deref() == Some(id);
+        let open = lock(&self.open)
+            .values()
+            .find(|one| is_it(&one.chat))
+            .map(|one| purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)));
+        open.or_else(|| {
+            lock(&self.coming)
+                .iter()
+                .find(|one| is_it(&one.chat))
+                .map(|one| {
+                    purlis_core::reopen::shown_name(
+                        &one.chat,
+                        one.chat.harness().map(Harness::name),
+                    )
+                })
+        })
+    }
+
+    /// **This window's sandboxed chats that run on `pool`'s runners**, each as its own id and what
+    /// the window calls it: whose folders a look there is of (#10542). One still coming back, or
+    /// that its put-back could not start, is one where its record says it runs there.
+    pub fn sandboxed_on(&self, pool: Option<&str>) -> Vec<(String, String)> {
+        let Some(pool) = pool else {
+            return Vec::new();
+        };
+        let of = pool.split_once("/fresh-").map_or(pool, |(pool, _)| pool);
+        let named = |chat: &Chat, harness: Option<Harness>| {
+            let harness = harness.filter(|_| !chat.unsandboxed)?;
+            let name = purlis_core::reopen::shown_name(chat, Some(harness.name()));
+            Some((chat.identity.id.clone()?, name))
+        };
+        let open: Vec<(u32, (String, String))> = lock(&self.open)
+            .iter()
+            .filter_map(|(number, one)| Some((*number, named(&one.chat, one.harness)?)))
+            .collect();
+        let mut on: Vec<(String, String)> = open
+            .into_iter()
+            .filter(|(number, _)| self.sessions.pool_of(*number).as_deref() == Some(of))
+            .map(|(_, named)| named)
+            .collect();
+        let mut recorded: Vec<Chat> = lock(&self.coming)
+            .iter()
+            .map(|one| one.chat.clone())
+            .collect();
+        recorded.extend(
+            lock(&self.would_not_start)
+                .iter()
+                .map(|one| one.chat.clone()),
+        );
+        let Some(config) = self.pools_in.as_ref().filter(|_| !recorded.is_empty()) else {
+            return on;
+        };
+        let store = purlis_core::machine::read(config).store;
+        on.extend(
+            recorded
+                .iter()
+                .filter(|chat| {
+                    workspace_at_start(Some(&self.project), chat.cwd.as_deref())
+                        .and_then(|workspace| {
+                            store
+                                .chat_place(&self.project, &workspace, chat.runs_on.as_ref())
+                                .pool
+                        })
+                        .as_deref()
+                        == Some(of)
+                })
+                .filter_map(|chat| named(chat, chat.harness())),
+        );
+        on
+    }
+
     /// The harness `session` was started as, or none for a shell or a chat charter does not
     /// have open — the same one [`Self::open_now`] answers, never one inferred from the
     /// program's name.
@@ -8771,13 +8881,6 @@ impl Chats {
         purlis_core::reopen::chain_floor(open.get(&session)?.chat.from.as_ref()).map(str::to_owned)
     }
 
-    /// **Whether the person pressed Accept for this project since chat `session` started**, by
-    /// this app's record of both ([`purlis_core::enforcement::Presses`]): what the hook's answer
-    /// says. False for a chat not open, or with no stable id.
-    pub fn pressed_since_started(&self, session: u32) -> bool {
-        self.presses.since_started(self.id_of(session).as_deref())
-    }
-
     /// **What chat `id`'s forge route reads on each ask** (#7729), from the record the hook's
     /// answer is made from: its chain floor, `chain` as [`Self::chain_floor`] gave it when the
     /// route was made and none once the person's press lifted it, which alone clears that record
@@ -8882,149 +8985,64 @@ impl Chats {
         self.write_it_down();
     }
 
-    /// **Where chat `session` is working** (#1450): who asked for it, its sibling tasks and the
-    /// other chats running as its persona, drawn from this app's own record of every chat it
-    /// has open in the project ([`purlis_core::awareness`]), with each one's state, and whether
-    /// it waits on work of its own (#3878), as `state_of` has them on the board, and what each
-    /// is stopped on for the person as `asking_of` has it (a task of `session`'s that waits on
-    /// the person is said once, at its next turn). `tell` says whether the chat counts as told from now, which is kept
-    /// here. `None` for a chat that is not open.
-    ///
-    /// Nothing but `session` comes from the chat that asks, and the answer has a chat's name,
-    /// persona, workspace, state and start: never its arguments, where a brief travels.
-    pub fn working(
-        &self,
-        session: u32,
-        tell: purlis_core::awareness::Tell,
-        state_of: &dyn Fn(u32) -> (purlis_core::state::State, bool),
-        asking_of: &dyn Fn(u32) -> Option<purlis_core::awareness::Prompt>,
-    ) -> Option<purlis_core::awareness::Working> {
-        use purlis_core::awareness::{Asker, Known};
-        // The board is asked once `open` is let go: nothing waits on both.
-        let mut known: Vec<Known> = lock(&self.open)
+    /// **Every open chat, as this record has it**, by number (#10617): what its questions are
+    /// answered from here and in the project's home ([`crate::homefacts`], which adds what the
+    /// rest of the window knows). Names, places and times only: never its arguments, where a
+    /// brief travels.
+    pub(crate) fn facts(&self) -> Vec<purlis_core::decider::ChatFacts> {
+        // Each lock is let go before the next: nothing waits on two.
+        let mut facts: Vec<_> = lock(&self.open)
             .iter()
-            .map(|(number, one)| Known {
-                chat: *number,
-                name: purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)),
-                persona: one.chat.persona.clone(),
-                workspace: one.workspace.clone().map_or(
-                    purlis_core::active::Place::PlaneRoot,
-                    purlis_core::active::Place::Workspace,
-                ),
-                state: purlis_core::state::State::Unknown,
-                own_work: false,
-                started: purlis_core::awareness::run_started(&one.chat.identity),
-                // The lineage it is in, as a dispatch counts it (#1455).
-                lineage: one.chat.lineage_root().map(str::to_owned),
-                from: one.chat.from.as_ref().map(|from| Asker {
-                    chat: from.chat,
-                    name: from.name.clone(),
-                    reported: from.report.reported(),
-                    mode: from.mode.into(),
-                    owes: from.report == purlis_core::reopen::Owed::Due,
-                    report: from.report,
-                    long: from.long,
-                }),
-                asking: None,
-            })
+            .map(|(number, one)| facts_of_open(*number, one))
             .collect();
-        for one in &mut known {
-            (one.state, one.own_work) = state_of(one.chat);
-            one.asking = asking_of(one.chat);
+        facts.sort_by_key(|one| one.chat);
+        for one in &mut facts {
+            self.adds_its_run(one);
         }
-        // Only a chat that is open has anything kept of what it was told.
-        known.iter().find(|one| one.chat == session)?;
-        let mut told = lock(&self.told);
-        purlis_core::awareness::answer(&known, session, tell, told.entry(session).or_default())
+        facts
     }
 
-    /// **Chat `session`'s turn's roster, held to what its last turn was told** (#9570,
-    /// [`purlis_core::awareness::Working::roster_since`]): only the tasks that changed, and how
-    /// many did not. What it lists is from then what the chat was told, where `delivered` says
-    /// its answer reached the chat; where not (its hook hung up first), the next turn lists it
-    /// again.
-    pub fn roster_since_told(
+    /// [`Self::facts`] of chat `session`; none where it is not open.
+    pub(crate) fn facts_of(&self, session: u32) -> Option<purlis_core::decider::ChatFacts> {
+        let mut one = lock(&self.open)
+            .get(&session)
+            .map(|one| facts_of_open(session, one))?;
+        self.adds_its_run(&mut one);
+        Some(one)
+    }
+
+    /// What is held of a chat's run apart from its record.
+    fn adds_its_run(&self, one: &mut purlis_core::decider::ChatFacts) {
+        one.attendance = self.attendance_of(one.chat);
+        one.pressed = self.presses.since_started(one.id.as_deref());
+    }
+
+    /// `with` what chat `session` was last told of where it works, kept as it leaves it.
+    pub(crate) fn with_told(
         &self,
         session: u32,
-        working: purlis_core::awareness::Working,
-        delivered: impl FnOnce() -> bool,
-    ) -> purlis_core::awareness::Working {
-        let mut told = lock(&self.told);
-        let told = told.entry(session).or_default();
-        let (working, roster) = working.roster_since(told);
-        if delivered() {
-            told.roster_delivered(roster);
-        }
-        working
+        with: &mut dyn FnMut(&mut purlis_core::awareness::Told),
+    ) {
+        with(lock(&self.told).entry(session).or_default());
     }
 
-    /// **Every chat this app has open, as `purlis.chats` lists them** (#6235): from the record
-    /// the window's Chats tree is drawn from (its lineage is `from`), with each one's facts as
-    /// `facts_of` reads them off the board, and when it last moved as `last_of` has it. Names,
-    /// states and times only: never its arguments, where a brief travels.
-    pub fn listed(
-        &self,
-        facts_of: &dyn Fn(
-            u32,
-            Option<&purlis_core::reopen::HandedFrom>,
-            bool,
-        ) -> purlis_core::catalogue::chats::Facts,
-        last_of: &dyn Fn(u32) -> Option<i64>,
-    ) -> Vec<(u32, purlis_core::catalogue::chats::Chat)> {
-        use purlis_core::catalogue::chats::{Chat, Facts, Parent, Relation, number_id};
-        let id_of = |number: u32, id: Option<&String>| {
-            id.filter(|id| !id.is_empty())
-                .cloned()
-                .unwrap_or_else(|| number_id(number))
-        };
-        // The board is asked once `open` is let go: nothing waits on both.
-        let mut listed: Vec<(u32, Chat, Option<purlis_core::reopen::HandedFrom>, bool)> =
-            lock(&self.open)
-                .iter()
-                .map(|(number, one)| {
-                    let chat = Chat {
-                        id: id_of(*number, one.chat.identity.id.as_ref()),
-                        name: purlis_core::reopen::shown_name(
-                            &one.chat,
-                            one.harness.map(Harness::name),
-                        ),
-                        persona: one.chat.persona.clone(),
-                        harness: one.harness.map(|h| h.name().to_owned()),
-                        workspace: one.workspace.clone(),
-                        parent: one.chat.from.as_ref().map(|from| Parent {
-                            id: id_of(from.chat, from.id.as_ref()),
-                            relation: match from.mode {
-                                purlis_core::reopen::Mode::Task => Relation::Dispatched,
-                                purlis_core::reopen::Mode::Handoff => Relation::HandedOffFrom,
-                            },
-                            workspace: match &from.workspace {
-                                purlis_core::active::Place::Workspace(name) => Some(name.clone()),
-                                purlis_core::active::Place::PlaneRoot => None,
-                            },
-                        }),
-                        facts: Facts::default(),
-                        started: one
-                            .chat
-                            .identity
-                            .id
-                            .as_deref()
-                            .and_then(purlis_core::awareness::started_of)
-                            .or_else(|| purlis_core::awareness::run_started(&one.chat.identity)),
-                        last_activity: None,
-                        session_record: None,
-                    };
-                    (*number, chat, one.chat.from.clone(), one.harness.is_none())
-                })
-                .collect();
-        listed.sort_by_key(|(number, ..)| *number);
-        listed
-            .into_iter()
-            .map(|(number, mut chat, from, shell)| {
-                chat.facts = facts_of(number, from.as_ref(), shell);
-                chat.last_activity = last_of(number);
-                (number, chat)
-            })
-            .collect()
+    /// **The project's home says chat `session`, of id `id`, is unattended** (#10617): it heard a
+    /// report this window did not. Only ever lowers the fact held here.
+    pub(crate) fn unattended_at_home(&self, session: u32, id: Option<&str>) {
+        use purlis_core::attendance::Fact;
+        if self.id_of(session).as_deref() != id {
+            return;
+        }
+        {
+            let mut facts = lock(&self.attendance);
+            let Some(fact) = facts.get_mut(&session).filter(|fact| !fact.unattended()) else {
+                return;
+            };
+            let unattended = purlis_core::dispatchunattended::Attendance::Unattended;
+            *fact = fact.no_more_attended_than(Fact::kept(unattended));
+        }
+        self.lowered_on_its_record(session);
+        self.write_it_down();
     }
 
     /// The workspace chat `session` works in (`Some(None)`: the project's root), where it is
@@ -9269,6 +9287,7 @@ impl Chats {
     /// then the chat is open and counts for itself, or its start failed and nothing does.
     pub fn reserve(&self, number: u32, starting: Chat) -> Reserved<'_> {
         lock(&self.reserved).insert(number, starting);
+        self.starts_moved();
         Reserved {
             chats: self,
             number,
@@ -11908,6 +11927,7 @@ pub struct Reserved<'a> {
 impl Drop for Reserved<'_> {
     fn drop(&mut self) {
         lock(&self.chats.reserved).remove(&self.number);
+        self.chats.starts_moved();
     }
 }
 
@@ -11919,14 +11939,7 @@ fn its_own_model<'a>(
     report: &'a purlis_core::hookwire::Report,
     now: Option<&str>,
 ) -> Option<&'a str> {
-    use purlis_core::hookwire::Conversation;
-    if report.event != purlis_core::state::Event::SessionStart || report.agent.is_some() {
-        return None;
-    }
-    let Conversation::Named(said) = &report.conversation else {
-        return None;
-    };
-    if now != Some(said.as_str()) {
+    if report.event != purlis_core::state::Event::SessionStart || !report.is_the_chats_own(now) {
         return None;
     }
     report
@@ -12017,13 +12030,13 @@ pub enum Looked {
 
 /// What the tab of a chat left on an older runner of pool `pool` says once `profile` is signed in
 /// on the pool's new one (#10687). *Resume* carries its conversation over or says why it can't, and
-/// the older runner may be removed soon after its last chat ends, so it is to be pressed at once.
+/// the older runner is kept while it holds one (#10737), so nothing hurries it.
 pub(crate) fn left_on_an_older_runner(pool: &str, profile: &str) -> String {
     format!(
         "'{}' is signed in again on pool {}. purlis did not restart this chat: it seems to run on \
          an older runner of the pool, and a restart would leave its conversation there. To go on, end \
-         this chat and press Resume right away, since the older runner is removed once it has no \
-         chats. Resume brings the conversation over, or says why it can't.",
+         this chat and press Resume, which brings the conversation over, or says why it can't. purlis \
+         keeps the older runner while the conversation is there.",
         purlis_core::shown::short(profile),
         purlis_core::shown::short(pool)
     )
@@ -12086,15 +12099,8 @@ pub fn sign_in_heard(
 /// board onto the conversation it began before this is asked, so its `SessionStart` is judged
 /// under that one.
 fn its_own_word(report: &purlis_core::hookwire::Report, now: Option<&str>) -> Option<Heard> {
-    use purlis_core::hookwire::Conversation;
     use purlis_core::state::{Event, Started};
-    if report.agent.is_some() {
-        return None;
-    }
-    let Conversation::Named(said) = &report.conversation else {
-        return None;
-    };
-    if now != Some(said.as_str()) {
+    if !report.is_the_chats_own(now) {
         return None;
     }
     match report.event {

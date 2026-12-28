@@ -615,7 +615,7 @@ impl ReopenedTask {
 }
 
 /// The chat a handoff came from, as the chat it opened keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HandedFrom {
     /// The app's number for that chat — the key its reports are left under.
     pub chat: u32,
@@ -717,7 +717,8 @@ pub fn chain_lifted_by_a_press(
 }
 
 /// How one chat started another (the spec's two modes of a dispatch, #1434).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// The work moved: the chat is a session of its own. Every record written before modes existed.
     #[default]
@@ -758,7 +759,8 @@ pub struct HeldGrants {
 }
 
 /// What a handed-off chat owes the chat that opened it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Owed {
     /// Nothing: the handoff was fire-and-forget.
     Nothing,

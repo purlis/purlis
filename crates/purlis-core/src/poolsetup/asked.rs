@@ -511,7 +511,7 @@ fn make(
     let through = crate::sshroute::pool::docker_of(docker, &pool)
         .map_err(|finding| Refused::Other(super::connect_said(&finding)))?;
     let here = Here::with_docker(config, docker);
-    let docker = &through;
+    let docker = &through.recording_pulls_in(config);
     if !asked.is_ours() {
         let problems = docker
             .contract_problems(pool.image())

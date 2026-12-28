@@ -7,7 +7,15 @@ import { answerTaken, asksMoved } from "./asks";
 import { Notice, type NoticeAction } from "./Notice";
 import { MergeFacts } from "./MergeFacts";
 import { useViewChanges, VIEW_CHANGES } from "./MergeChanges";
-import { confirmationOf, fallbackConfirm, performingOf, rereadMerge } from "./mergeHold";
+import {
+  CHECKING,
+  confirmationOf,
+  fallbackConfirm,
+  mergingSaid,
+  performingOf,
+  rereadMerge,
+} from "./mergeHold";
+import { WorkingFor } from "./WorkingFor";
 import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
 
 /**
@@ -68,6 +76,8 @@ function OneHold({
 }) {
   const [refused, setRefused] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** The option whose press is out: its button alone says it works (#10789). */
+  const [pressed, setPressed] = useState<string>();
   const changes = useViewChanges(plane, hold);
   /** The question Merge asked once more, for the ask it was asked of. */
   const [asked, setAsked] = useState<string>();
@@ -94,6 +104,7 @@ function OneHold({
   const askAgain = () => {
     if (busy) return;
     setBusy(true);
+    setPressed("merge");
     setRefused(undefined);
     void rereadMerge(plane, hold)
       .catch((err: unknown) => ({ refused: String(err), question: undefined }))
@@ -111,6 +122,7 @@ function OneHold({
   const send = (option: string, label: string) => {
     if (busy) return;
     setBusy(true);
+    setPressed(option);
     setRefused(undefined);
     onWay?.(label, hold);
     void answerTaken(plane, hold, option)
@@ -127,10 +139,16 @@ function OneHold({
   const dont = offered("dont-merge");
   if (merge === undefined || dont === undefined) return null;
 
+  /** Whether `id`'s button is the one at work, or off while something else is. */
+  const work = (id: string) => {
+    const pending = busy && pressed === id;
+    return { pending, unavailable: away && !pending };
+  };
   const mergeWay: NoticeAction = {
     label: merge.label,
     allows: true,
-    busy: away,
+    ...work(merge.id),
+    pendingSays: confirming ? mergingSaid(merge.label) : CHECKING,
     // Merge asks once more before it acts (Q239, Q268), and the Merge it asks with acts only
     // once the question has settled.
     onPress: () => {
@@ -140,12 +158,12 @@ function OneHold({
     },
   };
   const fixes: readonly [NoticeAction, ...NoticeAction[]] = confirming
-    ? [mergeWay, { label: "Cancel", busy, onPress: () => setAsked(undefined) }]
-    : [mergeWay, { label: dont.label, busy: away, onPress: () => send(dont.id, dont.label) }];
+    ? [mergeWay, { label: "Cancel", unavailable: busy, onPress: () => setAsked(undefined) }]
+    : [mergeWay, { label: dont.label, ...work(dont.id), onPress: () => send(dont.id, dont.label) }];
   // Shown while nothing is asked once more: the question stands alone.
   const viewWay: NoticeAction | undefined = confirming
     ? undefined
-    : { label: VIEW_CHANGES, busy: changes.busy, onPress: changes.view };
+    : { label: VIEW_CHANGES, pending: changes.busy, onPress: changes.view };
   const trouble = refused ?? changes.refused;
   return (
     <>
@@ -161,6 +179,12 @@ function OneHold({
       >
         {confirming ? confirm : hold.risk == null ? hold.says : `${hold.says} ${hold.risk.why}.`}
         {running !== undefined && ` ${running}`}
+        {busy && (
+          <>
+            {" "}
+            <WorkingFor />
+          </>
+        )}
         {trouble !== undefined && ` ${trouble}`}
         {hold.answer.via === "merge-hold" && <MergeFacts facts={hold.answer.facts} />}
       </Notice>

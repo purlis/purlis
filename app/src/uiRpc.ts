@@ -404,6 +404,8 @@ export const commands = {
 	reportConsent: __WINDOW_ONLY_RESULT,
 	keepReportConsent: __WINDOW_ONLY_RESULT,
 	reportsSent: __WINDOW_ONLY_RESULT,
+	usageData: __WINDOW_ONLY_RESULT,
+	answerUsageData: __WINDOW_ONLY_RESULT,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
 	timeTyping: __WINDOW_ONLY,
@@ -714,6 +716,7 @@ export const commands = {
 	buildSlots: __WINDOW_ONLY_RESULT,
 	phonesShown: __WINDOW_ONLY_RESULT,
 	removePhone: __WINDOW_ONLY_RESULT,
+	settlePhoneKey: __WINDOW_ONLY_RESULT,
 	setPhoneRoute: __WINDOW_ONLY_RESULT,
 	pairPhone: __WINDOW_ONLY_RESULT,
 	confirmPhone: __WINDOW_ONLY_RESULT,
@@ -2233,6 +2236,7 @@ export const commands = {
 	dockerPoolRemoveHeldRunner: __WINDOW_ONLY_RESULT,
 	dockerPoolBringBackHeldRunner: __WINDOW_ONLY_RESULT,
 	dockerPoolLetRunnerGo: __WINDOW_ONLY_RESULT,
+	dockerPoolRemoveOlderRunner: __WINDOW_ONLY_RESULT,
 	dockerPoolVersion: __WINDOW_ONLY_RESULT,
 	runnerImageOfThisVersion: __WINDOW_ONLY_RESULT,
 	clusterContexts: __WINDOW_ONLY_RESULT,
@@ -2968,6 +2972,8 @@ export const OLDER_RUNNER_CLUSTER = "Ask whoever looks after this pool in the cl
 export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: build it from this version of purlis, remove the pool, then add it again." as const;
 
 export const PERSONA_SCOPE_KEY = "persona/" as const;
+
+export const PHONES_CHANGED = "phones-changed" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
@@ -5549,6 +5555,11 @@ export type ChatNoticed = {
 	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
 	 */
 	memory_ended: MemoryEndedShown | null,
+	/**
+	 *  **The disk this task works on is almost full** (#9010, `crate::taskdisk`): said on its row
+	 *  and in a Notice on its pane, until the disk has room again. Only a task is told of it.
+	 */
+	disk_full: DiskFullShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -6375,11 +6386,19 @@ export type Disk = {
 	 */
 	waiting_for_disk: WaitingTask[],
 	/**
-	 *  **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
 	 *  off at its threshold plus this, and a dismissed notice comes back once free space falls a
 	 *  further step. The window reads it here and never holds the number.
 	 */
 	hysteresis: number | null,
+};
+
+/**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
+export type DiskFullShown = {
+	/**  The line, in purlis's words ([`purlis_core::taskdisk::in_window`]). */
+	said: string,
+	/**  When purlis found it so: another fall is another Notice. */
+	at: string,
 };
 
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */
@@ -10778,7 +10797,7 @@ export type NeverPair = {
 
 /**
  *  **The never-dispatch list's pairs the window offers to keep after a new seal key** (#7714,
- *  H1 of #7734's round 3): what Keep these nevers ([`keep_project_nevers`]) seals, exactly.
+ *  H1 of #7734's round 3): what Keep these nevers (the app's `keep_project_nevers`) seals, exactly.
  */
 export type NeversToKeep = {
 	/**  The pairs the list's file holds now, in its order: none where it holds none, or is gone. */
@@ -10822,6 +10841,33 @@ export type NotASkill = {
 	folder: string,
 	why: string,
 };
+
+/**
+ *  **The chats of a held runner whose conversations could not be carried for one reason**
+ *  (#10753).
+ */
+export type NotCarriedChats = {
+	why: NotCarriedWhy,
+	/**  Their names, as this window's projects have them. */
+	chats: string[],
+	/**  How many more there are that no open project has a record of. */
+	unnamed: number,
+};
+
+/**  **Why a conversation could not be carried to its pool's runner** (#10753). */
+export type NotCarriedWhy = 
+/**  A chat ran on one of the two runners without the sandbox, or may have. */
+{ why: "without_the_sandbox" } | 
+/**  The two runners run as different users. */
+{ why: "another_user" } | 
+/**  opencode's, which only its own import reads. */
+{ why: "opencode" } | 
+/**  The pool's runner does not keep the profile it is of. */
+{ why: "no_profile"; profile: string | null } | 
+/**  The pool's runner has another conversation in its place. */
+{ why: "differs" } | 
+/**  It could not be written there. */
+{ why: "not_written" };
 
 /**
  *  **How a draining runner that cannot be asked came to be so**, as Docker says now, and so what
@@ -11011,6 +11057,16 @@ export type OldHome =
  */
 "elsewhere";
 
+/**  **What removing an older runner by hand came to** (#10184). */
+export type OlderRemoval = 
+/**  It is gone, or what of it stays is said in `left`. */
+{ state: "removed"; left: string | null } | 
+/**
+ *  **Nothing was removed**: its home holds its chats' conversations, or, where `unread` says
+ *  why, purlis could not read whether it does. They go only once the person is asked again.
+ */
+{ state: "holds_conversations"; unread: string | null };
+
 /**  **What helps a profile over what a pool's older runner takes** (#5175): by what makes its image. */
 export type OlderRunner = 
 /**  A pool of purlis's own image: a new runner on the current image, which the window makes. */
@@ -11035,6 +11091,19 @@ export type OlderSandbox = {
 	 */
 	pool?: string | null,
 };
+
+/**  **How an older runner of a pool stands**, as Settings › Pools lists it (#10184). */
+export type OlderStanding = 
+/**  It runs and drains: `chats` still run there, as the last look found, or none was counted. */
+{ state: "draining"; chats: number | null } | 
+/**  Its container is stopped, and no look has checked it yet. */
+{ state: "stopped" } | 
+/**  It is kept for its chats' conversations. */
+{ state: "held" } | 
+/**  It could not be checked for work only it holds, and what is left of it. */
+{ state: "not_checked"; left: NotChecked } | 
+/**  Docker did not say whether it runs. */
+{ state: "not_read" };
 
 /**  What runs on one device, of what the window has open. */
 export type OnADevice = {
@@ -12032,6 +12101,19 @@ export type Phase =
  */
 "kept_open";
 
+/**  What a phone approves with. */
+export type PhoneApprovesShown = {
+	with: PhoneApprovesWith,
+	/**  The last day of the key it was paired with before, in seconds since 1970. */
+	until: number | null,
+};
+
+export type PhoneApprovesWith = "face_id" | "touch_id" | 
+/**  The key it was paired with before there were approval keys. */
+"old_key" | 
+/**  It is reading only. */
+"nothing";
+
 export type PhoneNetworkKind = 
 /**  One with a router: a home's, an office's. */
 "local" | 
@@ -12061,6 +12143,8 @@ export type PhonePairingShown = {
 	used: boolean,
 	/**  The name of the phone that waits for its number to be typed. */
 	waiting: string | null,
+	/**  Whether that phone can't approve, so it would be paired as reading only. */
+	reads_only: boolean,
 	/**  How many connections failed while this code was live. */
 	tried: number,
 	ended: PhonePairingEnded | null,
@@ -12095,6 +12179,19 @@ export type PhoneShown = {
 	/**  In seconds since 1970, where it ever was linked. */
 	last_seen: number | null,
 	linked: boolean,
+	/**  What it approves with; none where the host does not say. */
+	approves: PhoneApprovesShown | null,
+	/**  The new key it made and that waits for the person's press here. */
+	waiting_key: PhoneWaitingKeyShown | null,
+};
+
+/**  A phone's new key that waits for the person's press. */
+export type PhoneWaitingKeyShown = {
+	/**  The key's hash, which the press names. */
+	key: string,
+	with: PhoneApprovesWith,
+	/**  When the phone gave it, in seconds since 1970. */
+	given_at: number,
 };
 
 /**  **The phones, their route and the pairing, as Settings draws them.** */
@@ -12684,8 +12781,8 @@ export type PolicyState = {
 	lineage_locked: boolean,
 	/**
 	 *  How many of the project's requests wait in a merge queue, which turning `merge_lineage`
-	 *  off does not take out; `null` where they were not counted: only
-	 *  [`project_policy_state`] counts them.
+	 *  off does not take out; `null` where they were not counted: only the app's
+	 *  `project_policy_state` counts them.
 	 */
 	merges_queued: number | null,
 	/**
@@ -12698,7 +12795,7 @@ export type PolicyState = {
 	/**
 	 *  Whether the seal's key on this machine is another program's, most likely an earlier
 	 *  build's before an update (#7714): nothing holds, and the window offers Make a new key and
-	 *  accept ([`accept_project_policy_with_new_key`]) in place of Accept.
+	 *  accept (the app's `accept_project_policy_with_new_key`) in place of Accept.
 	 */
 	key_foreign: boolean,
 	/**
@@ -12709,7 +12806,7 @@ export type PolicyState = {
 	/**
 	 *  Whether purlis vouches that this project's never-dispatch list was anchored by a seal key
 	 *  it has replaced since (#7714): it reads as unread until the person keeps the pairs shown
-	 *  ([`keep_project_nevers`]). Accept never seals them.
+	 *  (the app's `keep_project_nevers`). Accept never seals them.
 	 */
 	nevers_new_key: boolean,
 	/**  The pairs Keep these nevers keeps, where `nevers_new_key` and the list's file reads. */
@@ -12722,7 +12819,8 @@ export type PolicyState = {
 	/**
 	 *  Whether this project's never-dispatch list reads as unread because a list of a replaced
 	 *  seal key that purlis cannot vouch for names it, and no keychain item can be named to
-	 *  delete (#7852): the window offers Seal these nevers ([`seal_unvouched_project_nevers`]).
+	 *  delete (#7852): the window offers Seal these nevers (the app's
+	 *  `seal_unvouched_project_nevers`).
 	 */
 	nevers_unvouched: boolean,
 	/**  The pairs Seal these nevers seals, where `nevers_unvouched` and the list's file reads. */
@@ -12896,6 +12994,11 @@ export type PoolDisk = {
 	 *  said apart rather than counted as nothing.
 	 */
 	not_listed: number,
+	/**
+	 *  How many of its runners' homes Docker listed with no size purlis could read (#3856), as
+	 *  where Docker did not work it out: said apart too, and not as one not listed.
+	 */
+	size_not_known: number,
 };
 
 /**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
@@ -13092,6 +13195,17 @@ export type PoolNamedBy = {
 export type PoolNotChecked = {
 	runner: string,
 	left: NotChecked,
+};
+
+/**  **An older runner of a pool, as its page lists it** (#10184). */
+export type PoolOlder = {
+	runner: string,
+	standing: OlderStanding,
+	/**
+	 *  The work it holds that no fetch brings, as the last look found it, a sentence each, shown
+	 *  safely: what removing it by hand names as lost.
+	 */
+	left: string[],
 };
 
 /**
@@ -13810,8 +13924,8 @@ export type PoolVersion = {
 	 */
 	draining: number,
 	/**
-	 *  How many of its older runners are held: each stopped with what its chats left, and stays with
-	 *  its home until the person brings their conversations back or discards them.
+	 *  How many of its older runners are held: each has what its chats left in its home, and stays
+	 *  with it until the person brings their conversations back or discards them.
 	 */
 	held: number,
 	/**
@@ -13855,6 +13969,11 @@ export type PoolVersion = {
 	 *  each by name with what is left of it: the Pools group names each in a line of its own.
 	 */
 	not_checked: PoolNotChecked[],
+	/**
+	 *  **Its older runners, each with how it stands** (#10184): the pool's page lists them, and
+	 *  removes one by hand.
+	 */
+	older: PoolOlder[],
 	/**
 	 *  **How many runners on its engine belong to another desktop** (#7192), as a line ("2
 	 *  runners belong to another desktop"): two desktops can share one remote engine, each with
@@ -16191,6 +16310,11 @@ export type RunnerAsked = {
 	 *  conversations back or discards them ([`purlis_core::pools::DrainLook::Held`], #4633).
 	 */
 	held: boolean,
+	/**
+	 *  **The chats whose conversations keep it held, by why** (#10753), as the last try to carry
+	 *  them found it. Empty where it is not held, or none was tried since the app started.
+	 */
+	not_carried: NotCarriedChats[],
 };
 
 /**  One runner of a project, as the away summary reads it. */
@@ -20781,6 +20905,64 @@ export type UpdateReview = {
 
 /**  What the person did with updates: Mark read, or Dismiss. */
 export type UpdateSettled = "read" | "dismissed";
+
+/**  The person's answer, and what it was an answer to. */
+export type UsageDataAnswer = {
+	yes: boolean,
+	/**  The UTC day it was given, `YYYY-MM-DD`. */
+	day: string,
+	/**  The company, the recipient and the notice's version, or none where this build had none. */
+	terms: UsageDataTerms | null,
+};
+
+/**  What came of a send. */
+export type UsageDataOutcome = "taken" | 
+/**  The service did not take it, and it is not sent again. */
+"refused" | 
+/**  No answer came: it may have arrived, and what it held is sent again on another day. */
+"no_answer";
+
+/**  Whether this machine keeps and sends Usage data, and why not. */
+export type UsageDataSends = "yes" | 
+/**  This build has nobody to send it to. */
+"no_recipient" | 
+/**  Not answered, or an answer purlis cannot read. */
+"not_answered" | "said_no" | 
+/**  A yes, and `DO_NOT_TRACK` is set. */
+"do_not_track" | 
+/**  A yes to another company, recipient or notice: the person is to be asked again. */
+"other_terms";
+
+/**  One send, with exactly the bytes that left. */
+export type UsageDataSent = {
+	/**  When it left, UTC, RFC 3339. */
+	at: string,
+	/**  The service it was sent to. */
+	to: string,
+	bytes: string,
+	outcome: UsageDataOutcome,
+};
+
+/**  Usage data as this machine holds it. */
+export type UsageDataStanding = {
+	sends: UsageDataSends,
+	/**  None while unanswered, which purlis reads as no. */
+	answer: UsageDataAnswer | null,
+	/**  This machine's random ID, while there is one. */
+	id: string | null,
+	/**  The IDs it had before, for as long as what was sent under them can exist. */
+	previous_ids: string[],
+	/**  Exactly what the next send holds, while something waits. */
+	waiting: string | null,
+	/**  Every send, newest first. */
+	sent: UsageDataSent[],
+};
+
+export type UsageDataTerms = {
+	company: string,
+	recipient: string,
+	notice: number,
+};
 
 /**  One turn of the trend. */
 export type UsageTurn = {

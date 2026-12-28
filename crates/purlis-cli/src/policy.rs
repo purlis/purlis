@@ -28,10 +28,12 @@ fn asked() -> Option<Resolved> {
             spelled,
             unaccepted,
             pressed,
+            unchecked,
         })) => Some(
             Resolved::parse(&spelled)
                 .with_unaccepted(&unaccepted)
-                .with_pressed(pressed),
+                .with_pressed(pressed)
+                .with_unchecked(unchecked),
         ),
         _ => None,
     }

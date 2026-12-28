@@ -82,6 +82,9 @@ describe("the copy guide's mechanical rules (docs/ui-copy.md)", () => {
   it("takes the names of other programs' places as names", () => {
     expect(copyFaults("Reveal in File Explorer", "shown")).toEqual([]);
     expect(copyFaults("Show in Files", "shown")).toEqual([]);
+    // An iPhone's own button to the app's page in its Settings, and no other label with the word.
+    expect(copyFaults("Open Settings", "shown")).toEqual([]);
+    expect(copyFaults("Project Settings", "shown")).toHaveLength(1);
   });
 
   it("takes a path to a Settings group as the labels it names, and reads the rest", () => {
