@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::finished::RequestCache;
 use purlis_core::forge::budget::VirtualClock;
-use purlis_core::reposmodel::changed::{ActOutcome, Applied};
+use purlis_core::reposmodel::changed::{ActOutcome, Applied, InWorkspace};
 use purlis_core::reposmodel::{
     self, CloneState, ConfirmAction, ConfirmList, Counts, Facts, Failures, FolderRow, FolderState,
     LeftBehind, MergeWatchState, Now, ReadState, Reading, Reason, ReasonKind, RepoFolders,
@@ -326,6 +326,11 @@ fn bench(done: &[&str], dirty: &[&str]) -> Bench {
     for name in dirty {
         std::fs::write(place(&f, name).join("README.md"), "changed\n").unwrap();
     }
+    over(f)
+}
+
+/// A bench over the project `f`, as it is now.
+fn over(f: Fixture) -> Bench {
     let state = tempfile::tempdir().unwrap();
     PrivateDirectory::open(&state_of(&state)).unwrap();
     let world = Arc::new(World::default());
@@ -381,6 +386,18 @@ fn id(branch: &str) -> String {
     format!("branch 3:api/{branch}")
 }
 
+/// The row of `alpha`'s `branch`, as an act's result names it.
+fn at(branch: &str) -> InWorkspace {
+    in_workspace("alpha", id(branch))
+}
+
+fn in_workspace(workspace: &str, id: String) -> InWorkspace {
+    InWorkspace {
+        workspace: workspace.to_owned(),
+        id,
+    }
+}
+
 impl Bench {
     /// The list for Remove over `branches`, as the person is shown it now.
     fn shown(&self, branches: &[&str]) -> ConfirmList {
@@ -422,8 +439,8 @@ impl Bench {
             .success()
     }
 
-    /// The ids of the Removed lines written, in order.
-    fn lines(&self) -> Vec<String> {
+    /// The ids of the Removed lines written, in order, each with its workspace.
+    fn lines(&self) -> Vec<InWorkspace> {
         let at = state_of(&self.state)
             .join("removed-folders")
             .join(&self.f.ws);
@@ -436,7 +453,9 @@ impl Bench {
             .filter_map(|line| Some(line.get("id")?.as_str()?.to_owned()))
             .collect();
         ids.sort();
-        ids
+        ids.into_iter()
+            .map(|id| in_workspace(&self.f.ws, id))
+            .collect()
     }
 
     fn state_in_the_model(&self, branch: &str) -> FolderState {
@@ -483,7 +502,7 @@ fn applied_lines_name_the_removed_ids_written() {
     let mut applied = carried_out(bench.applied(shown));
     applied.removed.sort();
     applied.lines.sort();
-    assert_eq!(applied.removed, [id("one"), id("two")]);
+    assert_eq!(applied.removed, [at("one"), at("two")]);
     assert_eq!(applied.lines.len(), 2);
     assert_eq!(applied.lines, bench.lines(), "exactly the ids written");
     assert_eq!((applied.kept, applied.failed), (vec![], vec![]));
@@ -500,12 +519,48 @@ fn a_folder_that_gained_a_chat_since_the_list_is_kept() {
     *bench.world.chat_in.lock().unwrap() = Some(place(&bench.f, "two").canonicalize().unwrap());
 
     let applied = carried_out(bench.applied(shown));
-    assert_eq!(applied.removed, [id("one")]);
+    assert_eq!(applied.removed, [at("one")]);
     let [(kept, why)] = &applied.kept[..] else {
         panic!("{applied:?}");
     };
-    assert_eq!((kept, &why.kind), (&id("two"), &ReasonKind::Held));
+    assert_eq!((kept, &why.kind), (&at("two"), &ReasonKind::Held));
     assert!(bench.there("two"));
+}
+
+/// The first list spans workspaces, and a row's id is unique only in its own: `alpha`'s `fix`
+/// goes, `beta`'s is kept for the chat that opened in it, and the outcome says which is which.
+#[test]
+fn rows_of_one_id_in_two_workspaces_are_told_apart() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let clone = f.plane.join("workspaces/beta/api");
+    std::fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q", "-b", "main", "."]);
+    std::fs::write(clone.join("README.md"), "one\n").unwrap();
+    git(&clone, &["add", "README.md"]);
+    git(&clone, &["commit", "-q", "-m", "one"]);
+    super::super::cut(&f.plane, "alpha", "api", "fix");
+    let betas = super::super::cut(&f.plane, "beta", "api", "fix");
+    let bench = over(f);
+    let seen = bench.sweeper.seen();
+    let shown = ConfirmList::first(&model_of(&seen), &seen);
+    let ids: Vec<&str> = shown.goes.iter().map(|one| &*one.id).collect();
+    assert_eq!(ids, [id("fix"), id("fix")], "one id, twice: {shown:?}");
+    *bench.world.chat_in.lock().unwrap() = Some(betas.canonicalize().unwrap());
+
+    let applied = carried_out(bench.applied(shown));
+    assert_eq!(applied.removed, [in_workspace("alpha", id("fix"))]);
+    assert_eq!(applied.lines, bench.lines());
+    let kept: Vec<_> = applied
+        .kept
+        .iter()
+        .map(|(at, why)| (at, &why.kind))
+        .collect();
+    assert_eq!(
+        kept,
+        [(&in_workspace("beta", id("fix")), &ReasonKind::Held)]
+    );
+    assert!(!bench.there("fix") && betas.join("README.md").is_file());
 }
 
 /// The act lists the whole workspace again, so what needs the person in the folders it left is
@@ -549,8 +604,8 @@ fn a_folder_that_gained_a_change_since_the_list_is_kept() {
     std::fs::write(&changed, "mine\n").unwrap();
 
     let applied = carried_out(bench.applied(shown));
-    assert_eq!(applied.removed, [id("one")]);
-    assert_eq!(applied.kept[0].0, id("two"));
+    assert_eq!(applied.removed, [at("one")]);
+    assert_eq!(applied.kept[0].0, at("two"));
     assert_eq!(applied.kept[0].1.kind, ReasonKind::Uncommitted);
     assert_eq!(std::fs::read_to_string(changed).unwrap(), "mine\n");
 }
@@ -566,7 +621,7 @@ fn a_folder_that_cannot_be_read_any_more_is_kept() {
     let applied = carried_out(bench.applied(shown));
     assert!(applied.removed.is_empty(), "{applied:?}");
     assert_eq!(applied.kept.len(), 1, "{applied:?}");
-    assert_eq!(applied.kept[0].0, id("one"));
+    assert_eq!(applied.kept[0].0, at("one"));
     assert!(bench.there("one"));
 }
 
@@ -678,11 +733,11 @@ fn a_left_behind_branch_in_the_list_is_kept_and_says_so() {
     assert_eq!(shown.goes.len(), 2, "{shown:?}");
 
     let applied = carried_out(bench.applied(shown));
-    assert_eq!(applied.removed, [id("one")]);
+    assert_eq!(applied.removed, [at("one")]);
     let [(kept, why)] = &applied.kept[..] else {
         panic!("{applied:?}");
     };
-    assert_eq!(kept, &id("left"));
+    assert_eq!(kept, &at("left"));
     assert_eq!(
         why.in_window,
         "It has no folder. purlis leaves its branch as it is."
@@ -700,8 +755,8 @@ fn a_failed_remove_n_goes_straight_to_failed_with_its_reason() {
 
     let mut applied = carried_out(bench.applied(shown));
     applied.removed.sort();
-    assert_eq!(applied.removed, [id("one"), id("three")]);
-    assert_eq!(applied.failed, [(id("two"), FailWhy::InUse)]);
+    assert_eq!(applied.removed, [at("one"), at("three")]);
+    assert_eq!(applied.failed, [(at("two"), FailWhy::InUse)]);
     assert_eq!(applied.kept, []);
     assert!(bench.there("two"));
     assert_eq!(
@@ -713,7 +768,7 @@ fn a_failed_remove_n_goes_straight_to_failed_with_its_reason() {
     // The person's next yes tries it again, and it goes.
     *bench.world.in_use.0.lock().unwrap() = None;
     let applied = carried_out(bench.applied(bench.shown(&["two"])));
-    assert_eq!(applied.removed, [id("two")]);
+    assert_eq!(applied.removed, [at("two")]);
 }
 
 /// R-074: a second app, whose project another process sweeps, removes nothing.

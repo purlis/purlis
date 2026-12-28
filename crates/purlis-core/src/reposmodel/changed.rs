@@ -86,16 +86,25 @@ pub enum ActOutcome {
     Refused(Reason),
 }
 
+/// **An id, and the workspace it is of**: a row's id is unique only in its workspace, and an act
+/// may span several (R-186).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct InWorkspace {
+    pub workspace: String,
+    pub id: String,
+}
+
 /// **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
 /// the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
 /// The after-act line, its refusal and the partial-act sentence are U5's drawing.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Applied {
-    pub removed: Vec<String>,
-    pub kept: Vec<(String, Reason)>,
-    pub lines: Vec<String>,
-    pub failed: Vec<(String, FailWhy)>,
+    pub removed: Vec<InWorkspace>,
+    pub kept: Vec<(InWorkspace, Reason)>,
+    pub lines: Vec<InWorkspace>,
+    pub failed: Vec<(InWorkspace, FailWhy)>,
 }
 
 /// **What moved between two models**: the rows and the head of one event, before it is

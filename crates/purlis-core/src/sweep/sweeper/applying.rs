@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Limiter, Seen, Standing, Steps, Sweeper, lock};
-use crate::reposmodel::changed::{ActOutcome, Applied};
+use crate::reposmodel::changed::{ActOutcome, Applied, InWorkspace};
 use crate::reposmodel::confirm::{folder_of, why_it_stays};
 use crate::reposmodel::{ConfirmList, FolderRow, FolderState, Reason, ReasonKind, ReposModel};
 use crate::sweep::{
@@ -190,10 +190,14 @@ pub(super) fn carry_out(
     }
 
     let mut applied = Applied::default();
-    // The rows that went or failed, by workspace and id: two workspaces may share an id.
-    let mut ended: BTreeSet<(String, String)> = BTreeSet::new();
+    // The rows that went or failed.
+    let mut ended: BTreeSet<InWorkspace> = BTreeSet::new();
     let each: Vec<Folder> = going.keys().cloned().collect();
     for ws in workspaces(&each) {
+        let of_ws = |id: String| InWorkspace {
+            workspace: ws.clone(),
+            id,
+        };
         let agreed: Agreed = going
             .iter()
             .filter(|(folder, _)| folder.ws == ws)
@@ -212,17 +216,19 @@ pub(super) fn carry_out(
                 repo: line.repo.clone(),
                 piece: line.piece.clone(),
             };
-            applied.lines.push(line.id.to_string());
+            applied.lines.push(of_ws(line.id.to_string()));
             if let Some((id, _)) = going.get(&folder) {
-                applied.removed.push(id.clone());
-                ended.insert((ws.clone(), id.clone()));
+                applied.removed.push(of_ws(id.clone()));
+                ended.insert(of_ws(id.clone()));
             }
             seen.removed(&folder);
         }
         for (folder, failure) in swept.failed {
             if let Some((id, _)) = going.get(&folder) {
-                applied.failed.push((id.clone(), failure.why.clone()));
-                ended.insert((ws.clone(), id.clone()));
+                applied
+                    .failed
+                    .push((of_ws(id.clone()), failure.why.clone()));
+                ended.insert(of_ws(id.clone()));
             }
             seen.failures.insert(folder, failure.why);
         }
@@ -236,7 +242,11 @@ pub(super) fn carry_out(
     let known = folders(&after);
     let last = shown.again(&after, &seen);
     for one in &shown.goes {
-        if ended.contains(&(one.workspace.clone(), one.id.clone())) {
+        let at = InWorkspace {
+            workspace: one.workspace.clone(),
+            id: one.id.clone(),
+        };
+        if ended.contains(&at) {
             continue;
         }
         let row = known.get(&(one.workspace.clone(), one.id.clone()));
@@ -257,7 +267,7 @@ pub(super) fn carry_out(
                     |stays| stays.reason.clone(),
                 ),
         };
-        applied.kept.push((one.id.clone(), reason));
+        applied.kept.push((at, reason));
     }
     Some(ActOutcome::Applied(applied))
 }

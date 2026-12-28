@@ -1419,7 +1419,7 @@ fn only_the_asking_window_gets_the_act_result() {
     // F2.1, R-303: two windows hold the view; one asks an act. The model does not move, and
     // still one event goes to each: the asking window's carries the act's result, the other's
     // carries none.
-    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied};
+    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied, InWorkspace};
     let ours = plane("ours");
     let tab = "tab-1";
     let (app, kept) = windows_keeping(&[MAIN, tab]);
@@ -1452,7 +1452,10 @@ fn only_the_asking_window_gets_the_act_result() {
     let result = ActResult {
         id: "act-1".to_owned(),
         outcome: ActOutcome::Applied(Applied {
-            removed: vec!["api · done".to_owned()],
+            removed: vec![InWorkspace {
+                workspace: "alpha".to_owned(),
+                id: "api · done".to_owned(),
+            }],
             ..Applied::default()
         }),
     };
@@ -1500,11 +1503,14 @@ fn logged(f: impl FnOnce()) -> String {
 }
 
 fn an_act(id: &str) -> purlis_core::reposmodel::changed::ActResult {
-    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied};
+    use purlis_core::reposmodel::changed::{ActOutcome, ActResult, Applied, InWorkspace};
     ActResult {
         id: id.to_owned(),
         outcome: ActOutcome::Applied(Applied {
-            removed: vec!["api · secret-name".to_owned()],
+            removed: vec![InWorkspace {
+                workspace: "alpha".to_owned(),
+                id: "api · secret-name".to_owned(),
+            }],
             ..Applied::default()
         }),
     }

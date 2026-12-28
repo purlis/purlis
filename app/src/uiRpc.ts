@@ -3585,10 +3585,10 @@ export type AnswerSpread = {
  *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
  */
 export type Applied = {
-	removed: string[],
-	kept: ([string, Reason])[],
-	lines: string[],
-	failed: ([string, FailWhy])[],
+	removed: InWorkspace[],
+	kept: ([InWorkspace, Reason])[],
+	lines: InWorkspace[],
+	failed: ([InWorkspace, FailWhy])[],
 };
 
 /**
@@ -9200,6 +9200,15 @@ export type InTurn =
 { kind: "not-this-file" } | 
 /**  The file, compared across the turn. */
 { kind: "changed"; shown: WhatChanged };
+
+/**
+ *  **An id, and the workspace it is of**: a row's id is unique only in its workspace, and an act
+ *  may span several (R-186).
+ */
+export type InWorkspace = {
+	workspace: string,
+	id: string,
+};
 
 /**  **The first-open baseline** (#5648, ADR 0119), as the window reads it. */
 export type InboxBaseline = {

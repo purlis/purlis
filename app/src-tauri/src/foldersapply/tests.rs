@@ -113,7 +113,10 @@ mod carried_out {
         let ActOutcome::Applied(applied) = &result.outcome else {
             panic!("carried out: {result:#?}");
         };
-        assert_eq!(applied.removed, [id], "{applied:#?}");
+        let [gone] = &applied.removed[..] else {
+            panic!("one row went: {applied:#?}");
+        };
+        assert_eq!((&*gone.workspace, &gone.id), ("alpha", &id));
         assert_eq!(applied.lines.len(), 1, "one Removed line: {applied:#?}");
         assert!(!folder.exists(), "the folder is gone from its place");
         drop(project.dir);
