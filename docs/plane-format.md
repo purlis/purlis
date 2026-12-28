@@ -2054,7 +2054,10 @@ and its tab says so (#3787).
   shown only, and the forge's `id` of its user, by which a bypass list names the person, #9449),
   and `read`, either
   `{"Ok": …}` with the forge's own id of the repo (`repo_id`), the rulesets (each with the
-  forge's own `id`), classic protection, the forge's own "can this sign-in bypass", `ci` (#7214: the CI route
+  forge's own `id`), classic protection, the forge's own "can this sign-in bypass", `checks_bypassed` and
+  `checks_bypass_unsaid` (#10785: the branches with a GitHub ruleset of required checks that the
+  sign-in can bypass, and those with one GitHub did not say it of; each absent where there is
+  none, and neither read from this file), `ci` (#7214: the CI route
   GitLab's reader reads, absent where a forge's reader does not read it, as GitHub's: `on`,
   `job_token_pushes`, `unprotected_variables` by `key` and `environment_scope`, never a value,
   `runners`, each a runner by `id` and `name` with `takes` (`ProtectedRefs`, `AnyRef` or
