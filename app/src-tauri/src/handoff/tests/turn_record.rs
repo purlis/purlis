@@ -12,6 +12,7 @@ use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_session_protocol::asks::AskOutcome;
 
 use super::*;
+use crate::smartclose::Unsure;
 
 /// What chat `chat`'s record holds of the run it is in, oldest first.
 fn kept(held: &Held, chat: u32) -> Vec<Kind> {
@@ -338,12 +339,20 @@ const WORDS_NOT_SENT: &str = "this chat has words not sent on your computer, so 
                               Open the chat there and press Enter to send them or Backspace to \
                               delete them, then send it again";
 
-/// What a phone is told of a chat whose prompt is not known to be empty.
-const NOT_KNOWN_TO_BE_EMPTY: &str = "purlis can't tell whether this chat's prompt is empty on \
-                                     your computer, so nothing was sent. Open the chat there, \
-                                     finish what is open there and send it a message, then send \
-                                     yours again. If it is still refused, send one more there \
-                                     once the chat has been at rest for a minute";
+/// A phone is told `why` its message is refused: the chat's prompt is not known to be empty, for
+/// `cause`, with what to do, all of it within what the session host keeps of a refusal.
+#[track_caller]
+fn is_not_known_to_be_empty(why: &str, cause: Unsure) {
+    assert_eq!(
+        why,
+        format!(
+            "Nothing was sent: the prompt may not be empty, as {}. Send it a message on your \
+             computer, then yours again. If still refused, repeat after a minute at rest.",
+            cause.said()
+        )
+    );
+    assert!(why.chars().count() <= 200, "the host cuts it: {why}");
+}
 
 /// A line the person sends that may be a command of the harness's own, and begin no turn.
 const COMMAND_LINE: &[u8] = b"/a-command\r";
@@ -446,7 +455,7 @@ fn a_key_not_followed_during_a_turn_holds_a_phone_s_message_back_until_a_line_is
     reports_event(&held, chat, Event::Stop);
     assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
 
-    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    is_not_known_to_be_empty(&refused_at_once(&held, chat), Unsure::NotFollowed);
 
     // Done as told: the chat takes the person's line there, and the phone's after its turn.
     held.operator_input(chat, b"\r").expect("typed");
@@ -513,7 +522,7 @@ fn a_message_from_a_phone_is_refused_after_a_key_the_app_did_not_follow() {
 
         let why = refused_at_once(&held, chat);
 
-        assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY, "{key:?}");
+        is_not_known_to_be_empty(&why, Unsure::NotFollowed);
         assert_eq!(host.typed(chat), [key.to_vec(), b"\x03".to_vec()]);
     }
 }
@@ -536,11 +545,11 @@ fn a_helper_reports(held: &Held, chat: u32, event: Event) {
 /// message is still refused, until the person sends one line once it was at rest for the bound a
 /// line is taken within, and its turn begins.
 #[track_caller]
-fn a_turn_leaves_it_not_known_until_a_line_of_its_own(held: &Held, chat: u32) {
+fn a_turn_leaves_it_not_known_until_a_line_of_its_own(held: &Held, chat: u32, cause: Unsure) {
     reports_event(held, chat, Event::UserPromptSubmit);
     reports_event(held, chat, Event::Stop);
     assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
-    assert_eq!(refused_at_once(held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    is_not_known_to_be_empty(&refused_at_once(held, chat), cause);
 
     held.closing().lines_lapse_when_at_rest_for(Duration::ZERO);
     held.operator_input(chat, b"go on\r").expect("typed");
@@ -559,10 +568,10 @@ fn a_line_sent_during_a_turn_holds_a_phone_s_message_back_until_one_sent_at_rest
     reports_event(&held, chat, Event::UserPromptSubmit);
     held.operator_input(chat, COMMAND_LINE).expect("typed");
     reports_event(&held, chat, Event::Stop);
-    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    is_not_known_to_be_empty(&refused_at_once(&held, chat), Unsure::SentInATurn);
     assert_eq!(host.typed(chat), [COMMAND_LINE.to_vec()]);
 
-    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat, Unsure::SentInATurn);
 }
 
 #[test]
@@ -576,7 +585,7 @@ fn two_lines_sent_in_one_turn_are_not_both_taken_by_the_next_turn() {
     held.operator_input(chat, COMMAND_LINE).expect("typed");
     reports_event(&held, chat, Event::Stop);
 
-    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat, Unsure::SentInATurn);
 }
 
 #[test]
@@ -589,7 +598,11 @@ fn a_second_line_sent_before_the_first_one_s_turn_is_heard_is_not_taken_by_it() 
     held.operator_input(chat, b"go on\r").expect("typed");
     held.operator_input(chat, COMMAND_LINE).expect("typed");
 
-    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(
+        &held,
+        chat,
+        Unsure::SentBeforeAnotherWasTaken,
+    );
 }
 
 /// A turn of chat `chat`'s ends, the person sends a line, and the turn of one sent before it begins
@@ -603,7 +616,10 @@ fn a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(held: &Held, chat
     reports_event(held, chat, Event::Stop);
 
     assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
-    assert_eq!(refused_at_once(held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    is_not_known_to_be_empty(
+        &refused_at_once(held, chat),
+        Unsure::SentBeforeAnotherWasTaken,
+    );
 }
 
 #[test]
@@ -666,7 +682,7 @@ fn a_turn_the_chat_s_own_work_may_have_begun_takes_no_line_the_person_sent() {
     );
     held.operator_input(chat, COMMAND_LINE).expect("typed");
 
-    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat, Unsure::SentWithWorkOut);
 }
 
 #[test]
@@ -689,7 +705,11 @@ fn a_turn_purlis_s_line_may_have_begun_takes_no_line_the_person_sent() {
             purlis_types();
         }
 
-        a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+        a_turn_leaves_it_not_known_until_a_line_of_its_own(
+            &held,
+            chat,
+            Unsure::SentBeforeAnotherWasTaken,
+        );
     }
 }
 
@@ -706,7 +726,7 @@ fn a_helper_s_turn_leaves_a_line_sent_waiting_for_the_chat_s_own() {
     a_helper_reports(&held, chat, Event::Stop);
 
     assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
-    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    is_not_known_to_be_empty(&refused_at_once(&held, chat), Unsure::NotTakenYet);
 }
 
 /// What a chat's prompt is known to hold after `keys`, each one write, typed during a turn of its
@@ -836,11 +856,15 @@ fn a_message_from_a_phone_is_refused_at_once_after_a_line_the_app_did_not_follow
     held.operator_input(chat, b"\x1b").expect("typed");
 
     let why = refused_at_once(&held, chat);
-    assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY);
+    is_not_known_to_be_empty(&why, Unsure::NotFollowed);
 
     // Two lines sent, and one turn: which of them began it is not known. The next one's is.
     held.operator_input(chat, b"go on\r").expect("typed");
-    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(
+        &held,
+        chat,
+        Unsure::SentBeforeAnotherWasTaken,
+    );
 }
 
 #[test]
