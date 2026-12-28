@@ -51,7 +51,9 @@
 //! tip with the record the push rule uses. The same answer says whether the forge deletes the head
 //! once merged (#7848): GitHub's `repository { deleteBranchOnMerge }`, GitLab's
 //! `forceRemoveSourceBranch` and `shouldRemoveSourceBranch`; one it does not give is `None`, which
-//! a carried merge reads as a delete. Not cached, and fail closed: a pull request the forge does not know, a
+//! a carried merge reads as a delete. **It also names the request** (#10647): its number, and the
+//! branch it merges into, GitHub's `baseRefName` and GitLab's `targetBranch`. A merge whose answer
+//! does not say them is held. Not cached, and fail closed: a pull request the forge does not know, a
 //! head repo that is gone (a deleted fork), an answer of another shape and a forge that could not
 //! be reached all answer `None`, and the core refuses the update.
 //!
@@ -107,12 +109,12 @@ const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
 const NUMBER_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
 
 const HEAD_BY_NODE: &str = "query($id: ID!) { node(id: $id) { \
-    ... on PullRequest { headRefName headRefOid headRepository { nameWithOwner } \
-    repository { deleteBranchOnMerge } } } }";
+    ... on PullRequest { number headRefName headRefOid headRepository { nameWithOwner } \
+    baseRefName repository { deleteBranchOnMerge } } } }";
 
 const HEAD_OF_MERGE_REQUEST: &str = "query($path: ID!, $iid: String!) { project(fullPath: $path) { \
     mergeRequest(iid: $iid) { sourceBranch diffHeadSha sourceProject { fullPath } \
-    forceRemoveSourceBranch shouldRemoveSourceBranch } } }";
+    targetBranch forceRemoveSourceBranch shouldRemoveSourceBranch } } }";
 
 const BRANCH_TIP: &str = "query($owner: String!, $name: String!, $ref: String!) { \
     repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid } } } }";
@@ -184,7 +186,7 @@ fn head_by_number(number: u64) -> String {
     format!(
         "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ \
          pullRequest(number: {number}) {{ headRefName headRefOid headRepository {{ nameWithOwner }} \
-         repository {{ deleteBranchOnMerge }} }} }} }}"
+         baseRefName repository {{ deleteBranchOnMerge }} }} }} }}"
     )
 }
 
@@ -441,7 +443,8 @@ impl NodeRepos for ForgeLookup {
             )?;
             let json: serde_json::Value = serde_json::from_str(&answer)
                 .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
-            return merge_request_head_in(&json["data"]["project"]["mergeRequest"]);
+            let head = merge_request_head_in(&json["data"]["project"]["mergeRequest"])?;
+            return Ok(head.map(|head| of_request(head, number)));
         }
         let answer = match pull {
             PullRef::Node(id) => self.ask(request, HEAD_BY_NODE, vec![Field::text("id", id)])?,
@@ -458,12 +461,13 @@ impl NodeRepos for ForgeLookup {
         };
         let json: serde_json::Value = serde_json::from_str(&answer)
             .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
-        let pull = if matches!(pull, PullRef::Node(_)) {
-            &json["data"]["node"]
-        } else {
-            &json["data"]["repository"]["pullRequest"]
-        };
-        head_in(pull)
+        match pull {
+            PullRef::Node(_) => head_in(&json["data"]["node"]),
+            PullRef::Number { number, .. } => {
+                let head = head_in(&json["data"]["repository"]["pullRequest"])?;
+                Ok(head.map(|head| of_request(head, number)))
+            }
+        }
     }
 
     fn branch_tip(
@@ -667,6 +671,21 @@ fn plain_segment(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// A head read by the number of its request, which is that request's.
+fn of_request(head: PullHead, number: u64) -> PullHead {
+    PullHead {
+        number: Some(number),
+        ..head
+    }
+}
+
+/// The branch a request merges into, where the answer names one.
+fn base_in(base: &serde_json::Value) -> Option<String> {
+    base.as_str()
+        .filter(|base| !base.is_empty())
+        .map(str::to_owned)
+}
+
 /// The head a pull request's answer names: its branch and the lower-case repo it is in. `Ok(None)`
 /// where either is missing (a head repo that is gone, a node that is not a pull request).
 fn head_in(pull: &serde_json::Value) -> Result<Option<PullHead>, String> {
@@ -685,6 +704,8 @@ fn head_in(pull: &serde_json::Value) -> Result<Option<PullHead>, String> {
         branch: branch.to_owned(),
         oid: oid.to_owned(),
         deletes_on_merge: pull["repository"]["deleteBranchOnMerge"].as_bool(),
+        number: pull["number"].as_u64().filter(|n| *n > 0),
+        base_ref: base_in(&pull["baseRefName"]),
     }))
 }
 
@@ -721,6 +742,8 @@ fn merge_request_head_in(mr: &serde_json::Value) -> Result<Option<PullHead>, Str
         branch: branch.to_owned(),
         oid: oid.to_owned(),
         deletes_on_merge: merge_request_deletes(mr),
+        number: None,
+        base_ref: base_in(&mr["targetBranch"]),
     }))
 }
 

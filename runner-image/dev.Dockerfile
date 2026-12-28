@@ -47,7 +47,7 @@ USER 0:0
 
 # build-essential (cc, make, the C library's headers) and pkg-config: what purlis's crates'
 # build scripts call (bundled SQLite, ring). curl: what a lane fetches with. xz-utils: to unpack
-# Node's release here. apt asks the archive for a file up to five more times before it fails the
+# Node's release here. unzip: what `tools/story-baselines-pull.mjs` unpacks a run's pictures with. apt asks the archive for a file up to five more times before it fails the
 # build (#5176).
 #
 # The toolchain is the one the repository's `rust-toolchain.toml` names, with its components
@@ -64,7 +64,7 @@ RUN --mount=type=bind,from=dev-programs,target=/dev-programs \
     --mount=type=bind,source=rust-toolchain.toml,target=/toolchain/rust-toolchain.toml \
     apt-get --option Acquire::Retries=5 update \
  && apt-get --option Acquire::Retries=5 install --yes --no-install-recommends \
-      build-essential pkg-config curl xz-utils \
+      build-essential pkg-config curl unzip xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && tar --extract --xz --file /dev-programs/node.tar.xz --directory /usr/local \
       --strip-components=1 --no-same-owner \

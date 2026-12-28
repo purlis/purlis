@@ -7864,14 +7864,32 @@ impl Planes {
                 });
             }));
         }
-        // A pool runner's chats' skill runs, logged in this plane's skill log (SK-20b, #3084).
+        // A pool runner's chats' skill runs, logged in this plane's skill log (SK-20b, #3084), and
+        // what its looks found in their folders, told in this plane's Inbox (#10542).
         {
             let me = Arc::clone(&me);
             chats
                 .sessions()
-                .when_skill_runs_heard(Arc::new(move |pool, run| {
-                    if let Some(held) = me.get().and_then(std::sync::Weak::upgrade) {
-                        held.chats.skill_run_heard(pool, run);
+                .when_runner_lines_heard(Arc::new(move |pool, line| {
+                    use purlis_core::runnerlines::RunnerLine;
+                    let held = me
+                        .get()
+                        .and_then(std::sync::Weak::upgrade)
+                        .ok_or("the project is not open")?;
+                    match line {
+                        RunnerLine::SkillRun(run) => {
+                            held.chats.skill_run_heard(pool, run);
+                            Ok(())
+                        }
+                        RunnerLine::Arrived(found) => {
+                            let name = held.chats.shown_name_of(&found.chat);
+                            crate::arrived::heard(held.root(), pool, name.as_deref(), found)
+                        }
+                        RunnerLine::Missed => crate::arrived::missed(
+                            held.root(),
+                            pool,
+                            &held.chats.sandboxed_on(pool),
+                        ),
                     }
                 }));
         }

@@ -105,6 +105,36 @@ describe("a pool's older runners (#10184)", () => {
     ]);
   });
 
+  it("shows the one being removed at work, and takes no press on any until it is done", async () => {
+    let done: (now: OlderRemoval) => void = () => undefined;
+    mockIPC((cmd, args) => {
+      if (cmd !== "docker_pool_remove_older_runner") return null;
+      asked.push(args);
+      return new Promise<OlderRemoval>((settle) => {
+        done = settle;
+      });
+    });
+    draw(older("builds-1", { state: "stopped" }), older("builds-2", { state: "stopped" }));
+    await press("Remove runner builds-1");
+    await press("Remove runner", await screen.findByRole("alertdialog"));
+    const work = await screen.findByRole("button", { name: "Remove runner builds-1 Working…" });
+    const other = screen.getByRole("button", { name: "Remove runner builds-2" });
+    expect(work).toHaveAttribute("aria-busy", "true");
+    expect(work.querySelector(".spinning")).not.toBeNull();
+    expect(other).toHaveAttribute("aria-disabled", "true");
+    expect(other).not.toHaveAttribute("aria-busy");
+    await userEvent.click(other);
+    await userEvent.click(work);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(asked).toHaveLength(1);
+    done({ state: "removed", left: null });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Remove runner builds-2" })).not.toHaveAttribute(
+        "aria-disabled",
+      ),
+    );
+  });
+
   it("removes nothing on Cancel, and leaves the keyboard on its button", async () => {
     draw(older("builds-old", { state: "draining", chats: 0 }));
     await press("Remove runner builds-old");

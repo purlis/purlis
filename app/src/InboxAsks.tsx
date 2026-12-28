@@ -43,7 +43,15 @@ import { RuleOffer, ruleMadeOf } from "./AskRules";
 import { SecretFillSite } from "./SecretFillNotice";
 import { MergeFacts } from "./MergeFacts";
 import { useViewChanges, VIEW_CHANGES } from "./MergeChanges";
-import { confirmationOf, fallbackConfirm, performingOf, rereadMerge } from "./mergeHold";
+import {
+  CHECKING,
+  confirmationOf,
+  fallbackConfirm,
+  mergingSaid,
+  performingOf,
+  rereadMerge,
+} from "./mergeHold";
+import { WorkingFor } from "./WorkingFor";
 import { Button, ButtonRow, IconButton } from "./ui/button/Button";
 import {
   MessageBody,
@@ -644,6 +652,9 @@ export function Ask({
   const id = useId();
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** **The answer whose press is out, and where it was pressed** (#10789): its button alone says
+   *  it works. One option can stand on the row, in the question it asks once more and as a rule. */
+  const [pressed, setPressed] = useState<{ id: string; at: "row" | "sure" | "rule" }>();
   /** Choose…'s boxes are open under the row, on Trust these clones (R-337). */
   const [choosing, setChoosing] = useState(false);
   /** A held dispatch's brief is open in its card (#9922). */
@@ -760,6 +771,7 @@ export function Ask({
   const trustChosen = (chosen: readonly CloneToVouch[]) => {
     if (busy) return;
     setBusy(true);
+    setPressed(undefined);
     setSaid(undefined);
     void trustEach(plane, chosen)
       .then((refused) => {
@@ -788,6 +800,7 @@ export function Ask({
       // of what the forge says now, and shown once the row does.
       if (busy) return;
       setBusy(true);
+      setPressed({ id: option.id, at: "row" });
       setSaid(undefined);
       void rereadMerge(plane, ask)
         .catch((err: unknown) => ({ refused: String(err), question: undefined }))
@@ -822,6 +835,10 @@ export function Ask({
       return;
     }
     setBusy(true);
+    setPressed({
+      id: option.id,
+      at: asRule ? "rule" : asking?.option.id === option.id ? "sure" : "row",
+    });
     setSaid(undefined);
     // A held dispatch's Approve names its Start (#9606): its card says each step by it.
     const start = ask.answer.via === "runner-dispatch" && option.allows ? mintStartId() : undefined;
@@ -929,6 +946,12 @@ export function Ask({
     </div>
   );
 
+  /** Whether `option`'s button at `at` is the one at work, or off while something else is. */
+  const work = (option: Offered, at: "row" | "sure") => {
+    const pending = busy && pressed?.id === option.id && pressed.at === at;
+    return { pending, unavailable: away && !pending };
+  };
+
   const body =
     ask.source === "dispatch" ? (
       // The dispatch's own Notice, whole: what an Allow is bound to is read before it. Only a
@@ -989,7 +1012,7 @@ export function Ask({
           <ButtonRow className="inbox-answers" role="group" aria-label={`Answers to ${who}`}>
             {shape.offers.map((option) => (
               // Never `disabled` while busy: a disabled button drops the keyboard to the page
-              // (#1700). It says it is busy, and `answer` sends nothing a second time.
+              // (#1700). The one pressed says it works, and `answer` sends nothing a second time.
               <Button
                 key={option.id}
                 // The answer the source suggests is the primary one, in its place (#2241): a
@@ -1001,8 +1024,10 @@ export function Ask({
                   grants(option) ? "grants" : option.preselected === true ? "primary" : "secondary"
                 }
                 className={option.allows ? "inbox-answer allows" : "inbox-answer"}
-                aria-disabled={away || undefined}
-                aria-busy={away || undefined}
+                {...work(option, "row")}
+                pendingSays={
+                  ask.answer.via === "merge-hold" && option.allows ? CHECKING : undefined
+                }
                 aria-expanded={twice && option.allows ? asking?.option.id === option.id : undefined}
                 onPress={() => answerOrAsk(option)}
               >
@@ -1019,13 +1044,13 @@ export function Ask({
             <Button
               variant={grants(asking.option) ? "grants" : "primary"}
               className="inbox-answer allows"
-              aria-disabled={away || undefined}
-              aria-busy={away || undefined}
+              {...work(asking.option, "sure")}
+              pendingSays={ask.answer.via === "merge-hold" ? mergingSaid(asking.said) : undefined}
               onPress={() => answer(asking.option, asking.given)}
             >
               {asking.said}
             </Button>
-            <Button variant="secondary" onPress={() => setAsking(undefined)}>
+            <Button variant="secondary" unavailable={busy} onPress={() => setAsking(undefined)}>
               Cancel
             </Button>
           </ButtonRow>
@@ -1249,6 +1274,7 @@ export function Ask({
             holdsEvery={holdsEveryAnswer(ask)}
             ready={ask.writes == null || ask.writes.kind === "not-shown" || changeDrawn}
             busy={busy}
+            pressed={pressed?.at === "rule" ? undefined : pressed?.id}
             reason={shape.reason}
             mayAct={mayAct}
             confirm={ask.risk?.confirm}
@@ -1280,6 +1306,7 @@ export function Ask({
             ask={ask}
             who={who}
             busy={busy}
+            pressed={pressed?.at === "rule" ? pressed.id : undefined}
             mayAct={mayAct}
             onMake={(option) => answer(option, undefined, "", true)}
           />
@@ -1315,6 +1342,7 @@ export function Ask({
       {(shape.decision ? ask.source === "dispatch" : open) && body !== null && (
         <MessageForm id={`${id}-form`}>{body}</MessageForm>
       )}
+      {busy && starting === undefined && <WorkingFor line />}
       {said !== undefined && (
         <p className="inbox-refused" role="status">
           {said}
@@ -1420,7 +1448,8 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Shown }) {
             size="sm"
             variant={empty ? "quiet" : "primary"}
             aria-label={`Send reply to ${who}`}
-            aria-disabled={empty || undefined}
+            pending={busy}
+            unavailable={empty}
           />
         }
       />
@@ -1497,7 +1526,8 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Shown; task: st
             size="sm"
             variant={empty ? "quiet" : "primary"}
             aria-label={`Send answer to ${task}`}
-            aria-disabled={empty || undefined}
+            pending={sending}
+            unavailable={empty}
           />
         }
       />
@@ -1705,12 +1735,7 @@ function MergeRowFacts({ plane, ask, facts }: { plane: string; ask: Shown; facts
     <>
       <p className="inbox-merge ui-text-secondary">
         <MergeFacts facts={facts} />{" "}
-        <Button
-          variant="link"
-          size="sm"
-          aria-busy={changes.busy || undefined}
-          onPress={changes.view}
-        >
+        <Button variant="link" size="sm" pending={changes.busy} onPress={changes.view}>
           {VIEW_CHANGES}
         </Button>
         {changes.refused !== undefined && ` ${changes.refused}`}

@@ -321,6 +321,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
                 key={`held:${row.key}`}
                 runner={row.runner.runner}
                 pool={row.runner.pool}
+                notCarried={answerOf(asked[row.key])?.not_carried}
                 onDone={() => void rereadDevices()}
               />,
             ]

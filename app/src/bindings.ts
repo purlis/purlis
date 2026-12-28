@@ -9526,6 +9526,11 @@ export type ChatNoticed = {
 	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
 	 */
 	memory_ended: MemoryEndedShown | null,
+	/**
+	 *  **The disk this task works on is almost full** (#9010, `crate::taskdisk`): said on its row
+	 *  and in a Notice on its pane, until the disk has room again. Only a task is told of it.
+	 */
+	disk_full: DiskFullShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -10377,6 +10382,14 @@ export type Disk = {
 	 *  turns off.
 	 */
 	cleared: ClearedSum | null,
+};
+
+/**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
+export type DiskFullShown = {
+	/**  The line, in purlis's words ([`purlis_core::taskdisk::in_window`]). */
+	said: string,
+	/**  When purlis found it so: another fall is another Notice. */
+	at: string,
 };
 
 /**  **The disk each pool's runners hold**, as the use table says it (#3493). */
@@ -14843,6 +14856,33 @@ export type NotASkill = {
 	folder: string,
 	why: string,
 };
+
+/**
+ *  **The chats of a held runner whose conversations could not be carried for one reason**
+ *  (#10753).
+ */
+export type NotCarriedChats = {
+	why: NotCarriedWhy,
+	/**  Their names, as this window's projects have them. */
+	chats: string[],
+	/**  How many more there are that no open project has a record of. */
+	unnamed: number,
+};
+
+/**  **Why a conversation could not be carried to its pool's runner** (#10753). */
+export type NotCarriedWhy = 
+/**  A chat ran on one of the two runners without the sandbox, or may have. */
+{ why: "without_the_sandbox" } | 
+/**  The two runners run as different users. */
+{ why: "another_user" } | 
+/**  opencode's, which only its own import reads. */
+{ why: "opencode" } | 
+/**  The pool's runner does not keep the profile it is of. */
+{ why: "no_profile"; profile: string | null } | 
+/**  The pool's runner has another conversation in its place. */
+{ why: "differs" } | 
+/**  It could not be written there. */
+{ why: "not_written" };
 
 /**
  *  **How a draining runner that cannot be asked came to be so**, as Docker says now, and so what
@@ -20287,6 +20327,11 @@ export type RunnerAsked = {
 	 *  conversations back or discards them ([`purlis_core::pools::DrainLook::Held`], #4633).
 	 */
 	held: boolean,
+	/**
+	 *  **The chats whose conversations keep it held, by why** (#10753), as the last try to carry
+	 *  them found it. Empty where it is not held, or none was tried since the app started.
+	 */
+	not_carried: NotCarriedChats[],
 };
 
 /**  One runner of a project, as the away summary reads it. */

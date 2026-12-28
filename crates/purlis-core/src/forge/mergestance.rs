@@ -44,6 +44,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::enforcement::{self, Family, Mode, RULE_MERGE_HOLD};
+use crate::forge::proxy::Merging;
 
 /// What says how `guards.merge` runs for the chat's project.
 pub trait MergeStance: Send + Sync {
@@ -51,7 +52,9 @@ pub trait MergeStance: Send + Sync {
     fn mode(&self) -> Mode;
 
     /// A merge of `repo` on `host` was forwarded for chat `chat` under `log`: record it.
-    fn forwarded(&self, chat: &str, host: &str, repo: &str);
+    /// `merging` is what the decision came to: [`Merging::Carried`] with the request, its head and
+    /// the vouch it rests on, or [`Merging::NotAMerge`] for auto-merge or the queue undone.
+    fn forwarded(&self, chat: &str, host: &str, repo: &str, merging: &Merging);
 
     /// **Whether merges are held only because this machine has not accepted the project's
     /// policy** (Broken or Waiting; ADR 0130 §7): the committed `[policy]` lets them through and
@@ -70,7 +73,7 @@ impl MergeStance for HoldMerges {
         Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
 }
 
 /// How a forwarded merge is recorded: the chat, and the repo as `host/owner/repo`.
@@ -232,7 +235,7 @@ impl MergeStance for PolicyMergeStance {
         (self.mode)()
     }
 
-    fn forwarded(&self, chat: &str, host: &str, repo: &str) {
+    fn forwarded(&self, chat: &str, host: &str, repo: &str, _: &Merging) {
         // The log's one free field names the repo as `host/owner/repo`: where it happened, never
         // what the request said.
         (self.record)(chat, &format!("{host}/{repo}"));
@@ -278,7 +281,12 @@ mod tests {
                     .push((chat.to_owned(), said.to_owned()))
             },
         );
-        stance.forwarded("chat-a", "github.com", "acme/app");
+        let carried = Merging::Carried {
+            request: 7,
+            head: "1".repeat(40),
+            voucher: None,
+        };
+        stance.forwarded("chat-a", "github.com", "acme/app", &carried);
         assert_eq!(
             *lines.lock().unwrap(),
             [("chat-a".to_owned(), "github.com/acme/app".to_owned())]

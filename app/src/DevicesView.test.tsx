@@ -96,6 +96,7 @@ beforeEach(() => {
       holds: { open: [{ plane: PLANE, session: 2 }], browsers_open: [], chats: 1, browsers: 0 },
       ran_this_week: 9000,
       held: false,
+      not_carried: [],
     },
     "qa/qa": {
       standing: { state: "suspended" },
@@ -105,6 +106,7 @@ beforeEach(() => {
       holds: { open: [], browsers_open: [], chats: 0, browsers: 0 },
       ran_this_week: 3600,
       held: false,
+      not_carried: [],
     },
   };
   disk = {
@@ -449,6 +451,24 @@ describe("DevicesView", () => {
       expect(document.activeElement).toBe(within(notice).getByRole("button", { name: "Discard…" })),
     );
     expect(heldRemoved).toEqual([]);
+  });
+
+  it("names the chats whose conversations could not be carried, and why", async () => {
+    asked = {
+      ...asked,
+      "qa/qa": {
+        ...(asked["qa/qa"] as RunnerAsked),
+        held: true,
+        not_carried: [{ why: { why: "opencode" }, chats: ["Fix the login"], unnamed: 0 }],
+      },
+    };
+    render(<DevicesView />);
+
+    expect(
+      await screen.findByText(
+        /could not carry all its chats' conversations .* Chat Fix the login: opencode keeps/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it("brings a held runner's conversations back on one press, removing nothing itself", async () => {

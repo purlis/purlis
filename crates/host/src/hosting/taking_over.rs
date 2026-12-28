@@ -289,8 +289,10 @@ impl Hosting {
                 }
             }
             // It may outlive this host from here on, and a sweep meanwhile is to leave its route.
-            if let (Some(route), Some(process)) = (&left.begun.route, left.begun.started.process) {
-                self.inner.compose.notes_who_uses_its_route(route, process);
+            let started = &left.begun.started;
+            if let (Some(route), Some(process)) = (&left.begun.route, started.process) {
+                let compose = &self.inner.compose;
+                compose.notes_who_uses_its_route(&started.project_path, route, process);
             }
         } else if confining.is_none() {
             // Its confinement ended before it did, and nothing is to answer where it stood.

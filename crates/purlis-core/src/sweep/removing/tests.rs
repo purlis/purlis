@@ -178,6 +178,38 @@ fn a_gone_folders_record_is_cleared_by_its_path_and_not_by_its_name() {
     }
 }
 
+/// #10781: purlis's notes of its updates go with the folder they are of, and with no other.
+#[test]
+fn a_gone_folders_update_notes_are_forgotten_by_its_path_and_not_by_its_name() {
+    let clears_mine = |plane: &Path| {
+        assert!(worktree::remove(plane, "alpha", "api", "mine", false, false).is_ok());
+    };
+    let clears_deeper = |plane: &Path| {
+        assert!(worktree::let_go_where_gone(plane, "alpha", "api", "deep").is_ok());
+    };
+    for (clears, left) in [
+        (&clears_mine as &dyn Fn(&Path), [false, true]),
+        (&clears_deeper, [true, false]),
+    ] {
+        let (_dir, plane, clone) = a_plane();
+        let folders = two_of_one_name(&plane, &clone);
+        let notes = folders.each_ref().map(|folder| {
+            let git_dir = testgit::run(folder, &["rev-parse", "--absolute-git-dir"]);
+            let notes = crate::pieceupdate::notes_of(&plane, Path::new(git_dir.line().trim()));
+            crate::pieceupdate::note(&plane, &notes, "updated", "a note").unwrap();
+            notes
+        });
+        assert_ne!(notes[0], notes[1]);
+        for folder in &folders {
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+
+        clears(&plane);
+
+        assert_eq!(notes.map(|at| at.exists()), left, "of mine, and of a/mine");
+    }
+}
+
 /// #10556: so is the lock a removal puts on one, and takes off again.
 #[test]
 fn step_seven_locks_the_record_of_its_own_folder_and_not_of_one_of_its_name() {
