@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798449817078,
+  "lastUpdate": 1798452315040,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90258,6 +90258,48 @@ window.BENCHMARK_DATA = {
             "value": 100.859232,
             "unit": "ms",
             "extra": "median of 5 runs: 99.759, 100.321, 100.859, 101.129, 101.627 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ca63b261a679353347cacf9021b1e0ae14a78670",
+          "message": "A phone's new key is kept until the home says what it holds, and other robustness fixes (#10822)\n\n* A phone's new key is kept until the home says what it holds, and other robustness fixes\n\nCorrectness and robustness fixes after #10759 and #10784 (ADR 0136 as amended 2026-12-26):\n\n- A phone forgets a new key only once the home has said, on the link open now, what the phone approves with.\n- A key refused because it waited too long does not count to the three an hour.\n- A key that approves signs only with an unlock, and one iOS finds no more has ended, whenever it was made.\n- A reason iOS gives that the app does not know leaves the phone reading only, and is not called locked.\n- The notice of a new key tries a failed read again, and the list of phones names a new key by its hash.\n- Changing the key is tested through changeKey itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAWFNH4BD8TNF0KBECAQC3E0\nPurlis-Persona: steward\n\n* Story pictures: a new key's short hash in the list of phones, and pair again where Touch ID isn't set up\n\nDrawn by the stories run of #10822.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAWFNH4BD8TNF0KBECAQC3E0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T09:10:25Z",
+          "tree_id": "6178c8e48f8dd3aee6c6ff261c667a3c1309e77b",
+          "url": "https://github.com/purlis/purlis/commit/ca63b261a679353347cacf9021b1e0ae14a78670"
+        },
+        "date": 1798452294102,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.47940249999999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.467, 0.472, 0.479, 0.481, 0.492 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3489525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.291, 16.314, 16.349, 16.549, 16.616 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.590814,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.012, 101.179, 101.591, 101.763, 102.600 ms"
           }
         ]
       }
