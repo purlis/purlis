@@ -9,6 +9,7 @@ use super::*;
 
 use purlis_core::dispatched::{Answered, What};
 use purlis_core::dispatchrecord::{self, Mode, Opening, Outcome, Worktree, waiting_fixture};
+use purlis_core::dispatchtalk::PersonSaid;
 use purlis_core::hookwire::Answer;
 use purlis_core::inboxupdates::{Kind, Update};
 
@@ -682,7 +683,19 @@ fn a_waiting_task_being_cancelled_as_its_asking_chat_ends_is_left_to_its_cancel(
     assert!(kept(&updates).is_empty(), "{:?}", kept(&updates));
 }
 
-/// Both kinds of close land as the person's stop is about to end the task.
+/// The next turn of chat `chat` reads what purlis kept for it, as its prompt's hook does.
+fn its_turn_reads(held: &Held, chat: u32) -> Vec<String> {
+    let said = crate::turnfeed::read_from_person(held, chat);
+    let numbers: Vec<u32> = said.iter().map(PersonSaid::number).collect();
+    held.tasks().ledger().handed_from_person(chat, &numbers);
+    said.iter()
+        .map(purlis_core::dispatchtalk::person_said)
+        .collect()
+}
+
+/// The close lands as the person's stop is about to end the task, and the asking chat reads of it
+/// before the stop goes on: one note is kept for each task, so a second is seen only once the
+/// first was read.
 #[test]
 fn a_task_the_person_closes_as_their_stop_of_it_ends_is_told_of_once() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -698,14 +711,18 @@ fn a_task_the_person_closes_as_their_stop_of_it_ends_is_told_of_once() {
     };
     gate.reached();
     assert!(is_open(&held, task), "its stop has not ended it yet");
-    held.close_chat_by_the_person(task).expect("it closes");
+    closes(&held, task);
+    let read = its_turn_reads(&held, asker);
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert!(read[0].contains("the person closed"), "{read:?}");
+    assert!(words_for(&held, asker).is_empty(), "it has read it");
+
     gate.open();
     stopping.join().expect("the stop ends");
     crate::dispatched::woke_later::settled();
 
     assert!(!is_open(&held, task));
-    let told = told_once(&held, asker);
-    assert!(told.contains("the person closed"), "{told}");
+    assert_eq!(words_for(&held, asker), [""; 0], "told of a second time");
 }
 
 /// Presses a stop of `task` that asks for a report, and answers what it is to carry out.
