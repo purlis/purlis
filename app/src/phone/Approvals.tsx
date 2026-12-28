@@ -37,11 +37,13 @@ export function readsOnlySaid({ unlock, reads_only }: Approval): string | undefi
     case "locked":
       return `${name} is locked, so this phone is reading only. Lock your iPhone and unlock it with its passcode, then try again.`;
     case "not_set_up":
-      return `${name} isn't set up, so this phone is reading only. Set it up in Settings, ${name} & Passcode.`;
+      return `${name} isn't set up, so this phone is reading only. Set it up in Settings, ${name} & Passcode, then pair again.`;
     case "off_for_purlis":
       return `purlis may not use ${name}, so this phone is reading only. Allow it in Settings, purlis.`;
     case "none_here":
       return "This iPhone has no Face ID or Touch ID, so it is reading only. Answer on your computer.";
+    case "unavailable":
+      return `${name} can't be used right now, so this phone is reading only. Leave purlis and open it again, then try again.`;
     case "key_gone":
       return `${unlock === "touch" ? "Your fingerprints" : name} changed on this iPhone, so it is reading only. Pair it again to answer from it.`;
     case "no_key":

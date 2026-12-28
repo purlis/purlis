@@ -69,6 +69,7 @@ fn holding(approves: Approves) -> Snapshot {
 
 const REACHED: Going = Going {
     reached: true,
+    told: true,
     giving: false,
     acting: false,
 };
@@ -375,6 +376,66 @@ async fn a_lost_answer_to_the_step_ends_with_the_same_key_on_each_side() {
     assert!(!keys.forget_next && !keys.forget_signing, "{keys:?}");
 }
 
+/// The answer to the step is lost and the action given up, then the phone links again and goes on
+/// from what it had: the home's other news comes first, in a read of its own.
+#[tokio::test]
+async fn a_new_key_is_kept_until_the_link_open_now_says_what_the_home_holds() {
+    for (waiting, is_forgotten) in [(Some(name(&next_key())), false), (None, true)] {
+        let identity = Arc::new(home_identity());
+        let client = client(&identity);
+        let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+        let first_identity = identity.clone();
+        let first = tokio::spawn(async move {
+            let mut io = showing(home_end, &first_identity, old_key(None)).await;
+            read_the_step(&mut io).await;
+        });
+        carry(&client, &mut phone_end, connected(&client), linked).await;
+        let (_, step) = given(&client);
+        carry(&client, &mut phone_end, step, |_| false).await;
+        first.await.unwrap();
+        client.age_pending(Duration::from_secs(6 * 60));
+        assert!(acted_of(&client.tick().events).is_some(), "the action is given up");
+
+        let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+        let (go_on, goes_on) = tokio::sync::oneshot::channel::<()>();
+        let second_identity = identity.clone();
+        let holds = old_key(waiting.clone());
+        let second = tokio::spawn(async move {
+            let mut io = let_in_speaking(home_end, &second_identity, 10)
+                .await
+                .expect("proved");
+            let FromClient::Follow(follow) = read_frame(&mut io).await else {
+                panic!("the phone follows first");
+            };
+            assert!(follow.since.is_some(), "it goes on from what it had");
+            let news = FromHome::Change(Box::new(Change {
+                epoch: EPOCH.into(),
+                revision: 8,
+                now: 1_010,
+                moved: Moved::Chat(Box::new(chat())),
+            }));
+            write_frame(&mut io, &news).await;
+            goes_on.await.unwrap();
+            write_frame(&mut io, &change(holds)).await;
+            io
+        });
+        carry(&client, &mut phone_end, connected(&client), linked).await;
+        assert!(client.reached());
+        let keys = client.keys(both());
+        assert!(!keys.forget_next, "only other news has come: {keys:?}");
+        assert!(!keys.forget_signing, "{keys:?}");
+
+        go_on.send(()).unwrap();
+        let holds = old_key(waiting);
+        carry(&client, &mut phone_end, ClientStep::default(), |seen| {
+            shows(seen, &holds)
+        })
+        .await;
+        assert_eq!(client.keys(both()).forget_next, is_forgotten, "{holds:?}");
+        drop(second.await.unwrap());
+    }
+}
+
 #[tokio::test]
 async fn a_key_the_phone_lost_is_reported_once_and_with_no_signature() {
     let identity = Arc::new(home_identity());
@@ -475,6 +536,7 @@ fn an_old_key_past_its_day_is_deleted_while_the_new_one_waits_on() {
 fn no_key_is_deleted_on_what_a_link_that_is_over_said() {
     let away = Going {
         reached: false,
+        told: false,
         ..REACHED
     };
     for approves in [old_key(None), nothing(None), by_key(&next_key())] {
@@ -501,9 +563,10 @@ fn each_reason_to_read_only_is_told_apart() {
         (BiometryStands::NotSetUp, Some(ReadsOnly::NotSetUp)),
         (BiometryStands::OffForPurlis, Some(ReadsOnly::OffForPurlis)),
         (BiometryStands::NoneHere, Some(ReadsOnly::NoneHere)),
+        (BiometryStands::Unavailable, Some(ReadsOnly::Unavailable)),
     ] {
         assert_eq!(said(&ours, &held, stands, false), reason, "{stands:?}");
-        // The old key too: the phone asks for no passcode in place of Face ID.
+        // The old key too: the phone asks for Face ID or Touch ID to sign with it.
         assert_eq!(said(&old_key(None), &held, stands, false), reason, "{stands:?}");
     }
     let ready = BiometryStands::Ready;

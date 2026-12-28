@@ -290,6 +290,18 @@ describe("a phone's new key", () => {
     expect(within(page).queryByRole("group", { name: "New key from Sam's iPhone" })).toBeNull();
   });
 
+  it("is named in its row by the start of its hash", async () => {
+    const key = "3f9a12bc45de".padEnd(64, "0");
+    now = {
+      ...now,
+      route: ON,
+      phones: [{ ...WAITING, waiting_key: { key, with: "face_id", given_at: at(0, 5) } }],
+    };
+    const { row } = await inTheList();
+    expect(within(row).getByText("3f9a12bc45de")).toBeVisible();
+    expect(row).not.toHaveTextContent(key);
+  });
+
   it("is dropped by Don't use it, and the phone approves as it did", async () => {
     now = { ...now, route: ON, phones: [WAITING] };
     const { page, row } = await inTheList();
