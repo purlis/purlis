@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798428783952,
+  "lastUpdate": 1798432322000,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89754,6 +89754,48 @@ window.BENCHMARK_DATA = {
             "value": 101.449824,
             "unit": "ms",
             "extra": "median of 5 runs: 100.544, 101.295, 101.450, 102.186, 102.320 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ecac935b9ff0a892c848b21f5b37389384060c39",
+          "message": "C1-01: The merge decision says what it came to, and its one read of the head names the request and its base (#10647) (#10764)\n\n* C1-01, the tests alone: a merge's one head read names its request and base, and the held words\n\nRed on main: the read names neither the request's number nor its base, a merge\nwhose read does not say them is carried, another's head is not said by its\nrequest, every held sentence speaks of deleting the head, and the words have no\nfile the vocabulary check can read.\n\nPart of #10500, #10647.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE5M5SQEMS5AVFT1EJ8AV4\nPurlis-Persona: steward\n\n* C1-01: the merge decision says what it came to, and its read of the head names the request and its base\n\ndecide_merging answers a Merging beside its decision: NotAMerge, Carried with\nthe request, its pinned head and the vouch it rests on, Held by a rule, or\nRefused with the words the chat is told. The route asks nobody about a Refused\none, and hands Carried on to MergeStance::forwarded. The order the conditions\nare read in is written on the type.\n\nThe one read of the head also asks for the request's number and its base, and a\nmerge whose read does not say them is held. A head another chat owns is said by\nits request, and only the rules about deleting a head speak of deletion. The\nwords live in one file, whose vocabulary a tools test reads.\n\nFixes #10647. Part of #10500.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE5M5SQEMS5AVFT1EJ8AV4\nPurlis-Persona: steward\n\n* C1-01: the refused merge's test takes GitHub's plain REST refusal as one\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE5M5SQEMS5AVFT1EJ8AV4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T02:33:24Z",
+          "tree_id": "25a12e6485268f7c8d04aa8db2dca1be28eee407",
+          "url": "https://github.com/purlis/purlis/commit/ecac935b9ff0a892c848b21f5b37389384060c39"
+        },
+        "date": 1798432304183,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35517950000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.345, 0.350, 0.355, 0.365, 0.375 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.464892499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.328, 16.369, 16.465, 16.589, 16.677 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.1558815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.847, 100.969, 101.156, 101.342, 102.717 ms"
           }
         ]
       }
