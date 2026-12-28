@@ -7,12 +7,25 @@
 //! **The binary decides whether a project may open, and the host holds what it says is open.** A
 //! project this host is the home of is held with no window, and past any grace period.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use purlis_session_protocol::session::AtHome;
 
+/// What became of taking a project off the list ([`Homes::leave`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    /// The project's root: as it was kept, where it was on the list, else as its folder says now.
+    pub root: PathBuf,
+    /// Whether it was on the list, and is off it now; or why the list stays as it was.
+    pub was: Result<bool, String>,
+}
+
 /// What keeps the projects a host is the home of, and says whether each may open.
 pub trait Homes: Send + Sync + 'static {
+    /// Whether this host is the one home on this machine, which it is from the first time this
+    /// says so until it ends. False while a host of another version is, whose chats' hooks are
+    /// heard at the very sockets this one would take; or why it can be none.
+    fn is_the_home(&self) -> Result<bool, String>;
     /// Each project this host is the home of, in the order they were kept, and whether it may
     /// open as it is on this disk now ([`purlis_session_protocol::session::HomeStands::Closed`]
     /// where it may not), or why they cannot be told.
@@ -21,6 +34,6 @@ pub trait Homes: Send + Sync + 'static {
     /// first is neither kept nor opened, and says what is asked; `approving` is that ask's
     /// digest, sent back as the person's yes.
     fn open(&self, path: &Path, approving: Option<&str>) -> Result<AtHome, String>;
-    /// This host is the home of the project at `path` no more: whether it was.
-    fn leave(&self, path: &Path) -> Result<bool, String>;
+    /// This host is the home of the project at `path`, or that `path` is in, no more.
+    fn leave(&self, path: &Path) -> Left;
 }

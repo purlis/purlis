@@ -122,7 +122,7 @@ impl Hosting {
         let said = PathBuf::from(&path);
         let _turn = self.inner.homes_turn.lock().await;
         let was = self
-            .asks_its_homes(path, |homes, path| homes.leave(path))
+            .asks_its_homes(path, |homes, path| homes.leave(path).was)
             .await?;
         let resolved = std::fs::canonicalize(&said).unwrap_or(said);
         let (left, gone) = {

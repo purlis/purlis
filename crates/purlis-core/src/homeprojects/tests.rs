@@ -152,7 +152,7 @@ fn a_device_opens_a_project_at_home_with_its_yes_to_what_it_was_shown() {
     assert_eq!(kept(&config).unwrap(), std::slice::from_ref(&one));
     assert_eq!(homes.kept().unwrap(), [opened]);
 
-    assert!(homes.leave(&one.path).unwrap());
+    assert_eq!(homes.leave(&one.path).was, Ok(true));
     assert_eq!(kept(&config).unwrap(), []);
 }
 
@@ -182,4 +182,78 @@ fn a_paired_runner_is_the_home_of_no_project() {
             "{kept:?}"
         );
     }
+}
+
+#[test]
+fn a_project_is_left_by_a_folder_in_it_or_by_the_path_it_was_kept_by() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let one = a_project(&dir.path().join("project"));
+    let homes = homes(&config, Ok(false));
+    let sub = one.path.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+
+    keep(&config, &one).unwrap();
+    let left = homes.leave(&sub);
+    assert_eq!((left.root, left.was), (one.path.clone(), Ok(true)));
+    assert_eq!(kept(&config).unwrap(), []);
+    assert_eq!(homes.leave(&sub).was, Ok(false));
+
+    // Its folder moved, and a link is in its place.
+    keep(&config, &one).unwrap();
+    let moved = one.path.with_file_name("moved");
+    std::fs::rename(&one.path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &one.path).unwrap();
+    let left = homes.leave(&one.path);
+    assert_eq!((left.root, left.was), (one.path.clone(), Ok(true)));
+
+    // A list that cannot be read still says which project was meant.
+    std::fs::write(list(&config), "not json").unwrap();
+    let left = homes.leave(&moved.join("sub"));
+    assert_eq!(left.root, moved);
+    left.was.unwrap_err();
+}
+
+#[test]
+fn one_host_at_a_time_is_the_home_on_a_machine() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let one = a_project(&dir.path().join("project"));
+    approve(&config, &one);
+    let (old, new) = (homes(&config, Ok(false)), homes(&config, Ok(false)));
+
+    assert_eq!(old.is_the_home(), Ok(true));
+    assert_eq!(old.open(&one.path, None).unwrap().stands, HomeStands::Open);
+    assert_eq!(new.is_the_home(), Ok(false));
+    let why = new.open(&one.path, None).unwrap_err();
+    assert!(why.contains("another version"), "{why}");
+    assert!(
+        matches!(&new.kept().unwrap()[..], [AtHome { stands: HomeStands::Closed { why }, .. }]
+            if why.contains("another version")),
+    );
+    new.leave(&one.path).was.unwrap_err();
+    assert_eq!(kept(&config).unwrap(), std::slice::from_ref(&one));
+
+    drop(old);
+    assert_eq!(new.is_the_home(), Ok(true));
+    assert_eq!(new.kept().unwrap()[0].stands, HomeStands::Open);
+}
+
+#[test]
+fn a_list_is_never_written_longer_than_it_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let long = |n: usize| Kept {
+        project: "01J0000000000000000000000A".into(),
+        path: PathBuf::from(format!("/{n}/{}", "a".repeat(8000))),
+    };
+    let refused = (0..20).find(|n| keep(&config, &long(*n)).is_err());
+    let held = kept(&config).expect("what was kept is still read");
+    assert_eq!(
+        Some(held.len()),
+        refused,
+        "each one kept but the one too many"
+    );
 }

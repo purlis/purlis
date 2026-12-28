@@ -1,8 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! A host that is the home of a project opens it as it starts and holds it with no window, past
-//! any grace period (#10618, ADR 0134). Whether a project may open is the binary's to say: a
+//! A host that is the home of a project opens it as it starts and holds it with no window
+//! (#10618, ADR 0134). Whether a project may open is the binary's to say: a
 //! stand-in here, and `purlis_core::homeprojects` in `purlis serve`, tested in `purlis-cli`.
 
 #![cfg(unix)]
@@ -11,8 +11,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use purlis_host::standin::StandIns;
-use purlis_host::{Channel, Compose, HandOn, Hear, Homes, Hosting, ToCompose};
+use purlis_host::standin::{Savers, StandIns};
+use purlis_host::{Channel, Compose, HandOn, Hear, Homes, Hosting, Left, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
@@ -24,7 +24,7 @@ use tokio::io::duplex;
 use tokio::task::JoinHandle;
 
 const PROJECT: &str = "01J9PRJCT00000000000000000";
-const GRACE: Duration = Duration::from_millis(300);
+const AFTER: Duration = Duration::from_millis(300);
 const PATIENCE: Duration = Duration::from_secs(5);
 
 static HELD: std::sync::LazyLock<Credentials> =
@@ -77,6 +77,10 @@ struct Keeps(Arc<Mutex<Kept>>);
 struct Kept {
     list: Vec<String>,
     approved: Vec<String>,
+    /// The list cannot be read.
+    unreadable: bool,
+    /// A host of another version is the home.
+    another_is_the_home: bool,
 }
 
 const DIGEST: &str = "what-it-contributes";
@@ -90,13 +94,21 @@ fn at_home(path: &str, stands: HomeStands) -> AtHome {
 }
 
 impl Homes for Keeps {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(!self.0.lock().unwrap().another_is_the_home)
+    }
+
     fn kept(&self) -> Result<Vec<AtHome>, String> {
         let kept = self.0.lock().unwrap();
         Ok(kept
             .list
             .iter()
             .map(|path| {
-                let stands = if kept.approved.contains(path) {
+                let stands = if kept.another_is_the_home {
+                    HomeStands::Closed {
+                        why: "another version is the home".into(),
+                    }
+                } else if kept.approved.contains(path) {
                     HomeStands::Open
                 } else {
                     HomeStands::Closed {
@@ -130,12 +142,20 @@ impl Homes for Keeps {
         Ok(at_home(&path, HomeStands::Open))
     }
 
-    fn leave(&self, path: &Path) -> Result<bool, String> {
-        let path = path.display().to_string();
+    /// As the core's: by the path as it was said, then by the project that path is in now.
+    fn leave(&self, path: &Path) -> Left {
         let mut kept = self.0.lock().unwrap();
-        let had = kept.list.len();
-        kept.list.retain(|one| *one != path);
-        Ok(kept.list.len() != had)
+        let on_the_list = kept.list.iter().find(|one| path.starts_with(one)).cloned();
+        let root = on_the_list.clone().map_or(path.to_owned(), Into::into);
+        if kept.unreadable {
+            let was = Err("the list could not be read".into());
+            return Left { root, was };
+        }
+        kept.list.retain(|one| Some(one) != on_the_list.as_ref());
+        Left {
+            root,
+            was: Ok(on_the_list.is_some()),
+        }
     }
 }
 
@@ -143,6 +163,7 @@ struct Home {
     hosting: Hosting,
     runs: StandIns,
     channels: Channels,
+    savers: Savers,
     keeps: Keeps,
     _project: tempfile::TempDir,
     path: String,
@@ -157,11 +178,18 @@ fn a_home() -> Home {
 fn a_home_asking(homes: impl Homes, keeps: Keeps) -> Home {
     let (runs, channels) = (StandIns::default(), Channels::default());
     let project = tempfile::tempdir().unwrap();
-    let path = std::fs::canonicalize(project.path()).unwrap();
+    let path = std::fs::canonicalize(project.path())
+        .unwrap()
+        .join("project");
+    std::fs::create_dir(&path).unwrap();
+    let savers = Savers::default();
     Home {
-        hosting: Hosting::hearing_with(Echo, runs.clone(), channels.clone()).being_home_with(homes),
+        hosting: Hosting::hearing_with(Echo, runs.clone(), channels.clone())
+            .saving_with(savers.clone())
+            .being_home_with(homes),
         runs,
         channels,
+        savers,
         keeps,
         _project: project,
         path: path.display().to_string(),
@@ -245,27 +273,19 @@ async fn goes(on: Client, serving: JoinHandle<()>) {
 }
 
 #[tokio::test]
-async fn a_home_opens_its_project_as_it_starts_and_runs_its_chat_past_the_grace_period() {
+async fn a_home_opens_its_project_as_it_starts_and_its_chat_goes_on_with_nobody_linked() {
     let home = a_home().started_with_its_project();
     assert_eq!(home.channels.open(), 1, "held with nobody linked");
 
     // A device that never holds the project starts a chat in it, and goes.
     let (device, serving) = home.linked_until_it_ends().await;
     starts(&device).await.expect("it starts at home");
-    let lives = {
-        let hosting = home.hosting.clone();
-        tokio::spawn(async move {
-            hosting
-                .while_a_window_may_come_back(GRACE, std::future::pending())
-                .await;
-        })
-    };
     goes(device, serving).await;
-    tokio::time::sleep(GRACE * 3).await;
 
     assert!(!home.runs.last().seen().stopped, "its chat goes on");
     assert_eq!(home.channels.open(), 1, "and it is heard");
-    assert!(!lives.is_finished(), "and its host goes on");
+    let device = home.linked().await;
+    assert_eq!(device.list().await.unwrap()[0].state, "running");
 }
 
 #[tokio::test]
@@ -371,6 +391,9 @@ struct KeptAndWaiting {
 }
 
 impl Homes for KeptAndWaiting {
+    fn is_the_home(&self) -> Result<bool, String> {
+        self.keeps.is_the_home()
+    }
     fn kept(&self) -> Result<Vec<AtHome>, String> {
         self.keeps.kept()
     }
@@ -380,7 +403,7 @@ impl Homes for KeptAndWaiting {
         self.goes_on.lock().unwrap().recv().unwrap();
         opened
     }
-    fn leave(&self, path: &Path) -> Result<bool, String> {
+    fn leave(&self, path: &Path) -> Left {
         self.keeps.leave(path)
     }
 }
@@ -426,4 +449,111 @@ fn a_project_left_while_it_is_being_opened_is_not_held() {
             assert!(home.keeps.0.lock().unwrap().list.is_empty());
             assert_eq!(home.channels.open(), 0, "off the list, so held no more");
         });
+}
+
+/// `on` asks for this host to be the home of the project at `path` no more.
+async fn leaves(on: &Client, path: &str) -> Result<(), String> {
+    on.call(Command::LeaveHome { path: path.into() })
+        .await
+        .map(|answered| assert!(matches!(answered, Answer::Done)))
+        .map_err(|why| why.to_string())
+}
+
+#[tokio::test]
+async fn a_project_left_by_a_folder_in_it_is_held_no_more() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    let sub = Path::new(&home.path).join("sub");
+    std::fs::create_dir(&sub).unwrap();
+
+    leaves(&device, sub.to_str().unwrap()).await.unwrap();
+
+    assert!(home.projects(&device).await.is_empty());
+    assert_eq!(home.channels.open(), 0, "off the list, so held no more");
+}
+
+#[tokio::test]
+async fn a_project_whose_folder_moved_and_is_a_link_now_is_left_by_the_path_it_was_kept_by() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    let moved = Path::new(&home.path).with_file_name("moved");
+    std::fs::rename(&home.path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &home.path).unwrap();
+
+    leaves(&device, &home.path).await.unwrap();
+
+    assert_eq!(home.channels.open(), 0, "off the list, so held no more");
+}
+
+#[tokio::test]
+async fn a_project_left_while_the_list_cannot_be_read_is_held_no_more_and_the_error_is_said() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    home.keeps.0.lock().unwrap().unreadable = true;
+
+    let why = leaves(&device, &home.path).await.unwrap_err();
+
+    assert!(why.contains("could not be read"), "{why}");
+    assert!(why.contains("held here no more"), "{why}");
+    assert_eq!(home.channels.open(), 0);
+}
+
+#[tokio::test]
+async fn a_project_nobody_holds_once_its_home_left_it_is_saved_no_more() {
+    let home = a_home().started_with_its_project();
+    let (window, serving) = home.linked_until_it_ends().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+    window
+        .call(Command::StartSaving {
+            project: PROJECT.into(),
+        })
+        .await
+        .unwrap();
+    goes(window, serving).await;
+    assert_eq!(
+        home.savers.running(),
+        1,
+        "a window that ends leaves it saved"
+    );
+
+    let device = home.linked().await;
+    leaves(&device, &home.path).await.unwrap();
+
+    assert_eq!(home.savers.running(), 0);
+}
+
+#[tokio::test]
+async fn an_old_versions_host_that_is_a_home_stops_once_no_chat_runs_in_it() {
+    let home = a_home().started_with_its_project();
+    let stops = |newer: bool| {
+        tokio::time::timeout(
+            AFTER * 10,
+            home.hosting.until_superseded_and_idle(AFTER, move || newer),
+        )
+    };
+    stops(false)
+        .await
+        .expect_err("nothing newer is installed: it stays the home");
+
+    stops(true).await.expect("it makes way for the newer one");
+}
+
+#[tokio::test]
+async fn a_host_opens_its_projects_once_the_other_versions_host_is_the_home_no_more() {
+    let home = a_home();
+    home.keeps.0.lock().unwrap().another_is_the_home = true;
+    let home = home.started_with_its_project();
+    assert_eq!(home.channels.open(), 0, "the other one hears its chats");
+
+    home.keeps.0.lock().unwrap().another_is_the_home = false;
+
+    tokio::time::timeout(PATIENCE, async {
+        while home.channels.open() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it opens them, asked by nobody");
+    let device = home.linked().await;
+    assert_eq!(home.projects(&device).await[0].stands, HomeStands::Open);
 }

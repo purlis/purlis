@@ -16,6 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use purlis_host::Left;
 use purlis_session_protocol::session::{AtHome, HomeStands};
 use serde::{Deserialize, Serialize};
 
@@ -175,6 +176,10 @@ impl Homes {
 }
 
 impl purlis_host::Homes for Homes {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+
     fn kept(&self) -> Result<Vec<AtHome>, String> {
         let projects = kept(&self.config)?;
         // Asked only where there is one to open: a runner that keeps none has nothing to say.
@@ -225,14 +230,17 @@ impl purlis_host::Homes for Homes {
         Ok(said(&one, HomeStands::Open))
     }
 
-    fn leave(&self, path: &Path) -> Result<bool, String> {
-        // One whose folder is gone, or is a link now, is taken off by the path it was kept by.
-        if forget(&self.config, path)? {
-            return Ok(true);
-        }
-        match projectgate::project_at(path) {
-            Ok(root) => forget(&self.config, &root),
-            Err(_) => Ok(false),
+    fn leave(&self, path: &Path) -> Left {
+        let was = forget(&self.config, path).and_then(|was| {
+            // One whose folder is gone, or is a link now, is taken off by the path it was kept by.
+            match projectgate::project_at(path) {
+                Ok(root) if !was => forget(&self.config, &root),
+                _ => Ok(was),
+            }
+        });
+        Left {
+            root: path.to_path_buf(),
+            was,
         }
     }
 }
