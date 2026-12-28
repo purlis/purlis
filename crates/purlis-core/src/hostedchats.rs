@@ -101,6 +101,15 @@ pub fn ran_on(root: &Path, number: u32) {
     running_on().insert((root.to_path_buf(), number));
 }
 
+/// Whether chat `number` of the project at `root` runs in a sandbox, as far as this host knows:
+/// it composed it so, or took it back so from the last host.
+pub fn is_sandboxed(root: &Path, number: u32) -> bool {
+    let this = (root.to_path_buf(), number);
+    // Each lock on its own: [`record`] takes them one after the other.
+    let composed = held().contains_key(&this);
+    composed || running_on().contains(&this)
+}
+
 /// Whether chat `number` of the project at `root` is one [`ran_on`] said.
 pub fn is_running_on(root: &Path, number: u32) -> bool {
     running_on().contains(&(root.to_path_buf(), number))

@@ -193,13 +193,17 @@ impl RunnerLog {
         true
     }
 
-    /// The runner's lines after `after` up to `resumes_at` are not there to read.
-    pub fn missed(&mut self, device: &str, resumes_at: u64) {
+    /// The runner's lines after `after` up to `resumes_at` are not there to read. Answers the
+    /// `seq` of the last of them, where any is one this had not read.
+    pub fn missed(&mut self, device: &str, resumes_at: u64) -> Option<u64> {
         if self.device.as_deref() != Some(device) {
-            return;
+            return None;
         }
         self.missed = true;
-        self.cursor = self.cursor.max(resumes_at.saturating_sub(1));
+        let last = resumes_at.saturating_sub(1);
+        let unread = last > self.cursor;
+        self.cursor = self.cursor.max(last);
+        unread.then_some(last)
     }
 
     /// Some of the runner's lines were let go of before anything read them (#4219): said, as a

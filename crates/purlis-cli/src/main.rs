@@ -1392,14 +1392,7 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                         },
                         // On a runner only the browser engine may make namespaces (D-2050-25).
                         serve_terminals(units),
-                        // Each held project's hooks, heard as the window's own host hears them
-                        // (#2447), and what its chats queued for the app carried to it, since
-                        // the window does not read this disk (#4804).
-                        purlis_core::hookchannel::HookChannels::keeping(log.clone())
-                            .carrying_dispatch_messages()
-                            .recording_turns_here()
-                            // And its chats share the runner's memory (#10429).
-                            .sharing_memory(),
+                        hooks_heard_here(log.clone()),
                         Confines {
                             outlived: as_a_service && cfg!(target_os = "linux"),
                         },
@@ -7045,6 +7038,22 @@ mod serve_tests;
 #[cfg(test)]
 #[path = "main/tests/briefing_words.rs"]
 mod briefing_word_tests;
+
+/// **What hears the hooks of each project `purlis serve` holds**, writing in `log`.
+fn hooks_heard_here(
+    log: purlis_core::hookchannel::EventLog,
+) -> purlis_core::hookchannel::HookChannels {
+    // Each held project's hooks, heard as the window's own host hears them (#2447), and what its
+    // chats queued for the app carried to it, since the window does not read this disk (#4804).
+    purlis_core::hookchannel::HookChannels::keeping(log)
+        .carrying_dispatch_messages()
+        .recording_turns_here()
+        // What appeared in a sandboxed chat's folders, looked for here and read by the window
+        // from this host's event log (#10542).
+        .looking_at_folders()
+        // And its chats share the runner's memory (#10429).
+        .sharing_memory()
+}
 
 /// **What a turn's end tells the app it said**, from its `Stop` hook's `payload`: its last message,
 /// and for a judge of a grade its answer, which has to come back whole (SK-55).
