@@ -135,9 +135,7 @@ function OlderChatsTable({
               <Button
                 variant="grants"
                 aria-label={`Show on phones: ${one.name}`}
-                // Never as at work: that is announced by a label naming this button, which goes with its
-                // row. The line under the list says what came of the press.
-                onPress={() => void onShow(one)}
+                onPress={() => onShow(one)}
               >
                 Show on phones
               </Button>
