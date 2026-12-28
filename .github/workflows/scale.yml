@@ -49,21 +49,23 @@ jobs:
   measure:
     name: scale (${{ matrix.os }}, evidence only)
     # On a usual macOS runner about half an hour of builds, a quarter of generation, the hook and
-    # recall, and three app launches. A slow one takes four times as long to build (below), so the
-    # job has room for every step at its slowest.
-    timeout-minutes: 300
+    # recall, and three app launches. A slow one takes up to seven times as long to build (below),
+    # so the job has room for both builds at their whole limits and every other step at the slowest
+    # seen (below), about 320 min: an app build that is cut off leaves time for the hook, recall
+    # and git rows. All the steps' limits added up are more than the job's.
+    timeout-minutes: 330
     # Each step has its own bound as well, so a step that hangs gives the runner back within its
-    # own minutes, not the job's five hours (#5881). Each is at least about twice the slowest of
-    # 25 green runs per system on 2026-11-07 and 08 (macOS / Linux): checkout 53 / 39 s, npm ci
-    # 74 / 46 s, the release binaries 21 / 12 min, the project 14 / 2 min, the app 40 / 20 min,
+    # own minutes, not the job's five and a half hours (#5881). Each is at least about twice the
+    # slowest of 25 green runs per system on 2026-11-07 and 08 (macOS / Linux): checkout 53 / 39 s,
+    # npm ci 74 / 46 s, the release binaries 21 / 12 min, the project 14 / 2 min, the app 40 / 20 min,
     # the hook and recall 33 / 14 min (on #5672's diagnostic branches; about 6 / 2 min otherwise),
     # the window 9.4 / 1.7 min, each chat-events run 102 / 74 s.
     #
-    # The two builds have more (#10593), as macOS runners differ by four times: a fast one takes
-    # 8 min for the binaries and 19 for the app, a slow one 34 min or more and 75 or more. With
-    # limits of 40 and 75 min, 34 of the 49 nights to 2026-12-26 were cut off and gave no macOS
-    # row. So the binaries have 75 min and the app 150, about twice what a slow runner was seen to
-    # take.
+    # The two builds have more (#10593), as macOS runners differ by up to seven times: a fast one
+    # takes 8 min for the binaries and 19 for the app, and the slowest one that finished took 48
+    # and 131 (run 52094612766). With limits of 40 and 75 min, 34 of the 49 nights to 2026-12-26
+    # were cut off and gave no macOS row. So the binaries have 75 min and the app 180. GitHub ends
+    # a job at 360 min.
     permissions:
       contents: read
     strategy:
@@ -141,23 +143,26 @@ jobs:
           git -C "$PURLIS_SCALE_PLANE" -c user.name="scale run" -c user.email=scale@purlis.invalid \
             commit -q -m "The generated project"
           echo "PURLIS_SCALE_WORKSPACES=$(node -p 'require("./generated.json").workspaces')" >> "$GITHUB_ENV"
-      # Before the app is built, which these rows do not need (#10593): on a slow macOS runner that
-      # build was cut off, and took the hook, recall and git rows with it. The project was written
-      # just now, so the disk may still be writing it out: `tools/scale-run.mjs` waits for it to go
-      # quiet before it times the index row, and the row says how long it waited and whether the
-      # disk did go quiet (#5672).
-      - name: The hook, recall and one git standing look
-        timeout-minutes: 60
-        run: node tools/scale-run.mjs --project "$PURLIS_SCALE_PLANE" --os "$OS_WORD" --out scale-rows.jsonl
       # The `e2e` feature puts WebdriverIO's embedded WebDriver server inside the app; it is in no
       # build anyone is given. Release, with no bundle, as the timings need.
       - name: The app, in release, for the window's measurements
         id: built
-        timeout-minutes: 150
-        # The window's rows do not wait on the ones above: a broken hook leaves them measured.
-        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        timeout-minutes: 180
         run: npx tauri build --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json
         working-directory: app
+      # After the app build, which these rows do not need, so the disk has the build's length to
+      # write the project out before the index row: `tools/scale-run.mjs` then waits for it to go
+      # quiet as well, and the row says how long it waited and whether it did (#5672). In both
+      # macOS runs with this step before the build (#10593, runs 52068982221 and 52094612766) the
+      # disk was still busy, at 12 to 99 MB/s, for the whole 5 minute wait, and the index row was
+      # 62 and 64 s; on the six latest nights with it after, the disk was quiet within 17 s and the
+      # row was 14 to 24 s. What was writing is not known. The step also runs when the app build fails or
+      # reaches its limit, so a slow runner still gives these rows; the failed build keeps the job
+      # red.
+      - name: The hook, recall and one git standing look
+        timeout-minutes: 60
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        run: node tools/scale-run.mjs --project "$PURLIS_SCALE_PLANE" --os "$OS_WORD" --out scale-rows.jsonl
       # Each window run is its own app launch: WebdriverIO keeps one app for a run, and the two
       # chat-event runs differ in the app's environment. Each runs even if one before it broke.
       - name: The window on the project, its sidebar answer, watcher setup and idle CPU
