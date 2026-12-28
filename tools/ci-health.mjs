@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +27,7 @@ import {
   JOB_WORKFLOWS,
   OVER,
   ciJobs,
+  jobIdOf,
   overBudget,
   overReleaseBudget,
   parseBudgets,
@@ -433,6 +435,157 @@ export function planBudgetTickets(over, issues) {
   return { create };
 }
 
+/** The workflows whose nightlies are watched (#10588), each with its file, which names its jobs. */
+export const NIGHTLY_WORKFLOWS = Object.fromEntries(
+  ["ci", "stress", "scale"].map((name) => [name, join(dirname(CI_FILE), `${name}.yml`)]),
+);
+
+/** The jobs whose red already files an issue of its own: `remote-faults-notice` in `ci.yml` speaks for all four. */
+const OWN_ISSUE = { ci: ["remote-parity-build", "remote-parity-routes", "remote-parity-faults", "remote-parity"] };
+
+/**
+ * What one job of a nightly says: `red` for a failure or its own time limit, `clean` for a pass, and
+ * `none` for a job skipped, cancelled by anything else, or whose runner went away under it.
+ */
+function partVerdict(job) {
+  if (job.conclusion === "success") return "clean";
+  if (job.conclusion === "cancelled") return job.overLimit ? "red" : "none";
+  return RED.includes(job.conclusion) && !job.lostRunner ? "red" : "none";
+}
+
+/**
+ * The jobs of the scheduled runs `runs` (`readNightlies`), whatever each run concluded, as
+ * `{ workflow, job, nights }`: a matrix's parts are one job, by its id in the workflow (`jobsOf`, `{ [workflow]: jobs }`), and
+ * `nights` are `{ createdAt, url, parts }`, newest first, a part being `{ name, verdict, url, conclusion }`. A
+ * check run no job of the checkout fits (it was renamed) goes by its own name.
+ */
+export function nightlyJobs(runs, jobsOf) {
+  const found = new Map();
+  for (const run of [...runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))) {
+    for (const one of run.jobs) {
+      const job = jobIdOf(one.name, jobsOf[run.workflow] ?? []) ?? one.name;
+      if (OWN_ISSUE[run.workflow]?.includes(job)) continue;
+      const key = `${run.workflow}/${job}`;
+      if (!found.has(key)) found.set(key, { workflow: run.workflow, job, nights: [] });
+      const { nights } = found.get(key);
+      if (nights.at(-1)?.url !== run.url) nights.push({ createdAt: run.createdAt, url: run.url, parts: [] });
+      nights.at(-1).parts.push({ name: one.name, verdict: partVerdict(one), url: one.url, conclusion: one.conclusion });
+    }
+  }
+  return [...found.values()];
+}
+
+/** A job's night from its `parts`: red when any is, clean when every part that was not skipped passed, else `none`. */
+export function nightVerdict(parts) {
+  const ran = parts.filter((part) => part.conclusion !== "skipped");
+  if (ran.some((part) => part.verdict === "red")) return "red";
+  return ran.length > 0 && ran.every((part) => part.verdict === "clean") ? "clean" : "none";
+}
+
+/** This many red nights in a row file a job's ticket, and as many clean ones close it. */
+export const NIGHTS_IN_A_ROW = 3;
+
+/** The most nightly tickets filed in one day: a night that breaks everything files these, and the rest wait. */
+export const NIGHTLY_TICKETS_A_DAY = 3;
+
+/**
+ * The nightly reds that have a ticket already: `[{ workflow, job, part?, ticket, why }]`. `job` is
+ * the job's id in its workflow; `part`, words in the name of the only matrix parts the ticket is about.
+ */
+export const KNOWN_REDS_FILE = join(dirname(CI_FILE), "..", "..", "ci", "known-reds.json");
+
+const NIGHTLY_MARKER = /<!-- nightly-job: (.*?) -->/;
+const nightlyKey = ({ workflow, job }) => `${workflow}/${job}`;
+
+/** How many of `nights` in a row, from the newest, gave the newest's verdict; a night that says nothing is passed over. */
+function streak(nights) {
+  const said = nights.map((one) => one.verdict).filter((verdict) => verdict !== "none");
+  const end = said.findIndex((verdict) => verdict !== said[0]);
+  return { verdict: said[0] ?? "none", nights: end < 0 ? said.length : end };
+}
+
+function nightlyBody(one, nights, listed) {
+  const { verdict, nights: n } = streak(nights);
+  const rows = nights.map((at) => {
+    const red = at.parts.filter((part) => part.verdict === "red").map((part) => `[${part.name}](${part.url})`);
+    const said = at.verdict === "red" ? "red" : red.length > 0 ? "red under another ticket" : at.verdict === "clean" ? "clean" : "no verdict";
+    return `- ${at.createdAt.slice(0, 10)} ${said}, [run](${at.url})${red.length > 0 ? `: ${red.join(", ")}` : ""}`;
+  });
+  return [
+    `<!-- nightly-job: ${safe(nightlyKey(one))} -->`,
+    verdict === "none"
+      ? `None of the nightlies below says anything of the \`${one.job}\` job of \`${one.workflow}.yml\` that counts here.`
+      : `The \`${one.job}\` job of \`${one.workflow}.yml\` was ${verdict} ${plural(n, "night")} in a row, among the nightlies below.`,
+    "",
+    ...(listed.length > 0
+      ? [`\`ci/known-reds.json\` lists it under ${listed.map((entry) => `#${entry.ticket}`).join(", ")}, which was closed while the job stayed red. Take that entry off the list.`, ""]
+      : []),
+    "The nightlies, newest first:",
+    ...rows,
+    "",
+    `Filed by \`ci-health\` after ${NIGHTS_IN_A_ROW} red nights in a row, and closed by it after ${NIGHTS_IN_A_ROW} clean ones. ` +
+      "It rewrites this text, so put notes in a comment.",
+  ].join("\n");
+}
+
+/**
+ * What to do with the nightlies' jobs (`nightlyJobs`) against the `area:ci` issues `issues` (any
+ * state): `create`, a ticket for each job red `NIGHTS_IN_A_ROW` nights in a row that has none, at
+ * most `NIGHTLY_TICKETS_A_DAY` on `today`, the longest red first, and `deferred`, the jobs left for
+ * another day; and `update`, `{ number, body, state? }`, an open ticket's text when it changed, with
+ * the `state` when it closes or opens again.
+ *
+ * A red the list `known` names is not counted while its ticket (`tickets`, `{ [number]: issue }`) is
+ * open. A ticket's close, of a listed one or the job's own, answers the nights before it, so only
+ * `NIGHTS_IN_A_ROW` red ones since then report the job again.
+ */
+export function planNightlyTickets({ jobs, issues, known, tickets, today }) {
+  const own = issues.filter((issue) => NIGHTLY_MARKER.test(issue.body ?? ""));
+  const update = [];
+  const wanted = [];
+  for (const one of jobs) {
+    const listed = known.filter((entry) => entry.workflow === one.workflow && entry.job === one.job);
+    const answered = (night, part) =>
+      listed.some(({ part: only, ticket }) => (!only || part.name.includes(only)) && !isAfterClose(night, tickets[ticket]));
+    const nights = one.nights.map((night) => {
+      const counted = night.parts.filter((part) => part.verdict !== "red" || !answered(night, part));
+      return { ...night, verdict: nightVerdict(counted) };
+    });
+    const listedClosed = listed.filter((entry) => tickets[entry.ticket].state === "closed");
+    const body = nightlyBody(one, nights, listedClosed);
+    const ofThisJob = own.filter((issue) => NIGHTLY_MARKER.exec(issue.body)[1] === safe(nightlyKey(one)));
+    const openTicket = ofThisJob.find((issue) => issue.state !== "closed");
+    if (openTicket) {
+      const { verdict, nights: n } = streak(nights);
+      if (verdict === "clean" && n >= NIGHTS_IN_A_ROW) update.push({ number: openTicket.number, body, state: "closed" });
+      else if (body !== openTicket.body) update.push({ number: openTicket.number, body });
+      continue;
+    }
+    const closedTicket = ofThisJob[0];
+    const { verdict, nights: n } = streak(closedTicket ? nights.filter((night) => isAfterClose(night, closedTicket)) : nights);
+    if (verdict !== "red" || n < NIGHTS_IN_A_ROW) continue;
+    if (closedTicket) update.push({ number: closedTicket.number, body, state: "open" });
+    else wanted.push({ key: nightlyKey(one), n, ticket: { title: `Nightly red: ${one.job} (${one.workflow}.yml)`.slice(0, 200), labels: [ISSUE_LABEL], body } });
+  }
+  wanted.sort((a, b) => b.n - a.n || a.key.localeCompare(b.key));
+  const left = Math.max(0, NIGHTLY_TICKETS_A_DAY - own.filter((issue) => issue.created_at?.slice(0, 10) === today).length);
+  return {
+    create: wanted.slice(0, left).map((one) => one.ticket),
+    update,
+    deferred: wanted.slice(left).map((one) => one.key),
+  };
+}
+
+/** Whether `night` started after `ticket` was closed: never for an open ticket, or a close with no time. */
+function isAfterClose(night, ticket) {
+  return ticket.state === "closed" && Date.parse(night.createdAt) > Date.parse(ticket.closed_at ?? "");
+}
+
+/** The jobs of each of `NIGHTLY_WORKFLOWS`, read from the checkout: `{ [workflow]: jobs }`. */
+export function watchedJobs() {
+  return Object.fromEntries(Object.entries(NIGHTLY_WORKFLOWS).map(([name, path]) => [name, ciJobs(readFileSync(path, "utf8"))]));
+}
+
 /** How many tests, flaky tests and jobs the report lists. */
 export const LIMIT = 20;
 
@@ -494,7 +647,7 @@ export async function locateIssue(listPage) {
   return undefined;
 }
 
-/** `--days N --sample N --issue`, each number a positive whole one. */
+/** `--days N --sample N --issue`, each number a positive whole one, or `--nightlies-dry-run` alone. */
 export function parseArgs(argv) {
   const number = (name, fallback) => {
     const at = argv.indexOf(name);
@@ -503,7 +656,10 @@ export function parseArgs(argv) {
     if (!/^[1-9]\d*$/.test(value)) throw new Error(`${name} takes a positive whole number, not "${value}"`);
     return Number(value);
   };
-  return { days: number("--days", 7), sample: number("--sample", 600), issue: argv.includes("--issue") };
+  const issue = argv.includes("--issue");
+  const nightliesDryRun = argv.includes("--nightlies-dry-run");
+  if (issue && nightliesDryRun) throw new Error("--nightlies-dry-run writes nothing: leave out --issue");
+  return { days: number("--days", 7), sample: number("--sample", 600), issue, nightliesDryRun };
 }
 
 /** At most `max` of `items`, spread evenly over them; all of them when there are no more. */
@@ -675,6 +831,16 @@ export function report(week) {
 // newest SLOWEST_RUNS green runs on main, four rust jobs each. The merged pull requests are ~5
 // pages of 50. Every green nightly and EVIDENCE_PUSHES green push runs on main are read for jobs
 // red on a green run, ~7 queries, and main's required checks are two calls. ~120 calls in all.
+//
+// `--issue` also keeps the nightlies' tickets (`keepNightlies`, #10588), and
+//
+//   GITHUB_TOKEN=… node tools/ci-health.mjs --nightlies-dry-run
+//
+// prints what it would do to them and writes nothing. That reads the last NIGHTS nightlies of three
+// workflows: 3 lists, a job page for each of 30 runs, one call for each cancelled job (macOS's parts
+// are three a night; at most ANNOTATION_READS) and one for each ticket of `ci/known-reds.json`: 76
+// on 2026-12-26. `--issue` adds a write for each ticket it files or changes. The run's summary says
+// how many it made.
 
 /** How many of the newest green runs on main the slowest tests are read from. */
 export const SLOWEST_RUNS = 3;
@@ -970,6 +1136,116 @@ async function ciIssues({ repo, token }) {
   return all;
 }
 
+/** How many of each workflow's nightlies are read: room for nights that say nothing among the ones that count. */
+export const NIGHTS = 10;
+
+/**
+ * The most annotations one run asks for, one call a cancelled job: 40 on 2026-12-26, and a whole
+ * `ci` nightly cancelled adds 77. Past it the workflow is not read, and the report says so.
+ */
+export const ANNOTATION_READS = 200;
+
+/** The annotation GitHub leaves on a job its `timeout-minutes` ended, whose own conclusion is seen to be `cancelled`. */
+const OVER_LIMIT = /exceeded the maximum execution time/;
+
+/** One job of a run, from `GET /actions/runs/{id}/jobs`, for `nightlyJobs`; `annotationsOf(id)` reads a job's annotations. */
+async function nightlyJob(job, annotationsOf) {
+  const steps = job.steps ?? [];
+  const ended = (...conclusions) => steps.some((step) => conclusions.includes(step.conclusion));
+  const notes = job.conclusion === "cancelled" ? await annotationsOf(job.id) : [];
+  return {
+    name: job.name,
+    conclusion: job.conclusion,
+    url: job.html_url,
+    overLimit: notes.some((note) => OVER_LIMIT.test(note.message ?? "")),
+    // No step failed: the one it was in is cancelled when the runner was shut down, and has no
+    // conclusion when the runner stopped answering.
+    lostRunner: job.conclusion === "failure" && ended("cancelled", null) && !ended("failure"),
+  };
+}
+
+/**
+ * The newest `NIGHTS` completed nightlies of each of `NIGHTLY_WORKFLOWS`, whatever they concluded,
+ * as `{ runs, unread }`: `{ workflow, createdAt, url, jobs }` each, and the workflows that could not
+ * be read, by file name, whose tickets are then left as they are. A list call for each workflow, a jobs
+ * call for each run (one more for each 100 jobs), and an annotations call for each cancelled job, at
+ * most `ANNOTATION_READS`.
+ */
+export async function readNightlies({ call, repo }) {
+  const unread = [];
+  let asked = 0;
+  const annotationsOf = async (id) => {
+    if (asked >= ANNOTATION_READS) throw new Error(`more than ${ANNOTATION_READS} cancelled jobs to ask about`);
+    asked += 1;
+    return call(`/repos/${repo}/check-runs/${id}/annotations?per_page=100`);
+  };
+  const read = async (workflow) => {
+    const { workflow_runs: listed } = await call(
+      `/repos/${repo}/actions/workflows/${workflow}.yml/runs?event=schedule&status=completed&per_page=${NIGHTS}`,
+    );
+    const runs = [];
+    for (const run of listed) {
+      const jobs = [];
+      for (let page = 1; ; page += 1) {
+        const answer = await call(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=100&page=${page}`);
+        for (const job of answer.jobs) jobs.push(await nightlyJob(job, annotationsOf));
+        if (answer.jobs.length < 100) break;
+      }
+      runs.push({ workflow, createdAt: run.created_at, url: run.html_url, jobs });
+    }
+    return runs;
+  };
+  const runs = await Promise.all(
+    Object.keys(NIGHTLY_WORKFLOWS).map((workflow) =>
+      read(workflow).catch((error) => {
+        console.log(`::warning title=ci-health nightlies::${workflow}.yml not read: ${error.message}`);
+        unread.push(`${workflow}.yml`);
+        return [];
+      }),
+    ),
+  );
+  return { runs: runs.flat(), unread };
+}
+
+/**
+ * The nightlies' tickets, kept up (`planNightlyTickets`) against `issues`, every `area:ci` one: files, rewrites,
+ * closes and opens them, or with `dryRun` only says so. `known` is the list of known reds, the
+ * checked-in one unless a test gives its own. Answers `{ summary, unread, create }`: the
+ * summary in Markdown, the workflows and listed tickets that could not be read, and the tickets filed.
+ */
+export async function keepNightlies({ call: ask, repo, issues, today, known = JSON.parse(readFileSync(KNOWN_REDS_FILE, "utf8")), dryRun = false }) {
+  let calls = 0;
+  const call = (path, options) => {
+    calls += 1;
+    return ask(path, options);
+  };
+  const { runs, unread } = await readNightlies({ call, repo });
+  const tickets = {};
+  for (const { ticket } of known) {
+    // One that cannot be read still holds its job back, as an open one does, and is named.
+    tickets[ticket] ??= await call(`/repos/${repo}/issues/${ticket}`).catch((error) => {
+      console.log(`::warning title=ci-health nightlies::#${ticket} not read: ${error.message}`);
+      unread.push(`#${ticket}`);
+      return { number: ticket, state: "open" };
+    });
+  }
+  const { create, update, deferred } = planNightlyTickets({ jobs: nightlyJobs(runs, watchedJobs()), issues, known, tickets, today });
+  if (!dryRun) {
+    for (const ticket of create) await call(`/repos/${repo}/issues`, { method: "POST", body: ticket });
+    for (const { number, ...change } of update) await call(`/repos/${repo}/issues/${number}`, { method: "PATCH", body: change });
+  }
+  const did = (past, verb) => (dryRun ? `Would ${verb}` : past);
+  const wrote = { closed: did("Closed", "close"), open: did("Opened again", "open again") };
+  const lines = [
+    ...create.map((ticket) => `- ${did("Filed", "file")}: ${ticket.title}`),
+    ...update.map(({ number, state }) => `- ${wrote[state] ?? did("Rewrote", "rewrite")}: #${number}`),
+    ...deferred.map((job) => `- Left for another day, past ${NIGHTLY_TICKETS_A_DAY} new tickets: ${job}`),
+    ...unread.map((what) => `- Not read: ${what}`),
+  ];
+  const summary = ["### Nightly reds", "", `Read ${plural(runs.length, "nightly run")}. The nightlies and their tickets took ${plural(calls, "call")} to GitHub.`, "", ...(lines.length > 0 ? lines : ["Nothing to file or change."]), ""].join("\n");
+  return { summary, unread, create };
+}
+
 /** Writes `body` into the report's one issue, made the first time, and comments `line` on it. */
 async function keepIssue({ repo, token, body, line, issues }) {
   let issue = findIssue(issues);
@@ -1183,6 +1459,14 @@ async function main(argv) {
   const token = process.env.GITHUB_TOKEN;
   if (!token) throw new Error("GITHUB_TOKEN is not set");
   const repo = process.env.GITHUB_REPOSITORY ?? "purlis/purlis";
+  const asking = (path, options) => call(path, { ...options, token });
+  if (args.nightliesDryRun) {
+    const issues = await ciIssues({ repo, token });
+    const { summary, create, unread } = await keepNightlies({ call: asking, repo, issues, today: isoDay(Date.now()), dryRun: true });
+    console.log([summary, ...create.map((ticket) => `${ticket.title}\n\n${ticket.body}\n`)].join("\n"));
+    if (unread.length > 0) process.exitCode = 1;
+    return;
+  }
   const week = await measure({
     repo,
     token,
@@ -1209,6 +1493,16 @@ async function main(argv) {
     const { create: budgetTickets } = planBudgetTickets(week.over, issues);
     for (const ticket of budgetTickets) await call(`/repos/${repo}/issues`, { method: "POST", body: ticket, token });
     console.log(`budget tickets: ${budgetTickets.length} filed`);
+    // A failure here turns the run red, and the quarantine is still kept.
+    try {
+      const nightlies = await keepNightlies({ call: asking, repo, issues, today: isoDay(Date.now()) });
+      if (out) appendFileSync(out, `${nightlies.summary}\n`);
+      console.log(nightlies.summary);
+      if (nightlies.unread.length > 0) process.exitCode = 1;
+    } catch (error) {
+      console.log(`::warning title=ci-health nightlies::${error.message}`);
+      process.exitCode = 1;
+    }
     const kept = await keepQuarantine({
       repo,
       token,

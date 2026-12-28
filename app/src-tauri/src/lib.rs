@@ -160,6 +160,7 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homefacts;
 mod homepush;
 mod hooks;
 mod host;
@@ -232,6 +233,8 @@ mod oldplugins;
 mod onboarding;
 mod opener;
 mod overlimit;
+#[cfg(unix)]
+pub mod ownbuild;
 mod panels;
 mod panics;
 mod passon;
@@ -325,6 +328,7 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
@@ -332,10 +336,12 @@ mod themewatch;
 mod thismachine;
 mod todos;
 mod turnfeed;
+mod typingtimed;
 mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
@@ -1068,6 +1074,10 @@ pub struct HandedFromNote {
     /// a chat whose asker is open, or closed.
     #[specta(optional)]
     pub asker_waiting: Option<bool>,
+    /// The number of the request it waits on, as a task that reported while that request was
+    /// open (`Owed::Waiting`). Absent for every other chat.
+    #[specta(optional, type = Option<u32>)]
+    pub request: Option<u64>,
 }
 
 impl HandedFromNote {
@@ -1088,6 +1098,9 @@ impl HandedFromNote {
             by_person: (from.mode == purlis_core::reopen::Mode::Task && from.by_person)
                 .then_some(true),
             asker_waiting: None,
+            request: (from.mode == purlis_core::reopen::Mode::Task)
+                .then(|| from.report.request())
+                .flatten(),
         }
     }
 }
@@ -3733,7 +3746,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[tauri::command]
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
-    let _ = window.hide();
+    windows::put_away(&window);
     crate::measure::windows_changed(window.app_handle());
 }
 
@@ -4118,6 +4131,8 @@ fn commands() -> Builder<tauri::Wry> {
         // What `project-ready` carries, and the event's name (#5322).
         .typ::<projectready::ProjectReady>()
         .constant("PROJECT_READY", projectready::EVENT)
+        // Sent as purlis owes chats a restart by itself, its payload the project (#10472).
+        .constant("RESTARTS_OWED", poolprofiles::RESTARTS_OWED)
         // What `projects_not_held` answers, read again on `projects-not-held` (#2846).
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).
@@ -4152,6 +4167,8 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
+        // The event something of the paired phones changed on.
+        .constant("PHONES_CHANGED", phones::PHONES_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
         // Every step of the step contract, by its name in the log (#7865): what the window's
@@ -4488,12 +4505,25 @@ pub fn serve_as_a_login_item_if_asked() -> Option<i32> {
 /// it: the window, or the service manager.
 #[cfg(unix)]
 fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
-    {
-        // The core's warnings raised in this host go to its standard error, which the window
-        // reads into its own log (#2745): this process installs no log of its own.
-        purlis_core::applog::install_for_a_terminal();
+    // The core's warnings raised in this host go to its standard error, which the window
+    // reads into its own log (#2745): this process installs no log of its own.
+    purlis_core::applog::install_for_a_terminal();
+    hosting_in(
+        place,
         // The event log, opened as the host first holds a project (#2003).
-        let kept = purlis_core::hookchannel::EventLog::on_this_machine();
+        purlis_core::hookchannel::EventLog::on_this_machine(),
+        purlis_core::machine::config_root(),
+    )
+}
+
+/// [`hosting_here`], with its event log `kept` and what this machine keeps read in `config`.
+#[cfg(unix)]
+fn hosting_in(
+    place: &purlis_host::Place,
+    kept: purlis_core::hookchannel::EventLog,
+    config: Option<PathBuf>,
+) -> purlis_host::Hosting {
+    {
         let hosting = purlis_host::Hosting::kept(
             &place.credentials,
             sessionhost::Composes::shipped(),
@@ -4502,9 +4532,16 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostedconfinement::ConfinesHere,
         )
         .recording_with(kept)
-        .saving_with(hostsaving::InTheHost);
+        .saving_with(hostsaving::InTheHost)
+        // Said to each window that links, which may be of another build (#10478).
+        .built_as(ownbuild::here())
+        .making_way()
+        // Its chats' quick questions are answered here, a window there or not (#10617).
+        .deciding_with(purlis_core::decider::Decides::as_the_app(
+            hostsaving::as_the_window,
+        ));
         // `purlis stop --all` is heard with no window there (#2190).
-        let hosting = match purlis_core::machine::config_root() {
+        let hosting = match config {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
             Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
@@ -4752,6 +4789,8 @@ pub fn run() {
         .manage(artifact_links::Links::default())
         // The device's RAM class, read when the app starts (ADR 0082 §3, SC-4f #7635).
         .manage(diagnostics::Device::default())
+        // The windows that time typing (Settings › You › Diagnostics): none as purlis starts.
+        .manage(typingtimed::TypingTimed::default())
         .manage(pane_links::PaneLinkAsks::default())
         .register_uri_scheme_protocol(purlis_core::artifact::serve::SCHEME, |ctx, request| {
             mainwatch::command("artifact page request", || {
@@ -4801,6 +4840,8 @@ pub fn run() {
                         }
                         // And a vault set-up it began lets go of its token (#1527).
                         vaults::window_gone(window, window.label());
+                        // Nor does it time typing.
+                        typingtimed::window_gone(window, window.label());
                         // And it has no Inbox open to hold a notification back (#1694).
                         asknotify::window_gone(window, window.label());
                         // And its artifacts' webviews go with it (#5952).
@@ -4823,6 +4864,8 @@ pub fn run() {
             mainwatch::command("page load", || {
                 if payload.event() == tauri::webview::PageLoadEvent::Started {
                     vaults::window_gone(webview, webview.label());
+                    // Nor does it time typing: its page begins with that off.
+                    typingtimed::window_gone(webview, webview.label());
                     // Nor does it keep the artifacts its last load laid over its tabs (#5952).
                     if windows::is_charter_window(webview.label()) {
                         artifacts::close_window_children(webview.app_handle(), webview.label());
@@ -4900,6 +4943,8 @@ pub fn run() {
             // The local project out of the config home a chat's sandbox denies (#1670), after
             // rename-local named the folders and before any project opens.
             firstrun::move_the_local_project();
+            // What the masks knew before this start, before any chat is taken back (#10390).
+            purlis_core::secrets::seen::keep_across_restarts();
             // The copies of Docker's settings that runs which ended outright left behind
             // (#2893): off the launch's path, and only those older than a day.
             #[cfg(unix)]
@@ -4966,6 +5011,13 @@ pub fn run() {
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |why: hostfailing::NotInTheBackground| {
                         let _ = window.emit(hostfailing::NOT_IN_THE_BACKGROUND, why);
+                    })
+                });
+                // And when the host it runs its chats in is of another build (#10478).
+                failing.telling_another_build({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(move |now: Option<hostfailing::AnotherBuild>| {
+                        let _ = window.emit(hostfailing::ANOTHER_BUILD, now);
                     })
                 });
                 app.manage(failing);
@@ -5065,6 +5117,13 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::runners::telling_of_sign_ins(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
+                }));
+            }
+            // A paired phone's new key raises its Notice, and a press on it puts it away.
+            {
+                let window = app.handle().clone();
+                phones::telling_of_changes(Box::new(move || {
+                    let _ = window.emit(phones::PHONES_CHANGED, ());
                 }));
             }
             // A pool that gained its proof is no longer said to wait for a first chat in a Pools
@@ -5724,6 +5783,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({
@@ -5948,6 +6010,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and
@@ -6100,6 +6164,8 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             // Letting go of every plane also saves each one whose auto-save is on, and gives
             // its push a few seconds (`Planes::let_go_of_every_plane`, ADR 0051).
             app.state::<Planes>().let_go_of_all();
+            // What was learned since the last write (#10390).
+            purlis_core::secrets::seen::write_what_is_owed();
             // Then the session host, once every plane has written its record and ended its
             // chats, wherever they ran (#1998): it is told the window quits, and ends what is
             // left as it stops. A window that goes without this crashed, and the host keeps

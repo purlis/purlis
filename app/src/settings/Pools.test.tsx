@@ -19,7 +19,7 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, forgetPools, stopAddingAPool } from "../pools";
+import { doneWithTheAddedPool, forgetPools, rereadPools, stopAddingAPool } from "../pools";
 import { forgetThisLaunch } from "../regions";
 import { endedUnseen, memorySaid, olderRunners, owedSaid, stateOf } from "./pools";
 import { GLOBAL } from "../windowprefs";
@@ -139,6 +139,7 @@ beforeEach(() => {
     owed_why: null,
     left: [],
     not_checked: [],
+    older: [],
   };
   added = [];
   removed = [];
@@ -207,6 +208,14 @@ beforeEach(() => {
         const row = a_cluster_pool((a.adding as { name: string }).name);
         clusters = [...clusters, row];
         return row;
+      }
+      if (cmd === "docker_pool_remove_older_runner") {
+        version = {
+          ...version,
+          draining: 0,
+          older: version.older.filter((one) => one.runner !== a.runner),
+        };
+        return { state: "removed", left: null };
       }
       if (cmd === "set_remote_pool_owned") {
         pools = pools.map((one) =>
@@ -600,7 +609,7 @@ describe("You › This machine › Pools", () => {
     expect(within(group).queryByRole("button", { name: "Show devices" })).toBeNull();
     expect(
       await within(group).findByText(/purlis can't bring 2 items back on its own/),
-    ).toHaveTextContent(/Let it go in Devices removes only that runner, and deletes the work/);
+    ).toHaveTextContent(/Remove… above removes only that runner, and deletes the work/);
     const fold = within(group).getByRole("button", { name: "What it holds: 2 items" });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(fold);
@@ -1263,6 +1272,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1279,14 +1289,10 @@ describe("You › This machine › Pools", () => {
     );
     expect(
       within(group).getByText(
-        /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
+        /1 older runner keeps its chats until they end, then purlis removes it once their work and conversations are brought back\./,
       ),
     ).toBeInTheDocument();
-    expect(
-      within(group).getByText(
-        /2 chats still run there: end them to let purlis remove the older runners\./,
-      ),
-    ).toBeInTheDocument();
+    expect(within(group).getByText("2 chats still run there.")).toBeInTheDocument();
   });
 
   it("says how many runners on its engine belong to another desktop, and says nothing where none do (#7192)", async () => {
@@ -1305,6 +1311,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
       other_desktops: "2 runners belong to another desktop",
     };
     render(<App />);
@@ -1333,6 +1340,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
       other_desktops: null,
     };
     render(<App />);
@@ -1361,7 +1369,7 @@ describe("You › This machine › Pools", () => {
 
     const stopped = await within(group).findByText(/^Older runner builds-0a1b2c3d stays/);
     expect(stopped).toHaveTextContent(
-      "Its stopped container is still in Docker. Start it there and purlis checks it, or let it go in Devices, which deletes whatever it holds.",
+      "Its stopped container is still in Docker. Start it there and purlis checks it, or remove it here, which deletes whatever it holds.",
     );
     const homeOnly = within(group).getByText(/^Older runner builds-4e5f6a7b stays/);
     expect(homeOnly).toHaveTextContent("only its saved home is left");
@@ -1369,6 +1377,31 @@ describe("You › This machine › Pools", () => {
     // Neither says it holds work, which nobody knows, nor sends the person to a container that is gone.
     expect(group).not.toHaveTextContent(/holds work purlis can't bring back/);
     expect(homeOnly).not.toHaveTextContent(/container with Docker/);
+  });
+
+  it("lists its older runners one by one, and is read again once one is removed by hand (#10184)", async () => {
+    pools = [a_pool("builds")];
+    version = {
+      ...version,
+      draining: 1,
+      older: [{ runner: "builds-0a1b2c3d", standing: { state: "draining", chats: 0 }, left: [] }],
+    };
+    const group = await poolsPage();
+    await openTab(group, "Older runners");
+    await userEvent.click(
+      await within(group).findByRole("button", { name: "Remove runner builds-0a1b2c3d" }),
+    );
+    const asked = await screen.findByRole("alertdialog", {
+      name: "Remove runner builds-0a1b2c3d?",
+    });
+    await userEvent.click(within(asked).getByRole("button", { name: "Remove runner" }));
+
+    // Its tab goes with the last one, and the keyboard is on the pool's tab.
+    await waitFor(() =>
+      expect(within(group).queryByRole("tab", { name: "Older runners" })).toBeNull(),
+    );
+    await waitFor(() => expect(within(group).getByRole("tab", { name: "Overview" })).toHaveFocus());
+    expect(calls.filter((one) => one.cmd === "docker_pool_remove_older_runner")).toHaveLength(1);
   });
 
   it("names the closed project an older runner waits on, and what lets the runner go", async () => {
@@ -1447,7 +1480,7 @@ describe("You › This machine › Pools", () => {
     ).toBeInTheDocument();
   });
 
-  it("says an older runner held after it stopped stays until you remove it", async () => {
+  it("says an older runner held for its conversations stays until you bring them back or discard them", async () => {
     pools = [a_pool("builds")];
     version = {
       runner: "0.4.2-dev.17",
@@ -1463,6 +1496,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1470,8 +1504,8 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await openTab(group, "Older runners");
     expect(
-      await within(group).findByText(/1 older runner stopped with what its chats left/),
-    ).toHaveTextContent(/until you bring their conversations back or discard them in Devices\./);
+      await within(group).findByText(/1 older runner holds its chats' conversations/),
+    ).toHaveTextContent(/until you bring them back in Devices, or remove it here\./);
     expect(within(group).queryByText(/then purlis removes it/)).toBeNull();
   });
 
@@ -1491,6 +1525,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1551,6 +1586,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1579,6 +1615,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1609,6 +1646,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1706,6 +1744,34 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     const detail = await within(group).findByRole("region", { name: "box" });
     expect(within(detail).getByText("Sandbox")).toBeInTheDocument();
     expect(within(detail).getByText("Network rules are off: an older kernel.")).toBeInTheDocument();
+  });
+
+  it("says an older version still runs and what it waits for, until it has gone (#10451)", async () => {
+    natives = [
+      {
+        ...BOX,
+        older: [
+          { version: "0.5.0", chats: 1 },
+          { version: "0.5.1", chats: 2 },
+          { version: "0.5.2", chats: null },
+        ],
+      },
+    ];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.0 still runs until its 1 chat ends\./),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.1 still runs until its 2 chats end\./),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.2 still runs until its chats end\./),
+    ).toBeInTheDocument();
+
+    natives = [BOX];
+    await rereadPools();
+    await waitFor(() => expect(within(detail).queryByText("Older version")).toBeNull());
   });
 
   it("offers how it is reached in its Settings, to change in place (#10265)", async () => {
@@ -2392,6 +2458,7 @@ describe("owedSaid", () => {
     owed_why: null,
     left: [],
     not_checked: [],
+    older: [],
   });
 
   it("says how many whole days ago a closed project was last opened", () => {

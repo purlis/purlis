@@ -21,11 +21,12 @@ use purlis_client_protocol::{
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind, PhoneMark, PhonePage,
-    PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
+    MOST_ABOUT_NAME_BYTES, MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind,
+    PhoneMark, PhonePage, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
 };
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
+use super::of_phones::clipped;
 use super::{Hosting, held_by, link_of, no_such_project};
 use crate::phones::clients::{Client, Clients};
 
@@ -220,7 +221,10 @@ impl Reads {
             .iter()
             .map(|(project, (_, summary))| client::ProjectShown {
                 project: project.clone(),
-                name: summary.name.clone(),
+                name: summary
+                    .name
+                    .as_deref()
+                    .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES)),
                 starts: starts(project),
             })
             .collect()
@@ -431,7 +435,8 @@ impl Hosting {
     }
 
     /// **The person is at the phone `device`** now, by its link `link`: that link follows,
-    /// which the phone's app does only while it is in front, and it was heard lately (#9757).
+    /// which the phone's app does only while it is in front or left it a moment ago (#10363), and
+    /// it was heard lately (#9757).
     /// Said again while both hold, as its word lapses. **Its lapse is looked at on the host's
     /// own timer**, so the windows hear of it even where nothing else here moves, such as a link
     /// whose task is held up.

@@ -112,6 +112,25 @@ pub trait Channel: Send + Sync + 'static {
     /// (#10269): it ended with that host. A line for it is not read from now on, and what it
     /// recorded of its turns stays, as it does for any chat that ended and was not closed.
     fn did_not_run_on(&self, _number: u32) {}
+    /// **A chat that did not run on ([`Self::did_not_run_on`]) is closed** (#10514): what it
+    /// recorded of its turns goes with it, as at [`Self::forget`]. `chat` is its id, and `folder`
+    /// where it worked, which this channel was never told or has forgotten.
+    fn closed_after_its_host(&self, _number: u32, _chat: &str, _folder: &Path) {}
+    /// Whether chat `number` has said that its session is over for good, in the run it is in:
+    /// asked as its program ends, before [`Self::ended`], where its exit code is lost (#10514).
+    fn session_is_over(&self, _number: u32) -> bool {
+        false
+    }
+    /// **What the binary holds of chat `number` that the next host's needs** to run its secrets'
+    /// tools as this one does (#10464): the host keeps it with the rest of the chat, in memory
+    /// alone, reads nothing in it, and hands it to [`Self::takes_back`]. None where it holds none.
+    fn to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        None
+    }
+    /// **Chat `number` is this host's now** (#10464), its confinement standing again: `kept` is
+    /// what [`Self::to_keep`] answered the last host, and `live` reads that confinement as it is.
+    /// One whose `kept` cannot be used whole is held as if there were none.
+    fn takes_back(&self, _number: u32, _kept: &serde_json::Value, _live: Option<crate::ReachOf>) {}
     /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.
@@ -133,14 +152,31 @@ pub trait Channel: Send + Sync + 'static {
     /// No window holds the project now: its last link ended (#2006). A line handed on that
     /// waits for that window's reply is let go of, and heard by the board this channel keeps.
     fn no_window(&self) {}
-    /// **A link holds the project now** (#10009), told each time one does, outside the host's
+    /// **`link` holds the project now** (#10009), told each time one does, outside the host's
     /// hold: what the channel kept for a window while none held it is handed on to it now. A
     /// channel that keeps nothing for a window ignores it.
-    fn window_holds(&self) {}
+    fn window_holds(&self, _link: u64) {}
+    /// **`link` holds the project no more** (#10773), told outside the host's hold: another may
+    /// still. Where none does, [`Self::no_window`] is told after it.
+    fn link_let_go(&self, _link: u64) {}
     /// **Which processes are windows this host links now**: `is_one` answers for a pid each time
     /// it is asked, and never once the host has gone. Told once, as the channel is opened. A
     /// channel that hands a window nothing over a socket of the window's own ignores it.
     fn windows_linked(&self, _is_one: Arc<dyn Fn(u32) -> bool + Send + Sync + 'static>) {}
+    /// **What answers this project's chats' quick questions in the home** (#10617): asked before
+    /// a window is. Given once, as the channel is opened. A channel given none, or that asks
+    /// none, hands every question to the window.
+    fn decides_with(&self, _decider: Arc<dyn crate::Decider>) {}
+    /// The window on `link` told `facts` of this project's chats, for its decider (1.130):
+    /// answers what the home holds that the window should too, `null` where nothing decides here, or why
+    /// nothing was kept, in a sentence.
+    fn home_told(
+        &self,
+        _link: u64,
+        _facts: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Ok(serde_json::Value::Null)
+    }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the
     /// chats it hears, answered [`Answer::TurnUndone`] or [`Answer::UndoWaits`]. A channel that
     /// records no turns refuses it.

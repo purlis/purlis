@@ -95,14 +95,22 @@ struct Summary {
 pub struct Ledger {
     running: Vec<Record>,
     ended: Vec<Entry>,
+    /// The ids of the files that are in neither: each did not read as a record, or could not be
+    /// opened.
+    unread: Vec<String>,
+    /// Whether the store's folder could not be listed whole, so any file of it may be missing.
+    partly_listed: bool,
 }
 
 /// [`Ledger`] of the project at `root`, writing the summary again where the store has moved
 /// past it. A summary that cannot be written is no error: the next read tries again.
 pub fn ledger(root: &Path) -> Ledger {
-    let ids = super::ids(root);
+    let (ids, whole) = super::listed_ids(root);
     let mut kept = held(root);
-    let mut ledger = Ledger::default();
+    let mut ledger = Ledger {
+        partly_listed: !whole,
+        ..Ledger::default()
+    };
     let mut found = false;
     for id in &ids {
         if let Some(entry) = kept.remove(id) {
@@ -110,6 +118,7 @@ pub fn ledger(root: &Path) -> Ledger {
             continue;
         }
         let Some(record) = super::read(root, id) else {
+            ledger.unread.push(id.clone());
             continue;
         };
         if record.running() {
@@ -148,6 +157,42 @@ impl Ledger {
                     .iter()
                     .filter_map(|entry| entry.chat_id.as_deref()),
             )
+    }
+
+    /// The worker and the asking chat of every dispatch here, running or ended, both by ULID:
+    /// one that names either chat by its number alone is left out.
+    pub(super) fn links(&self) -> impl Iterator<Item = (&str, &str)> {
+        let running = self.running.iter().map(|record| {
+            (
+                record.worker.chat.id.as_deref(),
+                record.asker.chat.id.as_deref(),
+            )
+        });
+        let ended = self
+            .ended
+            .iter()
+            .map(|entry| (entry.chat_id.as_deref(), entry.asker_id.as_deref()));
+        running
+            .chain(ended)
+            .filter_map(|(worker, asker)| worker.zip(asker))
+    }
+
+    /// The ids of the ended dispatches the chat of ULID `chat` worked, newest first.
+    pub(super) fn ended_worked_by_id<'a>(&'a self, chat: &'a str) -> impl Iterator<Item = &'a str> {
+        self.ended
+            .iter()
+            .filter(move |entry| entry.chat_id.as_deref() == Some(chat))
+            .map(|entry| entry.id.as_str())
+    }
+
+    /// The ids of the files named as records that did not read as one.
+    pub(super) fn unread(&self) -> &[String] {
+        &self.unread
+    }
+
+    /// Whether the store's folder was listed whole.
+    pub(super) fn listed_whole(&self) -> bool {
+        !self.partly_listed
     }
 
     /// The ids of the dispatches that have ended, newest first.
@@ -263,7 +308,8 @@ impl Ledger {
     /// newest first: only those are read. `worker` is matched by its id where it has one, and
     /// else **by the number each record was opened under, whether or not the record names an
     /// id**: the caller has only the number. `asker` is matched by its id alone
-    /// ([`super::asked_by`]), so a number names no other chat's task.
+    /// ([`super::asked_by`]), so a number names no other chat's task, and is checked again on
+    /// each record read, as [`Self::finished_for`] checks it.
     pub fn ended_for(&self, root: &Path, asker: &ChatRef, worker: &ChatRef) -> Vec<Record> {
         if asker.id.is_none() {
             return Vec::new();
@@ -276,6 +322,7 @@ impl Ledger {
                 None => entry.chat == worker.chat,
             })
             .filter_map(|entry| super::read(root, &entry.id))
+            .filter(|record| super::asked_by(record, asker))
             .collect()
     }
 }

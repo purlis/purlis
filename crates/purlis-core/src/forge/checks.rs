@@ -29,6 +29,7 @@
 //! at a sha that is not the branch head, and charter cannot tie it to this head, so a merge
 //! request whose only pipelines are at another sha is `UNKNOWN`, never `NOT RUN`.
 
+use crate::unknownkeys::Unknown;
 use serde_json::Value;
 
 use super::ForgeError;
@@ -103,6 +104,8 @@ pub struct FailedCheck {
     /// none, and for a check read back from a file: it is the forge's answer, asked for when
     /// it is needed, and never kept.
     pub run: Option<u64>,
+    /// The keys a newer build put on it in a file purlis wrote ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 impl FailedCheck {
@@ -119,6 +122,7 @@ impl FailedCheck {
                 })
                 .map(str::to_string),
             run: None,
+            rest: Unknown::default(),
         }
     }
 

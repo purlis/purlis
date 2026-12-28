@@ -510,9 +510,10 @@ pub(crate) fn open_chats(held: &crate::planes::Held) -> Vec<OpenChat> {
     let board = held.board();
     let seen = held.sweeper_seen();
     chats
-        .listed(&|_, _, _| Default::default(), &|_| None)
+        .facts()
         .into_iter()
-        .map(|(session, chat)| {
+        .map(|chat| {
+            let session = chat.chat;
             let cwd = chats.chat_at(session).and_then(|at| at.cwd);
             let folder = seen.as_ref().zip(cwd.as_deref()).and_then(|(seen, cwd)| {
                 let listed = folder_of(
@@ -523,7 +524,7 @@ pub(crate) fn open_chats(held: &crate::planes::Held) -> Vec<OpenChat> {
             });
             OpenChat {
                 session,
-                id: chat.id,
+                id: purlis_core::decider::listed_id(session, chat.id.as_ref()),
                 name: chat.name,
                 branch: cwd.as_deref().and_then(purlis_core::glrefresh::branch_on),
                 folder: cwd.clone(),

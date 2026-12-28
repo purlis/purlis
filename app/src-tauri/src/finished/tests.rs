@@ -20,6 +20,7 @@ fn a_task(outcome: Outcome, text: &str) -> Record {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -32,12 +33,14 @@ fn a_task(outcome: Outcome, text: &str) -> Record {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place {
             workspace: Some("beta".to_owned()),
             folder: Some("workspaces/beta".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "Is the rollout healthy?".to_owned(),
         report_owed: true,
@@ -50,6 +53,7 @@ fn a_task(outcome: Outcome, text: &str) -> Record {
                 said: Some("values.yaml: replicas 2 to 3".to_owned()),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         needed_you: 0,
         messages: 0,
@@ -70,6 +74,7 @@ fn a_task(outcome: Outcome, text: &str) -> Record {
         earlier: Vec::new(),
         asker_last_record: None,
         from_a_phone: false,
+        rest: Default::default(),
     }
 }
 
@@ -229,4 +234,14 @@ fn a_task_comes_to_nothing_when_it_failed_was_blocked_ended_unreported_or_did_no
     let mut unreported = a_task(Outcome::Done, "x");
     unreported.ended_by = Some(dispatchrecord::EndedBy::Unreported);
     assert_eq!(finish_of(&unreported, 3).map(|one| one.failed), Some(true));
+}
+
+#[test]
+fn a_task_waiting_on_its_request_has_not_finished() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut record = dispatchrecord::waiting_fixture::waiting_task_fixture(dir.path()).record;
+    assert!(!is_finished(&record));
+    // Whatever report its record keeps while it waits.
+    record.report = a_task(Outcome::Done, "The request is open.").report;
+    assert!(!is_finished(&record));
 }

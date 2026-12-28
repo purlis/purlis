@@ -474,37 +474,31 @@ pub fn answer(
         // merges nothing for it; it answers before it reads the forge, and holds the ask for
         // the person once it has.
         Ask::Merge(merge) => crate::mergeholds::asked(&held.weak(), &merge),
-        // Whether the asking chat is attended, by the fact this app holds for it (T1-18,
-        // R-109): what A4 reads. No ticket, for the record's reason: the line names only the
-        // chat whose token it carries, and what it says can only lower the answer, never the
-        // fact, which only the reports the board takes move.
-        Ask::Attendance(asked) => Answer::Attended {
-            attended: held.chats().attendance_of(asked.chat).is_some_and(|fact| {
-                fact.hearing(asked.unattended, asked.claude_code_mode)
-                    == purlis_core::dispatchunattended::Attendance::Attended
-            }),
-        },
-        // How each family of refusals runs for the asking chat (Q308): the app alone verifies
-        // what the person accepted, so a hook asks it. No ticket, for the record's reason: the
-        // answer is of the project this app holds the chat in, never one the line names.
-        // A dispatched chat is never looser than its chain (Q308a, Q308b), by the app's record.
-        Ask::Policy(asked) => policy_answer(held, asked.chat),
-        // One log line a hook hands over (Q308): written under the app's own record of the open
-        // chat whose token the line carries, by its id. Refused (the re-review of #6992, S3) for
-        // a chat this app has no open record of, a family or rule purlis does not have, or a host
-        // that is no `host:port`; nothing is written for an unidentified caller.
-        Ask::PolicyLog(line) => match policy_line(held, &line) {
-            Ok(()) => policy_answer(held, line.chat),
-            Err(why) => no(why),
-        },
+        // **The chat's quick questions** (#10617), answered by the core over what this window
+        // knows of its chats: the same answers the project's home gives its own chats before they
+        // reach here, so these are a runner's chats, one its home was not told of yet, and every
+        // chat of a host too old to decide, or of none.
+        // No ticket, for the record's reason: each reads this app's record of the chat whose token
+        // the line carries, and what a line says of attendance can only lower that answer (T1-18,
+        // R-109). A log line is refused for a chat this app has no open record of, a family or
+        // rule purlis does not have, or a host that is no `host:port` (the re-review of #6992, S3).
+        ask @ (Ask::Attendance(_)
+        | Ask::Policy(_)
+        | Ask::PolicyLog(_)
+        | Ask::Prerequisites(_)
+        | Ask::WhereWorking(_)
+        | Ask::Chats(_)) => {
+            let still_waits = || !held.hooks().asker_gone(connection);
+            crate::homefacts::answer(held, plane, &ask, &still_waits)
+                .unwrap_or_else(|| no(format!("chat {} is not one this app has open", ask.chat())))
+        }
         // The ref tips a remote has, for the pre-push scan (#7302): asked by the app, outside the
         // chat's sandbox, on the route of the run of the chat whose token the line carries, and
         // only of a repository recorded for that run. Never a route or a chat the line names.
         Ask::RemoteRefs(asked) => remote_refs_answer(held, asked.chat, &asked.url),
-        // What the asking chat's project needs from the person (ADR 0130 §2): the list this
-        // app holds for the project it holds the chat in, never one the line names. No ticket,
-        // for the record's reason: it reads.
-        Ask::Prerequisites(_) => prerequisites_answer(held, plane),
+        // What the chat says of a request's head (#10645): who says it is the chat whose token
+        // the line carries, by the app's record of it, never by a word of the line.
+        Ask::Vouch(asked) => vouch_answer(held, &asked),
         // Where a pool's link stands (#7865, ruling Q8): read from the links this window keeps,
         // typed words and numbers only. No ticket, for the record's reason: it reads.
         Ask::PoolStatus(asked) => pool_status_answer(held, &asked.pool),
@@ -563,59 +557,6 @@ pub fn answer(
         Ask::Prompt(asked) => Answer::Pointed {
             pointer: held.chats().pointed(asked.chat, &asked.prompt),
         },
-        // Where the asking chat is working (#1450): no ticket, for the record's reason. The
-        // line names only the chat whose token it carries, and the picture is this app's own
-        // record of its open chats.
-        Ask::WhereWorking(asks) => held
-            .chats()
-            .working(
-                asks.chat,
-                asks.tell,
-                &|chat| {
-                    let glance = held.board().glance(chat);
-                    (glance.state, glance.own_work)
-                },
-                &|chat| task_prompt(held, chat),
-            )
-            .map_or_else(
-                || no(format!("chat {} is not one this app has open", asks.chat)),
-                |working| {
-                    // Whether each of its tasks is alive, and the ones orphaned by a restart
-                    // (#3900): the ones a launch could not start again, and the ones only
-                    // their dispatch records know (#3932). Only a turn's answer carries a
-                    // roster, which lists only the tasks that changed since its last (#9570).
-                    let working = match asks.tell {
-                        // Kept as told only where its hook still waits for the answer:
-                        // one that timed out never reads it (#9570).
-                        purlis_core::awareness::Tell::Turn => held.chats().roster_since_told(
-                            asks.chat,
-                            working
-                                .with_liveness(|task| Some(crate::dispatched::liveness(held, task)))
-                                .with_orphans(
-                                    crate::unstarted::orphans_of(held, asks.chat)
-                                        .into_iter()
-                                        .map(|(chat, name)| {
-                                            // A launch could not start it again (#3900).
-                                            (
-                                                chat,
-                                                name,
-                                                purlis_core::dispatchliveness::Liveness::orphaned(),
-                                            )
-                                        })
-                                        .chain(crate::finished::orphans_of(held, asks.chat)),
-                                ),
-                            || !held.hooks().asker_gone(connection),
-                        ),
-                        _ => working,
-                    };
-                    Answer::Working(Box::new(working))
-                },
-            ),
-        // The chats of the asking chat's workspace (#6235): no ticket, for the record's reason.
-        // The workspace is this app's record of the chat whose token the line carries, and the
-        // answer is names, states and times, never what a chat wrote.
-        Ask::Chats(asks) => crate::chatlisting::for_chat(held, plane, &asks)
-            .map_or_else(no, |data| Answer::Chats { data }),
         // An ask after a task this chat dispatched (#1441): no ticket, for the record's reason,
         // and whose task it names is the app's record of that chat.
         Ask::Task(asked) => crate::dispatched::answer(held, &asked, connection),
@@ -638,28 +579,6 @@ pub fn answer(
         // folder; whose draft it is, and where that chat works, are this app's record of the
         // chat whose token it carries.
         Ask::ThemeDraft(draft) => crate::themedrafts::asked(held, &draft),
-    }
-}
-
-/// What chat `chat` is stopped on for the person, as the chat that asked for it is told: a
-/// permission its harness asked on the hook purlis holds, or another prompt its harness said
-/// it waits on (a question, or a permission on a harness that asks no hook); or a sandbox
-/// block's Notice raised in the turn it ended on, which it was told to wait on (#1663).
-fn task_prompt(held: &Held, chat: u32) -> Option<purlis_core::awareness::Prompt> {
-    use purlis_core::awareness::Prompt;
-    let glance = held.board().glance(chat);
-    if held.asks_open_for(chat) {
-        Some(Prompt::Permission)
-    } else if glance.waits_on_its_prompt() {
-        Some(Prompt::Other)
-    } else if held.chats().blocks().waits_on_a_notice(
-        chat,
-        glance.turns,
-        glance.state == purlis_core::state::State::Waiting,
-    ) {
-        Some(Prompt::SandboxBlock)
-    } else {
-        None
     }
 }
 
@@ -869,6 +788,9 @@ fn report_under(
         // person took it up again after it. Not once the person's stop is recorded: a task
         // that had reported has no report of its stop's (#1488).
         (Owed::Again, Mode::Task) if !held.stopping().is_stopping(chat) => {}
+        // **A task waiting on its request reports each fix it was told** (#10641), and goes on
+        // waiting. A cancel of it takes its last report (#10636), which ends the wait.
+        (Owed::Waiting { .. }, Mode::Task) if !held.stopping().is_stopping(chat) => {}
         // **A handoff owes no report** (#1515, #1471): the work moved to a chat the person
         // reads themselves. Whatever its record says it owes, outside its stop's one turn.
         (_, Mode::Handoff) => {
@@ -884,7 +806,7 @@ fn report_under(
                 from.name
             ));
         }
-        (Owed::Sent | Owed::Again, Mode::Task) => {
+        (Owed::Sent | Owed::Again | Owed::Waiting { .. }, Mode::Task) => {
             return Err(format!(
                 "this chat has already reported to '{}', and a dispatched task gets one \
                  report — already reported",
@@ -993,8 +915,12 @@ fn report_under(
     let blocked = from.mode == Mode::Task
         && !last_words
         && outcome == purlis_core::dispatchrecord::Outcome::Blocked;
-    held.chats()
-        .owes(chat, if blocked { Owed::Again } else { Owed::Sent });
+    // Only its request ends a waiting task's wait, whatever its report says (#10641).
+    let waits = goes_on_waiting(held, chat, &from);
+    if !waits {
+        held.chats()
+            .owes(chat, if blocked { Owed::Again } else { Owed::Sent });
+    }
     // A report a chat sends in the one turn its stop gave it is still a stop's: the person
     // ended it, whatever it says of itself, and its row does not fold (#1485).
     let by = last_words.then_some(match held.stopping().limit_of(chat) {
@@ -1002,7 +928,15 @@ fn report_under(
         None => purlis_core::dispatchrecord::EndedBy::Person,
     });
     let way = last_words.then_some(purlis_core::dispatchrecord::EndedWay::Stopped);
-    if from.report == Owed::Again {
+    if waits {
+        crate::dispatches::reported_while_waiting(
+            held,
+            chat,
+            outcome,
+            &summary,
+            changed.as_deref(),
+        );
+    } else if from.report == Owed::Again {
         // The one more report (#1768): its record ends with it, and keeps the one before.
         let taken_over =
             crate::dispatches::reported_again(held, chat, outcome, &summary, changed.as_deref());
@@ -1046,6 +980,12 @@ fn report_under(
         }
     };
     Ok((answer, tell))
+}
+
+/// **Whether a report of task `chat`, dispatched as `from`, leaves it waiting on its request**
+/// (#10641): it waits on one, and its asking chat is not cancelling it.
+fn goes_on_waiting(held: &Held, chat: u32, from: &HandedFrom) -> bool {
+    from.report.request().is_some() && !held.stopping().is_cancelling(chat)
 }
 
 /// Where [`deliver`] left what a chat said.
@@ -1145,6 +1085,9 @@ pub(crate) fn deliver(
             reached_the_chat: false,
         });
     }
+    // A waiting task's report of a fix ends nothing, and is the latest of several (#10641).
+    let waits = !was_stopped && goes_on_waiting(held, chat, from);
+    let again = waits || from.report == Owed::Again;
     let whose = if parent_open {
         For::Chat(from.chat)
     } else {
@@ -1155,14 +1098,17 @@ pub(crate) fn deliver(
     // **Kept for a workspace because the chat that asked has gone**: a task's record says so,
     // and the report is handed to that chat if the person reopens it (#1513, V100-64).
     if !parent_open && from.mode == Mode::Task {
-        crate::restored::kept_for_its_asker(held, chat, &kept, from.report == Owed::Again);
+        crate::restored::kept_for_its_asker(held, chat, &kept, again);
     }
     // A command waiting on this task has its report now (#1441); the asking chat is told it
     // landed once the lock is let go, by whoever holds it ([`report_it`], and the end of a
     // program). Only a file left for the chat itself is one a
     // wait may take back: one kept for a workspace is the next chat's there.
     if from.mode == Mode::Task {
-        if parent_open {
+        if waits {
+            let file = parent_open.then_some(kept);
+            crate::dispatched::reported_while_waiting(held, chat, from.chat, report.clone(), file);
+        } else if parent_open {
             crate::dispatched::reported(held, chat, from.chat, report.clone(), Some(kept));
         } else {
             // **And it ends at its report, as every other task does** (#1510, V100-64): the
@@ -1179,9 +1125,7 @@ pub(crate) fn deliver(
         // and the person who stopped it is not then flagged for a failure.
         // A task's later report (#1768) takes the item its blocked report raised: what it says
         // now is the word on it, and one blocked again raises it afresh.
-        if from.report == Owed::Again
-            && let Some((id, _)) = crate::finished::task_record(held, chat)
-        {
+        if again && let Some((id, _)) = crate::finished::task_record(held, chat) {
             held.task_failure_cleared(from.chat, &id);
         }
         if !was_stopped
@@ -1346,7 +1290,13 @@ pub fn made_from_last_message(held: &Held, chat: u32, last: Option<&str>) {
     use purlis_core::handback;
 
     let deciding = held.chats().deciding();
-    let Some(from) = held.chats().owed_task_report(chat) else {
+    // Or a report of a fix it was told while it waits on its request (#10641).
+    let of_a_fix = || {
+        held.chats()
+            .handed_from(chat)
+            .filter(|from| held.tasks().ledger().owes_for_a_fix(chat, from, true))
+    };
+    let Some(from) = held.chats().owed_task_report(chat).or_else(of_a_fix) else {
         return;
     };
     if held.stopping().is_stopping(chat) || held.stopping().is_cancelling(chat) {
@@ -1363,16 +1313,13 @@ pub fn made_from_last_message(held: &Held, chat: u32, last: Option<&str>) {
     .on_branch(crate::dispatches::branch_of(held, chat));
     match deliver(held, chat, &from, text.clone(), Some(task), None) {
         Ok(delivered) => {
-            held.chats().owes(chat, Owed::Again);
-            crate::dispatches::reported(
-                held,
-                chat,
-                purlis_core::dispatchrecord::Outcome::LastMessage,
-                &text,
-                None,
-                None,
-                None,
-            );
+            let outcome = purlis_core::dispatchrecord::Outcome::LastMessage;
+            if goes_on_waiting(held, chat, &from) {
+                crate::dispatches::reported_while_waiting(held, chat, outcome, &text, None);
+            } else {
+                held.chats().owes(chat, Owed::Again);
+                crate::dispatches::reported(held, chat, outcome, &text, None, None, None);
+            }
             if delivered.kept_for.is_none() {
                 held.board().reported_to_its_asker(chat);
             } else {
@@ -1956,20 +1903,6 @@ pub(crate) fn workspace_of(root: &std::path::Path, cwd: &std::path::Path) -> Opt
     purlis_core::active::workspace_of_tree(root, cwd)
 }
 
-/// **How each family runs for chat `chat`, as the app answers its hook** ([`Ask::Policy`], Q308):
-/// the policy in force, never looser than its chain (Q308a, Q308b), and which families of it an
-/// unaccepted policy alone enforces, which the hook's refusals name as their cause (ADR 0130 §7).
-fn policy_answer(held: &Held, chat: u32) -> Answer {
-    let policy = purlis_core::enforcement::in_force(held.root())
-        .for_chat(held.chats().chain_floor(chat).as_deref());
-    Answer::Policy {
-        spelled: policy.spelled(),
-        unaccepted: policy.unaccepted_keys(),
-        // Only the person's press since this chat started lifts its start's floor (#7729).
-        pressed: held.chats().pressed_since_started(chat),
-    }
-}
-
 /// **Where pool `pool`'s link stands, as this window keeps it** ([`Ask::PoolStatus`], #7865).
 /// Read from the store this window keeps its pools in ([`crate::chats::Chats::pools_in`]),
 /// never one found again here.
@@ -1993,51 +1926,6 @@ fn pool_standings_answer(held: &Held) -> Answer {
         Ok(every) => Answer::PoolStandings(every),
         Err(why) => no(why),
     }
-}
-
-/// **The project's prerequisites, as the app holds them** ([`Ask::Prerequisites`]): the same
-/// payload the window's event carries.
-fn prerequisites_answer(held: &Held, plane: &PlaneId) -> Answer {
-    let list = held.prerequisites().current(held.root());
-    serde_json::to_value(crate::prerequisites::Prerequisites::of(
-        plane.clone(),
-        &list,
-    ))
-    .map_or_else(
-        |why| {
-            no(format!(
-                "purlis could not say what this project needs: {why}"
-            ))
-        },
-        |data| Answer::Prerequisites { data },
-    )
-}
-
-/// **Writes one log line a chat's process handed over** ([`Ask::PolicyLog`]), or says why not.
-fn policy_line(held: &Held, line: &purlis_core::hookwire::PolicyLogAsk) -> Result<(), String> {
-    use purlis_core::enforcement::{self, Family};
-    let Some(chat) = held.chats().id_of(line.chat) else {
-        return Err(format!(
-            "purlis kept no log line: chat {} is not open in this project",
-            line.chat
-        ));
-    };
-    let Some(family) = Family::of_key(&line.family) else {
-        return Err("purlis kept no log line: it names no family of the policy".to_owned());
-    };
-    if !enforcement::known_rule(family, &line.rule) {
-        return Err(format!(
-            "purlis kept no log line: it names no rule of {}",
-            family.key()
-        ));
-    }
-    if let Some(host) = &line.host
-        && !enforcement::is_host_and_port(host)
-    {
-        return Err("purlis kept no log line: its host is no host:port".to_owned());
-    }
-    enforcement::write_line(held.root(), &chat, family, &line.rule, line.host.as_deref());
-    Ok(())
 }
 
 fn no(why: String) -> Answer {
@@ -3314,6 +3202,7 @@ fn dispatch_telling(
                 dispatchgrant::InForce::read(root, Vec::new()).for_task_in(works_in.as_deref())
             }
         };
+        let at_work = crate::dispatched::at_work(held);
         let asked = held.chats().deciding_over(|open, starting| {
             dispatchdecision::asked_by_a_chat(
                 root,
@@ -3321,7 +3210,7 @@ fn dispatch_telling(
                 wanted.to.as_deref(),
                 &Moment {
                     open,
-                    working: &|chat| starting(chat) || still_working(held, chat),
+                    working: &|chat| starting(chat) || at_work(chat),
                     default: default.as_deref(),
                     grants: &grants,
                     profile: on.chosen.as_ref().err(),
@@ -3780,6 +3669,7 @@ fn dispatch_telling(
                 there_before: cut.was.there_before(),
                 removed: None,
                 kept: Vec::new(),
+                rest: purlis_core::unknownkeys::Unknown::default(),
             }),
             // **A task starts in its asking chat's mode, capped at auto** (#3787): as the
             // app heard it from that chat's own harness, never as the dispatch says. A
@@ -3811,6 +3701,7 @@ fn dispatch_telling(
         there_before: cut.was.there_before(),
         removed: None,
         kept: Vec::new(),
+        rest: purlis_core::unknownkeys::Unknown::default(),
     };
     let started = match (started, &cut, &isolation) {
         (Ok(arrived), _, _) => Ok(arrived),
@@ -4993,6 +4884,7 @@ fn early_record(
                 workspace: asked_from,
                 by_person: facts.by_person,
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             persona: to.cloned(),
             worker: Worker {
@@ -5005,6 +4897,7 @@ fn early_record(
                 harness: None,
                 profile: Some(facts.profile.to_owned()),
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             task: match &facts.handoff {
                 Some(named) => named.clone(),
@@ -5020,7 +4913,9 @@ fn early_record(
                     there_before: repo.on.is_some(),
                     removed: None,
                     kept: Vec::new(),
+                    rest: purlis_core::unknownkeys::Unknown::default(),
                 }),
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             brief: facts.brief.to_owned(),
             report_owed: facts.handoff.is_none(),
@@ -5071,6 +4966,7 @@ fn record_it(
                 workspace: asked_from,
                 by_person: opening.by_person,
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             persona: chat.persona.clone(),
             worker: Worker {
@@ -5078,6 +4974,7 @@ fn record_it(
                 harness: ready.harness.map(|harness| harness.name().to_owned()),
                 profile: chat.profile.clone(),
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             task: chat.label.clone(),
             place: Worked {
@@ -5087,6 +4984,7 @@ fn record_it(
                     .as_deref()
                     .map(|cwd| crate::dispatches::folder(root, cwd)),
                 worktree: opening.worktree.clone(),
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             brief: opening.brief.to_owned(),
             report_owed: opening.from.report == Owed::Due,
@@ -5581,4 +5479,30 @@ fn remote_refs_answer(_: &Held, _chat: u32, _url: &str) -> Answer {
     Answer::No {
         why: "this chat has no forge route".to_owned(),
     }
+}
+
+/// The answer to a chat's vouch for a request's head ([`Ask::Vouch`], #10645).
+#[cfg(feature = "forge-wiring")]
+fn vouch_answer(held: &Held, asked: &purlis_core::hookwire::VouchAsk) -> Answer {
+    use purlis_core::repocmd::Say;
+    use purlis_core::tui::Markup;
+    // A chat on a pool's runner or a native host, by the link its line came over or the app's own
+    // record of where it runs.
+    if crate::runnerdispatches::heard_from_a_pool(held, asked.chat).is_some() {
+        return no(crate::forgeroute::vouching::NotVouched::Elsewhere.to_string());
+    }
+    let session = crate::forgeroute::ChatSession::new(held.root(), asked.chat);
+    let open = held.chats().record().chats;
+    match crate::forgeroute::vouching::vouch(&session, &open, asked) {
+        Ok(said) => Answer::Said {
+            lines: vec![Say::Plain(Markup::new().text(said))],
+            code: 0,
+        },
+        Err(why) => no(why),
+    }
+}
+
+#[cfg(not(feature = "forge-wiring"))]
+fn vouch_answer(_: &Held, _: &purlis_core::hookwire::VouchAsk) -> Answer {
+    no("this chat has no forge route".to_owned())
 }

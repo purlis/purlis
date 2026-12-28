@@ -40,7 +40,7 @@ and it decides nothing by itself.
 | **Answers without signal** | A deny or a reply made with no connection is sent when one comes. Allow is not offered without a connection. It applies once, and only as the client protocol allows (#9755): the ask still open and still what was shown, and the answer not too old. Otherwise the phone says what happened instead (#9765) |
 | **Marks what it has seen, or snoozes it** | Kept by the home, so every client shows it. Quiet set on a phone quiets that phone alone (#9757) |
 | **Reads the result and the diff** | A chat's report and the read-only diff of its branch, as its hunks with a few lines around each, with the secrets purlis knows masked: of every chat a harness runs, however it was started, and not of a shell tab. Files are shown as they are, as on the computer. The chat's own terminal screen is followed while it is open on the phone, as masked text and read only, for the same chats. A line or a row purlis cannot be sure of is hidden by itself, and the rest is shown. Where nothing can be shown, the phone says to open it on the computer (#9763, #9918, #9917, ADR 0138, ADR 0139) |
-| **Sends a message** | The phone sends a message, never keystrokes. The home delivers it where the chat takes a message, and it never answers a prompt (#9764) |
+| **Sends a message** | The phone sends a message, never keystrokes. The home delivers it where the chat takes a message: at rest, with its prompt known to be empty (ADR 0139, amended 2026-12-26). Otherwise the phone is told at once what to do on the computer. It never answers a prompt (#9764) |
 | **Stops or starts a chat** | A start names what to start (such as a workspace and a persona), and the home composes it. A repeated start starts one chat (#9764) |
 
 An ask that a phone may not answer, such as a secret, a lasting grant or a browser takeover, is
@@ -59,8 +59,12 @@ A phone never:
 The home holds every one of these, not only the phone's screens: a request from a phone that asks
 for one is refused (#9758).
 
-Also not in the first milestone: a home on a server, a relay, reaching the computer from outside
-its private network, Android, one inbox across several computers, port forwarding, file upload,
+Later, each phone gets a preset, and some presets may do part of this
+([ADR 0134, amended 2026-12-26](adr/0134/2026-12-26-what-each-phone-preset-may-decide.md)). Until
+that is built, this list holds for every phone.
+
+Also not in the first milestone: a home on a server ([its spec](server-home.md)), a relay, reaching
+the computer from outside its private network, Android, one inbox across several computers, port forwarding, file upload,
 moving a home, keeping the computer awake, notifications that follow where the person is, and
 limits and a daily budget held by the home.
 
@@ -70,7 +74,10 @@ limits and a daily budget held by the home.
   build and keep, not two (#9763).
 - A thin native layer adds what a web page cannot, such as keeping the phone's key, scanning the
   pairing code and notifications. Widgets and sharing are later work.
-- The app asks for the phone's unlock before an Allow, a start or a send.
+- The app asks for Face ID, or for Touch ID on a phone that has that, before an Allow, a start or a
+  send, and never for the passcode in its place. While it can't be used the phone is reading only,
+  and still sends a Deny, a stop and a mark
+  ([ADR 0136, amended 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md)).
 - A demo mode with sample data shows the app before pairing (#9773).
 - iPhone first. A trial decides whether this approach holds before the rest is built on it (#9761).
   It reaches testers through TestFlight (#9762).

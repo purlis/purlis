@@ -10,16 +10,22 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import type { NotCarriedChats } from "./bindings";
 import { HeldRunnerNotice } from "./HeldRunnerNotice";
 import { expectFocusInSight, untilFocused } from "./stories.testkit";
 
 /** What the faked core says to a bring back: nothing, or why it did not finish. */
 let bringBackSays: string | undefined;
 
-function Devices() {
+function Devices({ notCarried }: { notCarried?: readonly NotCarriedChats[] }) {
   return (
     <div className="devices-view" style={{ inlineSize: 720 }}>
-      <HeldRunnerNotice runner="builds" pool="builds" onDone={() => undefined} />
+      <HeldRunnerNotice
+        runner="builds"
+        pool="builds"
+        notCarried={notCarried}
+        onDone={() => undefined}
+      />
     </div>
   );
 }
@@ -54,6 +60,20 @@ export const Kept: Story = {
     await userEvent.tab();
     await untilFocused(() => discard, "Discard…");
     expectFocusInSight();
+  },
+};
+
+/** **Kept, with the chats purlis could not carry named, by why** (#10753). */
+export const KeptWithItsChatsNamed: Story = {
+  args: {
+    notCarried: [
+      { why: { why: "opencode" }, chats: ["Fix the login"], unnamed: 0 },
+      { why: { why: "no_profile", profile: "Work" }, chats: ["Docs", "Tests"], unnamed: 1 },
+    ],
+  },
+  play: async ({ canvas }) => {
+    await canvas.findByText(/Chat Fix the login: opencode keeps/);
+    await expect(canvas.getByText(/Chats Docs, Tests and 1 more: /)).toBeVisible();
   },
 };
 

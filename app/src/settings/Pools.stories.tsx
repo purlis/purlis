@@ -76,6 +76,7 @@ const LEVEL: PoolVersion = {
   owed_why: null,
   left: [],
   not_checked: [],
+  older: [],
 };
 
 /** The profiles a pool's runner keeps where a story says nothing: one, signed in. */
@@ -534,6 +535,17 @@ export const OlderRunnerHoldsWork: Story = {
           "a commit on no branch in alpha: 4f2a91c",
           "a clone only on the runner: scratch",
         ],
+        older: [
+          {
+            runner: "builds-0a1b2c3d",
+            standing: { state: "draining", chats: 0 },
+            left: [
+              "a stash in alpha: WIP on main",
+              "a commit on no branch in alpha: 4f2a91c",
+              "a clone only on the runner: scratch",
+            ],
+          },
+        ],
       },
     } satisfies Kept,
   },
@@ -617,6 +629,20 @@ export const AMachineOnAnOlderKernel: Story = {
   play: async ({ canvas }) => {
     const { detail } = await thePool(canvas, "box");
     await expect(within(detail).getByText(/^Network rules are off: /)).toBeVisible();
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
+/** **The same after an update** (#10451): the older version still runs, for the chats it has. */
+export const AMachineWithAnOlderVersion: Story = {
+  parameters: {
+    kept: { native: [{ ...BOX, older: [{ version: "0.5.1", chats: 2 }] }] } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await expect(within(detail).getByText(/still runs until its 2 chats end/)).toBeVisible();
     const overview = within(detail).getByRole("tab", { name: "Overview" });
     await tabInto(() => overview);
     expectFocusInSight();
@@ -859,6 +885,13 @@ export const OlderRunnerWaitsOnAProject: Story = {
             open_now: false,
           },
         ],
+        older: [
+          {
+            runner: "builds-0a1b2c3d",
+            standing: { state: "draining", chats: 0 },
+            left: [],
+          },
+        ],
       },
     } satisfies Kept,
   },
@@ -888,6 +921,18 @@ export const OlderRunnersNotChecked: Story = {
         not_checked: [
           { runner: "builds-0a1b2c3d", left: "stopped" },
           { runner: "builds-4e5f6a7b", left: "home_only" },
+        ],
+        older: [
+          {
+            runner: "builds-0a1b2c3d",
+            standing: { state: "not_checked", left: "stopped" },
+            left: [],
+          },
+          {
+            runner: "builds-4e5f6a7b",
+            standing: { state: "not_checked", left: "home_only" },
+            left: [],
+          },
         ],
       },
     } satisfies Kept,

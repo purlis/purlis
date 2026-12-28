@@ -1,8 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { commands, type DetailedRemoteLog } from "../bindings";
+import { onTypingTimed, timeTyping, typingIsTimed } from "../typingTimes";
 import { Switch } from "../ui/choice/Switch";
 import { DIAGNOSTICS_ALSO } from "./catalogue";
 import type { LiveSetting, SettingsGroup } from "./groups";
@@ -15,6 +16,9 @@ import type { LiveSetting, SettingsGroup } from "./groups";
  * Docker call among them, and turns itself off an hour later. ssh's own verbose output is never
  * in it. The switch is held by the core in memory (`purlis_core::detailedlog`), so it is off
  * again once purlis starts again.
+ *
+ * **Time typing** times each key typed in this window's chats to the screen (`typingTimes.ts`).
+ * Held in memory, and off again once the person closes the window or quits.
  */
 export const DIAGNOSTICS_GROUP = "you.diagnostics";
 
@@ -25,13 +29,20 @@ export const DETAILED_REMOTE_LOG_SETTING = "you.diagnostics.detailed-remote";
 export const DETAILED_REMOTE_LOG_SAYS =
   "Writes every step of starting a chat on a pool to this machine's log, each Docker call too, for an hour. ssh's own output is never written. Nothing is sent.";
 
+/** The row's address. */
+export const TIME_TYPING_SETTING = "you.diagnostics.time-typing";
+
+/** What the row's help says. */
+export const TIME_TYPING_SAYS =
+  "Times each key you type in this window's chats until it shows on the screen. When a key takes a tenth of a second or longer, a line of times and counts goes to slow.jsonl in this machine's log folder. What you type is never written. Nothing is sent. Turns off when you close the window or quit.";
+
 export function diagnosticsGroup(): SettingsGroup {
   return {
     id: DIAGNOSTICS_GROUP,
     label: "Diagnostics",
     help: "What purlis writes to the diagnostic log on this machine. The log keeps a week and is never sent.",
     also: DIAGNOSTICS_ALSO,
-    settings: [detailedRemoteLog],
+    settings: [detailedRemoteLog, timeTypingSetting],
   };
 }
 
@@ -113,6 +124,26 @@ const detailedRemoteLog: LiveSetting = {
             {said.until === null ? "Off." : `On until ${untilSaid(said.until)}, then off.`}
           </p>
         </div>
+      ),
+    };
+  },
+};
+
+const timeTypingSetting: LiveSetting = {
+  id: TIME_TYPING_SETTING,
+  label: "Time typing",
+  help: TIME_TYPING_SAYS,
+  writes: "this machine",
+  useControl: function useTimeTypingControl() {
+    const on = useSyncExternalStore(onTypingTimed, typingIsTimed);
+    return {
+      control: (ids) => (
+        <Switch
+          id={ids.id}
+          isSelected={on}
+          aria-describedby={ids.describedBy}
+          onChange={timeTyping}
+        />
       ),
     };
   },

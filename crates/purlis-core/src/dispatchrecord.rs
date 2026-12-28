@@ -67,10 +67,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::machine::StartChoice;
+use crate::unknownkeys::Unknown;
 
 pub mod askers;
 pub(crate) mod ended;
+mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
+pub use lineage::{Lineage, Link, TaskOn, lineage_of, link_on, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -134,6 +137,9 @@ pub struct Asker {
     /// project-relative path: what lists the dispatch on that record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_record: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// The persona chat: the chat the dispatch started.
@@ -150,6 +156,9 @@ pub struct Worker {
     /// Its own session record, once it wrote one, by its project-relative path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_record: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// How a dispatch's worktree came to be gone, where purlis took it away.
@@ -271,6 +280,9 @@ pub struct Worktree {
     /// it, and once it is taken away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<Kept>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Where the persona chat worked.
@@ -286,6 +298,9 @@ pub struct Place {
     /// Its own worktree, where the dispatch gave it one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Worktree>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// How a dispatch came out, in the report's own word.
@@ -335,6 +350,9 @@ pub struct Changed {
     pub commits: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// The report a dispatch ended with.
@@ -345,17 +363,25 @@ pub struct Report {
     pub text: String,
     #[serde(default)]
     pub changed: Changed,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// **A report a task sent before the one its record ends with** (#1768): a task that came out
 /// blocked, or that the person took up again after it reported, sends one more, and the record
 /// then ends with that one. What it said first is kept here, with when, so the timeline shows
-/// both and the later one last.
+/// both and the later one last. **So is each report of a task that waits on its request**
+/// (#10641), which ends nothing: its record is still open ([`reported_while_waiting`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Earlier {
-    /// When it was delivered, UTC ([`crate::dispatch::stamp`]): the record's end as it stood.
+    /// When it was delivered, UTC ([`crate::dispatch::stamp`]): the record's end as it stood,
+    /// where it had one.
     pub at: String,
     pub report: Report,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// What the persona chat's harness said the work cost ([`crate::usage::Spent`]). Every part is
@@ -400,6 +426,9 @@ pub struct Said {
     /// to the store. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_out: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Who said a message, where it was not the chat its kind names ([`Said::by`]).
@@ -544,6 +573,9 @@ pub struct Record {
     /// its chat as.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_a_phone: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 fn is_zero(worked: &u64) -> bool {
@@ -569,6 +601,41 @@ pub fn before_its_start(record: &Record) -> bool {
         && record.messages == 0
         && record.needed_you == 0
         && record.worked == 0
+}
+
+/// **The number an orphaned task is listed and cancelled under** (#8371). A task whose chat never
+/// started ([`before_its_start`]) has the number its start was dealt, which no chat holds now
+/// (`held` says which are): a cancel takes it, and ends its dispatch. One orphaned by a restart is
+/// under [`crate::dispatched::NO_NUMBER_KNOWN`], since the number its chat had may be another
+/// chat's now (#3932).
+pub fn orphans_number(record: &Record, held: impl Fn(u32) -> bool) -> u32 {
+    let number = record.worker.chat.chat;
+    if before_its_start(record) && !held(number) {
+        number
+    } else {
+        crate::dispatched::NO_NUMBER_KNOWN
+    }
+}
+
+/// An orphaned task's liveness (#8371): one whose chat never started says so, and is never said
+/// to be a restart's orphan.
+pub fn orphans_liveness(record: &Record) -> crate::dispatchliveness::Liveness {
+    use crate::dispatchliveness::Liveness;
+    if before_its_start(record) {
+        Liveness::not_started()
+    } else {
+        Liveness::orphaned()
+    }
+}
+
+/// **How the task of `record` ended, in its record's word**, where it ended with a report: its
+/// own, or the one the app wrote in its place. A task the person ended says which way (#1488), by
+/// the app's own fact and never its report's word.
+pub fn outcome_word(record: &Record) -> Option<&'static str> {
+    match Finished::of(record) {
+        Some(how @ (Finished::StoppedByThePerson | Finished::ClosedByThePerson)) => Some(how.key()),
+        _ => Some(record.report.as_ref()?.outcome.word()),
+    }
 }
 
 /// **Takes back the record of dispatch `id` opened before its cut** ([`before_its_start`]),
@@ -616,6 +683,9 @@ pub struct Undelivered {
     /// task the person started, whose report is kept for no chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Who ended a dispatch, where the app knows it was not the persona chat's own report alone.
@@ -787,6 +857,7 @@ pub fn open_on(
         earlier: Vec::new(),
         asker_last_record: None,
         from_a_phone,
+        rest: Default::default(),
     };
     // As it is stored, so what the caller holds is what a read gives back.
     let record = capped(&record);
@@ -808,6 +879,13 @@ pub fn open_on(
             record.asker.session_record =
                 record.asker.session_record.or(there.asker.session_record);
             record.asker_last_record = record.asker_last_record.or(there.asker_last_record);
+        }
+        record.rest = there.rest;
+        record.asker.rest = there.asker.rest;
+        record.worker.rest = there.worker.rest;
+        record.place.rest = there.place.rest;
+        if let (Some(tree), Some(was)) = (&mut record.place.worktree, there.place.worktree) {
+            tree.rest = was.rest;
         }
     }
     write(root, &record)?;
@@ -1057,6 +1135,7 @@ pub fn said_by(
                 by,
                 unread: false,
                 left_out,
+                rest: Default::default(),
             });
             taken = Taken::Kept(record.clone());
         } else {
@@ -1310,10 +1389,14 @@ pub fn reported_again(
         let Some(later) = ending.report.as_ref().map(capped_report) else {
             return false;
         };
-        record.earlier.push(Earlier { at, report });
-        if record.earlier.len() > MOST_EARLIER {
-            record.earlier.remove(0);
-        }
+        keep_earlier(
+            record,
+            Earlier {
+                at,
+                report,
+                rest: Default::default(),
+            },
+        );
         record.ended = Some(crate::dispatch::stamp(now));
         record.report = Some(later);
         if let Some(usage) = ending.usage.filter(|usage| !usage.is_empty()) {
@@ -1321,6 +1404,44 @@ pub fn reported_again(
         }
         true
     })
+}
+
+/// **Task `id` reported while it waits on its request** (#10641): its record stays open, since
+/// only the end of its wait ends it, and keeps the report in [`Record::earlier`], with when it
+/// was sent. `false` for a record that is not there, has ended or is not a task's, and for an
+/// `ending` with no report.
+pub fn reported_while_waiting(
+    root: &Path,
+    id: &str,
+    ending: Ending,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if !record.running() || record.mode != Mode::Task {
+            return false;
+        }
+        let Some(report) = ending.report.as_ref().map(capped_report) else {
+            return false;
+        };
+        let at = crate::dispatch::stamp(now);
+        keep_earlier(
+            record,
+            Earlier {
+                at,
+                report,
+                rest: Default::default(),
+            },
+        );
+        true
+    })
+}
+
+/// Keeps `earlier` on `record`, the newest [`MOST_EARLIER`] of them.
+fn keep_earlier(record: &mut Record, earlier: Earlier) {
+    record.earlier.push(earlier);
+    if record.earlier.len() > MOST_EARLIER {
+        record.earlier.remove(0);
+    }
 }
 
 /// **Dispatch `id` has worked `secs` seconds in all** (#1512): the app's clock keeps it, so a
@@ -1449,6 +1570,7 @@ pub fn did_not_start(
         outcome: Outcome::Failed,
         text: crate::didnotstart::said(why),
         changed: Changed::default(),
+        rest: Default::default(),
     });
     change(root, id, |record| {
         if !record.running() {
@@ -1491,7 +1613,7 @@ impl Finished {
     /// How `record`'s task finished; `None` for a handoff, a dispatch still running, and one
     /// that ended owing no report.
     pub fn of(record: &Record) -> Option<Self> {
-        if record.mode != Mode::Task {
+        if record.mode != Mode::Task || record.running() {
             return None;
         }
         let report = record.report.as_ref()?;
@@ -1653,6 +1775,7 @@ pub fn kept_undelivered(root: &Path, id: &str, kept: Option<&str>) -> io::Result
         }
         record.undelivered = Some(Undelivered {
             kept: kept.map(str::to_owned),
+            rest: Default::default(),
         });
         true
     })
@@ -1668,6 +1791,11 @@ pub fn kept_undelivered_again(root: &Path, id: &str, kept: Option<&str>) -> io::
     change(root, id, |record| {
         let now = Some(Undelivered {
             kept: kept.map(str::to_owned),
+            rest: record
+                .undelivered
+                .as_ref()
+                .map(|was| was.rest.clone())
+                .unwrap_or_default(),
         });
         if record.mode != Mode::Task || record.undelivered == now {
             return false;
@@ -2159,17 +2287,25 @@ fn raw(root: &Path, id: &str) -> Option<String> {
 
 /// The ids the store's file names hold, newest first by the time each was minted.
 fn ids(root: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir(root)) else {
-        return Vec::new();
+    listed_ids(root).0
+}
+
+/// [`ids`], and whether they are all of them: `false` where the folder, or a name in it, could
+/// not be read. No store at all is none, and all of them.
+fn listed_ids(root: &Path) -> (Vec<String>, bool) {
+    let entries = match std::fs::read_dir(dir(root)) {
+        Ok(entries) => entries,
+        Err(why) => return (Vec::new(), why.kind() == io::ErrorKind::NotFound),
     };
+    let mut whole = true;
     let mut ids: Vec<String> = entries
-        .flatten()
+        .filter_map(|entry| entry.inspect_err(|_| whole = false).ok())
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
         .filter(|id| an_id(id))
         .collect();
     ids.sort_by(|a, b| b.cmp(a));
-    ids
+    (ids, whole)
 }
 
 /// [`list`], **reading at most the `most` newest records** (#1520): those, newest first, and
@@ -2341,6 +2477,7 @@ fn capped(record: &Record) -> Record {
             workspace: record.asker.workspace.as_deref().map(name),
             by_person: record.asker.by_person,
             session_record: record.asker.session_record.as_deref().map(path),
+            rest: record.asker.rest.clone(),
         },
         persona: record.persona.as_deref().map(name),
         worker: Worker {
@@ -2348,6 +2485,7 @@ fn capped(record: &Record) -> Record {
             harness: record.worker.harness.as_deref().map(name),
             profile: record.worker.profile.as_deref().map(name),
             session_record: record.worker.session_record.as_deref().map(path),
+            rest: record.worker.rest.clone(),
         },
         task: record.task.as_deref().map(name),
         place: Place {
@@ -2360,7 +2498,9 @@ fn capped(record: &Record) -> Record {
                 there_before: tree.there_before,
                 removed: tree.removed.clone(),
                 kept: tree.kept.clone(),
+                rest: tree.rest.clone(),
             }),
+            rest: record.place.rest.clone(),
         },
         brief: cut(&record.brief, MOST_BRIEF_BYTES),
         report_owed: record.report_owed,
@@ -2389,10 +2529,12 @@ fn capped(record: &Record) -> Record {
             .map(|earlier| Earlier {
                 at: name(&earlier.at),
                 report: capped_report(&earlier.report),
+                rest: earlier.rest.clone(),
             })
             .collect(),
         asker_last_record: record.asker_last_record.as_deref().map(path),
         from_a_phone: record.from_a_phone,
+        rest: record.rest.clone(),
     }
 }
 
@@ -2412,7 +2554,9 @@ fn capped_report(report: &Report) -> Report {
             files: listed(&report.changed.files, &path),
             commits: listed(&report.changed.commits, &name),
             branch: report.changed.branch.as_deref().map(name),
+            rest: report.changed.rest.clone(),
         },
+        rest: report.rest.clone(),
     }
 }
 
@@ -2517,6 +2661,11 @@ pub fn sound(record: &Record) -> bool {
 pub fn read(root: &Path, id: &str) -> Option<Record> {
     #[cfg(any(test, feature = "test-support"))]
     reads::one();
+    parse(&text_of(root, id)?).filter(|record| record.id == id)
+}
+
+/// What the file of dispatch `id` holds, read through no link and within the store's cap.
+fn text_of(root: &Path, id: &str) -> Option<String> {
     let path = path_of(root, id)?;
     let file = crate::contain::open_no_link(root, &path).ok()?;
     let found = file.metadata().ok()?;
@@ -2528,7 +2677,7 @@ pub fn read(root: &Path, id: &str) -> Option<Record> {
             .read_to_string(&mut text)
             .ok()?;
     }
-    parse(&text).filter(|record| record.id == id)
+    Some(text)
 }
 
 /// **Whether chat `parent` may take up `branch`, the branch purlis cut for the task its direct
@@ -2557,17 +2706,11 @@ pub fn ended_child_branch(records: &[Record], parent: &str, child: &str, branch:
         .any(|r| r.ended.is_some() && is_task_on(r, parent, child, branch))
 }
 
-/// Whether `r` is the record of a task chat `parent` gave chat `child`, in its own workspace and
-/// persona, on `branch`, the branch purlis cut for it: the link of [`ended_child_branch`], whether
-/// or not the task has ended.
+/// Whether `r` is the record of a task chat `parent` gave chat `child` ([`is_task_of`]) on
+/// `branch`, the branch purlis cut for it: the link of [`ended_child_branch`], whether or not the
+/// task has ended.
 fn is_task_on(r: &Record, parent: &str, child: &str, branch: &str) -> bool {
-    r.mode == Mode::Task
-        && r.worker.chat.id.as_deref() == Some(child)
-        && r.asker.chat.id.as_deref() == Some(parent)
-        && r.asker.workspace.is_some()
-        && r.asker.workspace == r.place.workspace
-        && r.persona.is_some()
-        && r.asker.chat.persona == r.persona
+    is_task_of(r, parent, child)
         && r.place
             .worktree
             .as_ref()
@@ -2575,10 +2718,144 @@ fn is_task_on(r: &Record, parent: &str, child: &str, branch: &str) -> bool {
             .is_some_and(|cut| !cut.is_empty() && cut == branch)
 }
 
+/// **Whether `r` is the record of a task chat `asker` gave chat `worker`**, in the asking chat's
+/// own workspace and persona, both named: one step of [`above`], whatever branch the task works
+/// on and whether or not it has ended. Both chats are matched by ULID, and a record that does not
+/// read as one the app would have written ([`sound`]) is none. The project is the one whose store
+/// `r` was read from.
+///
+/// It says nothing of who pressed for the task ([`Asker::by_person`]): [`above`] refuses one the
+/// person dispatched from the asking chat's tab.
+pub fn is_task_of(r: &Record, asker: &str, worker: &str) -> bool {
+    r.mode == Mode::Task
+        && r.worker.chat.id.as_deref() == Some(worker)
+        && r.asker.chat.id.as_deref() == Some(asker)
+        && r.asker.workspace.is_some()
+        && r.asker.workspace == r.place.workspace
+        && r.persona.is_some()
+        && r.asker.chat.persona == r.persona
+        && sound(r)
+}
+
+/// **The most steps [`above`] ever walks**, whatever its caller asks for. A merge or a give
+/// passes 1 without the project's widening key and this with it; a vouch and a wake pass this
+/// whatever the key says. **Its own number, never `[dispatch].depth`**, so a project that changes
+/// how deep its chats may dispatch neither widens nor cuts who is above whom. It is 8 because no
+/// project may set a deeper chain today ([`crate::dispatchlimits::DEEPEST`]).
+pub const ABOVE_MAX_HOPS: usize = 8;
+
+/// **Whether chat `a` is above chat `b`** (#10635): whether the path from `b` to the chat that
+/// asked for it, to the chat that asked for that one, and so on, comes to `a` in at most `hops`
+/// steps, and never more than [`ABOVE_MAX_HOPS`]. `records` is the project's dispatch records
+/// ([`list`]) and `unread` its files that do not read as records ([`unread`]).
+///
+/// **It fails closed: anything the records do not show plainly is *not above*.** For `b` and
+/// every chat between it and `a`:
+///
+/// - there is a record it worked, and **every** record it worked is a task ([`is_task_of`]) the
+///   same chat gave it: a second asker, a handoff or an unsound record beside a good one is no
+///   path;
+/// - the asking chat gave the task itself, and not the person from that chat's tab
+///   ([`Asker::by_person`]);
+/// - no file of `unread` names it;
+/// - the workspace and the persona are those of every other step, so a chat that changed either
+///   between being asked and asking joins nobody;
+/// - the path comes back to no chat of its own, below `a` or by way of the chats above it.
+///
+/// Whether a task runs or has ended is not asked, nor is whether `a` is open: a caller that needs
+/// an open chat reads [`crate::reopen::Record::holds_open`].
+///
+/// **A refusal that rests on a second record lasts as long as that record does.** A second asker,
+/// a handoff or an unsound record beside a good one, and a file that does not read each refuse
+/// only while they are in the store, and [`crate::retention`] collects one a month on
+/// ([`aged_from`]): a file that does not read goes whoever it names, and a record goes once neither
+/// of its two chats is open. So what stands against a closed chat between `b` and `a` can go while
+/// the path's own records are kept, and `a` is above `b` from then on. That is accepted: a second
+/// record is a doubt about the path and never a ruling against it, so **no caller may keep a
+/// refusal that must last as one**; it writes a record of its own.
+///
+/// The app reads this through [`lineage_of`], which opens only the records it needs.
+pub fn above(
+    records: &[Record],
+    unread: &[(String, String)],
+    a: &str,
+    b: &str,
+    hops: usize,
+) -> bool {
+    let links: Vec<(&str, &str)> = records
+        .iter()
+        .filter_map(|r| r.worker.chat.id.as_deref().zip(r.asker.chat.id.as_deref()))
+        .collect();
+    above_by(records, &links, unread, a, b, hops)
+}
+
+/// [`above`], where `records` holds at least every record worked by `b` and by the chats up to
+/// `hops` steps above it, and `links` the worker and the asking chat of every record there is.
+fn above_by(
+    records: &[Record],
+    links: &[(&str, &str)],
+    unread: &[(String, String)],
+    a: &str,
+    b: &str,
+    hops: usize,
+) -> bool {
+    let mut path = vec![b];
+    let mut place = None;
+    for _ in 0..hops.min(ABOVE_MAX_HOPS) {
+        let at = path[path.len() - 1];
+        if unread.iter().any(|(_, text)| text.contains(at)) {
+            return false;
+        }
+        let worked: Vec<&Record> = worked_in(records, at).collect();
+        let Some(asker) = worked.first().and_then(|r| r.asker.chat.id.as_deref()) else {
+            return false;
+        };
+        let every = worked.iter().all(|r| {
+            let here = (&r.place.workspace, &r.persona);
+            is_task_of(r, asker, at) && !r.asker.by_person && *place.get_or_insert(here) == here
+        });
+        if !every || path.contains(&asker) {
+            return false;
+        }
+        if asker == a {
+            return !comes_back(links, a, &path);
+        }
+        path.push(asker);
+    }
+    false
+}
+
+/// Whether the chats that asked for chat `from`, and those that asked for them, by any of `links`
+/// (a worker and its asking chat) at all, come to a chat of `path`: a loop, which no dispatch
+/// makes.
+fn comes_back(links: &[(&str, &str)], from: &str, path: &[&str]) -> bool {
+    let mut climbed = vec![from];
+    let mut next = 0;
+    while let Some(&at) = climbed.get(next) {
+        next += 1;
+        for &(_, asker) in links.iter().filter(|(worker, _)| *worker == at) {
+            if path.contains(&asker) {
+                return true;
+            }
+            if !climbed.contains(&asker) {
+                climbed.push(asker);
+            }
+        }
+    }
+    false
+}
+
+/// Those of `records` whose worker is chat `chat`, by its ULID.
+fn worked_in<'a>(records: &'a [Record], chat: &'a str) -> impl Iterator<Item = &'a Record> {
+    records
+        .iter()
+        .filter(move |r| r.worker.chat.id.as_deref() == Some(chat))
+}
+
 /// **Whether chat `parent` may merge `branch`, the branch purlis cut for the task its direct child
 /// `child` is still running** (#9745; ADR 0128, amended 2026-12-25, the person's ruling): the link
 /// is [`ended_child_branch`]'s, on a record that has not ended. **For a merge alone, never a push**
-/// ([`crate::forge::createdbranches::running_tasks_tip`]). Any record naming the child that does
+/// ([`crate::forge::createdbranches::merge_standing`]). Any record naming the child that does
 /// not read as the app's own is no link.
 pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branch: &str) -> bool {
     records
@@ -2590,21 +2867,8 @@ pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branc
             .any(|r| r.ended.is_none() && is_task_on(r, parent, child, branch))
 }
 
-/// [`running_child_branch`] over the project's dispatch records, held to what [`lineage_allows`]
-/// is: only while lineage is allowed, and not where a record file that does not read names the
-/// child. The production caller is `forgeroute`'s `running_tasks_tip`.
-pub fn lineage_merges(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
-    lineage_merges_under(
-        crate::enforcement::lineage_in_force(project),
-        &list(project),
-        &unread(project),
-        parent,
-        child,
-        branch,
-    )
-}
-
-/// [`lineage_merges`], given what [`lineage_allows_under`] is given.
+/// [`running_child_branch`], given what [`lineage_allows_under`] is given: the running half of
+/// [`task_on`].
 pub fn lineage_merges_under(
     allowed: bool,
     records: &[Record],
@@ -2620,25 +2884,19 @@ pub fn lineage_merges_under(
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the
 /// branch its ended direct child `child` was cut**: [`ended_child_branch`] over the project's
-/// dispatch records, **and only while lineage is allowed** ([`crate::enforcement::lineage_in_force`]:
-/// `[policy] lineage`, an allowance on by default whose strict value is `deny`, which an
-/// administrator's lock can hold and which a value purlis cannot read denies). **A record file
-/// that does not read as a record and names the child counts as the child still running**
-/// ([`unread`]). The production caller is the route's tip closure (`forgeroute`'s `own_tip`).
+/// dispatch records, where `parent` is above `child` ([`above`]: never a task the person gave from
+/// its tab), and only while lineage is allowed ([`task_on`]). **A record file that does
+/// not read as a record and names the child counts as the child still running** ([`unread`]), and
+/// so does one that cannot be opened, whatever it would have named. The production callers are the
+/// route's tip closure (`forgeroute`'s `own_tip`) and its `name_hold`.
 pub fn lineage_allows(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
-    lineage_allows_under(
-        crate::enforcement::lineage_in_force(project),
-        &list(project),
-        &unread(project),
-        parent,
-        child,
-        branch,
-    )
+    task_on(project, parent, child, branch) == Some(TaskOn::Ended)
 }
 
-/// [`lineage_allows`] with the answer of lineage's allowance, the records and the files that are
-/// not records given (`unread`: a record whose write was cut short, say, which names the child
-/// where it was the child's still running one).
+/// [`lineage_allows`] with whether a link may be read at all (lineage allowed, and every file of
+/// the store accounted for), the records and the files that are not records given (`unread`: a
+/// record whose write was cut short, say, which names the child where it was the child's still
+/// running one).
 pub fn lineage_allows_under(
     allowed: bool,
     records: &[Record],
@@ -2777,7 +3035,10 @@ pub fn settle_asked(
                     return false;
                 }
                 if owed && held.undelivered.is_none() {
-                    held.undelivered = Some(Undelivered { kept: None });
+                    held.undelivered = Some(Undelivered {
+                        kept: None,
+                        rest: Default::default(),
+                    });
                 }
                 true
             })
@@ -2906,6 +3167,7 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
             outcome: Outcome::Failed,
             text: ENDED_WITHOUT_A_REPORT.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage,
     }
@@ -2996,6 +3258,32 @@ fn parse(text: &str) -> Option<Record> {
         .filter(|record| record.v == VERSION)
 }
 
+/// `record` as its file is to hold it. What it cost and the limit it was stopped at are small
+/// values copied about the app, with no place for the keys of a newer build: those are put back
+/// from the file as it is, which every caller holds the store's lock over.
+fn as_written(root: &Path, record: &Record) -> serde_json::Result<String> {
+    const COPIED: [(&str, &[&str]); 2] = [
+        ("usage", &["input_tokens", "output_tokens", "cost_usd"]),
+        ("limit", &["kind", "limit", "worked", "used"]),
+    ];
+    if record.usage.is_some() || record.limit.is_some() {
+        let was = text_of(root, &record.id)
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .unwrap_or_default();
+        let kept = COPIED.map(|(key, known)| (key, Unknown::of(&was[key], known)));
+        if kept.iter().any(|(_, unknown)| !unknown.is_empty()) {
+            let mut doc = serde_json::to_value(record)?;
+            for (key, unknown) in &kept {
+                if let Some(value) = doc.get_mut(*key) {
+                    unknown.put_into(value);
+                }
+            }
+            return serde_json::to_string_pretty(&doc);
+        }
+    }
+    serde_json::to_string_pretty(record)
+}
+
 fn write(root: &Path, record: &Record) -> io::Result<()> {
     #[cfg(test)]
     if failing_writes::now() {
@@ -3007,7 +3295,7 @@ fn write(root: &Path, record: &Record) -> io::Result<()> {
             "a dispatch record is named by the id it was opened with",
         )
     })?;
-    let text = serde_json::to_string_pretty(record).map_err(io::Error::other)?;
+    let text = as_written(root, record).map_err(io::Error::other)?;
     let written = crate::rewrite::replace(
         root,
         &path,
@@ -3211,6 +3499,9 @@ fn change_held(root: &Path, id: &str, edit: impl FnOnce(&mut Record) -> bool) ->
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod waiting_fixture;
 
 /// How many record files this thread has opened through [`read`], for a test that holds a
 /// read to its cost (felt speed round 2): a whole-store read ([`list`]) opens every one, so a

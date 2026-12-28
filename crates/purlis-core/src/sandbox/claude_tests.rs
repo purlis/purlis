@@ -1068,15 +1068,15 @@ fn a_claude_code_chats_ssh_route_runs_the_purlis_beside_the_app_as_its_proxy() {
 
 /// A deny glob as the regex Claude Code's sandbox reads it as, enough for the globs a held name
 /// is written in: `/**/` any folders, a trailing `/**` anything below, `*` within a name, a `[..]`
-/// class as it is, every other character as itself. Matched in either case but for a class, as
-/// macOS's volumes fold names.
+/// class as it is, every other character as itself. A plain letter outside a class matches either case of
+/// itself and nothing past ASCII: macOS compares bytes, and the disk alone takes one name for another.
 fn glob_matches(glob: &str, path: &str) -> bool {
     glob_regex(glob).is_match(path)
 }
 
 /// `glob` as the regex [`glob_matches`] reads it by, for a test that asks it of many paths.
 fn glob_regex(glob: &str) -> regex::Regex {
-    let mut regex = String::from("(?i)^");
+    let mut regex = String::from("^");
     let chars: Vec<char> = glob.chars().collect();
     let mut at = 0;
     while at < chars.len() {
@@ -1097,17 +1097,21 @@ fn glob_regex(glob: &str) -> regex::Regex {
             let end = at + closes.expect("a class that closes");
             // A class is matched as it stands, as Claude Code's own matcher does: one of both cases
             // holds both. How macOS folds one is [`read_here_rules::folded_regex`]'s.
-            regex.push_str("(?-i:");
             for &c in &chars[at..=end] {
                 if c == '.' {
                     regex.push('\\');
                 }
                 regex.push(c);
             }
-            regex.push(')');
             at = end + 1;
         } else {
-            regex.push_str(&regex::escape(&chars[at].to_string()));
+            let own = chars[at];
+            if own.is_ascii_alphabetic() {
+                let (lower, upper) = (own.to_ascii_lowercase(), own.to_ascii_uppercase());
+                regex.push_str(&format!("[{lower}{upper}]"));
+            } else {
+                regex.push_str(&regex::escape(&own.to_string()));
+            }
             at += 1;
         }
     }

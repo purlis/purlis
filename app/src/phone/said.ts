@@ -103,6 +103,12 @@ const reasonSaid = (why: string): string => {
   return /[.!?…]$/.test(said) ? said : `${said}.`;
 };
 
+/** `why`, a reason of the computer's, as a sentence of its own: purlis keeps its small p. */
+export function asASentence(why: string): string {
+  const said = reasonSaid(why);
+  return /^purlis\b/.test(said) ? said : said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 /** **What became of an answer**, in words. `label` is the answer's own. */
 export function outcomeSaid(outcome: Outcome, label: string): string {
   if ("done" in outcome) return `Answered: ${label}.`;
@@ -117,6 +123,8 @@ export function outcomeSaid(outcome: Outcome, label: string): string {
     return "What you read was out of date, so nothing was done. Go back and open it again.";
   if ("refused" in outcome)
     return `Your computer refused this: ${reasonSaid(outcome.refused.why)} Nothing was done.`;
+  if ("no_approval_key" in outcome)
+    return `Nothing was done. ${asASentence(outcome.no_approval_key.why)}`;
   return NOT_KNOWN;
 }
 

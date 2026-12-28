@@ -151,7 +151,7 @@ export function PolicyStanding({
     const shown = state.digest;
     setBusy(true);
     setSaid(undefined);
-    void pressToAccept(plane, shown, newKey, async () => {
+    return pressToAccept(plane, shown, newKey, async () => {
       const now = await readAgain();
       return now?.digest === shown && now.key_foreign;
     })
@@ -168,7 +168,7 @@ export function PolicyStanding({
     if (kept === null || kept === undefined || busy) return;
     setBusy(true);
     setSaid(undefined);
-    void press(plane, kept)
+    return press(plane, kept)
       .then((done) => {
         if (done.status !== "ok") {
           // Refused, as where the list changed since it was shown: read what stands now.
@@ -234,7 +234,7 @@ export function PolicyStanding({
               {canAccept && state.nevers_to_keep !== null && (
                 <ButtonRow>
                   {/* It seals the pairs shown: an answer that refuses, never one that grants. */}
-                  <Button isDisabled={busy} onPress={keep}>
+                  <Button unavailable={busy} onPress={keep}>
                     Keep these nevers
                   </Button>
                 </ButtonRow>
@@ -251,7 +251,7 @@ export function PolicyStanding({
               {canAccept && state.nevers_to_seal !== null && (
                 <ButtonRow>
                   {/* It seals the pairs shown and clears grants: it refuses, never grants. */}
-                  <Button isDisabled={busy} onPress={seal}>
+                  <Button unavailable={busy} onPress={seal}>
                     Seal these nevers
                   </Button>
                 </ButtonRow>
@@ -269,7 +269,7 @@ export function PolicyStanding({
               {canAccept && (
                 <ButtonRow>
                   {/* Accepting loosens what your chats run under: an answer that grants. */}
-                  <Button variant="grants" isDisabled={busy} onPress={accept} onFocus={reached}>
+                  <Button variant="grants" unavailable={busy} onPress={accept} onFocus={reached}>
                     {grantingAnswer({ needs_new_key: state.key_foreign })}
                   </Button>
                 </ButtonRow>

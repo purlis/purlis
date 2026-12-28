@@ -120,7 +120,7 @@ pub mod left;
 pub mod sshhost;
 
 pub use sshhost::{
-    HostKept, HostPool, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
+    HostKept, HostPool, Landlock, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
     host_runner_stands, host_runners,
 };
 
@@ -2134,6 +2134,8 @@ pub fn remove_locked(
 ) -> Result<Removed, Refused> {
     let kept = named(config_root, name)?
         .ok_or_else(|| Refused::Other(format!("no runner named {name} is kept on this machine")))?;
+    // Before its row goes, which says its image was run (#10755).
+    crate::pulledimages::note_ran(config_root, &kept);
     if let Err(stands) = engine_stands(&kept, docker) {
         if stands.forgotten {
             // Kept as left behind before its row goes, so it is in one record or the other

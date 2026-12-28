@@ -144,9 +144,10 @@ type Measured = {
  * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
  * of each reader's own, a focus asks `sandbox_state` five times.
  *
- * - **Listeners:** 82, one for each of 82 events: the window's one listener per event
+ * - **Listeners:** 86, one for each of 86 events: the window's one listener per event
  *   (`here.ts`, W1). `your-theme-chosen` (#10262) re-reads your theme when another window
- *   chooses it. Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
+ *   chooses it. `phones-changed` says when a phone gives a new key that waits for a press
+ *   (`PhoneNewKeyNotice.tsx`, ADR 0136 as amended 2026-12-26). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
  *   chats).
  * - **A focus:** 14 asks, among them the asks, the saving rows, the alerts and the sandbox's
@@ -220,6 +221,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "notes-asked": 1,
     "notes-handed": 1,
     "open-plane": 1,
+    "phones-changed": 1,
     "plane-changed": 1,
     "plane-closed": 1,
     "pool-mints-without-asking": 1,
@@ -240,9 +242,12 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     // The Explorer's set-aside lines follow the Repos model (A4.3, R-641): one listener for
     // every Explorer of the project, until X1 mounts Repos.
     "repos-model-changed": 1,
+    "restarts-owed": 1,
     "run-offer": 1,
     "sandbox-policy-changed": 1,
     "session-bus://answers": 1,
+    // The session host is of another build than the window (#10478).
+    "session-host-another-build": 1,
     "session-host-failing": 1,
     "session-host-not-in-the-background": 1,
     "settings-asked": 1,

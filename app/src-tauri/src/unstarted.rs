@@ -108,6 +108,7 @@ pub(crate) fn recorded_as(
             workspace: works_in(held, task.asker),
             by_person: task.by_person,
             session_record: None,
+            rest: Default::default(),
         },
         persona: task.persona.clone(),
         // The chat it would have been: a number and no id for one no chat ever was, so the
@@ -122,6 +123,7 @@ pub(crate) fn recorded_as(
             harness: None,
             profile: task.profile.clone(),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some(task.name.clone()),
         place: dispatchrecord::Place {
@@ -132,6 +134,7 @@ pub(crate) fn recorded_as(
                 .map(|folder| crate::dispatches::folder(root, folder)),
             // Named only where it is still there: one taken back whole is nothing to find.
             worktree: task.worktree.clone(),
+            rest: Default::default(),
         },
         brief: task.brief.clone(),
         report_owed: mode == dispatchrecord::Mode::Task,
@@ -456,16 +459,6 @@ pub(crate) fn listed_for(
         .collect()
 }
 
-/// The tasks of chat `asker` a launch could not start again, by number and name (#3900): what
-/// its turn's roster marks as orphaned by the restart.
-pub(crate) fn orphans_of(held: &Held, asker: u32) -> Vec<(u32, String)> {
-    waiting(held)
-        .into_iter()
-        .filter(|task| task.asker == asker)
-        .map(|task| (task.number, task.name))
-        .collect()
-}
-
 /// Where task number `of` stands for the chat `asker` that asked for it, where it is one a
 /// launch could not start again: its name and its standing. What a wait on it is answered,
 /// at once: it is not running, it has not reported, and it is not somebody else's.
@@ -576,6 +569,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         task.name,
         task.why
     );
+    // Its push asks, set aside while it waited to start, go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, chat);
     held.rows_changed();
     told(
         held,

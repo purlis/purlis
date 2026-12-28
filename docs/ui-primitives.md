@@ -270,9 +270,10 @@ own words instead. What it adds is a type that refuses a line with no way out: `
 band of warnings, inside the pane above its terminal and never over it (#1647, #3142); the default, `at="inbox"`, lists it
 in the project's Inbox (#1695).
 `Notice.guard.test.ts` fails on a hand-built one. A fix whose press is still on its way
-(`busy`, an Undo in flight, #1190) is `aria-disabled` and `aria-busy`, and ignores a press, so a
+(`pending`, #10789; `busy` in a Notice still to move, #1190) ignores a press, so a
 second press sends nothing; it stays focusable, so the keyboard is not thrown off it, and is
-pressable again the moment the answer comes, a refusal included. A fix that is off (`off`, a read-only
+pressable again the moment the answer comes, a refusal included. The fixes beside it are
+`unavailable`, so one button alone says it works. A fix that is off (`off`, a read-only
 project's sentence for an answer that writes the project's files, #826) is drawn the same way,
 `aria-disabled`, with the sentence as its tooltip.
 
@@ -458,9 +459,20 @@ no list of roles or classes to let one through.
   WebKit needs, #190), Enter and Space press it, the ring shows only from the keyboard, 2px in
   `focus.ring` at 2px outside it (R162), keyed on React Aria's `data-focus-visible` alone. A
   disabled button is out of the tab sequence; one that is unavailable but keeps the focus
-  (`aria-disabled`, #1700) or busy (`aria-busy`) stays reachable. Both draw their words in the
-  faint tier, on their own ground and edge, and never as under the pointer or pressed: the
-  wrapper marks them `data-disabled`.
+  (`unavailable`, #1700) or at work (`pending`) stays reachable, and neither is drawn as under the
+  pointer or pressed. An unavailable one draws its words in the faint tier, on its own ground and
+  edge: the wrapper marks it `data-disabled`. One at work keeps its own colours, so what it says is
+  read.
+- **A button says its press is at work** (#10789) by `pending`, on React Aria's `isPending`: a
+  turning mark in the icon's place, the same size, the focus kept, no second press, and the change
+  announced. The press is held at once; the mark, the words and the announcement wait 150 ms, so a
+  fast act does not flash. An `onPress` that returns its promise is pending by itself until that settles; an
+  owner that keeps a flag of its own passes it. `pendingSays` is what it says meanwhile, true of
+  what is under way ("Checking…" while a request is only read again, "Pushing…" once it is sent):
+  never a result the core has not given. Only the button pressed is `pending`; those beside it are
+  `unavailable`. How long it has run is the card's to say (`app/src/WorkingFor.tsx`), not the
+  button's. `purlis/button-at-work` refuses `aria-busy`, `aria-disabled` and a busy `isDisabled`
+  by hand; `off` in `app/src/ui/button/lint.js` lists the files still to move, and only shrinks.
 - **Stories hold it** (`Button.stories.tsx`, `docs/component-stories.md`): each variant, size and
   state, Allow beside Keep blocked, a row of one size, the icon buttons and a toggle, each walked
   by the keyboard and checked by axe in Chromium and WebKit.
@@ -1401,12 +1413,17 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
   `data-variant` `default` in the accent's fill or `danger`, `data-armed` once past its point)
   fills the side the row left bare, kept from a reader; nothing is drawn at rest. A row given
   `menu` as well keeps that menu, and a swipe on it runs nothing.
-- **A row one step in** (`level={2}` on a `ListRow`, #10100): a row that belongs to the row
-  above it (a task under the chat that started it) stands its mark under that row's words, on
-  the tree's guide (`tree.guide`) from that row's mark, which turns into each mark of the block
-  and ends at the last. A mark's width is the list's `--list-mark`, a slot's icon's unless its
-  marks are wider. A grid's row has no level a reader hears, so its `textValue` says what it is
-  ("Payment tests, Task").
+- **A list drawn as a tree** (`place` on a `ListRow`, from `placesOf` the levels of the rows drawn;
+  #10100, #9915): a row that belongs to a row above it (a task under the chat that started it) stands
+  its mark under that row's words, on the tree's guide (`tree.guide`) from that row's mark, which
+  turns into each mark of the block and ends at the last. Four steps are drawn at most, two at the
+  accessibility text sizes; past them a row keeps the last step and `RowDepth` says its level in
+  words. A mark's width is the list's `--list-mark`, a slot's icon's unless its marks are wider. A
+  grid's row has no level a reader hears, so its `textValue` says what it is ("Payment tests, Task,
+  level 2"). **What belongs to one row folds to one line under it** (`ListFoldLine`, `Fold.tsx`): a
+  row in that block with the tree's twist where the marks stand, how many it folds, and at its end
+  what its owner says of them; its owner draws the rows it unfolds, and holds what is folded.
+  `current` on a `touch` row draws it as a chosen one: the row the list is at.
 - **Drawn by its parts** (ADR 0103): the list is `data-scope="list" data-part="body"`, a row the
   family's root (`data-part="root"`, its `data-size`) with React Aria's state attributes, its
   slots and a group's `header` (`data-named` for a name from data: a day, a file). `ui/list/list.css`

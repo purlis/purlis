@@ -34,7 +34,7 @@ use super::hosts::{Host, refused_address};
 use super::localport;
 
 /// The layer that lists a host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum By {
     /// A preset in force, or the project's own hosts: an **Open host**.
     Open,
@@ -143,7 +143,8 @@ impl Decision {
 
 /// Every host a chat's sandbox lists, each with the layer that lists it, in the order the
 /// layers decide.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(into = "Written", try_from = "Written")]
 pub struct Reach {
     listed: Vec<(String, By)>,
     /// The hosts policy pins as never allowed (#1666): refused, never asked about.
@@ -160,7 +161,7 @@ pub struct Reach {
 /// **A [`Reach`] written down** (#1999): what the session host starts a chat's proxy from,
 /// read back with [`Reach::from_written`] into the same reach, so the proxy it starts decides
 /// as one started in the window would.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Written {
     /// Each host listed, with its layer, in the order the layers decide.
     pub listed: Vec<(String, By)>,
@@ -170,6 +171,22 @@ pub struct Written {
     pub withdrawn: Vec<u16>,
     /// The floor: every host carried.
     pub anything: bool,
+}
+
+/// A reach is written down as it is written for the session host ([`Reach::written`]).
+impl From<Reach> for Written {
+    fn from(reach: Reach) -> Self {
+        reach.written()
+    }
+}
+
+/// And read back whole or not at all ([`Reach::from_written`]).
+impl TryFrom<Written> for Reach {
+    type Error = String;
+
+    fn try_from(written: Written) -> Result<Self, String> {
+        Self::from_written(&written)
+    }
 }
 
 /// A layer the session protocol names, as the core names it.

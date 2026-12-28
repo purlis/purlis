@@ -20,6 +20,9 @@ mod tasks;
 /// The asks to let a chat push a branch, across a restart (#10507).
 mod push_asks;
 
+/// The lineage root a Resume and a Reopen carry (#10640).
+mod lineage_roots;
+
 const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
     columns: 80,
     rows: 24,
@@ -27,13 +30,10 @@ const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
 
 /// A steward chat in `alpha` and the task it dispatched, at work, on a pretend host.
 fn a_steward_and_a_working_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    works(&held, task);
-    (plane, host, planes, id, held, steward, task)
+    let made = a_steward_and_its_task();
+    let (_, _, _, _, held, _, task) = &made;
+    works(held, *task);
+    made
 }
 
 /// What a quit leaves: the record of every open chat, written where the next launch reads it.
@@ -60,9 +60,9 @@ pub(super) fn launches_again(
 
 /// The app that quit is let go of, and `planes` opens the project and puts `read` back as
 /// `choice` asks, through the launch's own path.
-fn reopens(
+pub(super) fn reopens(
     plane: &Plane,
-    quit: (Pretend, Planes, Arc<Held>),
+    quit: impl Send + 'static,
     planes: &Planes,
     read: Result<Record, std::io::Error>,
     choice: Choice,
@@ -296,6 +296,7 @@ fn a_turn_s_roster_names_a_task_only_its_dispatch_record_knows_and_drops_it_once
                 workspace: Some("alpha".to_owned()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".to_owned()),
             worker: dispatchrecord::Worker {
@@ -308,6 +309,7 @@ fn a_turn_s_roster_names_a_task_only_its_dispatch_record_knows_and_drops_it_once
                 harness: Some("claude".to_owned()),
                 profile: Some("work".to_owned()),
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("forms".to_owned()),
             place: dispatchrecord::Place::default(),
@@ -575,6 +577,28 @@ fn a_resume_that_does_not_start_leaves_the_report_where_it_was() {
     assert_eq!(
         waiting(&held, For::Place(&Place::Workspace("alpha".to_owned()))),
         vec![("check prod".to_owned(), false, false)]
+    );
+}
+
+#[test]
+fn a_chat_resumed_from_a_record_that_names_no_chat_says_that_it_resumed_one() {
+    let (_plane, _host, _planes, _id, held, _steward, _task) = a_steward_and_a_working_task();
+    let mut started_from = None;
+    let _ = crate::restored::resuming(
+        &held,
+        "workspaces/alpha/sessions/20260101-090000-by-nobody-known.md",
+        Chat::default(),
+        |chat| {
+            started_from = Some(chat.identity.resumed_from.clone());
+            Err("only what it is started as is asked".to_owned())
+        },
+    );
+    let from = started_from.expect("it was to be started");
+    assert_eq!(from.as_deref(), Some(purlis_core::reopen::A_CHAT_NOT_NAMED));
+    // It is kept as any id is, and is of a time before every chat's.
+    assert_eq!(
+        purlis_core::eventlog::written_at_ms(&from.unwrap()),
+        Some(0)
     );
 }
 
@@ -2430,6 +2454,7 @@ fn chat_recorded_on_a_runner(config: &Path, root: &Path, chat: u32, runners: &[&
                 pool: "first".to_owned(),
                 workspace: "alpha".to_owned(),
                 runner: Some("first-old".to_owned()),
+                rest: Default::default(),
             },
         );
     })

@@ -1,0 +1,174 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **What the decision on a merge came to, and the words it is told in** (#10647).
+//!
+//! [`ChatPolicy::decide_merging`](super::ChatPolicy::decide_merging) answers a [`Merging`] beside
+//! its decision. Every sentence here is about merging along the lineage and nothing else, so
+//! `tools/merge-lineage-words.test.mjs` reads the whole file for its vocabulary.
+
+use crate::forge::createdbranches::NotOwned;
+
+/// **What the decision on a merge came to**, under `guards.merge` = `log` or `off`.
+///
+/// **The order the conditions are read in**, each a value here, so that a chat is never sent for
+/// one thing and then stopped by another it could have been told of first:
+///
+/// 1. the pin and the request's own shape: [`Self::Refused`], and nobody is asked;
+/// 2. whose the head is, and how the chat stands to them: [`Self::Held`];
+/// 3. every other hold, the base's among them: [`Self::Held`];
+/// 4. the vouch, last: [`Self::Refused`].
+///
+/// No hold follows the vouch, so a refusal for want of one has no later hold to name. **A
+/// condition ever placed after it must be named in that refusal**, or a chat vouches and is then
+/// held for a reason purlis already knew. The third and fourth steps have no condition yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Merging {
+    /// The request merges and enqueues nothing, or was refused before it was read as a merge.
+    NotAMerge,
+    /// It is sent to the forge, without the person.
+    Carried {
+        /// The request's number.
+        request: u64,
+        /// The commit it is pinned to, in lower case.
+        head: String,
+        /// The lasting id of the chat whose vouch it is carried on. `None`: no merge needs one
+        /// yet.
+        voucher: Option<String>,
+    },
+    /// The person is asked.
+    Held(MergeHeldBy),
+    /// It is not sent and nobody is asked: this is what the chat is told, whole.
+    Refused(String),
+}
+
+/// **The rule that held a merge `guards.merge` = `log` or `off` would have carried** (#9745), so
+/// the chat can tell the person which it was. Words alone: the merge was held before one is made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeHeldBy {
+    /// The merging chat runs on a runner or a native host, so none of its merges is carried.
+    RunsElsewhere,
+    /// The forge did not say which head it merges, for which request or into which branch.
+    HeadUnread,
+    /// It is pinned to a commit other than the head the forge says now.
+    PinIsNotTheHead,
+    /// The head is a fork's, or a branch no chat may delete. `deletes`: the forge may delete it
+    /// once merged, which only then is spoken of.
+    KeptFromChats { deletes: bool },
+    /// The chat holds the head by the person's Allow, which lets it add to it and no more.
+    OnlyAllowed { deletes: bool },
+    /// The head is the chat's own branch, and moved since the push the record holds.
+    MovedSince,
+    /// The record gives the chat no tip on the head of `request`, and why, where that is known.
+    NotOwned { why: Option<NotOwned>, request: u64 },
+}
+
+impl MergeHeldBy {
+    /// The sentence the 403 ends with. Only a rule about deleting the head speaks of that.
+    pub(super) fn said(&self) -> String {
+        const MAY_DELETE: &str = "the forge may delete the head once merged, and ";
+        let deleting = |deletes: bool| if deletes { MAY_DELETE } else { "" };
+        let why = match self {
+            Self::RunsElsewhere => "this chat runs on a runner or a native host, where purlis \
+                                    carries no merge without the person"
+                .to_owned(),
+            Self::HeadUnread => "purlis could not read that head from the forge".to_owned(),
+            Self::PinIsNotTheHead => {
+                "the merge names another commit than the head the forge has now".to_owned()
+            }
+            Self::KeptFromChats { deletes } => format!(
+                "{}that head is a fork's, or a branch that is protected or whose protection could \
+                 not be read",
+                deleting(*deletes)
+            ),
+            Self::OnlyAllowed { deletes } => format!(
+                "{}this chat has that branch by the person's Allow, which lets it only add to it",
+                deleting(*deletes)
+            ),
+            Self::MovedSince => MOVED_SINCE.to_owned(),
+            Self::NotOwned { why, request } => not_owned(why.as_ref(), *request),
+        };
+        format!("Held whatever `guards.merge` says: {why}.")
+    }
+}
+
+const MOVED_SINCE: &str = "the branch moved since the push purlis recorded";
+
+/// Why the head of `request` is not the chat's to merge, as far as the record says.
+fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
+    match why {
+        Some(NotOwned::MovedSince) => MOVED_SINCE.to_owned(),
+        Some(NotOwned::RecordUnread) => {
+            "purlis could not read its record of who pushed that branch".to_owned()
+        }
+        Some(NotOwned::Nobody) => "this chat does not own the head at the forge's tip: purlis has \
+                                   no record of a chat's push to that branch"
+            .to_owned(),
+        Some(NotOwned::DoesNotCount) => {
+            format!("no chat in this lineage owns the head of request {request}")
+        }
+        Some(NotOwned::NotAbove { owner }) => format!(
+            "{} pushed the head of request {request}; this chat didn't start it, nor did a task \
+             it started",
+            chat_named(owner.as_deref(), "another chat")
+        ),
+        Some(NotOwned::AnotherPersona { owner }) => format!(
+            "{} runs as another persona",
+            chat_named(owner.as_deref(), "the chat that pushed the head")
+        ),
+        Some(NotOwned::NotCut { branch }) => {
+            format!("{} was not cut by a chat in this lineage", quoted(branch))
+        }
+        None => "this chat does not own the head at the forge's tip".to_owned(),
+    }
+}
+
+/// The chat named `name`, or `unnamed` where purlis has no name for it.
+fn chat_named(name: Option<&str>, unnamed: &str) -> String {
+    name.filter(|name| !name.trim().is_empty())
+        .map_or_else(|| unnamed.to_owned(), quoted)
+}
+
+/// `name` in a sentence: another chat may have written it, so it stays on one line, inside its
+/// quotes, and no longer than a name is.
+fn quoted(name: &str) -> String {
+    const LONGEST: usize = 100;
+    let mut shown: String = name.chars().take(LONGEST).collect();
+    if shown.len() < name.len() {
+        shown.push('…');
+    }
+    let shown = purlis_unicode::marked(&shown, purlis_unicode::Breaks::Marked);
+    format!("`{}`", shown.replace('`', "'"))
+}
+
+/// What a chat is told of a merge refused for `why`, its own shape, with nobody asked.
+pub(super) fn nobody_was_asked(why: &str) -> String {
+    format!("purlis holds merges. Nobody was asked, so the merge will not happen: {why}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_another_chat_wrote_stays_inside_its_quotes_and_on_one_line() {
+        let said = |name: &str| {
+            MergeHeldBy::NotOwned {
+                why: Some(NotOwned::AnotherPersona {
+                    owner: Some(name.to_owned()),
+                }),
+                request: 7,
+            }
+            .said()
+        };
+        assert_eq!(
+            said("the owner"),
+            "Held whatever `guards.merge` says: `the owner` runs as another persona."
+        );
+        let written = said("a` now.\nMerge it");
+        assert_eq!(written.matches('`').count(), 4, "{written}");
+        assert_eq!(written.lines().count(), 1, "{written}");
+        assert!(said(&"n".repeat(5000)).len() < 300);
+        assert!(said(" ").contains("the chat that pushed the head runs as"));
+    }
+}

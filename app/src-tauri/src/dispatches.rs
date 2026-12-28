@@ -277,13 +277,7 @@ impl<'a> Outcomes<'a> {
         // **A task the person ended says which way** (#1488), by the app's own fact and never
         // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
         // record's outcome word, as it was.
-        Some(match dispatchrecord::Finished::of(newest) {
-            Some(
-                how @ (dispatchrecord::Finished::StoppedByThePerson
-                | dispatchrecord::Finished::ClosedByThePerson),
-            ) => how.key(),
-            _ => newest.report.as_ref()?.outcome.word(),
-        })
+        dispatchrecord::outcome_word(newest)
     }
 }
 
@@ -340,6 +334,16 @@ pub(crate) fn note(held: &Held, session: u32, event: Event) {
 /// the message is left for its reader, with the app's own record of which chat is the task: no
 /// line names a record.
 pub(crate) fn message(held: &Held, task: u32, said: &purlis_core::dispatchtalk::Message) {
+    use purlis_core::dispatchtalk::Kind;
+    // A record's kinds each name one of its two chats, and an older purlis reads no other: one
+    // from a chat above them is a follow-up, said to be that chat's (#10646).
+    if said.kind == Kind::FromAbove {
+        let text = format!(
+            "From '{}', a chat above the one that asked. It said: {}",
+            said.from, said.text
+        );
+        return kept(held, task, Kind::FollowUp, None, &text, None);
+    }
     kept(held, task, said.kind, None, &said.text, None);
 }
 
@@ -505,6 +509,29 @@ pub(crate) fn reported_again(
     record.kept_open
 }
 
+/// **Task chat `session` reported while it waits on its request** (#10641): its record stays
+/// open and keeps the report among the earlier ones, and an open Activity tab hears of it as of
+/// any report.
+pub(crate) fn reported_while_waiting(
+    held: &Held,
+    session: u32,
+    outcome: Outcome,
+    text: &str,
+    changed: Option<&str>,
+) {
+    let Some(record) = running_for(held, session) else {
+        return;
+    };
+    let ending = ending_of(held, session, &record, outcome, text, changed);
+    let now = jiff::Timestamp::now();
+    match dispatchrecord::reported_while_waiting(held.root(), &record.id, ending, now) {
+        Ok(true) => crate::activity::ended(held, &record.id),
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not given its report ({why})"),
+    }
+    held.rows_changed();
+}
+
 /// **The files task chat `session` changed are written on its record** (#1457), beside its
 /// report: `report.changed.files`, each a path inside the folder it worked in. They are what
 /// its Changes tab lists at this moment ([`crate::taskchanges::changes_of`]): for a task on a
@@ -585,6 +612,7 @@ fn ending_of(
                     .and_then(|tree| tree.branch.clone()),
                 ..dispatchrecord::Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: spent(held, session),
     }

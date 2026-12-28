@@ -49,8 +49,13 @@ import { EngineDownloadNotice } from "./EngineDownloadNotice";
 import { EngineSandboxNotice } from "./EngineSandboxNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
+import { PhoneNewKeyNotice } from "./PhoneNewKeyNotice";
 import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
-import { HostFailingNotice, NotInTheBackgroundNotice } from "./HostFailingNotice";
+import {
+  AnotherBuildNotice,
+  HostFailingNotice,
+  NotInTheBackgroundNotice,
+} from "./HostFailingNotice";
 import { VaultsWaitingNotice } from "./VaultsWaitingNotice";
 import { Notice, NoticeList } from "./Notice";
 import { ReportConsentAsk } from "./ReportConsent";
@@ -3954,6 +3959,8 @@ function App() {
                 <PoolMintingNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
                 {/* A runner made in another's place, and the profiles to sign in again there (#10174). */}
                 <PoolSignInAgainNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
+                {/* A phone's new key that waits for a press in the list of phones (ADR 0136). */}
+                <PhoneNewKeyNotice onOpenPhones={() => openSettingsAt("you.machine.phones")} />
                 {/* A pool on another machine whose pin no longer holds: Check and trust again is in
             the pool's own Settings (#6270, #10265). */}
                 <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />
@@ -3965,6 +3972,9 @@ function App() {
                 {/* Something keeps purlis running, but the system would not start it at login, so
             the window runs its session host as before (FD-17). */}
                 <NotInTheBackgroundNotice />
+
+                {/* The session host is of another build, and chats still run in it (#10478). */}
+                <AnotherBuildNotice />
 
                 {/* Vaults the launch left under the old name because macOS would have asked (#1306). */}
                 <VaultsWaitingNotice />

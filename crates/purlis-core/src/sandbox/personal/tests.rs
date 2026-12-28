@@ -73,6 +73,7 @@ fn levels(level: Option<Choice>, personas: &[(&str, Choice)]) -> Personal {
             .iter()
             .map(|(name, choice)| ((*name).to_owned(), *choice))
             .collect(),
+        rest: Default::default(),
     }
 }
 

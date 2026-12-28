@@ -431,6 +431,16 @@ fn a_start_on_a_native_host_goes_to_its_own_version_and_never_to_an_older_one() 
     assert!(drains(config, &named(&old)));
     assert!(drains(config, "box/box"));
     assert!(!drains(config, &named(&new)));
+
+    // Settings › Pools says the older one runs still, until it is let go of (#10451).
+    let older = || crate::nativehosts::rows(config).unwrap().remove(0).older;
+    let runs_still = crate::dockerpools::NativeOlder {
+        version: "1.2.3".into(),
+        chats: None,
+    };
+    assert_eq!(older(), Some(vec![runs_still]));
+    sshhost::forget_drained_host(config, &old).unwrap();
+    assert_eq!(older(), None);
 }
 
 /// **A project reaches a pool's runner through the window, for real** (#2046): the window's

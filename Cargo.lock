@@ -2294,12 +2294,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
@@ -6399,6 +6398,7 @@ dependencies = [
  "psl",
  "purlis-same-user",
  "purlis-session-protocol",
+ "purlis-terminal",
  "purlis-unicode",
  "ring",
  "rustls",
@@ -6452,6 +6452,7 @@ dependencies = [
  "p256 0.14.0",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -6518,6 +6519,7 @@ dependencies = [
  "purlis-skills",
  "purlis-terminal",
  "purlis-unicode",
+ "purlis-usage-data",
  "quick-xml",
  "rcgen",
  "regex",
@@ -6701,6 +6703,19 @@ dependencies = [
 [[package]]
 name = "purlis-unicode"
 version = "0.5.2"
+
+[[package]]
+name = "purlis-usage-data"
+version = "0.5.2"
+dependencies = [
+ "jiff 0.2.46",
+ "purlis-usage-data",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "uuid",
+]
 
 [[package]]
 name = "quick-error"

@@ -68,6 +68,7 @@ mod graphql;
 mod held;
 #[cfg(feature = "forge-wiring")]
 pub mod listener;
+mod merging;
 mod policy;
 mod repo;
 mod request;
@@ -83,13 +84,14 @@ pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
+pub use merging::{MergeHeldBy, Merging};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
     Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeldHeads,
-    HeldNames, MergeHeldBy, MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef,
-    RecordedBranches, Refusal, RetryRef, RunningTaskTips, SearchRef, TipSource, TouchedRepo,
-    Unanswered, WaitingMerges, WhyNotOwned, follows_gitlab_ci_storage, is_ci_storage_host,
-    is_download_host, is_gitlab_ci_storage,
+    HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef,
+    RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo, Unanswered,
+    WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
+    is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -443,10 +445,8 @@ pub struct ForgeProxy {
     held_heads: Option<HeldHeads>,
     held_names: Option<HeldNames>,
     forge_rules: Option<ForgeRules>,
-    /// Where a held merge asks why its head is not the chat's (#9745).
-    not_owned: Option<WhyNotOwned>,
-    /// Where a merge alone asks for the tip a running task of its chat last pushed (#9745).
-    running_tasks: Option<RunningTaskTips>,
+    /// Where a merge alone asks how its chat stands to the head it may delete (#10639).
+    standing: Option<MergeStanding>,
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
@@ -502,8 +502,7 @@ impl ForgeProxy {
             waiting_merges: None,
             held_names: None,
             forge_rules: None,
-            not_owned: None,
-            running_tasks: None,
+            standing: None,
             dispatchable: None,
             ci_storage: None,
             refusals: None,
@@ -682,19 +681,11 @@ impl ForgeProxy {
         self
     }
 
-    /// Where a merge that may delete its head asks for the tip a running task of its chat last
-    /// pushed ([`RunningTaskTips`], #9745). No push, and no other write, is let through by it.
+    /// Where a merge that may delete its head asks how its chat stands to it ([`MergeStanding`],
+    /// #10639). No push, and no other write, is let through by it.
     #[must_use]
-    pub fn with_running_task_tips(mut self, tips: RunningTaskTips) -> Self {
-        self.running_tasks = Some(tips);
-        self
-    }
-
-    /// Where a held merge asks why the record gives its chat no tip on the head, for the words the
-    /// chat is told and nothing else ([`WhyNotOwned`], #9745).
-    #[must_use]
-    pub fn with_why_not_owned(mut self, why: WhyNotOwned) -> Self {
-        self.not_owned = Some(why);
+    pub fn with_standing(mut self, standing: MergeStanding) -> Self {
+        self.standing = Some(standing);
         self
     }
 
@@ -844,6 +835,18 @@ impl ForgeProxy {
     /// Whatever it enrols, the pin is read on every request and connection all the same, so a pin
     /// set later reaches the chat at once.
     pub fn enrol(&self, chat: &ChatId, repos: Vec<AllowedRepo>) -> Sentinel {
+        self.policed(chat, repos);
+        self.sentinels.issue(chat)
+    }
+
+    /// [`Self::enrol`], for a chat that runs on from the host before this one with `sentinel` in
+    /// its environment (#10465).
+    pub fn enrol_again(&self, chat: &ChatId, repos: Vec<AllowedRepo>, sentinel: Sentinel) {
+        self.policed(chat, repos);
+        self.sentinels.issue_again(chat, sentinel);
+    }
+
+    fn policed(&self, chat: &ChatId, repos: Vec<AllowedRepo>) {
         // A chat enrolled again after it ended has its refused writes listed afresh (#9411).
         self.audit.chat_started(chat);
         let mut policy = ChatPolicy::new(repos);
@@ -859,11 +862,8 @@ impl ForgeProxy {
         if let Some(rules) = &self.forge_rules {
             policy = policy.with_forge_rules(rules.clone());
         }
-        if let Some(why) = &self.not_owned {
-            policy = policy.with_why_not_owned(why.clone());
-        }
-        if let Some(tips) = &self.running_tasks {
-            policy = policy.with_running_task_tips(tips.clone());
+        if let Some(standing) = &self.standing {
+            policy = policy.with_standing(standing.clone());
         }
         if let Some(held) = &self.held_names {
             policy = policy.with_held_names(held.clone());
@@ -878,7 +878,6 @@ impl ForgeProxy {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(chat.clone(), Arc::new(policy));
-        self.sentinels.issue(chat)
     }
 
     /// How long a chat that guessed wrong ten times in a row is locked out. A minute by default
@@ -1143,22 +1142,39 @@ impl ForgeProxy {
             &NoObjects
         };
         let mut logged_merge = false;
-        let mut held_by = None;
+        let mut merging = Merging::NotAMerge;
         let mut decision = policy.decide(&head, inbound.body, objects);
-        if sentinel.is_ok()
-            && decision == Decision::Refuse(Refusal::Merge)
-            && let mode @ (Mode::Log | Mode::Off) = self.merges.mode()
-        {
-            let (merging, why) = policy.decide_merging(&head, inbound.body, objects);
-            held_by = why;
-            if matches!(merging, Decision::Allow(_)) {
-                logged_merge = mode == Mode::Log;
-                decision = merging;
+        if sentinel.is_ok() && decision == Decision::Refuse(Refusal::Merge) {
+            match self.merges.mode() {
+                _ if self.merges.away() => {
+                    merging = policy.held_elsewhere(&head, inbound.body, objects);
+                }
+                mode @ (Mode::Log | Mode::Off) => {
+                    let (decided, came_to) = policy.decide_merging(&head, inbound.body, objects);
+                    merging = came_to;
+                    if matches!(decided, Decision::Allow(_)) {
+                        logged_merge = mode == Mode::Log;
+                        decision = decided;
+                    }
+                }
+                _ => {}
             }
         }
         let mut allowed = match decision {
             Decision::Allow(allowed) => allowed,
             Decision::Refuse(refusal) => {
+                // Nobody is asked about a merge the rule refused, by either site below: the chat
+                // is told what the rule said.
+                if let Merging::Refused(said) = &merging
+                    && self.held.is_some()
+                {
+                    self.audit
+                        .record(chat, inbound.head, None, Verdict::Refused(refusal));
+                    return Outcome::Held(Held {
+                        refusal,
+                        said: said.clone(),
+                    });
+                }
                 // A GraphQL merge, auto-merge or merge-queue mutation of a pull request the forge
                 // names is held like a REST merge is (#7543): the person's Merge press performs
                 // it, and nothing of the document is forwarded. Where the pull request cannot be
@@ -1179,13 +1195,11 @@ impl ForgeProxy {
                                 crate::enforcement::AcceptedOn::ThisMachine
                             )
                         ),
-                        Err(why) => format!(
-                            "purlis holds merges. Nobody was asked, so the merge will not happen: {why}."
-                        ),
+                        Err(why) => merging::nobody_was_asked(why),
                     };
                     self.audit
                         .record(chat, inbound.head, None, Verdict::Refused(refusal));
-                    let said = saying_why(said, held_by);
+                    let said = saying_why(said, &merging);
                     return Outcome::Held(Held { refusal, said });
                 }
                 // Only a chat that proved itself asks, and only for a held route.
@@ -1197,7 +1211,7 @@ impl ForgeProxy {
                         .record(chat, inbound.head, None, Verdict::Refused(refusal));
                     return Outcome::Held(Held {
                         refusal,
-                        said: saying_why(told, held_by),
+                        said: saying_why(told, &merging),
                     });
                 }
                 // Only a chat that proved itself asks, and only for a branch the policy read
@@ -1324,7 +1338,7 @@ impl ForgeProxy {
         // One quiet line for a merge `log` let through, once the credential is in and it is sent.
         if logged_merge {
             self.merges
-                .forwarded(chat.as_str(), &allowed.host, &allowed.repo);
+                .forwarded(chat.as_str(), &allowed.host, &allowed.repo, &merging);
         }
         self.audit
             .record(chat, inbound.head, Some(&allowed), Verdict::Allowed);
@@ -1377,10 +1391,10 @@ impl ForgeProxy {
 
 /// What a chat is told of a held merge, ending with the rule that held it though `guards.merge`
 /// lets merges through (#9745).
-fn saying_why(said: String, held_by: Option<MergeHeldBy>) -> String {
-    match held_by {
-        Some(why) => format!("{said} {}", why.said()),
-        None => said,
+fn saying_why(said: String, merging: &Merging) -> String {
+    match merging {
+        Merging::Held(why) => format!("{said} {}", why.said()),
+        _ => said,
     }
 }
 

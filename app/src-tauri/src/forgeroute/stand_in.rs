@@ -6,18 +6,25 @@
 //! `crates/fake-forge` behind the app's own listener ([`super::prod::CoreListenerTo`], journey
 //! J4's), the person's sign-in is a token in memory, the project records the one repository
 //! `acme/app`, served from the clone the test names, and the runners' pairings are read from the
-//! machine store the test's pools were added in, as the app reads them. On unix, where the
-//! listener the tests put before a forge is built.
+//! machine store the test's pools were added in, as the app reads them. A project the window
+//! holds has its own merge stance, held acts and record too ([`seams_of_a_project`]). On unix,
+//! where the listener the tests put before a forge is built.
 
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use purlis_core::forge::Forge;
+use purlis_core::forge::createdbranches::{
+    CreatedBranch, HeadToMerge, NameHold, OwnedTip, Standing,
+};
+use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
 };
 use purlis_core::forge::proxy::{AllowedRepo, Credential, ForgeRepoId, Kind, TokenKind};
+use purlis_core::forge::transport::Transport;
 
 use super::{Credentials, Recorded, Repos, Seams, SignInFailure};
 
@@ -25,7 +32,7 @@ use super::{Credentials, Recorded, Repos, Seams, SignInFailure};
 pub(crate) const SIGN_IN: &str = "StandInFORGEtoken-8288";
 
 /// The person's account on `github.com`.
-const ACCOUNT: &str = "01STANDINACCOUNT";
+pub(crate) const ACCOUNT: &str = "01STANDINACCOUNT";
 
 /// The forge's id of `acme/app`.
 pub(crate) const REPO_ID: u64 = 41;
@@ -79,6 +86,125 @@ pub(crate) fn seams_that_push(
         }),
         held: Arc::new(LetsPushesBy),
         ..seams(fake, Refusing::Nothing, clone, config)
+    }
+}
+
+/// **[`seams`], of a project the window holds** (#10642): `listener` in front of `fake`, `held` as
+/// the project's held acts and push gate, `merges` as how its merges run, the administrator's pin
+/// as the app reads it, the record of its chats' branches the app's own under `config`, and what
+/// a request names asked of `fake`, as the run's sign-in.
+pub(crate) fn seams_of_a_project(
+    fake: &Arc<fake_forge::FakeForge>,
+    listener: Arc<super::prod::CoreListenerKeeping>,
+    clone: &Path,
+    config: &Path,
+    held: Arc<dyn super::HeldSinks>,
+    merges: super::MergesOf,
+) -> Seams {
+    let over = Arc::new(crate::mergeholds::journey::OverTheFake(Arc::clone(fake)));
+    Seams {
+        listener,
+        recorded: Arc::new(ItsRecord {
+            served: OneRepo {
+                clone: clone.to_path_buf(),
+                owned_under: None,
+            },
+            record: super::prod::ConfirmedRecorded::new(config.to_path_buf()),
+        }),
+        held,
+        merges,
+        pin: Arc::new(|project| Arc::new(purlis_core::forge::pin::PolicyPin::of(project))),
+        lookup: Arc::new(move |credentials| {
+            let over = Arc::clone(&over);
+            Arc::new(super::objects::ForgeLookup::over(
+                credentials,
+                Arc::new(move |_: &Forge, tokens: Arc<dyn TokenSource>| {
+                    // Asked for as the forge's own transport would, so a run with no sign-in
+                    // reads nothing here either.
+                    tokens.token()?;
+                    Ok(Arc::clone(&over) as Arc<dyn Transport>)
+                }),
+            ))
+        }),
+        ..seams(fake, Refusing::Nothing, clone, config)
+    }
+}
+
+/// **[`OneRepo`]'s repository, with the app's own record of the chats' branches**
+/// ([`super::prod::ConfirmedRecorded`]): which chat pushed what, whose name is held, and which
+/// running task's branch its parent merges. The sweep that frees ended chats' names
+/// ([`Recorded::free_ended`]) is left out: it reads this machine's keyring and asks github.com.
+struct ItsRecord {
+    served: OneRepo,
+    record: super::prod::ConfirmedRecorded,
+}
+
+impl Recorded for ItsRecord {
+    fn repos(&self, project: &Path) -> Repos {
+        self.served.repos(project)
+    }
+    fn serving_clones(&self, project: &Path) -> Vec<(String, String, PathBuf)> {
+        self.served.serving_clones(project)
+    }
+    fn account(&self, project: &Path, host: &str) -> Option<String> {
+        self.served.account(project, host)
+    }
+    fn own_tip(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<OwnedTip> {
+        self.record.own_tip(project, chat, host, repo_id, branch)
+    }
+    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> Standing {
+        self.record.standing(project, chat, head)
+    }
+    fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
+        self.record.own_branches(project, chat, host, repo_id)
+    }
+    fn record_created(&self, project: &Path, chat: &str, created: &[CreatedBranch]) {
+        self.record.record_created(project, chat, created);
+    }
+    fn forget_created(&self, project: &Path, chat: &str, gone: &[CreatedBranch]) {
+        self.record.forget_created(project, chat, gone);
+    }
+    fn name_hold(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<NameHold> {
+        self.record.name_hold(project, chat, host, repo_id, branch)
+    }
+    fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
+        self.record.branch_owner(host, repo_id, branch)
+    }
+    fn holds_head(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+        oid: &str,
+    ) -> bool {
+        self.record
+            .holds_head(project, chat, host, repo_id, branch, oid)
+    }
+    fn vouch(
+        &self,
+        project: &Path,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<(), super::vouching::NotVouched> {
+        self.record.vouch(project, open, chat, head, verdict)
     }
 }
 

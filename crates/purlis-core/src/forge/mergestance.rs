@@ -44,6 +44,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::enforcement::{self, Family, Mode, RULE_MERGE_HOLD};
+use crate::forge::proxy::Merging;
 
 /// What says how `guards.merge` runs for the chat's project.
 pub trait MergeStance: Send + Sync {
@@ -51,13 +52,21 @@ pub trait MergeStance: Send + Sync {
     fn mode(&self) -> Mode;
 
     /// A merge of `repo` on `host` was forwarded for chat `chat` under `log`: record it.
-    fn forwarded(&self, chat: &str, host: &str, repo: &str);
+    /// `merging` is what the decision came to: [`Merging::Carried`] with the request, its head and
+    /// the vouch it rests on, or [`Merging::NotAMerge`] for auto-merge or the queue undone.
+    fn forwarded(&self, chat: &str, host: &str, repo: &str, merging: &Merging);
 
     /// **Whether merges are held only because this machine has not accepted the project's
     /// policy** (Broken or Waiting; ADR 0130 §7): the committed `[policy]` lets them through and
     /// what this person accepted does not. A refused merge then says so (#7779), and names no
     /// family to loosen.
     fn unaccepted(&self) -> bool {
+        false
+    }
+
+    /// **Whether the chat runs on a runner or a native host** (#10651): no merge of its is carried
+    /// without the person, whatever [`Self::mode`] answers, and it is told that is why.
+    fn away(&self) -> bool {
         false
     }
 }
@@ -70,7 +79,23 @@ impl MergeStance for HoldMerges {
         Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str) {}
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
+}
+
+/// Every merge is held, and the chat is told it is because of where it runs
+/// ([`MergeStance::away`]): for a native host's own route.
+pub struct HoldAway;
+
+impl MergeStance for HoldAway {
+    fn mode(&self) -> Mode {
+        Mode::Enforce
+    }
+
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
+
+    fn away(&self) -> bool {
+        true
+    }
 }
 
 /// How a forwarded merge is recorded: the chat, and the repo as `host/owner/repo`.
@@ -81,6 +106,7 @@ pub struct PolicyMergeStance {
     mode: Box<dyn Fn() -> Mode + Send + Sync>,
     record: Record,
     unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
+    away: bool,
 }
 
 /// **What the route reads of its chat on each ask** (#7729): from the same records the app makes
@@ -100,9 +126,20 @@ pub struct ChatFloors {
     /// ([`enforcement::at_start`]; the person's ruling of 2026-11-27). A recorded start carries
     /// no merge opt-in, so after a restart the route follows the opt-in the person accepted.
     pub started: Option<String>,
+    /// **Whether the chat runs on a runner or a native host**, whose merges all wait for the
+    /// person ([`MergeStance::away`]).
+    pub away: bool,
 }
 
 impl ChatFloors {
+    /// [`Self::fixed`], of a chat on a runner or a native host.
+    pub fn away(chain: Option<&str>) -> Self {
+        Self {
+            away: true,
+            ..Self::fixed(chain)
+        }
+    }
+
     /// The floors of a chat whose chain is `chain` for the route's life, which no press reaches:
     /// a route made with no record of its chat to read.
     pub fn fixed(chain: Option<&str>) -> Self {
@@ -111,6 +148,7 @@ impl ChatFloors {
             chain: Box::new(move || chain.clone()),
             pressed: Box::new(|| false),
             started: None,
+            away: false,
         }
     }
 }
@@ -184,10 +222,15 @@ impl PolicyMergeStance {
             Some(recorded) => enforcement::Resolved::parse(recorded),
             None => enforcement::at_start(root).for_chat((floors.chain)().as_deref()),
         };
+        let away = floors.away;
         let floors = std::sync::Arc::new(floors);
         let unaccepted_floors = floors.clone();
         Self {
+            away,
             mode: Box::new(move || {
+                if away {
+                    return Mode::Enforce;
+                }
                 merge_mode(
                     &enforcement::in_force(&for_mode),
                     (floors.chain)().as_deref(),
@@ -205,11 +248,13 @@ impl PolicyMergeStance {
                 );
             }),
             unaccepted: Box::new(move || {
-                merges_unaccepted(
-                    &enforcement::in_force(&for_unaccepted),
-                    &enforcement::committed(&for_unaccepted),
-                    (unaccepted_floors.chain)().as_deref(),
-                )
+                // No Accept lets an away chat's merge through.
+                !away
+                    && merges_unaccepted(
+                        &enforcement::in_force(&for_unaccepted),
+                        &enforcement::committed(&for_unaccepted),
+                        (unaccepted_floors.chain)().as_deref(),
+                    )
             }),
         }
     }
@@ -223,6 +268,7 @@ impl PolicyMergeStance {
             mode: Box::new(mode),
             record: Box::new(record),
             unaccepted: Box::new(|| false),
+            away: false,
         }
     }
 }
@@ -232,7 +278,7 @@ impl MergeStance for PolicyMergeStance {
         (self.mode)()
     }
 
-    fn forwarded(&self, chat: &str, host: &str, repo: &str) {
+    fn forwarded(&self, chat: &str, host: &str, repo: &str, _: &Merging) {
         // The log's one free field names the repo as `host/owner/repo`: where it happened, never
         // what the request said.
         (self.record)(chat, &format!("{host}/{repo}"));
@@ -240,6 +286,10 @@ impl MergeStance for PolicyMergeStance {
 
     fn unaccepted(&self) -> bool {
         (self.unaccepted)()
+    }
+
+    fn away(&self) -> bool {
+        self.away
     }
 }
 
@@ -278,7 +328,12 @@ mod tests {
                     .push((chat.to_owned(), said.to_owned()))
             },
         );
-        stance.forwarded("chat-a", "github.com", "acme/app");
+        let carried = Merging::Carried {
+            request: 7,
+            head: "1".repeat(40),
+            voucher: None,
+        };
+        stance.forwarded("chat-a", "github.com", "acme/app", &carried);
         assert_eq!(
             *lines.lock().unwrap(),
             [("chat-a".to_owned(), "github.com/acme/app".to_owned())]
@@ -452,6 +507,7 @@ template = \"watch\"\n",
                 chain: Box::new(|| None),
                 pressed: Box::new(move || reads.since_started(Some("chat-1"))),
                 started: None,
+                away: false,
             },
         );
         commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
@@ -482,6 +538,7 @@ template = \"watch\"\n",
                     chain: Box::new(|| None),
                     pressed: Box::new(|| false),
                     started,
+                    away: false,
                 },
             )
         };

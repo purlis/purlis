@@ -1054,6 +1054,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how purlis waits or looks",
     ),
     (
+        "crates/purlis-core/src/profilestore/sign_in/usable.rs",
+        "LONGEST",
+        Security,
+        "bounds what signed or untrusted input can claim",
+    ),
+    (
         "crates/purlis-core/src/runnerlink.rs",
         "MOST_LINE",
         Fixed,
@@ -1229,6 +1235,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_SKILL_LINES_HELD",
         Internal,
         "how many of a runner's skill lines a link holds for a project held later (#4219)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "MOST_FINDINGS_HELD",
+        Internal,
+        "how many of a runner's looks' findings a link holds for a project held later (#10542)",
     ),
     (
         "crates/session-protocol/src/session.rs",

@@ -31,10 +31,11 @@
 //! close-on-exec — and for **read** around every fork. Spawns still run in parallel with each
 //! other, because that is what a read lock is for; only the window is closed.
 //!
-//! A lock cannot guard a call that does not take it, so `clippy.toml` disallows
-//! [`std::process::Command`]'s own `spawn`, `output` and `status` in every crate that opens a
-//! terminal or links one that does. [`spawn`], [`output`] and [`status`] here are the allowed
-//! way, and they are the only place the disallowed methods are called.
+//! A lock cannot guard a call that does not take it, so a `clippy.toml` disallows
+//! [`std::process::Command`]'s own `spawn`, `output` and `status`, and in the session host's crate
+//! `tokio`'s too (#10445). [`spawn`], [`output`] and [`status`] here are the allowed way, and the
+//! only place the standard library's are called. A `tokio` command is started inside
+//! [`while_a_program_is_started`], by the crate that links `tokio`.
 //!
 //! # The lock lives with the terminal
 //!
@@ -96,6 +97,14 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     command.spawn()
 }
 
+/// **`start` with the fork lock held as [`spawn`] holds it**, for a program another crate's
+/// `Command` starts, such as `tokio`'s, which this crate does not link (#10445). `start` starts one
+/// program and nothing else, and never waits for it: a terminal opens only once it returns.
+pub fn while_a_program_is_started<T>(start: impl FnOnce() -> T) -> T {
+    let _held = FORKING.read().unwrap_or_else(PoisonError::into_inner);
+    start()
+}
+
 /// **Starts `command` holding a copy of `held`**, so an `flock` on it lasts for as long as the
 /// program does, even past this process (#9350): `flock` belongs to the open file description,
 /// and the kernel lets go of it only once its last descriptor closes.
@@ -127,6 +136,13 @@ pub fn spawn_holding(
 #[cfg(feature = "test-support")]
 pub fn held_as_a_fork_holds_it() -> std::sync::RwLockReadGuard<'static, ()> {
     FORKING.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Holds the fork lock as making descriptors does ([`while_descriptors_are_made`]), for as long
+/// as the guard lives: for a test elsewhere that asks what waits for them (#10445).
+#[cfg(feature = "test-support")]
+pub fn held_as_descriptors_are_made() -> std::sync::RwLockWriteGuard<'static, ()> {
+    FORKING.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Runs `command` to the end and collects what it wrote, as [`Command::output`] does.

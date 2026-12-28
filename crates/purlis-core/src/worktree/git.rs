@@ -2946,6 +2946,14 @@ pub struct OnLoan<'a> {
     pub lock: &'a std::fs::File,
 }
 
+/// **A fetch whose silence is counted says what arrives, however few objects it is** (#10494). git
+/// hands a pack of fewer than `fetch.unpackLimit` objects, a hundred unless told, to
+/// `unpack-objects`, which writes no progress to a pipe: a commit of twenty large pictures on a
+/// slow link was silent from its first byte to its last, and was stopped as stuck. Every other
+/// pack goes to `index-pack`, which writes about once a second while bytes come. The cost is that
+/// a small fetch leaves a small pack, where it left loose objects.
+const SAYS_WHAT_ARRIVES: [&str; 2] = ["fetch.unpackLimit=1", "transfer.unpackLimit=1"];
+
 /// What reads git's stderr as it is written: each chunk, as text. For the one fetch whose
 /// `--progress` lines say how far a first fill has got ([`run_network_stalling`]).
 pub type Watch = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
@@ -2982,16 +2990,17 @@ pub fn run_network_stalling(
 /// [`FETCH_AT_MOST`] above it. Under a fixed [`NETWORK`] a large fetch on a slow link was cut each
 /// time, and each try began the download again.
 ///
-/// Each time git writes, the chat's command waiting on it is told so
-/// ([`crate::hookwire::alive`]). The answer's stderr is what git says without `--progress`: its
-/// progress lines are left out ([`is_progress`]), so a caller reads a reason and never a
-/// percentage.
+/// Each time git writes, the chat's command waiting on it is told so, and how far the fetch has
+/// got (#10494, [`crate::hookwire::alive`]). The answer's stderr is what git says without
+/// `--progress`: its progress lines are left out ([`is_progress`]), so a caller reads a reason and
+/// never a percentage.
 pub fn fetch(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Run, GitUnavailable> {
     let mut all = vec!["fetch", "--progress"];
     all.extend_from_slice(args);
     // git's stderr is read on a thread of its own, which is handed this one's pulse.
-    let watch = crate::hookwire::alive::held()
-        .map(|pulse| -> Watch { std::sync::Arc::new(move |_: &str| pulse.beat()) });
+    let watch = crate::hookwire::alive::held().map(|pulse| -> Watch {
+        std::sync::Arc::new(move |chunk: &str| pulse.beat_saying(how_far(chunk).as_deref()))
+    });
     let mut run = run_network_stalling(
         dir,
         helper,
@@ -3002,6 +3011,17 @@ pub fn fetch(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Run, Git
     )?;
     run.err = without_progress(&run.err);
     Ok(run)
+}
+
+/// How far a fetch has got, in the person's words, by the last progress in `chunk` of what git
+/// wrote.
+fn how_far(chunk: &str) -> Option<String> {
+    let now = chunk
+        .split(['\r', '\n'])
+        .rev()
+        .find_map(crate::cloning::read_progress)?;
+    let percent = now.percent.map_or(String::new(), |it| format!(", {it}%"));
+    Some(format!("Fetching: {}{percent}", now.stage.words()))
 }
 
 /// What git said, a line to a line, without its progress report, which rewrites its line with
@@ -3127,6 +3147,9 @@ fn run_network_shaped(
         pass.extend(route.pass.iter().cloned());
     }
     config.extend(loopback_http(args).map(str::to_owned));
+    if stall.is_some() {
+        config.extend(SAYS_WHAT_ARRIVES.map(str::to_owned));
+    }
     if loan.is_some() {
         // A clean-up git leaves behind would keep the lock, and has no token. A dead transfer is
         // git's own to end where this process is no longer there to.

@@ -26,7 +26,7 @@ export function TeamPolicy({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
     if (off === null || busy) return;
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .answerTeamSandboxOff(plane, accept)
       .then((done) => {
         if (done.status !== "ok") setSaid(done.error);
@@ -66,12 +66,12 @@ export function TeamPolicy({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
           <ButtonRow>
             {off.answer !== true && (
               // Accepting runs chats with no sandbox: an answer that grants (ADR 0097 §6).
-              <Button variant="grants" isDisabled={busy} onPress={() => answer(true)}>
+              <Button variant="grants" unavailable={busy} onPress={() => answer(true)}>
                 Accept
               </Button>
             )}
             {off.answer !== false && (
-              <Button isDisabled={busy} onPress={() => answer(false)}>
+              <Button unavailable={busy} onPress={() => answer(false)}>
                 Keep it on for me
               </Button>
             )}

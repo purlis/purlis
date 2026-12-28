@@ -372,6 +372,8 @@ pub struct Hooks {
     /// Told what each chat last said as the board the host kept had it, as the window takes
     /// that board (#4709): a slot filled after the fact, as `output` is. **In memory only.**
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
+    /// What this window has told the project's home of its chats, and what tells it (#10617).
+    home: Arc<crate::homefacts::HomeTold>,
     /// Told of each commit a runner's host made for a chat of its own (#9796), as its line comes:
     /// a slot filled after the fact, as `output` is. **In memory only.**
     committed: Arc<Mutex<Option<Commits>>>,
@@ -458,6 +460,8 @@ pub struct Relayed {
     routes: Mutex<Option<Routes>>,
     /// Told what each chat last said, as the board it takes had it (#4709, [`Hooks::when_said_taken`]).
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
+    /// What this window has told the project's home of its chats, and what tells it (#10617).
+    home: Arc<crate::homefacts::HomeTold>,
     /// Told of each commit this host made for a chat ([`Hooks::when_committed`]).
     committed: Arc<Mutex<Option<Commits>>>,
     /// Told of each undeclared run this host refused ([`Hooks::when_undeclared`]).
@@ -749,6 +753,7 @@ impl Relayed {
             pool: Some(pool.to_owned()),
             routes: Mutex::new(Some(routes)),
             said_taken: Arc::clone(&self.said_taken),
+            home: Arc::clone(&self.home),
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
             memory_ended: Arc::clone(&self.memory_ended),
@@ -778,6 +783,11 @@ impl Relayed {
     /// The socket the host listens on for this project.
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// What this window tells the project's home of its chats (#10617).
+    pub(crate) fn home(&self) -> &crate::homefacts::HomeTold {
+        &self.home
     }
 
     /// **The window holds the project in the host** (#2194): it takes `kept`, the board the
@@ -1772,7 +1782,8 @@ fn held(
 /// - A refused lookup of a host, by a program that does not use the proxy: "Start without the
 ///   sandbox", saying why a host grant would not help (#1631).
 /// - A write purlis makes for a chat through one of its commands, by its path
-///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476).
+///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476). Or a
+///   file mise reads: why no chat writes one, and what the person can do (#10543).
 /// - purlis's state, a protected file and any read (reads are denied only for the classes no
 ///   person grants): the brokered route. A local socket: "Start without the sandbox".
 /// - Anything else no grant names (the certificate check, a system service, starting a program,
@@ -2580,6 +2591,7 @@ impl Hooks {
             output: Arc::new(Mutex::new(None)),
             doing_heard: Arc::new(Mutex::new(None)),
             said_taken: Arc::new(Mutex::new(None)),
+            home: Arc::default(),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
@@ -2652,6 +2664,7 @@ impl Hooks {
             pool: None,
             routes: Mutex::new(None),
             said_taken: Arc::clone(&hooks.said_taken),
+            home: Arc::clone(&hooks.home),
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
             memory_ended: Arc::clone(&hooks.memory_ended),
@@ -3153,6 +3166,7 @@ impl Hooks {
             output,
             doing_heard,
             said_taken: Arc::new(Mutex::new(None)),
+            home: Arc::default(),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
@@ -3906,6 +3920,11 @@ impl Hooks {
             .doing_heard
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(doings);
+    }
+
+    /// What this window tells the project's home of its chats (#10617).
+    pub(crate) fn home(&self) -> &Arc<crate::homefacts::HomeTold> {
+        &self.home
     }
 
     /// Who is told what each chat last said, as the window takes the board the host kept

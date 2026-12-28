@@ -73,7 +73,7 @@ use crate::grants::Power;
 use crate::link::{Acceptor, Link, LinkError, Opener};
 use crate::phones::{PairingText, PhonesNow};
 use crate::ui;
-use crate::version::{Speaks, Version};
+use crate::version::{Build, Speaks, Version};
 use crate::view::{Limits, Views};
 
 /// The session protocol's current version.
@@ -875,9 +875,41 @@ use crate::view::{Limits, Views};
 /// ([`Command::ForgetPhoneConversations`]), and every phone lets go of the conversations it keeps. A
 /// message from a phone names its action ([`crate::phones::MessageToDeliver::action`]). A window
 /// before 1.127 is pushed no follow, and its phone reads by page.
+///
+/// 1.128 has a window that meets a host of another build ask it to stand down (#10478, ADR 0068
+/// §2): the host stops where it has no program and no project is held or saved in it, and refuses
+/// with [`IN_USE`] otherwise, ending nothing ([`Command::StandDown`]). Each end says its
+/// build as the version is agreed ([`crate::version::Build`]), beside this protocol's version and
+/// not by it: an end of any version may say one, and one that says none is older than the field.
+/// A host before 1.128 is never asked, and goes on until a quit.
+///
+/// 1.129 has a host say what each paired phone approves with (ADR 0136 as amended 2026-12-26):
+/// [`crate::phones::PairedPhone::approves`], and the new key that waits for the person's press
+/// ([`crate::phones::PairedPhone::waiting_key`]). The window alone settles it, by the key's hash
+/// ([`Command::SettlePhoneKey`]). A host before 1.129 says neither and refuses the command
+/// `unknown_command`; no phone gives such a host a new key.
+///
+/// 1.130 has the home answer its chats' quick questions itself (#10617, ADR 0134): the window tells
+/// the host the facts of its chats that the host cannot read for itself, as each changes
+/// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
+/// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
+/// not. A host before 1.130 is told nothing, and hands each question to the window as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 127,
+    minor: 130,
+};
+
+/// The version that first stands down for a window of another build (#10478): none is asked of a
+/// host before.
+pub const KNOWS_STAND_DOWN: Version = Version {
+    major: 1,
+    minor: 128,
+};
+
+/// The version whose host answers its chats' quick questions itself (#10617).
+pub const DECIDES: Version = Version {
+    major: 1,
+    minor: 130,
 };
 
 /// The version whose window follows a chat's conversation for a phone (#10351).
@@ -1498,6 +1530,10 @@ pub const OVER_SIZE: &str = "over_size";
 /// [`KNOWS_RESUME`] or later.
 pub const WRONG_OFFSET: &str = "wrong_offset";
 
+/// The host does not stand down ([`Command::StandDown`], 1.128, #10478): something is in it that
+/// would end with it, and nothing was changed.
+pub const IN_USE: &str = "in_use";
+
 /// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
 /// told [`NOT_STARTED`] in their place.
 pub const TYPED_REFUSALS: &[&str] = &[
@@ -1543,6 +1579,7 @@ pub const REFUSALS: &[&str] = &[
     OVER_SIZE,
     WRONG_OFFSET,
     NOT_WATCHED,
+    IN_USE,
 ];
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
@@ -1688,6 +1725,17 @@ pub enum Command {
     /// **End the live code, or the pairing that waits** (1.116, #9760). Answered [`Answer::Done`],
     /// also where there is none.
     CancelPairing,
+    /// **Settle the new key `key` that the phone `device` waits with** (1.129, ADR 0136 as amended
+    /// 2026-12-26): where `use_it`, the phone approves with it from now on and its old key is
+    /// refused, and otherwise it is dropped and the old one stands. `key` is its hash, as the list
+    /// had it. Answered [`Answer::Done`] once it is written durably, and refused [`NOT_STARTED`]
+    /// where that phone waits with no such key any more. The window's alone
+    /// ([`crate::grants::Power::LetPhonesIn`]).
+    SettlePhoneKey {
+        device: String,
+        key: String,
+        use_it: bool,
+    },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -1785,6 +1833,13 @@ pub enum Command {
         chat: u32,
         moved: serde_json::Value,
     },
+    /// **What the window knows of a held project's chats that its host answers them from** (1.130,
+    /// #10617): `facts` is what changed, as the core says it, in the order the window told it.
+    /// Answered [`Answer::HomeHolds`]. The window's alone, as the board is.
+    TellHome {
+        project: String,
+        facts: serde_json::Value,
+    },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
     /// Start a chat's confinement, its proxy and what runs beside it, from the window's plan
@@ -1862,6 +1917,14 @@ pub enum Command {
     /// crash, after which the host keeps its programs for the grace period. The window's alone
     /// ([`crate::grants::Power::Quit`]).
     Quit,
+    /// **Stop, where nobody needs this host** (1.128, #10478): a window of another build asks, to
+    /// have a host of its own build in its place. The host decides and stops in one step, so no
+    /// program is ever ended by it: with any program in it (running, starting, or ended and still
+    /// kept for a window to read), a project held on any link or one being saved, it refuses
+    /// [`IN_USE`] and goes on. So does a host that a person runs (`purlis serve`), which no window
+    /// would start again. Answered [`Answer::Done`] as it stops. The window's alone, as a quit is
+    /// ([`crate::grants::Power::Quit`]).
+    StandDown,
     /// The desktop on this link is removing the runner (1.25, #2525, ADR 0078 §3): the runner's
     /// host takes it out of its peers, so no later link from it is admitted, and answers
     /// [`Answer::Done`]. Only a runner's host, on the link between hosts from the desktop it is
@@ -3633,6 +3696,9 @@ pub enum Answer {
     Dealt { number: u32 },
     /// A held project's kept board, as the core says it: [`Command::Board`] (1.10).
     Board(serde_json::Value),
+    /// What the home holds of its chats that the window should too, as the core says it:
+    /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
+    HomeHolds(serde_json::Value),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
@@ -4601,6 +4667,7 @@ wire_words!(Command {
     PairPhone => "pair_phone",
     ConfirmPhone => "confirm_phone",
     CancelPairing => "cancel_pairing",
+    SettlePhoneKey => "settle_phone_key",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4616,6 +4683,7 @@ wire_words!(Command {
     DealtAlready => "dealt_already",
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
+    TellHome => "tell_home",
     Board => "board",
     Confine => "confine",
     LetGoOfConfinement => "let_go_of_confinement",
@@ -4634,6 +4702,7 @@ wire_words!(Command {
     OpenChatsOf => "open_chats_of",
     BuildSlots => "build_slots",
     Quit => "quit",
+    StandDown => "stand_down",
     TakeOver => "take_over",
     HandBack => "hand_back",
     BrowserInput => "browser_input",
@@ -4709,7 +4778,8 @@ impl Command {
             Command::SetRoute { .. }
             | Command::PairPhone
             | Command::ConfirmPhone { .. }
-            | Command::CancelPairing => Power::LetPhonesIn,
+            | Command::CancelPairing
+            | Command::SettlePhoneKey { .. } => Power::LetPhonesIn,
             Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
@@ -4723,7 +4793,9 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } => Power::Board,
+            Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
+                Power::Board
+            }
             Command::Confine(_)
             | Command::LetGoOfConfinement { .. }
             | Command::ChangeReach { .. }
@@ -4745,7 +4817,7 @@ impl Command {
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
             | Command::Hibernate { .. } => Power::Reattach,
-            Command::Quit => Power::Quit,
+            Command::Quit | Command::StandDown => Power::Quit,
             Command::TakeBack { .. } => Power::TakeBack,
             Command::NameWindow { .. } => Power::NameWindow,
             Command::LinkNow => Power::LinkNow,
@@ -4847,6 +4919,7 @@ wire_words!(Answer {
     Readiness => "readiness",
     Dealt => "dealt",
     Board => "board",
+    HomeHolds => "home_holds",
     Programs => "programs",
     OpenChats => "open_chats",
     Confined => "confined",
@@ -5373,7 +5446,9 @@ impl Lane {
             | Command::PairPhone
             | Command::ConfirmPhone { .. }
             | Command::CancelPairing
+            | Command::SettlePhoneKey { .. }
             | Command::Quit
+            | Command::StandDown
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
             | Command::LinkNow
@@ -5456,6 +5531,7 @@ impl Lane {
             // follows every move sent before it.
             // And what a window takes back follows them too (1.13).
             Command::BoardMoved { project, .. }
+            | Command::TellHome { project, .. }
             | Command::Board { project }
             | Command::ProgramsOf { project } => Some(Lane::Board(project.clone())),
             // A login is one more of the browser's acts, in their order.
@@ -5825,6 +5901,7 @@ pub(crate) enum Ask {
 pub struct Client {
     asks: mpsc::UnboundedSender<Ask>,
     version: Version,
+    build: Option<Build>,
     scope: Scope,
 }
 
@@ -5877,6 +5954,7 @@ impl Client {
         let client = Client {
             asks,
             version: link.version(),
+            build: link.build().cloned(),
             scope: link.scope(),
         };
         tokio::spawn(drive(link, asked, pushed));
@@ -5886,6 +5964,11 @@ impl Client {
     /// The version the link agreed on.
     pub fn version(&self) -> Version {
         self.version
+    }
+
+    /// **The build the host says it is** ([`Link::build`], #10478).
+    pub fn build(&self) -> Option<&Build> {
+        self.build.as_ref()
     }
 
     /// The scope the link was admitted as.
@@ -6141,6 +6224,21 @@ impl Client {
         self.done(Command::CancelPairing).await
     }
 
+    /// **Settles the new key `key` that the phone `device` waits with** (1.129).
+    pub async fn settle_phone_key(
+        &self,
+        device: &str,
+        key: &str,
+        use_it: bool,
+    ) -> Result<(), CallError> {
+        self.done(Command::SettlePhoneKey {
+            device: device.into(),
+            key: key.into(),
+            use_it,
+        })
+        .await
+    }
+
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
         self.done(Command::Stop { chat: chat.into() }).await
     }
@@ -6352,6 +6450,12 @@ impl Client {
     /// The window is quitting: the host ends every program as a quit and stops (1.13).
     pub async fn quit(&self) -> Result<(), CallError> {
         self.done(Command::Quit).await
+    }
+
+    /// Asks the host to stop where nobody needs it (1.128, #10478): refused [`IN_USE`] while
+    /// anything is in it.
+    pub async fn stand_down(&self) -> Result<(), CallError> {
+        self.done(Command::StandDown).await
     }
 
     /// Take this link's desktop out of the runner's peers (1.25, #2525): no later link from it

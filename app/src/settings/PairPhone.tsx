@@ -124,6 +124,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
   };
 
   const waiting = step.at === "code" ? (step.now?.waiting ?? null) : null;
+  const readsOnly = step.at === "code" && step.now?.reads_only === true;
   const used = step.at === "code" && step.text === null;
   return (
     <Dialog
@@ -170,7 +171,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
 
       {used && waiting === null && (
         <p className="pending" role="status" aria-busy="true">
-          A phone scanned the code. Unlock it to go on…
+          A phone scanned the code. Use Face ID or Touch ID on it to go on…
         </p>
       )}
 
@@ -179,6 +180,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
           <p role="status">
             <bdi>{waiting}</bdi> asks to be paired. Type the six digits it shows.
           </p>
+          {readsOnly && <p>This phone can read here, and can't approve.</p>}
           <TextField
             label="Number on the phone"
             inputMode="numeric"

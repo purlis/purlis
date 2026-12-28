@@ -2854,14 +2854,14 @@ pub fn stopped(cmd: &str, text: &str) -> Option<String> {
         return None;
     }
     let by_name = |path: &String| {
-        let lower = path.to_lowercase();
-        let manifest = Path::new(&lower)
+        let folded = crate::casefold::folded(path);
+        let manifest = Path::new(&folded)
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| sandbox::MANIFESTS.contains(&name));
         manifest
-            || crate::sandboxblock::is_planted(Path::new(&lower))
-            || lower.split('/').any(|part| part == ".claude")
+            || crate::sandboxblock::is_planted(Path::new(&folded))
+            || folded.split('/').any(|part| part == ".claude")
     };
     let denied: Vec<String> = unwritten(text).into_iter().filter(by_name).collect();
     if denied.is_empty() {

@@ -127,6 +127,15 @@ export interface Snapshot {
   projects?: Project[];
   /** The computer's name, as the person named it there (protocol 1.4). */
   home_name?: string;
+  /** What the home takes this phone's signature by (protocol 1.10). */
+  approves?: Approves;
+}
+
+/** What the home holds of this phone's keys for approvals, each named by its hash. */
+export interface Approves {
+  with: { approval_key: { key: string } } | { old_key: { until: number } } | { nothing: object };
+  /** The new key that waits for the person's press at the computer. */
+  waiting?: string;
 }
 
 /** A chat that finished a turn and waits for the person. */
@@ -173,6 +182,47 @@ export interface Shown {
   /** Goes up each time the home says that every conversation kept here, but the one followed, is
    *  let go of: it learned a value to mask, or this phone was away too long to know. */
   forgotten?: number;
+  /** What this phone approves with, or why it is reading only: none before the app has said. */
+  approval?: Approval;
+}
+
+/** **What this phone approves with on its computer** (ADR 0136 as amended 2026-12-26), as the app
+ *  decides it from its keys, the phone's own Face ID or Touch ID, and what the computer holds. */
+export interface Approval {
+  /** Which unlock the phone has: for the words alone. */
+  unlock: "face" | "touch";
+  /** Why it allows, replies, starts and sends nothing now. None while it does. */
+  reads_only?:
+    | "locked"
+    | "not_set_up"
+    | "off_for_purlis"
+    | "none_here"
+    /** The phone says that it can't be used now, for no reason above. */
+    | "unavailable"
+    /** The enrolled face or fingerprints changed, which ended the key. */
+    | "key_gone"
+    /** The computer holds no key of this phone's. */
+    | "no_key"
+    /** The new key waits for its press, and the old one is over. */
+    | "waiting";
+  /** The change of an old key for a new one: to be taken, or waiting for the press. */
+  step?: "offered" | "waiting";
+  /** The last day of the old key it approves with, in seconds. */
+  until?: number;
+}
+
+/** What came of making the new key: the computer holds it, the person did not give the unlock, or
+ *  why not. */
+export type KeyGiven = { is: "given" } | { is: "declined" } | { is: "failed"; why: string };
+
+/** **The ways out of reading only**, and the step to a new key. */
+export interface ApprovalWays {
+  /** Makes the new key and gives it to the computer, once the person unlocks for it. */
+  changeKey: () => Promise<KeyGiven>;
+  /** Opens purlis's page in the phone's Settings. */
+  openSettings: () => void;
+  /** Goes to pair this phone with its computer again. */
+  pairAgain: () => void;
 }
 
 /** The answer kept for `ask` as it is shown now, where there is one: the one still waiting, or
@@ -208,7 +258,9 @@ export type Outcome =
   | { gone: object }
   | { too_old: object }
   | { refused: { why: string } }
-  | { not_known: object };
+  | { not_known: object }
+  /** The home has no key it may take this phone's signature by, and why (protocol 1.10). */
+  | { no_approval_key: { is: "missing" | "retired" | "past_its_day"; why: string } };
 
 export interface Acted {
   class: "done" | "nothing_done" | "not_known";
@@ -223,7 +275,7 @@ export type Proof = string;
 export type Unlocked =
   { is: "unlocked"; proof: Proof } | { is: "declined" } | { is: "failed"; why: string };
 
-/** **The phone's unlock for one act**: Face ID, a fingerprint or a passcode. Injected, so the
+/** **The phone's unlock for one act**: Face ID or Touch ID, and never the passcode. Injected, so the
  *  layout holds no key and a story can say what it answers. */
 export type Unlock = (doing: Doing) => Promise<Unlocked>;
 
@@ -438,6 +490,8 @@ export interface Home {
   screen: (chat: string, told: (said: ScreenSaid) => void) => () => void;
   /** The rows above a chat's screen: the newest, or those `before` which so many are newer. */
   history: (chat: string, before?: number) => Promise<Read<ScreenHistory>>;
+  /** What gets this phone approving again. None where nothing here can. */
+  approvals?: ApprovalWays;
 }
 
 /** Whether this phone may allow the ask: the home sends an allowing choice only for a command

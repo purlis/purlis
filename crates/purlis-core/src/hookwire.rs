@@ -215,6 +215,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// **Whether the chat's own harness is speaking**: no helper of it, and under the conversation
+    /// the board holds for the chat now (`now`, read after the board took the report). A harness
+    /// nested in the chat names another conversation, or one the board refused (ADR 0024).
+    pub fn is_the_chats_own(&self, now: Option<&str>) -> bool {
+        self.agent.is_none()
+            && matches!(&self.conversation, Conversation::Named(said) if now == Some(said.as_str()))
+    }
+
     /// The report a hook makes, read from its environment and its payload.
     ///
     /// `payload` is the harness's JSON on stdin. It is read for one field and never required:
@@ -1792,6 +1800,31 @@ pub enum Ask {
     /// [`Answer::Said`] with no lines, or [`Answer::No`] with why it did not take it. No ticket,
     /// for a record's reason: all it can do is mask more on a phone.
     VaultValueRead(VaultValueReadAsk),
+    /// **What this chat says of a request's head** (#10645): the `vouch` tool. The app takes who
+    /// vouches, and in which project, from its own record of the chat the line's token is, reads
+    /// the head from the forge on that chat's own route, judges whether the chat may vouch for
+    /// it, and only then records it ([`crate::forge::requestvouch`]). It answers
+    /// [`Answer::Said`], or [`Answer::No`] with why nothing was recorded and who can act. No
+    /// ticket, for a record's reason: the line can only name the chat whose token it carries.
+    Vouch(Box<VouchAsk>),
+}
+
+/// **What a chat says of the head of a request** ([`Ask::Vouch`]). It names no chat but the one
+/// asking and no project: both are the app's to say.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VouchAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The repo, `owner/name`, or `host/owner/name` where the chat's route serves two of one path.
+    pub repo: String,
+    /// The request's number.
+    pub request: u64,
+    /// The commit the chat looked at, a full commit id: recorded only where it is the head now.
+    pub sha: String,
+    pub verdict: crate::forge::requestvouch::Verdict,
+    /// One line on what the chat looked at.
+    pub summary: String,
 }
 
 /// The longest value one [`VaultValueReadAsk`] may carry, in bytes: well inside a line of the
@@ -2796,12 +2829,18 @@ pub enum Answer {
     /// amended 2026-11-26): only then does the hook run this answer without its start's floor
     /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
     /// the floor holds.
+    ///
+    /// **`unchecked`: nobody could verify what the person accepted** (#10617), so every family is
+    /// enforced and a refusal says that, never that the policy is not accepted. Said by a home that
+    /// is not purlis's app with no window there. An older asker ignores it and enforces the same.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pressed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unchecked: bool,
     },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.
@@ -2844,7 +2883,12 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
-    Alive {},
+    /// `said` is why it waits, where it does (#10527), or how far a fetch has got (#10494), for the
+    /// asker to print as it comes; an older asker does not know the field and reads past it too.
+    Alive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
     /// A chat's theme draft is started or saved ([`Ask::ThemeDraft`], #2332): every line the
     /// app said, its exit status, and whether the draft was **made** by this ask, a copy of its
     /// kept folder or a new theme, rather than there already. The command makes its working copy
@@ -3188,6 +3232,7 @@ impl Ask {
             Self::VaultReadHere(read) => read.chat,
             Self::EndedForMemory(asked) => asked.chat,
             Self::VaultValueRead(read) => read.chat,
+            Self::Vouch(asked) => asked.chat,
         }
     }
 }
@@ -4619,11 +4664,22 @@ impl Asking {
     /// ([`Asking::on`]): the app read none of it, so the ask is sent once however often the
     /// connection is made. For at most `within`, and at most [`A_FULL_APP_IS_WAITED_FOR`].
     pub fn ask(&mut self, ask: &Ask, within: std::time::Duration) -> io::Result<Answer> {
+        self.ask_hearing(ask, within, &mut |_| {})
+    }
+
+    /// [`Self::ask`], with the words an [`Answer::Alive`] line carries handed to `heard` as each
+    /// comes (#10527).
+    pub fn ask_hearing(
+        &mut self,
+        ask: &Ask,
+        within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
+    ) -> io::Result<Answer> {
         let line = line_with(self.token.as_ref(), ask)?;
         let began = std::time::Instant::now();
         let mut pause = A_PLACE_IS_LOOKED_FOR_AFTER;
         loop {
-            let answer = self.ask_on_this_connection(&line, within);
+            let answer = self.ask_on_this_connection(&line, within, heard);
             let Ok(Answer::No { why }) = &answer else {
                 return answer;
             };
@@ -4644,6 +4700,7 @@ impl Asking {
         &mut self,
         line: &[u8],
         within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
@@ -4672,7 +4729,11 @@ impl Asking {
             }
             read?;
             match serde_json::from_str(&said).map_err(io::Error::other)? {
-                Answer::Alive {} => {}
+                Answer::Alive { said } => {
+                    if let Some(said) = said {
+                        heard(said);
+                    }
+                }
                 answer => return Ok(answer),
             }
         }

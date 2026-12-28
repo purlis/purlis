@@ -7,7 +7,8 @@ import { browser } from "@wdio/globals";
 import { closeEverything, sleep } from "../bench/window.js";
 import { built, singleQuoted } from "../harness.js";
 import { nextLoad } from "../load.js";
-import { startAChat } from "../started.js";
+import { startAChat, type Started } from "../started.js";
+import { everyChatRuns } from "../stillRunning.js";
 
 /**
  * **How many chat events reach the window a second while busy chats stream** (#4883, for
@@ -58,9 +59,11 @@ describe("chat events reaching the window while busy chats stream", () => {
     ]);
     // The scenario run's own way to start a chat, which answers the picker: the bench's
     // `next pane` presses New tab and waits for a pane the picker never opens.
-    for (let n = 0; n < CHATS; n++) await startAChat();
-    // Every chat streaming and firing before the count starts.
+    const started: Started[] = [];
+    for (let n = 0; n < CHATS; n++) started.push(await startAChat());
+    // Every chat streaming and firing before the count starts, and every one still there to.
     await sleep(5000);
+    await everyChatRuns(started);
 
     await browser.execute(() => {
       const counted = { events: 0, told: 0 };

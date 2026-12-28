@@ -1,0 +1,270 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **Usage data on a computer** (#10706, spec #10702; ADR 0083 as amended 2026-12-27): what the
+//! desktop hands [`purlis_usage_data`], the crate that decides what is kept and what leaves.
+//!
+//! - **Its folder** is purlis's machine directory, so its files are Machine, device-bound (ADR
+//!   0069), and a chat's sandbox neither reads nor writes them (`sandbox::denied`, over
+//!   [`FILES`]). The answer is the machine's, never a project's.
+//! - **Every send is in the network log** under a feature of its own, as a third party's:
+//!   [`send_due`] is the desktop's one way to send, and lists what its carrier did.
+//! - **What had already happened at the yes** ([`passed`]) is read from what purlis keeps of its
+//!   own projects, and errs towards "it had": a milestone wrongly passed is not sent.
+//! - **A chat that is really answered** is [`answered`]'s to tell, from its own harness's hook.
+//!
+//! **No build has a recipient yet** ([`this_build`]): #10712 adds the one there will be. Until
+//! then no yes can be given, no thread starts and nothing is sent.
+//!
+//! **The window's alone.** The app calls this from two commands on `ui::WINDOW_ONLY` and from its
+//! own hook listener. The `purlis` binary, which is also a chat's tools, names it nowhere
+//! (`tests/it/usage_data_is_answered_in_the_window_alone.rs`).
+
+use std::io;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+#[cfg(feature = "test-support")]
+pub use purlis_usage_data::recording;
+pub use purlis_usage_data::{
+    About, Agreed, Answer, Build, Carried, Carrier, Channel, Device, Event, Fact, LOOK_EVERY,
+    Milestone, NotKept, Os, Outcome, Recipient, Request, Sends, Sent, Standing, Terms, UsageData,
+};
+
+use crate::hookwire::Report;
+use crate::netlog;
+use crate::state;
+
+/// The files Usage data is kept in, in purlis's machine directory. No chat reads or writes one.
+pub const FILES: [&str; 3] = [
+    purlis_usage_data::FILE,
+    purlis_usage_data::SENT_FILE,
+    purlis_usage_data::LOCK_FILE,
+];
+
+/// A device purlis has been on for longer than this may have had a chat in a project it has since
+/// forgotten.
+const NEW_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A build that can send: its recipient, and what carries a request there.
+pub struct Sending {
+    pub build: Build,
+    pub carrier: Box<dyn Carrier + Send>,
+}
+
+/// What this build sends to and by: nothing, in every build there is. One that has a recipient is
+/// a release workflow's, stable or dev, and says so by [`about`].
+pub fn this_build() -> Option<Sending> {
+    None
+}
+
+/// What each event says of this purlis, or none for a build no release workflow made, which never
+/// sends.
+pub fn about() -> Option<About> {
+    let channel = match crate::adopt::build_profile() {
+        "release" => Channel::Stable,
+        "dev-release" => Channel::Dev,
+        _ => return None,
+    };
+    Some(About {
+        version: crate::adopt::release_version().parse().ok()?,
+        channel,
+        os: match std::env::consts::OS {
+            "macos" => Os::Macos,
+            "linux" => Os::Linux,
+            "windows" => Os::Windows,
+            _ => return None,
+        },
+        os_version: os_main_version(),
+        device: Device::Computer,
+    })
+}
+
+/// macOS's main version, or the Linux kernel's.
+fn os_main_version() -> Option<u16> {
+    if cfg!(target_os = "macos") {
+        let said =
+            std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok()?;
+        let (_, after) = said.split_once("<key>ProductVersion</key>")?;
+        main_number(after.split_once("<string>")?.1)
+    } else if cfg!(target_os = "linux") {
+        main_number(&std::fs::read_to_string("/proc/sys/kernel/osrelease").ok()?)
+    } else {
+        None
+    }
+}
+
+/// The number `version` starts with.
+fn main_number(version: &str) -> Option<u16> {
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Usage data as this machine keeps it under `config_root`, for `build`, where `do_not_track` is
+/// whether `DO_NOT_TRACK` is set ([`crate::updates::opted_out_here`]).
+pub fn open(config_root: &Path, build: Option<Build>, do_not_track: bool) -> io::Result<UsageData> {
+    crate::machine::supported()?;
+    let dir = crate::machine::private_dir(config_root)?;
+    Ok(UsageData::at(
+        dir,
+        purlis_usage_data::Host {
+            build,
+            do_not_track,
+            random: Box::new(random),
+        },
+    ))
+}
+
+/// 128 bits from the operating system.
+fn random() -> io::Result<u128> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|why| io::Error::other(why.to_string()))?;
+    Ok(u128::from_be_bytes(bytes))
+}
+
+/// **The person's answer, kept.** A yes notes what has already happened on this machine.
+pub fn answer(
+    data: &UsageData,
+    config_root: &Path,
+    yes: bool,
+    now: Timestamp,
+) -> Result<(), NotKept> {
+    if yes {
+        data.say_yes(&passed(config_root, now), now)
+    } else {
+        Ok(data.say_no(now)?)
+    }
+}
+
+/// **The milestones that have already happened here**, as far as the projects this machine
+/// remembers can say.
+///
+/// A chat counts as answered once any was ever started, and a store or a project that cannot be
+/// read counts as one with chats. So does a device more than a day old, whose chats may have been
+/// in a project it no longer remembers. Someone who has used purlis for months never looks new, and
+/// the cost is a milestone not told: of a person who said yes days after they installed purlis, or
+/// between starting a chat and its answer.
+pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
+    let machine = crate::machine::read(config_root);
+    let had_a_chat = machine.unreadable.is_some()
+        || machine.store.device.as_ref().is_some_and(|device| {
+            let age = i128::from(now.as_second()) - i128::from(device.created);
+            age > i128::from(NEW_FOR.as_secs())
+        })
+        || machine
+            .store
+            .recents
+            .iter()
+            .any(|recent| may_have_had_a_chat(&recent.plane));
+    if had_a_chat {
+        vec![Milestone::FirstChatAnswered]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Whether the project at `plane` ever dealt a chat its number, or cannot be asked.
+fn may_have_had_a_chat(plane: &Path) -> bool {
+    match crate::reopen::read_strictly(plane) {
+        Ok(Some(record)) => record.dealt > 0 || !record.chats.is_empty(),
+        Ok(None) => !plane.is_dir(),
+        Err(_) => true,
+    }
+}
+
+/// **What `report` says happened, if a chat was answered**: its own harness ended a turn, under
+/// the conversation the app holds for the chat now (`conversation`).
+///
+/// A turn an error ended is no answer, and neither is a helper's end, nor what a harness nested in
+/// the chat says of itself.
+pub fn answered(report: &Report, conversation: Option<&str>) -> Option<Fact> {
+    (report.event == state::Event::Stop && report.is_the_chats_own(conversation))
+        .then_some(Fact::milestone(Milestone::FirstChatAnswered))
+}
+
+/// **Sends what is due**, if anything is, and lists it in the network log.
+pub fn send_due(
+    data: &UsageData,
+    carrier: &dyn Carrier,
+    now: Timestamp,
+) -> io::Result<Option<Outcome>> {
+    data.send_due(&Listed(carrier), now)
+}
+
+/// A carrier whose every request is a line of the network log.
+struct Listed<'a>(&'a dyn Carrier);
+
+impl Carrier for Listed<'_> {
+    fn carry(&self, request: &Request) -> Carried {
+        let started = Instant::now();
+        let carried = self.0.carry(request);
+        if let Ok(uri) = request.url.parse::<http::Uri>()
+            && let Some(host) = uri.authority()
+        {
+            let status = match carried {
+                Carried::Answered(status) => Some(status),
+                Carried::NoAnswer => None,
+            };
+            netlog::record(netlog::Call {
+                feature: netlog::Feature::UsageData,
+                via: netlog::Via::Https,
+                host: host.as_str(),
+                method: "POST",
+                path: uri.path(),
+                status,
+                answered: status.is_some(),
+                took: started.elapsed(),
+            });
+        }
+        carried
+    }
+}
+
+/// Takes a fact, at once: nothing that tells one waits on a file or the network.
+pub type Teller = Arc<dyn Fn(Fact) + Send + Sync>;
+
+/// The teller of a build that sends nothing.
+pub fn to_no_one() -> Teller {
+    Arc::new(|_| {})
+}
+
+/// **Keeps and sends on a thread of its own**, looking for a due send every `every`, for as long
+/// as a teller is held. Quitting waits for none of it: what was not kept is lost, and what was not
+/// sent waits for the next launch. A failure is a line in the diagnostic log and nothing more.
+pub fn follow(data: UsageData, carrier: Box<dyn Carrier + Send>, every: Duration) -> Teller {
+    let (tell, hear) = mpsc::channel::<Fact>();
+    let started = std::thread::Builder::new()
+        .name("usage-data".into())
+        .spawn(move || {
+            loop {
+                said(send_due(&data, &*carrier, Timestamp::now()));
+                match hear.recv_timeout(every) {
+                    Ok(fact) => said(data.record(fact, Timestamp::now())),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        });
+    if let Err(why) = started {
+        tracing::warn!("purlis: Usage data is not kept or sent: {why}");
+        return to_no_one();
+    }
+    Arc::new(move |fact| {
+        let _ = tell.send(fact);
+    })
+}
+
+fn said<T>(done: io::Result<T>) {
+    if let Err(why) = done {
+        tracing::warn!("purlis: Usage data was not kept or sent: {why}");
+    }
+}
+
+#[cfg(test)]
+mod tests;

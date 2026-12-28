@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
-import type { PhonePairingShown, PhoneRouteShown, PhonesShown } from "../bindings";
+import type { PhonePairingShown, PhoneRouteShown, PhoneShown, PhonesShown } from "../bindings";
 import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { agoSaid, routeSaid } from "./phones";
@@ -50,9 +50,24 @@ const LIVE: PhonePairingShown = {
   seconds_left: 120,
   used: false,
   waiting: null,
+  reads_only: false,
   tried: 0,
   ended: null,
 };
+
+const PHONE: PhoneShown = {
+  device: "01JB",
+  name: "Sam's iPhone",
+  paired_at: 5,
+  last_seen: null,
+  linked: true,
+  approves: { with: "old_key", until: Date.UTC(2027, 0, 25, 12) / 1000 },
+  waiting_key: null,
+};
+/** What `settle_phone_key` refuses with, if it does, and what the phones are from then on. */
+let settled: { why: string; phones: PhoneShown[] } | undefined;
+/** What `settle_phone_key` waits on before it answers, if it does. */
+let held: Promise<null> | undefined;
 
 let now: PhonesShown;
 let sent: { cmd: string; args: Record<string, unknown> }[];
@@ -66,8 +81,10 @@ beforeEach(() => {
     theme: { path: "", found: false, document: null, trouble: null },
   };
   now = { phones: [], route: OFF, pairing: null };
+  held = undefined;
   sent = [];
   wrong = undefined;
+  settled = undefined;
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -95,6 +112,22 @@ beforeEach(() => {
         sent.push({ cmd, args: a });
         now = { ...now, phones: now.phones.filter((one) => one.device !== a.device) };
         return null;
+      }
+      if (cmd === "settle_phone_key") {
+        sent.push({ cmd, args: a });
+        if (settled !== undefined) {
+          now = { ...now, phones: settled.phones };
+          throw settled.why;
+        }
+        now = {
+          ...now,
+          phones: now.phones.map((one) => ({
+            ...one,
+            approves: a.useIt === true ? { with: "face_id", until: null } : one.approves,
+            waiting_key: null,
+          })),
+        };
+        return held ?? null;
       }
       if (cmd === "pair_phone") {
         sent.push({ cmd, args: {} });
@@ -191,9 +224,7 @@ describe("You › This machine › Phones", () => {
     now = {
       ...now,
       route: ON,
-      phones: [
-        { device: "01JB", name: "Sam's iPhone", paired_at: 5, last_seen: null, linked: true },
-      ],
+      phones: [PHONE],
     };
     const page = await phonesPage();
 
@@ -204,6 +235,146 @@ describe("You › This machine › Phones", () => {
 
     await waitFor(() => expect(sent).toEqual([{ cmd: "remove_phone", args: { device: "01JB" } }]));
     expect(await within(page).findByText("No phone is paired yet.")).toBeVisible();
+  });
+});
+
+describe("a phone's new key", () => {
+  const at = (hour: number, minute: number) =>
+    Math.floor(new Date().setHours(hour, minute, 0, 0) / 1000);
+  const time = (seconds: number) =>
+    new Date(seconds * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const WAITING: PhoneShown = {
+    ...PHONE,
+    waiting_key: { key: "aa", with: "face_id", given_at: at(0, 5) },
+  };
+  const inTheList = async () => {
+    const page = await phonesPage();
+    return {
+      page,
+      row: await within(page).findByRole("group", { name: "New key from Sam's iPhone" }),
+    };
+  };
+
+  it("says what each phone approves with, and offers no press where no key waits", async () => {
+    now = {
+      ...now,
+      route: ON,
+      phones: [
+        PHONE,
+        { ...PHONE, device: "2", name: "Two", approves: { with: "touch_id", until: null } },
+        { ...PHONE, device: "3", name: "Three", approves: { with: "nothing", until: null } },
+      ],
+    };
+    const page = await phonesPage();
+    expect(
+      await within(page).findByText("Approves until 25 January, then reading only"),
+    ).toBeVisible();
+    expect(within(page).getByText("Approves with Touch ID")).toBeVisible();
+    expect(within(page).getByText("Reading only")).toBeVisible();
+    expect(within(page).queryByRole("button", { name: /Use this key/ })).toBeNull();
+  });
+
+  it("is used by the keyboard, by the key the row was drawn with", async () => {
+    now = { ...now, route: ON, phones: [WAITING] };
+    const { page, row } = await inTheList();
+    expect(row).toHaveTextContent(
+      `Sam's iPhone made a new key at ${time(at(0, 5))}, so that it approves with Face ID only.`,
+    );
+
+    within(row).getByRole("button", { name: "Use this key for Sam's iPhone" }).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { cmd: "settle_phone_key", args: { device: "01JB", key: "aa", useIt: true } },
+      ]),
+    );
+    expect(await within(page).findByText("Approves with Face ID")).toBeVisible();
+    expect(within(page).queryByRole("group", { name: "New key from Sam's iPhone" })).toBeNull();
+  });
+
+  it("is named in its row by the start of its hash", async () => {
+    const key = "3f9a12bc45de".padEnd(64, "0");
+    now = {
+      ...now,
+      route: ON,
+      phones: [{ ...WAITING, waiting_key: { key, with: "face_id", given_at: at(0, 5) } }],
+    };
+    const { row } = await inTheList();
+    expect(within(row).getByText("3f9a12bc45de")).toBeVisible();
+    expect(row).not.toHaveTextContent(key);
+  });
+
+  it("shows only the button pressed at work, and takes no press on either until it is done", async () => {
+    let done: (it: null) => void = () => undefined;
+    held = new Promise((settle) => {
+      done = settle;
+    });
+    now = { ...now, route: ON, phones: [WAITING] };
+    const { page, row } = await inTheList();
+    const use = within(row).getByRole("button", { name: "Use this key for Sam's iPhone" });
+    const drop = within(row).getByRole("button", { name: "Don't use it for Sam's iPhone" });
+    await userEvent.click(use);
+    await waitFor(() => expect(use).toHaveAttribute("aria-busy", "true"));
+    await waitFor(() => expect(use.querySelector(".spinning")).not.toBeNull());
+    expect(drop).toHaveAttribute("aria-disabled", "true");
+    expect(drop).not.toHaveAttribute("aria-busy");
+    await userEvent.click(drop);
+    await userEvent.click(use);
+    expect(sent).toHaveLength(1);
+    done(null);
+    await waitFor(() =>
+      expect(within(page).queryByRole("group", { name: "New key from Sam's iPhone" })).toBeNull(),
+    );
+  });
+
+  it("is dropped by Don't use it, and the phone approves as it did", async () => {
+    now = { ...now, route: ON, phones: [WAITING] };
+    const { page, row } = await inTheList();
+
+    within(row).getByRole("button", { name: "Don't use it for Sam's iPhone" }).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(sent).toEqual([
+        { cmd: "settle_phone_key", args: { device: "01JB", key: "aa", useIt: false } },
+      ]),
+    );
+    await waitFor(() =>
+      expect(within(page).queryByRole("group", { name: "New key from Sam's iPhone" })).toBeNull(),
+    );
+    expect(within(page).getByText("Approves until 25 January, then reading only")).toBeVisible();
+  });
+
+  it("says that the key changed where the press came too late, and presses nothing by itself", async () => {
+    now = { ...now, route: ON, phones: [WAITING] };
+    const newer = { key: "bb", with: "face_id" as const, given_at: at(0, 20) };
+    settled = {
+      why: "this phone's new key changed",
+      phones: [{ ...WAITING, waiting_key: newer }],
+    };
+    const { row } = await inTheList();
+
+    await userEvent.click(within(row).getByRole("button", { name: /Use this key/ }));
+
+    expect(await within(row).findByRole("alert")).toHaveTextContent(
+      `This phone's new key changed at ${time(at(0, 20))}. Check your iPhone, then press again.`,
+    );
+    expect(sent).toHaveLength(1);
+
+    settled = undefined;
+    await userEvent.click(within(row).getByRole("button", { name: /Use this key/ }));
+    await waitFor(() => expect(sent.at(-1)?.args).toMatchObject({ key: "bb", useIt: true }));
+  });
+
+  it("says why any other press was refused", async () => {
+    now = { ...now, route: ON, phones: [WAITING] };
+    settled = { why: "purlis could not write the phone records", phones: [WAITING] };
+    const { page, row } = await inTheList();
+
+    await userEvent.click(within(row).getByRole("button", { name: /Use this key/ }));
+
+    expect(await within(page).findByText("purlis could not write the phone records")).toBeVisible();
   });
 });
 
@@ -245,6 +416,20 @@ describe("Pair a phone", () => {
       expect(sent).toContainEqual({ cmd: "confirm_phone", args: { number: "123456" } }),
     );
     expect(await within(dialog).findByText(/is paired with this machine/)).toBeVisible();
+  });
+
+  it("says that a phone with no Face ID or Touch ID would read here and not approve", async () => {
+    const dialog = await pairing();
+    now = {
+      ...now,
+      pairing: { ...LIVE, used: true, waiting: "Sam's iPhone", reads_only: true },
+    };
+    expect(
+      await within(dialog).findByText("This phone can read here, and can't approve.", undefined, {
+        timeout: 3_000,
+      }),
+    ).toBeVisible();
+    expect(within(dialog).getByRole("textbox", { name: "Number on the phone" })).toBeVisible();
   });
 
   it("says why a wrong number ended it, and makes a new code only when asked", async () => {

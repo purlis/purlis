@@ -606,6 +606,8 @@ pub(super) fn carry_over(
     super::local::edit_persona_allow(root, persona, |now| {
         let still =
             now.is_some_and(|now| now.lines.is_none() && !now.changed && now.digest == whole);
+        // The same consent in another shape, so the keys of a newer build stay on it.
+        let rest = now.map(|now| now.rest.clone()).unwrap_or_default();
         still.then(|| super::local::PersonaHostsAllowed {
             persona: persona.to_owned(),
             digest: digest(hosts, default),
@@ -620,6 +622,7 @@ pub(super) fn carry_over(
                     })
                     .collect(),
             ),
+            rest,
         })
     })
 }
@@ -663,6 +666,7 @@ fn keep_held_hosts(root: &Path, shown: &Shown) -> std::io::Result<()> {
             digest: hosts.clone(),
             changed: false,
             lines: Some(Vec::new()),
+            rest: Default::default(),
         })
     })
     .map(|_| ())
@@ -699,6 +703,7 @@ fn kept_line(
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|since| since.as_secs()),
+        rest: Default::default(),
     }
 }
 
@@ -1421,11 +1426,18 @@ fn edit(
     super::local::edit_persona_allow(root, persona, |now| {
         let (mut hosts, mut lines) = in_lines(now);
         how(&mut hosts, &mut lines);
+        // The keys of a newer build stay on an Allow of the same hosts, and go with one that is
+        // replaced.
+        let rest = now
+            .filter(|now| now.digest == hosts.0 && now.changed == hosts.1)
+            .map(|now| now.rest.clone())
+            .unwrap_or_default();
         Some(super::local::PersonaHostsAllowed {
             persona: persona.to_owned(),
             digest: hosts.0,
             changed: hosts.1,
             lines: Some(lines),
+            rest,
         })
     })?;
     answered_again(root);

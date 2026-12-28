@@ -34,6 +34,7 @@ use super::*;
 use crate::standin::StandIns;
 use crate::{Compose, Ended, Hosting, PhoneEvent, Record, ToCompose};
 
+mod approval_keys;
 mod follows;
 mod screens;
 
@@ -75,7 +76,13 @@ impl Keys {
             name: "Sam's iPhone".into(),
             link_key: hex(&self.link),
             device_key: public(&self.device_key),
-            signing_key: public(&self.signing_key),
+            // Paired before there were approval keys, and far from its last day.
+            approves: HeldKey::OldKey {
+                key: public(&self.signing_key),
+                until: u64::MAX,
+            },
+            waiting: None,
+            gave: Gave::default(),
             paired_at: 5,
             last_seen: None,
         }
@@ -154,6 +161,9 @@ impl Record for Log {
                 why,
                 unwritten,
             } => format!("{device} refused {} after {unwritten}", why.word()),
+            PhoneEvent::KeySettled { device, used } => format!("{device} key used {used}"),
+            PhoneEvent::KeyPastItsDay { device } => format!("{device} key past its day"),
+            PhoneEvent::KeyWaitOver { device } => format!("{device} key wait over"),
             PhoneEvent::NotPaired { why, tried } => {
                 format!("not paired {} of {tried}", why.word())
             }
@@ -494,16 +504,19 @@ async fn settled() {
 }
 
 fn is_refused(outcome: &Outcome) -> bool {
-    matches!(outcome, Outcome::Refused { .. })
+    matches!(
+        outcome,
+        Outcome::Refused { .. } | Outcome::NoApprovalKey { .. }
+    )
 }
 
 #[test]
 fn a_phones_record_is_read_by_the_next_host() {
     let folder = tempfile::tempdir().unwrap();
-    let phones = Phones::kept_in(folder.path(), HOME);
+    let phones = Phones::kept_in(folder.path(), HOME, 7);
     phones.add(phone().record()).unwrap();
 
-    let next = Phones::kept_in(folder.path(), HOME).now().unwrap();
+    let next = Phones::kept_in(folder.path(), HOME, 7).now().unwrap();
 
     assert_eq!(next.phones.len(), 1);
     assert_eq!(next.phones[0].device, PHONE);
@@ -515,7 +528,8 @@ fn a_phones_record_is_read_by_the_next_host() {
 fn records_that_cannot_be_read_admit_nobody_and_are_never_written_over() {
     for said in [
         "{\"version\":1,\"phones\":[{",
-        "{\"version\":2,\"phones\":[]}",
+        "{\"version\":2,\"phones\":[{",
+        "{\"version\":3,\"phones\":[]}",
     ] {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(PHONES);
@@ -523,7 +537,7 @@ fn records_that_cannot_be_read_admit_nobody_and_are_never_written_over() {
             .unwrap()
             .replace_file(PHONES, said.as_bytes())
             .unwrap();
-        let phones = Arc::new(Phones::kept_in(folder.path(), HOME));
+        let phones = Arc::new(Phones::kept_in(folder.path(), HOME, 7));
         let keys = phone();
 
         assert!(phones.now().is_err());
@@ -549,7 +563,7 @@ fn a_key_already_paired_is_refused() {
         match of {
             0 => record.link_key = phone().record().link_key,
             1 => record.device_key = phone().record().device_key,
-            _ => record.signing_key = phone().record().signing_key,
+            _ => record.approves = phone().record().approves,
         }
         assert!(phones.add(record).is_err(), "key {of}");
     }
@@ -591,7 +605,10 @@ fn a_removed_phones_proof_admits_nothing_and_its_signing_key_is_gone() {
     assert!(phones.remove(PHONE).unwrap());
 
     assert!(phones.admit(&proved(&keys, &proof), 7).is_none());
-    assert!(phones.signing_key(PHONE).is_none());
+    assert!(matches!(
+        phones.signing_key(PHONE, 7),
+        Err(NotHeld::NotPaired)
+    ));
     assert!(phones.while_paired(PHONE, || ()).is_none());
 }
 
@@ -2832,6 +2849,13 @@ async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_
     a_task_runs(&home).await;
     let long = "é".repeat(10_000);
     let mut said = the_chats_tab();
+    said.name = Some(long.clone());
+    said.chats = [CHAT, CHAT + 1]
+        .map(|chat| purlis_session_protocol::phones::ChatNamed {
+            chat,
+            name: long.clone(),
+        })
+        .into();
     for about in &mut said.about {
         about.workspace = Some(long.clone());
         about.workspace_name = Some(long.clone());
@@ -2848,6 +2872,8 @@ async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_
     assert_eq!(snapshot.chats.len(), 2);
     for chat in &snapshot.chats {
         for name in [
+            &chat.name,
+            &chat.project_name,
             &chat.workspace_name,
             &chat.persona,
             &chat.harness,
@@ -2863,6 +2889,15 @@ async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_
             "a filed name too long to be one is not sent, as a clipped one would name another"
         );
     }
+    let project = snapshot.projects[0]
+        .name
+        .as_deref()
+        .expect("a name clipped");
+    assert!(
+        project.len() <= MOST_ABOUT_NAME_BYTES,
+        "{} bytes",
+        project.len()
+    );
 }
 
 #[tokio::test(start_paused = true)]

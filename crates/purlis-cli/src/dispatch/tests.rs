@@ -265,7 +265,7 @@ fn an_ask_that_runs_out_of_time_says_the_app_is_busy_not_gone() {
     assert!(no_answer_said(&Silence::Unreadable).contains("could not read"));
 
     // An answer that is not a task's is not one this command can use either.
-    let wrong = failed_of(Ok(Answer::Alive {}), within);
+    let wrong = failed_of(Ok(Answer::Alive { said: None }), within);
     assert!(matches!(wrong, Err(Failed::NoAnswer(Silence::Unreadable))));
     // And no sentence says the app is gone: `the_app` says that where nothing connected.
     for silence in [
@@ -500,4 +500,26 @@ fn a_turn_is_handed_the_messages_on_the_app_s_disk_where_its_own_has_none() {
     let here = super::here_or_at_the_app(app_s.path(), 9, || panic!("it asked the app"));
     assert_eq!(here, on_a_runner);
     assert!(super::here_or_at_the_app(runner_s.path(), 9, || None).is_empty());
+}
+
+/// #10646: a tell queued at a task limit says which, and that it goes out by itself.
+#[test]
+fn a_tell_queued_at_a_task_limit_says_which_and_that_it_goes_out_by_itself() {
+    let said = super::waits_for_room(
+        12,
+        "builder",
+        Some(4),
+        "the chat that asked for it has 6 tasks running, and may have 6 at once",
+    );
+    assert!(
+        said.contains("follow-up queued for 'builder' (chat 12)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("it has 6 tasks running, and may have 6 at once. "),
+        "{said}"
+    );
+    assert!(said.contains("tells this chat when it goes out"), "{said}");
+    assert!(said.contains("instruction 4"), "{said}");
+    assert!(!said.contains("follow-up sent"), "{said}");
 }

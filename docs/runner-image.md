@@ -61,12 +61,11 @@ own, as long as it keeps the contract below.
 - **When it moves:** after an update past its runner contract, or when the person presses
   Update runner, a Docker pool of this image gets a runner of the new version beside its old
   one: new chats start on it, and
-  the old runner keeps its chats until they end, then is removed, or is held with its home if it
-  stops during that. One that had stopped already, or whose container was removed outside
-  purlis, is held only where its home holds a chat's conversation, read by a short-lived
-  container of the new image with no network and the old home read-only; Devices then offers to
-  bring those conversations back to the new runner's home, at the same place there, or to
-  discard them. A sign-in is held by one
+  the old runner keeps its chats until they end, then is removed. Its chats' conversations are
+  copied to the new runner's home first, at the same place there, by a short-lived container of
+  the new image with no network and the old home read-only, whether the old runner runs, stopped
+  or had its container removed outside purlis (#10753). Where some can't be copied, the old runner
+  is held (#10737): Devices names their chats and why, and offers to try again or to discard them. A sign-in is held by one
   runner at a time: while the old runner has chats, a new chat on the new runner asks to sign
   in there. Once the old runner's last chat has ended, and before it is removed with its home
   volume, its profiles' sign-ins are carried to the new runner's home volume, on the Docker
@@ -209,6 +208,7 @@ It adds:
   this one.
 - **`build-essential` and `pkg-config`**, which purlis's crates' build scripts call, and
   **`curl`**.
+- **`unzip`**, which `tools/story-baselines-pull.mjs` unpacks a run's story pictures with.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
   its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package
@@ -403,6 +403,23 @@ runner was paired with instead of making one. Keep `XDG_CONFIG_HOME` and `PURLIS
 unset in the image, or under `HOME`: purlis keeps the runner's pairing in its config home, and a
 config home off the volume is lost with the pod. The pod's processes are in group 10001, which
 may write the volume.
+
+## On a machine reached over SSH, without a container
+
+A native SSH pool uses no image: purlis runs on the machine itself, as the account it is signed in
+to. Whether its chats keep running while its session host starts again depends on what keeps that
+host:
+
+- **Installed as a service on Linux** (`purlis serve --install`, which is what adding the machine
+  in Settings › Pools runs): the account's systemd keeps the host, and keeps what each chat needs to
+  go on without it. Its chats keep running through a restart and a crash of the host, and the next
+  host takes them back. A stop of the service still ends them.
+- **Started by hand** (`purlis serve` in a terminal, or `purlis serve --foreground`), or kept by
+  something other than systemd: nothing keeps the chats past the host, so they end with it. On
+  Linux a host started by hand says so as it starts, and names `purlis serve --install` as the way
+  to keep them.
+- **On macOS**, launchd starts the service again but keeps nothing of its chats, so they end with
+  the host there too.
 
 ## A team's own image
 

@@ -20,6 +20,7 @@ import {
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, Shown } from "./home";
+import { untilPageOpened } from "./page.testkit";
 import { Phone } from "./Phone";
 import {
   FOOTER,
@@ -77,15 +78,17 @@ async function expectFingersTargets() {
   }
 }
 
-/** Opens Order page from the list of chats, and goes to its tabs. */
+/** Opens Order page from the list of chats, and goes past the line for its tasks to its tabs. */
 async function openOrderPage(keys: Keys) {
   const row = screen.getByRole("row", { name: /^Order page/ });
   row.focus();
   await untilFocused(() => row, "the chat's row");
   await keys.keyboard("{Enter}");
+  await untilPageOpened("Order page");
+  await keys.tab();
   await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: "Order page" }),
-    "the chat opens with the keyboard on its heading",
+    () => screen.getByRole("button", { name: /^1 task\b/ }),
+    "then the line for its tasks",
   );
   await keys.tab();
   await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "then its tabs");
@@ -140,7 +143,14 @@ export const FromItsStart: Story = {
     await openOrderPage(userEvent);
     await messages();
     await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
-    scroller().scrollTo({ top: 0 });
+    // Until the page has heard it leave the end, what is drawn late takes it back there.
+    let stood = 0;
+    await waitFor(async () => {
+      stood = scroller().scrollTop === 0 ? stood + 1 : 0;
+      scroller().scrollTo({ top: 0 });
+      await new Promise(requestAnimationFrame);
+      if (stood < 3) throw new Error("still leaving the end");
+    });
     await expect(canvas.getByText("Chat · steward · Claude Code · started 1 task")).toBeVisible();
     await userEvent.tab();
     await untilFocused(

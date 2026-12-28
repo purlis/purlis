@@ -35,6 +35,7 @@
 //! `[dev-dependencies]` (so every `cargo test` build has it, and no `cargo build --release`
 //! does) and by the app's own `e2e` feature (so the binary the scenario tests drive has it).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The variable that names the tree a fenced process may act in, as a path list in the
@@ -100,12 +101,17 @@ impl Act {
 /// them — so a fence handed in by a test and a fence read from the environment are judged by
 /// one rule rather than by two that can drift.
 pub fn fence() -> Vec<PathBuf> {
-    match std::env::var_os(VAR).filter(|value| !value.is_empty()) {
-        Some(value) => std::env::split_paths(&value)
+    named(std::env::var_os(VAR)).unwrap_or_else(|| vec![std::env::temp_dir()])
+}
+
+/// The tree `value`, what [`VAR`] says, names; `None` where it is unset or empty.
+fn named(value: Option<OsString>) -> Option<Vec<PathBuf>> {
+    let value = value.filter(|value| !value.is_empty())?;
+    Some(
+        std::env::split_paths(&value)
             .filter(|entry| !entry.as_os_str().is_empty())
             .collect(),
-        None => vec![std::env::temp_dir()],
-    }
+    )
 }
 
 /// Whether `root` is inside `fence` — at one of its entries, or below one.
@@ -176,11 +182,29 @@ pub fn refusal(act: Act, root: &Path, fence: &[PathBuf]) -> String {
 /// have gone green.
 #[cfg(feature = "fenced")]
 pub fn hold(act: Act, root: &Path) {
-    let fence = fence();
-    if inside(root, &fence) {
+    hold_within(act, root, &fence());
+}
+
+/// [`hold`], for a process that acts for a chat whose environment it carries, `env`, and whose
+/// own names no fence: purlis's wrap on Linux, which starts with nothing of the chat's under its
+/// own name (#2460, #10593).
+///
+/// The fence `env` names stands in place of this process's own, never beside it, so what the
+/// process may act in is the tree the app was given and no wider. Where `env` names none, it is
+/// [`fence`]'s answer.
+#[cfg(feature = "fenced")]
+pub fn hold_for(act: Act, root: &Path, env: &dyn Fn(&str) -> Option<String>) {
+    let carried = named(env(VAR).map(OsString::from));
+    hold_within(act, root, &carried.unwrap_or_else(fence));
+}
+
+/// Ends the process unless `root` is inside `fence`.
+#[cfg(feature = "fenced")]
+fn hold_within(act: Act, root: &Path, fence: &[PathBuf]) {
+    if inside(root, fence) {
         return;
     }
-    let said = refusal(act, root, &fence);
+    let said = refusal(act, root, fence);
     // Before the panic, because the panic hook is not always installed and this message is
     // the whole point of the mechanism.
     let _ = std::io::Write::write_all(&mut std::io::stderr(), said.as_bytes());
@@ -191,6 +215,11 @@ pub fn hold(act: Act, root: &Path) {
 #[cfg(not(feature = "fenced"))]
 #[inline(always)]
 pub fn hold(_act: Act, _root: &Path) {}
+
+/// [`hold_for`], in a build that is not fenced: nothing.
+#[cfg(not(feature = "fenced"))]
+#[inline(always)]
+pub fn hold_for(_act: Act, _root: &Path, _env: &dyn Fn(&str) -> Option<String>) {}
 
 #[cfg(test)]
 mod tests {

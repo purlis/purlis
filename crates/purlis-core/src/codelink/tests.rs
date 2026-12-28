@@ -507,6 +507,78 @@ fn a_bundle_that_carries_a_ref_it_did_not_name_is_refused_and_nothing_moves() {
     assert_eq!(held_refs(&world.runner_repo()).unwrap(), Vec::new());
 }
 
+/// A file's, a folder's and a tag's object, made in `dir` alone, the tag of the commit `at`.
+fn what_is_no_commit(dir: &Path, at: &str) -> [String; 3] {
+    let file = dir.join("no-commit");
+    std::fs::write(&file, "a file, and no commit\n").unwrap();
+    let blob = git(dir, &["hash-object", "-w", file.to_str().unwrap()]);
+    std::fs::remove_file(&file).unwrap();
+    let tree = git(dir, &["hash-object", "-w", "-t", "tree", "/dev/null"]);
+    [blob, tree, a_tag_object(dir, at)]
+}
+
+/// #10490: a runner's bundle that itself carries a branch at a file, a folder or a tag is refused,
+/// and none of the branches beside it is kept. git refuses such a ref under `refs/heads/` alone.
+#[test]
+fn a_runners_bundle_that_carries_a_branch_at_no_commit_is_refused_and_nothing_is_kept() {
+    let world = World::new();
+    world.push_fix(&[]);
+    let runner = world.runner_repo();
+    let fix = git(&runner, &["rev-parse", "refs/heads/fix"]);
+    let into = world.bundle_path("odd.bundle");
+    for other in what_is_no_commit(&runner, &fix) {
+        let heads = [
+            (fix.as_str(), "refs/heads/fix"),
+            (other.as_str(), "refs/heads/odd"),
+        ];
+        let listed = format!("{fix}\n{other}\n");
+        a_bundle_by_hand(&runner, &into, &[], &heads, &["--revs"], &listed);
+        let heads = heads.map(|(oid, name)| Ref {
+            name: name.into(),
+            oid: oid.into(),
+        });
+
+        let refused = take_back(&world.desktop, "builds", Some(&into), &heads);
+
+        assert!(
+            matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains("refs/heads/odd")),
+            "{other}: {refused:?}"
+        );
+        assert_eq!(git(&world.desktop, &["for-each-ref", "refs/remotes"]), "");
+    }
+}
+
+/// #10490: a bundle sent to a runner that carries a snapshot at a file, a folder or a tag is
+/// refused, and the branch beside it does not move either.
+#[test]
+fn a_bundle_that_carries_a_snapshot_at_no_commit_is_refused_by_the_runner_and_nothing_moves() {
+    let world = World::new();
+    let desktop = &world.desktop;
+    let fix = git(desktop, &["rev-parse", "fix"]);
+    let into = world.bundle_path("odd.bundle");
+    let runner = world.runner_repo();
+    for other in what_is_no_commit(desktop, &fix) {
+        let heads = [
+            (fix.as_str(), "refs/heads/fix"),
+            (other.as_str(), "refs/purlis/snapshots/fix"),
+        ];
+        let listed = format!("{fix}\n{other}\n");
+        a_bundle_by_hand(desktop, &into, &[], &heads, &["--revs"], &listed);
+        let refs = heads.map(|(oid, name)| Ref {
+            name: name.into(),
+            oid: oid.into(),
+        });
+
+        let refused = receive(&runner, Some(&into), &refs, None);
+
+        assert!(
+            matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains("snapshots/fix")),
+            "{other}: {refused:?}"
+        );
+        assert_eq!(held_refs(&runner).unwrap(), Vec::new());
+    }
+}
+
 #[test]
 fn a_bundle_naming_a_ref_at_another_commit_than_the_bundle_carries_is_refused() {
     let world = World::new();
@@ -1144,6 +1216,48 @@ fn a_fresh_repository_is_checked_out_at_the_branch_with_its_uncommitted_work_and
     );
     assert_eq!(read("fix.txt").as_deref(), Some("the runner chat's work\n"));
     assert_eq!(git(&runner, &["rev-parse", "HEAD"]), fix);
+}
+
+/// #10542: a chat's look on a runner does not name what its desktop sent beside it, and does name
+/// what appears in it afterwards.
+#[cfg(unix)]
+#[test]
+fn a_look_on_the_runner_does_not_name_what_the_desktop_sent() {
+    use crate::sandbox::arrived;
+    use purlis_host::Code as _;
+    const CHAT: &str = "01M6M3VNN8GNE85XEV3194WJE6";
+    let world = World::new();
+    std::fs::create_dir_all(world.desktop.join(".vscode")).unwrap();
+    commit(&world.desktop, ".vscode/tasks.json", "{}\n");
+    let watched = arrived::Watched {
+        folders: vec![world.project.clone()],
+        ..arrived::Watched::default()
+    };
+    arrived::begin(&world.project, CHAT, None, &watched).unwrap();
+    let into = world.bundle_path("fix.bundle");
+    let sent = bundle_branch(&world.desktop, None, "fix", &[], &into, &world.scratch()).unwrap();
+
+    Moves::in_home(world.top.join("home"))
+        .take(
+            &world.project,
+            "workspaces/app/web",
+            Some(&into),
+            &wire_refs(sent.refs),
+            Some("refs/heads/fix"),
+        )
+        .expect("taken");
+
+    let repo = world.runner_repo();
+    assert!(repo.join(".vscode/tasks.json").is_file(), "checked out");
+    let look = || {
+        arrived::look(&world.project, CHAT, None)
+            .unwrap()
+            .expect("a record")
+            .new
+    };
+    assert_eq!(look(), Vec::<String>::new());
+    std::fs::write(repo.join(".envrc"), "x\n").unwrap();
+    assert_eq!(look(), [repo.join(".envrc").display().to_string()]);
 }
 
 /// **The desktop sends `fix` whole, with its uncommitted work, naming it to check out**, as a

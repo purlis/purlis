@@ -51,6 +51,7 @@ import {
 import {
   commands,
   PROJECT_READY,
+  RESTARTS_OWED,
   type AtRisk,
   type AwayRefusal,
   type ByHand,
@@ -165,13 +166,8 @@ import {
   stopRepoClones,
   useRepoClones,
 } from "./repoClones";
-import {
-  StartChat,
-  pickerAnswerUnsent,
-  refusedSaid,
-  typedIn,
-  type RunsOnInPicker,
-} from "./StartChat";
+import { StartChat, pickerAnswerUnsent, type RunsOnInPicker } from "./StartChat";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { withDetails } from "./startDetails";
 import {
   handedSaid,
@@ -256,7 +252,12 @@ import { useScreenReaderMode } from "./screenReader";
 import { PersonaMarks, ReloadPersonaMarks } from "./PersonaMark";
 import { usePersonaMarks } from "./usePersonaMarks";
 import { taskChangesTitle, taskChangesView } from "./taskChanges";
-import { heldFor as blockHeldFor, type HeldBlock, useSandboxBlocks } from "./sandboxBlocks";
+import {
+  heldFor as blockHeldFor,
+  type Blocks,
+  type HeldBlock,
+  useSandboxBlocks,
+} from "./sandboxBlocks";
 import {
   CHAT_LOG_ANSWER,
   finishAsksOf,
@@ -637,7 +638,14 @@ import { owedAfterEnded, restartsDue, withRestartOwed } from "./restartAtPause";
 import { useFailuresSeen } from "./failuresSeen";
 import { tasksBelowOf, type TasksBelow } from "./sessionTasks";
 import { TasksBelowLent } from "./TasksBelow";
-import { finishedOf, qualifierOf, shownOf, useFinishedTasks, useRowsUntilRead } from "./finished";
+import {
+  finishedOf,
+  qualifierOf,
+  shownOf,
+  useFinishedTasks,
+  useRowsUntilRead,
+  whyNoReopen,
+} from "./finished";
 import { WaitingTaskWaysContext, type WaitingTaskWays } from "./waitingTasks";
 import {
   below as chatsBelow,
@@ -2652,15 +2660,25 @@ export const PlaneView = memo(function PlaneView({
     },
     [sidebar],
   );
+  /** Every chat the plane's chats list, by its session: looked up once per row of the Chats list
+   *  and per tab, so made once per list and never scanned for (#5615). */
+  const listedBySession = useMemo(
+    () =>
+      new Map(
+        sidebar === undefined
+          ? []
+          : [...sidebar.unfiled, ...sidebar.workspaces.flatMap((ws) => ws.chats)].map((chat) => [
+              chat.session,
+              chat,
+            ]),
+      ),
+    [sidebar],
+  );
   /** Chat `session` as the plane's chats list it, in a workspace or outside them all. */
   const listedChatOf = useCallback(
-    (session: number | undefined) => {
-      if (session === undefined || sidebar === undefined) return undefined;
-      return [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled].find(
-        (chat) => chat.session === session,
-      );
-    },
-    [sidebar],
+    (session: number | undefined) =>
+      session === undefined ? undefined : listedBySession.get(session),
+    [listedBySession],
   );
   /** How much chat `session`'s sandbox holds (#2071), as the plane's chats say it, or `null`. */
   const levelWhys = useLevelWhys(plane);
@@ -7616,21 +7634,20 @@ export const PlaneView = memo(function PlaneView({
     [reopenById],
   );
   /**
-   * **Resume, on the band of a pane left on a task that ended** (#4757, #4756): its finished row
-   * reopened, as Reopen on that row does, in the pane that showed it rather than a tab of its
-   * own. A refusal is the row's to say, as Reopen's is.
+   * **A task that ended, started again where chat `was` was shown** (#4757, #4756): its finished
+   * row reopened, as Reopen on that row does, in the pane that showed it rather than a tab of its
+   * own. A refusal is said where every refused press is (#10472), as the row may be out of sight.
    */
-  const resumeTaskIn = useCallback(
-    async (pane: number, task: FinishedTask) => {
-      const id = now.current.inFront;
-      const was =
-        id === undefined
-          ? undefined
-          : shownIn(now.current, id).find((one) => one.pane === pane)?.session;
+  const resumeTaskOver = useCallback(
+    async (was: number | undefined, task: FinishedTask) => {
       const said = await commands
         .reopenFinishedTask(plane, task.id, STARTING_SIZE.columns, STARTING_SIZE.rows)
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
-      if (said.status === "error") return;
+      if (said.status === "error") {
+        setReport({ from: `resume:${was ?? task.id}`, refused: true, words: said.error });
+        rereadFinished();
+        return;
+      }
       const chat = said.data;
       noteStarted(chat);
       if (was === undefined)
@@ -7650,6 +7667,15 @@ export const PlaneView = memo(function PlaneView({
       rereadFinished();
     },
     [change, focused, forgetEndedFiled, noteStarted, plane, rereadFinished, showResumed],
+  );
+  /** **Resume, on the band of a pane left on a task that ended** ({@link resumeTaskOver}). */
+  const resumeTaskIn = useCallback(
+    (pane: number, task: FinishedTask) => {
+      const id = now.current.inFront;
+      const shown = id === undefined ? [] : shownIn(now.current, id);
+      return resumeTaskOver(shown.find((one) => one.pane === pane)?.session, task);
+    },
+    [resumeTaskOver],
   );
 
   /**
@@ -7934,8 +7960,9 @@ export const PlaneView = memo(function PlaneView({
       stop?.();
     };
   }, [plane]);
-  // **A chat whose browsers ended because the person narrowed its reach** (#2013): its tab
-  // says so, once. Filtered on the plane, as `chat-moved` is.
+  // **A note for an open chat's tab**: its browsers ended because the person narrowed its reach
+  // (#2013), or a sign-in left it on an older runner (#10687). Its tab says so, once. Filtered on
+  // the plane, as `chat-moved` is.
   useEffect(() => {
     let gone = false;
     let stop: (() => void) | undefined;
@@ -8042,9 +8069,21 @@ export const PlaneView = memo(function PlaneView({
    * owes it the restart (`ask_chat_restart`), and it happens when the chat's turn has ended.
    * Mid-turn it waits, as a restart for a grant does. A chat whose harness reports no state
    * restarts now: the person pressed for it, so there is nobody else to wait for.
+   *
+   * **A task whose program ended is closed in the core** (#10472), which restarts only an open
+   * chat: its way back is its finished row's Reopen, in the pane it was left in.
    */
   const askRestart = useCallback(
     async (session: number, { now }: { now: boolean } = { now: false }) => {
+      const ended = [...finishedNow.current.values()]
+        .flat()
+        .find((task) => task.chat === session && task.waits === null);
+      if (ended !== undefined) {
+        const why = whyNoReopen(ended);
+        if (why === undefined) await resumeTaskOver(session, ended);
+        else setReport({ from: `resume:${session}`, refused: true, words: why });
+        return;
+      }
       const said = await commands
         .askChatRestart(plane, session)
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
@@ -8061,7 +8100,7 @@ export const PlaneView = memo(function PlaneView({
       if (now || !inItsTurn(chats.store.statesFor(chats.plane), session))
         restartOwed(session, { now });
     },
-    [chats, oweRestart, plane, restartOwed],
+    [chats, oweRestart, plane, restartOwed, resumeTaskOver],
   );
   /** **A note another window of the project cleared** (#5225): it is not said here again. */
   useEffect(() => {
@@ -8633,6 +8672,17 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, followRestart, isPinned, noteStarted, plane, settleChatNotes],
   );
+  /** The restarts the core owes, read again beside those this view holds. */
+  const readOwedAgain = useCallback(() => {
+    void commands
+      .owedRestarts(plane)
+      .then((owed) => {
+        if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
+        const core: readonly number[] = owed.data;
+        setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
+      })
+      .catch(() => undefined);
+  }, [plane]);
   const readRestoredNow = useRef(readRestored);
   useEffect(() => {
     readRestoredNow.current = readRestored;
@@ -8650,17 +8700,17 @@ export const PlaneView = memo(function PlaneView({
         .catch(() => undefined);
       // A chat put back from the session host is owed a restart as it comes back, after this
       // view first read the list, where its program holds the old app's forge route (#7962).
-      void commands
-        .owedRestarts(plane)
-        .then((owed) => {
-          if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
-          const core: readonly number[] = owed.data;
-          setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
-        })
-        .catch(() => undefined);
+      readOwedAgain();
     }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
-  }, [plane]);
+  }, [plane, readOwedAgain]);
+  // purlis owes a chat a restart by itself: its pool is signed in again (#10472).
+  useEffect(() => {
+    const listening = listen<string>(RESTARTS_OWED, ({ payload }) => {
+      if (payload === plane) readOwedAgain();
+    }).catch(() => undefined);
+    return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [plane, readOwedAgain]);
 
   // Each chat of the launch as it starts, or is found not to. Read once more as the listener
   // is heard, for a chat that started before it was.
@@ -10762,6 +10812,30 @@ export const PlaneView = memo(function PlaneView({
     [],
   );
   /**
+   * **What a row of the Chats list opens**, held the same way (#5615): these are made anew with
+   * the tabs too, and handed as they are they drew every row for a chat that opened.
+   */
+  const openChatBrowserNow = useRef(openChatBrowser);
+  const reopenFinishedNow = useRef(reopenFinished);
+  const lookedAtFinishedNow = useRef(lookedAtFinished);
+  useEffect(() => {
+    openChatBrowserNow.current = openChatBrowser;
+    reopenFinishedNow.current = reopenFinished;
+    lookedAtFinishedNow.current = lookedAtFinished;
+  }, [openChatBrowser, reopenFinished, lookedAtFinished]);
+  const openChatOfRow = useCallback((session: number) => showChatNow.current(session), []);
+  const openBrowserOfRow = useCallback(
+    (shown: BrowserShown) => openChatBrowserNow.current(shown),
+    [],
+  );
+  const reopenOfRow = useCallback((task: FinishedTask) => reopenFinishedNow.current(task), []);
+  const lookedAtOfRow = useCallback((task: FinishedTask) => lookedAtFinishedNow.current(task), []);
+  const openChangesOfRow = useCallback(
+    (task: FinishedTask) =>
+      showViewNow.current(taskChangesView(task.id), taskChangesTitle(task.name)),
+    [],
+  );
+  /**
    * **Chat `session`'s Chat log, opened showing `filter`** (R-226): the press of its own row in
    * the chat's list (`chat.log:<session>`), so every entry point opens it as that row does. One
    * function for the life of the view, so a list that offers it is not drawn again with the
@@ -11827,6 +11901,20 @@ export const PlaneView = memo(function PlaneView({
       [chatNames, shownElsewhere, tabWindow, tabs],
     ),
   );
+  /** What the sandboxes of the chats in no pane blocked: all the standing lines read of the
+   *  blocks, held while it says the same, so a block of a chat in a pane draws none of them. */
+  const panelessBlocks = useHeldWhileSame(
+    useMemo<Blocks>(
+      () =>
+        Object.fromEntries(
+          paneless.flatMap((session) => {
+            const blocks = sandboxBlocks[session];
+            return blocks === undefined ? [] : [[session, blocks]];
+          }),
+        ),
+      [paneless, sandboxBlocks],
+    ),
+  );
   /** The causes of the Notices each chat in no pane has standing in the Notices centre. */
   const [centred, setCentred] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
   /** Chat `session`'s Notice `cause` came to the Notices centre, or went (`NoticeInCentre`). */
@@ -12356,7 +12444,7 @@ export const PlaneView = memo(function PlaneView({
         startNotes={startNotes}
         dismissStartNote={dismissStartNote}
         askRestart={askRestart}
-        sandboxBlocks={sandboxBlocks}
+        sandboxBlocks={panelessBlocks}
         dismissBlock={dismissBlock}
         askWithoutSandbox={restartWithoutSandbox}
         oweRestart={oweRestart}
@@ -12411,7 +12499,7 @@ export const PlaneView = memo(function PlaneView({
       startNotes,
       dismissStartNote,
       askRestart,
-      sandboxBlocks,
+      panelessBlocks,
       dismissBlock,
       restartWithoutSandbox,
       oweRestart,
@@ -12615,32 +12703,30 @@ export const PlaneView = memo(function PlaneView({
                           front={focusedChat(tabs)}
                           besides={besides}
                           noted={noted}
-                          onOpen={showChat}
+                          onOpen={openChatOfRow}
                           offers={found}
-                          onPress={press}
+                          onPress={pressHeld}
                           stopping={stopping}
                           wrapping={wrapping}
                           sandboxOf={sandboxOf}
                           finished={finishedTasks}
                           onClearFinished={clearFinished}
-                          onReopen={reopenFinished}
+                          onReopen={reopenOfRow}
                           clock={chatClock}
                           onDrawn={rowsDrawn}
                           reveal={revealed}
                           onRevealed={revealedSettled}
-                          onLookFinished={lookedAtFinished}
+                          onLookFinished={lookedAtOfRow}
                           restarts={restartsOnRows}
                           ending={taskEndInline}
                           onEndTask={endTaskOnRow}
                           onEndConfirm={answerTaskEndOnRow}
-                          onChanges={(task) =>
-                            showView(taskChangesView(task.id), taskChangesTitle(task.name))
-                          }
+                          onChanges={openChangesOfRow}
                           browsers={chatBrowsersShown}
                           kept={keptShown}
                           // The Browsers grid's button, while the grid has a tile (#2027).
                           anyBrowser={gridTiles.length > 0}
-                          onBrowser={openChatBrowser}
+                          onBrowser={openBrowserOfRow}
                           // The side panel's header (R123): the workspace, then the project, quiet.
                           heading={
                             <>

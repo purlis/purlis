@@ -104,7 +104,7 @@ export function TrustClonesChooser({
           fix={{
             label: "Trust chosen",
             allows: true,
-            busy,
+            pending: busy,
             off: ticked.length === 0 ? "Tick the clones to trust first." : undefined,
             onPress: () => onTrust(ticked),
           }}

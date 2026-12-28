@@ -283,6 +283,24 @@ fn repos_of(repos: &[Repo]) -> Result<Vec<crate::forgewire::Repo>, crate::forgew
         .collect()
 }
 
+/// **The doors of a chat that runs on from the host before this one, opened again in `dir`**
+/// (#10465): `gh`'s socket where that host had it, a new `CONNECT` door and a new hand-off secret.
+/// The certificate authority is the desktop's, so what the chat trusts is as it was. `dir` is the
+/// doors' from here on, and goes with them.
+pub fn doors_again(forwarded: &Forwarded, opens: Opens, dir: &Path) -> io::Result<RunnerDoors> {
+    gone(&dir.join(SOCKET_NAME))?;
+    RunnerDoors::open_in(dir.to_path_buf(), forwarded.hosts.clone(), opens)
+}
+
+/// The socket at `at` that a host before this one left is removed: nothing answers on it, and none
+/// binds where one is.
+pub(crate) fn gone(at: &Path) -> io::Result<()> {
+    match std::fs::remove_file(at) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+        _ => Ok(()),
+    }
+}
+
 /// A new private folder for a chat's doors in `root`, named as the desktop names a run's,
 /// `<pid>-<random>`.
 pub(super) fn private_run_dir(root: &Path) -> io::Result<PathBuf> {

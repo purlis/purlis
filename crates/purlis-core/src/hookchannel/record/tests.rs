@@ -95,6 +95,7 @@ fn a_dispatch_worked_by(root: &Path, number: u32) -> String {
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".into()),
             worker: dispatchrecord::Worker {
@@ -107,12 +108,14 @@ fn a_dispatch_worked_by(root: &Path, number: u32) -> String {
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("look at the queue".into()),
             place: dispatchrecord::Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: "Look at the queue.".into(),
             report_owed: true,
@@ -328,7 +331,16 @@ fn a_run_s_end_is_the_host_s_own_stop_first_and_then_its_exit_status() {
 #[test]
 fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
     use purlis_host::Record as _;
-    for (says_so, state) in [(true, "completed"), (false, "failed")] {
+    // Said here, or by the exit alone (#10514).
+    for (says_so, exit, state) in [
+        (true, crate::session::NOT_KNOWN, "completed"),
+        (
+            false,
+            crate::session::NOT_KNOWN_AFTER_ITS_SESSION,
+            "completed",
+        ),
+        (false, crate::session::NOT_KNOWN, "failed"),
+    ] {
         let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (log, root) = (a_log_in(logs.path()), project.path());
         let recorder = log.recorder().unwrap();
@@ -361,6 +373,64 @@ fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
         log.ended(&purlis_host::Ended {
             project_path: root,
             number: 4,
+            exit: purlis_session_protocol::session::Exit::Signal(exit.to_owned()),
+            stopped: None,
+            watched: true,
+        });
+
+        let ended = crate::eventlog::read(logs.path())
+            .expect("the log reads")
+            .into_iter()
+            .find(|event| event.kind == "run.ended")
+            .expect("its run ended");
+        assert_eq!(ended.body["state"], state);
+        assert_eq!(ended.body["code"], "lost");
+    }
+}
+
+/// #10603: a session that said it was over and went on is not over, as the chats' board has it, so a
+/// crash after that is one. A compaction begins no session.
+#[test]
+fn a_run_that_went_on_after_its_session_ended_and_whose_code_is_lost_failed() {
+    use crate::state::{Detail, Ending, Event, Started};
+    use purlis_host::Record as _;
+    for (then, started, state) in [
+        (Event::UserPromptSubmit, Started::Unsaid, "failed"),
+        (Event::SessionStart, Started::Freshly, "failed"),
+        (Event::SessionStart, Started::Compacted, "completed"),
+    ] {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (log, root) = (a_log_in(logs.path()), project.path());
+        let recorder = log.recorder().unwrap();
+        {
+            let mut recorder = recorder.lock().unwrap();
+            let run = crate::eventlog::RunOf {
+                chat: CHAT,
+                run: RUN,
+            };
+            recorder.knows(root, 4, run);
+            for event in [Event::SessionEnd, then] {
+                let report = crate::hookwire::Report {
+                    chat: 4,
+                    event,
+                    conversation: crate::hookwire::Conversation::Unknown,
+                    pid: None,
+                    agent: None,
+                    detail: Detail {
+                        ending: Ending::ForGood,
+                        started,
+                        ..Default::default()
+                    },
+                };
+                recorder
+                    .report(root, &report, crate::eventlog::Followed::No)
+                    .unwrap();
+            }
+        }
+
+        log.ended(&purlis_host::Ended {
+            project_path: root,
+            number: 4,
             exit: purlis_session_protocol::session::Exit::Signal(
                 crate::session::NOT_KNOWN.to_owned(),
             ),
@@ -373,8 +443,7 @@ fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
             .into_iter()
             .find(|event| event.kind == "run.ended")
             .expect("its run ended");
-        assert_eq!(ended.body["state"], state);
-        assert_eq!(ended.body["code"], "lost");
+        assert_eq!(ended.body["state"], state, "{then:?}, {started:?}");
     }
 }
 
@@ -565,6 +634,9 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             tried: 1,
         },
         started,
+        PhoneEvent::KeySettled { device, used: true },
+        PhoneEvent::KeyPastItsDay { device },
+        PhoneEvent::KeyWaitOver { device },
     ] {
         log.phone(&event).expect("the host records it");
     }
@@ -590,6 +662,9 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             "phone.followed",
             "phone.not_paired",
             "phone.acted",
+            "phone.key_settled",
+            "phone.key_past_its_day",
+            "phone.key_wait_over",
         ]
     );
     for event in &read {
@@ -597,7 +672,12 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
         let whose = (event.kind != "phone.not_paired").then_some(device);
         assert_eq!(event.body["device"].as_str(), whose, "{}", event.kind);
         if whose.is_some() {
-            assert_eq!(event.body["by"], "person", "{}", event.kind);
+            // What ran out by the clock is nobody's act.
+            let by = match event.kind.as_str() {
+                "phone.key_past_its_day" | "phone.key_wait_over" => "purlis",
+                _ => "person",
+            };
+            assert_eq!(event.body["by"], by, "{}", event.kind);
         }
     }
     let said = |at: usize, what: &str| read[at].body[what].as_str().unwrap_or_default().to_owned();
@@ -617,4 +697,5 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
     assert_eq!(read[10].body["unnamed"], true);
     assert_eq!(read[10].body["on"], serde_json::Value::Null);
     assert_eq!(read[2].body["unnamed"], false);
+    assert_eq!(read[11].body["used"], true);
 }

@@ -39,6 +39,7 @@ fn a_task(name: &str) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -51,12 +52,14 @@ fn a_task(name: &str) -> Opening {
             harness: None,
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some(name.to_owned()),
         place: dispatchrecord::Place {
             workspace: Some("alpha".to_owned()),
             folder: Some("workspaces/alpha".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "# Check prod\nIs the rollout healthy?".to_owned(),
         report_owed: true,

@@ -161,6 +161,12 @@ amended 2026-11-06 and 2026-11-28).
 _Avoid_: landed (for a branch: that is a change member's word; say *on its base* or *carried*),
 merged (git's `-d` does not find a carried branch merged), clean (that is only its files)
 
+**Build outputs**:
+The folders a build writes and can write again, such as `target/` and `node_modules/`. Clearing
+them keeps the folder ([`docs/disk.md`](docs/disk.md)).
+_Avoid_: cache (that is what builds share, outside any branch's folder), artifacts (those are a
+workspace's pages)
+
 **Dormant branch**:
 A branch whose folder holds commits its base does not have, with no open pull request, no chat
 holding it, and **silent** for more than 7 days. It is not a **finished folder**: its commits may
@@ -327,6 +333,13 @@ never moves by itself; teammates in the same project each have their own. It bel
 _Avoid_: server, daemon, master, main device, home (for a runner's storage folder, in the same
 sentence as this one)
 
+**Decider** (of a home):
+What answers a chat's quick questions in its **home**, before any window is asked: whether it is
+attended, which policy it runs under, what its project needs, where everyone works and which chats
+there are. The binary that serves the **session host** gives it, and it is written once for all of
+them. It belongs to **Home** (ADR 0134, amended for #10617).
+_Avoid_: judge (that grades a skill), arbiter, policy engine
+
 **Client** (of a home):
 Anything that shows a home and asks it to act: the window, a paired phone, the person's own
 commands in a shell. It holds no truth of
@@ -334,6 +347,48 @@ its own, and it has the rights of its kind, which the home holds. A **runner** i
 and neither is a chat: a chat's hooks and commands report to the host and never answer its asks
 (ADR 0068 §5). It belongs to **Project** (ADR 0134).
 _Avoid_: viewer, frontend, remote, second screen
+
+**Server home**:
+A **home** on a server, with no window of its own: the person's chats go on there while their
+computer is off. It is still one person's, and a **pool** is never one. It belongs to **Project**
+(ADR 0143).
+_Avoid_: remote home, cloud home, headless home, server (alone), runner
+
+**Locked home**:
+A **server home** whose secrets are sealed until the person unlocks it. It runs no chat. It belongs
+to **Project** (ADR 0143).
+_Avoid_: signed out, paused, offline, locked (for a setting an admin fixed, in the same sentence)
+
+**Unlock** (of a server home):
+The person's act that opens a **locked home**, from a paired device or with the **recovery code**.
+It belongs to **Project** (ADR 0143).
+_Avoid_: sign in, start, resume; unlock (for a phone's own Face ID, without naming the phone)
+
+**Recovery code**:
+The printed code that unlocks a **server home** when no paired device can. It belongs to **Project**
+(ADR 0143).
+_Avoid_: backup code, master password, pairing code (that pairs a phone)
+
+**Full device**:
+A **client** that may do everything a person may do at a **home**: a window attached to it. A phone
+is never one, even at the Full **phone preset**. It belongs to **Project** (ADR 0134, amended
+2026-12-26).
+_Avoid_: main device, trusted device, admin
+
+**Phone preset**:
+How much one paired phone may decide at a **home**: *Read and answer*, *Standard* or *Full*, each
+with all of the one before it. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: preset (alone, where a sandbox's host presets may be meant), role, permission level, mode
+
+**Root action**:
+An act that changes who holds power at a **home**, or can't be taken back, such as adding a device
+or a stable release. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: admin action, sudo, dangerous action, **big action**
+
+**Big action**:
+An act that only the Full **phone preset** lets a phone take, such as a merge. It belongs to
+**Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: **root action**, risky action, important action
 
 **Relay**:
 A service that joins the outward connections of a **client** and a **home**, so that neither has
@@ -505,8 +560,8 @@ _Avoid_: model config, model settings
 How a chat reaches its model: its **profile**'s sign-in kind. A `subscription` signed in through
 the harness's own flow, an `api-key` or `cloud` credentials the person keeps in a vault and the
 profile names by reference, or a `local` model. None of them passes through purlis's servers. A
-subscription's sign-in is the harness's, kept in the profile's folder, and purlis never reads,
-copies, stores or relays it (ADR 0087, ADR 0095).
+subscription's sign-in is the harness's, kept in the profile's folder, and purlis never copies,
+stores or relays it, and reads only whether one is there (ADR 0087, ADR 0095).
 _Avoid_: provider (that is who serves the model), backend, BYO (for the whole of it)
 
 **Profile**:
@@ -693,6 +748,14 @@ home, though purlis never links to it again, and `purlis pool left-behind` lists
 that home deletes them. Never said to be **Runner gone**, and no runner made later takes its name.
 A part of **Runner** (#2587, #8473).
 _Avoid_: gone, lost, orphaned
+
+**Older runner** (of a pool):
+A runner its pool has replaced with a newer one, after an update or a Replace. No chat starts on
+it. It stays while a chat runs on it, or while it holds work not fetched or a conversation not yet
+carried to the pool's runner; then purlis removes it with its home. In code and in the ADRs it is
+_draining_. A part of **Runner** (ADR 0078, ADR 0089, [`docs/disk.md`](docs/disk.md)).
+_Avoid_: old runner, stale runner, draining (in UI text), **Runner left behind** (purlis no longer
+keeps that one)
 
 **Pool forgotten** (a pool):
 The person forgot the pool on this machine, whatever state it was in. Its chats and browsers end,
@@ -891,9 +954,9 @@ _Avoid_: level (that is the run's), completeness
 What purlis measures about how chats and purlis itself perform: time, resources, tokens and
 cost. It is one OpenTelemetry pipeline per device: the session host receives what the harnesses
 and purlis report, keeps it on the device for a month, and sends it only to the user's own
-**export destinations**. The opt-in product telemetry is telemetry too, with its own consent. It
-may be sampled, never names a person, and never reads the audit (ADR 0075, ADR 0083). A **Crash
-report** is not telemetry.
+**export destinations**. It may be sampled, never names a person, and never reads the audit (ADR
+0075, ADR 0083). **Usage data**, the opt-in product telemetry, is telemetry too, but apart from
+this pipeline and with its own consent. A **Crash report** is not telemetry.
 _Avoid_: audit, analytics, metrics (for the whole of it), log (that is the diagnostic log), crash
 reporting, error reporting
 
@@ -907,6 +970,16 @@ _Avoid_: redaction (that is removing secrets from text), privacy mode
 A backend the user added, such as Langfuse, Grafana or Datadog, that the device's telemetry is
 sent to over OTLP. A machine setting, never a project's, and later also an org's (ADR 0083).
 _Avoid_: exporter (that is the harness's own sender), sink (that is the audit's)
+
+**Usage data**:
+The short, closed list of facts about how purlis itself is used that a computer or a phone sends if
+the person said yes: first-time milestones, where setup got stuck, and one summary per active day of
+which main features were used, in ranges. It goes to PostHog in the EU, with the day and never the
+time, under a random ID that is that device's alone, so it is pseudonymous. Nothing the person
+wrote, named or worked on is ever in it. A computer and a phone each ask and send for themselves,
+and every send can be read on the device it left (ADR 0083).
+_Avoid_: anonymous data, analytics, telemetry (alone: that is the pipeline on the device), usage
+statistics, weekly count (that is the updater's, and carries no ID), **Crash report**
 
 **Search index**:
 A derived SQLite full-text index that search, `recall` and the briefing read, kept so they need
@@ -927,7 +1000,8 @@ What purlis sends by itself when it crashes, panics or fails in the window, if t
 it: a fixed set of fields saying where it failed and on which versions, and nothing the person
 wrote or worked on. It goes only to the **Report intake**, and every one sent can be read on the
 machine (ADR 0083, ADR 0118).
-_Avoid_: telemetry (that is a separate opt-in), error report, bug report, panic log
+_Avoid_: telemetry, **Usage data** (that is a separate yes, to another service), error report, bug
+report, panic log
 
 **Report** (of a bug):
 A bug or a feature request about purlis itself, in words, written by a person or an agent. It is
@@ -1243,6 +1317,13 @@ or one command running long, named by its program. It goes to the asking chat an
 and to its pane when one shows it, and ends nothing. The times are settings (`quiet-note-minutes`,
 `one-command-note-minutes`).
 _Avoid_: heartbeat, timeout, stall (it ends nothing)
+
+**Full disk note** (on a task):
+purlis's note that the disk a running task's folder is on has fallen under the floor (15 GB free).
+purlis sends it to the asking chat itself, once a fall, because a task on a full disk may be unable
+to start any command, and shows it on the task's row and in its pane until the disk has room again
+([`docs/disk.md`](docs/disk.md), D-DISK-14).
+_Avoid_: progress note (the task sends those), low-disk notice (that is the person's, for a disk)
 
 **Activity** (of a chat):
 One timeline of what a chat and its tasks said to each other through purlis, and the tasks of

@@ -31,6 +31,7 @@ fn a_record() -> Record {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -43,12 +44,14 @@ fn a_record() -> Record {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place {
             workspace: Some("beta".to_owned()),
             folder: Some("workspaces/beta".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "Is the rollout healthy?".to_owned(),
         report_owed: true,
@@ -74,6 +77,7 @@ fn a_record() -> Record {
         earlier: Vec::new(),
         asker_last_record: None,
         from_a_phone: false,
+        rest: Default::default(),
     }
 }
 
@@ -110,6 +114,7 @@ fn a_finished_dispatch_s_row_says_its_outcome_its_cost_and_its_session_record() 
             outcome: Outcome::Blocked,
             text: "No access to the cluster.".to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage: Some(Usage {
             input_tokens: Some(15_234),
@@ -128,6 +133,7 @@ fn a_finished_dispatch_s_row_says_its_outcome_its_cost_and_its_session_record() 
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
             ..a_record().place
         },
@@ -219,6 +225,7 @@ fn a_dispatch_that_has_not_ended_and_whose_chat_is_not_open_is_not_said_to_be_ru
             outcome: Outcome::Stopped,
             text: "stopped by the operator".to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         ..a_record()
     };
@@ -241,6 +248,7 @@ fn a_row_says_what_the_report_says_changed_in_the_chat_s_words() {
                 said: Some("svc: 2 files".to_owned()),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         ..a_record()
     };
@@ -311,7 +319,9 @@ fn a_kept_row_says_why_its_last_tidy_kept_it_and_a_removed_one_says_nothing_kept
                 there_before: false,
                 removed,
                 kept: vec![Kept::Uncommitted, Kept::ChatOpen, Kept::Unknown],
+                rest: Default::default(),
             }),
+            rest: Default::default(),
         },
         ..a_record()
     };
@@ -345,7 +355,9 @@ fn a_row_lists_the_worktree_its_dispatch_was_given_and_offers_discard_only_while
                 there_before: false,
                 removed,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
+            rest: Default::default(),
         },
         ..a_record()
     };
@@ -546,6 +558,7 @@ fn a_secret_in_a_row_s_brief_report_or_changed_words_is_masked() {
                 said: Some(format!("Rotated {token}.")),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         ..a_record()
     };

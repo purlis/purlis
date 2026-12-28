@@ -2791,6 +2791,11 @@ body {
   margin: 0;
   color: var(--text-secondary);
 }
+/* A vault's refusal is laid out over lines, what its program said on lines of its own. */
+.inbox-refused,
+.secret-ask-refused {
+  white-space: pre-line;
+}
 /* What an Allow's restart of the chat ends (#1986): a secondary line of the row, its colour
    the text role's (`ui-text-secondary`). */
 .inbox-restart {
@@ -7718,6 +7723,13 @@ nav.piece-files-head {
 
 .ui-record-where {
   overflow-wrap: anywhere;
+}
+
+/* A phone's new key under what it approves with (ADR 0136): its line, then the press. */
+.ui-phone-new-key {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
 }
 
 /* **Where Settings is narrow** (R75): under 728 px of its pane (the prototype's 760 px window

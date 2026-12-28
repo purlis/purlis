@@ -150,6 +150,7 @@
 //! Whether a remembered path is still *there*, and still a plane, is a different question and
 //! is deliberately **not** asked on the read path — see [`still_a_plane`].
 
+use crate::unknownkeys::Unknown;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -1085,6 +1086,8 @@ pub struct Trust {
     /// What the plane contributed at that moment — not merely that it was approved. The
     /// difference is the whole of [`Consent`].
     pub contributed: Contribution,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 /// One plane the operator has opened.
@@ -1154,6 +1157,8 @@ pub struct Recent {
     /// restart has taken back the chats from before records. From then on a chat with no record
     /// is never taken back on a pool's word.
     pub pool_chats_recorded: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 impl Recent {
@@ -1182,6 +1187,9 @@ pub struct ChatOnPool {
     /// chats it runs says whether it is on that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// The most chats on pools a project keeps: the lowest numbers, the oldest, go first.
@@ -1313,6 +1321,8 @@ pub struct Window {
     /// Which tab was in front. Always a valid index into `planes`, which is not something a
     /// file can promise — see [`read`].
     pub active: usize,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 /// Everything charter keeps outside a plane.
@@ -1336,8 +1346,13 @@ pub struct Store {
     pub browsers: BrowserLimits,
     /// The flags turned on on this machine (#2764): each off until turned on.
     pub flags: Flags,
+    /// The keys a newer build put in the file's `browsers` and `flags` ([`Unknown`]).
+    pub browsers_rest: Unknown,
+    pub flags_rest: Unknown,
     /// Where each tab window was on screen (#4768, [`places`]).
     pub places: Vec<Place>,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 /// **The browser limits set on this machine** (#2023): `browsers.per_project`,
@@ -1371,6 +1386,8 @@ pub struct Device {
     pub id: String,
     /// When it was minted, in seconds since the epoch.
     pub created: u64,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 /// This device's id, minting it the first time it is asked for.
@@ -1419,6 +1436,7 @@ fn mint_into(store: &mut Store) -> Option<String> {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|since| since.as_secs())
             .unwrap_or_default(),
+        rest: Default::default(),
     });
     Some(id)
 }
@@ -1518,10 +1536,23 @@ fn device_of(raw: Option<&serde_json::Value>) -> Option<Device> {
             .get("created")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or_default(),
+        rest: Unknown::of(raw, &["id", "created"]),
     })
 }
 
 impl Store {
+    /// Keeps `windows` as the ones that are open. A window has no name in the file, so the one
+    /// that shares a project with an earlier one is that window, and has its keys of a newer build.
+    pub fn arrange(&mut self, windows: Vec<Window>) {
+        let mut before = std::mem::replace(&mut self.windows, windows);
+        for window in &mut self.windows {
+            let same = |was: &Window| was.planes.iter().any(|plane| window.planes.contains(plane));
+            if let Some(at) = before.iter().position(same) {
+                window.rest = before.remove(at).rest;
+            }
+        }
+    }
+
     /// What is remembered about `plane`, if anything.
     pub fn recent(&self, plane: &Path) -> Option<&Recent> {
         self.recents.iter().find(|entry| entry.plane == plane)
@@ -1552,6 +1583,7 @@ impl Store {
                 chats_on_pools: BTreeMap::new(),
                 branches_to_fetch: BTreeMap::new(),
                 pool_chats_recorded: false,
+                rest: Default::default(),
             },
         };
         self.recents.insert(0, entry);
@@ -1769,10 +1801,13 @@ impl Store {
     /// **Keeps where chat `number` of `plane` runs** (#4590). What it ran on before, on another
     /// pool, leaves its branches to come back. A plane this store doesn't remember keeps nothing,
     /// and such a chat is asked for as its settings say.
-    pub fn keep_chat_on_pool(&mut self, plane: &Path, number: u32, chat: ChatOnPool) {
+    pub fn keep_chat_on_pool(&mut self, plane: &Path, number: u32, mut chat: ChatOnPool) {
         let Some(entry) = self.recents.iter_mut().find(|one| one.plane == plane) else {
             return;
         };
+        if let Some(before) = entry.chats_on_pools.get(&number) {
+            chat.rest.take_in(before.rest.clone());
+        }
         if let Some(before) = entry.chats_on_pools.insert(number, chat)
             && entry.chats_on_pools.get(&number) != Some(&before)
         {
@@ -2130,13 +2165,15 @@ impl Store {
         true
     }
 
-    /// Record that the operator approved `plane` while it contributed `contributed`.
+    /// Record that the operator approved `plane` while it contributed `contributed`. An approval
+    /// from before goes whole, the keys of a newer build on it included.
     pub fn approve(&mut self, plane: &Path, when: u64, contributed: Contribution) {
         self.remember(plane, when);
         if let Some(entry) = self.recents.first_mut() {
             entry.trust = Some(Trust {
                 approved: when,
                 contributed,
+                rest: Unknown::default(),
             });
         }
     }
@@ -2791,6 +2828,44 @@ impl Lock {
         Self::at(&dir.join(name))
     }
 
+    /// [`Self::named`], waited for at most `most`: none where another holder kept it that long.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn named_within(
+        config_root: &Path,
+        name: &str,
+        most: std::time::Duration,
+    ) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use rustix::fs::{FlockOperation, flock};
+            const LOOKED_EVERY: std::time::Duration = std::time::Duration::from_millis(10);
+            let Ok(dir) = locks_dir(config_root) else {
+                return Some(Self(None));
+            };
+            let Ok(file) = std::fs::File::create(dir.join(name)) else {
+                return Some(Self(None));
+            };
+            let until = std::time::Instant::now() + most;
+            loop {
+                match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                    Ok(()) => return Some(Self(Some(file))),
+                    Err(rustix::io::Errno::WOULDBLOCK) => {}
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Err(_) => return Some(Self(None)),
+                }
+                if std::time::Instant::now() >= until {
+                    return None;
+                }
+                std::thread::sleep(LOOKED_EVERY);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = most;
+            Some(Self::named(config_root, name))
+        }
+    }
+
     /// Whether the lock is held: false where it could not be had.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn held(&self) -> bool {
@@ -3067,6 +3142,7 @@ fn load(doc: &serde_json::Value, dropped: &mut Vec<Dropped>) -> Store {
                 .get("poolChatsRecorded")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
+            rest: Unknown::of(raw, &RECENT_KEYS),
         };
         if !room.fits(recent.held()) {
             dropped.push(Dropped::Recent {
@@ -3097,6 +3173,7 @@ fn load(doc: &serde_json::Value, dropped: &mut Vec<Dropped>) -> Store {
             // than a window that does not open.
             active: (number(raw.get("active")) as usize).min(planes.len() - 1),
             planes,
+            rest: Unknown::of(raw, &["planes", "active"]),
         });
     }
 
@@ -3111,7 +3188,13 @@ fn load(doc: &serde_json::Value, dropped: &mut Vec<Dropped>) -> Store {
             .and_then(crate::updates::IsoWeek::named),
         browsers: browsers_of(doc.get("browsers")),
         flags: flags_of(doc.get("flags")),
+        browsers_rest: Unknown::of(
+            &doc["browsers"],
+            &["per_project", "on_this_device", "idle_minutes", "engine"],
+        ),
+        flags_rest: Unknown::of(&doc["flags"], &[crate::skills::STUDIO_FLAG]),
         places: places::places_of(doc.get("tabWindows")),
+        rest: Unknown::of(doc, &STORE_KEYS),
     }
 }
 
@@ -3365,6 +3448,12 @@ fn trust_of(raw: &serde_json::Value) -> Option<Trust> {
             grants: words(raw.get("grants")),
             fonts: words(raw.get("fonts")),
         },
+        rest: Unknown::of(
+            raw,
+            &[
+                "approved", "plugins", "env", "starts", "profiles", "grants", "fonts",
+            ],
+        ),
     })
 }
 
@@ -3400,7 +3489,38 @@ fn words(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// The store as JSON, and the only place this file's field names are written down.
+/// The names [`OnDisk`] writes, and so the keys of the file this build knows.
+const STORE_KEYS: [&str; 10] = [
+    "version",
+    "at",
+    "recents",
+    "windows",
+    "channel",
+    "device",
+    "weekly",
+    "browsers",
+    "flags",
+    "tabWindows",
+];
+
+/// The names [`RecentOnDisk`] writes.
+const RECENT_KEYS: [&str; 12] = [
+    "plane",
+    "opened",
+    "trust",
+    "pinned",
+    "pinnedWorkspaces",
+    "mostActivePinned",
+    "chatsRunOn",
+    "chatsRunHere",
+    "projectChatsRunOn",
+    "chatsOnPools",
+    "branchesToFetch",
+    "poolChatsRecorded",
+];
+
+/// The store as JSON. Its field names are written down here, and in the lists of the keys this
+/// build knows that reading leaves out of [`Unknown`] ([`STORE_KEYS`], [`RECENT_KEYS`]).
 ///
 /// Writing is a derive and reading is by hand, deliberately: what charter writes is always
 /// the same shape, and what it reads is whatever is on the disk.
@@ -3433,17 +3553,21 @@ struct OnDisk {
     /// Left out while no tab window has a place, for the same reason (#4768).
     #[serde(rename = "tabWindows", skip_serializing_if = "Vec::is_empty")]
     tab_windows: Vec<places::PlaceOnDisk>,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 #[derive(serde::Serialize)]
 struct FlagsOnDisk {
     #[serde(rename = "skill-studio", skip_serializing_if = "is_false")]
     skill_studio: bool,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 impl FlagsOnDisk {
     fn is_unset(&self) -> bool {
-        !self.skill_studio
+        !self.skill_studio && self.rest.is_empty()
     }
 }
 
@@ -3457,6 +3581,8 @@ struct BrowsersOnDisk {
     idle_minutes: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     engine: Option<&'static str>,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 impl BrowsersOnDisk {
@@ -3465,6 +3591,7 @@ impl BrowsersOnDisk {
             && self.on_this_device.is_none()
             && self.idle_minutes.is_none()
             && self.engine.is_none()
+            && self.rest.is_empty()
     }
 }
 
@@ -3472,6 +3599,8 @@ impl BrowsersOnDisk {
 struct DeviceOnDisk {
     id: String,
     created: u64,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 #[derive(serde::Serialize)]
@@ -3507,6 +3636,8 @@ struct RecentOnDisk {
     branches_to_fetch: BTreeMap<String, BTreeSet<String>>,
     #[serde(rename = "poolChatsRecorded", skip_serializing_if = "is_false")]
     pool_chats_recorded: bool,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 #[derive(serde::Serialize)]
@@ -3520,6 +3651,8 @@ struct TrustOnDisk {
     grants: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     fonts: BTreeMap<String, String>,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 /// Whether a flag is at its default, so the file leaves it out. Spelled here rather than as
@@ -3537,6 +3670,8 @@ fn is_the_default_channel(value: &&'static str) -> bool {
 struct WindowOnDisk {
     planes: Vec<String>,
     active: usize,
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 impl From<&Store> for OnDisk {
@@ -3551,6 +3686,7 @@ impl From<&Store> for OnDisk {
             device: store.device.as_ref().map(|device| DeviceOnDisk {
                 id: device.id.clone(),
                 created: device.created,
+                rest: device.rest.clone(),
             }),
             weekly: store.weekly.map(|week| week.to_string()),
             browsers: BrowsersOnDisk {
@@ -3558,9 +3694,11 @@ impl From<&Store> for OnDisk {
                 on_this_device: store.browsers.on_this_device,
                 idle_minutes: store.browsers.idle_minutes,
                 engine: store.browsers.machine_chrome.then_some(MACHINE_CHROME),
+                rest: store.browsers_rest.clone(),
             },
             flags: FlagsOnDisk {
                 skill_studio: store.flags.skill_studio,
+                rest: store.flags_rest.clone(),
             },
             tab_windows: store
                 .places
@@ -3612,7 +3750,9 @@ impl From<&Store> for OnDisk {
                             profiles: trust.contributed.profiles.clone(),
                             grants: trust.contributed.grants.clone(),
                             fonts: trust.contributed.fonts.clone(),
+                            rest: trust.rest.clone(),
                         }),
+                        rest: entry.rest.clone(),
                     })
                 })
                 .collect(),
@@ -3626,8 +3766,10 @@ impl From<&Store> for OnDisk {
                         .filter_map(|plane| Some(plane.to_str()?.to_owned()))
                         .collect(),
                     active: window.active,
+                    rest: window.rest.clone(),
                 })
                 .collect(),
+            rest: store.rest.clone(),
         }
     }
 }

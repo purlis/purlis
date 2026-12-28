@@ -511,3 +511,260 @@ fn a_managed_host_the_quit_never_reached_is_held_by_its_manager() {
         "with no link to tell it to quit, its manager stops it, so no chat outlives the quit"
     );
 }
+
+// ----- a window and a host of two builds (#10478, ADR 0068 §2) ----------------------------
+
+use purlis_host::standin::StandIns;
+use purlis_session_protocol::session::{Client, ProgramKind, StartProgram};
+
+const PROJECT: &str = "01J9PRJCT00000000000000000";
+
+fn a_build(version: &str) -> Build {
+    Build::of(version, Some("2fd6bb42533c1ad9c36aa90ab29b34dabb0ed9b5"))
+}
+
+/// Runs each chat as a stand-in, whatever it is given.
+struct Echo;
+
+impl purlis_host::Compose for Echo {
+    fn compose(
+        &self,
+        starting: &purlis_host::ToCompose<'_>,
+    ) -> Result<purlis_core::session::Spec, String> {
+        Ok(purlis_core::session::Spec::new("/bin/echo", starting.size))
+    }
+}
+
+/// A session host an earlier window left serving at a place, in this process: the real one, of
+/// the build it is given, its programs stand-ins.
+struct AnEarlierHost {
+    runs: StandIns,
+    serving: std::thread::JoinHandle<()>,
+    _stop: tokio::sync::oneshot::Sender<()>,
+}
+
+impl AnEarlierHost {
+    /// One of `build`, or, with none, one too old to say its build.
+    fn serving(place: &purlis_host::Place, build: Option<Build>) -> AnEarlierHost {
+        let runs = StandIns::default();
+        let hosting = purlis_host::Hosting::running_with(Echo, runs.clone());
+        let hosting = match build {
+            Some(build) => hosting.built_as(build).making_way(),
+            None => hosting,
+        };
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let place = place.clone();
+        let serving = std::thread::spawn(move || {
+            a_runtime().block_on(async move {
+                let served = purlis_host::serve(
+                    &place,
+                    None,
+                    hosting,
+                    move || {
+                        let _ = ready.send(());
+                    },
+                    async move {
+                        let _ = stopped.await;
+                    },
+                )
+                .await;
+                served.expect("it served");
+            });
+        });
+        is_ready
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the earlier host serves");
+        AnEarlierHost {
+            runs,
+            serving,
+            _stop: stop,
+        }
+    }
+
+    /// Starts a chat in it as its own window did, which is gone once this returns.
+    fn runs_a_chat(&self, place: &purlis_host::Place, project: &Path) {
+        a_runtime().block_on(async {
+            let credential = Credential::read(&place.credentials, Scope::LocalUi).unwrap();
+            let stream = tokio::net::UnixStream::connect(&place.socket)
+                .await
+                .unwrap();
+            let link = link::connect(stream, session::speaks(), Scope::LocalUi, &credential)
+                .await
+                .unwrap();
+            let (window, _views, _events) = Client::new(link);
+            window
+                .hold_project(PROJECT, project.to_str().unwrap())
+                .await
+                .unwrap();
+            window
+                .start_program(StartProgram::of(PROJECT, ProgramKind::Harness))
+                .await
+                .unwrap();
+        });
+    }
+}
+
+fn a_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// What the window starts as its host: one that says, as the real one does, that another
+/// already serves (exit code 3), for as long as `socket` is answered, and once nothing answers
+/// there, one that crashes. Each start writes a line to `started`.
+fn another_serves(
+    started: &Path,
+    socket: &Path,
+) -> impl Fn() -> Result<Command, String> + Send + Sync + use<> {
+    let (started, socket) = (started.to_path_buf(), socket.to_path_buf());
+    move || {
+        let code = if purlis_host::answers(&socket) {
+            "3"
+        } else {
+            "1"
+        };
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("echo $2 >> \"$1\"; exit $2")
+            .arg("sh")
+            .arg(&started)
+            .arg(code)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        Ok(command)
+    }
+}
+
+/// The window's link to the earlier host, once it goes on with it.
+fn linked_to(host: &SessionHost) -> Arc<HostLink> {
+    host.connection()
+        .wait(Duration::from_secs(20))
+        .expect("the window goes on with the earlier host")
+}
+
+#[test]
+fn an_idle_host_of_another_build_makes_way_for_one_the_window_starts() {
+    let home = tempfile::tempdir().unwrap();
+    let place = a_place(home.path());
+    let started = home.path().join("started");
+    let earlier = AnEarlierHost::serving(&place, Some(a_build("0.5.2")));
+    let host = SessionHost::of_build(a_build("0.5.3"));
+    let failing = host.failing();
+
+    host.start_at(place.clone(), another_serves(&started, &place.socket));
+
+    until("the earlier host stops", || earlier.serving.is_finished());
+    until("the window's own starts are given up on", || {
+        failing.now().is_some()
+    });
+    let codes = std::fs::read_to_string(&started).unwrap();
+    assert_eq!(
+        codes.lines().collect::<Vec<_>>(),
+        ["3", "1", "1", "1"],
+        "a host of the window's own was started in its place, and making way counted as no crash"
+    );
+    assert_eq!(failing.another_build(), None, "nothing to say of it");
+    host.end();
+}
+
+#[test]
+fn a_host_of_another_build_with_a_chat_in_it_is_gone_on_with_and_the_window_says_so() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let place = a_place(home.path());
+    let started = home.path().join("started");
+    let earlier = AnEarlierHost::serving(&place, Some(a_build("0.5.2")));
+    earlier.runs_a_chat(&place, project.path());
+    let host = SessionHost::of_build(a_build("0.5.3"));
+
+    host.start_at(place.clone(), another_serves(&started, &place.socket));
+
+    let link = linked_to(&host);
+    assert_eq!(link.build(), Some(&a_build("0.5.2")));
+    assert_eq!(
+        host.failing().another_build(),
+        Some(crate::hostfailing::AnotherBuild {
+            window: "0.5.3 (2fd6bb4253)".into(),
+            host: Some("0.5.2 (2fd6bb4253)".into()),
+        })
+    );
+    assert!(!earlier.runs.last().seen().stopped, "its chat runs on");
+    assert!(!earlier.serving.is_finished());
+    assert_eq!(starts_in(&started), 1);
+    host.end();
+}
+
+#[test]
+fn a_host_too_old_to_say_its_build_is_gone_on_with_and_told_apart_when_it_is_needed() {
+    let home = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let place = a_place(home.path());
+    let started = home.path().join("started");
+    let earlier = AnEarlierHost::serving(&place, None);
+    earlier.runs_a_chat(&place, project.path());
+    let host = SessionHost::of_build(a_build("0.5.3"));
+
+    host.start_at(place.clone(), another_serves(&started, &place.socket));
+
+    assert_eq!(linked_to(&host).build(), None);
+    assert_eq!(
+        host.failing().another_build(),
+        Some(crate::hostfailing::AnotherBuild {
+            window: "0.5.3 (2fd6bb4253)".into(),
+            host: None,
+        })
+    );
+    assert!(!earlier.runs.last().seen().stopped, "its chat runs on");
+    host.end();
+}
+
+#[test]
+fn a_host_of_the_windows_own_build_is_gone_on_with_and_nothing_is_said() {
+    let home = tempfile::tempdir().unwrap();
+    let place = a_place(home.path());
+    let started = home.path().join("started");
+    let earlier = AnEarlierHost::serving(&place, Some(a_build("0.5.3")));
+    let host = SessionHost::of_build(a_build("0.5.3"));
+
+    host.start_at(place.clone(), another_serves(&started, &place.socket));
+
+    assert_eq!(linked_to(&host).build(), Some(&a_build("0.5.3")));
+    assert_eq!(host.failing().another_build(), None);
+    assert!(!earlier.serving.is_finished(), "never asked to make way");
+    host.end();
+}
+
+#[test]
+fn an_idle_host_the_service_manager_runs_makes_way_and_its_manager_starts_the_next() {
+    let home = tempfile::tempdir().unwrap();
+    let place = a_place(home.path());
+    let earlier = AnEarlierHost::serving(&place, Some(a_build("0.5.2")));
+    let manager = Arc::new(AManager::default());
+    let host = SessionHost::of_build(a_build("0.5.3"));
+    let failing = host.failing();
+
+    host.start_managed_at(
+        place,
+        Arc::clone(&manager) as Arc<dyn purlis_core::loginitem::Manager>,
+        None,
+        NEVER_ANSWERS_WITHIN,
+        a_host_the_window_must_not_start(),
+    );
+
+    until("the earlier host stops", || earlier.serving.is_finished());
+    until("the window's breaker trips", || failing.now().is_some());
+    assert_eq!(
+        manager.asked(),
+        [
+            "install", "start", "install", "start", "install", "start", "install", "start", "hold"
+        ],
+        "started once for the host that made way, and then until three that never answer trip \
+         the breaker"
+    );
+    host.end();
+}

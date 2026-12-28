@@ -1609,7 +1609,7 @@ function Status({
     >
       <p>{setting.status?.(value) ?? value}</p>
       {turnOn !== undefined && value === "" && (
-        <Button isDisabled={writing} onPress={() => onWrite(turnOn.value)}>
+        <Button pending={writing} onPress={() => onWrite(turnOn.value)}>
           {turnOn.label}
         </Button>
       )}

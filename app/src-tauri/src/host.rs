@@ -359,10 +359,13 @@ pub type Ends = Arc<dyn Fn(u32, Exit) + Send + Sync>;
 /// down, and which are reconnected (#2496).
 pub type Reconnecting = Arc<dyn Fn(Vec<u32>, crate::reconnecting::Reconnection) + Send + Sync>;
 
-/// Told each skill run a runner's event log says started or ended, with the pool whose runner it
-/// is where the host knows it ([`SessionHost::when_skill_runs_heard`], #3084).
-pub type SkillRunsHeard =
-    Arc<dyn Fn(Option<&str>, &purlis_core::skilluse::relayed::Relayed) + Send + Sync>;
+/// Told each line of a runner's event log this window acts on, a skill run (#3084) or what a look
+/// found in a chat's folders there (#10542), with the pool whose runner it is where the host knows
+/// it ([`SessionHost::when_runner_lines_heard`]). Answers why, where the line was not kept: it is
+/// told again at the project's next hold.
+pub type RunnerLinesHeard = Arc<
+    dyn Fn(Option<&str>, &purlis_core::runnerlines::RunnerLine) -> Result<(), String> + Send + Sync,
+>;
 
 /// A view the UI has open, and the size the screen it opened on was drawn for.
 #[derive(Debug, Clone, Copy)]
@@ -917,10 +920,11 @@ pub trait SessionHost: Send + Sync {
 
     /// **Tell `tell` each skill run a runner that keeps the project in its own checkout logs**
     /// (SK-20b, #3084): each start and end of one, as the runner's event log says it, with the
-    /// pool whose runner it is, so the window logs it in this machine's plane. Called off the
-    /// runtime. Never, where the project's chats run on this machine's disk: their runs are
-    /// logged in it already.
-    fn when_skill_runs_heard(&self, tell: SkillRunsHeard) {
+    /// pool whose runner it is, so the window logs it in this machine's plane; **and what that
+    /// runner's look found in a chat's folders** (#10542). Called off the runtime. Never, where
+    /// the project's chats run on this machine's disk: their runs are logged in it already, and
+    /// this window looks at their folders itself.
+    fn when_runner_lines_heard(&self, tell: RunnerLinesHeard) {
         let _ = tell;
     }
 
@@ -1674,6 +1678,8 @@ pub(crate) mod pretend {
         )>,
         /// The chats it says run on a pool's runner, and the pool ([`Pretend::runs_on_pool`]).
         pools: Mutex<Vec<(u32, String)>>,
+        /// The runner each chat's link reached ([`Pretend::reached_over`]).
+        reached: Mutex<Vec<(u32, String)>>,
         /// The chats whose runner records their turns (#5427).
         records_turns: Mutex<Vec<u32>>,
         /// Each undo asked of a runner, by its pool, and what it answers.
@@ -1701,6 +1707,11 @@ pub(crate) mod pretend {
         /// Says chat `id` runs on `pool`'s runner from now on (#2047), as a router does.
         pub fn runs_on_pool(&self, id: u32, pool: &str) {
             lock(&self.seen.pools).push((id, pool.to_owned()));
+        }
+
+        /// Says the link of chat `id` reached the runner `reached` (`<pool>/<runner>@<key>`).
+        pub fn reached_over(&self, id: u32, reached: &str) {
+            lock(&self.seen.reached).push((id, reached.to_owned()));
         }
 
         /// Says the runner chat `id` runs on records its turns (#5427).
@@ -2475,6 +2486,12 @@ pub(crate) mod pretend {
                 .iter()
                 .find(|(chat, _)| *chat == id)
                 .map(|(_, pool)| pool.clone())
+        }
+        fn runner_reached_by(&self, id: u32) -> Option<String> {
+            lock(&self.seen.reached)
+                .iter()
+                .find(|(chat, _)| *chat == id)
+                .map(|(_, reached)| reached.clone())
         }
         fn records_turns_of(&self, id: u32) -> bool {
             lock(&self.seen.records_turns).contains(&id)

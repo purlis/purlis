@@ -70,6 +70,7 @@ fn what_was_written_is_what_the_next_launch_reads() {
             PathBuf::from("/Users/aharon/IdeaProjects/charter"),
         ],
         active: 1,
+        rest: Default::default(),
     }];
 
     write(machine.path(), &store).unwrap();
@@ -362,6 +363,7 @@ fn forgetting_a_plane_forgets_the_approval_and_closes_its_tab() {
     store.windows = vec![Window {
         planes: vec![PathBuf::from("/planes/kept"), gone.to_path_buf()],
         active: 1,
+        rest: Default::default(),
     }];
 
     store.forget(gone);
@@ -2684,6 +2686,18 @@ fn a_named_lock_is_kept_in_the_session_hosts_folder() {
     assert!(!dir(machine.path()).join("a.lock").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_bounded_wait_for_a_named_lock_ends_while_another_holds_it() {
+    let machine = machine();
+    let brief = std::time::Duration::from_millis(30);
+    let lock = Lock::named(machine.path(), "a.lock");
+    assert!(Lock::named_within(machine.path(), "a.lock", brief).is_none());
+    drop(lock);
+    let now = Lock::named_within(machine.path(), "a.lock", brief).expect("let go");
+    assert!(now.held());
+}
+
 // Where a chat runs resolves in one order (#4536, ruled 2026-11-01).
 
 #[test]
@@ -2814,6 +2828,7 @@ fn on_a_pool(pool: &str, workspace: &str) -> ChatOnPool {
         pool: pool.to_owned(),
         workspace: workspace.to_owned(),
         runner: None,
+        rest: Default::default(),
     }
 }
 
@@ -3281,4 +3296,181 @@ fn a_vouch_whose_record_moved_restamps_the_approval() {
 
     store.vouch(plane, on_profiles(&["mine"]), 9);
     assert_eq!(approved(&store), 9, "profiles moved");
+}
+
+#[test]
+fn an_update_keeps_every_field_a_newer_build_put_in_the_store() {
+    let machine = machine();
+    let file = private_dir(machine.path()).unwrap().join(FILE);
+    let tables = ["plugins", "env", "starts", "profiles", "chatsOnPools"];
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(
+        &serde_json::json!({
+            "version": VERSION,
+            "at": 0,
+            "recents": [{
+                "plane": "/work/alpha",
+                "opened": 5,
+                "trust": {"approved": 5, "plugins": {}, "env": {}, "starts": {}, "profiles": {}},
+                "chatsOnPools": {"3": {"pool": "docker", "workspace": "beta"}},
+            }, {
+                "plane": "/work/gamma",
+                "opened": 4,
+                "trust": {"approved": 4, "plugins": {}, "env": {}, "starts": {}, "profiles": {}},
+            }],
+            "windows": [{"planes": ["/work/alpha"], "active": 0}],
+            "device": {"id": "01K6ASKER0000000000000000A", "created": 5},
+            "browsers": {},
+            "flags": {},
+            "tabWindows": [
+                {"plane": "/work/alpha", "window": 1, "x": 1, "y": 2, "width": 3, "height": 4},
+            ],
+        }),
+        &tables,
+    );
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    update(machine.path(), |store| {
+        let plane = Path::new("/work/alpha");
+        store.approve(plane, 9, Contribution::default());
+        store.arrange(vec![Window {
+            planes: vec![PathBuf::from("/work/beta"), plane.to_path_buf()],
+            active: 1,
+            rest: Default::default(),
+        }]);
+        store.keep_place(Place {
+            plane: plane.to_path_buf(),
+            window: 1,
+            x: 10,
+            y: 2,
+            width: 3,
+            height: 4,
+            rest: Default::default(),
+        });
+        store.keep_chat_on_pool(
+            plane,
+            3,
+            ChatOnPool {
+                pool: "docker".to_owned(),
+                workspace: "gamma".to_owned(),
+                runner: None,
+                rest: Default::default(),
+            },
+        );
+    })
+    .unwrap();
+
+    let mut now: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    now["at"] = 0.into();
+    if let Some(entry) = now["recents"][0].as_object_mut() {
+        // What the chat leaves behind on its pool, which is this build's own to say.
+        entry.remove("branchesToFetch");
+    }
+    newer["recents"][0]["opened"] = 9.into();
+    newer["recents"][0]["trust"]["approved"] = 9.into();
+    // Approved again: the approval it replaces goes whole. The other plane's stands as it was.
+    newer["recents"][0]["trust"]
+        .as_object_mut()
+        .unwrap()
+        .remove("later")
+        .expect("what the newer build put there");
+    newer["recents"][0]["chatsOnPools"]["3"]["workspace"] = "gamma".into();
+    newer["windows"][0]["planes"] = serde_json::json!(["/work/beta", "/work/alpha"]);
+    newer["windows"][0]["active"] = 1.into();
+    newer["tabWindows"][0]["x"] = 10.into();
+    assert_eq!(now, newer);
+}
+
+/// Each part of the store is written out in full, so a field added to one is added here, and a
+/// key missing from the lists of the ones this build knows would be written twice.
+#[test]
+fn nothing_this_build_writes_reads_back_as_a_field_it_does_not_know() {
+    let one = || BTreeMap::from([("a".to_owned(), "b".to_owned())]);
+    let plane = PathBuf::from("/work/alpha");
+    let store = Store {
+        recents: vec![Recent {
+            plane: plane.clone(),
+            opened: 5,
+            trust: Some(Trust {
+                approved: 5,
+                contributed: Contribution {
+                    plugins: one(),
+                    env: one(),
+                    starts: one(),
+                    profiles: one(),
+                    grants: one(),
+                    fonts: one(),
+                },
+                rest: Default::default(),
+            }),
+            pinned: true,
+            pinned_workspaces: vec!["beta".to_owned()],
+            most_active_pinned: true,
+            chats_run_on: one(),
+            chats_run_here: ["beta".to_owned()].into(),
+            project_chats_run_on: Some("docker".to_owned()),
+            chats_on_pools: BTreeMap::from([(
+                3,
+                ChatOnPool {
+                    pool: "docker".to_owned(),
+                    workspace: "beta".to_owned(),
+                    runner: Some("r1".to_owned()),
+                    rest: Default::default(),
+                },
+            )]),
+            branches_to_fetch: BTreeMap::from([("app".to_owned(), ["fix".to_owned()].into())]),
+            pool_chats_recorded: true,
+            rest: Default::default(),
+        }],
+        windows: vec![Window {
+            planes: vec![plane.clone()],
+            active: 0,
+            rest: Default::default(),
+        }],
+        channel: crate::updates::Channel::Dev,
+        device: Some(Device {
+            id: "01K6ASKER0000000000000000A".to_owned(),
+            created: 5,
+            rest: Default::default(),
+        }),
+        weekly: crate::updates::IsoWeek::named("2026-W41"),
+        browsers: BrowserLimits {
+            per_project: Some(1),
+            on_this_device: Some(2),
+            idle_minutes: Some(3),
+            machine_chrome: true,
+        },
+        flags: Flags { skill_studio: true },
+        browsers_rest: Default::default(),
+        flags_rest: Default::default(),
+        places: vec![Place {
+            plane,
+            window: 1,
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+            rest: Default::default(),
+        }],
+        rest: Default::default(),
+    };
+
+    let read = load(
+        &serde_json::to_value(OnDisk::from(&store)).unwrap(),
+        &mut Vec::new(),
+    );
+
+    let entry = &read.recents[0];
+    for (part, rest) in [
+        ("the store", &read.rest),
+        ("browsers", &read.browsers_rest),
+        ("flags", &read.flags_rest),
+        ("a recent", &entry.rest),
+        ("its trust", &entry.trust.as_ref().unwrap().rest),
+        ("a window", &read.windows[0].rest),
+        ("the device", &read.device.as_ref().unwrap().rest),
+        ("a tab window", &read.places[0].rest),
+    ] {
+        assert!(rest.is_empty(), "{part}: {rest:?}");
+    }
 }

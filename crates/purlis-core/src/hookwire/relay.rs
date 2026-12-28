@@ -84,6 +84,10 @@ pub enum Heard {
         /// older host never says so, so an older host is never sent a reply it cannot read.
         #[serde(default)]
         alive: bool,
+        /// Whether the host reads [`Replied::Waiting`] for it too (#10527). Unsaid by an older
+        /// host, which is sent [`Replied::Alive`] in its place.
+        #[serde(default)]
+        tells: bool,
     },
     /// A [`StartedByHand`]. Nothing is replied.
     StartedByHand(StartedByHand),
@@ -198,6 +202,9 @@ pub enum Replied {
     /// The ask is still being worked on, and shows life: sent only for an ask handed on saying
     /// its host reads this ([`Heard::Ask`]'s `alive`), before its [`Replied::Answer`] (#4161).
     Alive,
+    /// [`Replied::Alive`], and why the ask waits, for its asker to print: sent only for an ask
+    /// handed on saying its host reads this ([`Heard::Ask`]'s `tells`) (#10527).
+    Waiting { said: String },
     /// A permission ask is held, for at most `until_ms`.
     Held { until_ms: u64 },
     /// A permission ask is not held: the harness's own prompt decides.
@@ -508,6 +515,8 @@ pub struct Relaying {
     /// Which processes are windows its host links now, which alone a slot is handed to; none
     /// told, and every slot is refused.
     windows: Mutex<Option<IsAWindow>>,
+    /// What answers its chats' quick questions here (#10617); none, and each is the window's.
+    decides: std::sync::OnceLock<Decides>,
     /// The queues of its chats' messages it carries to the window, where it does (#4804).
     carrying: carrying::Carrying,
     /// Whether a message waits to be carried once a window hears this host again.
@@ -548,6 +557,19 @@ pub type HeardFrom = Box<dyn Fn(u32, &Heard) + Send + Sync + 'static>;
 
 /// What [`Keeping::unheard`] is told: line `heard`, handed on as `id`, went unheard.
 pub type Unheard = Box<dyn Fn(u64, &Heard) + Send + Sync + 'static>;
+
+/// **What the project's home makes of a chat's question** (#10617).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decision {
+    /// The answer, which no window is asked for.
+    Answered(Answer),
+    /// The answer where no window is there to give a better one.
+    WithNoWindow(Answer),
+}
+
+/// What answers a chat's question in its home, told whether its asker still waits; none for one
+/// that is not its to answer, which is the window's.
+pub type Decides = Box<dyn Fn(&Ask, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
 
 /// **How the host keeps what its hook channel hears** (#2003): it writes the event log, and
 /// looks at a chat's hook spool soon after one of its lines comes, as the window did.
@@ -617,11 +639,18 @@ impl Relaying {
             ask_turns: hosted::Turns::default(),
             slots_to: Mutex::default(),
             windows: Mutex::default(),
+            decides: std::sync::OnceLock::new(),
             carrying: carrying::Carrying::default(),
             carry_waits: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
             build_slots: Mutex::default(),
         })
+    }
+
+    /// **`decides` answers its chats' quick questions** (#10617, ADR 0134), before a window is
+    /// asked. Given once, as the channel is opened.
+    pub fn deciding_with(&self, decides: Decides) {
+        let _ = self.decides.set(decides);
     }
 
     /// **Its chats take build slots in `slots`** (#9561), the host's one pool, which every
@@ -1018,6 +1047,22 @@ impl Relaying {
         {
             return answer;
         }
+        // The project's home answers its chats' quick questions itself, window or no window
+        // (#10617); what only purlis's app can verify, a window there still answers.
+        let still_waits = || !tokens.asker_gone(connection);
+        match self
+            .decides
+            .get()
+            .and_then(|decides| decides(&ask, &still_waits))
+        {
+            Some(Decision::Answered(answer)) => return answer,
+            Some(Decision::WithNoWindow(answer)) => {
+                return self
+                    .from_a_window(tokens, connection, ask)
+                    .unwrap_or(answer);
+            }
+            None => {}
+        }
         if let Ask::EndedForMemory(asked) = &ask {
             let (mut told, mut through) = (Vec::new(), 0);
             if let Some((sharing, house)) = lock(&self.sharing_memory).clone() {
@@ -1062,19 +1107,25 @@ impl Relaying {
     }
 
     /// [`Self::answer`], for an ask this host does not answer itself: handed on to the window.
-    fn by_the_window(
+    fn by_the_window(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
+        self.from_a_window(tokens, connection, ask)
+            .unwrap_or_else(nobody)
+    }
+
+    /// The window's answer to `ask`; none where no window is there to give one.
+    fn from_a_window(
         self: &Arc<Self>,
         tokens: &ChatTokens,
         connection: u64,
         mut ask: Ask,
-    ) -> Answer {
+    ) -> Option<Answer> {
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
             browse.waited = false;
         }
         // A runner's host delivers what its chats queued itself (#4804).
         if let Some(answer) = self.carried(connection, &ask) {
-            return answer;
+            return Some(answer);
         }
         let browsing = match &ask {
             Ask::Browse(browse) => Some((**browse).clone()),
@@ -1086,21 +1137,22 @@ impl Relaying {
             connection,
             ask,
             alive,
+            tells: alive,
         }) else {
-            return match browsing {
-                Some(browse) => self.wait_for_the_window(connection, browse),
-                None => nobody(),
-            };
+            return browsing.map(|browse| self.wait_for_the_window(connection, browse));
         };
         self.hand_on_the_logins_that_waited();
         self.hand_on_the_undeclared_that_waited();
         self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
-        let answer = self.answered(tokens, connection, id, &replied);
-        match browsing {
+        let answer = match self.answered(tokens, connection, id, &replied) {
+            None if browsing.is_none() => return None,
+            answer => answer.unwrap_or_else(nobody),
+        };
+        Some(match browsing {
             Some(browse) => self.told_first(browse.chat, answer),
             None => answer,
-        }
+        })
     }
 
     /// The answer to the ask handed on as `id` on hook connection `connection`, waited for as
@@ -1111,18 +1163,21 @@ impl Relaying {
         connection: u64,
         id: u64,
         replied: &mpsc::Receiver<Replied>,
-    ) -> Answer {
+    ) -> Option<Answer> {
         let mut told_gone = false;
         let answer = loop {
             match replied.recv_timeout(AN_ASKER_IS_LOOKED_AT_EVERY) {
-                Ok(Replied::Answer(answer)) => break answer,
+                Ok(Replied::Answer(answer)) => break Some(answer),
                 Ok(Replied::Alive) => super::alive::beat(),
-                Ok(other) => {
-                    break Answer::No {
-                        why: format!("the window replied {other:?} to an ask"),
-                    };
+                Ok(Replied::Waiting { said }) => {
+                    super::alive::tell(&said);
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break nobody(),
+                Ok(other) => {
+                    break Some(Answer::No {
+                        why: format!("the window replied {other:?} to an ask"),
+                    });
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if !told_gone && tokens.asker_gone(connection) {
                         told_gone = true;
@@ -1387,6 +1442,7 @@ impl Relaying {
             connection,
             ask,
             alive: false,
+            tells: false,
         }) else {
             browse.waited = false;
             let chat = browse.chat;
@@ -2105,12 +2161,18 @@ impl Heeding {
                 connection,
                 ask,
                 alive,
+                tells,
             } => {
                 // Whatever runs the ask beats this as it would the asker's own (#4161).
                 let pulse = alive.then(|| {
                     let reply = Arc::clone(&reply);
-                    super::alive::Pulse::saying(move || {
-                        reply(Replied::Alive);
+                    super::alive::Pulse::telling(move |said| {
+                        reply(match said.filter(|_| tells) {
+                            Some(said) => Replied::Waiting {
+                                said: said.to_owned(),
+                            },
+                            None => Replied::Alive,
+                        });
                         true
                     })
                 });

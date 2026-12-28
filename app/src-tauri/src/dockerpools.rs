@@ -167,6 +167,18 @@ pub struct NativeHostRow {
     /// Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268).
     #[specta(optional)]
     pub rules_off: Option<String>,
+    /// The older versions of purlis that still run there until their chats end (#10451), in the
+    /// order they were followed by a newer one; none where there are none.
+    #[specta(optional)]
+    pub older: Option<Vec<NativeOlder>>,
+}
+
+/// An older version of purlis on a native SSH host, kept there until its chats end (#10451).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeOlder {
+    pub version: String,
+    /// How many chats it waits for, as purlis last found them; none where it has not yet.
+    pub chats: Option<u32>,
 }
 
 /// A native SSH host as the person typed it (#10266).
@@ -526,8 +538,8 @@ pub struct PoolVersion {
     /// How many of its older runners drain: each keeps its chats until they end, then is
     /// removed.
     pub draining: u32,
-    /// How many of its older runners are held: each stopped with what its chats left, and stays with
-    /// its home until the person brings their conversations back or discards them.
+    /// How many of its older runners are held: each has what its chats left in its home, and stays
+    /// with it until the person brings their conversations back or discards them.
     pub held: u32,
     /// Whether this version's release named a runner image, as purlis last found it (#2880):
     /// one that named none leaves the pool where it is, not moving to this version; `None` until purlis has
@@ -559,6 +571,9 @@ pub struct PoolVersion {
     /// **Its older runners kept as they could not be checked for such work** (ruled 2026-11-08),
     /// each by name with what is left of it: the Pools group names each in a line of its own.
     pub not_checked: Vec<PoolNotChecked>,
+    /// **Its older runners, each with how it stands** (#10184): the pool's page lists them, and
+    /// removes one by hand.
+    pub older: Vec<PoolOlder>,
     /// **How many runners on its engine belong to another desktop** (#7192), as a line ("2
     /// runners belong to another desktop"): two desktops can share one remote engine, each with
     /// its own runner of a pool. Only said, never acted on. Left out where there are none or the
@@ -573,6 +588,16 @@ pub struct PoolVersion {
 pub struct PoolNotChecked {
     pub runner: String,
     pub left: crate::poolfollow::NotChecked,
+}
+
+/// **An older runner of a pool, as its page lists it** (#10184).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolOlder {
+    pub runner: String,
+    pub standing: crate::poolfollow::OlderStanding,
+    /// The work it holds that no fetch brings, as the last look found it, a sentence each, shown
+    /// safely: what removing it by hand names as lost.
+    pub left: Vec<String>,
 }
 
 /// **A project an older runner of a pool waits on** (#5461): it still has to bring back what its
@@ -1275,6 +1300,8 @@ pub fn remove_on(
     crate::notheld::recheck(&machine.config);
     // Nothing of it waits on chats any more (#2865).
     crate::poolfollow::forget_waiting(&machine.config, name);
+    // Its engine may be reached through no other pool, so its image goes now (#10755).
+    crate::poolfollow::unused_images_go(&machine.config, &docker);
     Ok(left_said(removed.and_then(|removed| removed.left())))
 }
 
@@ -1510,8 +1537,8 @@ fn replace_on(
     Ok(())
 }
 
-/// **Removes the held runner `runner`, as the person pressed**: a draining runner that stopped
-/// during its drain, and what its chats left in its home with it
+/// **Removes the held runner `runner`, as the person pressed**: a draining runner kept for its
+/// chats' conversations, and what its chats left in its home with it
 /// ([`purlis_core::pools::remove_held`]). The window's alone: nothing else ends what a held runner
 /// keeps. What is left of it is said.
 #[tauri::command]
@@ -1533,6 +1560,10 @@ pub async fn docker_pool_remove_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let removed = purlis_core::pools::remove_held(
                     &machine.config,
                     &docker,
@@ -1548,6 +1579,7 @@ pub async fn docker_pool_remove_held_runner(
                         host.connection().links_to_gone_runners_end(&machine.config);
                     }
                 }
+                crate::poolfollow::unused_images_go(&machine.config, &docker);
                 removed.left().map_or(Ok(()), Err)
             },
         )
@@ -1603,6 +1635,57 @@ pub async fn docker_pool_let_runner_go(
     }
 }
 
+/// **Removes the older runner `runner`, as the person pressed Remove… on its pool's page**
+/// (#10184), whatever its state ([`crate::poolfollow::remove_older`]): with the work in `shown`
+/// that no fetch brings, and, where the ask said it could not be checked (`unchecked`), with
+/// whatever it holds. Where its home holds its chats' conversations nothing is removed until it is
+/// asked again, `discarding` them. The window's alone, as removing a held runner is. Why not,
+/// where it stays.
+#[tauri::command]
+#[specta::specta]
+pub async fn docker_pool_remove_older_runner(
+    app: tauri::AppHandle,
+    runner: String,
+    shown: Vec<String>,
+    unchecked: bool,
+    discarding: bool,
+) -> Result<crate::poolfollow::OlderRemoval, String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "docker_pool_remove_older_runner",
+            "removing an older runner",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let came = crate::poolfollow::remove_older(
+                    &machine,
+                    &runner,
+                    &crate::poolfollow::Asked {
+                        shown: &shown,
+                        unchecked,
+                        discarding,
+                    },
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                    &crate::runnerlinks::unpair,
+                )?;
+                if let Some(host) =
+                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                {
+                    host.connection().links_to_gone_runners_end(&machine.config);
+                }
+                Ok(came)
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, runner, shown, unchecked, discarding);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
 /// **Brings back the held runner `runner`'s conversations to its pool's runner, as the person
 /// pressed** (#4633, ruled 2026-11-02), and then removes it, once none is left behind
 /// ([`purlis_core::pools::bring_back`]). The window's alone, as removing one is. What stopped
@@ -1626,13 +1709,29 @@ pub async fn docker_pool_bring_back_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
-                let brought = purlis_core::pools::bring_back(
-                    &machine.config,
-                    &docker,
-                    &runner,
-                    Some(&unpair),
-                )
-                .map_err(|why| refused_said(&why.to_string()))?;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A look carried them while this waited its turn (#10753): that is what was asked.
+                if !still_held(&machine, &runner)? {
+                    return Ok(());
+                }
+                let bring_back = || {
+                    purlis_core::pools::bring_back(&machine.config, &docker, &runner, Some(&unpair))
+                        .map_err(|why| refused_said(&why.to_string()))
+                };
+                let mut brought = bring_back()?;
+                // The pool's runner may not keep their profile yet: it does now, where it can.
+                if !brought.no_place.is_empty()
+                    && crate::poolprofiles::kept_for_a_carry(
+                        &machine.config,
+                        kept.pool(),
+                        &brought.no_place,
+                    )
+                {
+                    brought = bring_back()?;
+                }
                 let Some(removed) = brought.removed else {
                     return Err(left_behind_said(
                         &runner,
@@ -1649,6 +1748,7 @@ pub async fn docker_pool_bring_back_held_runner(
                         host.connection().links_to_gone_runners_end(&machine.config);
                     }
                 }
+                crate::poolfollow::unused_images_go(&machine.config, &docker);
                 removed.left().map_or(Ok(()), Err)
             },
         )
@@ -1659,6 +1759,21 @@ pub async fn docker_pool_bring_back_held_runner(
         let _ = (app, runner);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// Whether `runner` is still a draining runner that waits for its conversations, as Devices shows
+/// it: noted held, or as a look will note it. One Docker says nothing of may be.
+#[cfg(unix)]
+fn still_held(machine: &Machine, runner: &str) -> Result<bool, String> {
+    let kept = purlis_core::runners::named(&machine.config, runner)
+        .map_err(|why| refused_said(&why.to_string()))?
+        .filter(|kept| kept.draining);
+    Ok(kept.is_some_and(|kept| {
+        kept.held
+            || machine.ran(&kept).map_or(true, |ran| {
+                purlis_core::pools::drain_look(&kept, ran) == purlis_core::pools::DrainLook::Held
+            })
+    }))
 }
 
 /// What the window says when `left` of the `found` files of the held runner `runner`'s
@@ -2062,6 +2177,17 @@ pub fn version_on(
         not_checked: crate::poolfollow::not_checked_on(&machine.config, name)
             .into_iter()
             .map(|(runner, left)| PoolNotChecked { runner, left })
+            .collect(),
+        older: older
+            .iter()
+            .map(|one| PoolOlder {
+                runner: one.name().to_owned(),
+                standing: crate::poolfollow::older_standing(machine, one),
+                left: crate::poolfollow::left_by(&machine.config, name, one.name())
+                    .iter()
+                    .map(|said| crate::devices::shown_safely(said))
+                    .collect(),
+            })
             .collect(),
         other_desktops: machine.for_pool(name).ok().and_then(|on| {
             let device = purlis_core::machine::device_id(&machine.config).ok()?;

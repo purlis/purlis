@@ -48,14 +48,24 @@ env:
 jobs:
   measure:
     name: scale (${{ matrix.os }}, evidence only)
-    # About twenty minutes of build, twenty-five of generation, and three app launches.
-    timeout-minutes: 180
+    # On a usual macOS runner about half an hour of builds, a quarter of generation, the hook and
+    # recall, and three app launches. A slow one takes up to seven times as long to build (below),
+    # so the job has room for both builds at their whole limits and every other step at the slowest
+    # seen (below), about 320 min: an app build that is cut off leaves time for the hook, recall
+    # and git rows. All the steps' limits added up are more than the job's.
+    timeout-minutes: 330
     # Each step has its own bound as well, so a step that hangs gives the runner back within its
-    # own minutes, not the job's three hours (#5881). Each is at least about twice the slowest of
-    # 25 green runs per system on 2026-11-07 and 08 (macOS / Linux): checkout 53 / 39 s, npm ci
-    # 74 / 46 s, the release binaries 21 / 12 min, the project 14 / 2 min, the app 40 / 20 min,
+    # own minutes, not the job's five and a half hours (#5881). Each is at least about twice the
+    # slowest of 25 green runs per system on 2026-11-07 and 08 (macOS / Linux): checkout 53 / 39 s,
+    # npm ci 74 / 46 s, the release binaries 21 / 12 min, the project 14 / 2 min, the app 40 / 20 min,
     # the hook and recall 33 / 14 min (on #5672's diagnostic branches; about 6 / 2 min otherwise),
     # the window 9.4 / 1.7 min, each chat-events run 102 / 74 s.
+    #
+    # The two builds have more (#10593), as macOS runners differ by up to seven times: a fast one
+    # takes 8 min for the binaries and 19 for the app, and the slowest one that finished took 48
+    # and 131 (run 52094612766). With limits of 40 and 75 min, 34 of the 49 nights to 2026-12-26
+    # were cut off and gave no macOS row. So the binaries have 75 min and the app 180. GitHub ends
+    # a job at 360 min.
     permissions:
       contents: read
     strategy:
@@ -104,7 +114,7 @@ jobs:
         with:
           directory: app
       - name: The generator, purlis, and the harness the app's panes run, in release
-        timeout-minutes: 40
+        timeout-minutes: 75
         run: cargo build --release --locked -p scale-project -p purlis-cli -p fake-harness
       # Spotlight kept off the project (#5672): the index row timed right after the project was
       # written swung from 42 to 95 s on macOS runners that build it in 19 to 31 s once quiet,
@@ -119,9 +129,8 @@ jobs:
           touch "$CHARTER_SCENARIO_RUN/.metadata_never_index"
           sudo mdutil -a -i off || echo "::notice::Spotlight indexing could not be turned off here"
           mdutil -a -s || true
-      # Written before the app is built, so the disk has the build's length to write it out before
-      # the index row: `tools/scale-run.mjs` then waits for it to go quiet as well (#5672).
       - name: The project at the target size, from seed 5497, committed
+        id: project
         timeout-minutes: 30
         shell: bash
         run: |
@@ -138,11 +147,21 @@ jobs:
       # build anyone is given. Release, with no bundle, as the timings need.
       - name: The app, in release, for the window's measurements
         id: built
-        timeout-minutes: 75
+        timeout-minutes: 180
         run: npx tauri build --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json
         working-directory: app
+      # After the app build, which these rows do not need, so the disk has the build's length to
+      # write the project out before the index row: `tools/scale-run.mjs` then waits for it to go
+      # quiet as well, and the row says how long it waited and whether it did (#5672). In both
+      # macOS runs with this step before the build (#10593, runs 52068982221 and 52094612766) the
+      # disk was still busy, at 12 to 99 MB/s, for the whole 5 minute wait, and the index row was
+      # 62 and 64 s; on the six latest nights with it after, the disk was quiet within 17 s and the
+      # row was 14 to 24 s. What was writing is not known. The step also runs when the app build fails or
+      # reaches its limit, so a slow runner still gives these rows; the failed build keeps the job
+      # red.
       - name: The hook, recall and one git standing look
         timeout-minutes: 60
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
         run: node tools/scale-run.mjs --project "$PURLIS_SCALE_PLANE" --os "$OS_WORD" --out scale-rows.jsonl
       # Each window run is its own app launch: WebdriverIO keeps one app for a run, and the two
       # chat-event runs differ in the app's environment. Each runs even if one before it broke.

@@ -152,6 +152,7 @@ fn an_allow_of_every_kind_is_told_in_the_same_one_line_words() {
     let vault = crate::vaultroute::allowed_outcome(&purlis_core::sandbox::local::VaultGrant {
         vault: "devops".to_owned(),
         persona: "steward".to_owned(),
+        rest: Default::default(),
     })
     .line();
     assert_eq!(
