@@ -1468,9 +1468,14 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
         || purlis_core::enforcement::Mode::Log,
         move |_, said| kept.lock().unwrap().push(said.to_owned()),
     );
-    let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
-    // The fake merges only a pull request it holds, at its head (#9036).
+    let pushed = Arc::new(OnceLock::new());
+    let s = setup_in(
+        None,
+        World::with_merge_stance(Arc::new(stance), pushed.clone()),
+    );
+    // The fake merges only a pull request it holds, at its head (#9036), which the chat pushed.
     let head = seed_a_pull_request_and_an_issue(&s.forge);
+    pushed.set(head.clone()).expect("set once");
     if have_gh {
         let (ok, text) = s.gh(&[
             "api",
@@ -1502,7 +1507,7 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "PUT",
             "projects/group%2Fproj/merge_requests/1/merge",
             "-f",
-            "sha=abc1234def5678abc1234def5678abc1234def56",
+            &format!("sha={head}"),
         ]);
         assert!(
             !text.contains("purlis refused"),

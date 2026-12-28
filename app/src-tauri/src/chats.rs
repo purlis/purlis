@@ -8896,6 +8896,7 @@ impl Chats {
         // A re-attached chat's route is held to the start its host recorded (R11).
         let started = lock(&self.reattached_starts).get(id).cloned().flatten();
         purlis_core::forge::mergestance::ChatFloors {
+            away: false,
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {

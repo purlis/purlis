@@ -5682,21 +5682,26 @@ fn a_merge_by_a_chat_on_a_runner_is_held_and_says_that_is_why() {
         panic!("the runner's chat has a route");
     };
     let here = scene.start("chat-1", "run-1", "/p/one");
-    let told = |run: &str, sentinel: &str, body: &str| {
+    let sends = |run: &str, sentinel: &str, body: &str| {
         let sent = ("PUT", "api.github.com", "/repos/acme/app/pulls/7/merge");
         let json = "application/json";
-        match send_raw(&scene, run, sentinel, sent, json, body.as_bytes()) {
-            Outcome::Held(held) => held.said,
-            out => panic!("{run}: {out:?}"),
-        }
+        send_raw(&scene, run, sentinel, sent, json, body.as_bytes())
+    };
+    let told = |out: Outcome| match out {
+        Outcome::Held(held) => held.said,
+        out => panic!("{out:?}"),
     };
     let pinned = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
     assert_eq!(
-        told("run-r", &away.sentinel, &pinned),
+        told(sends("run-r", &away.sentinel, &pinned)),
         format!("asked{WHY}")
     );
-    assert!(!told("run-r", &away.sentinel, "{}").contains("Held whatever"));
-    assert_eq!(told("run-1", &here.sentinel, &pinned), "asked");
+    let unpinned = sends("run-r", &away.sentinel, "{}");
+    assert!(
+        matches!(unpinned, Outcome::Refused(Refusal::Merge)),
+        "{unpinned:?}"
+    );
+    assert_eq!(told(sends("run-1", &here.sentinel, &pinned)), "asked");
 }
 
 /// What holds a merge of another chat's head is said by that chat's name (R-039, R-141), and only
