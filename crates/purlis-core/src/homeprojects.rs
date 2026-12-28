@@ -12,14 +12,20 @@
 //! settings and nothing of its chats.
 //!
 //! **A paired runner is no project's home**: what it holds is its desktop's.
+//!
+//! **An approval is kept with this machine's recent projects**, the newest
+//! [`crate::machine::MOST_RECENTS`] of them, so a project of the list whose approval has gone
+//! from there stays closed at the next start until it is approved again.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use purlis_host::Left;
 use purlis_session_protocol::session::{AtHome, HomeStands};
 use serde::{Deserialize, Serialize};
 
+use crate::filelock;
 use crate::projectgate::{self, Gate, Passed};
 
 /// The file, in the folder every version of the session host shares ([`crate::machine::charterd`]).
@@ -28,8 +34,8 @@ pub const FILE: &str = "home-projects.json";
 /// The format's version. A list of another one is not read, and not written over.
 const VERSION: u32 = 1;
 
-/// One read and write of the list at a time: one host serves a machine's folder, so one process
-/// writes it.
+/// One read and write of the list at a time in this process, which alone writes it: only the host
+/// that is the home on this machine does ([`Homes`]).
 static WRITING: Mutex<()> = Mutex::new(());
 
 /// One project of the list.
@@ -77,9 +83,17 @@ fn write(config: &Path, projects: Vec<Kept>) -> Result<(), String> {
         version: VERSION,
         projects,
     })
-    .map_err(|why| why.to_string())?;
+    .map_err(|why| why.to_string())?
+        + "\n";
+    // Never longer than it is read back ([`kept`]), which would close every project on it.
+    if text.len() as u64 > purlis_same_user::A_PRIVATE_FILE_IS_AT_MOST {
+        return Err(
+            "the list of projects this machine is the home of is full: take one off it first"
+                .to_owned(),
+        );
+    }
     purlis_same_user::PrivateDirectory::open(&crate::machine::charterd(config))
-        .and_then(|folder| folder.replace_file(FILE, (text + "\n").as_bytes()))
+        .and_then(|folder| folder.replace_file(FILE, text.as_bytes()))
         .map_err(|why| format!("the projects this machine is the home of were not kept: {why}"))
 }
 
@@ -110,10 +124,16 @@ pub fn forget(config: &Path, path: &Path) -> Result<bool, String> {
 
 /// Whether `one`, a project of the list in `config`, opens now, or why it stays closed.
 ///
-/// Its folder is taken as it was kept: one that is a link now, or another project, is not the
-/// one the person made this machine the home of.
+/// A home opens a project only at the folder it was approved at: one that is a link now, is
+/// reached another way or is another project is not the one the person made this machine the home
+/// of.
 pub fn opens(config: &Path, one: &Kept) -> Result<Passed, String> {
     crate::machine::still_a_plane(&one.path).map_err(|why| format!("it {why}"))?;
+    let found = std::fs::canonicalize(&one.path)
+        .map_err(|why| format!("its folder could not be read: {why}"))?;
+    if found != one.path {
+        return Err("its path does not lead to the folder it was approved at any more".to_owned());
+    }
     let id = held_by(&one.path)?;
     if id != one.project {
         return Err("another project is in its folder now".to_owned());
@@ -139,10 +159,20 @@ fn held_by(root: &Path) -> Result<String, String> {
 type Paired = Box<dyn Fn() -> Result<bool, String> + Send + Sync>;
 
 /// What a session host on this machine asks of its homes.
+///
+/// **One host is the home on a machine**, of all the versions that may run side by side there: the
+/// one that holds the lock beside the list, from when it first asks until it ends.
 pub struct Homes {
     config: PathBuf,
     paired: Paired,
+    /// The lock, once this host is the home.
+    home: Mutex<Option<filelock::Held>>,
 }
+
+/// Why a host opens nothing, and changes nothing, while one of another version is the home.
+const ANOTHER_IS_THE_HOME: &str = "a session host of another version of purlis is the home of this \
+                                   machine's projects until its last chat has ended, and this one \
+                                   is then";
 
 impl Homes {
     /// The homes kept in `config`.
@@ -160,6 +190,7 @@ impl Homes {
         Homes {
             config,
             paired: Box::new(paired),
+            home: Mutex::new(None),
         }
     }
 
@@ -173,25 +204,68 @@ impl Homes {
         }
         Ok(())
     }
+
+    /// Whether this host holds the lock, taken now where nobody does. A folder that cannot be
+    /// locked is an error, and its host the home of nothing.
+    fn has_the_lock(&self) -> Result<bool, String> {
+        let mut home = self.home.lock().unwrap_or_else(PoisonError::into_inner);
+        if home.is_some() {
+            return Ok(true);
+        }
+        let folder = crate::machine::charterd(&self.config);
+        let taken = purlis_same_user::PrivateDirectory::open(&folder).and_then(|_| {
+            filelock::beside(
+                &folder.join(FILE),
+                Duration::ZERO,
+                "the home of this machine's projects",
+            )
+        });
+        match taken {
+            Ok(held) => {
+                *home = Some(held);
+                Ok(true)
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::TimedOut => Ok(false),
+            Err(why) => Err(format!(
+                "this session host could not make sure that it alone is the home of this \
+                 machine's projects: {why}"
+            )),
+        }
+    }
+
+    /// Refuses where this host is not the home.
+    fn is_home(&self) -> Result<(), String> {
+        self.no_runner()?;
+        self.alone()
+    }
+
+    fn alone(&self) -> Result<(), String> {
+        if self.has_the_lock()? {
+            Ok(())
+        } else {
+            Err(ANOTHER_IS_THE_HOME.to_owned())
+        }
+    }
 }
 
 impl purlis_host::Homes for Homes {
     fn is_the_home(&self) -> Result<bool, String> {
-        Ok(true)
+        self.no_runner()?;
+        self.has_the_lock()
     }
 
     fn kept(&self) -> Result<Vec<AtHome>, String> {
         let projects = kept(&self.config)?;
         // Asked only where there is one to open: a runner that keeps none has nothing to say.
-        let runner = if projects.is_empty() {
+        let home = if projects.is_empty() {
             Ok(())
         } else {
-            self.no_runner()
+            self.is_home()
         };
         Ok(projects
             .into_iter()
             .map(|one| {
-                let stands = match runner.clone().and_then(|()| opens(&self.config, &one)) {
+                let stands = match home.clone().and_then(|()| opens(&self.config, &one)) {
                     Ok(_) => HomeStands::Open,
                     Err(why) => HomeStands::Closed { why },
                 };
@@ -201,7 +275,7 @@ impl purlis_host::Homes for Homes {
     }
 
     fn open(&self, path: &Path, approving: Option<&str>) -> Result<AtHome, String> {
-        self.no_runner()?;
+        self.is_home()?;
         let root = projectgate::project_at(path)?;
         let one = Kept {
             project: held_by(&root)?,
@@ -231,15 +305,23 @@ impl purlis_host::Homes for Homes {
     }
 
     fn leave(&self, path: &Path) -> Left {
-        let was = forget(&self.config, path).and_then(|was| {
-            // One whose folder is gone, or is a link now, is taken off by the path it was kept by.
-            match projectgate::project_at(path) {
-                Ok(root) if !was => forget(&self.config, &root),
-                _ => Ok(was),
+        // One whose folder is gone, or is a link now, is taken off by the path it was kept by.
+        let by_its_folder = projectgate::project_at(path).ok();
+        let taken_off = self.alone().and_then(|()| {
+            for root in [Some(path), by_its_folder.as_deref()].into_iter().flatten() {
+                if forget(&self.config, root)? {
+                    return Ok(Some(root.to_path_buf()));
+                }
             }
+            Ok(None)
         });
+        let (root, was) = match taken_off {
+            Ok(Some(root)) => (Some(root), Ok(true)),
+            Ok(None) => (by_its_folder, Ok(false)),
+            Err(why) => (by_its_folder, Err(why)),
+        };
         Left {
-            root: path.to_path_buf(),
+            root: root.unwrap_or_else(|| path.to_path_buf()),
             was,
         }
     }

@@ -11,11 +11,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal};
 
-use super::{Held, HeldAt, Hosting, State};
+use super::{Held, HeldAt, Hosting, Saving};
 
 impl Held {
     /// Whether anything holds it: a link, or this host as its home. One held by neither is kept
@@ -25,19 +25,69 @@ impl Held {
     }
 }
 
-/// Whether this host is the home of any project it holds, so it goes on with no window.
-pub(super) fn is_a_home(state: &State) -> bool {
-    state.projects.values().any(|held| held.home)
-}
+/// How often a host that is not the home yet asks whether it is: another version's host drains
+/// for as long as its last chat runs, and nothing tells this one that it ended.
+const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
 impl Hosting {
     /// Opens each project this host is the home of, as it starts and before it serves anyone.
     /// One that may not open stays closed, which is said here and to whoever asks
     /// ([`Self::home_projects`]).
+    ///
+    /// **One host is the home, whatever versions run side by side**: a project's hooks are heard
+    /// at one socket, so a second home would leave the first one's chats unheard. While a host
+    /// of another version is, this one opens nothing, and opens its projects once that one ends.
     pub fn open_its_projects(&self) {
         let Some(homes) = self.inner.homes.get() else {
             return;
         };
+        match homes.is_the_home() {
+            Ok(false) => {
+                crate::say(
+                    "a session host of another version is the home of this machine's projects, \
+                     so this one opens them once that one has ended",
+                );
+                self.opens_them_once_it_is_the_home();
+            }
+            // Why it can be none is said of each project there is.
+            Ok(true) | Err(_) => self.opens_each_that_may(homes.as_ref()),
+        }
+    }
+
+    /// Waits, on a thread of its own, to be the home, and opens its projects then.
+    fn opens_them_once_it_is_the_home(&self) {
+        let host = Arc::downgrade(&self.inner);
+        let waits = std::thread::Builder::new()
+            .name("purlisd-waits-to-be-home".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(ASKS_AGAIN_AFTER);
+                    // It ends with its host.
+                    let Some(inner) = host.upgrade() else {
+                        return;
+                    };
+                    let hosting = Hosting { inner };
+                    let Some(homes) = hosting.inner.homes.get() else {
+                        return;
+                    };
+                    if homes.is_the_home() == Ok(false) {
+                        continue;
+                    }
+                    // Devices are served by now: none opens or leaves one meanwhile.
+                    let _turn = hosting.inner.homes_turn.blocking_lock();
+                    hosting.opens_each_that_may(homes.as_ref());
+                    return;
+                }
+            });
+        if let Err(why) = waits {
+            crate::say(&format!(
+                "this host cannot wait to be the home of its projects, so they stay closed until \
+                 it starts again: {why}"
+            ));
+        }
+    }
+
+    fn opens_each_that_may(&self, homes: &dyn crate::Homes) {
         let kept = match homes.kept() {
             Ok(kept) => kept,
             Err(why) => {
@@ -118,49 +168,80 @@ impl Hosting {
     /// This host is the home of the project at `path` no more. What is in it goes on: a window
     /// that holds it holds it still, and with none it is as one whose window went.
     pub(super) async fn leave_home(&self, path: String) -> Result<Answer, Refusal> {
-        // Its folder may be gone, so the path held is matched as it was said too.
+        // Its folder may be gone or be a link now, so the path held is matched as it was said too.
         let said = PathBuf::from(&path);
         let _turn = self.inner.homes_turn.lock().await;
-        let was = self
-            .asks_its_homes(path, |homes, path| homes.leave(path).was)
+        let left = self
+            .asks_its_homes(path, |homes, path| Ok(homes.leave(path)))
             .await?;
-        let resolved = std::fs::canonicalize(&said).unwrap_or(said);
-        let (left, gone) = {
-            let mut state = self.state();
-            let at = state
-                .projects
-                .iter()
-                .find(|(at, held)| held.home && at.path == resolved)
-                .map(|(at, _)| at.clone());
-            let mut gone = None;
-            if let Some(at) = &at {
-                let in_it = state.programs.values().any(|hosted| hosted.at == *at);
-                if let Some(held) = state.projects.get_mut(at) {
-                    held.home = false;
-                    if held.links.is_empty() && in_it {
-                        state
-                            .unheld_since
-                            .entry(at.clone())
-                            .or_insert(Instant::now());
-                    } else if held.links.is_empty() {
-                        gone = state.projects.remove(at);
-                    }
-                }
-            }
-            (at.is_some(), gone)
-        };
-        // Its hook channel stops outside the hold, as a let go's does.
-        drop(gone);
-        self.inner.changed.notify_one();
-        if was || left {
-            Ok(Answer::Done)
-        } else {
-            Err(Refusal {
+        let ended = self.is_home_no_more(&said, &left).await;
+        match left.was {
+            Ok(was) if was || ended => Ok(Answer::Done),
+            Ok(_) => Err(Refusal {
                 code: session::NO_SUCH_PROJECT.into(),
                 why: "this session host is not the home of a project there".into(),
                 data: None,
-            })
+            }),
+            Err(why) if ended => Err(refused(format!(
+                "{why}. The project is held here no more, but may still be on the list, and is \
+                 opened again as this session host next starts if it is"
+            ))),
+            Err(why) => Err(refused(why)),
         }
+    }
+
+    /// Ends every hold this host has, as its home, on the project `left` names or at the path it
+    /// was `said` by: whether there was one.
+    async fn is_home_no_more(&self, said: &Path, left: &crate::Left) -> bool {
+        let (ended, gone, saving) = {
+            let mut state = self.state();
+            let state = &mut *state;
+            let homes_at = |path: &Path| -> Vec<HeldAt> {
+                state
+                    .projects
+                    .iter()
+                    .filter(|(at, held)| held.home && at.path == path)
+                    .map(|(at, _)| at.clone())
+                    .collect()
+            };
+            let mut ends = homes_at(said);
+            // Where the path is a link now, what it leads to may be another of its projects: that
+            // one is left only where it is what came off the list, or nothing is held as said.
+            if left.root != said && (ends.is_empty() || left.was == Ok(true)) {
+                ends.extend(homes_at(&left.root));
+            }
+            let mut gone: Vec<Held> = Vec::new();
+            let mut saving: Vec<Box<dyn Saving>> = Vec::new();
+            for at in &ends {
+                let in_it = state.programs.values().any(|hosted| hosted.at == *at);
+                let Some(held) = state.projects.get_mut(at) else {
+                    continue;
+                };
+                held.home = false;
+                if !held.links.is_empty() {
+                    continue;
+                }
+                if in_it {
+                    state
+                        .unheld_since
+                        .entry(at.clone())
+                        .or_insert(Instant::now());
+                } else {
+                    gone.extend(state.projects.remove(at));
+                    // Nobody holds it now: it is saved no more, as after a let go.
+                    saving.extend(state.saving.remove(at));
+                }
+            }
+            (!ends.is_empty(), gone, saving)
+        };
+        // Its hook channel stops outside the hold, as a let go's does, and its saver off the
+        // runtime.
+        drop(gone);
+        if !saving.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || drop(saving)).await;
+        }
+        self.inner.changed.notify_one();
+        ended
     }
 
     /// The projects this host is the home of, each as it stands: open where it is held here now.

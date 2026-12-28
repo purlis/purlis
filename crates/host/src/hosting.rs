@@ -1279,8 +1279,7 @@ fn saved_at(state: &State, project: &str, link: u64) -> Result<Option<HeldAt>, R
 struct Held {
     /// How many holds each link has on it, by the link.
     links: HashMap<u64, usize>,
-    /// Whether this host is its home (#10618), which holds it with no link and past any grace
-    /// period.
+    /// Whether this host is its home (#10618), which holds it with no link.
     home: bool,
     /// Its hook channel, where the host hears hooks and it could be opened.
     channel: Option<Arc<dyn Channel>>,
@@ -6602,19 +6601,20 @@ impl Hosting {
     /// **Whether nothing keeps this runner's host from being idle** (ADR 0089 §9, as amended on
     /// 2026-10-27; #3980): no program that has not ended, a chat waiting on the person between
     /// turns and any browser, one holding an Ask among them, no start or saving under way, and no
-    /// link holding a project.
+    /// link holding a project. A project held by this host as its home alone keeps no host
+    /// (#10618): once a newer version is there, that one is its home as soon as this one ends.
     pub(crate) fn nothing_running(&self) -> bool {
         let state = self.state();
         state.programs.values().all(|hosted| hosted.ended)
             && state.starting.is_empty()
             && state.browsers_starting == 0
             && state.saving.is_empty()
-            && !state.projects.values().any(Held::is_held)
+            && state.projects.values().all(|held| held.links.is_empty())
     }
 
     /// Whether this host has nothing more to wait for at `now`: no window is linked since one
     /// was, and either nothing is left a window could come back for, or the grace period has
-    /// passed since the last one went. The home of a project it holds goes on (#10618).
+    /// passed since the last one went.
     pub(crate) fn nobody_to_come_back_for(&self, grace: Duration, now: Instant) -> bool {
         let state = self.state();
         let nothing_kept =
@@ -6622,10 +6622,7 @@ impl Hosting {
         let waited_out = state
             .windowless_since
             .is_some_and(|since| now.saturating_duration_since(since) >= grace);
-        !at_home::is_a_home(&state)
-            && state.windows.is_empty()
-            && state.had_a_window
-            && (nothing_kept || waited_out)
+        state.windows.is_empty() && state.had_a_window && (nothing_kept || waited_out)
     }
 
     /// When the next grace period passes, if one is running: a project's no link holds, or the
@@ -6636,12 +6633,7 @@ impl Hosting {
             .unheld_since
             .values()
             .copied()
-            // A home does not end for want of a window, so it waits for no such moment.
-            .chain(
-                state
-                    .windowless_since
-                    .filter(|_| !at_home::is_a_home(&state)),
-            )
+            .chain(state.windowless_since)
             .min()
             .map(|since| since + grace)
     }

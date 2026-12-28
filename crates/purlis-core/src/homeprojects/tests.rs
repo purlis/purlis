@@ -185,6 +185,37 @@ fn a_paired_runner_is_the_home_of_no_project() {
 }
 
 #[test]
+fn a_kept_project_opens_only_at_the_folder_it_was_approved_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let config = base.join("config");
+    // Two checkouts of one project, which keeps its id in its manifest.
+    let checkout = |at: PathBuf| {
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(
+            at.join(crate::plane::MANIFEST),
+            "[project]\nid = \"01J0000000000000000000000A\"\n",
+        )
+        .unwrap();
+        at
+    };
+    let approved = checkout(base.join("work/project"));
+    checkout(base.join("elsewhere/project"));
+    let one = Kept {
+        project: held_by(&approved).unwrap(),
+        path: approved,
+    };
+    assert_eq!(one.project, "01J0000000000000000000000A");
+    approve(&config, &one);
+    opens(&config, &one).unwrap();
+
+    std::fs::rename(base.join("work"), base.join("moved")).unwrap();
+    std::os::unix::fs::symlink(base.join("elsewhere"), base.join("work")).unwrap();
+    let why = opens(&config, &one).unwrap_err();
+    assert!(why.contains("the folder it was approved at"), "{why}");
+}
+
+#[test]
 fn a_project_is_left_by_a_folder_in_it_or_by_the_path_it_was_kept_by() {
     use purlis_host::Homes as _;
     let dir = tempfile::tempdir().unwrap();
