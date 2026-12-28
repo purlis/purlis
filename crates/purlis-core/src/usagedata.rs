@@ -163,6 +163,11 @@ pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
             .dropped
             .iter()
             .any(|one| matches!(one, Dropped::TheStore(_) | Dropped::Recent { .. }))
+        // The next write replaces such a store, and keeps what it was beside the new one.
+        || crate::machine::dir(config_root)
+            .join(crate::machine::UNREAD)
+            .symlink_metadata()
+            .is_ok()
         || machine.store.device.as_ref().is_some_and(|device| {
             let age = i128::from(now.as_second()) - i128::from(device.created);
             age > i128::from(NEW_FOR.as_secs())

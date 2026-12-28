@@ -283,12 +283,12 @@ impl UsageData {
         let was_awake = self.was_awake(now);
         let kept = self.change_if_it_sends(
             |kept, build| {
-                if can_send(kept).is_empty() && kept.send_at.is_some_and(|due| due <= now) {
-                    // Came due with nothing to send, and is not this fact's time: before a sleep moves it.
-                    kept.send_at = None;
+                // What a newer build has waiting keeps the time it drew, unless this fact is kept.
+                let none_of_ours = can_send(kept).is_empty();
+                if !none_of_ours {
+                    // Whatever comes of the fact: the next look finds purlis awake.
+                    self.wait_again_if_back(kept, was_awake, now)?;
                 }
-                // Whatever comes of the fact: the next look finds purlis awake.
-                self.wait_again_if_back(kept, was_awake, now)?;
                 if is_behind(kept, day(now)) {
                     // Its day would be wrong, and dropped for it: it is not taken as told.
                     return Ok(false);
@@ -309,6 +309,10 @@ impl UsageData {
                     format: fact::FORMAT,
                     about: build.about,
                 }));
+                if none_of_ours && kept.send_at.is_some_and(|due| due <= now) {
+                    // Came due with nothing to send, so it is not this fact's time.
+                    kept.send_at = None;
+                }
                 self.schedule(kept, now)?;
                 Ok(true)
             },

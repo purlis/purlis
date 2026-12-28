@@ -136,6 +136,22 @@ fn a_build_with_nothing_of_its_own_to_send_leaves_the_time_the_newer_one_drew() 
 }
 
 #[test]
+fn a_fact_that_is_not_kept_leaves_the_time_the_newer_one_drew() {
+    let (rig, newer) = after_a_newer_build();
+    rig.edit(FILE, |kept| {
+        kept["waiting"] = json!(newer);
+        kept["send_at"] = json!("2026-12-28T04:00:00Z");
+    });
+    let device = rig.device();
+    // The first as purlis comes back, the second while it is awake: both after the first answer
+    // was told.
+    for now in ["2026-12-28T09:00:00Z", "2026-12-28T09:05:00Z"] {
+        assert!(!device.record(ANSWERED, at(now)).unwrap());
+        assert_eq!(rig.json(FILE)["send_at"], "2026-12-28T04:00:00Z", "{now}");
+    }
+}
+
+#[test]
 fn a_time_that_came_due_with_nothing_to_send_is_not_the_next_facts() {
     let (rig, newer) = after_a_newer_build();
     rig.edit(FILE, |kept| {

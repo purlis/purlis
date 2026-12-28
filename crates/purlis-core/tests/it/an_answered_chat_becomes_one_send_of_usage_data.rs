@@ -285,6 +285,11 @@ fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
             "{store}"
         );
     }
+    // Still so once purlis has written a new store over one that was not its own.
+    std::fs::write(machine::file(spoiled.path()), "not a store").unwrap();
+    machine::device_id(spoiled.path()).expect("a device");
+    assert_eq!(machine::read(spoiled.path()).dropped, []);
+    assert_eq!(passed(spoiled.path(), now), [Milestone::FirstChatAnswered]);
 
     // And a yes there keeps the milestone back.
     let recording = Arc::new(Recording::new(TERMS));
