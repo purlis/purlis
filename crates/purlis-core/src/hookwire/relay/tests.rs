@@ -1356,6 +1356,78 @@ fn a_permission_ask_a_window_took_is_not_held_in_the_home_too() {
     assert!(held.lock().unwrap().is_empty());
 }
 
+/// #10619: an ask the home raised with no window stays the home's when one opens: the window is
+/// handed no line of it, so it is raised once, and answered once, where it waits.
+#[test]
+fn an_ask_the_home_raised_is_not_raised_again_in_a_window_that_opens() {
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let handed: Arc<Mutex<Vec<Heard>>> = Arc::default();
+    let relaying = Relaying::new({
+        let (open, handed) = (Arc::clone(&open), Arc::clone(&handed));
+        Box::new(move |_, heard| {
+            let open = open.load(Ordering::SeqCst);
+            if open {
+                handed.lock().unwrap().push(heard.clone());
+            }
+            open
+        })
+    });
+    let hooks = some_hook_asks();
+    relaying.holding_with({
+        let hold = crate::hookwire::permission::held_in(Arc::clone(&hooks), Arc::new(|| {}));
+        Box::new(move |asked| hold(asked).map_or(HeldHere::LeftToItsPane, HeldHere::Held))
+    });
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let Heard::Permission(asks) = a_permission() else {
+        unreachable!("it is one");
+    };
+    let waiting = (host.permission)(asks).expect("held in the home");
+
+    open.store(true, Ordering::SeqCst);
+    relaying.a_window_holds();
+
+    assert!(handed.lock().unwrap().is_empty(), "raised a second time");
+    let now = Instant::now();
+    let pending = hooks.pending(now);
+    assert_eq!(pending.len(), 1, "it still waits, once");
+    let id = &pending[0].id;
+    let first = hooks.give("3", id, "allow", the_person(), now);
+    assert!(first.is_ok(), "{first:?}");
+    let second = hooks.give("3", id, "deny", the_person(), now);
+    assert!(second.is_err(), "{second:?}");
+    let chosen: Vec<String> = waiting.answered.try_iter().map(|one| one.id).collect();
+    assert_eq!(chosen, ["allow"], "its hook is told one answer");
+}
+
+/// #10619: an ask a window raised goes with that window, and its chat is told at once: its hook
+/// waits for no answer nobody can give, and the harness asks in the pane.
+#[test]
+fn an_ask_whose_window_goes_is_let_go_of_at_once_and_not_raised_in_the_home_too() {
+    let relaying = Relaying::new(Box::new(|_, _| true));
+    let held = a_home_holding(&relaying);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || (host.permission)(asked(3)).expect("held"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let id = loop {
+        if let Some(id) = relaying.waiting().keys().next().copied() {
+            break id;
+        }
+        assert!(Instant::now() < deadline, "the ask was never handed on");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    relaying.replied(id, Replied::Held { until_ms: 60_000 });
+    let waiting = asking.join().expect("the hook's thread");
+
+    relaying.let_go();
+
+    // What the hook channel answers its hook on at once, with no option.
+    assert_eq!(
+        waiting.answered.recv_timeout(Duration::from_secs(1)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    assert!(held.lock().unwrap().is_empty(), "raised a second time");
+}
+
 #[test]
 fn a_line_still_waiting_when_the_window_is_let_go_of_is_answered_as_unheard() {
     let relaying = Relaying::new(Box::new(|_, _| true));
