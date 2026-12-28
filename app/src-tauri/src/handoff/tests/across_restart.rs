@@ -20,6 +20,9 @@ mod tasks;
 /// The asks to let a chat push a branch, across a restart (#10507).
 mod push_asks;
 
+/// A task that ended with no window there, its end told to one after (#2226).
+mod ended_unwatched;
+
 /// The lineage root a Resume and a Reopen carry (#10640).
 mod lineage_roots;
 

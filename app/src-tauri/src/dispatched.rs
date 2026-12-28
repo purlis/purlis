@@ -160,6 +160,9 @@ pub struct Tasks {
     /// The sleeping tasks a tell was left for, which wait for room under the task limits, and
     /// those let through and not woken yet (#10646). Never held while another lock is taken.
     for_room: Mutex<Vec<ForRoom>>,
+    /// The reports of earlier runs handed to a chat that came back (`crate::restored`), by their
+    /// dispatch record's id: the chat, and the file each was left in for its next turn (#2226).
+    handed_over: Mutex<HashMap<String, (u32, std::path::PathBuf)>>,
 }
 
 /// One sleeping task told while it waits on its request, until it is awake (#10646).
@@ -209,6 +212,24 @@ pub const MOST_WAITS_A_CHAT: usize = 16;
 impl Tasks {
     fn for_room(&self) -> MutexGuard<'_, Vec<ForRoom>> {
         self.for_room.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Dispatch `id`'s report was left in `file` for chat `asker`, which came back.
+    pub(crate) fn handed_over(&self, id: String, asker: u32, file: std::path::PathBuf) {
+        self.handed_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, (asker, file));
+    }
+
+    /// The chat dispatch `id`'s report was handed to, and the file it still waits in: none where
+    /// this run handed over none, or a turn has read it. Answered once.
+    pub(crate) fn still_handed_over(&self, id: &str) -> Option<(u32, std::path::PathBuf)> {
+        self.handed_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id)
+            .filter(|(_, file)| file.is_file())
     }
 
     /// Chat `sender` told sleeping task `task`, `key` in the record of messages: it waits after
