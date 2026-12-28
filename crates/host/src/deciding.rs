@@ -50,6 +50,10 @@ pub enum Decided {
 pub trait Decider: Send + Sync + 'static {
     /// What it makes of `ask`, a chat's question as the hook channel reads it.
     fn decide(&self, ask: &Value, asking: &dyn Asking) -> Decided;
+    /// What the home holds of open chat `number` (#10619); none for one it was not told of.
+    fn chat(&self, _number: u32) -> Option<Value> {
+        None
+    }
     /// What the window on `link` tells of its chats, kept from now; answers what the home holds
     /// that the window should too, or why nothing was kept, in a sentence.
     fn told(&self, link: u64, facts: Value) -> Result<Value, String>;

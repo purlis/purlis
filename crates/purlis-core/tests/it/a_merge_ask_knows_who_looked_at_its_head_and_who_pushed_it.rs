@@ -61,12 +61,16 @@ fn facts(read_at: u64) -> Facts {
             ci: Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset: Ruleset::None,
         gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     }
 }
 
@@ -460,7 +464,8 @@ fn a_fact_that_changes_at_the_same_head_is_said_by_the_watch_and_clears_the_aske
     assert_eq!(waiting[0].facts.checks.ci, Ci::Failed, "the new read shows");
     assert!(!waiting[0].asked, "asked again of what it shows now");
 
-    // An approval that came at the same head is a change too.
+    // An approval that came at the same head is redrawn, and asks nothing again (#10785): it is
+    // more than the person said yes to.
     holds
         .refresh(
             4,
@@ -483,7 +488,7 @@ fn a_fact_that_changes_at_the_same_head_is_said_by_the_watch_and_clears_the_aske
             key: key(HEAD),
         }]
     );
-    assert!(!holds.every()[0].asked);
+    assert!(holds.every()[0].asked);
 }
 
 /// R-122, Q277: the approval a merge ask shows is the one `mergehold::read` reads from the

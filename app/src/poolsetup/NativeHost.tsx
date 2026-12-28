@@ -130,13 +130,14 @@ export function NativeHost({
           main="Trust and add"
           icon={<KeyRound aria-hidden size={16} />}
           pressing={now.at === "adding"}
+          pressingSays="Adding…"
           onMain={() => {
             if (now.at === "checking") add(now.key);
           }}
         >
           <Button
             variant="ghost"
-            isDisabled={now.at === "adding"}
+            unavailable={now.at === "adding"}
             onPress={() => {
               setTrouble(undefined);
               setNow({ at: "typing" });
@@ -172,7 +173,7 @@ export function NativeHost({
         does="Reads the key the machine shows, for you to check. Nothing is installed yet."
         main="Connect"
         pressing={now.at === "meeting"}
-        busy={name.trim() === "" || route === ""}
+        lacks={name.trim() === "" || route === ""}
         onMain={() => {
           if (now.at === "typing") connect();
         }}

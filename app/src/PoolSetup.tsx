@@ -282,7 +282,7 @@ function Where({
                   : chosen?.does
             }
             main={picking === "local" && needsDocker && !chosen ? undefined : mainLabel}
-            busy={named && !chosenAlready && !canCluster}
+            lacks={named && !chosenAlready && !canCluster}
             reserve={[local?.label, remote?.label, clusterLabel, "Continue"].filter(
               (one): one is string => one !== undefined,
             )}

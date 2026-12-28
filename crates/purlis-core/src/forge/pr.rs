@@ -821,6 +821,7 @@ mod gate_tests {
             } else {
                 Vec::new()
             },
+            each: Vec::new(),
         }
     }
 

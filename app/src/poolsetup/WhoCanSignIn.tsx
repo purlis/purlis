@@ -107,10 +107,12 @@ export function WhoCanSignIn({
       <ButtonRow size="sm">
         <Button
           aria-label={`Save who can sign in to ${host}`}
-          aria-disabled={unchanged || saving || undefined}
+          pending={saving}
+          pendingSays="Saving…"
+          unavailable={unchanged}
           onPress={press}
         >
-          {saving ? "Saving…" : "Save"}
+          Save
         </Button>
       </ButtonRow>
       {asking && forgetsLoginsOf !== undefined && (

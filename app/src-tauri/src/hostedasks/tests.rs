@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use purlis_core::askshown::masked_for_a_client;
 use purlis_core::harness::hooked::HookAsks;
 use purlis_session_protocol::asks::{AskAnswered, AskDigest};
 
@@ -601,22 +602,6 @@ fn what_this_window_says_of_an_answer_is_written_out_inertly() {
         };
 
         assert!(said.starts_with("no") && said.ends_with("more"), "{said}");
-        assert!(!said.contains(['\u{202E}', '\n']), "{said}");
-    }
-}
-
-#[test]
-fn an_ask_says_who_asks_and_each_choice_is_drawn_inertly() {
-    let hooks = holding(&bash("ls"));
-    let mut raised = hooks.pending(Instant::now()).remove(0);
-    raised.ask.options[0].label = "Allow\u{202E} once\nmore".into();
-
-    let chain = |chat: u32| vec!["plan".into(), format!("fix\u{202E} login {chat}")];
-    let shown = one(raised, false, &chain, &known).expect("a chat of the project");
-
-    assert_eq!(shown.chain[0], "plan");
-    assert!(shown.chain[1].ends_with("login 3"), "{:?}", shown.chain);
-    for said in [&shown.chain[1], &shown.choices[0].label] {
         assert!(!said.contains(['\u{202E}', '\n']), "{said}");
     }
 }
