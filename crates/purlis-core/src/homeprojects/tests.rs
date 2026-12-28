@@ -149,7 +149,7 @@ fn a_device_opens_a_project_at_home_with_its_yes_to_what_it_was_shown() {
     let opened = homes.open(&one.path, Some(&now)).unwrap();
     assert_eq!(opened.stands, HomeStands::Open);
     assert_eq!(opened.project, one.project);
-    assert_eq!(kept(&config).unwrap(), [one.clone()]);
+    assert_eq!(kept(&config).unwrap(), std::slice::from_ref(&one));
     assert_eq!(homes.kept().unwrap(), [opened]);
 
     assert!(homes.leave(&one.path).unwrap());
