@@ -676,3 +676,30 @@ async fn a_follow_after_another_on_a_link_ends_what_sent_the_first_the_time() {
     book.follows_no_more(OTHER);
     assert!(second.await.unwrap_err().is_cancelled());
 }
+
+#[test]
+fn a_windows_list_neither_drops_nor_takes_over_an_ask_the_home_holds() {
+    let mut book = Book::default();
+    let home = Path::new("/the/project");
+    let mut quiet = |_: u64, _: Pushed| true;
+    book.hold_in_the_home(home, PROJECT, vec![an_ask("A", "Run ls")], 100, &mut quiet)
+        .unwrap();
+
+    let held = book
+        .hold(
+            WINDOW,
+            PROJECT,
+            vec![an_ask("A", "Run something else"), an_ask("B", "Run pwd")],
+            101,
+            &mut quiet,
+        )
+        .unwrap();
+    assert_eq!(held.len(), 1, "the window gives its own alone: {held:?}");
+    book.link_gone(WINDOW, 102, &mut quiet);
+
+    let left = book.shown_to(Scope::LocalUi);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].0.shown, an_ask("A", "Run ls"));
+    book.home_let_go(home, PROJECT, 103, &mut quiet);
+    assert!(book.shown_to(Scope::LocalUi).is_empty());
+}

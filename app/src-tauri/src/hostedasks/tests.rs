@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use purlis_core::askshown::masked_for_a_client;
 use purlis_core::harness::hooked::HookAsks;
 use purlis_session_protocol::asks::{AskAnswered, AskDigest};
 
