@@ -42,7 +42,6 @@ export function CodeOverTheLimit({
   workspace?: string;
 }) {
   const [measured, setMeasured] = useState<PoolSetupCodeSize | null>(null);
-  const [raising, setRaising] = useState(false);
   /** What the last press of Raise came to: the limit it is now, or why it isn't. */
   const [said, setSaid] = useState<{ text: string; raised: boolean }>();
   const saying = useRef<HTMLParagraphElement>(null);
@@ -75,19 +74,16 @@ export function CodeOverTheLimit({
             raiseTo !== null && (
               <Button
                 variant="primary"
-                isDisabled={raising}
-                onPress={() => {
-                  setRaising(true);
-                  void saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
-                    setRaising(false);
+                onPress={() =>
+                  saveLimits(pool, [[over.key, raiseTo]]).then((why) => {
                     setSaid(
                       why === undefined
                         ? { text: `${pool}'s code limit is now ${raiseTo} MiB.`, raised: true }
                         : { text: ended(why), raised: false },
                     );
                     measure();
-                  });
-                }}
+                  })
+                }
               >
                 {`Raise the limit to ${raiseTo} MiB`}
               </Button>
