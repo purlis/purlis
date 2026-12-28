@@ -104,6 +104,7 @@ fn opening(brief: &str) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -116,12 +117,14 @@ fn opening(brief: &str) -> Opening {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: dispatchrecord::Place {
             workspace: Some("alpha".to_owned()),
             folder: Some(WORKED_IN.to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: brief.to_owned(),
         report_owed: true,
@@ -656,6 +659,7 @@ fn reported_to_nobody(root: &Path) -> (dispatchrecord::Record, Handback) {
                 outcome: Outcome::Done,
                 text: report.summary.clone(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -783,6 +787,7 @@ fn a_kept_name_off_disk_that_is_not_one_purlis_gives_takes_nothing() {
     let mut bent = record.clone();
     bent.undelivered = Some(dispatchrecord::Undelivered {
         kept: Some("../reopen.json".to_owned()),
+        rest: Default::default(),
     });
     assert!(!dispatchrecord::sound(&bent));
 }
@@ -824,6 +829,7 @@ fn a_task_the_person_stopped_is_told_as_a_stop_and_one_still_running_as_nothing(
                 outcome: Outcome::Stopped,
                 text: handback::STOPPED.to_owned(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -871,7 +877,10 @@ fn a_dispatch_whose_chat_neither_came_back_nor_waits_ends_and_is_kept_for_its_as
     );
     assert_eq!(
         record.undelivered,
-        Some(dispatchrecord::Undelivered { kept: None })
+        Some(dispatchrecord::Undelivered {
+            kept: None,
+            rest: Default::default(),
+        })
     );
     // The chat that asked, brought back later, is told it ended without one.
     let owing = take_back(&root, by_the_steward);
@@ -1537,6 +1546,7 @@ fn pending_for_the_steward(root: &Path) -> Handback {
                 outcome: Outcome::Done,
                 text: report.summary.clone(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },

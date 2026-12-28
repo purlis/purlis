@@ -616,23 +616,41 @@ pub fn route_root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
 /// says made it (#10465): a host that took its chat over from the one before.
 const HELD_BY: &str = "held-by";
 
+/// The file in a run's folder that says which process is its chat's program, on a host whose chats
+/// outlive it (#10603): what runs still between that host's crash and the next one's start.
+const USED_BY: &str = "used-by";
+
 /// Notes that this process holds the run's folder at `folder` from now on, so no sweep takes it for
 /// a gone one's ([`held_by_a_running`]).
 pub fn note_held(folder: &Path) -> io::Result<()> {
+    note_pid(folder, HELD_BY, std::process::id())
+}
+
+/// Notes that `process`, a chat's program, uses the run's folder at `folder` for as long as it runs,
+/// whichever host holds it: no sweep takes it meanwhile ([`held_by_a_running`]).
+pub fn note_used(folder: &Path, process: u32) -> io::Result<()> {
+    note_pid(folder, USED_BY, process)
+}
+
+fn note_pid(folder: &Path, name: &str, pid: u32) -> io::Result<()> {
     // Made new and then put in its place, so it is never written through a link, and a sweep finds
     // the last host's note or this one's.
-    let new = folder.join(format!("{HELD_BY}.new"));
+    let new = folder.join(format!("{name}.new"));
     match std::fs::remove_file(&new) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
         _ => {}
     }
-    write_new(&new, &std::process::id().to_string(), 0o600)?;
-    std::fs::rename(&new, folder.join(HELD_BY))
+    write_new(&new, &pid.to_string(), 0o600)?;
+    std::fs::rename(&new, folder.join(name))
 }
 
-/// Whether [`note_held`] noted a process that `may_run` on `folder`, a real folder.
-pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool) -> bool {
-    pid_noted_at(&folder.join(HELD_BY)).is_some_and(|pid| pid == std::process::id() || may_run(pid))
+/// Whether [`note_held`] or [`note_used`] noted a process that `may_run` on `folder`, a real folder.
+/// A chat's program among `ended` uses it no more, though it may still be going (#10603). Who holds
+/// it is never one of those.
+pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool, ended: &[u32]) -> bool {
+    let runs = |pid: &u32| *pid == std::process::id() || may_run(*pid);
+    let noted = |name: &str| pid_noted_at(&folder.join(name)).filter(runs);
+    noted(HELD_BY).is_some() || noted(USED_BY).is_some_and(|pid| !ended.contains(&pid))
 }
 
 /// The pid the file at `at` says: a file of its own and never what a link names, opened without
@@ -670,11 +688,12 @@ pub fn pid_of_route_folder(name: &str) -> Option<u32> {
     pid.parse().ok()
 }
 
-/// **Removes the runs' folders in `root` that a process gone since made and none running holds**: a
-/// real directory (never a link, never followed) owned by this user, named as
-/// [`pid_of_route_folder`] reads. Anything else in `root` is left alone.
+/// **Removes the runs' folders in `root` that a process gone since made and none running holds or
+/// uses**: a real directory (never a link, never followed) owned by this user, named as
+/// [`pid_of_route_folder`] reads. Anything else in `root` is left alone. `ended` are chats' programs
+/// that use none of them any more ([`held_by_a_running`]).
 #[cfg(unix)]
-pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool) {
+pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool, ended: &[u32]) {
     use std::os::unix::fs::MetadataExt;
     let mine = purlis_same_user::Uid::effective().as_raw();
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -695,7 +714,7 @@ pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool) {
             continue;
         };
         let is_a_run = found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine;
-        if is_a_run && !held_by_a_running(&path, may_run) {
+        if is_a_run && !held_by_a_running(&path, may_run, ended) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }

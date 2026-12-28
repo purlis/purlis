@@ -244,6 +244,7 @@ pub fn write(root: &Path, persona: &str, bound: &Bound) -> Result<Written, Strin
         crate::sandbox::local::VaultGrant {
             vault: bound.vault.clone(),
             persona: persona.to_owned(),
+            rest: Default::default(),
         }
     });
     Ok(Written {

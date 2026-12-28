@@ -152,19 +152,29 @@ pub trait Compose: Send + Sync + 'static {
     /// again. What it answers to hold goes with that confinement, whether the route opened or not:
     /// one that did not stays closed, and why is said. Blocking.
     #[cfg(unix)]
-    fn opens_its_route_again(
-        &self,
-        again: RouteAgain<'_>,
-    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+    fn opens_its_route_again(&self, again: RouteAgain<'_>) -> RouteOpenedAgain {
         let _ = again;
-        (None, Err("this host opens no forge route".into()))
+        RouteOpenedAgain {
+            held: None,
+            opened: Err("this host opens no forge route".into()),
+            kept: None,
+        }
+    }
+
+    /// **Told that `process`, a chat's program, uses the route `kept` opens again**
+    /// ([`Beside::keeps_its_route`]), as it is first kept past this host (#10603): between this
+    /// host's crash and the next one's start only that program runs, and a sweep by another purlis
+    /// is to leave its route. Blocking.
+    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
+        let _ = (kept, process);
     }
 
     /// **Removes what routes of ended chats left on disk** (#10465), once this host has taken back
     /// the chats it could of the last one's: `projects` are where those were. What a chat taken
-    /// back holds, or any process that runs, is left.
-    fn sweeps_routes(&self, projects: &[&Path]) {
-        let _ = projects;
+    /// back holds, or any process that runs, is left. `ended` are the programs it did not take back
+    /// and has ended: each may still be going, and uses nothing.
+    fn sweeps_routes(&self, projects: &[&Path], ended: &[u32]) {
+        let _ = (projects, ended);
     }
 }
 
@@ -180,6 +190,17 @@ pub struct RouteAgain<'a> {
     pub opens: Option<purlis_session_protocol::forge::Opens>,
     /// What [`Beside::keeps_its_route`] was told.
     pub kept: &'a serde_json::Value,
+}
+
+/// What [`Compose::opens_its_route_again`] answers.
+#[cfg(unix)]
+pub struct RouteOpenedAgain {
+    /// Held with the chat's confinement.
+    pub held: Option<HeldForIt>,
+    pub opened: Result<RouteDoor, String>,
+    /// What the host after this one opens it by, in place of what this one was given (#10603).
+    /// `None` leaves that as it was.
+    pub kept: Option<serde_json::Value>,
 }
 
 /// Where a confinement's proxy hands its forge connections, and the secret it proves itself with,
@@ -2602,8 +2623,9 @@ impl Hosting {
 
     /// Hands an accepted answer to the window its ask came from, and waits for how it ended.
     ///
-    /// **A phone's is handed over only while the phone is paired**, under the lock its removal
-    /// takes (ADR 0136 §8), so none it was still making is carried out after that.
+    /// **A phone's is handed over only while the phone is paired and the key that signed it is
+    /// taken**, under the lock its removal and its key's end take (ADR 0136 §8), so none it was
+    /// still making is carried out after that.
     async fn carried_by_the_window(
         &self,
         by: &By,
@@ -2620,9 +2642,9 @@ impl Hosting {
         };
         let handed = match &by.phone {
             None => hand_over(),
-            Some(device) => match self.while_paired(device, hand_over) {
-                Some(handed) => handed,
-                None => return no_longer_paired(),
+            Some(_) => match self.while_signed(by, hand_over) {
+                Ok(handed) => handed,
+                Err(outcome) => return outcome,
             },
         };
         let Some((question, ended)) = handed else {
@@ -6024,6 +6046,11 @@ impl session::Host for Hosting {
             Command::PairPhone => self.pair_phone().await,
             Command::ConfirmPhone { number } => self.confirm_phone(number).await,
             Command::CancelPairing => self.cancel_pairing(),
+            Command::SettlePhoneKey {
+                device,
+                key,
+                use_it,
+            } => self.settle_phone_key(device, key, use_it).await,
             // It names nothing it was given on, so it is no answer to an ask as it was shown.
             Command::Answer { chat, .. } => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
@@ -6688,6 +6715,7 @@ impl Hosting {
         };
         let left = host_record.take_over();
         let mut settled = 0;
+        let mut ended = Vec::new();
         // Nothing runs while every agent is stopped: a stop its host did not live to finish is
         // finished here.
         #[cfg(target_os = "linux")]
@@ -6712,6 +6740,9 @@ impl Hosting {
                 }
             }
             settled += 1;
+            // Only the very process that was started, asked before it is ended: a number that is
+            // another process's by now is of nothing this host ended (#10603).
+            ended.extend(program.still_running());
             // Before it is settled, so it is settled once; each after it stays noted until it is
             // come to, for the next host where this one is killed first.
             host_record.ended(&program.program);
@@ -6728,7 +6759,7 @@ impl Hosting {
         let mut projects: Vec<&Path> = left.iter().map(|one| one.project_path.as_path()).collect();
         projects.sort_unstable();
         projects.dedup();
-        self.inner.compose.sweeps_routes(&projects);
+        self.inner.compose.sweeps_routes(&projects, &ended);
         if settled > 0 {
             host_record.write_again();
             crate::say(&format!(
@@ -6959,6 +6990,52 @@ mod an_answer_at_work {
     async fn an_ask_taken_for_a_phone_removed_before_the_hand_over_is_the_windows_again() {
         let folder = tempfile::tempdir().unwrap();
         let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
+        let by = By {
+            phone: Some("01JB2Z3V5K7M9P1R3T5W7Y9A2A".into()),
+            ..By::scope(Scope::Phone)
+        };
+
+        is_the_windows_again(&hosting, by, no_longer_paired()).await;
+    }
+
+    /// The answer is taken, and the press retires the key that signed it before it is handed over.
+    #[tokio::test]
+    async fn an_ask_taken_for_a_phone_whose_key_was_retired_before_the_hand_over_is_the_windows_again()
+     {
+        use crate::phones::{HeldKey, PhoneRecord, words_of};
+        use purlis_client_protocol::{KeyIs, Unlock};
+        let folder = tempfile::tempdir().unwrap();
+        let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
+        let device = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
+        let record = PhoneRecord {
+            device: device.into(),
+            name: "Sam's iPhone".into(),
+            link_key: "aa".into(),
+            device_key: "bb".into(),
+            approves: HeldKey::ApprovalKey {
+                key: "cc".into(),
+                unlock: Unlock::Face,
+            },
+            waiting: None,
+            paired_at: 5,
+            last_seen: None,
+        };
+        hosting.phones().unwrap().add(record).unwrap();
+        let by = By {
+            phone: Some(device.into()),
+            signed_by: Some("the key it had".into()),
+            ..By::scope(Scope::Phone)
+        };
+
+        let retired = AskOutcome::Refused {
+            why: words_of(KeyIs::Retired).into(),
+        };
+        is_the_windows_again(&hosting, by, retired).await;
+    }
+
+    /// An answer `by` a phone, taken and then not handed over, comes to `expected`, and its ask is
+    /// the window's to answer again.
+    async fn is_the_windows_again(hosting: &Hosting, by: By, expected: AskOutcome) {
         let now = hosting.asks_now();
         let held = hosting
             .state()
@@ -6966,10 +7043,6 @@ mod an_answer_at_work {
             .hold(1, "P", vec![an_ask()], now, &mut |_, _| true)
             .unwrap();
         let once = once(&held[0].digest, now);
-        let by = By {
-            phone: Some("01JB2Z3V5K7M9P1R3T5W7Y9A2A".into()),
-            ..By::scope(Scope::Phone)
-        };
         let answer = once.clone();
         let outcome = hosting
             .worked_once(
@@ -6985,7 +7058,7 @@ mod an_answer_at_work {
             )
             .await;
 
-        assert_eq!(outcome, no_longer_paired());
+        assert_eq!(outcome, expected);
         assert!(!hosting.state().asks.is_being_answered("P", "A"));
         assert_eq!(
             hosting

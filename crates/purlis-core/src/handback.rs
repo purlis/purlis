@@ -1231,15 +1231,11 @@ fn stopped_branch(stopped: &Stopped) -> String {
 }
 
 /// The line that names what was ended below a task the person ended, or nothing.
-fn ended_below(stopped: &Stopped, word: &str) -> String {
-    if stopped.below.is_empty() {
+pub(crate) fn ended_below(below: &[String], word: &str) -> String {
+    if below.is_empty() {
         return String::new();
     }
-    let names: Vec<String> = stopped
-        .below
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect();
+    let names: Vec<String> = below.iter().map(|name| format!("`{name}`")).collect();
     format!(
         "\n{word} with it, below it: {}. Each was a task it had dispatched; none of them is \
          running.",
@@ -1285,7 +1281,7 @@ fn person_stopped(
     if task.stepped_in {
         said.push_str(STEPPED_IN);
     }
-    said.push_str(&ended_below(stopped, "Stopped"));
+    said.push_str(&ended_below(&stopped.below, "Stopped"));
     match &task.record {
         Some(record) => said.push_str(&format!("\nIts session record: `{record}`")),
         None => said.push_str("\nIt wrote no session record."),
@@ -1331,7 +1327,7 @@ fn at_a_limit(
             if let Some(branch) = &task.branch {
                 said.push_str(&branch_line(branch));
             }
-            said.push_str(&ended_below(stopped, "Stopped"));
+            said.push_str(&ended_below(&stopped.below, "Stopped"));
             match &task.record {
                 Some(record) => said.push_str(&format!("\nIts session record: `{record}`")),
                 None => said.push_str("\nIt wrote no session record."),
@@ -1340,7 +1336,7 @@ fn at_a_limit(
         _ => {
             said.push_str(" Its program was ended and it sent no report.");
             said.push_str(&stopped_branch(stopped));
-            said.push_str(&ended_below(stopped, "Stopped"));
+            said.push_str(&ended_below(&stopped.below, "Stopped"));
             if let Some(record) = &stopped.record {
                 said.push_str(&format!("\nIts session record: `{record}`"));
             }
@@ -1364,7 +1360,7 @@ fn person_closed(report: &Handback, stopped: &Stopped, whence: &str, gone: bool)
          sent no report. {PERSON_ENDED} purlis says this, not that chat.{}{}{record}",
         report.from,
         stopped_branch(stopped),
-        ended_below(stopped, "Closed"),
+        ended_below(&stopped.below, "Closed"),
     )
 }
 

@@ -213,6 +213,8 @@ pub enum StopPhase {
     Stopping,
     /// It has ended, and its tab goes.
     Stopped,
+    /// Its program ended and it waits on its request: it is stopping no more, and its tab stays.
+    StillWaiting,
 }
 
 /// Told each step of every plane's stops.
@@ -938,9 +940,48 @@ pub struct Stopping {
     /// By the task: the chat that dispatched it cancelled it (#1459), and whether it has been
     /// typed the cancel's line. Kept until its cancel has ended, or stood down for a stop.
     cancelled: Mutex<HashMap<u32, bool>>,
+    /// The chats the person chose Close now for ([`Way::Now`]), and those being closed by any
+    /// road: each is closed, a task waiting on its request too, which a Stop leaves waiting
+    /// (#10641). Kept until it has closed ([`Self::has_closed`]).
+    closing: Mutex<HashSet<u32>>,
+    /// The waiting tasks whose Stop is ending their program and leaving them waiting (#10641):
+    /// each is stopping until it sleeps, and its program's end is read as its hibernation until
+    /// its stop has let go of it.
+    resting: Mutex<HashSet<u32>>,
 }
 
 impl Stopping {
+    fn closing(&self) -> MutexGuard<'_, HashSet<u32>> {
+        self.closing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn resting(&self) -> MutexGuard<'_, HashSet<u32>> {
+        self.resting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Chat `session` is off the board: no close of it is under way.
+    pub(crate) fn has_closed(&self, session: u32) {
+        self.closing().remove(&session);
+    }
+
+    /// **Whether task `task`, dispatched by chat `asker`, is being closed** (#10641), and not
+    /// only stopped: by Close now or a close, or by a stop its asking chat is in too.
+    pub(crate) fn closes(&self, task: u32, asker: u32) -> bool {
+        if self.closing().contains(&task) {
+            return true;
+        }
+        let stops = self.stops();
+        stops.stopping(task) && stops.stopping(asker)
+    }
+
+    /// Whether a program end of chat `session` now is its stop's ([`Self::is_stopping`]), and not
+    /// the hibernation a Stop of a waiting task ends it by (#10641).
+    pub(crate) fn ends_its_program(&self, session: u32) -> bool {
+        // Read first: a stop is let go of before its mark here goes.
+        let resting = self.resting().contains(&session);
+        !resting && self.is_stopping(session)
+    }
+
     fn stops(&self) -> MutexGuard<'_, Stops> {
         self.stops.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1008,6 +1049,11 @@ impl Stopping {
     /// name: what its word to the chat that asked names.
     pub fn ended_below(&self, session: u32) -> Vec<String> {
         self.named().get(&session).cloned().unwrap_or_default()
+    }
+
+    /// [`Self::ended_below`], for a word that names them now: taken, so no second word does.
+    pub(crate) fn take_ended_below(&self, session: u32) -> Vec<String> {
+        self.named().remove(&session).unwrap_or_default()
     }
 
     /// **Whether chat `chat` is typed no line yet** (#1498): the person pressed Stop all tasks
@@ -1337,6 +1383,9 @@ fn record(
             }
         }
         cancels_give_way(held, &order);
+        if way == Way::Now {
+            held.stopping().closing().extend(&order);
+        }
         let acts = held.stopping().stops().press(
             &order,
             way,
@@ -1516,6 +1565,8 @@ pub fn closed(held: &Held, session: u32) {
     held.stopping().session_gone(session);
     held.at_limits().clear(session);
     held.stopping().limited().remove(&session);
+    // Closing until it is off the board: its program's end meanwhile is the close's (#10641).
+    held.stopping().closing().insert(session);
     held.stopping().cancelled().remove(&session);
     let acts = held
         .stopping()
@@ -1631,6 +1682,9 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         cancel_ends(held, session);
         return;
     }
+    if tell && goes_on_waiting(held, session) {
+        return;
+    }
     // The chat that asked for it, where it is a task: read before its record goes.
     let asker = held
         .chats()
@@ -1670,6 +1724,58 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         crate::dispatched::told_or_settled(held, asker);
     }
     held.tell_stop(session, StopPhase::Stopped);
+}
+
+/// **Stops task `session`, which waits on its request, and leaves it waiting** (#10641): its
+/// program is ended and its conversation kept, as a hibernation ends it, the chat that asked is
+/// told that a tell starts it again and which tasks below it ended with it, and the window that
+/// it is stopping no more, its tab kept. False, with the task to be closed as any other is, where
+/// the person chose Close now, where nothing could resume it, or where its host did not hibernate
+/// it: **it is stopping until it sleeps**, so the stop goes on with all it held.
+fn goes_on_waiting(held: &Held, session: u32) -> bool {
+    if held.stopping().closing().contains(&session)
+        || !crate::dispatched::may_sleep_on(held, session)
+    {
+        return false;
+    }
+    // One that slept already had no program to stop: nobody is told of it a second time.
+    let stopped_now = held.hibernated().of(session).is_none() && {
+        held.stopping().resting().insert(session);
+        match held.hibernate_chat_stopped(session) {
+            Ok(()) => true,
+            // It came to rest, or its program ended, as this was decided.
+            Err(_) if held.hibernated().of(session).is_some() => false,
+            Err(why) => {
+                held.stopping().resting().remove(&session);
+                tracing::warn!("purlis: waiting task {session} is closed by its stop ({why:?})");
+                return false;
+            }
+        }
+    };
+    let below = {
+        let _deciding = held.chats().deciding();
+        // The person pressed Close now as its program ended: it is closed.
+        if held.stopping().closing().contains(&session) {
+            held.stopping().resting().remove(&session);
+            return false;
+        }
+        held.stopping().left(session);
+        held.at_limits().clear(session);
+        held.stopping().limited().remove(&session);
+        let acts = held
+            .stopping()
+            .stops()
+            .forget(session, |chat| facts_of(held, chat));
+        held.stopping().resting().remove(&session);
+        held.stopping().pend(acts);
+        held.stopping().take_ended_below(session)
+    };
+    if stopped_now || !below.is_empty() {
+        crate::dispatched::program_stopped(held, session, below);
+    }
+    held.stops_carry_on();
+    held.tell_stop(session, StopPhase::StillWaiting);
+    true
 }
 
 /// **A cancel's turn is over** (#1459): the task sent its report, or its turn ended without

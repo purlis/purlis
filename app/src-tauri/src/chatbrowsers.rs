@@ -5763,6 +5763,7 @@ pub fn allowed_always(
             level: sandbox::grant::Level::You.word().to_owned(),
             at,
             chat: held.chats().recorded_chat(session).map(|chat| chat.name),
+            rest: Default::default(),
         },
     ) {
         // The Allow stands, and is audited; only the Granted list's "when" is lost.
@@ -6170,6 +6171,7 @@ fn sites_kept(
                     level: level.word().to_owned(),
                     at,
                     chat: chat.clone(),
+                    rest: Default::default(),
                 },
             ) {
                 // The Allow stands, and is audited; only the Granted list's "when" is lost.

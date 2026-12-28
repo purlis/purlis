@@ -20,6 +20,7 @@ import {
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, Shown } from "./home";
+import { untilPageOpened } from "./page.testkit";
 import { Phone } from "./Phone";
 import {
   FOOTER,
@@ -83,10 +84,7 @@ async function openOrderPage(keys: Keys) {
   row.focus();
   await untilFocused(() => row, "the chat's row");
   await keys.keyboard("{Enter}");
-  await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: "Order page" }),
-    "the chat opens with the keyboard on its heading",
-  );
+  await untilPageOpened("Order page");
   await keys.tab();
   await untilFocused(
     () => screen.getByRole("button", { name: /^1 task\b/ }),

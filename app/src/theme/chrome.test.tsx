@@ -77,7 +77,9 @@ import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
 import { PairPhone } from "../settings/PairPhone";
 import { RemovePhone } from "../settings/phones";
-import { DiscardHeldRunner, RemovePool } from "../settings/pools";
+import { DiscardHeldRunner } from "../settings/DiscardHeldRunner";
+import { DiscardFoundConversations, RemoveOlderRunner } from "../settings/OlderRunners";
+import { RemovePool } from "../settings/pools";
 import { ForgetPoolDialog } from "../poolsetup/ForgetPool";
 import { LetRunnerGo } from "../KeptRunnerNotice";
 import { RemoveIdentity } from "../AgentIdentityTab";
@@ -1479,15 +1481,46 @@ const DIALOGS: Opened[] = [
   },
   {
     name: "discarding a held runner's conversations",
-    file: "settings/pools.tsx",
+    file: "settings/DiscardHeldRunner.tsx",
     open: async () =>
       render(
         <DiscardHeldRunner name="builds-old" ask="first" onGoOn={nothing} onCancel={nothing} />,
       ),
   },
   {
+    name: "removing an older runner by hand (#10184)",
+    file: "settings/OlderRunners.tsx",
+    open: async () =>
+      render(
+        <RemoveOlderRunner
+          pool="builds"
+          older={{
+            runner: "builds-old",
+            standing: { state: "draining", chats: 0 },
+            left: ["a stash in alpha"],
+          }}
+          onGo={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
+    name: "removing an older runner whose home holds conversations, asked again (#10184)",
+    file: "settings/OlderRunners.tsx",
+    open: async () =>
+      render(
+        <DiscardFoundConversations
+          runner="builds-old"
+          work={false}
+          unread={null}
+          onGo={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
     name: "discarding a held runner's conversations, asked again",
-    file: "settings/pools.tsx",
+    file: "settings/DiscardHeldRunner.tsx",
     open: async () =>
       render(
         <DiscardHeldRunner name="builds-old" ask="again" onGoOn={nothing} onCancel={nothing} />,

@@ -127,6 +127,15 @@ export interface Snapshot {
   projects?: Project[];
   /** The computer's name, as the person named it there (protocol 1.4). */
   home_name?: string;
+  /** What the home takes this phone's signature by (protocol 1.10). */
+  approves?: Approves;
+}
+
+/** What the home holds of this phone's keys for approvals, each named by its hash. */
+export interface Approves {
+  with: { approval_key: { key: string } } | { old_key: { until: number } } | { nothing: object };
+  /** The new key that waits for the person's press at the computer. */
+  waiting?: string;
 }
 
 /** A chat that finished a turn and waits for the person. */
@@ -208,7 +217,9 @@ export type Outcome =
   | { gone: object }
   | { too_old: object }
   | { refused: { why: string } }
-  | { not_known: object };
+  | { not_known: object }
+  /** The home has no key it may take this phone's signature by, and why (protocol 1.10). */
+  | { no_approval_key: { is: "missing" | "retired" | "past_its_day"; why: string } };
 
 export interface Acted {
   class: "done" | "nothing_done" | "not_known";

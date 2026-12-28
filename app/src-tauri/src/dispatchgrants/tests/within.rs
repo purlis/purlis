@@ -951,6 +951,7 @@ fn the_table_says_which_workspace_each_grant_holds_in_and_why_one_covers_nothing
                 any: false,
                 workspace: workspace.to_owned(),
                 seen: 0,
+                rest: Default::default(),
             },
         )
         .expect("kept");
@@ -964,6 +965,7 @@ fn the_table_says_which_workspace_each_grant_holds_in_and_why_one_covers_nothing
             any: true,
             workspace: "web".to_owned(),
             seen: 0,
+            rest: Default::default(),
         },
     )
     .expect("kept");

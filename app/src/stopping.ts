@@ -8,7 +8,7 @@
  * The core holds the truth (`stopping.rs`): it gives a chat another chat started one short turn
  * to write what it did, ends it, and tells the chat that asked. The window is told each step on
  * `chat-stop`, says the chat is stopping while it is, and takes its tab away when it has ended
- * (`onStopped`).
+ * (`onStopped`). A task that still waits on its request keeps its tab (#10641).
  */
 import { useEffect, useRef, useState } from "react";
 import { listen } from "./here";
@@ -53,17 +53,15 @@ export function useStopping(
         stopping: how(was.plane === plane ? was.stopping : NOTHING_STOPPING),
       }));
     void (async () => {
-      /** The chats a step said have ended, which an older snapshot must not put back. */
-      const ended = new Set<number>();
+      /** The chats a step said are stopping no more, which an older snapshot must not put back. */
+      const over = new Set<number>();
       try {
         const unlisten = await listen<ChatStop>("chat-stop", (event) => {
           const step = event.payload;
           if (gone || step.plane !== plane) return;
           fold((was) => stepped(was, step));
-          if (step.phase === "stopped") {
-            ended.add(step.session);
-            told.current(step.session);
-          }
+          if (step.phase !== "stopping") over.add(step.session);
+          if (step.phase === "stopped") told.current(step.session);
         });
         if (gone) unlisten();
         else stop = unlisten;
@@ -73,7 +71,7 @@ export function useStopping(
       try {
         const now = await commands.stoppingChats(plane);
         if (gone || now.status !== "ok" || !Array.isArray(now.data)) return;
-        const still = now.data.filter((session) => !ended.has(session));
+        const still = now.data.filter((session) => !over.has(session));
         fold((was) => new Set([...was, ...still]));
       } catch {
         // Nothing to start from; the steps still arrive.

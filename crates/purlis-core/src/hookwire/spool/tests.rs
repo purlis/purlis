@@ -2658,3 +2658,18 @@ fn a_tool_line_heard_live_with_its_digest_is_known_in_its_spooled_copy_without_o
 
     assert_eq!(tools(&drained_running(&spool, 12)), Vec::new());
 }
+
+#[test]
+fn a_drain_keeps_every_field_a_newer_build_put_in_the_keys() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let token = issued(&spool, 4);
+    append(&spool, 4, &token, &call(4, "a")).expect("spooled");
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&keys_of(&spool), &[]);
+    std::fs::write(spool.join(KEYS), newer.to_string()).expect("the newer build's");
+
+    assert_eq!(tools(&drained(&spool)), [(4, 1, "a".to_owned())]);
+
+    newer["keys"][0]["drained"] = 1.into();
+    assert_eq!(keys_of(&spool), newer);
+}
