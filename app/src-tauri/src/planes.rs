@@ -3946,7 +3946,7 @@ impl MachineStore {
     /// Pins or unpins a project, or one of its workspaces, in the machine store.
     ///
     /// **This one refuses rather than shrugging**, unlike [`Planes`]' `remember` and
-    /// `record_approval`, and the difference is who is waiting. Those two are charter's own bookkeeping
+    /// `approving`, and the difference is who is waiting. Those two are charter's own bookkeeping
     /// on a path the operator is already walking; this is a button they just pressed, and a
     /// pin that silently did not happen is a control that does not work. So the store's own
     /// sentence travels back — including the one a machine with no store gives
