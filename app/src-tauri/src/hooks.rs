@@ -3240,62 +3240,19 @@ impl Hooks {
         by: purlis_core::harness::asks::Answerer,
     ) -> Result<Option<purlis_core::harness::hooked::lapsed::Late>, String> {
         use purlis_core::eventlog::stops::{AskAnswered, Stop};
-        use purlis_core::harness::asks::Refused;
         let id: purlis_core::harness::asks::AskId = ask.parse()?;
-        let chat = session.to_string();
         let now = std::time::Instant::now();
-        // R-229: the ask's group, read from the ask before it is answered and held no more.
-        let group = self.group_of(&id, now);
-        let answered = match self.asks.answer(&chat, &id, option, by, now) {
-            Ok(applied) => {
-                crate::chatlog::record(
-                    self,
-                    session,
-                    Stop::AskAnswered(AskAnswered::applied(group, &applied)),
-                );
-                Ok(None)
-            }
-            Err(refused @ (Refused::TimedOut | Refused::Unknown)) => {
-                // Past its deadline but not yet seen so: it lapses now, and is answered so.
-                self.asks.time_out(now);
-                match self.asks.answer_late(&chat, &id, option, by, now) {
-                    Err(Refused::Unknown) => Err(refused),
-                    late => late.map(|late| {
-                        // A late answer is the person's answer all the same (#6007).
-                        crate::chatlog::record(
-                            self,
-                            session,
-                            Stop::AskAnswered(AskAnswered::chosen(group, &late.choice, by)),
-                        );
-                        Some(late)
-                    }),
-                }
-            }
-            Err(refused) => Err(refused),
-        };
+        let answered = self
+            .asks
+            .give(&session.to_string(), &id, option, by, now)
+            .map(|given| {
+                // A late answer is the person's answer all the same (#6007).
+                let answered = AskAnswered::chosen(given.group, &given.choice, by);
+                crate::chatlog::record(self, session, Stop::AskAnswered(answered));
+                given.late
+            });
         crate::asking::tell(&self.plane, &self.asks, &self.asks_told);
         answered.map_err(|refused| refused.to_string())
-    }
-
-    /// **The group of hook ask `id`** (R-229), read from the ask while it waits or has lapsed;
-    /// one held nowhere any more is a harness's prompt, as every ask held here is.
-    fn group_of(
-        &self,
-        id: &purlis_core::harness::asks::AskId,
-        now: std::time::Instant,
-    ) -> purlis_core::eventlog::stops::AskGroup {
-        use purlis_core::eventlog::stops::AskGroup;
-        self.asks
-            .pending(now)
-            .into_iter()
-            .chain(
-                self.asks
-                    .lapsed(now)
-                    .into_iter()
-                    .map(|lapsed| lapsed.raised),
-            )
-            .find(|raised| raised.id == *id)
-            .map_or(AskGroup::HarnessPrompt, |raised| AskGroup::of(&raised.ask))
     }
 
     /// Records every hook call this project's channel hears into `events` from now on (FD-9).

@@ -1307,6 +1307,55 @@ fn with_no_window_a_line_is_not_taken_an_ask_is_refused_and_a_permission_ask_is_
     assert!(held.is_none());
 }
 
+/// What holds permission asks in a home, each chat it was asked to hold one of counted.
+fn a_home_holding(relaying: &Relaying) -> Arc<Mutex<Vec<u32>>> {
+    let held: Arc<Mutex<Vec<u32>>> = Arc::default();
+    relaying.holding_with({
+        let held = Arc::clone(&held);
+        Box::new(move |asked| {
+            held.lock().unwrap().push(asked.chat);
+            let (chosen, answered) = mpsc::channel();
+            chosen.send(allow()).expect("nobody let go of it");
+            HeldHere::Held(Waiting {
+                answered,
+                until: Duration::from_secs(60),
+                left: Box::new(|_| {}),
+            })
+        })
+    });
+    held
+}
+
+/// #10619: with no window the project's home holds the ask, and the option chosen there is the
+/// hook's.
+#[test]
+fn a_permission_ask_no_window_takes_is_held_in_the_home() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let held = a_home_holding(&relaying);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+
+    let waiting = (host.permission)(asked(3)).expect("held");
+
+    assert_eq!(waiting.answered.try_recv(), Ok(allow()));
+    assert_eq!(*held.lock().unwrap(), [3]);
+}
+
+/// #10619: one decider, never two. An ask a window took is that window's, also where it will not
+/// hold it.
+#[test]
+fn a_permission_ask_a_window_took_is_not_held_in_the_home_too() {
+    let relaying = Relaying::new(Box::new(|_, _| true));
+    let held = a_home_holding(&relaying);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || (host.permission)(asked(3)).is_none());
+    std::thread::sleep(Duration::from_millis(200));
+
+    relaying.let_go();
+
+    assert!(asking.join().expect("answered"), "no option, at once");
+    assert!(held.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_line_still_waiting_when_the_window_is_let_go_of_is_answered_as_unheard() {
     let relaying = Relaying::new(Box::new(|_, _| true));

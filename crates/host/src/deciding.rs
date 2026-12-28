@@ -53,6 +53,10 @@ pub trait Decider: Send + Sync + 'static {
     /// What the window tells of its chats, kept from now; answers what the home holds that the
     /// window should too, or why nothing was kept, in a sentence.
     fn told(&self, facts: Value) -> Result<Value, String>;
+    /// What the home holds of open chat `number` (#10619); none for one it was not told of.
+    fn chat(&self, _number: u32) -> Option<Value> {
+        None
+    }
     /// The channel admitted `line` of chat `number`.
     fn heard(&self, number: u32, line: &Value);
     /// Chat `number` moved on the board.

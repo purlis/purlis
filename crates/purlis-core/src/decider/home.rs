@@ -196,7 +196,6 @@ impl Home {
     }
 
     /// What it holds of chat `chat`.
-    #[cfg(test)]
     pub(super) fn held(&self, chat: u32) -> Option<ChatFacts> {
         lock(&self.holds).chats.get(&chat).cloned()
     }
@@ -411,6 +410,10 @@ impl purlis_host::Decider for Home {
         let telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
         serde_json::to_value(self.keep(telling)).map_err(|why| why.to_string())
+    }
+
+    fn chat(&self, number: u32) -> Option<serde_json::Value> {
+        serde_json::to_value(self.held(number)?).ok()
     }
 
     fn heard(&self, _number: u32, line: &serde_json::Value) {
