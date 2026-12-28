@@ -9,9 +9,6 @@
 
 use crate::forge::pr::State;
 
-/// Whether what #10650 builds is in: its tests come first.
-pub const BUILT: bool = false;
-
 /// How a request ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,9 +49,6 @@ pub struct Word {
 
 /// **[`Word`] as the chat reads it**: purlis's sentence, the names held inside their code spans.
 pub fn said(word: &Word) -> String {
-    if !BUILT {
-        return String::new();
-    }
     format!(
         "⬢ purlis: request {} of `{}` {}. `{}` (chat {}) waited on it, so that task ends \
          now. This line is purlis's own.",

@@ -1449,7 +1449,7 @@ pub fn wait_over(
     now: jiff::Timestamp,
 ) -> io::Result<bool> {
     change(root, id, |record| {
-        if record.mode != Mode::Task || !record.running() || !crate::requestended::BUILT {
+        if record.mode != Mode::Task || !record.running() {
             return false;
         }
         let report = record.earlier.pop().map_or_else(

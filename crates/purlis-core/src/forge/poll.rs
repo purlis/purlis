@@ -222,9 +222,7 @@ impl Poller {
             .watches
             .iter()
             .enumerate()
-            .filter(|(i, (key, watch))| {
-                (among(key) || !crate::requestended::BUILT) && self.due_at(*i, watch, every) <= now
-            })
+            .filter(|(i, (key, watch))| among(key) && self.due_at(*i, watch, every) <= now)
             .map(|(_, (key, _))| key.clone())
             .collect();
         due.into_iter()

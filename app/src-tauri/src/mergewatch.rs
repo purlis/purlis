@@ -245,9 +245,6 @@ impl MergeWatches {
     /// listed or none, and read while no window is shown. Nothing for a project let go of, or
     /// held again since under another token.
     pub(crate) fn waiting(&self, plane: &Path, token: u64, clones: BTreeSet<CloneAt>) {
-        if !purlis_core::requestended::BUILT {
-            return;
-        }
         let before = {
             let mut inner = lock(&self.inner);
             if inner.holders.get(plane) != Some(&token) {

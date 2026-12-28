@@ -93,9 +93,6 @@ impl Reader {
         waiting: Vec<(Arc<dyn Waiting>, Waits)>,
         confirm: &dyn Fn(u64) -> Result<State, ForgeError>,
     ) -> u32 {
-        if !requestended::BUILT {
-            return 0;
-        }
         let named: BTreeSet<u64> = {
             let mut repos = lock(&self.repos);
             let listed = repos.entry(key.clone()).or_default();
@@ -215,9 +212,6 @@ pub(crate) fn told_later(held: &Held) {
 
 /// Tells the merge watch what waits in `held` now.
 pub(crate) fn told_now(held: &Held) {
-    if !requestended::BUILT {
-        return;
-    }
     let told = held.requests_told();
     // Held to the end, so two threads tell in the order they read.
     let tells = lock(&told.tells);
@@ -249,9 +243,6 @@ pub(crate) fn told_now(held: &Held) {
 /// that turn's report. The chat that asked is told, where it is open. Not one the person is
 /// stopping, one being cancelled, nor as purlis quits: those end or keep it themselves.
 fn ended(held: &Held, one: &Waits, path: &str, how: How) {
-    if !requestended::BUILT {
-        return;
-    }
     let (from, in_a_turn) = {
         // Under the lock a report is taken under: one it sends meanwhile lands first, or after.
         let _deciding = held.chats().deciding();

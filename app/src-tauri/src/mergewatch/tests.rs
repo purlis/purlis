@@ -1000,32 +1000,29 @@ fn while_hidden_only_a_repo_a_task_waits_on_is_read_at_the_background_pace() {
     };
     bench.shown.store(false, Ordering::SeqCst);
     bench.watches.focus(MergeFocus::Hidden);
-    let until_due = |at: u64| {
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        while bench.clock.waiting_for() != [at] {
-            assert!(
-                std::time::Instant::now() < until,
-                "{:?}",
-                bench.clock.waiting_for()
-            );
-            std::thread::sleep(Duration::from_millis(2));
+    // What the watch did shows once it waits again, so each wait it begins is a time to look.
+    let until = |holds: &dyn Fn() -> bool| loop {
+        let begun = bench.clock.waits_begun();
+        if holds() {
+            break;
         }
+        bench.clock.until_waiting(begun + 1);
     };
-    until_due(u64::MAX);
+    let nothing_due = || bench.clock.waiting_for() == [u64::MAX];
+    let something_due = || matches!(bench.clock.waiting_for()[..], [at] if at != u64::MAX);
+    until(&nothing_due);
     assert_eq!(bench.fake.count(), 0, "nothing is read while hidden");
 
     waits(&["site"]);
+    until(&something_due);
     // Its first read comes within an interval, and then one an interval.
     bench.clock.advance(15 * MINUTE);
     let read = || -> Vec<String> { bench.fake.sent().into_iter().map(|s| s.path).collect() };
-    let until = std::time::Instant::now() + Duration::from_secs(20);
-    while read().is_empty() && std::time::Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    assert!(!read().is_empty() && read().iter().all(|path| path == "acme/site"));
+    until(&|| !read().is_empty());
+    assert!(read().iter().all(|path| path == "acme/site"));
 
     waits(&[]);
-    until_due(u64::MAX);
+    until(&nothing_due);
     assert_eq!(
         bench
             .watches

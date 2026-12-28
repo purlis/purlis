@@ -2897,9 +2897,6 @@ impl Ledger {
     /// ended, at once where it is `asleep` or at rest, and where a turn of it is under way, as
     /// that turn ends. Answers whether one is.
     pub fn wait_over(&mut self, task: u32, seen: Seen, asleep: bool) -> bool {
-        if !crate::requestended::BUILT {
-            return false;
-        }
         let in_a_turn = !asleep && seen.heard && !seen.ended && !seen.turn_ended();
         let entry = self.tasks.entry(task).or_default();
         entry.end = Some(End::Reported);

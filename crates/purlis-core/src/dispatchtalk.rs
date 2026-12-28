@@ -2086,9 +2086,6 @@ impl Talk {
     /// ended** (#10650): handed to its next turn as purlis's other words are. The note that the
     /// task's program had stopped goes, since no message can start it again.
     pub fn request_ended_word(&mut self, chat: u32, word: crate::requestended::Word) {
-        if !crate::requestended::BUILT {
-            return;
-        }
         self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
         let number = NETWORK_NUMBERS + self.network;
         let said = self.person.entry(chat).or_default();

@@ -323,14 +323,12 @@ impl Hidden {
 
     /// Holds the test until the watch waits for `at` and nothing else: what it read is done with.
     fn until_due_at(&self, at: u64) {
-        let until = std::time::Instant::now() + Duration::from_secs(20);
-        while self.clock.waiting_for() != [at] {
-            assert!(
-                std::time::Instant::now() < until,
-                "it waits for {:?}, not {at}",
-                self.clock.waiting_for()
-            );
-            std::thread::sleep(Duration::from_millis(2));
+        loop {
+            let begun = self.clock.waits_begun();
+            if self.clock.waiting_for() == [at] {
+                break;
+            }
+            self.clock.until_waiting(begun + 1);
         }
     }
 
