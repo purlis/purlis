@@ -53,35 +53,33 @@ forwards a merge only where your committed `[policy]` names `guards.merge` itsel
 other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `guards.merge` key,
 it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
 merge through its own forge route (REST, GraphQL, the merge queue and GitLab's merge, and so
-`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through unless it may delete
-a head that is not the chat's (next), and `log` writes one line to the chat's enforcement log (the
+`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through only where the
+head is the chat's, or its task's (next), and `log` writes one line to the chat's enforcement log (the
 chat and the repo, never the request); under `enforce` it is still a held act the window asks you
-about. **A merge that may delete a head the chat does not own is held for your press** under `log`
-and `off` too (#7848; ADR 0128, amended 2026-12-05). The route reads the pull request's head from
-the forge first, and holds the merge when either of these is true:
+about. **A merge of a head that is not the chat's is held for your press** under `log` and `off`
+too, whether the forge deletes the head once merged or keeps it (#7848, #10651; ADR 0128, amended
+2026-12-05). The route reads the pull request's head from the forge first, and carries the merge
+only when all of these are true:
 
-- the forge may delete the head once merged (GitHub's *Automatically delete head branches*,
-  GitLab's merge request flags, or the merge itself asking to remove the source branch), and the
-  chat did not push the head itself, nor did a task it dispatched, running or ended (its direct
-  parent only: same workspace and persona, on the branch purlis cut for the task, after the
-  task's push through the route; #9745);
-- the forge does not say whether it will delete the head, and the head is not the chat's, or its
-  task's, as above.
+- the merge is pinned to the head the forge has now;
+- the chat pushed that head itself through its route, or a task it dispatched did, running or
+  ended (its direct parent only: same workspace and persona, on the branch purlis cut for the
+  task; #9745). A task you dispatched from the chat's tab is not the chat's, and with
+  `lineage = "deny"` only the chat's own heads are;
+- the branch has not moved since that push, and purlis's record of it reads;
+- the head is a branch of the same repo that neither purlis nor the forge protects.
 
-The same read names the request's number and the branch it merges into. A merge whose read does
+So a head you or a colleague pushed, or one the chat may push only by your Allow, always waits for
+you. The same read names the request's number and the branch it merges into. A merge whose read does
 not say them, or is not answered within 10 seconds, is held, whoever owns the head.
 
-A head the chat owns is carried only at the tip the forge says now, and only when the merge is
-pinned to that very tip. So on a repo with *Automatically delete head branches* on, a chat's
-merge of another chat's pull request waits for your press, and so does one of its grandchild's.
-**A chat may merge the pull request of a task it dispatched that is still running**, and the forge
+So a chat's merge of another chat's pull request waits for your press, and so does one of its
+grandchild's. **A chat may merge the pull request of a task it dispatched that is still running**, and the forge
 then deletes the branch under the task; it still can't push to that branch until the task has
 ended. Under `log` and `off`, the answer a chat gets to a merge held by these rules names the one
 that held it. A chat that itself runs on a runner or an SSH host has every merge held for your
 press, whatever `guards.merge` says; a task may run on either and its parent on this machine
-merges it. A merge of the chat's own head, or of a head the forge says it keeps
-(and the merge does not ask it to delete), goes through as before. **A merge or an enqueue goes
-through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
+merges it. **A merge or an enqueue goes through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
 a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
 `enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's
 merge its `sha`, each a whole commit id of 40 or 64 hex digits. The pin is read from the bytes the

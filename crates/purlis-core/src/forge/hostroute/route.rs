@@ -327,8 +327,9 @@ fn proxy(run: &Run<'_>, id: &ChatId, repos: &[AllowedRepo]) -> ForgeProxy {
         record,
     );
     let counted_in = run.root.to_path_buf();
-    // No merge stance is given, so every merge is a held act, and the desktop's.
+    // Every merge is a held act, and the desktop's, whatever the project's policy says (#10651).
     ForgeProxy::new(Box::new(Shared(credentials)), Box::new(objects))
+        .with_merge_stance(Arc::new(crate::forge::mergestance::HoldAway))
         .with_refusals(Box::new(move |chat, refused| {
             crate::enforcement::write_line(
                 &counted_in,
