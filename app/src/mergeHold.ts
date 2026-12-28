@@ -31,6 +31,14 @@ export function performingOf(ask: Shown): string | undefined {
   return ask.answer.via === "merge-hold" ? (ask.answer.performing ?? undefined) : undefined;
 }
 
+/** What Merge says while the request is read again, before it asks once more: nothing is merged
+ *  yet (#10789). */
+export const CHECKING = "Checking…";
+
+/** **What the Merge that acts says while it is at the forge**, by the act its label names: the
+ *  core says Enqueue where the request joins a merge queue. */
+export const mergingSaid = (label: string) => (label === "Enqueue" ? "Enqueueing…" : "Merging…");
+
 /**
  * **A held merge read again before Merge asks once more** (Q248): the question to ask once
  * more, of what the forge says now; or why it can't be asked. Neither where the request moved

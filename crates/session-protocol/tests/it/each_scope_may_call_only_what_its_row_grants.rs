@@ -296,6 +296,11 @@ fn every_command() -> Vec<Command> {
         Command::Board {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // What a held project's chats are answered from in the home: the window's alone (1.130).
+        Command::TellHome {
+            project: "01J9PRJCT00000000000000000".into(),
+            facts: serde_json::json!({}),
+        },
         // A browser driven for a chat: the window's alone (1.11).
         Command::Browse {
             program: CHAT.into(),
@@ -714,6 +719,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "record",
             "board_moved",
             "board",
+            "tell_home",
             "browse",
             "programs_of",
             "quit",

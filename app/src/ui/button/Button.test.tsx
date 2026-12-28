@@ -7,10 +7,10 @@
  * browser (`Button.stories.tsx`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { drawnWith } from "../../cascade.testkit";
 import { Menu, MenuItem, MenuTrigger, MenuWords } from "../menu/Menu";
 import { PopoverDialog, PopoverTrigger } from "../popover/Popover";
@@ -22,6 +22,7 @@ import {
   ButtonRow,
   IconButton,
   ToggleButton,
+  WORKING,
   type ButtonVariant,
 } from "./Button";
 
@@ -794,5 +795,148 @@ describe("a button drawn inline", () => {
       </Button>
     );
     expect([plain, primary, ghost]).toHaveLength(3);
+  });
+});
+
+/**
+ * **A button at work** (#10789): a press is seen at once, on the button pressed, which keeps its
+ * size and the focus and takes no second press.
+ */
+describe("a button at work", () => {
+  /** A press that ends when it is told to. */
+  function slow() {
+    let end: () => void = () => undefined;
+    const press = vi.fn(
+      () =>
+        new Promise<void>((done) => {
+          end = done;
+        }),
+    );
+    return { press, end: () => end() };
+  }
+
+  it("is pending while the promise its press returned is out, and takes no second press", async () => {
+    const user = userEvent.setup();
+    const { press, end } = slow();
+    render(<Button onPress={press}>Save</Button>);
+    const button = screen.getByRole("button");
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveFocus();
+    await user.click(button);
+    await user.keyboard("{Enter} ");
+    expect(press).toHaveBeenCalledTimes(1);
+    await act(async () => end());
+    expect(button).not.toHaveAttribute("aria-busy");
+    expect(button.querySelector(".spinning")).toBeNull();
+    await user.click(button);
+    expect(press).toHaveBeenCalledTimes(2);
+  });
+
+  it("is drawn in its own colours, not faded as an unavailable one is", async () => {
+    render(
+      <>
+        <Button variant="primary" pending pendingSays="Pushing…">
+          Push the branch
+        </Button>
+        <Button unavailable>Cancel</Button>
+      </>,
+    );
+    const work = screen.getByRole("button", { name: "Pushing…" });
+    await userEvent.hover(work);
+    expect(work).toHaveAttribute("aria-disabled", "true");
+    expect(work).not.toHaveAttribute("data-disabled");
+    expect(work).not.toHaveAttribute("data-hovered");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("data-disabled", "true");
+  });
+
+  it("is not pending after a press that returns nothing", async () => {
+    render(<Button onPress={() => undefined}>Save</Button>);
+    await userEvent.click(screen.getByRole("button"));
+    expect(screen.getByRole("button")).not.toHaveAttribute("aria-busy");
+  });
+
+  it("is pending while its owner says so, and says that it works", () => {
+    const pressed = vi.fn();
+    const { rerender } = render(<Button onPress={pressed}>Save</Button>);
+    rerender(
+      <Button onPress={pressed} pending>
+        Save
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: /^Save/ });
+    expect(button).toHaveTextContent(/^Save$/);
+    expect(within(button).getByRole("progressbar", { name: WORKING })).toBeTruthy();
+    fireEvent.click(button);
+    expect(pressed).not.toHaveBeenCalled();
+  });
+
+  it("says what is under way in its own words, and is never named by the words it keeps room for", () => {
+    const { rerender } = render(<Button pendingSays="Pushing…">Push the branch</Button>);
+    const button = screen.getByRole("button", { name: "Push the branch" });
+    expect(button).toHaveTextContent(/^Push the branch$/);
+    // The room of the other words is there both ways, so its size is one.
+    expect(button.querySelector('[data-text="Pushing…"]')).not.toBeNull();
+    rerender(
+      <Button pendingSays="Pushing…" pending>
+        Push the branch
+      </Button>,
+    );
+    expect(button).toHaveAccessibleName("Pushing…");
+    expect(button).toHaveTextContent(/^Pushing…$/);
+    expect(button.querySelector('[data-text="Push the branch"]')).not.toBeNull();
+  });
+
+  it("draws the mark in its icon's place, a grant's lock and an icon button's icon included", () => {
+    render(
+      <>
+        <Button icon={<svg data-testid="own" />} pending>
+          Save
+        </Button>
+        <Button variant="grants" pending>
+          Allow
+        </Button>
+        <IconButton icon={<svg data-testid="own" />} aria-label="Send" pending />
+      </>,
+    );
+    expect(screen.queryByTestId("own")).toBeNull();
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.querySelectorAll('[data-part="icon"]')).toHaveLength(1);
+      expect(button.querySelector(".spinning")).not.toBeNull();
+    }
+    expect(screen.getByRole("button", { name: `Send ${WORKING}` })).toBeTruthy();
+  });
+
+  it("stays its form's submit button, and sends nothing", async () => {
+    const sent = vi.fn((event: FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={sent}>
+        <input aria-label="Name" />
+        <Button type="submit" pending>
+          Add
+        </Button>
+      </form>,
+    );
+    expect(screen.getByRole("button")).toHaveAttribute("type", "submit");
+    await userEvent.type(screen.getByRole("textbox"), "x{Enter}");
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("beside it, an unavailable button keeps the focus, takes no press and does not say it works", async () => {
+    const pressed = vi.fn();
+    render(
+      <Button unavailable onPress={pressed}>
+        Don&apos;t
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Don't" });
+    await userEvent.click(button);
+    expect(pressed).not.toHaveBeenCalled();
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toHaveAttribute("aria-busy");
   });
 });

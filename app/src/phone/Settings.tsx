@@ -11,6 +11,8 @@
  *   showing them all together is #10097.
  * - **A computer not linked now is not told it was removed**, so the words say to remove this
  *   phone there too.
+ * - **What this phone approves with** stands under the computers: with Face ID or Touch ID, why it is
+ *   reading only, or the step to a new key (`Approvals.tsx`, ADR 0136 as amended 2026-12-26).
  * - **Nothing is drawn of notifications or of quiet on this phone** until the phone has
  *   notifications (#9767): a switch here would do nothing.
  */
@@ -21,6 +23,8 @@ import { Card } from "../ui/card/Card";
 import { Fact, Facts } from "../ui/card/Facts";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { Select } from "../ui/select/Select";
+import { hasKeyStep, KeyStep, ReadsOnly, unlockName } from "./Approvals";
+import type { Approval, ApprovalWays } from "./home";
 import { lookOf, LOOKS, type Look } from "./look";
 import { oneLine } from "./said";
 
@@ -88,7 +92,7 @@ export function removalSaid(removal: Removal, name: string): string {
     case "unconfirmed":
       return `This phone forgot ${name}, but it didn't confirm it removed this phone. ${THERE_TOO}`;
     case "declined":
-      return "Your phone wasn't unlocked, so the pairing stays.";
+      return "The removal wasn't confirmed on this phone, so the pairing stays.";
     case "failed":
       return "The pairing wasn't removed. Try again.";
   }
@@ -118,13 +122,21 @@ function standingSaid(standing: Standing, now: number): string {
   }
 }
 
-/** What removing `leaving`, called `called`, will do, said before it is done. */
-function leavingSaid(leaving: PairedComputer, called: string, others: number): string {
+/** What removing `leaving`, called `called`, will do, said before it is done. A phone that is reading
+ *  only can't sign its own removal, so its computer is not told. */
+function leavingSaid(
+  leaving: PairedComputer,
+  called: string,
+  others: number,
+  readsOnly: boolean,
+): string {
   const name = others === 0 ? "your computer" : called;
   const reached = leaving.standing.is === "reached";
   return [
     reached
-      ? `This phone forgets ${name}, and ${name} removes this phone.`
+      ? readsOnly
+        ? `This phone forgets ${name}. It is reading only, so remove this phone there too, under Settings, Phones, Paired phones.`
+        : `This phone forgets ${name}, and ${name} removes this phone.`
       : `This phone forgets ${name}. It isn't linked to it now, so remove this phone there too, under Settings, Phones, Paired phones.`,
     others === 0
       ? "To use it again, pair it again."
@@ -144,6 +156,8 @@ export function PhoneSettings({
   onLook,
   version,
   protocol,
+  approval,
+  ways,
 }: {
   /** In the order they were paired. */
   computers: readonly PairedComputer[];
@@ -158,6 +172,9 @@ export function PhoneSettings({
   /** The app's version and its client protocol's, where the app has said them. */
   version?: string;
   protocol?: string;
+  /** What this phone approves with on the computer whose chats it shows. */
+  approval?: Approval;
+  ways?: ApprovalWays;
 }) {
   const id = useId();
   const now = useNow();
@@ -212,6 +229,24 @@ export function PhoneSettings({
             : "You can pair another computer too. This version shows one computer's chats at a time, and stays on this one."}
         </p>
       </section>
+      {approval !== undefined && (
+        <section aria-labelledby={`${id}-approvals`}>
+          <h3 id={`${id}-approvals`} className="phone-group-name ui-text-label">
+            Approvals
+          </h3>
+          <Card>
+            {approval.reads_only !== undefined ? (
+              <ReadsOnly approval={approval} ways={ways} />
+            ) : hasKeyStep(approval) ? (
+              <KeyStep approval={approval} ways={ways} />
+            ) : (
+              <p className="phone-line ui-text-body">
+                {`This phone approves with ${unlockName(approval)}.`}
+              </p>
+            )}
+          </Card>
+        </section>
+      )}
       <section aria-labelledby={`${id}-look`}>
         <h3 id={`${id}-look`} className="phone-group-name ui-text-label">
           Look
@@ -255,7 +290,14 @@ export function PhoneSettings({
         }
         initialFocus="cancel"
         description={
-          asking === undefined ? "" : leavingSaid(asking, nameOf(asking), computers.length - 1)
+          asking === undefined
+            ? ""
+            : leavingSaid(
+                asking,
+                nameOf(asking),
+                computers.length - 1,
+                approval?.reads_only !== undefined,
+              )
         }
         main={{
           children: "Remove pairing",

@@ -161,12 +161,12 @@ pub trait Compose: Send + Sync + 'static {
         }
     }
 
-    /// **Told that `process`, a chat's program, uses the route `kept` opens again**
-    /// ([`Beside::keeps_its_route`]), as it is first kept past this host (#10603): between this
-    /// host's crash and the next one's start only that program runs, and a sweep by another purlis
-    /// is to leave its route. Blocking.
-    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
-        let _ = (kept, process);
+    /// **Told that `process`, the program of a chat of the project at `project`, uses the route
+    /// `kept` opens again** ([`Beside::keeps_its_route`]), as it is first kept past this host
+    /// (#10603): between this host's crash and the next one's start only that program runs, and a
+    /// sweep by another purlis is to leave its route. Blocking.
+    fn notes_who_uses_its_route(&self, project: &Path, kept: &serde_json::Value, process: u32) {
+        let _ = (project, kept, process);
     }
 
     /// **Removes what routes of ended chats left on disk** (#10465), once this host has taken back
@@ -799,6 +799,9 @@ struct Inner {
     confine: Box<dyn Confine>,
     run: Box<dyn Run>,
     save: std::sync::OnceLock<Box<dyn Save>>,
+    /// What answers a held project's chats' quick questions here (#10617): nothing until the
+    /// binary gives one ([`Hosting::deciding_with`]).
+    decide: OnceLock<Box<dyn crate::Decide>>,
     hear: Box<dyn Hear>,
     /// What starts a browser (#2012).
     browsers: Box<dyn Browsers>,
@@ -1597,6 +1600,7 @@ impl Hosting {
                 confine: Box::new(confine),
                 run: Box::new(run),
                 save: std::sync::OnceLock::new(),
+                decide: OnceLock::new(),
                 hear: Box::new(hear),
                 browsers: Box::new(NoBrowsers),
                 record: OnceLock::new(),
@@ -1644,6 +1648,14 @@ impl Hosting {
     /// host serves; a host given none refuses to save.
     pub fn saving_with(self, save: impl Save) -> Hosting {
         let _ = self.inner.save.set(Box::new(save));
+        self
+    }
+
+    /// **A host that answers its chats' quick questions itself, with `decide`** (#10617, ADR
+    /// 0134): asked before the window is. Said once, before the host serves; a host given none
+    /// hands every question to the window.
+    pub fn deciding_with(self, decide: impl crate::Decide) -> Hosting {
+        let _ = self.inner.decide.set(Box::new(decide));
         self
     }
 
@@ -2842,6 +2854,14 @@ impl Hosting {
             Ok(channel) => {
                 if let Some(channel) = &channel {
                     channel.windows_linked(self.windows_linked_now());
+                    if let Some(decider) = self
+                        .inner
+                        .decide
+                        .get()
+                        .and_then(|decide| decide.open(&at.project, &at.path))
+                    {
+                        channel.decides_with(decider);
+                    }
                 }
                 channel
             }
@@ -5822,6 +5842,17 @@ impl session::Host for Hosting {
                 }
                 Ok(Answer::Done)
             }
+            Command::TellHome { project, facts } => match self.held_channel(&project, peer)? {
+                Some(channel) => channel
+                    .home_told(facts)
+                    .map(Answer::HomeHolds)
+                    .map_err(|why| Refusal {
+                        code: session::NOT_ALLOWED.into(),
+                        why,
+                        data: None,
+                    }),
+                None => Ok(Answer::HomeHolds(serde_json::Value::Null)),
+            },
             Command::Board { project } => match self.held_channel(&project, peer)? {
                 Some(channel) => channel.board().map(Answer::Board).map_err(|why| Refusal {
                     code: session::TOO_LARGE.into(),
@@ -7002,7 +7033,7 @@ mod an_answer_at_work {
     #[tokio::test]
     async fn an_ask_taken_for_a_phone_whose_key_was_retired_before_the_hand_over_is_the_windows_again()
      {
-        use crate::phones::{HeldKey, PhoneRecord, words_of};
+        use crate::phones::{Gave, HeldKey, PhoneRecord, words_of};
         use purlis_client_protocol::{KeyIs, Unlock};
         let folder = tempfile::tempdir().unwrap();
         let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
@@ -7017,6 +7048,7 @@ mod an_answer_at_work {
                 unlock: Unlock::Face,
             },
             waiting: None,
+            gave: Gave::default(),
             paired_at: 5,
             last_seen: None,
         };

@@ -2650,6 +2650,8 @@ mod tests {
                 branch: "topic".to_owned(),
                 oid: "1".repeat(40),
                 deletes_on_merge: Some(false),
+                number: Some(1),
+                base_ref: Some("main".to_owned()),
             })
         }
     }

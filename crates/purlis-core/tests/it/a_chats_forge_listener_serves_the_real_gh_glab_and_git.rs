@@ -205,7 +205,8 @@ impl ObjectRepo for AsksTheForge {
         _port: u16,
         pull: PullRef<'_>,
     ) -> Option<PullHead> {
-        const HEAD: &str = "headRefName headRefOid headRepository { nameWithOwner } \
+        const HEAD: &str = "number baseRefName headRefName headRefOid \
+            headRepository { nameWithOwner } \
             repository { deleteBranchOnMerge }";
         if kind != Kind::GitHub {
             return None;
@@ -237,6 +238,8 @@ impl ObjectRepo for AsksTheForge {
             branch: answer["headRefName"].as_str()?.to_owned(),
             oid: answer["headRefOid"].as_str()?.to_owned(),
             deletes_on_merge: answer["repository"]["deleteBranchOnMerge"].as_bool(),
+            number: answer["number"].as_u64(),
+            base_ref: answer["baseRefName"].as_str().map(str::to_owned),
         })
     }
 }

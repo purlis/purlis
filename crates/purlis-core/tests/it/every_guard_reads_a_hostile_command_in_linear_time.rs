@@ -58,6 +58,40 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("ls >f x; echo $(ls 2>&1 y) z\n", b)),
         ),
         (
+            // Each brace that expands is looked up among the redirections of its command
+            // (#10768).
+            "many redirections before many braces of one command",
+            Box::new(|b| format!(": {}{}\n", ">f ".repeat(b / 6), "{a,b} ".repeat(b / 12))),
+        ),
+        // What xargs hands a find or a package runner: each word that may start a command was
+        // read with all the words after it (#10768).
+        (
+            "many words xargs places in one find",
+            Box::new(|b| format!("echo x | xargs -I% find {}", fill("% a % ", b))),
+        ),
+        (
+            "a package runner's many options before a word xargs places",
+            Box::new(|b| format!("echo x | xargs -I% yarn {}%", fill("-a b ", b))),
+        ),
+        (
+            "a package runner's many options before the words xargs appends",
+            Box::new(|b| format!("echo x | xargs yarn {}c", fill("-a b ", b))),
+        ),
+        (
+            "a chain of package runners that xargs appends to",
+            Box::new(|b| format!("echo x | xargs {}c", fill("npx ", b))),
+        ),
+        (
+            "gits told to write a file a variable names, among many words",
+            Box::new(|b| {
+                format!(
+                    "T=/e; echo {}; {}",
+                    fill("w ", b / 2),
+                    fill("git log --output=$T/a; ", b / 2)
+                )
+            }),
+        ),
+        (
             // Every word of a program that is no reader is opened from the place (#8627).
             "a long place in the state folder before many words",
             Box::new(|b| {
@@ -1373,11 +1407,22 @@ impl Ground {
     /// ([`shellseg::large_texts_read_cold`]). The gate has to let `cmd` through: a refusal ends
     /// the verdict before every arm has read it, so its count would hold only the first few.
     fn cold_readings(&self, asked: Asked, cmd: &str, mode: &str) -> shellseg::ColdReadings {
-        let (refused, read) = self.on_a_thread_of_its_own(asked, cmd, mode, |verdict| {
-            (verdict(), shellseg::large_texts_read_cold())
-        });
+        let (refused, read) = self.refusal_and_cold_readings(asked, cmd, mode);
         assert_eq!(refused, None, "{asked:?}, {mode}: {cmd:.60}");
         read
+    }
+
+    /// Why the gate refuses `cmd` asked from `asked` in `mode`, or none, and what the arms it
+    /// asked on the way there read of large texts from the start.
+    fn refusal_and_cold_readings(
+        &self,
+        asked: Asked,
+        cmd: &str,
+        mode: &str,
+    ) -> (Option<String>, shellseg::ColdReadings) {
+        self.on_a_thread_of_its_own(asked, cmd, mode, |verdict| {
+            (verdict(), shellseg::large_texts_read_cold())
+        })
     }
 
     /// `around` on a new thread, handed the whole verdict on `cmd` asked from `asked` in `mode`:
@@ -1989,6 +2034,82 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// How many large texts the gate reads from the start before the branch guard refuses a commit
+/// message that leaves a quote open, asked in a project, in each of [`MODES`]: with a `#` in its
+/// body, then without one. Exact, as [`COLD_READINGS`] is, and the same at both sizes.
+const COLD_READINGS_BEFORE_AN_OPEN_QUOTE: [(usize, usize); 2] = [(5, 3), (5, 3)];
+
+/// **A commit message that leaves a quote open costs no text a second reading in a project
+/// either** (#10333). [`ordinary_lines`] asks it only outside one: in a project the branch guard
+/// refuses it, so no arm after that guard reads it. The arms up to there still do, and a slow
+/// refusal is as late for the hook as a slow pass.
+#[test]
+fn a_commit_message_that_leaves_a_quote_open_is_refused_in_a_project_on_one_reading_of_each_text() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let mut wrong = Vec::new();
+    for bytes in [SMALL, SMALL * GROWTH] {
+        let [_, _, (_, _, hashed)] = ordinary_lines(true, bytes);
+        let [_, _, (_, _, plain)] = ordinary_lines(false, bytes);
+        for (mode, counts) in MODES.into_iter().zip(COLD_READINGS_BEFORE_AN_OPEN_QUOTE) {
+            for (cmd, count) in [(&hashed, counts.0), (&plain, counts.1)] {
+                let (refused, read) =
+                    ground.refusal_and_cold_readings(Asked::InTheProject, cmd, mode);
+                let at = format!("{mode}, {} KB", cmd.len() / 1024);
+                let refused = refused.unwrap_or_default();
+                if !refused.contains("a quote in it is never closed") {
+                    wrong.push(format!("{at}: not the open quote's refusal: {refused:?}"));
+                }
+                if (read.read, read.again) != (count, 0) {
+                    wrong.push(format!(
+                        "{at}: {} texts read from the start and {} of them again, not {count} \
+                         and none",
+                        read.read, read.again
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A paragraph of a commit message whose double quotes all close and whose one apostrophe does
+/// not.
+const APOSTROPHE_PARAGRAPH: &str = "The guard didn't read \"eval\" as bash does (see #917), so \
+                                    `echo \"$(date)\"` was refused.\n\n";
+
+/// **A commit message is refused as one that leaves a quote open for its quotes, never for its
+/// size** (#10333). Its body is read as commands too, as bash 3.2 may run it (#7131), and there
+/// the apostrophe of a "didn't" opens a quote that the next one closes: an odd count of them is
+/// refused at a hundred bytes and an even count is let through at 64 KB. Repeating a paragraph
+/// to reach a size changes that count, which reads as a cut-off between two sizes.
+#[test]
+fn a_commit_message_is_refused_for_an_open_quote_by_its_quotes_and_never_by_its_size() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let mut wrong = Vec::new();
+    for bytes in [0, 2 * SMALL, SMALL * GROWTH - 1024] {
+        let even = (bytes / APOSTROPHE_PARAGRAPH.len()).max(2) & !1;
+        for (count, open) in [(even, false), (even - 1, true)] {
+            let body = APOSTROPHE_PARAGRAPH.repeat(count);
+            let cmd = format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\"");
+            let (refused, _) =
+                ground.refusal_and_cold_readings(Asked::InTheProject, &cmd, MODES[0]);
+            let as_expected = match &refused {
+                Some(why) => open && why.contains("a quote in it is never closed"),
+                None => !open,
+            };
+            if !as_expected {
+                wrong.push(format!(
+                    "{count} apostrophes, {} bytes: {refused:?}",
+                    cmd.len()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The most the whole verdict on one command may take in an optimised build. The Bash hook's
 /// budget is five seconds (`purlis-cli`'s `BASH_BUDGET`), three of which a merge may wait on
 /// the session host; this is half of the two left. Measured on the slowest shape here (#1355),
@@ -2103,6 +2224,131 @@ fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_bu
         "whole verdicts over {WHOLE_VERDICT:?} that no issue names:\n{}",
         unknown.join("\n")
     );
+}
+
+/// What `xargs` hands a `find` or a package runner is read in time proportional to the line
+/// (#10768): each word that may start a command was read with all the words after it. Asked of
+/// the word reading alone, at 4 KB and 16 KB, on this thread's CPU, where the square is
+/// unmistakable already.
+#[test]
+fn what_xargs_hands_a_find_or_a_runner_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    let mut wrong = Vec::new();
+    for (shape, line) in [
+        (
+            "many placed words of one find",
+            (|b: usize| format!("echo x | xargs -I% find {}", fill("% ", b)))
+                as fn(usize) -> String,
+        ),
+        ("many placed words of one find, each before a word", |b| {
+            format!("echo x | xargs -I% find {}", fill("% a ", b))
+        }),
+        ("a runner's many options before a placed word", |b| {
+            format!("echo x | xargs -I% yarn {}%", fill("-a b ", b))
+        }),
+        ("a runner's many options before an appended word", |b| {
+            format!("echo x | xargs yarn {}c", fill("-a b ", b))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = line(bytes);
+            (0..2)
+                .map(|_| {
+                    let began = on_the_cpu();
+                    std::hint::black_box(purlis_core::shellexpand::readings(&cmd));
+                    on_the_cpu().saturating_sub(began)
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(4 * 1024), time(16 * 1024));
+        if t_large >= t_small * 10 + Duration::from_millis(100) {
+            wrong.push(format!(
+                "{shape}: 4 KB took {t_small:?}, 16 KB took {t_large:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A chain of runners that `xargs` appends to, each handing the next its words, is read in time
+/// proportional to the line (#10768). Asked of the reading of `xargs` alone, on a thread with room
+/// for a reading that goes a level deeper for each runner.
+#[test]
+fn a_chain_of_runners_that_xargs_appends_to_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    let mut wrong = Vec::new();
+    for (shape, runner) in [
+        ("a chain of package runners", "npx "),
+        (
+            "a chain of programs that set up an environment",
+            "poetry run ",
+        ),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = format!("echo x | xargs {}c", fill(runner, bytes));
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn(move || {
+                    let began = on_the_cpu();
+                    std::hint::black_box(purlis_core::shellexpand::with_xargs_words_filled(&cmd));
+                    on_the_cpu().saturating_sub(began)
+                })
+                .expect("a thread")
+                .join()
+                .expect("the reading's thread")
+        };
+        let (t_small, t_large) = (time(8 * 1024), time(32 * 1024));
+        if t_large >= t_small * 8 + Duration::from_millis(100) {
+            wrong.push(format!(
+                "{shape}: 8 KB took {t_small:?}, 32 KB took {t_large:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The branch folder's one-writer guard reads what each git on a line may write in time
+/// proportional to the line (#10768): the whole line was read again for each git told to write a
+/// file, and for each one `xargs` runs. Asked of that guard alone, at 64 KB and 256 KB, past the
+/// caps a hook holds a command to, because each step of the square is quick: at the caps the rest
+/// of the reading hides it.
+#[test]
+fn what_each_git_on_a_line_may_write_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().display().to_string();
+    let cwd = dir.path().join("w").display().to_string();
+    let mut wrong = Vec::new();
+    for (shape, line) in [
+        (
+            "many gits told to write a file a variable names",
+            (|b: usize| {
+                format!(
+                    "T=/e; echo {}; {}",
+                    fill("w ", b / 2),
+                    fill("git log --output=$T/a; ", b / 2)
+                )
+            }) as fn(usize) -> String,
+        ),
+        ("many gits that xargs runs", |b| {
+            fill("x|xargs git log; ", b / 2)
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = line(bytes);
+            let began = on_the_cpu();
+            std::hint::black_box(purlis_core::branchgit::branch_write(&cmd, &cwd, &root));
+            on_the_cpu().saturating_sub(began)
+        };
+        let (t_small, t_large) = (time(64 * 1024), time(256 * 1024));
+        if t_large >= t_small * 8 + Duration::from_millis(100) {
+            wrong.push(format!(
+                "{shape}: 64 KB took {t_small:?}, 256 KB took {t_large:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A repository whose every tracked path is one the sandbox denies, `files` of them: what the

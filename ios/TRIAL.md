@@ -57,7 +57,7 @@ Nothing in them rules the app out. Apple decides each case.
 - **2.1(a), the demo.** A demo mode in place of a demo account needs Apple's approval beforehand, and
   must show the app's "full features and functionality". A fixed inbox is not enough.
 - **4.2, more than a website.** The app must go beyond "a repackaged website". Its own layout, the
-  key and unlock, the QR scan and notifications are what answer this.
+  key and Face ID, the QR scan and notifications are what answer this.
 - **4.2.3(i), works on its own.** The app needs purlis on a computer. The demo is the answer, and
   this is the main risk.
 - **2.5.2, no code from elsewhere.** The trial meets it: the page is served from the bundle, the web

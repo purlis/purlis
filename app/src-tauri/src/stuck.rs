@@ -64,6 +64,18 @@ pub struct ChatNoticed {
     /// **The last process of this chat's its runner ended for want of memory** (#10429): its pane
     /// says which in a Notice, until it is dismissed or the chat closes. One per chat.
     pub memory_ended: Option<MemoryEndedShown>,
+    /// **The disk this task works on is almost full** (#9010, `crate::taskdisk`): said on its row
+    /// and in a Notice on its pane, until the disk has room again. Only a task is told of it.
+    pub disk_full: Option<DiskFullShown>,
+}
+
+/// **A task's disk that is almost full** (#9010), as its row and its Notice show it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct DiskFullShown {
+    /// The line, in purlis's words ([`purlis_core::taskdisk::in_window`]).
+    pub said: String,
+    /// When purlis found it so: another fall is another Notice.
+    pub at: String,
 }
 
 /// **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
@@ -224,6 +236,8 @@ struct Said {
     undeclared: Option<UndeclaredProgram>,
     /// The last process of its ended for want of memory (#10429).
     memory_ended: Option<MemoryEndedShown>,
+    /// Its disk, where that is almost full (#9010).
+    disk_full: Option<DiskFullShown>,
 }
 
 /// How long a turn's timer sleeps at most before it looks at the clock again: the machine's
@@ -423,6 +437,23 @@ impl Noticed {
             let times = said.memory_ended.as_ref().map_or(0, |last| last.times);
             said.memory_ended = Some(MemoryEndedShown::of(ended, times.saturating_add(1)));
         });
+    }
+
+    /// **Task `chat`'s disk is almost full** (#9010), or none where it has room again: the window
+    /// is told where that changed.
+    pub fn disk_full(&self, chat: u32, full: Option<DiskFullShown>) {
+        self.tell_if_changed(chat, |said| said.disk_full = full);
+    }
+
+    /// Task `old` is now `new`: what the window says of its disk goes with it.
+    pub fn disk_followed(&self, old: u32, new: u32) {
+        let full = held_lock(&self.said)
+            .get(&old)
+            .and_then(|said| said.disk_full.clone());
+        if full.is_some() {
+            self.disk_full(old, None);
+            self.disk_full(new, full);
+        }
     }
 
     /// **The watcher said the project moved on disk** (#10010), or the person allowed a persona's
@@ -669,6 +700,7 @@ impl Noticed {
             lock_unread: said.lock_unread.values().cloned().collect(),
             undeclared: said.undeclared.clone(),
             memory_ended: said.memory_ended.clone(),
+            disk_full: said.disk_full.clone(),
         }
     }
 

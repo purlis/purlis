@@ -31,8 +31,8 @@ tidy() {
 xcodebuild -version >/dev/null 2>&1 ||
   stop "Xcode is not the selected developer folder. See: xcode-select -p"
 
-echo "The launch screen's script, and the page's own rules"
-node --test launch-ground.test.mjs page.test.mjs
+echo "The launch screen's script, the page's own rules, and what an approval asks for"
+node --test launch-ground.test.mjs page.test.mjs approvals.test.mjs
 
 echo "The bridge's Rust"
 PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin" cargo test --locked -p purlis-phone-bridge

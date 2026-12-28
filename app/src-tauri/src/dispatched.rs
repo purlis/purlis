@@ -142,6 +142,8 @@ pub struct Tasks {
     not_reopened: Mutex<HashMap<String, String>>,
     /// What is heard of each task, for its quiet notes (#1981).
     quiet: crate::silence::Quiet,
+    /// The tasks whose disk is almost full, as told (#9010).
+    disks: crate::taskdisk::Disks,
     /// The project's running dispatch records, read again only once the store has changed
     /// (#3932): what a turn's roster finds tasks orphaned by a restart in.
     running: Mutex<purlis_core::dispatchrecord::Running>,
@@ -206,6 +208,11 @@ impl Tasks {
     /// What is heard of each task, for its quiet notes (#1981).
     pub(crate) fn quiet(&self) -> &crate::silence::Quiet {
         &self.quiet
+    }
+
+    /// The tasks whose disk is almost full, as told (#9010).
+    pub(crate) fn disks(&self) -> &crate::taskdisk::Disks {
+        &self.disks
     }
 
     /// What `each` makes of the running dispatch records of the project at `root` asked for by
@@ -2232,6 +2239,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
             purlis_core::dispatchliveness::Did::SentANote,
             SystemTime::now(),
         );
+        held.hooks().home().changed();
     }
     if kind == Kind::Question {
         // Its row says whom it is asking from now (#1484): no hook reports a question. The row
@@ -4836,6 +4844,7 @@ fn reopen_settled(held: &Held, session: u32, ended: bool) {
 /// waits on it looks again.
 pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
     held.tasks().quiet().forget(chat);
+    crate::taskdisk::forget(held, chat);
     if let Some((asker, _)) = &task_of {
         crate::turnfeed::task_closed(held, chat, *asker);
     }
@@ -4868,6 +4877,7 @@ pub fn followed(held: &Held, old: u32, new: u32) {
         purlis_core::dispatchqueue::moved(socket, old, new);
     }
     held.tasks().ledger().followed(old, new);
+    crate::taskdisk::followed(held, old, new);
     crate::turnfeed::task_followed(held, old, new);
     // A cancel under way goes on, as a cancel of the new run (#1459).
     crate::stopping::cancel_followed(held, old, new);

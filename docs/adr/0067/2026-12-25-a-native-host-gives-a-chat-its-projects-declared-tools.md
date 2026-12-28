@@ -50,9 +50,8 @@ its owner installed, so a chat there ran the machine's Node, whatever the projec
    The later-code names are let through in `data` and `cache`, as they are where cargo unpacks
    crates, because a tool's archive may ship them and mise clones some tools' builders into its
    cache. The look at a turn's end knows a link in the project that leads into any persona's `mise/`,
-   as it knows one into cargo's folders (amended 2026-12-23). **Only the desktop app takes that look,
-   for the chats it runs itself.** No chat on a runner or a native host is looked at (#10542), so there
-   neither such a link nor any other name that arrives is told.
+   as it knows one into cargo's folders (amended 2026-12-23). The host that runs the chat takes that
+   look (amended 2026-12-27, #10542).
 4. **Only the machine's own mise**, found on its `PATH`: outside every folder the chat writes, owned
    by root or by the account itself, with neither it nor its folder writable by anyone else. The compile cache asks that the
    owner cannot write its program either; this does not, because mise's own installer leaves it so,

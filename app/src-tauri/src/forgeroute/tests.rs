@@ -5565,6 +5565,8 @@ fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outco
                 branch: "task/work".to_owned(),
                 oid: "1".repeat(40),
                 deletes_on_merge: Some(true),
+                number: Some(7),
+                base_ref: Some("main".to_owned()),
             })
         }
     }
