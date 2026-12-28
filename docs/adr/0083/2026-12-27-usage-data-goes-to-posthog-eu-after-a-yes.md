@@ -35,8 +35,9 @@ It answers three questions, and an event that serves none of them is not collect
 
 ## The answer
 
-- **Nothing is kept or sent before the yes.** At the yes, a milestone that has already happened is
-  noted on the device as passed, and is never sent.
+- **Nothing is kept or sent before the yes.** At the yes, and each time purlis starts under
+  it, a milestone that may have happened unrecorded is noted on the device as passed, and is never
+  sent.
 - **It is asked once, as a choice of its own.** Someone new answers it beside the choices about
   reports. Someone who already answered those gets one Inbox Notice, and their earlier answers are
   never read as a yes to this.

@@ -17,8 +17,8 @@
 //! - **Without a yes nothing is kept and nothing leaves.** No answer, an answer that cannot be
 //!   read, a no, `DO_NOT_TRACK`, a yes to other [`Terms`] and a build with no recipient are all
 //!   the same to [`UsageData::record`] and [`UsageData::send_due`]: [`Sends`] says which.
-//! - **Once per device means once.** What was recorded, or had happened at the yes, is noted and
-//!   never told again: not after a no and another yes, and not under a new ID.
+//! - **Once per device means once.** What was recorded, or had happened at the yes or when purlis
+//!   next followed under it, is noted and never told again: not after a no and another yes, and not under a new ID.
 //! - **The ID is random, made on the yes, and replaced after 13 months.** The one replaced is kept
 //!   for as long as what was sent under it can exist, so the person can ask for that to be
 //!   deleted; it is never sent. **No send holds two IDs, and no event is sent under one and then
@@ -34,7 +34,8 @@
 //!   2026-12-28, #10806). Only what stops a repeat stays: the no, what was told or passed, and the
 //!   day of the last send. The deleted IDs are handed back once, and kept nowhere.
 //! - **A clock that is wrong for a while loses nothing that was sent.** The sent list and the
-//!   previous IDs are deleted by age only once they have been too old for a day.
+//!   previous IDs are deleted by age only once they have been too old for a day. A clock that is
+//!   behind the day the ID was made sends nothing.
 //! - **What a newer build wrote is kept**, and is sent by none that would lose some of it.
 
 pub mod fact;
@@ -111,8 +112,8 @@ pub struct Host {
 pub struct UsageData {
     dir: PathBuf,
     host: Host,
-    /// When this one last recorded a fact or looked for a due send. None before it did: purlis has
-    /// just opened.
+    /// When purlis was last known to be awake: by a look for a due send, or by the fact that ended
+    /// a sleep. None before either: purlis has just opened.
     awake_at: Mutex<Option<Timestamp>>,
 }
 
@@ -217,7 +218,7 @@ impl UsageData {
     /// sent under them deleted too. They are kept nowhere, so it is the one time they are told.
     pub fn say_no(&self, now: Timestamp) -> io::Result<Vec<Uuid>> {
         let _held = kept::lock(&self.dir)?;
-        let was = kept::read(&self.dir);
+        let was = kept::read(&self.dir)?;
         // The no first: whatever fails after it, nothing more is kept or sent.
         kept::write(
             &self.dir,
@@ -237,7 +238,9 @@ impl UsageData {
                 ..Kept::default()
             },
         )?;
-        kept::delete_sent(&self.dir)?;
+        // One that will not go is no reason to lose the IDs: it is shown no more, and the next look
+        // or the next no deletes it.
+        let _ = kept::delete_sent(&self.dir);
         Ok(was
             .previous
             .into_iter()
@@ -289,7 +292,11 @@ impl UsageData {
             },
             now,
         )?;
-        self.is_awake(now);
+        // Only what ended a sleep: another fact would hide from the next look that purlis slept
+        // for less than that since the last one.
+        if !was_awake {
+            self.note_awake(now);
+        }
         Ok(kept.unwrap_or(false))
     }
 
@@ -313,17 +320,18 @@ impl UsageData {
                     bytes: request.body.clone(),
                     outcome: Outcome::NoAnswer,
                 };
-                let mut list = kept::read_sent(&self.dir);
-                list.sent.push(Entry::Whole(sent.clone()));
-                kept::write_sent(&self.dir, &list)?;
                 Ok(Some((request, events, sent)))
             },
             now,
         )?;
-        self.is_awake(now);
+        self.note_awake(now);
         let Some((request, events, sent)) = due.flatten() else {
             return Ok(None);
         };
+        // The day has had its send by now, so whatever stops this one makes no second.
+        if !self.list(&sent, &events)? {
+            return Ok(None);
+        }
         let outcome = match carrier.carry(&request) {
             Carried::Answered(200..=299) => Outcome::Taken,
             Carried::Answered(_) => Outcome::Refused,
@@ -352,6 +360,21 @@ impl UsageData {
         Ok(Some(outcome))
     }
 
+    /// Lists `sent`, which holds `events` and has not left yet. Answers false, and lists nothing,
+    /// where a no was given since it was made.
+    fn list(&self, sent: &Sent, events: &[Event]) -> io::Result<bool> {
+        self.change(|kept| {
+            let wait = can_send(kept);
+            if self.sends(kept) != Sends::Yes || !events.iter().all(|one| wait.contains(one)) {
+                return Ok(false);
+            }
+            let mut list = kept::read_sent(&self.dir)?;
+            list.sent.push(Entry::Whole(sent.clone()));
+            kept::write_sent(&self.dir, &list)?;
+            Ok(true)
+        })
+    }
+
     /// Changes the entry of the sent list that is `sent`, if it is there: a no given meanwhile
     /// deleted it, and makes no list again.
     fn change_listed(
@@ -360,7 +383,7 @@ impl UsageData {
         change: impl FnOnce(&mut SentList, usize),
     ) -> io::Result<()> {
         self.change(|_| {
-            let mut list = kept::read_sent(&self.dir);
+            let mut list = kept::read_sent(&self.dir)?;
             let listed = list
                 .sent
                 .iter()
@@ -375,7 +398,7 @@ impl UsageData {
 
     /// What there is to show the person now. Changes nothing.
     pub fn standing(&self, now: Timestamp) -> io::Result<Standing> {
-        let mut kept = kept::read(&self.dir);
+        let mut kept = kept::read(&self.dir)?;
         let sends = self.sends(&kept);
         let today = day(now);
         drop_waited(&mut kept, today);
@@ -383,7 +406,7 @@ impl UsageData {
         let sent = match kept.answer {
             // Deleted with the no, or about to be.
             Some(Answer { yes: false, .. }) => Vec::new(),
-            _ => kept::read_sent(&self.dir).sent,
+            _ => kept::read_sent(&self.dir)?.sent,
         };
         Ok(Standing {
             sends,
@@ -422,7 +445,7 @@ impl UsageData {
         }
     }
 
-    /// Whether purlis has been awake since it last recorded a fact or looked for a due send.
+    /// Whether purlis has been awake since it was last known to be.
     fn was_awake(&self, now: Timestamp) -> bool {
         self.awake_at
             .lock()
@@ -431,7 +454,7 @@ impl UsageData {
     }
 
     /// Notes that purlis is awake `now`: once what came due in a sleep waits again, and is kept so.
-    fn is_awake(&self, now: Timestamp) {
+    fn note_awake(&self, now: Timestamp) {
         *self.awake_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(now);
     }
 
@@ -453,28 +476,29 @@ impl UsageData {
     /// Whether a send leaves now. If so it is noted before it does, so that a crash in the middle
     /// of one never makes a second that day.
     fn is_due(&self, kept: &mut Kept, was_awake: bool, now: Timestamp) -> io::Result<bool> {
+        let today = day(now);
+        // By a clock known to be wrong, what is sent would be listed on a day it did not leave. And
+        // what a newer build has waiting is that build's to send.
+        if is_behind(kept, today) || can_send(kept).is_empty() {
+            return Ok(false);
+        }
         self.schedule(kept, now)?;
         if self.wait_again_if_back(kept, was_awake, now)?
             || kept.send_at.is_none_or(|due| now < due)
         {
             return Ok(false);
         }
-        let today = day(now);
         kept.last_send = Some(today);
         kept.send_at = None;
         if let Some(held) = &mut kept.id {
-            held.sent = Some(today);
+            held.sent = held.sent.max(Some(today));
         }
         Ok(true)
     }
 
-    /// Draws when the next send is due, if something waits and none is drawn: at random within a
-    /// day of now, or of the start of the first day that can have one.
+    /// Draws when the next send is due, if none is drawn: at random within a day of now, or of the
+    /// start of the first day that can have one.
     fn schedule(&self, kept: &mut Kept, now: Timestamp) -> io::Result<()> {
-        if can_send(kept).is_empty() {
-            kept.send_at = None;
-            return Ok(());
-        }
         let today = day(now);
         let tomorrow = today.tomorrow().map_err(io::Error::other)?;
         // Tomorrow has had its send where the clock was set back over midnight since. A day further
@@ -499,11 +523,11 @@ impl UsageData {
     /// Deletes from the files what is not to be in them, whatever the answer is: a yes that is
     /// paused keeps nothing longer than one that stands. Touches no file where nothing is.
     fn forget_old(&self, now: Timestamp) -> io::Result<()> {
-        let mut left = kept::read(&self.dir);
+        let mut left = kept::read(&self.dir)?;
         let was = left.clone();
-        let list = self.forget(&mut left, now);
+        let list = self.forget(&mut left, now)?;
         if left != was || list.is_some() || !kept::unfinished(&self.dir).is_empty() {
-            self.change(|kept| match self.forget(kept, now) {
+            self.change(|kept| match self.forget(kept, now)? {
                 Some(list) if list.sent.is_empty() => kept::delete_sent(&self.dir),
                 Some(list) => kept::write_sent(&self.dir, &list),
                 None => Ok(()),
@@ -517,30 +541,36 @@ impl UsageData {
     ///
     /// What waits goes at once: it must not leave. What was sent and the IDs it was sent under go
     /// only once they have been too old for [`OLD_FOR`], because a clock that is years ahead for
-    /// one look would otherwise take all of them.
-    fn forget(&self, kept: &mut Kept, now: Timestamp) -> Option<SentList> {
+    /// one look would otherwise take all of them. And only what was too old when that began: such a
+    /// look may be the one that ends it.
+    fn forget(&self, kept: &mut Kept, now: Timestamp) -> io::Result<Option<SentList>> {
         let today = day(now);
         drop_waited(kept, today);
         if matches!(kept.answer, Some(Answer { yes: false, .. })) {
             // A no that was interrupted before it deleted the list.
-            return kept::has_sent(&self.dir).then(SentList::default);
+            return Ok(kept::has_sent(&self.dir).then(SentList::default));
         }
-        let mut list = kept::read_sent(&self.dir);
-        let old_sends = list.sent.iter().any(|one| send_is_old(one, today));
-        if !old_sends && !kept.previous.iter().any(|held| id_is_old(held, today)) {
+        let mut list = kept::read_sent(&self.dir)?;
+        let any_old = |kept: &Kept, list: &SentList| {
+            list.sent.iter().any(|one| send_is_old(one, today))
+                || kept.previous.iter().any(|held| id_is_old(held, today))
+        };
+        if !any_old(kept, &list) {
             kept.old_since = None;
-            return None;
+            return Ok(None);
         }
         // Found by a clock that was further ahead than this one: found now.
         let since = kept.old_since.filter(|since| *since <= now).unwrap_or(now);
         if now.duration_since(since) < OLD_FOR {
             kept.old_since = Some(since);
-            return None;
+            return Ok(None);
         }
-        kept.old_since = None;
-        kept.previous.retain(|held| !id_is_old(held, today));
-        list.sent.retain(|one| !send_is_old(one, today));
-        old_sends.then_some(list)
+        let then = day(since);
+        let listed = list.sent.len();
+        kept.previous.retain(|held| !id_is_old(held, then));
+        list.sent.retain(|one| !send_is_old(one, then));
+        kept.old_since = any_old(kept, &list).then_some(now);
+        Ok((list.sent.len() < listed).then_some(list))
     }
 
     /// Drops what has waited too long, and replaces an ID that is missing or 13 months old, where
@@ -552,9 +582,27 @@ impl UsageData {
             return Ok(());
         }
         if let Some(held) = &mut kept.id {
-            // Made by a clock that was ahead: its months run from today.
-            held.made = held.made.min(today);
-            if today >= held.made.saturating_add(ID_MONTHS.months()) {
+            if held.made <= today {
+                held.ahead_since = None;
+            } else {
+                let since = held
+                    .ahead_since
+                    .filter(|since| *since <= now)
+                    .unwrap_or(now);
+                held.ahead_since = Some(since);
+                if OLD_FOR <= now.duration_since(since) {
+                    // It was made by a clock that was ahead: its months run from when that was seen.
+                    held.made = day(since);
+                    held.ahead_since = None;
+                }
+            }
+            // Again, now that it is known which days are to come.
+            drop_waited(kept, today);
+            if kept
+                .id
+                .as_ref()
+                .is_some_and(|held| held.made.saturating_add(ID_MONTHS.months()) <= today)
+            {
                 retire(kept);
             }
         }
@@ -563,6 +611,7 @@ impl UsageData {
                 id: self.random_id()?,
                 made: today,
                 sent: None,
+                ahead_since: None,
                 other: Map::new(),
             });
         }
@@ -580,7 +629,7 @@ impl UsageData {
             return Ok(None);
         };
         // Asked first with nothing held: a device without a yes gets no file, not even the lock.
-        if self.sends(&kept::read(&self.dir)) != Sends::Yes {
+        if self.sends(&kept::read(&self.dir)?) != Sends::Yes {
             return Ok(None);
         }
         self.change(|kept| {
@@ -597,7 +646,7 @@ impl UsageData {
     /// nothing.
     fn change<R>(&self, change: impl FnOnce(&mut Kept) -> io::Result<R>) -> io::Result<R> {
         let _held = kept::lock(&self.dir)?;
-        let was = kept::read(&self.dir);
+        let was = kept::read(&self.dir)?;
         let mut kept = was.clone();
         let said = change(&mut kept)?;
         if kept != was {
@@ -626,13 +675,15 @@ impl UsageData {
 fn retire(kept: &mut Kept) {
     if let Some(DeviceId {
         id,
+        made,
         sent: Some(sent),
         ..
     }) = kept.id.take()
     {
         kept.previous.push(Previous {
             id,
-            until: sent.saturating_add(SENT_EXISTS_MONTHS.months()),
+            // Nothing was sent under it before it was made, whatever a clock said.
+            until: sent.max(made).saturating_add(SENT_EXISTS_MONTHS.months()),
             other: Map::new(),
         });
     }
@@ -659,13 +710,19 @@ fn can_send(kept: &Kept) -> Vec<Event> {
         .collect()
 }
 
-/// Drops each event that has waited its days, or that a wrong clock put on a day to come. One that
-/// says no day has none it could be kept until.
+/// Whether the clock says a day before the ID was made: it is behind, or it was ahead then.
+fn is_behind(kept: &Kept, today: Date) -> bool {
+    kept.id.as_ref().is_some_and(|held| today < held.made)
+}
+
+/// Drops each event that has waited its days, or that a wrong clock put on a day to come, unless it
+/// is this clock that is wrong. One that says no day has none it could be kept until.
 fn drop_waited(kept: &mut Kept, today: Date) {
+    let behind = is_behind(kept, today);
     let oldest = today.saturating_sub(DAYS_WAITING.days());
     kept.waiting.retain(|one| {
         one.day()
-            .is_some_and(|happened| oldest < happened && happened <= today)
+            .is_some_and(|happened| oldest < happened && (behind || happened <= today))
     });
 }
 

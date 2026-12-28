@@ -10,9 +10,9 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
 use purlis_usage_data::recording::Recording;
-use purlis_usage_data::{FILE, LOCK_FILE, SENT_FILE, Terms};
+use purlis_usage_data::{FILE, LOCK_FILE, SENT_FILE, Sends, Terms};
 
-use crate::support::{ANSWERED, Rig, TERMS, at};
+use crate::support::{ANSWERED, Rig, TERMS, at, days, hours, minutes};
 
 const DAY_ONE: &str = "2026-12-27T09:00:00Z";
 
@@ -100,4 +100,62 @@ fn a_sent_list_that_outlived_a_no_is_deleted_at_the_next_look() {
     std::fs::write(rig.dir().join(SENT_FILE), "{\"version\":1,\"sent\":[]}").unwrap();
     device.send_due(&*rig.recording, at(DAY_ONE)).unwrap();
     assert!(!rig.dir().join(SENT_FILE).exists());
+}
+
+#[test]
+fn a_send_that_could_not_be_listed_does_not_leave_and_is_not_tried_again_that_day() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    // A folder where the list should be: it cannot be written.
+    std::fs::create_dir(rig.dir().join(SENT_FILE)).unwrap();
+    let due = at(DAY_ONE) + minutes(15);
+    assert!(device.send_due(&*rig.recording, due).is_err());
+    std::fs::remove_dir(rig.dir().join(SENT_FILE)).unwrap();
+
+    assert_eq!(rig.run(&device, due, hours(14)), 0);
+    assert_eq!(rig.run(&device, due + hours(14), days(2)), 1);
+    let standing = device.standing(due + days(2)).unwrap();
+    assert_eq!(standing.sent.len(), 1, "only what left is listed");
+}
+
+#[test]
+fn a_no_answers_the_ids_even_where_the_sent_list_will_not_go() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    let id = device.standing(at(DAY_ONE)).unwrap().id.unwrap();
+    std::fs::create_dir(rig.dir().join(SENT_FILE)).unwrap();
+    assert_eq!(device.say_no(at(DAY_ONE)).unwrap(), [id]);
+    assert_eq!(device.standing(at(DAY_ONE)).unwrap().sends, Sends::SaidNo);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_the_disk_will_not_give_is_an_error_and_is_not_written_over() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    assert_eq!(rig.run(&device, at(DAY_ONE), hours(1)), 1);
+    rig.forget_what_was_told();
+    let next = at(DAY_ONE) + days(1);
+    device.record(ANSWERED, next).unwrap();
+    for file in [FILE, SENT_FILE] {
+        let path = rig.dir().join(file);
+        let was = std::fs::read(&path).unwrap();
+        let mode = |mode| std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+        mode(0o000);
+        if std::fs::read(&path).is_ok() {
+            return; // Run as root, who is refused nothing.
+        }
+        let looked = device.send_due(&*rig.recording, next + minutes(15));
+        let no = (file == FILE).then(|| device.say_no(next).is_err());
+        mode(0o600);
+        assert!(looked.is_err(), "{file}");
+        assert_ne!(no, Some(false), "a no that would forget what was told");
+        assert_eq!(std::fs::read(&path).unwrap(), was, "{file}");
+    }
 }

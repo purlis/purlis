@@ -283,9 +283,16 @@ fn a_first_answer_under_do_not_track_is_never_told_later_as_the_first() {
     let now = Timestamp::now();
     let recording = Arc::new(Recording::new(TERMS));
     answer(&data(root.path(), &recording), root.path(), true, now).expect("kept");
-    // Then a chat was answered with it set, in a project that is gone now.
-    let gone = root.path().join("a-project-that-is-gone");
-    machine::update(root.path(), |store| store.remember(&gone, 1)).expect("remembered");
+    // Then a chat is answered with it set.
+    let build = Build {
+        recipient: recording.clone(),
+        about: about(),
+    };
+    let paused = open(root.path(), Some(build), true).expect("opened");
+    let fact = answered(&report(Event::Stop), Some(CONVERSATION)).unwrap();
+    assert!(!paused.record(fact, now).unwrap());
+    // What this machine knows of its projects does not read, so it may have had one.
+    std::fs::write(machine::file(root.path()), "not a store").unwrap();
 
     // purlis opens without it, follows, and hears an answer.
     let (reached, _) = channel();
@@ -354,6 +361,50 @@ fn a_send_that_is_never_answered_is_made_in_a_child_of_its_own() {
 
 mod unanswered {
     use super::*;
+
+    #[test]
+    fn a_due_send_does_not_leave_as_a_chat_is_answered() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        open(root.path(), None, false).unwrap();
+        let recording = Arc::new(Recording::new(TERMS));
+        let folder = machine::dir(root.path()).join(DIR);
+        let soon = purlis_usage_data::UsageData::at(
+            &folder,
+            purlis_usage_data::Host {
+                build: Some(Build {
+                    recipient: recording.clone(),
+                    about: about(),
+                }),
+                do_not_track: false,
+                // Due as soon as it is recorded.
+                random: Box::new(|| Ok(0)),
+            },
+        );
+        soon.say_yes(&[], Timestamp::now()).unwrap();
+        let (reached, at_the_service) = channel();
+        let (_, let_go) = channel::<()>();
+        let carrier = Box::new(Stuck { reached, let_go });
+        let tell = follow(soon, root.path(), carrier, Duration::from_secs(3600));
+        tell(answered(&report(Event::Stop), Some(CONVERSATION)).unwrap());
+        let until = Instant::now() + Duration::from_secs(30);
+        while data(root.path(), &recording)
+            .standing(Timestamp::now())
+            .unwrap()
+            .waiting
+            .is_none()
+        {
+            assert!(Instant::now() < until, "it was never kept");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            at_the_service.recv_timeout(Duration::from_secs(1)).is_err(),
+            "it left as the chat was answered"
+        );
+    }
 
     #[test]
     fn a_service_that_never_answers_holds_up_nothing_that_tells_a_fact() {

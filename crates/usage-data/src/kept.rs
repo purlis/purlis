@@ -101,6 +101,9 @@ pub(crate) struct DeviceId {
     pub id: Uuid,
     pub made: Date,
     pub sent: Option<Date>,
+    /// When `made` was first found to be a day to come, while it is: by a clock that is behind, or
+    /// because it was made by one that was ahead. Which of the two is known a day later.
+    pub ahead_since: Option<Timestamp>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -182,8 +185,8 @@ pub(crate) struct Kept {
     pub id: Option<DeviceId>,
     /// Never sent.
     pub previous: Vec<Previous>,
-    /// What is told once per device and was recorded or had already happened at the yes: words of
-    /// [`crate::Fact`]'s own. It outlasts the ID and a no, so nothing is told a second time.
+    /// What is told once per device and was recorded, or had already happened at the yes or when
+    /// purlis next followed under it: words of [`crate::Fact`]'s own. It outlasts the ID and a no, so nothing is told a second time.
     pub once: BTreeSet<String>,
     pub waiting: Vec<Entry<Event>>,
     /// When the next send is due, once something waits.
@@ -213,7 +216,7 @@ pub enum Outcome {
 /// One send: when, to whom, exactly what, and what came of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sent {
-    /// UTC, to the second. Kept on this device only.
+    /// UTC. Kept on this device only.
     pub at: Timestamp,
     /// The service it was sent to.
     pub to: String,
@@ -238,16 +241,18 @@ pub(crate) struct SentList {
     pub other: Map<String, Value>,
 }
 
-pub(crate) fn read(dir: &Path) -> Kept {
-    read_file(&dir.join(FILE)).unwrap_or_default()
+/// What is kept: nothing, where the file is missing or is not one of purlis's. An error is the
+/// disk's, and says nothing of what the file holds.
+pub(crate) fn read(dir: &Path) -> io::Result<Kept> {
+    Ok(read_file(&dir.join(FILE))?.unwrap_or_default())
 }
 
 pub(crate) fn write(dir: &Path, kept: &Kept) -> io::Result<()> {
     write_file(dir, FILE, kept)
 }
 
-pub(crate) fn read_sent(dir: &Path) -> SentList {
-    read_file(&dir.join(SENT_FILE)).unwrap_or_default()
+pub(crate) fn read_sent(dir: &Path) -> io::Result<SentList> {
+    Ok(read_file(&dir.join(SENT_FILE))?.unwrap_or_default())
 }
 
 pub(crate) fn write_sent(dir: &Path, list: &SentList) -> io::Result<()> {
@@ -298,22 +303,23 @@ pub(crate) fn unfinished(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn read_file<T: DeserializeOwned>(path: &Path) -> Option<T> {
+fn read_file<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     // A link is not followed: nothing but purlis's own plain file is an answer.
-    if !std::fs::symlink_metadata(path).ok()?.is_file() {
-        return None;
+    let mut bytes = Vec::new();
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => std::fs::File::open(path)?
+            .take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)?,
+        Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+        _ => return Ok(None),
+    };
+    if bytes.len() as u64 > MAX_BYTES {
+        return Ok(None);
     }
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take(MAX_BYTES + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    if text.len() as u64 > MAX_BYTES {
-        return None;
-    }
-    let on_disk: OnDisk<T> = serde_json::from_str(&text).ok()?;
-    (on_disk.version == VERSION).then_some(on_disk.held)
+    Ok(serde_json::from_slice(&bytes)
+        .ok()
+        .filter(|on_disk: &OnDisk<T>| on_disk.version == VERSION)
+        .map(|on_disk| on_disk.held))
 }
 
 fn write_file<T: Serialize>(dir: &Path, name: &str, held: &T) -> io::Result<()> {

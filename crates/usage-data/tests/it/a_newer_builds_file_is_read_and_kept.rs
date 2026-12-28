@@ -121,3 +121,16 @@ fn a_send_it_cannot_read_does_not_empty_the_sent_list() {
     assert_eq!(list["sent"][2], newer[1]);
     assert_eq!(list["of_the_list"], 1);
 }
+
+#[test]
+fn a_build_with_nothing_of_its_own_to_send_leaves_the_time_the_newer_one_drew() {
+    let (rig, newer) = after_a_newer_build();
+    rig.edit(FILE, |kept| {
+        kept["waiting"] = json!(newer);
+        kept["send_at"] = json!("2026-12-28T04:00:00Z");
+    });
+    let device = rig.device();
+    // Also once it is due: it is the newer build's to send.
+    assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 0);
+    assert_eq!(rig.json(FILE)["send_at"], "2026-12-28T04:00:00Z");
+}

@@ -156,7 +156,7 @@ fn a_time_drawn_for_a_day_that_has_had_its_send_is_drawn_again() {
 }
 
 #[test]
-fn what_a_clock_years_ahead_recorded_never_leaves_and_holds_nothing_up() {
+fn what_a_clock_years_ahead_recorded_never_leaves_and_holds_the_rest_up_for_a_day_at_most() {
     let rig = Rig::new();
     let device = said_yes(&rig, hours(5));
     // Recorded, and a send drawn, by a clock years ahead.
@@ -165,7 +165,10 @@ fn what_a_clock_years_ahead_recorded_never_leaves_and_holds_nothing_up() {
     rig.forget_what_was_told();
     device.record(ANSWERED, at(DAY_ONE)).unwrap();
 
-    assert_eq!(rig.run(&device, at(DAY_ONE), days(1)), 1);
+    // The clock ahead replaced the ID, whose day is to come: for a day it could be this clock that is
+    // wrong. Then it leaves within its own random day.
+    assert_eq!(rig.run(&device, at(DAY_ONE), days(1)), 0);
+    assert_eq!(rig.run(&device, at(DAY_ONE) + days(1), days(1)), 1);
     let body = &rig.recording.received()[0].body;
     assert!(body.contains("\"day\":\"2026-12-27\""), "{body}");
     assert!(!body.contains("2036"), "a day to come is no day: {body}");
@@ -253,4 +256,65 @@ fn what_is_really_too_old_is_not_shown_and_is_deleted_a_day_later() {
     device.send_due(&*rig.recording, old).unwrap();
     device.send_due(&*rig.recording, old + hours(24)).unwrap();
     assert!(!rig.on_disk().contains(&first));
+}
+
+#[test]
+fn a_clock_years_ahead_takes_only_what_was_really_too_old_already() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    let id = device.standing(at(DAY_ONE)).unwrap().id.unwrap();
+    // One send that is too old on 27 February 2028, and one that is not for months.
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 1);
+    rig.forget_what_was_told();
+    let later = at("2027-12-01T09:00:00Z");
+    device.record(ANSWERED, later).unwrap();
+    assert_eq!(rig.run(&device, later, days(2)), 1);
+
+    let now = at("2028-02-27T09:00:00Z");
+    device.send_due(&*rig.recording, now).unwrap();
+    // Within the day the first has to have been too old for.
+    device
+        .send_due(&*rig.recording, at("2036-01-01T00:00:00Z"))
+        .unwrap();
+    device.send_due(&*rig.recording, now + hours(1)).unwrap();
+
+    let standing = device.standing(now).unwrap();
+    assert_eq!(standing.sent.len(), 1);
+    assert!(standing.sent[0].at >= later);
+    assert!(standing.previous_ids.contains(&id));
+}
+
+#[test]
+fn a_clock_years_behind_for_a_while_sends_nothing_and_loses_nothing() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    assert_eq!(rig.run(&device, at(DAY_ONE), hours(1)), 1);
+    rig.forget_what_was_told();
+    let next = at(DAY_ONE) + days(1);
+    device.record(ANSWERED, next).unwrap();
+    let before = device.standing(next).unwrap();
+    assert!(before.waiting.is_some());
+
+    assert_eq!(rig.run(&device, at("2001-01-01T00:00:00Z"), hours(2)), 0);
+
+    assert_eq!(device.standing(next).unwrap(), before);
+    assert_eq!(rig.run(&device, next, hours(2)), 1);
+    assert_eq!(device.standing(next).unwrap().id, before.id);
+}
+
+#[test]
+fn a_fact_told_minutes_after_a_nap_does_not_hide_the_nap() {
+    let rig = Rig::new();
+    let device = said_yes(&rig, minutes(10));
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    device.send_due(&*rig.recording, at(DAY_ONE)).unwrap();
+    // Asleep from 09:01, due at 09:10, awake at 09:18 with a fact, and the next look is at 09:27.
+    device.record(ANSWERED, at(DAY_ONE) + minutes(18)).unwrap();
+    let look = at(DAY_ONE) + minutes(27);
+    assert_eq!(device.send_due(&*rig.recording, look).unwrap(), None);
+    assert_eq!(rig.run(&device, look + minutes(10), minutes(1)), 1);
 }

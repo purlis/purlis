@@ -2065,7 +2065,7 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
 /// folder is denied, so a copy being written is too (#10806). So is the network log, which says
 /// when this machine sent, and so that the person said yes.
 #[test]
-fn a_chat_can_neither_read_nor_write_usage_data() {
+fn a_chat_can_neither_read_nor_write_usage_data_or_the_network_log() {
     for os in [Os::Linux, Os::MacOs] {
         let (_plane, denied) = denied_with(None, os);
         let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);

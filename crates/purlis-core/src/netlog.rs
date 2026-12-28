@@ -43,7 +43,8 @@
 //! person said yes, and when this machine sent, which are not a chat's to know.
 //!
 //! **Recording never fails a call.** A line that cannot be written is dropped; the call it
-//! describes has already been made.
+//! describes has already been made. Usage data alone asks first ([`can_list`]), and is not sent
+//! where the log cannot be written to.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -111,12 +111,7 @@ fn main_number(version: &str) -> Option<u16> {
 pub fn open(config_root: &Path, build: Option<Build>, do_not_track: bool) -> io::Result<UsageData> {
     crate::machine::supported()?;
     let dir = crate::machine::private_dir(config_root)?.join(DIR);
-    crate::profiletrust::private_dir(&dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
+    crate::machine::tightened(&dir)?;
     Ok(UsageData::at(
         dir,
         purlis_usage_data::Host {
@@ -157,7 +152,8 @@ pub fn answer(
 /// read counts as one with chats. So does a device more than a day old, whose chats may have been
 /// in a project it no longer remembers. Someone who has used purlis for months never looks new, and
 /// the cost is a milestone not told: of a person who said yes days after they installed purlis, or
-/// between starting a chat and its answer.
+/// between starting a chat and its answer, or who said yes on the first day and reached their first
+/// answer only after opening purlis again on a later one ([`follow`]).
 pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
     let machine = crate::machine::read(config_root);
     let had_a_chat = machine.unreadable.is_some()
@@ -197,7 +193,8 @@ pub fn answered(report: &Report, conversation: Option<&str>) -> Option<Fact> {
 }
 
 /// **Sends what is due**, if anything is, and lists it in the network log. What could not be
-/// listed is not sent, and waits for another day.
+/// listed is not sent, and waits for another day. Its line is written once an answer came or
+/// did not, as every call's is.
 pub fn send_due(
     data: &UsageData,
     carrier: &dyn Carrier,
@@ -255,6 +252,9 @@ pub fn to_no_one() -> Teller {
 /// **What happened while purlis did not follow is noted first** ([`passed`]), where a yes stands: a
 /// first answer under `DO_NOT_TRACK` is not told later as the first. Until that is noted no fact is
 /// kept.
+///
+/// **A fact is only kept: a send leaves at a look**, and those keep their own times. Else a send that
+/// is due would leave as a chat is answered, and say when that was.
 pub fn follow(
     data: UsageData,
     config_root: &Path,
@@ -267,14 +267,18 @@ pub fn follow(
         .name("usage-data".into())
         .spawn(move || {
             let mut noted = false;
+            let mut look_at = Instant::now();
             loop {
-                if !noted {
-                    let done = note_passed(&data, &config_root, Timestamp::now());
-                    noted = done.is_ok();
-                    said(done);
+                if look_at <= Instant::now() {
+                    if !noted {
+                        let done = note_passed(&data, &config_root, Timestamp::now());
+                        noted = done.is_ok();
+                        said(done);
+                    }
+                    said(send_due(&data, &*carrier, Timestamp::now()));
+                    look_at = Instant::now() + every;
                 }
-                said(send_due(&data, &*carrier, Timestamp::now()));
-                match hear.recv_timeout(every) {
+                match hear.recv_timeout(look_at.saturating_duration_since(Instant::now())) {
                     Ok(fact) if noted => said(data.record(fact, Timestamp::now())),
                     Ok(_) => {}
                     Err(RecvTimeoutError::Timeout) => {}

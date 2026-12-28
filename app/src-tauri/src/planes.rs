@@ -465,6 +465,8 @@ pub struct Held {
     /// Each chat's lane, which everything typed into a chat, its resizes and its views take in
     /// turn (#4734, ADR 0108).
     lanes: crate::inputlanes::Lanes,
+    /// What the log says of what a pane sent that was refused (#10601).
+    input_refusals: Arc<crate::inputlanes::RefusedLog>,
     /// The chats the person is stopping (#1448).
     stopping: crate::stopping::Stopping,
     /// What each start token a chat's dispatch carried was answered (#8264): a dispatch asked
@@ -1535,9 +1537,13 @@ impl Held {
     pub fn operator_input(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
         self.operator_typing(session, bytes);
         let typed = self.typed_in_turn(session, bytes, false);
-        // They were followed as they were typed.
-        if typed.is_err() {
-            self.closing.no_longer_known(session);
+        if let Err(why) = &typed {
+            // They were followed as they were typed.
+            if crate::smartclose::typed_by_the_operator(bytes) {
+                self.closing.no_longer_known(session);
+            }
+            self.input_refusals
+                .say(session, why, std::time::Instant::now());
         }
         typed
     }
@@ -1563,8 +1569,14 @@ impl Held {
         let entered = asked.map(|asked| asked.elapsed());
         let held = Arc::clone(self);
         // The terminal's own answer (a focus report, a cursor or device reply, a mouse report)
-        // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633).
-        let answering = crate::curation::only_the_terminal_answering(&bytes);
+        // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633), and one
+        // that is not taken changes nothing of what the prompt is known to hold (#10601).
+        let answering = !crate::smartclose::typed_by_the_operator(&bytes);
+        let mut typing = (!answering).then(|| Typing {
+            held: Arc::clone(self),
+            session,
+            reached: false,
+        });
         let key = match entered {
             Some(entered) if !answering => tracing::info_span!(
                 "key",
@@ -1575,7 +1587,7 @@ impl Held {
             _ => tracing::Span::none(),
         };
         let queued = now();
-        let work = move || {
+        let send = move || {
             use crate::hibernation::Typed;
             if let Some(queued) = queued {
                 key.record("lane_ms", crate::mainwatch::millis(queued.elapsed()));
@@ -1604,19 +1616,23 @@ impl Held {
                     return Ok(());
                 }
             }
-            let typed = held.linked(session).and_then(|()| {
+            held.linked(session).and_then(|()| {
                 let sent = now();
                 let written = held.chats.sessions().input(session, &bytes);
                 if let Some(sent) = sent {
                     key.record("host_ms", crate::mainwatch::millis(sent.elapsed()));
                 }
                 written
-            });
-            // They were followed as they were typed, and what was queued behind them is dropped.
-            if typed.is_err() {
-                held.closing.no_longer_known(session);
+            })
+        };
+        let work = move || {
+            let sent = send();
+            if sent.is_ok()
+                && let Some(typing) = &mut typing
+            {
+                typing.reached = true;
             }
-            typed
+            sent
         };
         if answering {
             self.lanes.send_answer(session, work);
@@ -7969,10 +7985,13 @@ impl Planes {
             Arc::new(move |chat| moved(plane.clone(), chat))
         };
         // What a pane sent a chat that was refused, told to the window for its pane (#4734).
+        let input_refusals: Arc<crate::inputlanes::RefusedLog> = Arc::default();
         let lanes = crate::inputlanes::Lanes::new({
             let told = Arc::clone(&self.input_refused);
+            let logged = Arc::clone(&input_refusals);
             let plane = id.clone();
             Arc::new(move |session, why| {
+                logged.say(session, &why, std::time::Instant::now());
                 told(crate::inputlanes::InputRefused {
                     plane: plane.clone(),
                     session,
@@ -8076,6 +8095,7 @@ impl Planes {
             _masked_kept: masked_kept,
             smart: Arc::clone(&self.smart),
             lanes,
+            input_refusals,
             stopping: crate::stopping::Stopping::default(),
             starts: purlis_core::dispatchstart::Starts::default(),
             stops: Arc::clone(&self.stops),
@@ -9281,6 +9301,23 @@ pub use tab_windows::TabWindow;
 
 /// A line typed into a chat's pane past this is said in the log, with where the time went.
 const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// **What the person typed in a pane, on its way to the chat's program** (#10601). It was followed
+/// into the chat's prompt as it was typed, so where it does not get there, what the prompt holds is
+/// not known: refused, or dropped behind another send that was.
+struct Typing {
+    held: Arc<Held>,
+    session: u32,
+    reached: bool,
+}
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        if !self.reached {
+            self.held.closing.no_longer_known(self.session);
+        }
+    }
+}
 
 /// **Whether `bytes` typed into a chat submit a line**, which begins a turn of it (#7677): every
 /// line purlis types ends with Enter, a carriage return (`vaultroute::sent_as`, a smart close's
