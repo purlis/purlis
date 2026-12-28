@@ -10386,6 +10386,104 @@ fn the_terminals_own_answer_at_any_step_neither_aborts_the_act_nor_is_held() {
     }
 }
 
+/// A wheel over a pane whose program tracks the mouse.
+const WHEEL: &[u8] = b"\x1b[<64;3;4M";
+
+/// A chat at rest on the pretend host, whose prompt is known to be empty.
+fn a_chat_with_an_empty_prompt(dir: &Path) -> (Pretend, Planes, Arc<Held>, u32) {
+    let host = Pretend::default();
+    let (planes, _logs, held) = hibernating_on(&host, dir);
+    let session = a_chat_heard_at_rest(&held, dir, purlis_core::ownwork::Said::default(), false);
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        purlis_core::dispatched::InPrompt::Nothing
+    );
+    (host, planes, held, session)
+}
+
+#[test]
+fn a_report_the_host_does_not_take_leaves_the_prompt_known_to_be_empty() {
+    // #10601: a window coming to the front sends a focus report by itself. A host too busy to
+    // take it left the prompt not known, and refused every phone message until a line was typed.
+    use purlis_core::dispatched::InPrompt;
+    for report in [FOCUS_IN, WHEEL, b"\x1b[?1;2c"] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.refuses_input(Some("the session host did not answer"));
+
+        the_pane_sends(&held, session, report);
+        // What waits in the lane has run once a turn of the lane's own comes.
+        held.lanes.in_turn(session, || {});
+        assert!(held.operator_input(session, report).is_err(), "it is taken");
+
+        assert_eq!(
+            held.closing().left_in_prompt(session),
+            InPrompt::Nothing,
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_key_the_host_does_not_take_leaves_the_prompt_not_known() {
+    use purlis_core::dispatched::InPrompt;
+    for queued in [true, false] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.refuses_input(Some("the session host did not answer"));
+
+        if queued {
+            the_pane_sends(&held, session, b"x");
+            held.lanes.in_turn(session, || {});
+        } else {
+            assert!(held.operator_input(session, b"x").is_err(), "it is taken");
+        }
+
+        assert_eq!(
+            held.closing().left_in_prompt(session),
+            InPrompt::NotKnown,
+            "queued: {queued}"
+        );
+    }
+}
+
+#[test]
+fn keys_dropped_behind_a_report_that_failed_leave_the_prompt_not_known() {
+    // The words reached the prompt, and the Backspaces that would take them back did not.
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    the_pane_sends(&held, session, b"abc");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"abc".to_vec()]);
+
+    held.lanes.in_turn(session, || {
+        host.refuses_input(Some("the session host did not answer"));
+        the_pane_sends(&held, session, FOCUS_IN);
+        the_pane_sends(&held, session, b"\x7f\x7f\x7f");
+    });
+    held.lanes.in_turn(session, || {});
+
+    assert_eq!(host.typed(session), [b"abc".to_vec()], "nothing more came");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::NotKnown);
+}
+
+#[test]
+fn a_wheel_over_a_hibernated_chat_neither_wakes_it_nor_is_held() {
+    // #10601: held as if typed, it woke the chat, and was then followed as keys in its prompt.
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    held.hibernate_chat(session).expect("it hibernates");
+
+    the_pane_sends(&held, session, WHEEL);
+    held.lanes.in_turn(session, || {});
+
+    assert!(held.hibernated().of(session).is_some(), "it woke");
+    assert_eq!(held.hibernated().woken_as(session), None);
+    assert_eq!(held.hibernated().unsent(session), None);
+    assert!(host.typed(session).is_empty());
+}
+
 #[test]
 fn a_turn_begun_before_the_intent_leaves_the_chat_hot() {
     // SC-4d (#7633): a hook saying a turn began (a cron, a wake-up) while the act takes the
@@ -13826,3 +13924,7 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
 /// Who may wake a task waiting on its request, and the task limits it is woken under (#10646).
 #[cfg(unix)]
 mod wake_rights;
+
+/// What the end of its request does to a task that waits on it (#10650).
+#[cfg(unix)]
+mod request_ends;
