@@ -224,6 +224,12 @@ export const commands = {
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
 	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
+	/**
+	 *  **The project's low disks, as last read** (#10747, R-258): what the title bar's notice is
+	 *  drawn from as a window opens the project, before anything moves. The window does not hold the
+	 *  Repos view by asking, so its sweeper does nothing for it (R-281).
+	 */
+	lowDisks: (plane: PlaneId) => typedError<LowDisks, string>(__TAURI_INVOKE("low_disks", { plane })),
 	folderReveal: __WINDOW_ONLY_RESULT,
 	projectHarnessDeclarations: __WINDOW_ONLY_RESULT,
 	openHarnessDeclaration: __WINDOW_ONLY_RESULT,
@@ -5898,6 +5904,29 @@ export type ClashOutcome =
  */
 "either-one";
 
+/**
+ *  **Why a folder's build outputs were cleared** (design §5.1, D14.5), as its Removed line and its
+ *  mark write it.
+ */
+export type ClearedBecause = 
+/**  Its disk was low. */
+"pressure" | 
+/**  Its commits reached its base, and something keeps the folder. */
+"reached_base" | 
+/**  The person's **Clear build outputs**. */
+"you";
+
+/**
+ *  **What one clearing under pressure cleared on a disk** (R-241, D14.5): the sum of its Removed
+ *  lines there, one a folder.
+ */
+export type ClearedSum = {
+	folders: number,
+	/**  The cleared outputs' sizes as last measured, never a change in free space (C56). */
+	bytes: number | null,
+	at: string,
+};
+
 /**  How far a repo's clone has got, as the window shows it (#4079). */
 export type CloneProgress = {
 	/**  The stage, in the person's words ("Downloading"). */
@@ -6364,6 +6393,11 @@ export type Disk = {
 	 *  further step. The window reads it here and never holds the number.
 	 */
 	hysteresis: number | null,
+	/**
+	 *  What the last clearing under this disk's pressure cleared (R-241), until its pressure
+	 *  turns off.
+	 */
+	cleared: ClearedSum | null,
 };
 
 /**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
@@ -6388,10 +6422,22 @@ export type DiskNotice = {
 	mount: string,
 };
 
-/**  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone. */
+/**
+ *  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone, and
+ *  the title bar's low-disk notice its words (#10747).
+ */
 export type DiskPressure = {
 	mount: string,
 	pressure: Pressure,
+	/**  What the notice says is free. */
+	free_bytes: number | null,
+	/**
+	 *  [`Disk::hysteresis`]: a dismissed notice comes back once free space falls this much
+	 *  further.
+	 */
+	hysteresis: number | null,
+	/**  Whether the notice names the disk: only where more than one holds folders. */
+	named: boolean,
 };
 
 /**  Why a grant the person accepted before waits for a yes again. */
@@ -10027,6 +10073,18 @@ export type LostChat = {
 	 *  end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
 	 */
 	ended: string | null,
+};
+
+/**
+ *  **The disks under pressure, and whose folders are on them** (#10747): what the title bar's
+ *  low-disk notice is drawn from. A window asks for it once as it opens a project, and follows
+ *  it by the glance, or by the head where it holds the Repos view.
+ */
+export type LowDisks = {
+	/**  Each disk under pressure, by mount; none while every disk has room. */
+	pressure: DiskPressure[],
+	/**  Each workspace with a disk notice, and its notices. */
+	notices: WorkspaceNotices[],
 };
 
 /**  A profile made or imported into, and what its import did. */
@@ -15096,7 +15154,9 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 { kind: "none" };
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
-export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" };
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
+{ kind: "build_outputs_cleared"; because: ClearedBecause };
 
 /**
  *  What opening a repo on the first run came to: opened, or a question about the forge.

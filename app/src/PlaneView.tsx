@@ -337,6 +337,7 @@ import { ActivityCount, ActivityDot, type PanelTab } from "./ActivityBar";
 import { DOCTOR_LINE, useDoctor } from "./Doctor";
 import { useFirstOpen } from "./firstOpen";
 import { useStaleClones } from "./StaleCloneNotices";
+import { useLowDisks } from "./LowDiskNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
 import { clockNow } from "./rowClock";
@@ -1410,6 +1411,15 @@ export const PlaneView = memo(function PlaneView({
     dismiss,
     settle: settleNotices,
   });
+  /** **This project's low disks** (#10747), read once: listed in the Inbox, and hung from the chip
+   *  of each workspace with a folder there, with one dismissal. */
+  const lowDisks = useLowDisks(plane);
+  /** What hangs from the workspaces' chips: one list while neither moved. */
+  const onTheChips = useMemo(
+    () =>
+      lowDisks.chips.length === 0 ? staleClones.lines : [...lowDisks.chips, ...staleClones.lines],
+    [lowDisks.chips, staleClones.lines],
+  );
   /** Chats this launch could not start, by name and why. They are still recorded. */
   const [wouldNotStart, setWouldNotStart] = useState<NotStarted[]>([]);
   /**
@@ -11512,8 +11522,8 @@ export const PlaneView = memo(function PlaneView({
               forget: (name: string) => void forgetDormantPin(name),
               // A chip's drag (#3128): the pins in the order they were dropped in.
               arrange: (order: readonly string[]) => void arrangePins(order),
-              // Its stale repos, for their workspaces' chips (#3650).
-              standing: staleClones.lines,
+              // Its low disks (#10747) and stale repos (#3650), for their workspaces' chips.
+              standing: onTheChips,
               focused,
             },
     }),
@@ -11523,7 +11533,7 @@ export const PlaneView = memo(function PlaneView({
       doings,
       dormantPins,
       forgetDormantPin,
-      staleClones.lines,
+      onTheChips,
       focused,
       pinnedWorkspaces,
       strips,
@@ -12426,6 +12436,7 @@ export const PlaneView = memo(function PlaneView({
         doctor={doctor}
         newBrowserAt={newBrowserAt}
         staleClones={staleClones}
+        lowDisks={lowDisks}
         savedNotice={savedNotice}
         setSavedNotice={setSavedNotice}
         showView={showView}
@@ -12482,6 +12493,7 @@ export const PlaneView = memo(function PlaneView({
       doctor,
       newBrowserAt,
       staleClones,
+      lowDisks,
       savedNotice,
       showView,
       keptOpen,
