@@ -229,7 +229,7 @@ impl PhoneLink {
         let answer: Answer = serde_json::from_slice(body).map_err(|_| Broke::NotUnderstood)?;
         self.read.drain(..MAGIC.len() + 2 + length);
         match answer {
-            Answer::Accept(agreed) if agreed == VERSION => Ok(Some(agreed)),
+            Answer::Accept(agreed) if agreed.may_answer() => Ok(Some(agreed)),
             _ => Err(Broke::NotUnderstood),
         }
     }

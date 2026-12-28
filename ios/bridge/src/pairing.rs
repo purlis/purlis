@@ -12,11 +12,12 @@
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use purlis_client_protocol::pairing::{Introduction, Scanned};
+use purlis_client_protocol::pairing::{BringsKey, Introduction, Replaces, Scanned};
 use purlis_client_protocol::signed;
 use zeroize::Zeroizing;
 
 use crate::BridgeError;
+use crate::approval::Biometry;
 use crate::link::{Heard, Link};
 use crate::websocket::{self, Messages, NotUpgraded, Upgrade};
 
@@ -46,10 +47,15 @@ pub struct PairingStep {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum PairingEvent {
     /// The handshake completed. The device key signs `device_bytes`, with no unlock, and the
-    /// signing key `signing_bytes`, after the phone's unlock. Then Swift calls `introduce`.
+    /// approval key, where the phone made one, `signing_bytes`, after its Face ID or Touch ID.
+    /// Where the phone pairs again, the device key it had signs `replaces_bytes`; there are none
+    /// where the home would not read them. Then Swift calls `introduce`. A home that does not know
+    /// the kinds of key (`knows_kinds`) takes no phone that brings no approval key.
     Sign {
         device_bytes: Vec<u8>,
         signing_bytes: Vec<u8>,
+        replaces_bytes: Option<Vec<u8>>,
+        knows_kinds: bool,
     },
     /// The computer waits for the person to type `number` there. It is shown only now.
     Number { number: String },
@@ -62,6 +68,15 @@ pub enum PairingEvent {
     },
     /// Not paired, and why. Nothing more is said on the connection.
     Ended { why: PairingEnded },
+}
+
+/// **The approval key a phone brings as it pairs** (ADR 0136 as amended 2026-12-26): its public
+/// half (SEC1), its signature (DER) and which unlock it takes.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BroughtKey {
+    pub key: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub biometry: Biometry,
 }
 
 /// Why a pairing ended with no phone paired.
@@ -93,6 +108,9 @@ enum Stage {
 struct Going {
     stage: Stage,
     link: Link,
+    /// The device id the phone had on this home, where it pairs again.
+    replaces: Option<String>,
+    knows_kinds: bool,
 }
 
 /// **One pairing with the home a scanned code names.**
@@ -106,9 +124,14 @@ pub struct Pairing {
 #[uniffi::export]
 impl Pairing {
     /// A pairing with the home the text `scanned` names, as the holder of the X25519 link key
-    /// whose private half is `link_key`.
+    /// whose private half is `link_key`. `replaces` is the device id the phone has on that home
+    /// already, where it pairs again.
     #[uniffi::constructor]
-    pub fn new(scanned: String, link_key: Vec<u8>) -> Result<Arc<Self>, BridgeError> {
+    pub fn new(
+        scanned: String,
+        link_key: Vec<u8>,
+        replaces: Option<String>,
+    ) -> Result<Arc<Self>, BridgeError> {
         let read = Scanned::read(&scanned).ok_or(BridgeError::NotAPairingCode)?;
         if !on_a_private_network(read.address) {
             return Err(BridgeError::NotOnAPrivateNetwork);
@@ -130,6 +153,8 @@ impl Pairing {
             going: Mutex::new(Going {
                 stage: Stage::Upgrading(upgrade),
                 link: Link::new(&read, Zeroizing::new(private)),
+                replaces,
+                knows_kinds: false,
             }),
         }))
     }
@@ -158,14 +183,16 @@ impl Pairing {
         step
     }
 
-    /// The phone's introduction, to send once it has signed: the two public keys its Secure
-    /// Enclave made for this home (SEC1), their signatures (DER), its name and the app's version.
+    /// The phone's introduction, to send once it has signed: the device key its Secure Enclave
+    /// made for this home (SEC1) with its signature (DER), the approval key with its own, or none
+    /// where the phone has no Face ID or Touch ID set up and is reading only, the old device key's
+    /// signature where the phone pairs again, its name and the app's version.
     pub fn introduce(
         &self,
         device_key: Vec<u8>,
         device_signature: Vec<u8>,
-        signing_key: Vec<u8>,
-        signing_signature: Vec<u8>,
+        approval: Option<BroughtKey>,
+        replaces_signature: Option<Vec<u8>>,
         name: String,
         app: String,
     ) -> Result<Vec<u8>, BridgeError> {
@@ -173,16 +200,36 @@ impl Pairing {
         if !matches!(going.stage, Stage::Open(_)) {
             return Err(BridgeError::NotNow);
         }
+        if approval.is_none() && !going.knows_kinds {
+            return Err(BridgeError::HomeNeedsUpdate);
+        }
+        let brings = match &approval {
+            Some(brought) => BringsKey::ApprovalKey {
+                unlock: brought.biometry.unlock(),
+            },
+            None => BringsKey::Nothing {},
+        };
+        let (signing_key, signing_signature) = approval
+            .map(|brought| (hex(&brought.key), hex(&brought.signature)))
+            .unwrap_or_default();
+        let replaces = going
+            .replaces
+            .clone()
+            .zip(replaces_signature)
+            .map(|(device, signature)| Replaces {
+                device,
+                signature: hex(&signature),
+            });
         let said = Introduction {
             device_key: hex(&device_key),
             device_signature: hex(&device_signature),
-            signing_key: hex(&signing_key),
-            signing_signature: hex(&signing_signature),
+            signing_key,
+            signing_signature,
             name,
             app,
-            // This app's key is from before approval keys, so it names no kind.
-            approves: None,
-            replaces: None,
+            // An older home reads neither, and takes an approval key as the signing key it knows.
+            approves: going.knows_kinds.then_some(brings),
+            replaces: replaces.filter(|_| going.knows_kinds),
         };
         let sealed = going
             .link
@@ -249,10 +296,19 @@ impl Going {
         }
         for one in heard {
             let event = match one {
-                Heard::Handshaken { hash } => PairingEvent::Sign {
-                    device_bytes: signed::pairing_device_bytes(&hash),
-                    signing_bytes: signed::pairing_signing_bytes(&hash),
-                },
+                Heard::Handshaken { hash, knows_kinds } => {
+                    self.knows_kinds = knows_kinds;
+                    PairingEvent::Sign {
+                        device_bytes: signed::pairing_device_bytes(&hash),
+                        signing_bytes: signed::pairing_signing_bytes(&hash),
+                        replaces_bytes: self
+                            .replaces
+                            .as_ref()
+                            .filter(|_| knows_kinds)
+                            .map(|device| signed::replaces_bytes(&hash, device)),
+                        knows_kinds,
+                    }
+                }
                 Heard::Waiting { number } => PairingEvent::Number { number },
                 Heard::Paired {
                     device,

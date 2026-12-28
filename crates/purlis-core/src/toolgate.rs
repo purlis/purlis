@@ -400,7 +400,7 @@ impl Verdict {
         on: crate::enforcement::AcceptedOn<'_>,
     ) -> Self {
         if policy.mode(family) == Mode::Enforce && policy.unaccepted(family) {
-            self.unaccepted = Some(crate::enforcement::unaccepted_said(on));
+            self.unaccepted = Some(policy.cause_said(on));
         }
         self
     }
@@ -556,7 +556,7 @@ pub fn judged_under(
     };
     let cause = Cause {
         merits: &merits,
-        said: crate::enforcement::unaccepted_said(on),
+        said: policy.cause_said(on),
     };
     refused_on_a_panic(|| {
         floorguard::in_directory(call.cwd, || {

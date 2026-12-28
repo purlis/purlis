@@ -16,7 +16,7 @@ use super::{Heard, Introduced, Spent};
 use crate::Hosting;
 use crate::asks::answers::hex;
 use crate::phones::route::Route;
-use crate::phones::{HeldKey, PhoneRecord, from_hex};
+use crate::phones::{Gave, HeldKey, PhoneRecord, from_hex};
 
 /// The longest version of the app a phone gives.
 const MOST_APP_CHARS: usize = 64;
@@ -25,6 +25,8 @@ const NOT_UNDERSTOOD: &str = "This computer's purlis does not understand this ph
 const NOT_THE_PHONE_IT_WAS: &str =
     "This phone did not prove that it is the one it was. Forget the pairing on it, then pair again";
 const NOT_ITS_KEYS: &str = "This phone did not prove the keys it brought";
+/// An app from before approval keys names no kind of key: no new pairing is made with an old one.
+const NAMES_NO_KIND: &str = "Update purlis on this phone, then pair again";
 const PAIRED_ALREADY: &str = "This phone is paired with this computer already";
 const ANOTHERS_KEY: &str = "This phone's key is in use already";
 
@@ -182,8 +184,7 @@ where
             key: signing_key()?,
             unlock,
         },
-        // An app from before approval keys, which names no kind of key: its key is an old one.
-        None => HeldKey::old(signing_key()?, now),
+        None => return Err(NAMES_NO_KIND),
         Some(BringsKey::Nothing {}) if said.signing_key.is_empty() => HeldKey::Nothing {},
         Some(BringsKey::Nothing {}) => return Err(NOT_UNDERSTOOD),
     };
@@ -206,6 +207,7 @@ where
         device_key,
         approves,
         waiting: None,
+        gave: Gave::default(),
         paired_at: now,
         last_seen: None,
     };
