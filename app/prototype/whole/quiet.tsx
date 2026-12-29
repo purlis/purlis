@@ -81,6 +81,9 @@ export function useNames(on_: boolean) {
       made.textContent = one.textContent;
       made.style.cssText = `left:${at.left - 4}px;top:${at.top + at.height / 2 - 11}px;font-weight:${getComputedStyle(one).fontWeight}`;
       document.querySelector(".w-window")!.append(made);
+      // Never past the window's edge: it comes in as far as it has to.
+      const past = made.getBoundingClientRect().right - innerWidth + 8;
+      if (past > 0) made.style.left = `${Math.max(8, at.left - 4 - past)}px`;
       float.current = made;
     };
     const rest = (row: HTMLElement | null) => { back(); on = row; if (row) timer = window.setTimeout(whole, REST); };

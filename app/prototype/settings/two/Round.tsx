@@ -3,7 +3,7 @@
 // control in the column; what is not one control goes under the name; a sheet never holds a sheet.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronLeft, ListFilter, PanelLeft, Search, X } from "lucide-react";
-import { Button, IconButton, ToggleButton } from "../../../src/ui/button/Button";
+import { Button, IconButton } from "../../../src/ui/button/Button";
 import { Segment, SegmentedControl } from "../../../src/ui/choice/Radio";
 import { TextField } from "../../../src/ui/field/Field";
 import { List, ListRow, ListRowSection } from "../../../src/ui/list/List";
@@ -64,7 +64,13 @@ export function Round() {
     >
       <nav className="sf-side" aria-label="Pages of Settings">
         <header><span className="calm-title">Settings</span></header>
-        <div className="sf-find">
+        <div className="sf-levels">
+          <SegmentedControl aria-label="Whose settings" value={s.level} onChange={(to: string) => put({ level: to as Level })}>
+            {(["you", "project", "workspace"] as const).map((one) => <Segment key={one} value={one}>{LEVEL_SAYS[one].name}</Segment>)}
+          </SegmentedControl>
+        </div>
+        {/* One part: both narrow the same list. What the filter does is said in words that can be taken away. */}
+        <div className="r2-search">
           <TextField
             type="search" aria-label="Search Settings" placeholder="Search" icon={<Search aria-hidden="true" />} value={s.words} inputRef={search}
             onChange={(words) => put({ words })}
@@ -73,7 +79,13 @@ export function Round() {
               if (event.key === "Enter") { event.preventDefault(); setList(false); requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(".sf-page .sf-row :is(.sf-control :is(button, input), h3)")?.focus()); }
             }}
           />
-          <ToggleButton size="sm" className="r2-filter" isSelected={s.setHere} onChange={(setHere: boolean) => put({ setHere })}><ListFilter aria-hidden="true" />Only what is set here</ToggleButton>
+          <IconButton size="sm" variant="ghost" className="r2-filter" aria-label={`Only what is changed for ${LEVEL_SAYS[s.level].whose}`} aria-pressed={s.setHere} icon={<ListFilter aria-hidden="true" />} onPress={() => put({ setHere: !s.setHere })} />
+          {s.setHere && (
+            <div className="r2-token">
+              <span>Changed for {LEVEL_SAYS[s.level].whose}</span>
+              <IconButton size="sm" variant="ghost" aria-label="Show every setting" icon={<X aria-hidden="true" />} onPress={() => { put({ setHere: false }); search.current?.focus(); }} />
+            </div>
+          )}
         </div>
         <Pages onPick={pick} />
       </nav>
@@ -147,7 +159,7 @@ function Undrawn({ id }: { id: string }) {
   const other = otherOf(id);
   return (
     <section className="sf-group" aria-label="What is on this page">
-      <div className="sf-group-head"><p className="sf-help">Names alone: the controls of this page are not drawn in the prototype. General, Dispatch, Sandbox and Pools are.</p></div>
+      <div className="sf-group-head"><p className="sf-help">Names alone: the controls of this page are not drawn in the prototype. General, Dispatch, Sandbox, Theme and Pools are.</p></div>
       {other && other.rows.length > 0 ? <Names other={other} /> : <div className="sf-rows"><Row id={`other:${id}`} name={other?.label ?? "Nothing to list"} help={other?.help} /></div>}
     </section>
   );
@@ -188,8 +200,8 @@ function Results({ head }: { head: (title: string, under: string) => React.React
   return (
     <div className="r2-in">
       <div className="r2-main">
-        {head(n === 1 ? "1 setting" : `${n} settings`, s.setHere ? `Set here, and not left to its default${words ? `, with “${words}” in its words` : ""}` : `With “${words}” in its words, or on a page of that name`)}
-        {n === 0 && <div className="sf-empty"><p>{words ? `No setting has “${words}” in its words${s.setHere ? " and is set here" : ""}.` : "Nothing is set here."}</p><Button onPress={() => { put({ words: "", setHere: false }); lost(); }}>Clear</Button></div>}
+        {head(n === 1 ? "1 setting" : `${n} settings`, s.setHere ? `Changed for ${LEVEL_SAYS[s.level].whose}, and not left as it was${words ? `, with “${words}” in its words` : ""}` : `With “${words}” in its words, or on a page of that name`)}
+        {n === 0 && <div className="sf-empty"><p>{words ? `No setting has “${words}” in its words${s.setHere ? ` and is changed for ${LEVEL_SAYS[s.level].whose}` : ""}.` : `Nothing is changed for ${LEVEL_SAYS[s.level].whose}. What you change there is listed here.`}</p><Button onPress={() => { put({ words: "", setHere: false }); lost(); }}>Show every setting</Button></div>}
         {drawn.map(([, one]) => one)}
       </div>
     </div>
@@ -226,9 +238,7 @@ const waitsOn = (s: S, id: string) => id === "project.sandbox" && (s.expects ===
 function Pages({ onPick }: { onPick: (id: string) => void }) {
   const s = useSettings();
   const { choices } = useDrawn();
-  const at = LISTED.find((one) => one.id === s.page)!;
-  const [level, setLevel] = useState<Level>(at.level);
-  useEffect(() => setLevel(at.level), [s.page]);
+  const { level } = s;
   useEffect(() => {
     const later = setTimeout(() => document.querySelector(".sf-pages [aria-current=true]")?.scrollIntoView({ block: "nearest" }), 50);
     return () => clearTimeout(later);
@@ -253,21 +263,15 @@ function Pages({ onPick }: { onPick: (id: string) => void }) {
       </ListRow>
     );
   };
-  const levels = (["you", "project", "workspace"] as const).filter((one) => all || one === level);
+  // Words are looked for everywhere, beginning with whose settings are shown.
+  const levels = [level, ...(["you", "project", "workspace"] as const).filter((one) => all && !s.setHere && one !== level)];
   const shown = levels.map((one) => [one, LISTED.filter((each) => each.level === one && near(each))] as const).filter(([, rows]) => rows.length > 0);
   return (
     <>
-      {!all && (
-        <div className="sf-levels">
-          <SegmentedControl aria-label="Whose settings" value={level} onChange={(to: string) => setLevel(to as Level)}>
-            {(["you", "project", "workspace"] as const).map((one) => <Segment key={one} value={one}>{LEVEL_SAYS[one].name}</Segment>)}
-          </SegmentedControl>
-        </div>
-      )}
       <div className="sf-pages">
-        {shown.length === 0 ? <p className="sf-no-page">{s.setHere && words === "" ? "Nothing is set here." : "No page holds that."}</p> : (
+        {shown.length === 0 ? <p className="sf-no-page">{s.setHere && words === "" ? `Nothing is changed for ${LEVEL_SAYS[level].whose}.` : "No page holds that."}</p> : (
           <List aria-label="Pages">
-            {all ? shown.map(([one, rows]) => <ListRowSection key={one} id={`level-${one}`} title={LEVEL_SAYS[one].whose}>{rows.map(row)}</ListRowSection>) : shown[0][1].map(row)}
+            {all && !s.setHere ? shown.map(([one, rows]) => <ListRowSection key={one} id={`level-${one}`} title={LEVEL_SAYS[one].whose}>{rows.map(row)}</ListRowSection>) : shown[0][1].map(row)}
           </List>
         )}
       </div>

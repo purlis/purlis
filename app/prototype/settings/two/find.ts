@@ -24,6 +24,8 @@ export function find(s: S): Found {
   // What the app's own search finds on a page: its settings are sheets here, by the same name.
   const theirs = words === "" || s.setHere ? [] : listed(today(all(), words));
   const places = everyPlace(s).flatMap((place) => {
+    // The filter is about the one whose settings are shown.
+    if (s.setHere && place.page.level !== s.level) return [];
     const listing = LISTED.find((one) => one.id === place.page.id);
     // A page looked for by its name shows whole, as today; so does a group.
     const whole = words !== "" && !s.setHere && holds(words, place.page.label, place.sheet.title, place.sheet.says ?? "", place.under?.pool ?? "", pages.find((one) => one.id === place.page.id)?.help ?? "", ...(listing?.also ?? [])) || (words !== "" && !s.setHere && theirs.some((one) => one.id === place.page.id && one.rows.some((row) => row.label === place.sheet.title)));

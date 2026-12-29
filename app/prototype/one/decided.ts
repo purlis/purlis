@@ -69,7 +69,7 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "You, Project and Workspace come first, and the filter is inside the search field.", show: inSettings("project.general", ".sf-side") },
   ] },
   { title: "Themes", lines: [
-    { says: "A theme made on Purlis Classic keeps what it names, and takes the new shapes." },
+    { says: "A theme made on Purlis Classic keeps what it names, and takes the new shapes.", show: inSettings("you.theme", ".r2-themes") },
   ] },
 ];
 void set;

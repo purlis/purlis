@@ -2,10 +2,10 @@
 import { themes } from "virtual:purlis-handed";
 import type { Theme } from "../../src/theme/theme";
 
-export const LOOKS = ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom"] as const;
+export const LOOKS = ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom", "classic", "classic-light"] as const;
 export type Look = (typeof LOOKS)[number];
 export const lookOf = (asked: string | null): Look => LOOKS.find((one) => one === asked) ?? "dark";
-export const isLight = (look: Look) => look.startsWith("light");
+export const isLight = (look: Look) => look.includes("light");
 
 /** One made-up custom theme: square corners, lines between things, its own colours. It has not
  *  been through the core's theme check. */
@@ -30,13 +30,18 @@ function custom(): Theme {
     }
   return own as unknown as Theme;
 }
+/** Purlis Classic keeps the colours it names, and takes the new shapes (#10898). */
+function classic(light: boolean): Theme {
+  const [was, now] = [themes["purlis-classic"], themes.purlis].map((one) => one[light ? "light" : "dark"] as Theme);
+  return { ...now, name: `${now.name} (classic)`, values: was.values, tint: was.tint } as Theme;
+}
 export const themeOf = (look: Look): Theme =>
-  look === "custom" ? custom() : (themes.purlis[look] as Theme);
+  look === "custom" ? custom() : look.startsWith("classic") ? classic(isLight(look)) : (themes.purlis[look] as Theme);
 
 /** Lays the calm layer on `to`, or takes it off. */
 export function setCalm(on: boolean, look: Look, to: HTMLElement = document.documentElement): void {
   if (on) to.dataset.calm = isLight(look) ? "light" : "dark";
   else delete to.dataset.calm;
-  to.toggleAttribute("data-own-theme", look === "custom");
+  to.toggleAttribute("data-own-theme", look === "custom" || look.startsWith("classic"));
   if (look.endsWith("high-contrast")) to.dataset.contrast = "more";
 }

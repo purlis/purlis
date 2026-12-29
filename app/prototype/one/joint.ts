@@ -9,6 +9,8 @@ import { clear, fill, finish, listen as onQueue, make, marked, put as putQ, q } 
 import { EXPECTED } from "../settings/data";
 import { EXPECTS_SAYS } from "../settings/blocks";
 import { allowDevops, DEVOPS_SAYS } from "../settings/two/pages";
+import { lookIn, pickedOf } from "../settings/two/theme";
+import type { Look } from "../calm/themes";
 import { allowExpected, goTo, now, onChange, put, restart } from "../settings/state";
 
 // ---- One warning, kept in one place -----------------------------------------------------------------
@@ -59,8 +61,9 @@ function agree() {
 export function start(size: Size = SCENES.busy.size) {
   busy = true;
   mine = {};
+  const { themes } = now();
   restart();
-  put({ open: false });
+  put({ open: false, themes });
   clear();
   begin(size);
   ends.on = true;
@@ -80,6 +83,10 @@ export function start(size: Size = SCENES.busy.size) {
   // The project's own warnings, in a scene where a project has any.
   if (size.noise) agree(); else put({ expects: "not-now", devops: "allowed" });
 }
+
+/** The bench's own menu of looks is a choice of yours in Settings, Theme. */
+export const look = () => lookIn(now());
+export const drawLook = (to: Look) => put({ themes: { you: pickedOf(to), project: null, workspace: null } });
 
 // ---- Settings, a page over the work --------------------------------------------------------------------
 let was: HTMLElement | null = null;

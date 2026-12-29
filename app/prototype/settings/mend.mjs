@@ -173,7 +173,7 @@ const MENDINGS = [
   }],
   ["11 Only what is set here is a filter that is pressed; no view of the rail is lit", "page=project.general", async () => {
     holds("the rail", (await page.locator(".w-joined .w-view-icon[data-on], .w-joined .w-view-icon [aria-pressed=true]").count()) === 0);
-    const filter = page.getByRole("button", { name: "Only what is set here" });
+    const filter = page.getByRole("button", { name: /^Only what is changed/ });
     holds("its mark", (await filter.locator("svg").count()) === 1);
     const look = () => filter.evaluate((one) => { const s = getComputedStyle(one); return `${s.backgroundColor} ${s.boxShadow}`; });
     const rest = await look();

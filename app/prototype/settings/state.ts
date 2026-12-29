@@ -1,7 +1,8 @@
 // PROTOTYPE (#10906), throwaway: never merged. What Settings holds, in memory: a reload starts again.
 // A save is a wait, then an answer; the striped bar says how long, and whether it is refused.
 import { useSyncExternalStore } from "react";
-import { GRANTS, HOSTS, ROWS, SET, SETTINGS, settingOf, type Grant, type Row, type Value } from "./data";
+import type { Level } from "./data";
+import { GRANTS, LISTED, HOSTS, ROWS, SET, SETTINGS, settingOf, type Grant, type Row, type Value } from "./data";
 
 export type Speed = "now" | "slow" | "long" | "refused";
 /** As A and B have them. */
@@ -10,11 +11,16 @@ const LIMIT_ROWS: readonly Row[] = ROWS;
 type Part = Partial<S> | ((s: S) => Partial<S>);
 const partOf = (one: Part, s: S) => (typeof one === "function" ? one(s) : one);
 type Save = { id: string; now: Part; was: Part; says: string; refusal?: string; undoable?: boolean };
+export type Picked = { id: string; /** One of the theme's, or `system`. */ appearance: string };
 export type S = {
   open: boolean;
   page: string;
   words: string;
   setHere: boolean;
+  /** Whose settings: the list, and what the filter holds to. */
+  level: Level;
+  /** The theme each level has chosen, on this machine. */
+  themes: Record<Level, Picked | null>;
   /** What is set here, by a setting's id: one not in it takes what is beneath. */
   set: Record<string, Value>;
   /** Saving, by id: since when, and whether its mark is due. */
@@ -54,7 +60,7 @@ export type S = {
 /** What round two sets on arrival besides. */
 export const SET_LATER: Record<string, Value> = {};
 const first = (): S => ({
-  open: true, page: "project.general", words: "", setHere: false, set: { ...SET, ...SET_LATER }, work: {}, refused: {}, typed: {}, again: {}, told: null, undo: null,
+  open: true, page: "project.general", words: "", setHere: false, level: "project", themes: { you: { id: "purlis", appearance: "dark" }, project: null, workspace: null }, set: { ...SET, ...SET_LATER }, work: {}, refused: {}, typed: {}, again: {}, told: null, undo: null,
   limits: LIMIT_ROWS, view: "project", pool: "build-box", tab: "overview", inPool: false, removed: [], signed: {}, updated: [], replaced: {},
   rows: ROWS, grants: GRANTS, hosts: HOSTS, expects: "waits", devops: "waits", aimed: null, said: "", speed: "now",
 });
@@ -136,7 +142,7 @@ export function reset(id: string) {
   void save({ id, now: only(id, undefined), was: only(id, state.set[id]), says: `${settingOf(id).label} is back to ${settingOf(id).beneathSays}` });
 }
 export const allowExpected = () => save({ id: "expects", now: { expects: "allowed" }, was: { expects: state.expects }, says: "Allowed on this machine" });
-export const goTo = (page: string, aimed: string | null = null) => put({ page, words: "", setHere: false, open: true, aimed });
+export const goTo = (page: string, aimed: string | null = null) => put({ page, level: LISTED.find((one) => one.id === page)?.level ?? state.level, words: "", setHere: false, open: true, aimed });
 
 /** What the search finds: settings of the pages drawn here, by their words. */
 export function found(s: S): string[] {

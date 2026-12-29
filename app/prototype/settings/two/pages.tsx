@@ -14,6 +14,7 @@ import { allowExpected, isSet, now, put, save, takeBack, useSettings, type S } f
 import { BY, ForWhom, LimitRow, LIMITS } from "./limits";
 import { poolSheets, POOLS } from "./pools";
 import { Row, SettingRow, stand, Stays } from "./rows";
+import { THEME_PAGES } from "./theme";
 
 export type RowDef = {
   id: string;
@@ -25,7 +26,7 @@ export type RowDef = {
   /** Rows of one table are drawn together, by the ones that are wanted. */
   table?: "grants";
 };
-export type Sheet = { title: string; says?: string; more?: string; rows: RowDef[]; foot?: () => ReactNode; /** Its one row says it all: the title is for a screen reader. */ bare?: boolean };
+export type Sheet = { title: string; says?: string; more?: string; rows: RowDef[]; foot?: () => ReactNode; /** Its one row says it all: the title is for a screen reader. */ bare?: boolean; /** Pictures: they lie across, on no ground of their own. */ open?: boolean };
 export type Page2 = { id: string; label: string; level: Level; sheets: (s: S) => Sheet[] };
 
 export const setting = (id: string): RowDef => {
@@ -57,7 +58,7 @@ const drawn = PAGES.map((page): Page2 => ({
   })),
 }));
 export const DRAWN: readonly Page2[] = [
-  ...drawn,
+  ...drawn, ...THEME_PAGES,
   { id: "you.machine.pools", label: "Pools", level: "you", sheets: (s) => poolSheets(s, s.pool, s.tab) },
 ];
 export const drawnOf = (id: string) => DRAWN.find((one) => one.id === id);
@@ -66,13 +67,13 @@ export const drawnOf = (id: string) => DRAWN.find((one) => one.id === id);
 export type Place = { page: Page2; under?: { pool: string; tab: string; says: string }; sheet: Sheet };
 export function everyPlace(s: S): Place[] {
   return [
-    ...drawn.flatMap((page) => page.sheets(s).map((sheet) => ({ page, sheet }))),
+    ...[...drawn, ...THEME_PAGES].flatMap((page) => page.sheets(s).map((sheet) => ({ page, sheet }))),
     ...POOLS.filter((one) => !s.removed.includes(one.name)).flatMap((one) => one.tabs.flatMap((tab) => poolSheets(s, one.name, tab.id).map((sheet) => ({ page: DRAWN.at(-1)!, under: { pool: one.name, tab: tab.id, says: `${one.name}, ${tab.label}` }, sheet })))),
   ];
 }
 /** The page a row that was refused is on, so the list can mark it. */
 export const pageOfRow = (id: string) =>
-  id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
+  id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
     : PAGES.find((page) => page.sections.some((one) => one.blocks.some((block) => (block.kind === "setting" ? block.id === id : block.kind === id))))?.id;
 
 // ---- A sheet --------------------------------------------------------------------------------------
@@ -80,7 +81,7 @@ export function SheetIn({ sheet, only }: { sheet: Sheet; only?: readonly string[
   const rows = only ? sheet.rows.filter((one) => only.includes(one.id)) : sheet.rows;
   const table = rows.filter((one) => one.table !== undefined).map((one) => one.id);
   return (
-    <div className="sf-rows">
+    <div className={sheet.open ? "r2-open" : "sf-rows"}>
       {rows.map((one) => (one.table === undefined ? <Drawn key={one.id} draw={one.draw} /> : null))}
       {table.length > 0 && <Grants only={table} />}
       {!only && sheet.foot && <Drawn draw={sheet.foot} />}

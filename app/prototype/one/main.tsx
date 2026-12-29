@@ -12,7 +12,7 @@ import "../settings/settings.css";
 import "../settings/places.css";
 import "../settings/two/two.css";
 import "./one.css";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import faces from "virtual:purlis-faces";
 import { Settings as Gear } from "lucide-react";
@@ -38,7 +38,7 @@ import { Drawn as DrawnAs } from "../settings/parts";
 import { Round } from "../settings/two/Round";
 import { now, put as putSettings, useSettings } from "../settings/state";
 import { choicesOf as settingsChoices } from "../settings/versions";
-import { joined, openSettings, start, turnSettings } from "./joint";
+import { drawLook, joined, look as lookNow, openSettings, start, turnSettings } from "./joint";
 import { Bar } from "./Bar";
 
 fetchFacesWith(async (asset) => {
@@ -62,7 +62,8 @@ function lay(look: Drawn) {
   setCalm(true, look);
   drawPerson({ ...NO_PERSON, density: "comfortable" });
 }
-lay(lookOf(asked.get("theme")));
+drawLook(lookOf(asked.get("theme")));
+lay(lookNow());
 
 /** Not saved is an ask, so the hand counts it: these words are its way there. */
 function Saved() {
@@ -113,18 +114,21 @@ const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchP
 const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
 
 function App() {
-  const [look, setLook] = useState<Drawn>(() => lookOf(asked.get("theme")));
+  useSettings();
+  const look = lookNow();
+  useLayoutEffect(() => lay(look), [look]);
+  const theme = useMemo(() => themeOf(look), [look]);
   const [choices, setChoices] = useState<Choices>(() => choicesOf("m"));
   const [run, setRun] = useState(0);
   return (
-    <Look.Provider value={{ theme: themeOf(look), choices, two: true }}>
+    <Look.Provider value={{ theme, choices, two: true }}>
       <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: turnAsks }}>
         <Shell key={run} />
         <Announcer />
       </Slot.Provider>
       {asked.get("bar") !== "off" && (
         <Bar
-          look={look} onLook={(next) => { lay(next); setLook(next); }}
+          look={look} onLook={drawLook}
           choices={choices} onChoice={(key, value) => setChoices({ ...choices, [key]: value } as Choices)}
           onScene={(size) => { opened.clear(); start(size); setRun(run + 1); }}
         />
