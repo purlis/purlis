@@ -2182,6 +2182,9 @@ pub struct TaskEnding {
     /// Whether any chat can still merge that request, or only the person. Nothing where it waits
     /// on no request.
     pub any_can_merge: Option<bool>,
+    /// The number of that request (#10654). Absent where it waits on none.
+    #[specta(optional, type = Option<u32>)]
+    pub request: Option<u64>,
 }
 
 /// [`TaskEnding`] for chat `session` of `held`, or why it is not a task that can be ended.
@@ -2215,12 +2218,14 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
     };
     let keyed = held.tasks().ledger().keyed(session);
     let settled = from.report != purlis_core::reopen::Owed::Due;
-    let waits = from.report.request().is_some();
+    let request = from.report.request();
+    let waits = request.is_some();
     let can_merge = waits
         .then(|| held.chats().id_of(session))
         .flatten()
         .and_then(|id| crate::waitends::can_merge(held, &id));
     Ok(TaskEnding {
+        request,
         any_can_merge: waits.then_some(can_merge.is_some()),
         can_merge: can_merge.map(|chat| chat.name),
         working: !settled && !seen.ended && (seen.running || seen.asking),
