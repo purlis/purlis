@@ -48,8 +48,8 @@ impl NodeRepos for Answers {
         Ok(None)
     }
 
-    /// A pull request this test places is from `topic`, at [`HEAD`], in a repo that keeps its
-    /// heads once merged; `PR_deleting`'s repo deletes them (#7848).
+    /// A pull request this test places is from `topic`, the chat's own, at [`HEAD`], in a repo
+    /// that keeps its heads once merged; `PR_deleting` is from another's, which its repo deletes.
     fn pull_head(
         &self,
         _: &CredentialRequest,
@@ -61,7 +61,12 @@ impl NodeRepos for Answers {
         Ok(match self.by_id.get(id) {
             Some(Ok(Some(repo))) => Some(PullHead {
                 repo: (*repo).to_owned(),
-                branch: "topic".to_owned(),
+                branch: if id == "PR_deleting" {
+                    "theirs"
+                } else {
+                    "topic"
+                }
+                .to_owned(),
                 oid: HEAD.to_owned(),
                 deletes_on_merge: Some(id == "PR_deleting"),
                 number: Some(1),
@@ -302,7 +307,9 @@ fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outco
         PolicyMergeStance::reading(move || mode, |_, _| {}),
     ));
     let chat = ChatId::new("run-1");
-    let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main").unwrap();
+    let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main")
+        .unwrap()
+        .with_own_branches(&[("topic", HEAD)]);
     let sentinel = proxy.enrol(&chat, vec![repo]);
     let body =
         serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": variables }))

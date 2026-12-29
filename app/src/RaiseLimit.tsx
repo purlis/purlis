@@ -29,6 +29,7 @@ export function RaiseLimit({
   offer,
   action,
   working,
+  held = false,
   refused,
   onApply,
 }: {
@@ -37,6 +38,8 @@ export function RaiseLimit({
   action: string;
   /** What it says while its press works: `Saving…`. The press keeps the keyboard, doing nothing. */
   working?: string;
+  /** Off while something else the caller sent is answered. */
+  held?: boolean;
   /** Why the last save was refused, in the core's words, where the caller says it here. */
   refused?: string;
   /** The values typed, by limit key. */
@@ -96,7 +99,7 @@ export function RaiseLimit({
           columns={8}
           value={typed[hit.key] ?? ""}
           error={why(hit)}
-          isReadOnly={working !== undefined}
+          isReadOnly={working !== undefined || held}
           onChange={(to) => type(hit.key, to)}
         />
       ))}
@@ -107,11 +110,13 @@ export function RaiseLimit({
       )}
       <Button
         variant="primary"
-        isDisabled={values.length < raisable.length && working === undefined}
-        aria-disabled={working !== undefined}
-        onPress={working === undefined ? () => onApply(values) : undefined}
+        pending={working !== undefined}
+        pendingSays={working ?? "Saving…"}
+        unavailable={held}
+        isDisabled={values.length < raisable.length}
+        onPress={() => onApply(values)}
       >
-        {working ?? action}
+        {action}
       </Button>
     </div>
   );

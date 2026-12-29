@@ -480,7 +480,6 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // A command confirmation's answer (`poolsignin_confirm`): in memory.
             "answer_pool_sign_in",
             "smart_closing",
-            "task_ending",
             "all_tasks_ending",
             "stopping_chats",
             "vault_refusals",

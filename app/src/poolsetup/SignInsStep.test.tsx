@@ -96,6 +96,14 @@ afterEach(() => {
   clearMocks();
 });
 
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
 describe("SignInsStep", () => {
   it("ticks the profiles the pool keeps and those in use, and not the rest", async () => {
     core();
@@ -466,5 +474,16 @@ describe("SignInsStep", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "See what this does" })).toBeNull(),
     );
+  });
+});
+
+describe("Skip for now (#10789)", () => {
+  it("shows its work, and is sent once", async () => {
+    const calls = core({ pool_setup_skip: () => new Promise(() => {}) });
+    draw();
+    await userEvent.click(await screen.findByRole("button", { name: "Skip for now" }));
+    await atWork("Skip for now");
+    await userEvent.click(screen.getByRole("button", { name: /^Skip for now/ }));
+    expect(calls.filter((one) => one.cmd === "pool_setup_skip")).toHaveLength(1);
   });
 });

@@ -130,7 +130,8 @@ export function ForgeDeviceSignIn({
       main={{
         children: ended ? "Try again" : "Open GitHub in your browser",
         reserve: ["Open GitHub in your browser", "Try again"],
-        isDisabled: step.at === "asking",
+        "aria-disabled": step.at === "asking" || undefined,
+        "aria-busy": step.at === "asking",
         onPress: () => {
           if (step.at === "ended") tryAgain();
           else if (step.at === "waiting") void openUrl(step.code.verification_uri);

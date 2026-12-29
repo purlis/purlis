@@ -187,7 +187,7 @@ fn what_the_main_thread_runs_is_told_outermost_first_and_taken_off_as_each_ends(
 }
 
 /// What `f` logs on this thread, through a subscriber of the app's own diagnostic kind.
-fn logged(f: impl FnOnce()) -> String {
+pub(crate) fn logged(f: impl FnOnce()) -> String {
     #[derive(Clone, Default)]
     struct Logged(Arc<Mutex<Vec<u8>>>);
     impl std::io::Write for Logged {

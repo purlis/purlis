@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { whyOf } from "../commandAnswer";
 import { useState } from "react";
 import { commands, type PlaneId, type PoolSetupStep } from "../bindings";
 import { ForgeDeviceSignIn } from "../ForgeDeviceSignIn";
@@ -56,11 +57,14 @@ export function IdentityStep({
   const skip = (skipped: boolean) => {
     setSkipping(true);
     setTrouble(undefined);
-    void commands.poolSetupSkip(pool, "identity", skipped).then((said) => {
-      setSkipping(false);
-      if (said.status === "error") setTrouble(said.error);
-      else changed();
-    });
+    return commands
+      .poolSetupSkip(pool, "identity", skipped)
+      .then((said) => {
+        if (said.status === "error") setTrouble(said.error);
+        else changed();
+      })
+      .catch((why: unknown) => setTrouble(whyOf(why)))
+      .finally(() => setSkipping(false));
   };
   const signedIn = () => {
     setSigningIn(undefined);
@@ -68,7 +72,7 @@ export function IdentityStep({
     changed();
   };
   const skipButton = (
-    <Button variant="ghost" isDisabled={skipping} onPress={() => skip(true)}>
+    <Button variant="ghost" pending={skipping} onPress={() => skip(true)}>
       Skip for now
     </Button>
   );
@@ -86,7 +90,7 @@ export function IdentityStep({
           You can sign in to your forge here, or in Settings › Accounts, at any time.
         </Say>
         {told}
-        <Action main="Set it up now" busy={skipping} onMain={() => skip(false)} />
+        <Action main="Set it up now" pressing={skipping} onMain={() => skip(false)} />
       </>
     );
 

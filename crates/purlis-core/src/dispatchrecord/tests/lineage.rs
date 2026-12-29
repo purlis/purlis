@@ -112,6 +112,40 @@ fn one_load_tells_a_running_task_from_an_ended_one_and_from_none() {
     assert_eq!(on_the_cut_branch(&root), Some(TaskOn::Ended));
 }
 
+/// The ruling on B-01a: a task the person dispatched from a chat's tab is not that chat's, while
+/// it runs or once it has ended. Nor is one that another chat dispatched too.
+#[test]
+fn a_task_the_person_or_a_second_chat_gave_is_not_the_chats_on_its_branch() {
+    type Change = fn(&mut Opening);
+    let cases: [(&str, bool, Change); 2] = [
+        ("the person gave it", false, |task| {
+            task.asker.by_person = true;
+        }),
+        ("another chat gave it too", true, |task| {
+            task.asker.chat = builder(&id(9));
+        }),
+    ];
+    for (case, beside_its_own, change) in cases {
+        for ended in [false, true] {
+            let (_d, root) = project();
+            let mut changed = a_task_as_lineage_wants_it();
+            change(&mut changed);
+            let mut tasks = vec![changed];
+            if beside_its_own {
+                tasks.push(a_task_as_lineage_wants_it());
+            }
+            for task in tasks {
+                let record = open(&root, task, at("2026-11-24T09:00:00Z")).unwrap();
+                if ended {
+                    end_it(&root, &record);
+                }
+            }
+            assert_eq!(on_the_cut_branch(&root), None, "{case}, ended: {ended}");
+            assert!(!lineage_allows(&root, PARENT, CHILD, CUT), "{case}");
+        }
+    }
+}
+
 /// Checks that the loader answers whether chat 0 is above chat 2 as `expected`, over a store of
 /// `records`: with the tasks running, and with them ended and in the store's summary.
 pub(super) fn loaded_answers(records: &[Record], expected: bool, case: &str) {
@@ -189,4 +223,105 @@ fn a_file_that_cannot_be_opened_anywhere_in_the_store_puts_nobody_above() {
     assert!(above());
     std::fs::create_dir(dir(&root).join(format!("{}.json", mint()))).unwrap();
     assert!(!above());
+}
+
+// ---- whom a waiting task waits for, and whom is told (#10649). The plain chain alone: who may merge
+// is tested with the merges ----
+
+/// The names of the chats on chat `of`'s plain chain, nearest first.
+fn plain_chain(root: &Path, of: usize) -> Vec<Option<String>> {
+    let chain = lineage_of(root, &id(of), ABOVE_MAX_HOPS).asked_by();
+    chain.into_iter().map(|one| Some(one.id)).collect()
+}
+
+/// Whom chat `of` waits for where the chats of `open` are open.
+fn waited_for(root: &Path, of: usize, open: &[usize]) -> WaitsFor {
+    let open: Vec<String> = open.iter().map(|n| id(*n)).collect();
+    lineage_of(root, &id(of), ABOVE_MAX_HOPS).waits_for(|chat| open.iter().any(|one| one == chat))
+}
+
+/// The id of the chat above that `waits` names.
+fn above_it(waits: WaitsFor) -> Option<String> {
+    match waits {
+        WaitsFor::ChatAbove(chat) => Some(chat.id),
+        _ => None,
+    }
+}
+
+/// The id of the chat that is told as nobody is left, or that nobody is.
+fn nobody_and_told(waits: WaitsFor) -> Option<Option<String>> {
+    match waits {
+        WaitsFor::Nobody { tell } => Some(tell.map(|chat| chat.id)),
+        _ => None,
+    }
+}
+
+/// Changes the record of chat `worker`'s dispatch.
+fn changed(root: &Path, worker: usize, change: impl FnOnce(&mut Record)) {
+    let mut record = list(root)
+        .into_iter()
+        .find(|one| one.worker.chat.id == Some(id(worker)))
+        .unwrap();
+    change(&mut record);
+    stored(root, &record);
+}
+
+#[test]
+fn the_plain_chain_is_every_chat_that_asked_nearest_first_whatever_kind_each_dispatch_was() {
+    let (_d, root) = a_path(3);
+    changed(&root, 2, |record| record.mode = Mode::Handoff);
+    changed(&root, 1, |record| {
+        record.persona = Some("steward".to_owned())
+    });
+    assert_eq!(
+        plain_chain(&root, 3),
+        [Some(id(2)), Some(id(1)), Some(id(0))]
+    );
+    assert!(plain_chain(&root, 0).is_empty());
+}
+
+#[test]
+fn a_waiting_task_waits_for_its_asking_chat_then_for_the_nearest_open_chat_that_may_wake_it() {
+    let (_d, root) = a_path(3);
+    assert_eq!(waited_for(&root, 3, &[0, 1, 2]), WaitsFor::ItsAskingChat);
+    assert_eq!(above_it(waited_for(&root, 3, &[0, 1])), Some(id(1)));
+    assert_eq!(above_it(waited_for(&root, 3, &[0])), Some(id(0)));
+    assert_eq!(nobody_and_told(waited_for(&root, 3, &[])), Some(None));
+    assert_eq!(nobody_and_told(waited_for(&root, 3, &[7])), Some(None));
+}
+
+#[test]
+fn a_handoff_or_another_persona_on_the_way_up_leaves_nobody_to_wait_for_but_a_chat_to_tell() {
+    let breaks: [fn(&mut Record); 2] = [
+        |record| record.mode = Mode::Handoff,
+        |record| record.asker.chat.persona = Some("steward".to_owned()),
+    ];
+    for (worker, broken) in breaks.into_iter().flat_map(|one| [(1, one), (2, one)]) {
+        let (_d, root) = a_path(2);
+        changed(&root, worker, broken);
+        assert_eq!(waited_for(&root, 2, &[0, 1]), WaitsFor::ItsAskingChat);
+        assert_eq!(
+            nobody_and_told(waited_for(&root, 2, &[0])),
+            Some(Some(id(0))),
+            "chat {worker}'s dispatch"
+        );
+    }
+}
+
+#[test]
+fn a_record_that_does_not_read_on_the_way_up_leaves_a_waiting_task_undecided() {
+    for worker in [1, 2] {
+        let (_d, root) = a_path(2);
+        torn(&root, worker);
+        assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown, "{worker}");
+    }
+    let (_d, root) = a_path(2);
+    let unopenable = dir(&root).join(format!("{}.json", mint()));
+    std::fs::create_dir(&unopenable).unwrap();
+    assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown);
+    std::fs::remove_dir(&unopenable).unwrap();
+    // One that names nobody on the way up is no doubt about it.
+    std::fs::write(&unopenable, "{ \"torn").unwrap();
+    assert_eq!(nobody_and_told(waited_for(&root, 2, &[])), Some(None));
+    assert_eq!(waited_for(&root, 9, &[]), WaitsFor::NotKnown, "no record");
 }

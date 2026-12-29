@@ -1927,6 +1927,68 @@ fn what_waited_for_room_to_wake_a_task_is_said_to_be_queued_until_it_goes_out() 
     assert_eq!(states(&key(77)), [Sent, Queued], "whoever sent it");
 }
 
+/// #10650: the word that a task's request ended takes the place of the word that its program
+/// stopped, which offers to start it again, and is kept though the task closes.
+#[test]
+fn the_word_that_a_request_ended_replaces_the_way_to_start_its_task_and_outlives_the_task() {
+    let mut talk = Talk::default();
+    talk.stopped_word(
+        ASKER,
+        StoppedWord {
+            chat: TASK,
+            task: "check the queue".to_owned(),
+            request: 12,
+            below: Vec::new(),
+        },
+    );
+    talk.request_ended_word(
+        ASKER,
+        crate::requestended::Word {
+            chat: TASK,
+            task: "check the queue".to_owned(),
+            request: 12,
+            repo: "acme/app".to_owned(),
+            how: crate::requestended::How::Merged,
+        },
+    );
+    talk.forget(TASK);
+
+    let told: Vec<String> = talk.from_person(ASKER).iter().map(person_said).collect();
+    assert_eq!(
+        told,
+        [
+            "⬢ purlis: request 12 of `acme/app` merged. `check the queue` (chat 9) waited on it, \
+             so that task ends now. This line is purlis's own."
+        ]
+    );
+}
+
+#[test]
+fn a_chat_is_told_the_latest_of_a_waiting_task_alone_by_the_number_it_has_now() {
+    use crate::waitingwords::{Became, StillMerges, WaitWord};
+    let mut talk = Talk::default();
+    let word = |became: Became| WaitWord {
+        chat: TASK,
+        task: "check the queue".to_owned(),
+        request: 12,
+        repo: Some("app".to_owned()),
+        became,
+    };
+    let ended = "steward 3".to_owned();
+    talk.wait_word(ASKER, word(Became::WaitsOn { ended }));
+    let merges = StillMerges::ThisChat;
+    talk.wait_word(ASKER, word(Became::ClosedByThePerson { merges }));
+    talk.followed(TASK, 12);
+    let told: Vec<String> = talk.from_person(ASKER).iter().map(person_said).collect();
+    assert_eq!(
+        told,
+        [
+            "⬢ purlis: the person closed `check the queue` (chat 12), which had reported. Request \
+             12 of `app` is still open; this chat can still merge it. This line is purlis's own."
+        ]
+    );
+}
+
 #[test]
 fn a_chat_is_told_when_what_it_queued_goes_out_and_why_where_its_task_could_not_be_started() {
     let mut talk = Talk::default();

@@ -139,6 +139,8 @@ fn protected(bypass: Vec<Bypass>, sign_in_can_bypass: Option<bool>) -> Protectio
         ],
         classic: vec![],
         sign_in_can_bypass,
+        checks_bypassed: Vec::new(),
+        checks_bypass_unsaid: Vec::new(),
         ci: None,
         roles_only: false,
         unread_group_rules: None,

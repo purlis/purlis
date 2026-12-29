@@ -78,7 +78,7 @@ mod schema;
 mod sentinel;
 
 pub use audit::{AuditLog, AuditRecord, Verdict};
-pub use commands::has_merge_command;
+pub use commands::{has_merge_command, vouch_comment};
 #[cfg(unix)]
 pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
@@ -1144,15 +1144,20 @@ impl ForgeProxy {
         let mut logged_merge = false;
         let mut merging = Merging::NotAMerge;
         let mut decision = policy.decide(&head, inbound.body, objects);
-        if sentinel.is_ok()
-            && decision == Decision::Refuse(Refusal::Merge)
-            && let mode @ (Mode::Log | Mode::Off) = self.merges.mode()
-        {
-            let (decided, came_to) = policy.decide_merging(&head, inbound.body, objects);
-            merging = came_to;
-            if matches!(decided, Decision::Allow(_)) {
-                logged_merge = mode == Mode::Log;
-                decision = decided;
+        if sentinel.is_ok() && decision == Decision::Refuse(Refusal::Merge) {
+            match self.merges.mode() {
+                _ if self.merges.away() => {
+                    merging = policy.held_elsewhere(&head, inbound.body, objects);
+                }
+                mode @ (Mode::Log | Mode::Off) => {
+                    let (decided, came_to) = policy.decide_merging(&head, inbound.body, objects);
+                    merging = came_to;
+                    if matches!(decided, Decision::Allow(_)) {
+                        logged_merge = mode == Mode::Log;
+                        decision = decided;
+                    }
+                }
+                _ => {}
             }
         }
         let mut allowed = match decision {

@@ -101,10 +101,10 @@ export function ImportCliLogin({
               Sign out of {offer.cli} if you don&apos;t want that.
             </p>
             <SettingActions>
-              <Button isDisabled={busy} onPress={() => decline(offer)}>
+              <Button unavailable={busy} onPress={() => decline(offer)}>
                 Not now
               </Button>
-              <Button isDisabled={busy} onPress={() => void accept(offer)}>
+              <Button pending={busy} onPress={() => void accept(offer)}>
                 Use my {offer.cli} login
               </Button>
             </SettingActions>

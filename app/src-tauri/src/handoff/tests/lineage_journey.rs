@@ -49,7 +49,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::forgeroute::prod::CoreListenerKeeping;
-use crate::forgeroute::stand_in::seams_of_a_project;
+use crate::forgeroute::stand_in::{FailsComments, seams_of_a_project};
 use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
 use crate::forgewiring::over_a_fake::{Folders, OverAFake};
 use crate::mergeholds::journey::OverTheFake;
@@ -181,6 +181,8 @@ struct Lineage {
     listener: Arc<CoreListenerKeeping>,
     sinks: Arc<OverAFake>,
     updates: Updates,
+    /// How many of the next comments purlis posts the forge fails to take.
+    comments_fail: Arc<FailsComments>,
     /// The project, and the folders outside it: let go of last.
     plane: Plane,
     dir: tempfile::TempDir,
@@ -238,6 +240,7 @@ impl Lineage {
         ));
         sinks.window_is(&planes);
         let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&fake) as Arc<_>));
+        let comments_fail = Arc::new(FailsComments::default());
         let routes = install_for_a_test(
             dir.path().join("route"),
             helper,
@@ -248,6 +251,7 @@ impl Lineage {
                 &config,
                 Arc::clone(&sinks) as Arc<_>,
                 merges,
+                Arc::clone(&comments_fail),
             ),
         );
         held.merge_holds()
@@ -265,6 +269,7 @@ impl Lineage {
             listener,
             sinks,
             updates,
+            comments_fail,
             plane,
             dir,
         }
@@ -617,6 +622,22 @@ impl Lineage {
         .collect()
     }
 
+    /// What the comments on `request` say, oldest first, read from the forge.
+    fn comments_on(&self, request: &Opened) -> Vec<String> {
+        let url = format!(
+            "https://api.github.com/repos/acme/app/issues/{}/comments",
+            request.number
+        );
+        let (status, said) = self.over.ask("GET", &url, None);
+        assert_eq!(status, 200, "{said}");
+        let read: Value = serde_json::from_str(&said).expect("a list of comments");
+        read.as_array()
+            .expect("a list")
+            .iter()
+            .map(|one| one["body"].as_str().expect("its text").to_owned())
+            .collect()
+    }
+
     fn lasting_id(&self, chat: u32) -> String {
         self.held.chats().logged_id_of(chat).expect("its id")
     }
@@ -648,6 +669,7 @@ fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_li
         .expect_err("the same asking chat");
     assert!(sibling.contains("in the same lineage"), "{sibling}");
     assert_eq!(world.vouched_by(&request), Vec::<String>::new());
+    assert_eq!(world.comments_on(&request), Vec::<String>::new());
 
     for chat in [world.steward, another] {
         world
@@ -658,6 +680,55 @@ fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_li
         world.vouched_by(&request),
         [world.lasting_id(world.steward), world.lasting_id(another)]
     );
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// R-072, R-073, R-074, on a public repository: each vouch is one comment there, and one the forge
+/// did not take is posted by the same vouch given again, with no second line on the record.
+#[test]
+fn a_vouch_is_posted_on_the_request_and_again_where_the_forge_did_not_take_it() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let vouches = || {
+        world
+            .vouches(world.steward, &request, &request.head)
+            .expect("the steward may vouch")
+    };
+
+    world
+        .comments_fail
+        .store(3, std::sync::atomic::Ordering::SeqCst);
+    let said = vouches();
+    assert!(
+        said.contains(&format!(
+            "Recorded. The comment on request {} could not be posted; vouch again at the same \
+             head to post it.",
+            request.number
+        )),
+        "{said}"
+    );
+    assert_eq!(world.comments_on(&request), Vec::<String>::new());
+
+    let said = vouches();
+    assert!(
+        said.contains("It stands, and nothing was written"),
+        "{said}"
+    );
+    let comments = world.comments_on(&request);
+    assert_eq!(comments.len(), 1, "{comments:?}");
+    assert!(
+        comments[0].starts_with(&format!(
+            "purlis: the chat `steward` (`{}`) said this request is ready at `{}`. The chat that \
+             pushed it: `",
+            world.lasting_id(world.steward),
+            &request.head[..12]
+        )),
+        "{comments:?}"
+    );
+    let record = purlis_core::forge::requestvouch::file_in(&world.dir.path().join("config"));
+    let lines = std::fs::read_to_string(record).expect("the record");
+    assert_eq!(lines.lines().count(), 1, "{lines}");
     world.the_forge_was_asked_only_what_it_knows();
 }
 

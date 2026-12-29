@@ -2974,15 +2974,22 @@ pub(crate) fn private_dir(config_root: &Path) -> io::Result<PathBuf> {
     // re-mode a directory that is not its own. `0700` starts at charter's own level.
     std::fs::create_dir_all(config_root)?;
     let dir = dir(config_root);
+    tightened(&dir)?;
+    Ok(dir)
+}
+
+/// Makes `dir`, a folder of purlis's own whose parent is there, private to the operator, and
+/// tightens it as [`private_dir`] says where it is there already.
+pub(crate) fn tightened(dir: &Path) -> io::Result<()> {
     // Refuses a symlink at the directory and creates it at 0700, which is exactly what is
     // wanted here — one implementation, because two drift.
-    crate::profiletrust::private_dir(&dir)?;
+    crate::profiletrust::private_dir(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    Ok(dir)
+    Ok(())
 }
 
 /// Whether a remembered path still names a plane, or why it should be dropped.

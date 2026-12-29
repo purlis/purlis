@@ -425,7 +425,9 @@ export function FirstTaskTab({
                 )}
                 <SettingActions>
                   <Button
-                    isDisabled={profile === undefined || held(profile) || starting !== undefined}
+                    pending={starting === run}
+                    unavailable={starting !== undefined}
+                    isDisabled={profile === undefined || held(profile)}
                     onPress={() => void start(run)}
                   >
                     {profile?.approval != null

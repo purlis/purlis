@@ -198,6 +198,9 @@ pub fn sent_as() -> String {
 /// close. The terminal's own answers are not ([`crate::curation::only_the_terminal_answering`]),
 /// and nor is the mouse: a wheel over a harness that tracks it sends reports, and scrolling
 /// back to read what the chat is doing is not taking the chat back.
+///
+/// **Only whole reports are not typing**: one cut short, one with a key beside it and anything not
+/// recognised is. What the prompt is known to hold goes by it too (#10601).
 pub fn typed_by_the_operator(bytes: &[u8]) -> bool {
     !crate::curation::only_the_terminal_answering(bytes) && !only_the_mouse(bytes)
 }
@@ -247,6 +250,9 @@ pub struct Closing {
     /// chat not followed from its start**, as one a relaunched window reattached to is until a
     /// key goes there: what its prompt holds is not known.
     lines: Mutex<HashMap<u32, line::Followed>>,
+    /// How many times the person's keys were followed into each chat's prompt and have not reached
+    /// its program yet ([`Closing::keys_set_off`]). Taken before `lines`, never while it is held.
+    under_way: Mutex<HashMap<u32, usize>>,
     /// The chats whose last prompt their harness reported as `/purlis-smart-close` with no typed
     /// `/purlis-smart-close` of the person's behind it, and when: a record such a chat writes leaves
     /// its tab open, and the window offers Close tab ([`Phase::KeptOpen`], D-1361-7); no record
@@ -263,6 +269,15 @@ pub struct Closing {
     /// How long a chat is at rest, with nothing sent, before the lines no turn took are let go of
     /// ([`line::Followed::lapse`]).
     lines_lapse_after: Mutex<Duration>,
+}
+
+/// Why a chat's prompt is not taken to be empty ([`Closing::prompt_is_empty`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotEmpty {
+    /// What it holds, and why that is not known where it is not.
+    Holds(InPrompt, Unsure),
+    /// Keys of the person's are on their way to it.
+    BeingTypedIn,
 }
 
 /// The `/purlis-smart-close`s with no pass behind them, by chat, and the chats a no-record watch is
@@ -319,6 +334,7 @@ impl Default for Closing {
             dealt: AtomicU64::new(0),
             gives_up_after: Mutex::new(GIVES_UP_AFTER),
             lines_lapse_after: Mutex::new(purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN),
+            under_way: Mutex::default(),
         }
     }
 }
@@ -491,6 +507,54 @@ impl Closing {
         self.change(session, line::Followed::no_longer_known);
     }
 
+    fn under_way(&self) -> MutexGuard<'_, HashMap<u32, usize>> {
+        self.under_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keys of the person's are about to be followed into chat `session`'s prompt, and sent to its
+    /// program after. Said before they are followed, and [`Self::keys_arrived`] once they are there
+    /// or never will be.
+    pub fn keys_set_off(&self, session: u32) {
+        *self.under_way().entry(session).or_default() += 1;
+    }
+
+    /// What [`Self::keys_set_off`] said of chat `session` is over: its keys `reached` the prompt,
+    /// or what it holds is not known.
+    pub fn keys_arrived(&self, session: u32, reached: bool) {
+        if !reached {
+            self.no_longer_known(session);
+        }
+        let mut under_way = self.under_way();
+        if let Some(count) = under_way.get_mut(&session) {
+            *count -= 1;
+            if *count == 0 {
+                under_way.remove(&session);
+            }
+        }
+    }
+
+    /// How many times the person's keys are on their way to chat `session`'s prompt.
+    #[cfg(test)]
+    pub fn keys_under_way(&self, session: u32) -> usize {
+        self.under_way().get(&session).copied().unwrap_or_default()
+    }
+
+    /// **Whether chat `session`'s prompt is empty now**, asked by who holds the chat's lane: known
+    /// to be, with no key of the person's followed that is not there yet. A key followed after this
+    /// waits in the lane behind who asked.
+    pub fn prompt_is_empty(&self, session: u32) -> Result<(), NotEmpty> {
+        let under_way = self.under_way();
+        match self.left_in_prompt_and_why(session) {
+            (InPrompt::Nothing, _) if under_way.contains_key(&session) => {
+                Err(NotEmpty::BeingTypedIn)
+            }
+            (InPrompt::Nothing, _) => Ok(()),
+            (left, cause) => Err(NotEmpty::Holds(left, cause)),
+        }
+    }
+
     fn unbacked(&self) -> MutexGuard<'_, Unbacked> {
         self.unbacked.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -615,16 +679,15 @@ impl Closing {
         sent
     }
 
-    /// What is left in chat `session`'s prompt, as far as it could be followed
-    /// ([`line::Followed::left`]): not known where its keys were not followed from its start.
+    /// [`Self::left_in_prompt_and_why`], without the why.
+    #[cfg(test)]
     pub fn left_in_prompt(&self, session: u32) -> InPrompt {
-        self.lines()
-            .get(&session)
-            .map_or(InPrompt::NotSeen, line::Followed::left)
+        self.left_in_prompt_and_why(session).0
     }
 
-    /// [`Self::left_in_prompt`], and why it is not known where it is not: one read, so the cause is
-    /// of the answer it stands beside.
+    /// What is left in chat `session`'s prompt, as far as it could be followed
+    /// ([`line::Followed::left`]), and why it is not known where it is not, as where its keys were
+    /// not followed from its start: one read, so the cause is of the answer it stands beside.
     pub fn left_in_prompt_and_why(&self, session: u32) -> (InPrompt, Unsure) {
         self.lines()
             .get(&session)
@@ -1285,6 +1348,23 @@ mod tests {
             b"\x1b[200~hi\x1b[201~",
         ] {
             assert!(typed_by_the_operator(bytes), "a key read as not typed");
+        }
+    }
+
+    #[test]
+    fn a_report_cut_short_mixed_with_a_key_or_not_recognised_is_the_operator_typing() {
+        for bytes in [
+            &b"\x1b["[..],
+            b"\x1b[<64;10;5",
+            b"\x1b[M`!",
+            b"\x1b[12;1",
+            b"\x1b]11;rgb:0000",
+            b"\x1b[Ix",
+            b"x\x1b[I",
+            b"\x1b[<64;10;5M\r",
+            b"\x1b[99z",
+        ] {
+            assert!(typed_by_the_operator(bytes), "{bytes:?} read as a report");
         }
     }
 
