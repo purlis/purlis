@@ -8,11 +8,11 @@ use crate::dispatchrecord::{Asker as AskedBy, Opening, Worker};
 use crate::handback::{self, For, Outcome};
 use crate::hookwire::{RecordAsk, ReportBack, TaskReport};
 
-const ASKER: u32 = 3;
-const TASK: u32 = 7;
+pub(super) const ASKER: u32 = 3;
+pub(super) const TASK: u32 = 7;
 
 /// Task 7, dispatched by chat 3, which owes `report` and may be settled at home.
-fn a_task(report: Owed) -> ChatFacts {
+pub(super) fn a_task(report: Owed) -> ChatFacts {
     ChatFacts {
         from: Some(HandedFrom {
             chat: ASKER,
@@ -35,7 +35,7 @@ fn a_task(report: Owed) -> ChatFacts {
 }
 
 /// The running record of that task, by its id.
-fn its_record(root: &Path) -> String {
+pub(super) fn its_record(root: &Path) -> String {
     let opening = Opening {
         mode: dispatchrecord::Mode::Task,
         asker: AskedBy {
@@ -59,7 +59,7 @@ fn its_record(root: &Path) -> String {
 }
 
 /// `ask` on hook connection `connection`; none where the home leaves it to the window.
-fn on(home: &dyn purlis_host::Decider, connection: u64, ask: &Ask) -> Option<Answer> {
+pub(super) fn on(home: &dyn purlis_host::Decider, connection: u64, ask: &Ask) -> Option<Answer> {
     let asks = Asks {
         connection,
         ..Asks::default()
@@ -78,7 +78,7 @@ fn ticket(home: &dyn purlis_host::Decider, connection: u64) -> Option<String> {
     }
 }
 
-fn reporting(ticket: &str, outcome: Outcome) -> Ask {
+pub(super) fn reporting(ticket: &str, outcome: Outcome) -> Ask {
     Ask::Report(Box::new(ReportBack {
         chat: TASK,
         summary: "The rollout is healthy.".to_owned(),

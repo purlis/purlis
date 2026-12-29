@@ -347,6 +347,9 @@ enum Step {
     Sent { turns: u32 },
     /// A task that sent its report before it was asked: it ends when the turn it is in does.
     Wrote,
+    /// Its stop was the last host's, which may have typed its line: it is typed nothing more, and
+    /// ends when it next waits.
+    TakenOver,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,6 +577,10 @@ impl Stops {
             Step::Queued => Vec::new(),
             Step::Sent { turns } if ready && now.turns > turns => self.end(session, &facts),
             Step::Sent { .. } => Vec::new(),
+            Step::TakenOver if ready || matches!(now.state, State::Done | State::Failed) => {
+                self.end(session, &facts)
+            }
+            Step::TakenOver => Vec::new(),
             // It reported before it was asked: the turn it reported in has ended, or its
             // program has.
             Step::Wrote if ready => self.end(session, &facts),
@@ -628,6 +635,25 @@ impl Stops {
         } else {
             Vec::new()
         }
+    }
+
+    /// **The last host was stopping chat `session`**, which chat `asker` started, as a `task` or
+    /// not, and it ran on: this one goes on with its stop. Answers the number its clock names.
+    pub fn take_over(&mut self, session: u32, asker: Option<u32>, task: bool) -> u64 {
+        self.dealt += 1;
+        self.chats.insert(
+            session,
+            Entry {
+                step: Step::TakenOver,
+                number: self.dealt,
+                asker,
+                below: Vec::new(),
+                wrote: false,
+                task,
+                prompted: false,
+            },
+        );
+        self.dealt
     }
 
     /// The number of chat `session`'s stop, while it has one: what its clocks name it by.
@@ -699,7 +725,9 @@ impl Stops {
     /// stop's all the same, and it is then asked for nothing more.
     pub fn take_last_report(&mut self, session: u32) -> bool {
         match self.chats.get_mut(&session) {
-            Some(entry) if matches!(entry.step, Step::Sent { .. }) && !entry.wrote => {
+            Some(entry)
+                if matches!(entry.step, Step::Sent { .. } | Step::TakenOver) && !entry.wrote =>
+            {
                 entry.wrote = true;
                 true
             }

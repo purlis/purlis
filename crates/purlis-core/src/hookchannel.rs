@@ -1541,6 +1541,9 @@ impl purlis_host::Channel for HookChannel {
         let board_says = prompts::chat_is(&self.board.board(), number);
         self.prompts
             .typed(number, whose, bytes, std::time::Instant::now(), board_says);
+        if let Some(decider) = self.decider.get() {
+            decider.typed(number, whose);
+        }
     }
 
     fn not_typed(&self, number: u32) {
@@ -1630,6 +1633,16 @@ impl purlis_host::Channel for HookChannel {
         }
     }
 
+    fn stop_to_keep(&self, number: u32) -> Option<serde_json::Value> {
+        self.decider.get()?.stop_to_keep(number)
+    }
+
+    fn takes_a_stop_over(&self, number: u32, kept: &serde_json::Value) {
+        if let Some(decider) = self.decider.get() {
+            decider.takes_a_stop_over(number, kept);
+        }
+    }
+
     fn turns_begun(&self, number: u32) -> Option<u64> {
         self.begun.of(number)
     }
@@ -1665,6 +1678,10 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn decides_with(&self, decider: Arc<dyn purlis_host::Decider>) {
+        let board = self.board.clone();
+        decider.given_board(Arc::new(move || {
+            serde_json::to_value(board.board().kept()).unwrap_or_default()
+        }));
         let _ = self.decider.set(decider);
     }
 

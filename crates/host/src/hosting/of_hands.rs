@@ -4,9 +4,11 @@
 //! **What a held project's decider does to its chats, as this host carries it out** (#2226, ADR
 //! 0134): by the calls a window's own commands are carried out by, and on that project's chats alone.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
 
-use purlis_session_protocol::session::{ProgramKind, Whose};
+use purlis_session_protocol::session::{ProgramKind, Pushed, Whose};
 
 use super::{HeldAt, Hosting, Inner, stopping_by};
 use crate::deciding::Hands;
@@ -17,7 +19,13 @@ use crate::recording::Stopped;
 struct OnItsChats {
     host: Weak<Inner>,
     at: HeldAt,
+    /// The windows are about to be told that the home moved.
+    says_so: Arc<AtomicBool>,
+    runtime: Option<tokio::runtime::Handle>,
 }
+
+/// How long after a move of the home's its windows are told, once for all that moved meanwhile.
+const SAID_AFTER: Duration = Duration::from_millis(100);
 
 impl OnItsChats {
     /// The host, where `program` is a chat's of this project.
@@ -76,6 +84,35 @@ impl Hands for OnItsChats {
         running.stop();
         Ok(())
     }
+
+    fn keeps(&self, program: &str) {
+        #[cfg(target_os = "linux")]
+        if let Ok(hosting) = self.host_of(program) {
+            hosting.keep_as_it_is_now(program);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = program;
+    }
+
+    fn home_moved(&self) {
+        let Some(runtime) = &self.runtime else { return };
+        if self.says_so.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let says_so = Arc::clone(&self.says_so);
+        let (host, at) = (Weak::clone(&self.host), self.at.clone());
+        runtime.spawn(async move {
+            tokio::time::sleep(SAID_AFTER).await;
+            // First, so what moves from here on is said again.
+            says_so.store(false, Ordering::SeqCst);
+            if let Some(inner) = host.upgrade() {
+                let moved = Pushed::HomeMoved {
+                    project: at.project.clone(),
+                };
+                Hosting::tell_holders(&mut Hosting { inner }.state(), &at, &moved, false);
+            }
+        });
+    }
 }
 
 impl Hosting {
@@ -84,6 +121,8 @@ impl Hosting {
         Arc::new(OnItsChats {
             host: Arc::downgrade(&self.inner),
             at: at.clone(),
+            says_so: Arc::default(),
+            runtime: tokio::runtime::Handle::try_current().ok(),
         })
     }
 }

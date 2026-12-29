@@ -40,6 +40,7 @@ fn press(id: &str, whose: Whose, chats: Vec<Pressed>) -> Press {
         chats,
         way: Way::Report,
         whose,
+        home: None,
     }
 }
 
@@ -62,6 +63,7 @@ fn held<'a>(from: &'a HandedFrom, program: Option<&'a str>) -> Open<'a> {
         program,
         from: Some(from),
         stopping: false,
+        here: false,
     }
 }
 
@@ -112,34 +114,63 @@ fn a_number_dealt_to_another_chat_is_not_the_one_pressed() {
     assert_eq!(answers(&one, &another), Taken::Gone);
 }
 
+/// Chat 8, which task 7 dispatched, and task 7 above it.
+fn both(way: Way) -> Press {
+    Press {
+        way,
+        ..press(
+            "one",
+            Whose::Person,
+            vec![pressed(OTHER, "id-8", "run-8"), the_task()],
+        )
+    }
+}
+
+fn chat_8(from: &HandedFrom) -> Open<'_> {
+    Open {
+        id: Some("id-8"),
+        ..held(from, Some("run-8"))
+    }
+}
+
 #[test]
-fn a_press_is_answered_for_each_chat_and_what_was_left_stays_left() {
+fn a_press_of_which_one_chat_is_the_window_s_is_all_the_window_s_and_stays_so() {
     let from = from_3();
     let mut presses = Presses::default();
-    let both = press(
-        "one",
-        Whose::Person,
-        vec![pressed(OTHER, "id-8", "run-8"), the_task()],
-    );
+    let one = both(Way::Report);
     // The home was not told of chat 8, as of a runner's.
     let told_of_7 = |chat| (chat == TASK).then(|| held(&from, Some("run-1")));
-    let answered = vec![(OTHER, Taken::NotHere), (TASK, Taken::Here)];
-    assert_eq!(
-        presses.asked(&both, told_of_7),
-        (answered.clone(), vec![TASK])
-    );
+    let the_window_s = vec![(OTHER, Taken::NotHere), (TASK, Taken::NotHere)];
+    let first = presses.asked(&one, told_of_7);
+    assert_eq!(first, (the_window_s.clone(), vec![]));
     // Told of it since: its window has it already, so the home does not take it as well.
     let told_of_both = |chat| {
         Some(if chat == TASK {
             held(&from, Some("run-1"))
         } else {
-            Open {
-                id: Some("id-8"),
-                ..held(&from, Some("run-8"))
-            }
+            chat_8(&from)
         })
     };
-    assert_eq!(presses.asked(&both, told_of_both), (answered, vec![]));
+    assert_eq!(presses.asked(&one, told_of_both), (the_window_s, vec![]));
+}
+
+#[test]
+fn a_chat_the_home_is_stopping_stays_the_home_s_in_a_press_that_is_the_window_s() {
+    let from = from_3();
+    // The home was not told of task 7, and is stopping chat 8 below it.
+    let stops_8 = |chat| {
+        (chat == OTHER).then(|| Open {
+            stopping: true,
+            here: true,
+            ..chat_8(&from)
+        })
+    };
+    let answered = vec![(OTHER, Taken::Here), (TASK, Taken::NotHere)];
+    // The person asked for a report of both: that is no second press on chat 8 alone.
+    let report = Presses::default().asked(&both(Way::Report), stops_8);
+    assert_eq!(report, (answered.clone(), vec![]));
+    let now = Presses::default().asked(&both(Way::Now), stops_8);
+    assert_eq!(now, (answered, vec![OTHER]));
 }
 
 #[test]
@@ -198,4 +229,60 @@ fn a_chat_being_stopped_is_not_cancelled_and_a_cancelled_one_is_stopped() {
     assert_eq!(answers(&cancel, &stopping), Taken::Refused);
     let the_person = press("one", Whose::Person, vec![the_task()]);
     assert_eq!(answers(&the_person, &stopping), Taken::Here);
+}
+
+#[test]
+fn a_press_another_home_was_told_is_not_begun_again() {
+    let from = from_3();
+    let open = |_| Some(held(&from, Some("run-1")));
+    let told_another = Press {
+        home: Some("the last home".to_owned()),
+        ..press("one", Whose::Person, vec![the_task()])
+    };
+    let mut presses = Presses::default();
+    let not_known = (vec![(TASK, Taken::NotKnown)], vec![]);
+    assert_eq!(presses.asked(&told_another, open), not_known);
+
+    // What the last home kept of it is gone on with.
+    let mut presses = Presses::default();
+    presses.take_over("run-1", vec!["one".to_owned()]);
+    assert_eq!(presses.of("run-1"), vec!["one".to_owned()]);
+    let goes_on = (vec![(TASK, Taken::Here)], vec![]);
+    assert_eq!(presses.asked(&told_another, open), goes_on);
+
+    // An end now types nothing, whatever the last home did.
+    let now = Press {
+        id: "two".to_owned(),
+        way: Way::Now,
+        ..told_another
+    };
+    let begun = (vec![(TASK, Taken::Here)], vec![TASK]);
+    assert_eq!(presses.asked(&now, open), begun);
+}
+
+#[test]
+fn a_press_told_to_this_home_that_it_never_read_is_begun() {
+    let from = from_3();
+    let mut presses = Presses::default();
+    let again = Press {
+        home: Some(presses.home().to_owned()),
+        ..press("one", Whose::Person, vec![the_task()])
+    };
+    let begun = (vec![(TASK, Taken::Here)], vec![TASK]);
+    let open = |_| Some(held(&from, Some("run-1")));
+    assert_eq!(presses.asked(&again, open), begun);
+}
+
+#[test]
+fn a_press_told_again_after_its_chat_ended_is_nobody_s() {
+    let from = from_3();
+    let one = press("one", Whose::Person, vec![the_task()]);
+    let mut presses = Presses::default();
+    presses.asked(&one, |_| Some(held(&from, Some("run-1"))));
+    presses.ended("run-1");
+    // The home runs no program for it now, as for a runner's chat, which would be the window's.
+    let no_program = |_| Some(held(&from, None));
+    let gone = (vec![(TASK, Taken::Gone)], vec![]);
+    assert_eq!(presses.asked(&one, no_program), gone);
+    assert_eq!(presses.asked(&one, |_| None), gone);
 }

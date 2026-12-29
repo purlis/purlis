@@ -5,7 +5,7 @@
 //! 2026-12-29): the home answers a press for each chat it names, by the press's id, and answers the
 //! same again when it is asked again. The deciding alone: nothing here touches a chat.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Way;
 use crate::dispatchdecision::Mode;
@@ -22,6 +22,9 @@ pub struct Press {
     pub chats: Vec<Pressed>,
     pub way: Way,
     pub whose: Whose,
+    /// The home it was first told, by the id that one goes by; none before any was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 /// A chat a press names: the run of it that the person saw.
@@ -64,6 +67,10 @@ pub enum Taken {
     /// Nobody does. It is a cancel by a chat that may not cancel this one, or of a chat that is
     /// being stopped.
     Refused,
+    /// Nobody can say. Another home was told it, and kept nothing of it here: a line may have been
+    /// typed. The window that pressed types none, and ends the chat as its turn ends or at its own
+    /// deadline.
+    NotKnown,
 }
 
 /// A chat as the home holds it, as a press is held to it.
@@ -75,39 +82,113 @@ pub struct Open<'a> {
     pub from: Option<&'a HandedFrom>,
     /// The person, or a limit, is stopping it.
     pub stopping: bool,
+    /// The home is the one that stops it.
+    pub here: bool,
 }
 
 /// **The presses a home was asked**, with what it answered for each chat.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Presses {
+    /// What this home goes by: another each time one starts.
+    home: String,
     /// By the press, and the program it named.
     answered: HashMap<(String, String), Taken>,
+    /// The programs whose stop here is over: a press of one that is told late is nobody's, though the
+    /// home runs that program no more.
+    over: HashSet<String>,
+}
+
+impl Default for Presses {
+    fn default() -> Self {
+        Self {
+            home: crate::dispatchrecord::mint(),
+            answered: HashMap::new(),
+            over: HashSet::new(),
+        }
+    }
 }
 
 impl Presses {
+    /// What this home goes by.
+    pub fn home(&self) -> &str {
+        &self.home
+    }
+
+    /// The presses by which the home stops `program`, for the next host's home.
+    pub fn of(&self, program: &str) -> Vec<String> {
+        let mut of: Vec<String> = self
+            .answered
+            .iter()
+            .filter(|((_, one), taken)| one == program && **taken == Taken::Here)
+            .map(|((press, _), _)| press.clone())
+            .collect();
+        of.sort_unstable();
+        of
+    }
+
+    /// The last host's home stopped `program` by `presses`, and this one goes on with it.
+    pub fn take_over(&mut self, program: &str, presses: Vec<String>) {
+        for press in presses {
+            self.answered
+                .insert((press, program.to_owned()), Taken::Here);
+        }
+    }
+
     /// **What the home makes of each chat of `press`**, in its order, and which of them it is to
     /// begin now: those it takes that it had not answered for before. `open` answers a chat the
-    /// home was told of; one it was not told of is the window's.
+    /// home can carry a stop of to its end; any other is the window's.
+    ///
+    /// **All of a press that is new to the home is one side's**, so its chats end deepest first:
+    /// where one is the window's, so are the others, but for a chat the home is stopping already,
+    /// which stays the home's. That one is not begun again, as it is not all that was pressed,
+    /// unless it is to end now.
     pub fn asked<'a>(
         &mut self,
         press: &Press,
         open: impl Fn(u32) -> Option<Open<'a>>,
     ) -> (Vec<(u32, Taken)>, Vec<u32>) {
-        let mut begins = Vec::new();
-        let answers = press
+        let mut judged: Vec<(u32, Taken, bool, bool)> = press
             .chats
             .iter()
             .map(|one| {
-                let key = (press.id.clone(), one.program.clone());
-                let taken = *self.answered.entry(key).or_insert_with(|| {
-                    let taken = judged(press, one, open(one.chat).as_ref());
-                    if taken == Taken::Here {
-                        begins.push(one.chat);
-                    }
-                    taken
-                });
-                (one.chat, taken)
+                if let Some(taken) = self.answered.get(&key(press, one)) {
+                    return (one.chat, *taken, false, false);
+                }
+                let open = open(one.chat);
+                let here = open.as_ref().is_some_and(|open| open.here);
+                let mut taken = if self.over.contains(&one.program) {
+                    Taken::Gone
+                } else {
+                    judged(press, one, open.as_ref())
+                };
+                let told_another = press.home.as_ref().is_some_and(|home| *home != self.home);
+                // An end now types nothing, so it is safe whatever the other home did.
+                if taken == Taken::Here && told_another && press.way == Way::Report {
+                    taken = Taken::NotKnown;
+                }
+                (one.chat, taken, true, here)
             })
+            .collect();
+        let split = judged
+            .iter()
+            .any(|(_, taken, new, _)| *new && *taken == Taken::NotHere);
+        for (_, taken, new, here) in &mut judged {
+            if *new && split && *taken == Taken::Here && !*here {
+                *taken = Taken::NotHere;
+            }
+        }
+        for (one, (_, taken, _, _)) in press.chats.iter().zip(&judged) {
+            self.answered.insert(key(press, one), *taken);
+        }
+        let begins = judged
+            .iter()
+            .filter(|(_, taken, new, _)| *new && *taken == Taken::Here)
+            .filter(|_| !split || press.way == Way::Now)
+            .map(|(chat, ..)| *chat)
+            .collect();
+        let answers = judged
+            .iter()
+            .map(|(chat, taken, ..)| (*chat, *taken))
             .collect();
         (answers, begins)
     }
@@ -116,7 +197,12 @@ impl Presses {
     /// on finds it gone.
     pub fn ended(&mut self, program: &str) {
         self.answered.retain(|(_, one), _| one != program);
+        self.over.insert(program.to_owned());
     }
+}
+
+fn key(press: &Press, one: &Pressed) -> (String, String) {
+    (press.id.clone(), one.program.clone())
 }
 
 fn judged(press: &Press, named: &Pressed, open: Option<&Open<'_>>) -> Taken {

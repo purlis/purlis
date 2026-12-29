@@ -20,8 +20,10 @@ use purlis_host::{
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, GivenMasks, Peer, ProgramKind, Refusal, Reporting, StartProgram,
+    self, Answer, Client, Command, GivenMasks, Peer, ProgramKind, Pushed, Refusal, Reporting,
+    Since, StartProgram, Told,
 };
+use purlis_session_protocol::version::{Speaks, Version};
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
 use tokio::io::duplex;
@@ -285,18 +287,19 @@ async fn holds_as_it_goes(hosting: &Hosting, path: &Path, before: bool, gate: &A
 }
 
 async fn linked(hosting: &Hosting) -> Client {
+    linked_as(hosting, session::speaks()).await.0
+}
+
+/// A window that speaks `speaks`, and what it is told.
+async fn linked_as(hosting: &Hosting, speaks: Speaks) -> (Client, session::Events) {
     let (a, b) = duplex(256 * 1024);
     let (client, served) = tokio::join!(
-        link::connect(
-            a,
-            session::speaks(),
-            Scope::LocalUi,
-            HELD.of(Scope::LocalUi)
-        ),
+        link::connect(a, speaks, Scope::LocalUi, HELD.of(Scope::LocalUi)),
         link::serve_any(b, session::speaks(), &HELD)
     );
     tokio::spawn(session::serve(served.unwrap(), hosting.clone(), None));
-    Client::new(client.unwrap()).0
+    let (client, _views, events) = Client::new(client.unwrap());
+    (client, events)
 }
 
 async fn tells(client: &Client, facts: Value) -> Result<Answer, String> {
@@ -622,4 +625,52 @@ async fn a_decider_reaches_no_chat_of_another_project_and_no_run_started_since()
         assert!(chat.seen().typed.is_empty());
         assert!(!chat.seen().stopped);
     }
+}
+
+/// How often `events` says that a home moved, until it has said nothing for a while.
+async fn moves_told(events: &mut session::Events) -> Vec<String> {
+    let mut told = Vec::new();
+    while let Ok(Some(one)) = tokio::time::timeout(Duration::from_millis(600), events.recv()).await
+    {
+        if let Told::Pushed(Pushed::HomeMoved { project }) = one {
+            told.push(project);
+        }
+    }
+    told
+}
+
+#[tokio::test]
+async fn a_window_is_told_that_its_home_moved_and_not_once_for_each_move() {
+    let (project, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let out = HandsOut::default();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(out.clone());
+    let before = Speaks::new([Version {
+        minor: session::HOME_STOPS.minor - 1,
+        ..session::HOME_STOPS
+    }]);
+    let (window, mut told) = linked_as(&hosting, session::speaks()).await;
+    let (of_another, mut another_told) = linked_as(&hosting, session::speaks()).await;
+    let (older, mut older_told) = linked_as(&hosting, before).await;
+    for (client, id, at) in [
+        (&window, PROJECT, &project),
+        (&of_another, OTHER, &other),
+        (&older, PROJECT, &project),
+    ] {
+        client.subscribe(Since::default()).await.unwrap();
+        let at = at.path().to_str().unwrap();
+        client.hold_project(id, at).await.unwrap();
+    }
+
+    let hands = out.of(PROJECT);
+    for _ in 0..20 {
+        hands.home_moved();
+    }
+    let (told, another, older) = tokio::join!(
+        moves_told(&mut told),
+        moves_told(&mut another_told),
+        moves_told(&mut older_told)
+    );
+    assert_eq!(told, vec![PROJECT.to_owned()]);
+    assert_eq!((another, older), (vec![], vec![]));
 }

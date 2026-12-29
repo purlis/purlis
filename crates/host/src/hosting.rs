@@ -1015,6 +1015,9 @@ struct Subscriber {
     /// Whether its link knows a browser engine's download (1.37, #2207) and may start a
     /// browser ([`Power::Browser`]): only such a link is pushed one.
     downloads: bool,
+    /// Whether its link asks a project's home what it holds, and is told that it moved (1.135,
+    /// #2226): a window's.
+    home_moved: bool,
     /// Whether its link is told that the paired phones changed (1.116, #9758).
     phones: bool,
     /// Whether its link delivers a message from a phone (1.117, #9764): a window's.
@@ -2316,7 +2319,10 @@ impl Hosting {
             .unwrap_or_default();
         let mut told = false;
         state.subscribers.retain(|subscriber| {
-            if (for_savers && !subscriber.saves) || !holders.contains(&subscriber.link) {
+            if (for_savers && !subscriber.saves)
+                || (matches!(pushed, Pushed::HomeMoved { .. }) && !subscriber.home_moved)
+                || !holders.contains(&subscriber.link)
+            {
                 return true;
             }
             let sent = subscriber.told.try_send(pushed.clone()).is_ok();
@@ -6386,6 +6392,7 @@ impl session::Host for Hosting {
                     && peer.version() >= session::KNOWS_GRADE_ASKS,
                 downloads: peer.version() >= session::KNOWS_ENGINE_DOWNLOADS
                     && peer.scope().may(Power::Browser),
+                home_moved: peer.version() >= session::HOME_STOPS && peer.scope().may(Power::Board),
                 phones: peer.version() >= session::PAIRS_PHONES && peer.scope().may(Power::Phones),
                 delivers: peer.version() >= session::DELIVERS_MESSAGES
                     && peer.scope().may(Power::HoldAsks),

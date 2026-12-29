@@ -49,6 +49,10 @@ pub struct Telling {
     /// with nothing else in the telling where nothing else changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Said>,
+    /// The stops pressed in this window that the home has not answered for (#2226). One it answered
+    /// is told again with no harm.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presses: Vec<crate::stops::presses::Press>,
 }
 
 /// **What the home holds that the window should too**: each chat it was told is attended that it
@@ -79,6 +83,34 @@ pub struct HomeHolds {
     /// window counts it as one that may repeat what it does not know, from then on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub untaken: Vec<(u32, Option<String>)>,
+    /// What it does of stops (#2226); none from a home that carries out none, which leaves each to
+    /// its window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stops: Option<StopsHere>,
+}
+
+/// **What a home says of the stops it carries out**, by ids alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StopsHere {
+    /// What this home goes by ([`crate::stops::presses::Press::home`]).
+    pub home: String,
+    /// What it makes of each press it was just told, by the press, for each chat it names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<(String, Vec<(u32, crate::stops::presses::Taken)>)>,
+    /// Every stop under way here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub under_way: Vec<StopUnderWay>,
+}
+
+/// A chat a home is stopping.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StopUnderWay {
+    pub chat: u32,
+    /// The run that is stopped.
+    pub program: String,
+    /// The limit it is stopped at, where the person did not press.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<crate::dispatchlimits::Reached>,
 }
 
 /// What a home holds of one project, in memory while the host holds the project.
@@ -154,6 +186,9 @@ pub struct Home {
     pub(super) records: Records,
     /// What of the settled reports the window there was told.
     pub(super) told_settled: Mutex<ToldSettled>,
+    /// The stops it carries out itself.
+    #[cfg(unix)]
+    pub(super) stops: super::stops::HomeStops,
     /// None where this process is not purlis's app: it is given no masks, and shows no ask whole.
     relies: Option<Relies>,
 }
@@ -170,8 +205,18 @@ impl Home {
             tickets: Tickets::default(),
             records: Records::default(),
             told_settled: Mutex::default(),
+            #[cfg(unix)]
+            stops: super::stops::HomeStops::default(),
             relies: None,
         }
+    }
+
+    /// `home`, able to go on with a stop after a call has returned.
+    #[cfg(unix)]
+    pub(super) fn known_to_itself(home: Self) -> Arc<Self> {
+        let home = Arc::new(home);
+        home.stops.is_of(Arc::downgrade(&home));
+        home
     }
 
     /// [`Self::of`], in a process that is purlis's app: a window gives it what it masks, and
@@ -692,10 +737,11 @@ impl Decides {
 impl purlis_host::Decide for Decides {
     fn open(&self, _project: &str, path: &Path) -> Option<Arc<dyn purlis_host::Decider>> {
         let Some(before) = &self.before else {
-            return Some(Arc::new(Home::of(path)));
+            return Some(Home::known_to_itself(Home::of(path)));
         };
         before();
-        Some(Arc::new(Home::of_the_app(path, Arc::clone(&self.lines))))
+        let home = Home::of_the_app(path, Arc::clone(&self.lines));
+        Some(Home::known_to_itself(home))
     }
 }
 
@@ -716,6 +762,24 @@ impl purlis_host::ValueLine for Going {
 
 #[cfg(unix)]
 impl purlis_host::Decider for Home {
+    fn given_hands(&self, hands: Arc<dyn purlis_host::Hands>) {
+        self.stops.given_hands(hands);
+    }
+
+    fn given_board(&self, reads: Arc<dyn Fn() -> serde_json::Value + Send + Sync>) {
+        self.stops.given_board(Arc::new(move || {
+            let mut board = Board::default();
+            if let Ok(kept) = serde_json::from_value(reads()) {
+                board.keep(kept);
+            }
+            board
+        }));
+    }
+
+    fn typed(&self, number: u32, whose: Option<purlis_session_protocol::session::Whose>) {
+        self.stops.typed(number, whose);
+    }
+
     fn decide(
         &self,
         ask: &serde_json::Value,
@@ -765,9 +829,23 @@ impl purlis_host::Decider for Home {
 
     fn told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         // A fixed message: serde's own text can quote what the window sent.
-        let telling = serde_json::from_value(facts)
+        let mut telling: Telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
-        serde_json::to_value(self.keep(link, telling)?).map_err(|why| why.to_string())
+        let presses = std::mem::take(&mut telling.presses);
+        let mut holds = self.keep(link, telling)?;
+        // After the facts told with them, which they are judged by.
+        holds.stops = self.stops_here(link, &presses)?;
+        serde_json::to_value(holds).map_err(|why| why.to_string())
+    }
+
+    fn stop_to_keep(&self, number: u32) -> Option<serde_json::Value> {
+        serde_json::to_value(self.stop_kept(number)?).ok()
+    }
+
+    fn takes_a_stop_over(&self, number: u32, kept: &serde_json::Value) {
+        if let Ok(kept) = serde_json::from_value(kept.clone()) {
+            self.goes_on_with(number, kept);
+        }
     }
 
     fn chat(&self, number: u32) -> Option<serde_json::Value> {
@@ -802,7 +880,8 @@ impl purlis_host::Decider for Home {
         Home::no_window_took_the_value(self, chat);
     }
 
-    fn starts(&self, _number: u32) {
+    fn starts(&self, number: u32) {
+        self.stops.starts(number);
         if let Some(relies) = &self.relies {
             relies.lines.a_chat_starts();
         }
@@ -810,16 +889,21 @@ impl purlis_host::Decider for Home {
 
     fn heard(&self, _number: u32, line: &serde_json::Value) {
         if let Ok(line) = serde_json::from_value(line.clone()) {
+            if let Line::Report(report) = &line {
+                self.stops.heard(report);
+            }
             Home::heard(self, &line);
         }
     }
 
     fn moved(&self, number: u32) {
         Home::moved(self, number, jiff::Timestamp::now().as_second());
+        self.a_stop_may_go_on(number);
     }
 
     fn ended(&self, number: u32) {
         Home::ended(self, number);
+        self.a_stopped_program_ended(number);
     }
 
     fn ended_with_no_window(&self, number: u32, board: serde_json::Value) {
@@ -833,6 +917,8 @@ impl purlis_host::Decider for Home {
     }
 
     fn closed(&self, number: u32) {
+        // First, as what is known of the chat goes with it.
+        self.a_stopped_chat_closed(number);
         Home::closed(self, number);
     }
 
