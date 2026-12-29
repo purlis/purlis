@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use purlis_core::chatrecords::{ChatRecord, StartedBy};
 use purlis_core::dispatchrecord::{self, Asker, ChatRef, Mode, Opening, Place, Worker};
+use purlis_core::forge::ForgeError;
 use purlis_core::forge::createdbranches::{self, CreatedBranch, HeadToMerge, Via};
 use purlis_core::forge::pr::HeadAt;
 use purlis_core::forge::proxy::{
@@ -26,6 +27,7 @@ use super::super::{
     Bound, Credentials, Listener, PushGate, Recorded, Repos, SignInFailure, objects,
 };
 use super::*;
+use crate::forgeroute::tests::logged;
 
 const STEWARD: &str = "01K6R00T00000000000000000A";
 const TASK: &str = "01K6R00T00000000000000000B";
@@ -220,8 +222,25 @@ impl World {
     }
 
     fn says_of(&self, chat: &str, head: &HeadToMerge<'_>, verdict: Verdict) -> Result<(), String> {
+        self.vouched(chat, head, verdict, "Read it through.")
+            .map(|_| ())
+    }
+
+    fn vouched(
+        &self,
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        verdict: Verdict,
+        summary: &str,
+    ) -> Result<super::Vouched, String> {
         ConfirmedRecorded::new(self.config.path().to_owned())
-            .vouch(&self.project, &self.open, chat, head, verdict)
+            .vouch(
+                &self.project,
+                &self.open,
+                chat,
+                head,
+                &Said { verdict, summary },
+            )
             .map_err(|why| why.to_string())
     }
 
@@ -268,7 +287,7 @@ fn pushed_it() -> String {
 fn same_lineage() -> String {
     format!(
         "This chat is in the same lineage as the one that pushed the head of request 12 and isn't \
-         above it, so it can't vouch for it. {WHO}"
+         above it by 8 steps or fewer, so it can't vouch for it. {WHO}"
     )
 }
 
@@ -542,14 +561,111 @@ fn a_head_with_no_base_or_no_request_is_never_recorded() {
     for base_ref in [None, Some("")] {
         let head = HeadToMerge { base_ref, ..whole };
         let said = world.says_of(STEWARD, &head, Verdict::Ready);
-        assert_eq!(said, Err("Nothing was recorded. Vouch again.".to_owned()));
+        let why = "Nothing was recorded: the forge names no branch request 12 merges into, so no \
+                   chat can vouch for it. The person can look at it on the forge.";
+        assert_eq!(said, Err(why.to_owned()));
     }
     let head = HeadToMerge {
         request: None,
         ..whole
     };
     let said = world.says_of(STEWARD, &head, Verdict::Ready);
-    assert_eq!(said, Err("Nothing was recorded. Vouch again.".to_owned()));
+    let why = "Nothing was recorded: no request was named. Vouch again with the request's number.";
+    assert_eq!(said, Err(why.to_owned()));
+    assert_eq!(world.vouches(), []);
+}
+
+/// Without it no chat's lineage is known, so no chat but one above could do better.
+#[test]
+fn a_record_of_closed_chats_that_does_not_read_is_named_as_what_is_wrong() {
+    let mut world = World::with_a_task(vec![mine(ANOTHER), mine(GONE)]);
+    world.closes(GONE, true);
+    let path = purlis_core::chatrecords::path(&world.project);
+    std::fs::write(&path, "not a record").expect("a file that does not read");
+    world.refuses(
+        ANOTHER,
+        "Nothing was recorded: purlis can't read its record of closed chats, so it can't tell \
+         which lineage a chat is in. Only the person can repair it; tell them so.",
+    );
+    world.counts(STEWARD);
+}
+
+/// R-074: who is named, and as what.
+#[test]
+fn the_comment_names_both_chats_by_title_or_persona_and_never_by_a_number() {
+    let sha = head_sha();
+    let head = HeadToMerge {
+        host: HOST,
+        repo_id: REPO_ID,
+        branch: BRANCH,
+        sha: &sha,
+        request: Some(REQUEST),
+        base_ref: Some("main"),
+    };
+    let comment = |world: &World| {
+        world
+            .vouched(STEWARD, &head, Verdict::Ready, "Read it through.")
+            .expect("it may vouch")
+            .comment
+    };
+    let mut world = World::with_a_task(vec![]);
+    for chat in &mut world.open {
+        chat.name = "31".to_owned();
+        chat.persona = Some("steward".to_owned());
+    }
+    world.open[1].label = Some("add the parser".to_owned());
+    let said = comment(&world);
+    assert!(
+        said.starts_with(&format!("purlis: the chat `steward` (`{STEWARD}`) said ")),
+        "{said}"
+    );
+    let pushed_it = "The chat that pushed it: `add the parser`. ";
+    assert!(said.contains(pushed_it), "{said}");
+    assert!(!said.contains("31"), "{said}");
+    // Closed, it is still known by its title.
+    world.closes(TASK, true);
+    assert!(comment(&world).contains(pushed_it));
+    // And by its lasting id once nothing is kept of it.
+    let mut world = World::with_a_task(vec![]);
+    world.closes(TASK, false);
+    let said = comment(&world);
+    assert!(
+        said.contains(&format!("The chat that pushed it: `{TASK}`. ")),
+        "{said}"
+    );
+}
+
+/// R-068, R-069.
+#[test]
+fn a_vouch_whose_comment_cannot_be_posted_is_not_recorded() {
+    let sha = head_sha();
+    let head = HeadToMerge {
+        host: HOST,
+        repo_id: REPO_ID,
+        branch: BRANCH,
+        sha: &sha,
+        request: Some(REQUEST),
+        base_ref: Some("main"),
+    };
+    let mut world = World::with_a_task(vec![]);
+    let in_the_project = format!("See {}/notes", world.project.display());
+    for summary in ["one\ntwo", "/merge", "lgtm", in_the_project.as_str()] {
+        let why = world
+            .vouched(STEWARD, &head, Verdict::Ready, summary)
+            .expect_err("it can't be posted");
+        assert!(
+            why.starts_with("Nothing was recorded: the summary "),
+            "{why}"
+        );
+    }
+    world.open[0].label = Some("one\ntwo".to_owned());
+    let why = world
+        .vouched(STEWARD, &head, Verdict::Ready, "Read it through.")
+        .expect_err("its title can't be posted");
+    assert!(
+        why.starts_with("Nothing was recorded: this chat's title has a line break."),
+        "{why}"
+    );
     assert_eq!(world.vouches(), []);
 }
 
@@ -847,6 +963,14 @@ struct Says {
     at: Option<(String, String)>,
     /// Its head's repo and commit, by the route's read. `None` is no answer.
     head: Option<(String, String)>,
+    comments: Arc<Comments>,
+}
+
+/// The comments on request 12, and how the next sends of one fail.
+#[derive(Default)]
+struct Comments {
+    posted: Mutex<Vec<String>>,
+    fails: Mutex<Vec<ForgeError>>,
 }
 
 impl Says {
@@ -854,6 +978,7 @@ impl Says {
         Self {
             at: Some((head_sha(), "main".to_owned())),
             head: Some((REPO.to_owned(), head_sha())),
+            comments: Arc::default(),
         }
     }
 }
@@ -890,6 +1015,22 @@ impl objects::NodeRepos for Says {
             number: Some(REQUEST),
             base_ref: Some("main".to_owned()),
         }))
+    }
+    fn comment(
+        &self,
+        request: &CredentialRequest,
+        number: u64,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        assert_eq!(
+            (request.chat.as_str(), request.repo.as_str(), number),
+            ("run-3", REPO, REQUEST)
+        );
+        if let Some(why) = self.comments.fails.lock().unwrap().pop() {
+            return Err(why);
+        }
+        self.comments.posted.lock().unwrap().push(body.to_owned());
+        Ok(())
     }
     fn head_at(&self, request: &CredentialRequest, number: u64) -> Result<HeadAt, String> {
         assert_eq!((request.repo.as_str(), number), (REPO, REQUEST));
@@ -928,9 +1069,9 @@ impl Recorded for OneRepo {
         open: &[Chat],
         chat: &str,
         head: &HeadToMerge<'_>,
-        verdict: Verdict,
-    ) -> Result<(), NotVouched> {
-        self.0.vouch(project, open, chat, head, verdict)
+        said: &Said<'_>,
+    ) -> Result<super::Vouched, NotVouched> {
+        self.0.vouch(project, open, chat, head, said)
     }
 }
 
@@ -1073,7 +1214,106 @@ impl Routed {
     fn refuses(&self, number: u32, repo: &str, sha: &str, why: &str) {
         assert_eq!(self.vouches(number, repo, sha), Err(why.to_owned()));
         assert_eq!(self.world.vouches(), []);
+        assert_eq!(self.posted(), Vec::<String>::new());
     }
+
+    /// The comments on the request.
+    fn posted(&self) -> Vec<String> {
+        let says = self.says.lock().unwrap();
+        let posted = says.comments.posted.lock().unwrap();
+        posted.clone()
+    }
+
+    /// The next sends of a comment fail so, the first of `fails` first.
+    fn fails(&self, mut fails: Vec<ForgeError>) {
+        fails.reverse();
+        *self.says.lock().unwrap().comments.fails.lock().unwrap() = fails;
+    }
+
+    fn lines(&self) -> usize {
+        let path = requestvouch::file_in(self.world.config.path());
+        std::fs::read_to_string(path)
+            .expect("the record")
+            .lines()
+            .count()
+    }
+}
+
+const COMMENT: &str = "purlis: the chat `01K6R00T00000000000000000A` said this request is ready at \
+                       `abababababab`. The chat that pushed it: `01K6R00T00000000000000000B`. \
+                       `Read it through`. The account's owner has not reviewed it. This mirrors \
+                       purlis's record; purlis's own record decides, not this comment.";
+
+/// R-072, R-073: a comment that fails, and the vouch given again to post it.
+#[test]
+fn a_comment_the_forge_did_not_take_is_posted_by_the_same_vouch_given_again() {
+    let fails = || {
+        let routed = Routed::new();
+        routed.fails(vec![ForgeError::new("no".to_owned())]);
+        routed
+    };
+    // The line is met once first: `logged` hears only a line no other test's thread meets first
+    // after it has begun to listen.
+    let warmed = fails();
+    logged(|| drop(warmed.vouches(3, REPO, &head_sha())));
+
+    let routed = fails();
+    let mut said = Ok(String::new());
+    let log = logged(|| said = routed.vouches(3, REPO, &head_sha()));
+    assert_eq!(
+        said.as_deref(),
+        Ok(
+            "Recorded. The comment on request 12 could not be posted; vouch again at the same \
+             head to post it."
+        )
+    );
+    assert_eq!(routed.posted(), Vec::<String>::new());
+    let told: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("comment"))
+        .collect();
+    assert_eq!(told.len(), 1, "{log}");
+    assert!(told[0].contains("request 12 of acme/app"), "{log}");
+    assert!(!log.contains("Read it through"), "{log}");
+
+    let said = routed.vouches(3, REPO, &head_sha());
+    assert_eq!(
+        said.as_deref(),
+        Ok(
+            "It stands, and nothing was written: this chat already said request 12 of `acme/app` \
+             is ready at `abababababab`. The comment on request 12 was posted again."
+        )
+    );
+    assert_eq!(routed.posted(), [COMMENT]);
+    assert_eq!(routed.lines(), 1);
+}
+
+/// It may be on the request, so the chat is not told to post another.
+#[test]
+fn a_comment_with_no_answer_is_sent_once_and_the_vouch_stands() {
+    let routed = Routed::new();
+    routed.fails(vec![ForgeError::transport("reset")]);
+    assert_eq!(
+        routed.vouches(3, REPO, &head_sha()).as_deref(),
+        Ok("Recorded. The comment on request 12 could not be posted.")
+    );
+    assert_eq!(routed.posted(), Vec::<String>::new());
+    assert_eq!(routed.lines(), 1);
+}
+
+#[test]
+fn a_vouch_that_stood_and_is_not_posted_says_both() {
+    let routed = Routed::new();
+    routed.vouches(3, REPO, &head_sha()).expect("it may vouch");
+    routed.fails(vec![ForgeError::new("no".to_owned())]);
+    assert_eq!(
+        routed.vouches(3, REPO, &head_sha()).as_deref(),
+        Ok(
+            "It stands, and nothing was written: this chat already said request 12 of `acme/app` \
+             is ready at `abababababab`. The comment on request 12 could not be posted; vouch \
+             again at the same head to post it."
+        )
+    );
 }
 
 #[test]
@@ -1102,6 +1342,7 @@ fn a_vouch_is_recorded_at_the_head_for_the_request_and_its_base_under_the_runs_o
             at: kept[0].at.clone(),
         }
     );
+    assert_eq!(routed.posted(), [COMMENT]);
     // The task's own run is the task, so it is refused as itself.
     assert_eq!(routed.vouches(4, REPO, &head_sha()), Err(pushed_it()));
 }
@@ -1133,10 +1374,6 @@ fn a_head_the_forge_did_not_say_whole_records_nothing_and_says_to_vouch_again() 
         // It moved between the two reads.
         Says {
             head: moved,
-            ..whole.clone()
-        },
-        Says {
-            at: Some((head_sha(), String::new())),
             ..whole
         },
     ] {

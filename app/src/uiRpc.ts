@@ -20239,6 +20239,16 @@ export type TaskEnding = {
 	 *  one. Ending it then tells the chat that asked nothing more.
 	 */
 	reported: boolean,
+	/**
+	 *  The chat that can still merge the request it waits on once it has ended, as its row names
+	 *  it. Nothing where no chat can, or where it waits on no request.
+	 */
+	can_merge: string | null,
+	/**
+	 *  Whether any chat can still merge that request, or only the person. Nothing where it waits
+	 *  on no request.
+	 */
+	any_can_merge: boolean | null,
 };
 
 /**  One file a task changed. */
@@ -20891,6 +20901,14 @@ export type UsageDataAnswer = {
 	day: string,
 	/**  The company, the recipient and the notice's version, or none where this build had none. */
 	terms: UsageDataTerms | null,
+};
+
+/**  What a no deleted. A yes deletes nothing: an empty list, and no error. */
+export type UsageDataDeleted = {
+	/**  Every ID, oldest first. Kept nowhere, so this is the one time they are told. */
+	ids: string[],
+	/**  Why the list of what was sent is still on the disk, or none where it is gone too. */
+	sent_list_left: string | null,
 };
 
 /**  What came of a send. */

@@ -13754,7 +13754,7 @@ fn the_persons_stop_of_a_waiting_task_ends_its_program_and_keeps_it_waiting() {
 
 #[cfg(unix)]
 #[test]
-fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_not_told_to_start_it_again() {
+fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_told_so_and_not_to_start_it_again() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, _logs, held) = hibernating_on(&host, dir.path());
@@ -13765,7 +13765,20 @@ fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_not_told_to_start_
     crate::dispatched::woke_later::settled();
 
     assert!(held.chats().recorded_chat(task).is_none(), "its tab goes");
-    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
+    is_told_once_of_the_close(&held, asker);
+}
+
+/// Chat `asker` was told once that the person closed its waiting task, and never that it can start
+/// that task again.
+#[cfg(unix)]
+fn is_told_once_of_the_close(held: &Held, asker: u32) {
+    let told = held.tasks().ledger().talk.from_person(asker);
+    let [told] = told.as_slice() else {
+        panic!("told once: {told:?}");
+    };
+    let told = purlis_core::dispatchtalk::person_said(told);
+    assert!(told.contains("the person closed"), "{told}");
+    assert!(!told.contains("dispatch_tell"), "{told}");
 }
 
 /// Each step of a stop the window is told, as `(chat, phase)`.
@@ -13922,7 +13935,7 @@ fn a_waiting_task_is_stopping_until_it_sleeps_and_is_closed_as_any_other_where_i
         last_step(&steps, task),
         Some(crate::stopping::StopPhase::Stopped)
     );
-    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
+    is_told_once_of_the_close(&held, asker);
 }
 
 #[cfg(unix)]
@@ -13942,8 +13955,9 @@ fn a_waiting_task_whose_program_ends_as_close_now_closes_it_is_not_said_to_be_st
     crate::stopping::carry_out_in_a_test(&held, acts);
     crate::dispatched::woke_later::settled();
     assert!(held.chats().recorded_chat(task).is_none(), "it is closed");
-    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
-    assert_eq!(typed_lines(&host, asker), Vec::<String>::new());
+    is_told_once_of_the_close(&held, asker);
+    let line = purlis_core::dispatched::nudge(&[purlis_core::dispatched::Landed::Wait(task)]);
+    assert_eq!(typed_lines(&host, asker), [typed_as(&line)]);
 }
 
 #[cfg(unix)]
@@ -14077,6 +14091,10 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
 /// Who may wake a task waiting on its request, and the task limits it is woken under (#10646).
 #[cfg(unix)]
 mod wake_rights;
+
+/// What becomes of a waiting task as the chats above it end, and who is told (#10649).
+#[cfg(unix)]
+mod wait_ends;
 
 /// What the end of its request does to a task that waits on it (#10650).
 #[cfg(unix)]

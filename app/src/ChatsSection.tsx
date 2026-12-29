@@ -887,8 +887,8 @@ export function ChatsSection({
     for (const [session, open] of opens) if (open) keys.add(session);
     return keys;
   }, [opens, finishedOpen]);
-  /** A row was opened or folded, by its twist, the arrows or a press: a chat's fold is set by
-   *  hand (`fold`), and a "Finished (n)" line's is this window's. */
+  /** A row was opened or folded, by its twist or the arrows, or a "Finished (n)" line by a press
+   *  too: a chat's fold is set by hand (`fold`), and a line's is this window's. */
   const unfold = (keys: Set<Key>) => {
     for (const [session, open] of opens) if (keys.has(session) !== open) fold(session, open);
     const lines = new Set([...keys].filter(isFinishedLineId));

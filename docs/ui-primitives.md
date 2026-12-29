@@ -1572,6 +1572,10 @@ by hand (#3198).
   controls of its own (a chat's hand and ⋯), into those, as the APG treegrid's → does, ↓ going on
   to the child (#3198); ← closes an open row and moves from a closed one to its parent; typing finds a row; Enter runs it; Shift+F10 or the menu
   key opens its menu. In a tree that never folds, ← on an open row moves to its parent.
+- **A row with an action of its own runs only that** (`onAction` on a `TreeRow`, #10885), on a
+  press and on Enter: a chat with chats under it opens, and its twist and the arrows alone fold
+  it. A row with rows under it and no action folds on a press ("Finished (n)"), and a row whose
+  action is to fold does that (a folder in the Explorer).
 - **A row is the list's row** (`ui/list/list.css` draws its slots in every collection's scope):
   the pill under the pointer, the wash and edge when chosen, the ring inside it, the secondary
   tier at rest. **Each level is a step in** (R129, `space.5` + `space.1`, 14 px at the default

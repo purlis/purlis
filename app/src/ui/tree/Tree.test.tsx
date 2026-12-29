@@ -197,6 +197,97 @@ describe("a tree", () => {
   });
 });
 
+/**
+ * **A row with an action of its own runs only that** (#10885): React Aria would fold the row as
+ * well, where the tree has no action and chooses nothing.
+ */
+describe("a row with rows under it and an action of its own", () => {
+  /** A chat with a task under it, which opens, and a folder, which has no action of its own. */
+  function Mixed({
+    onRun,
+    owned,
+    open: first,
+  }: {
+    onRun: (key: string) => void;
+    /** The owner says which rows are open; else the tree keeps its own folds. */
+    owned: boolean;
+    open: string[];
+  }) {
+    const [open, setOpen] = useState<Set<Key>>(new Set(first));
+    const folds = owned
+      ? { expandedKeys: open, onExpandedChange: setOpen }
+      : { defaultExpandedKeys: first };
+    return (
+      <Tree aria-label="Mixed" {...folds}>
+        <TreeRow
+          id="chat"
+          textValue="chat"
+          onAction={() => onRun("chat")}
+          content={<RowLabel>chat</RowLabel>}
+        >
+          <TreeRow
+            id="task"
+            textValue="task"
+            onAction={() => onRun("task")}
+            content={<RowLabel>task</RowLabel>}
+          />
+        </TreeRow>
+        <TreeRow id="folder" textValue="folder" content={<RowLabel>folder</RowLabel>}>
+          <TreeRow id="file" textValue="file" content={<RowLabel>file</RowLabel>} />
+        </TreeRow>
+      </Tree>
+    );
+  }
+
+  const press = {
+    pointer: (name: string) => userEvent.click(within(row(name)).getByText(name)),
+    Enter: async (name: string) => {
+      act(() => row(name).focus());
+      await userEvent.keyboard("{Enter}");
+    },
+  };
+  const ways = (["pointer", "Enter"] as const).flatMap((by) =>
+    [true, false].flatMap((owned) => [true, false].map((open) => ({ by, owned, open }))),
+  );
+
+  it.each(ways)(
+    "runs it and keeps its fold: by $by, folds its owner's $owned, open $open",
+    async ({ by, owned, open }) => {
+      const ran: string[] = [];
+      render(<Mixed onRun={(key) => ran.push(key)} owned={owned} open={open ? ["chat"] : []} />);
+      await press[by]("chat");
+      expect(ran).toEqual(["chat"]);
+      expect(row("chat")).toHaveAttribute("aria-expanded", String(open));
+    },
+  );
+
+  it.each(ways)(
+    "leaves a row with none folding on a press: by $by, folds its owner's $owned, open $open",
+    async ({ by, owned, open }) => {
+      render(<Mixed onRun={() => {}} owned={owned} open={open ? ["folder"] : []} />);
+      await press[by]("folder");
+      expect(row("folder")).toHaveAttribute("aria-expanded", String(!open));
+    },
+  );
+
+  it.each([true, false])(
+    "still folds by its twist and the arrows, right after it ran, folds its owner's %s",
+    async (owned) => {
+      const ran: string[] = [];
+      render(<Mixed onRun={(key) => ran.push(key)} owned={owned} open={["chat"]} />);
+      await press.pointer("chat");
+      await userEvent.click(within(row("chat")).getByRole("button", { name: /Collapse/ }));
+      expect(row("chat")).toHaveAttribute("aria-expanded", "false");
+      await press.Enter("chat");
+      await userEvent.keyboard("{ArrowRight}");
+      expect(row("chat")).toHaveAttribute("aria-expanded", "true");
+      await userEvent.keyboard("{ArrowLeft}");
+      expect(row("chat")).toHaveAttribute("aria-expanded", "false");
+      expect(ran).toEqual(["chat", "chat"]);
+    },
+  );
+});
+
 describe("a tree whose rows never fold", () => {
   it("draws every row open, with no twist and nothing to press", () => {
     render(<Files fixed />);

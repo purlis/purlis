@@ -16,11 +16,14 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WORDED = [
   "crates/purlis-core/src/forge/proxy/merging.rs",
   "crates/purlis-core/src/forge/requestvouch.rs",
+  "crates/purlis-core/src/forge/requestvouch/comment.rs",
+  "crates/purlis-core/src/forge/requestvouch/posting.rs",
   "crates/purlis-core/src/requestended.rs",
   "crates/purlis-core/src/doctor/vouches.rs",
   "crates/purlis-core/src/doctor/fix/vouches_aside.rs",
   "app/src-tauri/src/forgeroute/vouching.rs",
   "crates/purlis-cli/src/vouching.rs",
+  "crates/purlis-core/src/waitingwords.rs",
 ];
 
 /** What the window calls a place of its own, which a sentence may name. */
