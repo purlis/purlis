@@ -25,6 +25,8 @@ export type S = {
   lows: Record<Side, string[]>; shut: Record<Side, boolean>; byHand: Record<Side, boolean | null>;
   result: Result | null; typed: Record<string, string>; said: Record<string, string>;
   /** The second round's: finished chats cleared, the projects out of the bar, bells emptied. */
+  /** A page lies over the work (#10906): no view of the rail is the one in front. */
+  covered: boolean;
   cleared: boolean; noRail: boolean; heard: string[];
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
@@ -66,7 +68,7 @@ export function begin(size: Size) {
   state = {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
-    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, cleared: false, noRail: false, heard: [], answered: null, refused: null, quiet: false, stopped: null,
+    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0,
   };
   set({ scope: narrowest(state) });
@@ -82,7 +84,7 @@ export const frontOf = (s: S): string | undefined => tabOf(s)?.focus;
 export const workspacesOf = (s: S) => WORKSPACES.slice(0, s.project === 0 ? s.size.workspaces : Math.min(3, s.size.workspaces));
 export const projectsOf = (s: S) => PROJECTS.slice(0, s.size.projects);
 export const asksOf = (s: S, scope: Scope): Ask[] => s.asks.filter((one) => one.project === s.project && (
-  scope === "project" || (scope === "workspace" ? s.chats[one.chat]?.ws === wsOf(s) : one.chat === frontOf(s) || (tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.chat)))));
+  scope === "project" || one.draw !== undefined || (scope === "workspace" ? s.chats[one.chat]?.ws === wsOf(s) : one.chat === frontOf(s) || (tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.chat)))));
 export const narrowest = (s: S): Scope => (["chat", "workspace"] as const).find((one) => asksOf(s, one).length > 0) ?? "project";
 
 /** One line, where the person acted or on the foot of the pane in front, for 8 s. */

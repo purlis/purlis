@@ -13,6 +13,7 @@ import { aFolder, aModel, aRepo, aWorkspace, FINISHED, NOT_READ, UNFINISHED } fr
 import { withGroups } from "../src/workRows.fixtures";
 import type { Answers } from "./answer-types";
 import type { Size } from "./world";
+import { GRANTS, LIMITS, ROWS } from "./settings/data";
 import { MEMORIES, PERSONAS, REPOS, vaults, workRows, WORKSPACES } from "./world";
 
 const HOUR = 3_600_000;
@@ -342,6 +343,27 @@ export const answers = (size: Size): Answers => ({
       { id: "parcel-board", name: "Parcel board", path: "~/extensions/parcel-board", standing: "approved", source: "folder", on: true, themes_in_force: [], theme_trouble: [], declares: ["A panel", "Two commands"], refused: null, ask: null },
       { id: "harbour-themes", name: "Harbour themes", path: "~/extensions/harbour", standing: "waiting", source: "folder", on: false, themes_in_force: [], theme_trouble: [], declares: ["Three themes"], refused: null, ask: null },
     ],
+  }),
+  // The same limits and grants as Settings' own prototype (#10906), so the two can be compared.
+  dispatch_limits: () => {
+    const row = (one: (typeof ROWS)[number]) => ({
+      scope: one.scope === "mine" ? "project" : one.scope, name: one.scope === "project" || one.scope === "mine" ? "" : one.name,
+      values: LIMITS.map((each) => one.values[each.word] ?? null),
+      beneath: LIMITS.map((each) => (one.id === "project" ? undefined : ROWS[0].values[each.word]) ?? each.unset), ignored: [],
+    });
+    return {
+      file: "purlis.toml", local_file: "purlis.local.toml", base: null, local_base: null,
+      limits: LIMITS.map((one) => ({ word: one.word, label: one.label, help: one.help, default: one.unset, persona_only: one.persona === true, most: 1000, ceiling: one.ceiling ?? null })),
+      rows: ROWS.filter((one) => one.scope !== "mine").map(row), mine: ROWS.filter((one) => one.scope === "mine").map(row),
+      locked_by: "the platform team in policy.toml", refused: [], local_left_out: null, policy_refused: false,
+    };
+  },
+  dispatch_grants: () => ({
+    grants: GRANTS.map((one) => ({
+      id: one.id, asking: one.from, target: one.to, level: one.whose === "project" ? "project" as const : "machine" as const, by: null, at: null, chat: null, locked: null,
+      waiting: one.waiting === true, declined: false, workspace: one.where.startsWith("In ") ? one.where.slice(3) : null, nowhere: null, pool: null,
+    })),
+    all_locked: null, locked_pairs: [], locked_by: null,
   }),
   sandbox_state: () => ({
     on: true, offer: false, said: null, never: [], hosts_changed: size.noise ? { added: ["cdn.example.com", "fonts.example.com"], removed: [], now: ["registry.example.com", "cdn.example.com", "fonts.example.com"] } : null,

@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { Shape } from "../calm/Shape";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   Archive, ArrowLeft, Bell, Brain, FileText, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText,
@@ -114,8 +115,8 @@ function Asks({ groups }: Props) {
         {here.length === 0 && (two ? <NoAsk every={every.length} /> : <div className="w-empty"><p>Nothing waits here.</p></div>)}
         {here.map((one) => one === open ? <AskCard key={one.id} ask={one} /> : (
           <button type="button" className="w-row" key={one.id} onClick={() => (two ? showAsk(one.id) : set({ openAsk: one.id }))}>
-            {one.kind === "save" ? <span className="w-icon" data-wrong=""><TriangleAlert aria-hidden="true" /></span> : <Mark who={s.chats[one.chat].who} state={two ? s.chats[one.chat].state : "needs"} theme={theme} />}
-            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{s.chats[one.chat]?.name ?? "This project"}</span></span>
+            {one.draw ? <span className="w-icon"><Shape state="needs" alone /></span> : one.kind === "save" ? <span className="w-icon" data-wrong=""><TriangleAlert aria-hidden="true" /></span> : <Mark who={s.chats[one.chat].who} state={two ? s.chats[one.chat].state : "needs"} theme={theme} />}
+            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{one.from ?? s.chats[one.chat]?.name ?? "This project"}</span></span>
             <span className="w-fact">{ageOf(one.age, two)}</span>
           </button>
         ))}
@@ -147,7 +148,8 @@ function NoAsk({ every }: { every: number }) {
 }
 /** From an hour up, in hours. */
 const ageOf = (age: string, two: boolean) => (two && age.endsWith(" min") && parseInt(age, 10) >= 60 ? `${Math.floor(parseInt(age, 10) / 60)} h` : age);
-export function AskCard({ ask, inPane = false }: { ask: Ask; inPane?: boolean }) {
+export const AskCard = (props: { ask: Ask; inPane?: boolean }) => (props.ask.draw ? props.ask.draw() : <ChatAskCard {...props} />);
+function ChatAskCard({ ask, inPane = false }: { ask: Ask; inPane?: boolean }) {
   const s = useAll();
   const { theme, two } = useLook();
   const chat = s.chats[ask.chat];

@@ -257,7 +257,7 @@ function ViewIcons({ side, tall, projects }: { side: Side; tall: boolean; projec
       {choices.low === "ends" && <End side={side} part="low" tall={tall} />}
     </>
   );
-  const shown = [s[side].top, s[side].low];
+  const shown = s.covered ? [] : [s[side].top, s[side].low];
   const mine = VIEWS.filter((one) => one.side === side);
   const more = mine.filter((one) => one.more);
   return (
