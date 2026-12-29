@@ -1,7 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, CircleStop, Ellipsis, Hand, House, Plus, RotateCcw, Stethoscope } from "lucide-react";
+import { ChevronDown, CircleStop, Ellipsis, Hand, House, Play, Plus, RotateCcw, Stethoscope } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
@@ -11,7 +11,6 @@ import { Palette } from "./Palette";
 import { ViewIn, viewOf, VIEWS } from "./views";
 import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
-import { Shape } from "../calm/Shape";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook } from "./ui";
 
 /** Under this height a column shows one view at a time. */
@@ -20,8 +19,9 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
   left: ({ rail }) => (rail === "tiles" ? 201 : 240),
   right: ({ rail }) => (rail === "tiles" ? 276 : 280),
 };
-/** The second round's: narrower as the window is, down to today's own widths at 1024. */
-const firstOf = (side: Side, wide: number) => (side === "left" ? (wide < 1200 ? 154 : wide < 1400 ? 201 : 240) : wide < 1200 ? 178 : wide < 1400 ? 251 : 280);
+/** The second round's: narrower as the window is, down to today's own widths at 1024, and wider
+ *  from 1600, where the names of chats take what the panes do not need. */
+const firstOf = (side: Side, wide: number) => (side === "left" ? (wide < 1200 ? 154 : wide < 1400 ? 201 : wide < 1600 ? 240 : 280) : wide < 1200 ? 178 : wide < 1400 ? 251 : 280);
 export function useWide() {
   const [wide, setWide] = useState(innerWidth);
   useEffect(() => {
@@ -129,7 +129,6 @@ function TitleBar() {
   const { choices, two } = useLook();
   const n = waiting.length;
   const refused = waiting.some((one) => one.kind === "save");
-  const running = Object.values(s.chats).filter((one) => one.state === "working").length;
   const elsewhere = s.asks.length - n;
   return (
     <header className="title-bar w-title" data-tips={two ? "below" : undefined}>
@@ -139,13 +138,15 @@ function TitleBar() {
       <span className="w-space" />
       {s.saved
         ? <span className="w-saved">Saved</span>
-        : refused ? <Button variant="ghost" size="md" tooltip="The forge refused the push. Open its ask" onPress={showSave}><span className="w-unsaved"><Shape state="failed" alone />Not saved</span></Button>
+        : refused ? <Button variant="ghost" size="md" tooltip="The forge refused the push. Open its ask" onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
         : <Button variant="ghost" size="md" tooltip="Two files of the project are not saved yet" onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>}
-      <Icon
-        aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Start again"}
-        icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
-        tooltip={two && s.stopped === null ? `${running} chats run, in every project` : undefined}
-      />
+      {/* The second round has it at the foot, at the other end of the window from the hand. */}
+      {!two && (
+        <Icon
+          aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Start again"}
+          icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
+        />
+      )}
       <Tooltip tip={two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
         <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={two ? handSays() : n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
           <Hand aria-hidden="true" />{n > 0 && <span>{choices.count === "true" ? upTo99(n) : nine(n)}</span>}
@@ -287,7 +288,14 @@ function StatusBar() {
     const shown = s.right.top === "notices" || s.right.low === "notices";
     return (
       <footer className="w-status" aria-label="Status">
-        <span>{s.stopped !== null ? "Everything is stopped" : all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${running} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
+        {/* One press and no question (ADR 0071): nothing is lost, and the same press starts them again. */}
+        <Tooltip tip={s.stopped === null ? "Stops every chat, in every project. You can start them again" : "Lets every chat go on where it stopped"}>
+          <button type="button" className="w-stop-all" data-stopped={s.stopped !== null || undefined} onClick={stopAll}>
+            {s.stopped === null ? <><CircleStop aria-hidden="true" />Stop everything</> : <><Play aria-hidden="true" />Stopped · Start again</>}
+          </button>
+        </Tooltip>
+        <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} chats are stopped, in every project. No chat starts until you start again.`}</span>
+        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${running} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
         <span className="w-space" />
         {/* Doctor has a place only while it found something. */}
         {s.size.noise && <button type="button" className="w-doctor" onClick={() => say("Doctor would open in a tab. Not drawn here.")}><Stethoscope aria-hidden="true" />Doctor found 1 blocker</button>}

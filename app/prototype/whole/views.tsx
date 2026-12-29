@@ -4,7 +4,7 @@ import {
   Archive, ArrowLeft, Bell, FileText, FolderTree, GitBranch, Hand, History, KeyRound, ListTodo, MessageSquare,
   Plus, Search, Sparkles, TriangleAlert, Users,
 } from "lucide-react";
-import { PERSONAS, vaults } from "../world";
+import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
 import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
@@ -13,7 +13,7 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { answer, asksOf, moveView, openChat, saveAgain, say, set, type Scope, type Side } from "./store";
+import { answer, asksOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side } from "./store";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
@@ -94,26 +94,43 @@ function Asks({ groups }: Props) {
       </div>
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
       <div className="w-scroll w-cards">
-        {here.length === 0 && <div className="w-empty"><p>Nothing waits here.</p></div>}
+        {here.length === 0 && (two ? <NoAsk every={every.length} /> : <div className="w-empty"><p>Nothing waits here.</p></div>)}
         {here.map((one) => one === open ? <AskCard key={one.id} ask={one} /> : (
-          <button type="button" className="w-row" key={one.id} onClick={() => set({ openAsk: one.id })}>
-            {one.kind === "save" ? <span className="w-icon" data-wrong=""><TriangleAlert aria-hidden="true" /></span> : <Mark who={s.chats[one.chat].who} state="needs" theme={theme} />}
+          <button type="button" className="w-row" key={one.id} onClick={() => (two ? showAsk(one.id) : set({ openAsk: one.id }))}>
+            {one.kind === "save" ? <span className="w-icon" data-wrong=""><TriangleAlert aria-hidden="true" /></span> : <Mark who={s.chats[one.chat].who} state={two ? s.chats[one.chat].state : "needs"} theme={theme} />}
             <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{s.chats[one.chat]?.name ?? "This project"}</span></span>
             <span className="w-fact">{ageOf(one.age, two)}</span>
           </button>
         ))}
         {rest > 0 && (
-          <button type="button" className="w-rest" onClick={() => set({ scope: "project", openAsk: open?.id ?? null })}>
+          <button type="button" className="w-rest" onClick={() => (two ? showAsk(open?.id ?? null, "project") : set({ scope: "project", openAsk: open?.id ?? null }))}>
             {rest} more in this project<span aria-hidden="true">›</span>
           </button>
         )}
       </div>
+      {/* The result, where it was answered, with whose it was. Nothing above it moves. */}
+      {two && <div role="status" className="w-answered">{s.answered && <div key={s.answered.at}><b>{s.answered.says}</b><span>{s.answered.name}</span></div>}</div>}
+    </>
+  );
+}
+/** An empty scope never says that nothing waits while something does, here or in another project. */
+function NoAsk({ every }: { every: number }) {
+  const s = useAll();
+  const away = waitingAway(s);
+  const place = s.scope === "chat" ? "in view" : s.scope === "workspace" ? `in ${wsOf(s)}` : `in ${PROJECTS[s.project]}`;
+  if (every === 0 && away.length === 0) return <div className="w-empty"><p>Nothing needs you.</p></div>;
+  return (
+    <>
+      <div className="w-empty"><p>Nothing {every === 0 ? `in ${PROJECTS[s.project]}` : place} needs you.</p></div>
+      {every === 0 && away.map(([project, n]) => (
+        <button key={project} type="button" className="w-rest" onClick={() => goAsks(project)}>{n} in {PROJECTS[project]}<span aria-hidden="true">›</span></button>
+      ))}
     </>
   );
 }
 /** From an hour up, in hours. */
 const ageOf = (age: string, two: boolean) => (two && age.endsWith(" min") && parseInt(age, 10) >= 60 ? `${Math.floor(parseInt(age, 10) / 60)} h` : age);
-export function AskCard({ ask }: { ask: Ask }) {
+export function AskCard({ ask, inPane = false }: { ask: Ask; inPane?: boolean }) {
   const s = useAll();
   const { theme, two } = useLook();
   const chat = s.chats[ask.chat];
@@ -132,13 +149,13 @@ export function AskCard({ ask }: { ask: Ask }) {
   return (
     <article className="w-ask" aria-label={ask.asks}>
       <div className="w-asker">
-        <button type="button" className="w-from" onClick={() => openChat(chat.id)}><Mark who={chat.who} theme={theme} /><span>{chat.name}</span></button>
+        <button type="button" className="w-from" onClick={() => openChat(chat.id)}><Mark who={chat.who} state={two ? chat.state : undefined} theme={theme} /><span>{chat.name}</span></button>
         <More
           className="w-on-hover" label={`More for ${ask.asks}`}
           groups={[{ rows: [
             { id: "go", says: "Go to its chat", act: () => openChat(chat.id) },
             { id: "snooze", says: "Snooze for an hour", act: () => say("Snoozed for an hour") },
-            { id: "stop", says: "Stop the chat", act: () => answer(ask, "Stopped") },
+            { id: "stop", says: "Stop the chat", act: () => answer(ask, "Stopped", { inPane, stop: true }) },
           ] }]}
         />
         <span className="w-fact">{ageOf(ask.age, two)}</span>
@@ -148,11 +165,11 @@ export function AskCard({ ask }: { ask: Ask }) {
       {ask.exact && <code>{ask.exact}</code>}
       {ask.kind === "permission" && (
         <div className="w-answers">
-          <Button variant="grants" onPress={() => answer(ask, "Allowed once")}>Allow once</Button>
-          <Button onPress={() => answer(ask, "Denied")}>Deny</Button>
+          <Button variant="grants" onPress={() => answer(ask, "Allowed once", { inPane })}>Allow once</Button>
+          <Button onPress={() => answer(ask, "Denied", { inPane })}>Deny</Button>
           <MenuTrigger>
             <Button>Other…</Button>
-            <Menu aria-label="Other answers" onAction={(key) => answer(ask, String(key))}>
+            <Menu aria-label="Other answers" onAction={(key) => answer(ask, String(key), { inPane })}>
               <MenuItem id="Allowed for this chat">Allow for this chat</MenuItem>
               <MenuItem id="Allowed in this project">Always allow in this project</MenuItem>
             </Menu>
@@ -163,13 +180,13 @@ export function AskCard({ ask }: { ask: Ask }) {
         <>
           {sure && <p>They are gone for good: git holds no copy.</p>}
           <div className="w-answers">
-            {sure ? <Button variant="danger" onPress={() => answer(ask, "Deleted 214 files")}>Delete 214 files</Button> : <Button variant="grants" onPress={() => setSure(true)}>Allow…</Button>}
-            <Button onPress={() => answer(ask, "Denied")}>Deny</Button>
+            {sure ? <Button variant="danger" onPress={() => answer(ask, "Deleted 214 files", { inPane })}>Delete 214 files</Button> : <Button variant="grants" onPress={() => { hold(); setSure(true); }}>Allow…</Button>}
+            <Button onPress={() => answer(ask, "Denied", { inPane })}>Deny</Button>
           </div>
         </>
       )}
       {(ask.kind === "question" || ask.kind === "reply") && (
-        <form className="w-reply" onSubmit={(event) => { event.preventDefault(); if (reply.trim()) answer(ask, "Answered"); }}>
+        <form className="w-reply" onSubmit={(event) => { event.preventDefault(); if (reply.trim()) answer(ask, "Answered", { inPane }); }}>
           <TextField aria-label="Your answer" placeholder="Answer" value={reply} onChange={setReply} />
           <Button type="submit" variant={reply.trim() === "" ? "secondary" : "primary"} unavailable={reply.trim() === ""}>Send</Button>
         </form>

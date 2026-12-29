@@ -15,7 +15,8 @@ import { fileURLToPath } from "node:url";
 import * as playwright from "playwright";
 
 const APP = fileURLToPath(new URL("..", import.meta.url));
-const DIST = join(APP, "prototype/dist");
+/** Another build, such as the round before kept aside: `DIST=<folder>`. */
+const DIST = process.env.DIST ?? join(APP, "prototype/dist");
 const ORIGIN = "http://window.invalid";
 const TYPES = {
   ".html": "text/html",

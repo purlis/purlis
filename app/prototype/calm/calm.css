@@ -23,7 +23,8 @@
   --chats-mark: var(--mark-box);
   /* Second round (#10905): the shape stands out of the corner, so no letter loses a part. The
      bite is a circle in the mark: its centre, where it is clear, where it ends. */
-  --letters-up: -4px;
+  /* The same in every state, so no letter moves when a shape comes or goes. */
+  --letters-up: -2px;
   --shape-loud: 12px;
   --shape-out-x: -1.5px;
   --shape-out-y: -1px;

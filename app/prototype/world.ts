@@ -157,8 +157,8 @@ export function layoutOf(project: number, size: Size): LaidOut {
       workspace: one.workspace, pinned: at === 1, window: 0, front, focused: "",
       tree: split
         ? {
-            kind: "split", direction: "row", share: 0.55, a: chat(one.chat.session),
-            b: { kind: "split", direction: "column", share: 0.5, a: chat(tasks[0].chat.session), b: chat(tasks[1].chat.session) },
+            kind: "split", direction: "row", share: 550, a: chat(one.chat.session),
+            b: { kind: "split", direction: "column", share: 500, a: chat(tasks[0].chat.session), b: chat(tasks[1].chat.session) },
           }
         : chat(one.chat.session),
     };
