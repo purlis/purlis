@@ -22,6 +22,7 @@ export const DEFS = {
   allow: { says: "A permission", on: ["line"], options: { without: "without the line (decided)", with: "with the line" } },
   card: { says: "Ask", on: ["asks"], options: {} as Record<string, string> },
   flow: { says: "A push", on: ["asks"], options: { b: "B, two presses", a: "A, three presses" } },
+  halt: { says: "After a Stop", on: ["asks", "hand"], options: { answers: "the forge answers", lost: "it does not answer" } },
   width: { says: "Card", on: ["asks"], options: { "280": "280 px", "264": "264 px, as in the column", "366": "366 px, a phone" } },
   after: { says: "Busy mark", on: ["asks", "buttons"], options: { "150": "after 150 ms", "300": "after 300 ms" } },
   mark: { says: "Mark", on: ["asks", "buttons"], options: { block: "the block cursor (#10900)", ring: "a turning ring (#10903)" } },

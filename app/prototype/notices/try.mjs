@@ -98,8 +98,8 @@ const parts = {
     const inside = await run(() => { const card = document.querySelector(".n-asks > .n-ask").getBoundingClientRect(); return [...document.querySelectorAll(".n-asks .n-far")].map((one) => { const at = one.getBoundingClientRect(); const busy = document.querySelector(".n-asks [data-work]").getBoundingClientRect(); return `${one.textContent} ${at.left >= card.left && at.right <= card.right && (at.right <= busy.left || at.left >= busy.right || at.top >= busy.bottom || at.bottom <= busy.top) ? "in" : "OUT"}`; }); });
     said("in the narrow card too, how far it is and Stop are whole", inside.length === 2 && inside.every((one) => one.endsWith(" in")), inside.join(", "));
     await page.locator(".n-asks").getByRole("button", { name: "Stop" }).click();
-    await page.waitForTimeout(400);
-    said("Stop during a push says only what is known", /Stopped\. Part of it may have been sent/.test(await page.locator(".n-asks").innerText()), (await page.locator(".n-asks [role=alert]").innerText().catch(() => "nothing")));
+    await page.waitForTimeout(1900);
+    said("Stop during a push says what the branch has", /Stopped\. Nothing was sent: fix-login still has/.test(await page.locator(".n-asks").innerText()), (await page.locator(".n-asks .n-stopped").innerText().catch(() => "nothing")));
   },
   /** c: what a line hides at the top right and at the bottom right, counted off the terminal. */
   async places() {
@@ -170,8 +170,8 @@ const parts = {
     await page.waitForTimeout(100);
     said("Escape closes it", (await page.locator(".n-over").count()) === 0, await focused());
     await page.waitForTimeout(400);
-    await page.locator(".n-line [aria-label^=Fold]").first().click();
-    await page.waitForTimeout(100);
+    // One press folds one ask since the second score.
+    for (let n = 0; n < 6 && (await page.locator(".n-bell").count()) === 0; n++) { await page.mouse.move(1, 1); await page.locator(".n-line [aria-label^=Fold]").first().click(); await page.waitForTimeout(100); }
     said("× folds the line into the head's bell", (await page.locator(".n-line").count()) === 1 && (await page.locator(".n-bell").count()) === 1);
     await open("stop=line&program=diff");
     await run(() => notices.add(notices.make("permission", notices.LINED[0])));
@@ -215,7 +215,7 @@ const parts = {
       await page.waitForTimeout(700);
       const foot = page.locator(".n-view > footer");
       await readOn();
-      if (flow === "a") { await foot.getByRole("button", { name: "Push…" }).click(); await page.waitForTimeout(500); }
+      if (flow === "a") { await foot.getByRole("button", { name: "Push…" }).click(); await page.mouse.move(1, 1); await page.waitForTimeout(500); }
       const inside = await foot.boundingBox();
       said(`${flow}: the answers are in sight under the changes`, inside.y + inside.height <= 900);
       await foot.getByRole("button", { name: "Push", exact: true }).click();
@@ -299,6 +299,24 @@ const parts = {
     await icons.nth(2).focus();
     await page.waitForTimeout(700);
     said("the keyboard gets it too", (await there()).includes("New folder"), await there());
+  },
+  /** The WCAG check on what the second score added: after a Stop, a room that is over, a brief, a word. */
+  async mended() {
+    const source = readFileSync(new URL("../../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
+    for (const theme of LOOKS) {
+      await open(`stop=hand&waiting=0&theme=${theme}`);
+      await run(() => { const asks = ["slow", "reach", "question", "dispatch"].map((one) => notices.make(one, notices.HIDDEN)); const [a, b, c, d] = asks; notices.put({ asks, scope: "project", turned: Object.fromEntries(asks.map((one) => [one.id, true])), stops: { [a.id]: { says: "Stopped. Nothing was sent: `fix-login` still has `7c2e91a`.", state: "unknown" } } }); window.four = [a.id, b.id, c.id, d.id]; });
+      await page.waitForTimeout(300);
+      await page.locator('.n-asks [data-kind="dispatch"]').getByRole("button", { name: "Read the brief" }).click();
+      await page.waitForTimeout(700);
+      await run(() => notices.withdraw([window.four[1]], "elsewhere"));
+      await page.locator('.n-asks [data-kind="question"]').evaluate((one) => one.focus());
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(100);
+      await run(source);
+      const found = await run(() => axe.run(document.querySelector("body"), { exclude: [".n-bar", ".n-says"], runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] }).then((all) => all.violations.map((one) => `${one.id} ×${one.nodes.length} ${one.nodes[0].target} ${one.nodes[0].any[0]?.message ?? ""}`)));
+      said(`WCAG, ${theme}, after a Stop, a room that is over, a brief and a word`, found.length === 0, found.join(" ; ").slice(0, 700));
+    }
   },
   ...Object.fromEntries(LOOKS.map((theme) => [`axe-${theme}`, () => axe(theme)])),
 };

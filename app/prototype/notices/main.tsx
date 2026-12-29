@@ -25,8 +25,8 @@ import { TheHand, openAsks, turnAsks } from "./Hand";
 import { Announcer, Asks } from "./Inbox";
 import { Pane } from "./Panes";
 import { Changes } from "./Card";
-import { goBack, keyTo } from "./place";
-import { add, clear, fill, finish, make, put, q, useQ } from "./queue";
+import { byKey, goBack, keyTo } from "./place";
+import { add, clear, fill, finish, inOrder, make, put, q, useQ, withdraw } from "./queue";
 import { DEFS, keep, STOPS, stopOf, switches, type Key, type Stop } from "./switches";
 import { terms, type Program } from "./Term";
 
@@ -113,13 +113,19 @@ function Main({ stop }: { stop: Stop }) {
   const showing = stop === "asks" ? null : all.shows && all.asks.find((one) => one.id === all.shows!.ask);
   // An answer given under the changes: the keyboard goes on in the list, or back.
   const shown = showing != null;
+  const which = showing?.id;
   useEffect(() => {
     if (!shown) return undefined;
     return () => { setTimeout(() => {
       if (document.activeElement !== document.body) return;
+      const end = q().ended.find((one) => one.ask.id === which);
+      // It ended by itself while it was read: the keyboard goes to the word that says so.
+      const word = end && end.how !== "answered" ? document.querySelector<HTMLElement>(`[data-ghost="${which}"]`) : null;
+      if (word) return keyTo(() => word);
       const next = document.querySelector<HTMLElement>('[data-view="asks"] .n-asks [data-ask]');
-      if (next) keyTo(() => next.matches("button") ? next : next.querySelector<HTMLElement>("[data-no], [data-choices] button, .w-answers button:not([data-yes])")); else goBack();
+      if (next && byKey) keyTo(() => next); else goBack(true);
     }, 60); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown]);
   const bench = (on: ReactNode) => <main className="w-work" aria-label="Editor">{on}</main>;
   if (stop === "asks") return bench(<AskBench />);
@@ -168,7 +174,7 @@ function Acts({ stop }: { stop: Stop }) {
   const chat = () => (where === "hidden" ? HIDDEN : LINED[Number(where)]);
   if (stop === "hand") {
     const come = (card: string, to = HIDDEN) => add(make(card, to));
-    return <><button type="button" onClick={() => come("question")}>An ask arrives</button><button type="button" onClick={() => come("reach")}>One with 60 s arrives</button><button type="button" title="Time to put the pointer on an answer" onClick={() => setTimeout(() => come("reach"), 4000)}>the same in 4 s</button><button type="button" title="Time to put the pointer on an answer" onClick={() => { come("reach"); setTimeout(() => { const top = q().asks.filter((one) => one.until !== undefined).sort((a, b) => a.until! - b.until!)[0]; if (top) put((was) => ({ asks: was.asks.map((one) => (one.id === top.id ? { ...one, until: Date.now() } : one)) })); }, 6000); }}>one runs out in 6 s</button><button type="button" onClick={() => { come("reach", frontOf(get())); come("permission", frontOf(get())); }}>Two in the pane in front</button><button type="button" onClick={() => come("slow", frontOf(get()))}>A push of 20 s</button><button type="button" onClick={() => set((s) => ({ quiet: !s.quiet }))}>Quiet on or off</button></>;
+    return <><button type="button" onClick={() => come("question")}>An ask arrives</button><button type="button" onClick={() => come("reach")}>One with 60 s arrives</button><button type="button" title="Time to put the pointer on an answer" onClick={() => setTimeout(() => come("reach"), 4000)}>the same in 4 s</button><button type="button" title="Time to put the pointer on an answer" onClick={() => { come("reach"); setTimeout(() => { const top = q().asks.filter((one) => one.until !== undefined).sort((a, b) => a.until! - b.until!)[0]; if (top) put((was) => ({ asks: was.asks.map((one) => (one.id === top.id ? { ...one, until: Date.now() } : one)) })); }, 6000); }}>one runs out in 6 s</button><button type="button" onClick={() => { const top = () => q().asks.find((one) => one.id === document.querySelector<HTMLElement>(".n-asks [data-ask]:hover")?.dataset.ask) ?? inOrder(q().asks)[0]; setTimeout(() => { const one = top(); if (one) withdraw([one.id], "elsewhere"); }, 4000); }} title="Time to put the pointer on an answer">one is answered elsewhere in 4 s</button><button type="button" onClick={() => { come("reach", frontOf(get())); come("permission", frontOf(get())); }}>Two in the pane in front</button><button type="button" onClick={() => come("slow", frontOf(get()))}>A push of 20 s</button><button type="button" onClick={() => set((s) => ({ quiet: !s.quiet }))}>Quiet on or off</button></>;
   }
   if (stop === "asks") return <><button type="button" onClick={() => put((s) => ({ forge: { ...s.forge, moved: "same" } }))}>main moves, same lines</button><button type="button" onClick={() => put((s) => ({ forge: { ...s.forge, moved: "other" } }))}>The branch moves, other lines</button></>;
   if (stop !== "line") return null;
@@ -241,4 +247,4 @@ function App() {
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { notices: { get, set, q, put, add, make, fill, terms, LINED, HIDDEN, frontOf } });
+Object.assign(window, { notices: { get, set, q, put, add, make, fill, withdraw, terms, LINED, HIDDEN, frontOf } });

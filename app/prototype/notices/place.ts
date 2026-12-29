@@ -1,12 +1,67 @@
 // PROTOTYPE (#10907), throwaway: never merged. Where the keyboard was before it went to an ask, and
-// the way back: after the last answer, a time that ran out or a Stop it is never on nothing.
-import { toTerminal } from "../whole/store";
+// the way back; and what keeps a second press from meaning something else: the place that was
+// pressed takes no other press for a moment, and an Enter meant for an ask stays out of a terminal.
+import { get, say, toTerminal } from "../whole/store";
 
 /** The last press was a key's, so the keyboard goes on to the next ask; else it goes back. */
 export let byKey = false;
 addEventListener("keydown", () => { byKey = true; }, true);
-addEventListener("pointerdown", () => { byKey = false; }, true);
 
+// ---- A quiet word ------------------------------------------------------------------------------
+let word: HTMLElement | null = null;
+let hush = 0;
+/** Said beside what was pressed, over everything and moving nothing: why a press did nothing. */
+export function tell(says: string, x: number, y: number) {
+  if (!word) { word = document.createElement("p"); word.className = "n-told"; word.setAttribute("role", "status"); document.body.append(word); }
+  word.textContent = says;
+  word.style.insetInlineStart = `${Math.max(8, Math.min(innerWidth - word.offsetWidth - 8, x - word.offsetWidth / 2))}px`;
+  word.style.insetBlockStart = `${y - 34 < 8 ? y + 18 : y - 34}px`;
+  clearTimeout(hush);
+  hush = window.setTimeout(() => { word!.textContent = ""; }, 2500);
+}
+const tellAt = (says: string, el: Element) => { const at = el.getBoundingClientRect(); tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8)); };
+
+// ---- The place that was pressed ----------------------------------------------------------------
+type At = { x: number; y: number };
+type Held = At & { until: number; says: string };
+const NEAR = 14;
+const MOMENT = 1800;
+let held: Held[] = [];
+let pointer: At = { x: -99, y: -99 };
+let pressed: At | null = null;
+const near = (a: At, b: At) => Math.hypot(a.x - b.x, a.y - b.y) <= NEAR;
+/** Where this press is: a pointer's place, or nothing for a key's. */
+export const here = (): At | null => (byKey ? null : pressed);
+/** What stands here changed, so the place takes no press until the pointer leaves it, or for a
+ *  moment. Every other place answers at once. */
+export function hold(at: At | null = here(), says = "Pressed twice, counted once", ms = MOMENT) {
+  if (!at || !near(at, pointer)) return;
+  held = [...held.filter((one) => !near(one, at)), { ...at, says, until: performance.now() + ms }];
+}
+addEventListener("pointermove", (event) => {
+  pointer = { x: event.clientX, y: event.clientY };
+  if (held.length) held = held.filter((one) => near(one, pointer));
+}, true);
+// A key in between, such as Escape: what is pressed after it is no second half of a double press.
+addEventListener("keydown", () => { held = []; }, true);
+let eats = false;
+addEventListener("pointerdown", (event) => {
+  byKey = false;
+  pointer = pressed = { x: event.clientX, y: event.clientY };
+  const one = held.find((two) => near(two, pointer) && two.until > performance.now());
+  // On anything else than a button nothing would have come of it, and that is said too.
+  eats = one !== undefined && (event.target as Element).closest(".w-window button, .w-window [role='menuitem']") !== null;
+  if (one && (event.target as Element).closest(".w-window")) tell(one.says, event.clientX, event.clientY);
+}, true);
+for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) addEventListener(kind, (event) => {
+  // A click a key or a script makes has no place.
+  if (!eats || (kind === "click" && (event as MouseEvent).detail === 0)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (kind === "click") eats = false;
+}, true);
+
+// ---- Back to where the keyboard was --------------------------------------------------------------
 const WORK = ".n-term, .n-settings, .w-tabs, [aria-label='Navigation']";
 let last: HTMLElement | null = null;
 addEventListener("focusin", (event) => { if ((event.target as Element).closest?.(WORK)) last = event.target as HTMLElement; }, true);
@@ -22,13 +77,70 @@ export function keyTo(find: () => HTMLElement | null | undefined) {
   go();
   for (const at of [16, 60, 160]) setTimeout(go, at);
 }
-export function goBack() {
+/** Until when a bare Enter, as the first key, is an ask's and not the terminal's. */
+let fresh = 0;
+const FRONT = ".w-pane[data-front] .n-term textarea";
+/** `answered`: a press ended an ask, and the keyboard goes back by itself. */
+export function goBack(answered = false) {
+  fresh = answered ? performance.now() + 1000 : 0;
   if (last?.isConnected && last.closest("[inert]") === null) return keyTo(() => (last?.isConnected ? last : null));
   if (last?.isConnected) { const to = last; return keyTo(() => (to.closest("[inert]") ? null : to)); }
+  // At once where it can be: what is typed right after an answer is the terminal's.
+  if (document.querySelector(FRONT)) return keyTo(() => document.querySelector<HTMLElement>(FRONT));
   toTerminal();
 }
+let dropping = false;
+addEventListener("keydown", (event) => {
+  const first = fresh > 0 && event.timeStamp < fresh;
+  fresh = 0;
+  if (!(event.target as Element).closest?.(".n-term")) { dropping = false; return; }
+  const bare = event.key === "Enter" && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.isComposing;
+  // Held down, it is still that one press.
+  dropping = bare && (first || (dropping && event.repeat));
+  if (!dropping) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.repeat) return;
+  const says = "That Enter was not typed: it came right after your answer";
+  if (get().result?.undo) tellAt(says, event.target as Element); else say(says);
+}, true);
+
+// ---- Where the keyboard rests ----------------------------------------------------------------
 /** An ask's first answer that is no Allow; its row, when it is closed. */
 export const firstOf = (on: Element | null | undefined) => on == null ? null : on.matches("button") ? (on as HTMLElement)
   : on.querySelector<HTMLElement>("[data-no], [data-choices] button, .n-reply textarea") ?? on.querySelector<HTMLElement>(".w-answers button:not([data-yes]), button");
+/** It rests on an ask itself, or on a word that says how one ended: Enter there answers nothing, and
+ *  one Tab goes to the first answer. */
+addEventListener("keydown", (event) => {
+  const on = event.target as HTMLElement;
+  if (event.metaKey || event.ctrlKey || event.altKey || !on.matches?.(".n-ask *, .n-ask, .n-ghost, .n-ghost *, .n-view *, .n-row")) return;
+  const rests = on.matches("[data-rest]");
+  const over = on.closest(".n-ghost") !== null;
+  if (event.key === "Tab" && !event.shiftKey && rests && !over) {
+    const to = firstOf(on.closest(".n-ask, .n-view"));
+    // While its changes are read its answers are under them: then Tab goes on as it would.
+    if (!to || to.closest("[inert]")) return;
+    event.preventDefault();
+    return to.focus();
+  }
+  if ((event.key === "Enter" || event.key === " ") && rests) {
+    event.preventDefault();
+    if (!event.repeat) tellAt(over ? "This one is over. Escape goes back" : "Nothing is chosen. Tab goes to the answers", on);
+    return;
+  }
+  if (event.key.length === 1 && event.key !== " " && !on.matches("textarea, input")) tellAt("The keyboard is in this ask. Escape goes back", on);
+}, true);
 /** Nobody takes the keyboard out of the terminal but the person: these stay the window's there. */
 export const ours = (event: KeyboardEvent) => event.key === "F6" || ((event.metaKey || event.ctrlKey) && (event.shiftKey ? "i" : "kj").includes(event.key.toLowerCase()));
+/** An Enter that opened a menu of answers does not also choose its first one. */
+let before = { enter: false, at: 0 };
+addEventListener("keydown", (event) => {
+  const enter = event.key === "Enter" || event.key === " ";
+  const again = enter && before.enter && event.timeStamp - before.at < 3000;
+  const on = event.target as HTMLElement;
+  before = { enter, at: event.timeStamp };
+  if (!again || !on.closest?.('[role="menu"][aria-label="Other answers"]')) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  tellAt("Not counted. Choose one with the arrows first", on);
+}, true);

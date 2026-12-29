@@ -99,27 +99,28 @@ export const min = 60_000;
 /** The first step sends nothing yet, so a Stop in it can say so. */
 export const SENDING: [number, string][] = [[0, "Reading"], [4, "Sending"], [14, "Waiting"]];
 const pushYes = (done: string, opens?: "changes"): Yes => ({ says: "Push", working: "Pushing", done, variant: "primary", opens, ms: 1100 });
-const push = (q: string, files: FileChange[], more: Partial<Made> = {}): Made => ({
+/** Its title counts every file that goes, not only the CI files. */
+const push = (to: string, files: FileChange[], more: Partial<Made> = {}, what?: string): Made => { const all = files.length + (more.others ?? OTHERS).length, q = `Push ${what ?? (all === files.length ? `${all} CI ${all === 1 ? "file" : "files"}` : `${all} files, ${files.length} for CI,`)} to \`${to}\`?`; return ({
   kind: "push", short: q.replace(/`|\?$/g, ""), q, where: "acme/web-shop", long: true, files, others: OTHERS,
   quote: "Merge main into fix-login", heavy: "No undo",
-  yes: pushYes(`Pushed ${files.length} CI files`, "changes"), no: { says: "Don't push", done: "Not pushed" },
+  yes: pushYes(`Pushed ${all} files`, "changes"), no: { says: "Don't push", done: "Not pushed" },
   details: [["Pushes", "4be1c07d92aa"], ["On main now", "9f30b1d4c5e8"], ["Sign-in", "The one that allows CI files, for this push only"], ["Sent in all", `${files.length + (more.others ?? OTHERS).length} files, as one commit`], ["Waits until", "Tomorrow, 14:02"]],
   ...more,
-});
+}); };
 const allow = (more: Partial<Yes> = {}): Yes => ({ says: "Allow once", working: "Allowing", done: "Allowed once", variant: "grants", ms: 90, ...more });
 
 /** Every card there is to look at. The order is the picker's. */
 export const CARDS: Record<string, { says: string; ask: Made }> = {
   ci6: {
     says: "CI push, 6 files, long names",
-    ask: push("Push 6 CI files to `renovate/group-accessibility-and-build-tools`?", [BROWSERS, PICTURES, CI, RELEASE, NIGHTLY, SET_UP], { quote: "Group the accessibility and build tools, and run both sets of checks on every supported browser before a release" }),
+    ask: push("renovate/group-accessibility-and-build-tools", [BROWSERS, PICTURES, CI, RELEASE, NIGHTLY, SET_UP], { quote: "Group the accessibility and build tools, and run both sets of checks on every supported browser before a release" }),
   },
-  ci2: { says: "CI push, 2 files", ask: push("Push 2 CI files to `fix-login`?", [CI, RELEASE]) },
-  small: { says: "CI push, 2 lines in all", ask: push("Push 1 CI file to `fix-login`?", [file(".github/workflows/ci.yml", ["-    timeout-minutes: 10", "+    timeout-minutes: 20"])], { others: [], quote: "Give the tests longer", yes: pushYes("Pushed 1 CI file") }) },
-  owners: { says: "CI push, only who reviews", ask: push("Push `CODEOWNERS` to `new-owners`?", [file(".github/CODEOWNERS", ["-/services/ledger  @acme/payments", "+/services/ledger  @acme/platform", "-*  @acme/reviewers", "+*  @acme/everyone"], "Decides who reviews. Now anyone in acme may.")], { others: [], quote: "Move ledger to platform", yes: pushYes("Pushed CODEOWNERS") }) },
-  signin: { says: "CI push, a sign-in is missing", ask: push("Push 2 CI files to `fix-login`?", [CI, RELEASE], { signIn: true }) },
-  refused: { says: "CI push, the press fails", ask: push("Push 2 CI files to `fix-login`?", [CI, RELEASE], { refuses: "The forge refused it: `fix-login` is protected. Nothing was pushed." }) },
-  slow: { says: "CI push, 20 seconds", ask: push("Push 2 CI files to `fix-login`?", [CI, RELEASE], { yes: { ...pushYes("Pushed 2 CI files", "changes"), ms: 20_000, steps: SENDING } }) },
+  ci2: { says: "CI push, 2 files", ask: push("fix-login", [CI, RELEASE]) },
+  small: { says: "CI push, 2 lines in all", ask: push("fix-login", [file(".github/workflows/ci.yml", ["-    timeout-minutes: 10", "+    timeout-minutes: 20"])], { others: [], quote: "Give the tests longer", yes: pushYes("Pushed 1 CI file") }) },
+  owners: { says: "CI push, only who reviews", ask: push("new-owners", [file(".github/CODEOWNERS", ["-/services/ledger  @acme/payments", "+/services/ledger  @acme/platform", "-*  @acme/reviewers", "+*  @acme/everyone"], "Decides who reviews. Now anyone in acme may.")], { others: [], quote: "Move ledger to platform", yes: pushYes("Pushed CODEOWNERS") }, "`CODEOWNERS`") },
+  signin: { says: "CI push, a sign-in is missing", ask: push("fix-login", [CI, RELEASE], { signIn: true }) },
+  refused: { says: "CI push, the press fails", ask: push("fix-login", [CI, RELEASE], { refuses: "The forge refused it: `fix-login` is protected. Nothing was pushed." }) },
+  slow: { says: "CI push, 20 seconds", ask: push("fix-login", [CI, RELEASE], { yes: { ...pushYes("Pushed 7 files", "changes"), ms: 20_000, steps: SENDING } }) },
   permission: { says: "A command", ask: { kind: "permission", short: "Run npm test -- --coverage", q: "Run this command?", command: "npm test -- --coverage", inTerminal: true, yes: allow(), no: { says: "Deny", done: "Denied" }, more: ["Allow for this chat", "Always allow in this project"] } },
   same: { says: "A command, from 3 chats", ask: { kind: "permission", short: "Run npm test", q: "Run this command?", command: "npm test", same: 3, inTerminal: true, yes: allow({ says: "Allow for all 3", done: "Allowed once, for 3 chats" }), no: { says: "Deny", done: "Denied for 3 chats" } } },
   risky: { says: "A command, high risk", ask: { kind: "permission", short: "Push to main", q: "Push to `main`, a protected branch?", command: "git push origin main", risk: true, heavy: "No undo", inTerminal: true, yes: allow({ again: "Push to `main`? There is no undo." }), no: { says: "Deny", done: "Denied" } } },
@@ -139,7 +140,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
     says: "A merge",
     ask: {
       kind: "merge", short: "Merge #482 into main", q: "Merge #482 into `main`?", where: "acme/web-shop", long: true, heavy: "No undo", others: [CI, ...OTHERS],
-      facts: [{ says: "Required checks passed at 14:02." }, { says: "Failed, not required: lint", warn: true }, { says: "You haven't opened these changes in purlis." }],
+      facts: [{ says: "Required checks passed at 14:02." }, { says: "Failed, not required: lint", warn: true }],
       quote: "Fix the login page", yes: { says: "Merge", working: "Merging", done: "Merged #482 into main", variant: "primary", again: "Merge #482 into `main`? There is no undo.", ms: 1400 }, no: { says: "Don't merge", done: "Not merged" },
       details: [["Head", "4be1c07d92aa"], ["Lock", "The repo's rule, as when you were asked"], ["Opened by", "sam"]],
     },
