@@ -50,6 +50,11 @@ types at the pane to clear a *not known*, so the home follows the keys itself.
 - **Built:** the session host follows every key it types into a chat, by the window's own rules, and
   holds the value in memory. A window says whose bytes it sends. Bytes that
   don't say leave the prompt *not known* until the person sends a line.
+- **Built, for Claude Code and Codex:** the host also knows the prompt is empty when the harness
+  reports that it took exactly the line the host typed. For that it holds the line being typed, in
+  memory alone, until Enter. There, one key the host did not see leaves the prompt *not known* for
+  the rest of the chat's run
+  ([ADR 0139, as amended](adr/0139/2026-12-29-a-prompt-is-known-to-be-empty-by-proof.md)).
 - **Not built: nothing reads the host's value yet.** Whether a phone's message is typed is still
   decided by the window, from its own copy.
 - **Which restarts it outlives:** the host's value stays when a window crashes or its link ends while

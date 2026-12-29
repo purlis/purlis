@@ -192,6 +192,17 @@ pub struct Detail {
         skip_serializing_if = "crate::skillspan::PromptMarks::is_empty"
     )]
     pub prompt_marks: crate::skillspan::PromptMarks,
+    /// On a `UserPromptSubmit` of a harness whose prompt was measured: the digest of the whole
+    /// prompt ([`crate::promptline::WholePrompt`]), so the session host knows that the line it
+    /// typed is all there was in it (#10601). Never the prompt itself, and never kept at rest
+    /// ([`crate::hookwire::Report::at_rest`]). Absent from an older hook, and on every other
+    /// event, which proves nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::promptline::WholePrompt::lenient"
+    )]
+    pub whole_prompt: Option<crate::promptline::WholePrompt>,
     /// On a `StopFailure`: which kind of error ended the turn, as the harness's own category
     /// names it (#5718). Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]

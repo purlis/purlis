@@ -216,6 +216,36 @@ fn a_spool_line_holds_no_token() {
     assert!(!keys.contains(token.expose()), "{keys}");
 }
 
+/// #10601: what a hook spools of a report ([`crate::hookwire::SpoolLine::kept`]) has no digest of
+/// the prompt.
+#[test]
+fn a_spooled_report_holds_no_digest_of_its_prompt() {
+    use crate::hookwire::SpoolLine as _;
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let token = issued(&spool, 2);
+    let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+    let whole = crate::promptline::WholePrompt::of("go on", &key).expect("a digest");
+    let digest = serde_json::to_string(&whole).expect("it is said live");
+    let report = crate::hookwire::Report {
+        chat: 2,
+        event: crate::state::Event::UserPromptSubmit,
+        conversation: crate::hookwire::Conversation::default(),
+        pid: None,
+        agent: None,
+        detail: crate::state::Detail {
+            whole_prompt: Some(whole),
+            ..crate::state::Detail::default()
+        },
+    };
+    let kept = report.kept().expect("a form of its own");
+    append(&spool, 2, &token, &kept).expect("spooled");
+
+    let text = std::fs::read_to_string(line_file(&spool, 2, &token, 1)).expect("the line");
+    assert!(!text.contains(digest.trim_matches('"')), "{text}");
+    assert!(!text.contains("whole_prompt"), "{text}");
+}
+
 #[test]
 fn the_spool_and_its_keys_are_private_to_their_owner() {
     use std::os::unix::fs::PermissionsExt;

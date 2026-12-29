@@ -9088,7 +9088,13 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   window and the host keep it in memory alone, beside the running chat; the host answers it to
   the window that started the chat or takes it back after a restart (session protocol 1.60). It
   is written to no file here, no log and no record. The marks are heard live alone: never
-  spooled, never in the event log. A `userpromptexpansion` tool line (Claude
+  spooled, never in the event log.
+  A `UserPromptSubmit` report of a Claude Code or Codex chat carries `whole_prompt` (#10601): the
+  HMAC-SHA256, in hex, of the whole prompt with the white space cut at both ends, keyed by the same
+  prompt key under a label of its own, and absent where the hook has no prompt key or the prompt is
+  empty. The session host compares it with the digest of the line it typed, to know that nothing
+  else was in the prompt. It is heard live alone: never spooled, never in the event log.
+  A `userpromptexpansion` tool line (Claude
   Code) names the skill a `/<skill>` the person sent expanded into, as its `skill`, started by
   `use-skill`: the app opens a run only for a skill Use skill… or a pre-filled prompt typed and
   still holds.
@@ -9279,7 +9285,7 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     "<the hook's line, as JSON text>", "mac": "<64 hex>"}` and a newline. `seq` counts from 1 per
     key; `key` names the key the line checks under; `mac` is HMAC-SHA256, under that key, of the
     chat number, `seq` and `key` (each followed by a newline) and then `line`'s bytes. A line
-    holds no token, a tool line holds no `args`, its unkeyed argument digest (#977), and a report holds no `folder` (#6367) and no `prompt_marks`, the filter of its prompt's line starts that tells a skill Use skill… typed was sent (#2775). The name's `<key>` and `<seq>` are the line's own, `<seq>` in decimal, and
+    holds no token, a tool line holds no `args`, its unkeyed argument digest (#977), and a report holds no `folder` (#6367) and no `prompt_marks`, the filter of its prompt's line starts that tells a skill Use skill… typed was sent (#2775), and no `whole_prompt`, its prompt's digest (#10601). The name's `<key>` and `<seq>` are the line's own, `<seq>` in decimal, and
     the file holds that one line: the drain reads no other. A file with this name is whole and
     is never written again.
   - `<key>.<seq>.part` is a number a hook has taken and is still writing its line under, or took

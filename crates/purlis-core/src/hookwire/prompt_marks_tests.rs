@@ -101,3 +101,32 @@ fn the_prompt_is_in_no_line_and_no_debug_dump_of_the_report() {
         assert!(!line.contains(KEY), "{harness}: the key in {line}");
     }
 }
+
+/// #10601: the digest of the whole prompt, by which the session host knows its line was all of it.
+#[test]
+fn only_claude_code_and_codex_report_the_digest_of_the_whole_prompt() {
+    let whole = crate::promptline::WholePrompt::of(PROMPT, &salt());
+    assert!(whole.is_some());
+    for (harness, said) in [("claude-code", whole), ("codex", whole), ("opencode", None)] {
+        let report = sent(&env_of(harness));
+        assert_eq!(report.detail.whole_prompt, said, "{harness}");
+    }
+    let env = env_of("codex");
+    let no_key = |want: &str| (want != PROMPT_KEY_ENV).then(|| env(want)).flatten();
+    assert_eq!(sent(&no_key).detail.whole_prompt, None);
+}
+
+#[test]
+fn the_digest_of_the_whole_prompt_is_heard_live_and_kept_in_nothing() {
+    let report = sent(&env_of("codex"));
+    let live = serde_json::to_value(&report).expect("a line");
+    let digest = live["detail"]["whole_prompt"].as_str().expect("said live");
+    let read: Report = serde_json::from_value(live.clone()).expect("read back");
+    assert_eq!(read.detail.whole_prompt, report.detail.whole_prompt);
+
+    // What its hook spools, and what the event log is handed.
+    let kept = serde_json::to_string(&report.at_rest()).expect("it is kept");
+    assert!(!kept.contains(digest), "{kept}");
+    assert!(!kept.contains("whole_prompt"), "{kept}");
+    assert!(!format!("{report:?}").contains(digest));
+}

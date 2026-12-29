@@ -12,8 +12,12 @@
 //! ([`Prompts::starts_empty`]) and gone as the program ends. A chat this host took back from the
 //! last one is not known: keys may have gone in between.
 //!
-//! **What is typed is not kept** ([`Followed::without_words`]): the host holds how many characters
-//! are in the prompt and which are backslashes, as only the window asks which words were sent.
+//! **What is typed is held until Enter at most**, and only for a chat of a harness whose prompt was
+//! measured ([`Followed::proving`]): in memory alone, up to a longest line, and never while its
+//! harness shows a question. It is wiped at Enter, as what the prompt holds stops being known, and
+//! as the program ends, and is in no log and nothing handed to the next host. Of a line sent, a
+//! digest under the chat's prompt key is kept until its report. For any other chat the host holds
+//! how many characters are in the prompt and which are backslashes ([`Followed::without_words`]).
 //!
 //! **The bytes say whose they are** ([`Whose`]). Bytes that do not say, from a window older than
 //! that word, leave the prompt not known until the person sends a line.
@@ -28,6 +32,7 @@ use crate::dispatched::{A_LINE_IS_TAKEN_WITHIN, INTERRUPT};
 use crate::hookwire::relay::Heard;
 use crate::hookwire::{Doing, PromptHeardLate, Speaker};
 use crate::promptline::{ChatIs, Followed};
+use crate::skillspan::PromptSalt;
 use crate::state::{Board, Event, State};
 
 /// One chat's prompt.
@@ -50,18 +55,43 @@ impl Kept {
 
 /// The prompts of one project's chats, by the app's number for each.
 #[derive(Default)]
-pub(super) struct Prompts(Mutex<HashMap<u32, Kept>>);
+pub(super) struct Prompts {
+    chats: Mutex<HashMap<u32, Kept>>,
+    /// The prompt key of a chat about to start, until it does ([`Self::starts_with`]).
+    about_to_start: Mutex<HashMap<u32, PromptSalt>>,
+}
 
 impl Prompts {
     fn kept(&self) -> MutexGuard<'_, HashMap<u32, Kept>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.chats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn about_to_start(&self) -> MutexGuard<'_, HashMap<u32, PromptSalt>> {
+        self.about_to_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Chat `number` is about to start with `env`: its prompt is proven empty under the prompt key
+    /// there, where its harness is one whose prompt was measured.
+    pub(super) fn starts_with(&self, number: u32, env: &dyn Fn(&str) -> Option<String>) {
+        let mut about_to_start = self.about_to_start();
+        match crate::promptline::key_of(env) {
+            Some(key) => about_to_start.insert(number, key),
+            None => about_to_start.remove(&number),
+        };
     }
 
     /// Chat `number`'s program starts here: its prompt is empty, and its keys are followed from
     /// here.
     pub(super) fn starts_empty(&self, number: u32) {
+        let line = Followed::default().without_words();
+        let key = self.about_to_start().remove(&number);
         let kept = Kept {
-            line: Followed::default().without_words(),
+            line: match key {
+                Some(key) => line.proving(key),
+                None => line,
+            },
             in_a_turn: false,
         };
         self.kept().insert(number, kept);
@@ -69,6 +99,7 @@ impl Prompts {
 
     /// Chat `number`'s program ended, or the chat was closed.
     pub(super) fn forget(&self, number: u32) {
+        self.about_to_start().remove(&number);
         self.kept().remove(&number);
     }
 
@@ -125,6 +156,11 @@ impl Prompts {
     /// The channel heard `heard` of chat `number`. **A turn counts only where the chat's own run
     /// said it**, by `board`, and never a helper's.
     pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
+        if board.waits_on_its_prompt(number)
+            && let Some(kept) = self.kept().get_mut(&number)
+        {
+            kept.line.forgets_words();
+        }
         let report = match heard {
             Heard::Report(report) => report,
             Heard::Doing(said) => return self.a_tool_began(number, said, at, board),
@@ -144,6 +180,9 @@ impl Prompts {
         match report.event {
             Event::UserPromptSubmit => {
                 kept.line.own_turn_began();
+                if let Some(said) = &report.detail.whole_prompt {
+                    kept.line.reported(said);
+                }
                 kept.line.moved(at);
                 kept.in_a_turn = true;
             }
@@ -204,6 +243,14 @@ impl Prompts {
             .map_or(crate::dispatched::InPrompt::NotSeen, |kept| {
                 kept.line.left()
             })
+    }
+
+    /// Whether the words being typed into chat `number` are held.
+    #[cfg(test)]
+    pub(super) fn holds_words(&self, number: u32) -> bool {
+        self.kept()
+            .get(&number)
+            .is_some_and(|kept| kept.line.holds_words())
     }
 }
 
@@ -531,5 +578,105 @@ mod tests {
         assert_eq!(prompts.left(CHAT), InPrompt::NotSeen);
         typed(&prompts, &board, Some(Whose::Terminal), b"\x1b[I");
         assert_eq!(prompts.left(CHAT), InPrompt::NotSeen);
+    }
+
+    /// The environment a chat on `harness` starts with.
+    fn env_on(harness: &str) -> impl Fn(&str) -> Option<String> + use<> {
+        let harness = harness.to_owned();
+        move |want| match want {
+            crate::hookwire::PROMPT_KEY_ENV => Some("5f".repeat(32)),
+            crate::hookwire::HARNESS_ENV => Some(harness.clone()),
+            _ => None,
+        }
+    }
+
+    /// As [`at_rest`], a chat that started here on `harness` with a prompt key.
+    fn at_rest_on(harness: &str) -> (Prompts, Board) {
+        let (_, board) = at_rest();
+        let prompts = Prompts::default();
+        prompts.starts_with(CHAT, &env_on(harness));
+        prompts.starts_empty(CHAT);
+        (prompts, board)
+    }
+
+    /// Process `pid`'s hook on `harness` reports that it took `words`.
+    fn took(pid: u32, harness: &str, words: &str) -> Heard {
+        let Heard::Report(mut taken) = report(Event::UserPromptSubmit, pid, None) else {
+            unreachable!("a report")
+        };
+        taken.detail.whole_prompt =
+            crate::promptline::WholePrompt::reported(words, &env_on(harness));
+        Heard::Report(taken)
+    }
+
+    #[test]
+    fn a_line_sent_in_a_turn_is_proven_on_the_harnesses_measured_alone() {
+        for (harness, left) in [
+            ("claude-code", InPrompt::Nothing),
+            ("codex", InPrompt::Nothing),
+            ("opencode", InPrompt::NotKnown),
+        ] {
+            let (prompts, mut board) = at_rest_on(harness);
+            says(&prompts, &mut board, Event::UserPromptSubmit);
+            typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+            assert_eq!(prompts.left(CHAT), InPrompt::NotKnown, "{harness}");
+            let taken = took(ITS_PID, harness, "go on");
+            prompts.heard(CHAT, &taken, Instant::now(), &board);
+            assert_eq!(prompts.left(CHAT), left, "{harness}");
+        }
+    }
+
+    #[test]
+    fn a_report_of_other_words_or_of_another_run_proves_nothing() {
+        for (pid, words, left) in [
+            (ITS_PID, "left there go on", InPrompt::NotKnown),
+            (ITS_PID + 1, "go on", InPrompt::NotKnown),
+            (ITS_PID, "go on", InPrompt::Nothing),
+        ] {
+            let (prompts, mut board) = at_rest_on("codex");
+            says(&prompts, &mut board, Event::UserPromptSubmit);
+            typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+            let taken = took(pid, "codex", words);
+            prompts.heard(CHAT, &taken, Instant::now(), &board);
+            assert_eq!(prompts.left(CHAT), left, "{pid} {words}");
+        }
+    }
+
+    #[test]
+    fn the_words_are_held_for_a_measured_harness_until_enter() {
+        for (harness, held) in [("claude-code", true), ("codex", true), ("opencode", false)] {
+            let (prompts, board) = at_rest_on(harness);
+            typed(&prompts, &board, Some(Whose::Person), b"made-up");
+            let holds = |prompts: &Prompts| prompts.kept()[&CHAT].line.holds_words();
+            assert_eq!(holds(&prompts), held, "{harness}");
+            typed(&prompts, &board, Some(Whose::Person), b"\r");
+            assert!(!holds(&prompts), "{harness}: sent");
+        }
+    }
+
+    #[test]
+    fn the_words_are_wiped_as_the_harness_shows_a_question() {
+        let (prompts, mut board) = at_rest_on("claude-code");
+        says(&prompts, &mut board, Event::UserPromptSubmit);
+        typed(&prompts, &board, Some(Whose::Person), b"made-up");
+        assert!(prompts.kept()[&CHAT].line.holds_words());
+        says(&prompts, &mut board, Event::Notification);
+        assert!(board.waits_on_its_prompt(CHAT), "it shows a question");
+        assert!(!prompts.kept()[&CHAT].line.holds_words());
+    }
+
+    #[test]
+    fn a_key_is_taken_by_the_start_it_was_for_and_goes_with_the_chat() {
+        let (prompts, board) = at_rest_on("codex");
+        assert!(prompts.about_to_start().is_empty());
+        // Started again under its number with no key: the last one's proves nothing here.
+        prompts.starts_empty(CHAT);
+        typed(&prompts, &board, Some(Whose::Person), b"made-up");
+        assert!(!prompts.kept()[&CHAT].line.holds_words());
+        // One that did not start after all.
+        prompts.starts_with(CHAT, &env_on("codex"));
+        prompts.forget(CHAT);
+        assert!(prompts.about_to_start().is_empty());
+        assert!(prompts.kept().is_empty());
     }
 }
