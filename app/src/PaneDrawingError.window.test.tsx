@@ -1,9 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { StrictMode, useLayoutEffect } from "react";
+import { StrictMode, useLayoutEffect, useReducer } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render as renderBare, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render as renderBare,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
@@ -21,6 +28,9 @@ const faults = vi.hoisted(() => ({
   drawing: undefined as string | undefined,
   effect: undefined as string | undefined,
   split: undefined as string | undefined,
+  nested: undefined as string | undefined,
+  /** Draws chat 2's pane again, as an event of its own would. */
+  redraw: () => {},
 }));
 
 vi.mock("./SessionPane", async (original) => {
@@ -28,6 +38,8 @@ vi.mock("./SessionPane", async (original) => {
   const { CHAT_KEYBOARD } = await import("./actions");
   /** Chat 2's pane is the one at fault. */
   function SessionPane({ session, focused }: { session: number; focused?: boolean }) {
+    const [, redraw] = useReducer((drawn: number) => drawn + 1, 0);
+    if (session === 2) faults.redraw = redraw;
     if (session === 2 && faults.drawing !== undefined) throw new TypeError(faults.drawing);
     useLayoutEffect(() => {
       if (session === 2 && faults.effect !== undefined) throw new Error(faults.effect);
@@ -40,6 +52,7 @@ vi.mock("./SessionPane", async (original) => {
         {...{ [CHAT_KEYBOARD]: "" }}
       >
         session {session}
+        <textarea aria-label={`Terminal ${session}`} />
       </div>
     );
   }
@@ -54,6 +67,25 @@ vi.mock("./panePlaces", async (original) => {
     paneNamesOf: (...asked: Parameters<typeof real.paneNamesOf>) => {
       if (faults.split !== undefined) throw new Error(faults.split);
       return real.paneNamesOf(...asked);
+    },
+  };
+});
+
+// And a split asks the least room of each side, as it is drawn: the one that holds chat 2 throws.
+vi.mock("./paneDrop", async (original) => {
+  const real = await original<typeof import("./paneDrop")>();
+  return {
+    ...real,
+    floorAlong: (...asked: Parameters<typeof real.floorAlong>) => {
+      const [side] = asked;
+      if (
+        faults.nested !== undefined &&
+        side.kind === "pane" &&
+        side.content.kind === "session" &&
+        side.content.session === 2
+      )
+        throw new Error(faults.nested);
+      return real.floorAlong(...asked);
     },
   };
 });
@@ -99,17 +131,47 @@ const SPLIT: LaidOut = {
   ],
 };
 
+/** Chat 1 on the left, and chats 2 and 3 in a split of their own on the right. */
+const NESTED: LaidOut = {
+  strip: null,
+  tabs: [
+    {
+      ...SPLIT.tabs[0],
+      tree: {
+        kind: "split",
+        direction: "row",
+        share: 500,
+        a: { kind: "chat", chat: 1 },
+        b: {
+          kind: "split",
+          direction: "column",
+          share: 500,
+          a: { kind: "chat", chat: 2 },
+          b: { kind: "chat", chat: 3 },
+        },
+      },
+    },
+  ],
+};
+
+let laidOut: LaidOut;
 let reported: WindowErrorSeen[];
 let asked: string[];
 
 beforeEach(() => {
   localStorage.clear();
-  Object.assign(faults, { drawing: undefined, effect: undefined, split: undefined });
+  Object.assign(faults, {
+    drawing: undefined,
+    effect: undefined,
+    split: undefined,
+    nested: undefined,
+  });
+  laidOut = SPLIT;
   reported = [];
   asked = [];
   // React says each caught error on the console, by design.
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const open = [chat(1), chat(2)];
+  const open = [chat(1), chat(2), chat(3)];
   mockIPC((cmd, args) => {
     asked.push(cmd);
     if (cmd === "plugin:event|listen") return 1;
@@ -117,7 +179,7 @@ beforeEach(() => {
     if (cmd === "opened_chats") return open;
     if (cmd === "plane_sidebar")
       return { root: PLANE, personas: [], persona: null, unfiled: open, workspaces: [] };
-    if (cmd === "reopened_layout") return SPLIT;
+    if (cmd === "reopened_layout") return laidOut;
     if (cmd === "chat_states" || cmd === "chats_that_would_not_start") return [];
     if (cmd === "report_window_error") reported.push((args as { error: WindowErrorSeen }).error);
     return null;
@@ -216,4 +278,62 @@ describe("an error in the split itself (#10932, #10944)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show it again" }));
     await waitFor(() => expect(sessions()).toEqual(["1", "2"]));
   });
+});
+
+describe("an error in a split inside the tab's split (#10944)", () => {
+  it("says part of the tab broke, and leaves the pane beside it", async () => {
+    laidOut = NESTED;
+    faults.nested = "the inner split broke";
+    draw();
+
+    expect(await screen.findByText("Part of this tab hit an error")).toBeInTheDocument();
+    expect(screen.queryByText("This tab's split hit an error")).toBeNull();
+    expect(sessions()).toEqual(["1"]);
+  });
+});
+
+describe("the keyboard, as a pane breaks (#10944)", () => {
+  /** Chat 2's pane breaks as something draws it again. */
+  const breakIt = (how: "drawing" | "effect") => {
+    faults[how] = `chat 2 broke later, ${how}`;
+    act(() => faults.redraw());
+  };
+  const again = () => screen.getByRole("button", { name: "Show it again" });
+
+  it.each(["drawing", "effect"] as const)(
+    "goes to Show it again where it was in that pane (%s)",
+    async (how) => {
+      draw();
+      (await screen.findByRole("textbox", { name: "Terminal 2" })).focus();
+
+      breakIt(how);
+
+      expect(again()).toHaveFocus();
+    },
+  );
+
+  it("stays where it is where it was in another pane", async () => {
+    draw();
+    const other = await screen.findByRole("textbox", { name: "Terminal 1" });
+    await screen.findByRole("textbox", { name: "Terminal 2" });
+    other.focus();
+
+    breakIt("drawing");
+
+    expect(again()).toBeInTheDocument();
+    expect(other).toHaveFocus();
+  });
+
+  it.each(["drawing", "effect"] as const)(
+    "is on Show it again where a press of it breaks again (%s)",
+    async (how) => {
+      faults[how] = `chat 2 broke for good, ${how}`;
+      draw();
+      (await screen.findByRole("button", { name: "Show it again" })).focus();
+
+      await userEvent.keyboard("{Enter}");
+
+      await waitFor(() => expect(again()).toHaveFocus());
+    },
+  );
 });

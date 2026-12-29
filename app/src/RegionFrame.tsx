@@ -699,9 +699,7 @@ function ViewHost({
         {/* Every view is drawn here, so every one has a boundary of its own (#10944). */}
         <DrawingBoundary
           of={view}
-          instead={(again, landing) => (
-            <DrawingBroke what="view" onAgain={again} landing={landing} />
-          )}
+          instead={(again, at) => <DrawingBroke what="view" onAgain={again} at={at} />}
         >
           {children}
         </DrawingBoundary>

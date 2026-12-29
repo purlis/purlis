@@ -103,9 +103,7 @@ describe("the keyboard", () => {
       <section>
         <DrawingBoundary
           of="view"
-          instead={(again, landing) => (
-            <DrawingBroke what="view" onAgain={again} landing={landing} />
-          )}
+          instead={(again, at) => <DrawingBroke what="view" onAgain={again} at={at} />}
         >
           <Field of={of} />
         </DrawingBoundary>

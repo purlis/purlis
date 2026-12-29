@@ -222,8 +222,8 @@ export function SettingsCover({
                   {/* Its head, with Done, is outside the boundary, so there is a way back (#10944). */}
                   <DrawingBoundary
                     of={editing}
-                    instead={(again, landing) => (
-                      <DrawingBroke what="settings" onAgain={again} landing={landing} />
+                    instead={(again, at) => (
+                      <DrawingBroke what="settings" onAgain={again} at={at} />
                     )}
                   >
                     <SettingsTab

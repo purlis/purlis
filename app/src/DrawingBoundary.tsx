@@ -20,93 +20,97 @@ import { reportCaughtError } from "./windowErrors";
  * error is handed to the core as one nobody caught is (`windowErrors.ts`): React does not send a
  * caught one to the window's `error` event.
  *
- * **The keyboard** goes to `landing`, the way on, only where it was lost with what broke, and from
- * there back into what is drawn afresh.
+ * **The keyboard goes to Show it again where it was in what broke**, and stays anywhere else: what
+ * had it goes with the part, and it would fall to the body. From there it goes back into the part.
  *
- * What throws in an event handler or a promise unmounts nothing, and never comes here:
- * `windowErrors.ts` hears it on the window.
+ * What throws in an event handler or a promise unmounts nothing, and never comes here.
  */
 export class DrawingBoundary extends Component<
   {
     /** What is drawn inside, by name: once it is another thing, that is drawn, not the error. */
     of: string;
-    instead: (again: () => void, landing: Ref<HTMLButtonElement>) => ReactNode;
+    /** `at` is where the keyboard goes: Show it again's button. */
+    instead: (again: () => void, at: Ref<HTMLButtonElement>) => ReactNode;
     /** Draws the children afresh once for each `of`, unpressed. For a boundary around several
      *  parts, one of which may be taken away: what that one throws as it goes is caught here, past
      *  its own boundary, and the parts that stay are fine. */
     redraws?: boolean;
     children: ReactNode;
   },
-  { broke: boolean }
+  { broke: object | undefined }
 > {
-  state = { broke: false };
-
-  static getDerivedStateFromError() {
-    return { broke: true };
-  }
-
-  /** The way on, in what `instead` draws. */
-  private landing = createRef<HTMLButtonElement>();
+  state: { broke: object | undefined } = { broke: undefined };
+  private at = createRef<HTMLButtonElement>();
+  /** The last commit drew the part afresh, and took the keyboard's Show it again away. */
+  private pressed = false;
   /** The `of` the children were last drawn afresh for, unpressed. */
   private redrawn: string | undefined;
-  /** What had the keyboard as the children, or what stood in their place, were taken away. */
-  private had: Element | null = null;
-  /** What stood around the way on as it was pressed, nearest first: the keyboard goes back into
-   *  the nearest that is still there. */
+  /** What stood around Show it again as it went with the keyboard, nearest first: the keyboard goes
+   *  back into the nearest that is still there. */
   private around: HTMLElement[] = [];
 
-  getSnapshotBeforeUpdate(_: unknown, was: { broke: boolean }): Element | null {
-    return was.broke === this.state.broke ? null : document.activeElement;
+  static getDerivedStateFromError() {
+    // A new object each time, so a part that breaks as it is shown again is told from one that
+    // is still broken.
+    return { broke: {} };
   }
 
   componentDidCatch(error: unknown) {
     reportCaughtError(error);
-    if (this.props.redraws === true && this.redrawn !== this.props.of) {
-      this.redrawn = this.props.of;
-      this.setState({ broke: false });
-      return;
-    }
-    // A person at work elsewhere keeps their place.
-    const lost = this.had !== null && this.had !== document.body && !this.had.isConnected;
-    this.had = null;
-    if (nothingHasTheKeyboard() && (lost || this.around.length > 0)) this.landing.current?.focus();
-    this.around = [];
+    if (this.props.redraws !== true || this.redrawn === this.props.of) return;
+    this.redrawn = this.props.of;
+    this.again();
   }
 
-  // After the commit, never while drawing: an error cleared in the draw that caught it would be
-  // thrown again, past this boundary.
-  componentDidUpdate(was: { of: string }, before: { broke: boolean }, had: Element | null) {
-    if (had !== null) this.had = had;
-    if (this.state.broke && was.of !== this.props.of) this.again();
-    if (!before.broke || this.state.broke || this.around.length === 0) return;
-    // After the children's own effects, which may take the keyboard themselves (a terminal does).
+  /** What has the keyboard, before the commit takes anything away. */
+  getSnapshotBeforeUpdate() {
+    return document.activeElement;
+  }
+
+  componentDidUpdate(
+    was: { of: string },
+    { broke: before }: { broke: object | undefined },
+    had: Element | null,
+  ) {
+    const { broke } = this.state;
+    const taken = had !== null && !had.isConnected;
+    // What breaks in an effect breaks a commit after Show it again went, from the body.
+    const fell = this.pressed && document.activeElement === document.body;
+    if (broke !== undefined && broke !== before && (taken || fell)) this.at.current?.focus();
+    this.pressed = before !== undefined && broke === undefined && taken;
+    // After the commit, never while drawing: an error cleared in the draw that caught it would be
+    // thrown again, past this boundary.
+    if (broke !== undefined && was.of !== this.props.of) this.again();
+    if (before !== undefined && broke === undefined) this.backIn();
+  }
+
+  /** After the part's own effects, which may take the keyboard themselves (a terminal does). */
+  private backIn() {
+    const { around } = this;
+    this.around = [];
+    if (around.length === 0) return;
     setTimeout(() => {
-      const place = this.around.find((one) => one.isConnected);
-      this.around = [];
-      if (place !== undefined && nothingHasTheKeyboard()) stopsIn(place)[0]?.focus();
+      const place = around.find((one) => one.isConnected);
+      if (place !== undefined && document.activeElement === document.body && !this.state.broke)
+        stopsIn(place)[0]?.focus();
     }, 0);
   }
 
   again = () => {
-    const pressed = this.landing.current;
     this.around = [];
-    if (pressed !== null && pressed === document.activeElement)
-      for (
-        let at = pressed.parentElement;
-        at !== null && at !== document.body;
-        at = at.parentElement
-      )
-        this.around.push(at);
-    this.setState({ broke: false });
+    const button = this.at.current;
+    if (button !== null && button === document.activeElement)
+      for (let up = button.parentElement; up && up !== document.body; up = up.parentElement)
+        this.around.push(up);
+    this.setState({ broke: undefined });
   };
 
   render() {
-    return this.state.broke ? this.props.instead(this.again, this.landing) : this.props.children;
+    return this.state.broke === undefined
+      ? this.props.children
+      : this.props.instead(this.again, this.at);
   }
 }
-
-const nothingHasTheKeyboard = () =>
-  document.activeElement === null || document.activeElement === document.body;
 
 /** What broke, and what each says: the claim, then what goes on without it. */
 const SAID = {
@@ -116,6 +120,11 @@ const SAID = {
   },
   split: {
     headline: "This tab's split hit an error",
+    body: "purlis could not draw its panes. What runs in them goes on.",
+  },
+  // A split inside the tab's own: the panes beside it are still there.
+  part: {
+    headline: "Part of this tab hit an error",
     body: "purlis could not draw its panes. What runs in them goes on.",
   },
   view: {
@@ -144,15 +153,15 @@ const SAID = {
 export function DrawingBroke({
   what,
   onAgain,
+  at,
   also,
-  landing,
 }: {
   what: keyof typeof SAID;
   onAgain: () => void;
+  /** Show it again's button, for the keyboard. */
+  at?: Ref<HTMLButtonElement>;
   /** Another way out, already drawn: a pane's close. */
   also?: ReactNode;
-  /** The boundary's own, for the keyboard. */
-  landing?: Ref<HTMLButtonElement>;
 }) {
   return (
     <EmptyState
@@ -163,7 +172,7 @@ export function DrawingBroke({
       testid="drawing-broke"
       action={
         <>
-          <Button ref={landing} variant="primary" onPress={onAgain}>
+          <Button ref={at} variant="primary" onPress={onAgain}>
             Show it again
           </Button>
           {also}
@@ -186,14 +195,14 @@ export function WindowBoundary({
   return (
     <DrawingBoundary
       of="window"
-      instead={(again, landing) => (
+      instead={(again, at) => (
         <div className="window">
           <main className="body">
             <div className="panes">
               <DrawingBroke
                 what="window"
                 onAgain={again}
-                landing={landing}
+                at={at}
                 also={<Button onPress={reload}>Reload window</Button>}
               />
             </div>

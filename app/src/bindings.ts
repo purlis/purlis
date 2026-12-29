@@ -6552,9 +6552,10 @@ export const commands = {
 	 *  to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
 	 *  request from that branch says `Closes #12` in its block, once.
 	 * 
-	 *  On a blocking thread: it pushes, and opens or updates each member's request.
+	 *  On a blocking thread: it pushes, and opens or updates each member's request. `waiting` is told
+	 *  what each step waits for (#10977): on a busy machine or a slow network one can take minutes.
 	 */
-	changePush: (plane: PlaneId, workspace: string, change: string, confirmed: PushDestination[]) => typedError<string[], string>(__TAURI_INVOKE("change_push", { plane, workspace, change, confirmed })),
+	changePush: (plane: PlaneId, workspace: string, change: string, confirmed: PushDestination[], waiting: Channel<PressWaits>) => typedError<string[], string>(__TAURI_INVOKE("change_push", { plane, workspace, change, confirmed, waiting })),
 	/**
 	 *  What Land would do to `repo` of `change`: every gate taken, and the request, the head its
 	 *  checks passed at and how it lands named, or the gate's refusal. Merges nothing.
@@ -18275,6 +18276,12 @@ export type PresetsChanged = {
 
 /**  A press on a login's notice. */
 export type Press = "once" | "chat" | "always" | "keep";
+
+/**  What a running press waits for now (#10977), as the window says it: "Waiting for git…". */
+export type PressWaits = {
+	/**  `git`, or the forge by its name. */
+	on: string,
+};
 
 /**  What a press answered. */
 export type Pressed = 

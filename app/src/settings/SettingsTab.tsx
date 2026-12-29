@@ -742,7 +742,7 @@ function Shown({
           another page picked is drawn as ever. */}
       <DrawingBoundary
         of={rawFile ? `raw/${rawFile.id}` : onFound ? FOUND_PAGE : (group?.id ?? "")}
-        instead={(again, landing) => <DrawingBroke what="page" onAgain={again} landing={landing} />}
+        instead={(again, at) => <DrawingBroke what="page" onAgain={again} at={at} />}
       >
         {waiting ?? (
           <>
