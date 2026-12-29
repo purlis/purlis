@@ -158,7 +158,7 @@ export function TaskEndAsk({
       className="task-end"
       // Stop and get its report takes the keyboard where it is offered; Cancel where it is not.
       initialFocus={reports ? "main" : "cancel"}
-      cancel={{ isDisabled: asked.busy }}
+      cancel={{ unavailable: asked.busy }}
       {...(reports
         ? {
             alternative: closeNow,

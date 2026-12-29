@@ -63,7 +63,7 @@ export function ChatAsk({
         </>
       }
       afterClose={afterClose}
-      cancel={{ isDisabled: busy }}
+      cancel={{ unavailable: busy }}
       main={{
         children: answer,
         variant: "danger",

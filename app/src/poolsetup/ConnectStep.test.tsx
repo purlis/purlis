@@ -1508,8 +1508,22 @@ describe("a press beside a finding (#10789)", () => {
     );
     await userEvent.click(await screen.findByRole("button", { name: "Keep the pool as it is" }));
     await atWork("Keep the pool as it is");
+    const again = screen.getByRole("button", { name: "Connect again" });
+    expect(again).toHaveAttribute("aria-disabled", "true");
+    expect(again.querySelector(".spinning")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /^Keep the pool as it is/ }));
     expect(sent(calls, "pool_setup_keep_pool_as_it_is")).toBe(1);
+  });
+
+  it("says why a pick was rejected", async () => {
+    core({
+      pool_setup_machine: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(step({ machine: null }));
+    await userEvent.type(await screen.findByRole("textbox", { name: "Its address" }), "me@gpu");
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
   });
 
   it("says why a call was rejected, and can be pressed again", async () => {

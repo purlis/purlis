@@ -73,7 +73,7 @@ export function LeaveQuestion({
                 ? "You changed its text and haven't saved it. If you leave now, the changes are lost."
                 : "You changed their text and haven't saved it. If you leave now, the changes are lost."
       }
-      cancel={{ children: "Keep editing", isDisabled: busy }}
+      cancel={{ children: "Keep editing", unavailable: busy }}
       alternative={{
         children: "Discard and leave",
         working: "Leaving…",
