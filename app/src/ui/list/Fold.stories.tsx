@@ -1330,6 +1330,16 @@ async function pictureTheMiddle(row: HTMLElement): Promise<void> {
 }
 
 /**
+ * **Stands the list at its very top**, for the picture of the walk that ends on its first row: ↑
+ * leaves it scrolled by as much as the row needed, its first line stuck on half a pixel, and the
+ * line's words then came out a pixel apart from one run to the next (#10979).
+ */
+async function pictureTheTop(scroller: HTMLElement): Promise<void> {
+  scroller.scrollTop = 0;
+  await drawn();
+}
+
+/**
  * **The focused row is never under the sticky line or the bar** (R-392, WCAG 2.4.11): 168
  * folders under a pinned block, the selection bar up. ↓ from the first row to the middle of the
  * list, key by key at both ends and around each line that folds; the walk goes on in the three
@@ -1369,6 +1379,7 @@ export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_up_to_the
   play: async ({ canvas, userEvent }) => {
     const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
     await walk(canvas.getByTestId("scroller"), rows, middle, 0, userEvent);
+    await pictureTheTop(canvas.getByTestId("scroller"));
   },
 };
 
