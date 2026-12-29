@@ -23,6 +23,8 @@ import { NOTICE_MOVED_JUST_NOW, SETTLE_MS, paneBand } from "../../noticeSettle";
 import { PaneActions, PaneBellAt, PaneBellOf, PaneHead } from "../../LayoutPanes";
 import { HOLDS_NOTHING, type BandHolds, type PaneNoticesShown } from "../../paneNotices";
 import { PANE_NOTICES } from "../../paneNoticesPref";
+import { PANE_FLOOR } from "../../paneDrop";
+import { PaneFoot, PaneFootStart } from "../pane-foot/PaneFoot";
 import type { Offer } from "../../actions";
 import { ChatMark } from "../chat-mark/ChatMark";
 import { useTabIds } from "./TabStrip";
@@ -217,9 +219,12 @@ function Pane({
   warnings,
   focused,
   band,
+  foot = false,
   round = 0,
 }: {
   name: string;
+  /** Its foot under the terminal, which takes its room before the terminal does. */
+  foot?: boolean;
   warnings: readonly Warning[];
   focused: boolean;
   /** Each new round raises the pane's warnings again, every one put away before standing anew. */
@@ -288,6 +293,13 @@ function Pane({
           </div>
         </div>
       </div>
+      {foot && (
+        <PaneFoot className="pane-foot" label={`${name}: where it runs and its context`}>
+          <PaneFootStart>
+            <span className="pane-where">alpha</span>
+          </PaneFootStart>
+        </PaneFoot>
+      )}
     </div>
   );
 }
@@ -300,6 +312,7 @@ function PaneBand({
   width = 760,
   height = 460,
   split = false,
+  shortest = false,
   round = 0,
 }: {
   warnings: readonly Warning[];
@@ -311,6 +324,8 @@ function PaneBand({
   height?: number;
   /** The chosen tab split in two, the warnings in its first pane, the keyboard in its second. */
   split?: boolean;
+  /** Each pane as short as a split lets it be (`PANE_FLOOR`), with its foot. */
+  shortest?: boolean;
 }) {
   const idOf = useTabIds();
   const chosen = 1;
@@ -371,8 +386,14 @@ function PaneBand({
           {panes.map((pane, at) => (
             <Fragment key={pane.name}>
               {at > 0 && <div data-separator="" aria-hidden="true" />}
-              <div style={{ flex: "1 1 0", minInlineSize: 0, blockSize: "100%" }}>
-                <Pane {...pane} round={round} />
+              <div
+                style={{
+                  flex: "1 1 0",
+                  minInlineSize: 0,
+                  blockSize: shortest ? PANE_FLOOR.height : "100%",
+                }}
+              >
+                <Pane {...pane} round={round} foot={shortest} />
               </div>
             </Fragment>
           ))}
@@ -536,6 +557,46 @@ export const Minimised: Story = {
     await userEvent.keyboard("{Enter}");
     await untilFocused(
       () => canvas.getByRole("button", { name: /^1 waiting · Vault\s*·\s*Show$/ }),
+      "the fold gives the keyboard back to the line",
+    );
+    expectFocusInSight();
+    atRest();
+  },
+};
+
+/**
+ * **The shortest pane a split allows, with a decision waiting** (#10933): the folded line keeps its
+ * whole height, as in a tall pane, under the header and clear of the foot, and the terminal takes
+ * what is left. Opened, the band gives way and scrolls, and the terminal keeps its lines (#5215).
+ */
+export const MinimisedInTheShortestPane: Story = {
+  args: { shown: "minimised", warnings: ["vault-refused"], shortest: true, height: 200 },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const waits = { name: /^1 waiting · Vault\s*·\s*Show$/ };
+    const line = await canvas.findByRole("button", waits);
+    await waitFor(() => expect(rowsOf(canvasElement).warnings).toHaveLength(0));
+    const { frame, head, band, terminal } = rowsOf(canvasElement);
+    const foot = frame.querySelector(".pane-foot");
+    expect(boxOf(frame).height).toBeCloseTo(PANE_FLOOR.height, 0);
+    // The line whole inside its band, never under a target's 24px (WCAG 2.5.8).
+    expect(boxOf(line).height).toBeGreaterThanOrEqual(24);
+    expect(boxOf(line).top).toBeGreaterThanOrEqual(boxOf(band).top);
+    expect(boxOf(line).bottom).toBeLessThanOrEqual(boxOf(band).bottom);
+    expect(boxOf(band).top).toBeGreaterThanOrEqual(boxOf(head).bottom - 1);
+    // Nothing over anything, and nothing past the pane.
+    expect(boxOf(band).bottom).toBeLessThanOrEqual(boxOf(terminal).top + 1);
+    expect(boxOf(terminal).height).toBeGreaterThan(0);
+    expect(boxOf(foot).bottom).toBeLessThanOrEqual(boxOf(frame).bottom + 1);
+
+    line.focus();
+    await userEvent.keyboard("{Enter}");
+    const fold = await canvas.findByRole("button", { name: "Fold the band" });
+    await untilFocused(() => fold, "Show gives the keyboard to the fold");
+    const size = parseFloat(getComputedStyle(terminal as Element).fontSize);
+    expect(boxOf(terminal).height).toBeGreaterThanOrEqual(3 * size);
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("button", waits),
       "the fold gives the keyboard back to the line",
     );
     expectFocusInSight();
