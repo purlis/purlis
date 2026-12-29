@@ -47,6 +47,8 @@ export type Node = {
   /** The icon while its rows are shown. */
   iconOpen?: ReactNode;
   under?: Node[];
+  /** All under it is over: nothing in it waits for you. */
+  over?: boolean;
 };
 
 export type CalmTreeProps = {
@@ -70,6 +72,8 @@ export type CalmTreeProps = {
   actsFor?: (id: string) => readonly string[] | undefined;
   /** Only the rows in sight are drawn. The tree then needs a height of its own. */
   inPart?: boolean;
+  /** A folded row with something that waits says a hand and how many wait, never all it holds. */
+  hand?: boolean;
   className?: string;
 };
 
@@ -83,10 +87,14 @@ function loudest(node: Node): State | undefined {
   return LOUD.find((one) => all.includes(one));
 }
 
+const LOUDEST = (state: State | undefined) => state !== undefined && LOUD.includes(state);
+/** How many under it wait for you. */
+const waits = (node: Node): number => node.over ? 0 : (node.under ?? []).reduce((sum, one) => sum + Number(LOUDEST(one.state)) + waits(one), 0);
+
 /** The rows of a tree on the app's own `Tree`, so its keys are the window's. */
 export function CalmTree({
   label, nodes, theme, open, onFold, chosen, onOpen, stateAt = "mark", chevron = "hover",
-  files = false, acts, onAct, actsFor, inPart = false, className,
+  files = false, acts, onAct, actsFor, inPart = false, hand = false, className,
 }: CalmTreeProps) {
   const lines = useMemo(() => {
     const ids: string[] = [];
@@ -107,8 +115,9 @@ export function CalmTree({
     const line = lines.get(node.id);
     const parent = (node.under?.length ?? 0) > 0;
     const folded = parent && !open.has(node.id);
-    const below = folded && !files ? loudest(node) : undefined;
-    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && `${SAID[below]} below`, node.fact].filter(Boolean).join(", ");
+    const waiting = hand && folded ? waits(node) : 0;
+    const below = hand ? (waiting > 0 ? "needs" as const : undefined) : folded && !files ? loudest(node) : undefined;
+    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${SAID[below]} below`), node.fact].filter(Boolean).join(", ");
     return (
       <TreeRow
         key={node.id}
@@ -123,6 +132,7 @@ export function CalmTree({
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
         data-below={below}
+        data-waits={hand ? waiting + Number(LOUDEST(node.state)) : undefined}
         data-state-end={(stateAt === "end" && node.state !== undefined) || undefined}
         content={
           <>
@@ -140,7 +150,7 @@ export function CalmTree({
               {folded && !files ? (
                 <>
                   {below && <Shape state={below} alone />}
-                  <span>{count(node)}</span>
+                  <span>{waiting || count(node)}</span>
                 </>
               ) : (
                 node.fact !== undefined && <span className="calm-fact">{node.fact}</span>

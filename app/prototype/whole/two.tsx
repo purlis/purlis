@@ -18,6 +18,13 @@ export const StopShape = () => (
   </svg>
 );
 
+/** No sandbox: a full shield with a "!" cut out of it. A line with a slash read as a bell that is off. */
+export const NoSandbox = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" className="w-no-sandbox">
+    <path fillRule="evenodd" d="M21.5 13c0 5.6-3.9 8.6-8.7 10.3a2 2 0 0 1-1.6 0C6.400 21.600 2.500 18.600 2.500 13V5.500a2 2 0 0 1 2-2c2 0 4.300-1.200 6.100-2.700a2.200 2.200 0 0 1 2.800 0c1.800 1.500 4.100 2.700 6.100 2.700a2 2 0 0 1 2 2zM10.500 6.200v7.600h3V6.200zM10.500 16v3h3v-3z" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 /** What the hand says: which workspaces wait, by name, and what else is stopped. */
 export function HandTip() {
   const s = useAll();

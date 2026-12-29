@@ -5,14 +5,17 @@ import { Mark } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { SAID } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
+import { TabPicture } from "../../src/ui/tabs/Tabs";
+import { pictureOf } from "../../src/layoutPicture";
+import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  closePane, closeTab, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, startChat, stopChat, tabOf,
-  tabsOf, typeInto, wsOf, type Tab,
+  closePane, closeTab, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
+  tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
-import { lay, leastOf, type Laid } from "./fold";
-import { FoldRail, Held, HeldLines, StopShape } from "./two";
+import { lay, leastOf, space, type Laid } from "./fold";
+import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
 import { Handle, Icon, More, useAll, useLook } from "./ui";
 
@@ -29,6 +32,9 @@ export function Work() {
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
+  const least = two && room.width > 0 ? leastOf(wide < 1200 ? 60 : 40) : null;
+  // What a split is measured against, from a press and from ⌘K alike.
+  Object.assign(space, { room, least });
   const tab = tabOf(s);
   const single = tab?.tree.kind === "chat";
   const inHead = choices.buttons === "head";
@@ -40,13 +46,17 @@ export function Work() {
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
-        {tab ? <Tree node={lay(tab.tree, tab.focus, room, two && room.width > 0 ? leastOf(wide < 1200 ? 60 : 40) : null)} tab={tab} inBar={inBar} /> : (
+        {tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
           <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
         )}
       </div>
     </main>
   );
 }
+
+/** A tab's panes as the app's own picture of a split takes them. */
+const layoutOf = (tree: Pane): Layout => tree.kind === "chat" ? { kind: "pane", pane: 0 } as unknown as Layout
+  : { kind: "split", direction: tree.dir, share: Math.round(tree.share * 1000), children: [layoutOf(tree.a), layoutOf(tree.b)] };
 
 function Tabs() {
   const s = useAll();
@@ -81,10 +91,11 @@ function Tabs() {
         {shown.map((tab) => {
           const chat = s.chats[tab.focus];
           const on = tab.id === front?.id;
+          const picture = two ? pictureOf(layoutOf(tab.tree)) : undefined;
           return (
             <span className="w-tab" role="presentation" key={tab.id} data-on={on || undefined}>
-              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} data-card={two ? tab.focus : undefined} aria-label={`${chat.name}, ${SAID[chat.state]}${two && tab.pinned ? ", pinned" : ""}`}>
-                <Mark who={chat.who} state={chat.state} theme={theme} /><span>{chat.name}</span>
+              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} data-card={two ? tab.focus : undefined} aria-label={`${chat.name}, ${SAID[chat.state]}${two && tab.pinned ? ", pinned" : ""}${picture ? `, split, ${picture.panes} panes` : ""}`}>
+                <Mark who={chat.who} state={chat.state} theme={theme} /><span className="w-tab-name">{chat.name}</span>{picture && <TabPicture picture={picture} />}
               </button>
               {/* For the pointer: a tablist holds tabs only, and Delete closes the tab from the keyboard. */}
               {two && tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
@@ -129,8 +140,8 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
       {chat.state === "working"
         ? <Icon aria-label="Stop" tooltip={two ? "This chat only" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
         : null}
-      <Icon aria-label="Split to the right" excludeFromTabOrder={tab === false} icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
-      <Icon aria-label="Split below" excludeFromTabOrder={tab === false} icon={<Rows2 aria-hidden="true" />} onPress={() => split(id, "column")} />
+      <Icon aria-label="Split to the right" tooltip={splitRefused(s, id, "row")?.why} data-no-room={splitRefused(s, id, "row") !== null || undefined} excludeFromTabOrder={tab === false} icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
+      <Icon aria-label="Split below" tooltip={splitRefused(s, id, "column")?.why} data-no-room={splitRefused(s, id, "column") !== null || undefined} excludeFromTabOrder={tab === false} icon={<Rows2 aria-hidden="true" />} onPress={() => split(id, "column")} />
       <More
         label={`More for ${chat.name}`} tab={tab}
         groups={[
@@ -141,6 +152,21 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
       />
       <Icon aria-label="Close the pane" excludeFromTabOrder={tab === false} icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />
     </span>
+  );
+}
+
+/** A split that has no room: why, and the way that has. Nothing in view goes away for a new pane. */
+function RefusedSplit({ refused }: { refused: Refused }) {
+  const close = () => { set({ refused: null }); toTerminal(); };
+  return (
+    <div
+      className="w-peek w-refused" role="alert" tabIndex={-1} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) set({ refused: null }); }}
+    >
+      <p>{refused.why}</p>
+      {refused.offer && <Button size="sm" onPress={() => split(refused.id, refused.offer!, refused.beside)}>{refused.offer === "column" ? "Split below" : "Split to the right"}</Button>}
+      <Icon size="sm" aria-label="Close" icon={<X aria-hidden="true" />} onPress={close} />
+    </div>
   );
 }
 
@@ -159,7 +185,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const peek = ask !== undefined && !s.peeked.includes(ask.id);
   const result = front ? s.result : null;
   // Another pane's own button acts there, and the pane in front stays.
-  const come = (on: EventTarget) => { if (!(two && !front && (on as Element).closest?.(".w-pane-buttons"))) focusPane(id); };
+  const come = (on: EventTarget) => { if (!(two && !front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   return (
     <section
       className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
@@ -185,19 +211,20 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
       )}
       <Terminal id={id} front={front} />
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
-      {peek && !(holding && front) && (
-        <div ref={floating} className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); } }}>
-          {answering ? <AskCard ask={ask} /> : <><Shape state="needs" alone /><span>{ask.asks}</span><Button size="sm" onPress={() => setAnswering(true)}>Answer</Button></>}
+      {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
+      {peek && !(holding && front) && s.refused?.id !== id && (
+        <div ref={floating} className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); if (two) toTerminal(); } }}>
+          {answering ? <AskCard ask={ask} inPane /> : <><Shape state="needs" alone /><span>{ask.asks}</span><Button size="sm" onPress={() => setAnswering(true)}>Answer</Button></>}
           {!answering && <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => set({ peeked: [...s.peeked, ask.id] })} />}
         </div>
       )}
       <footer className="w-foot">
-        {chat.open && <span className="w-open"><ShieldOff aria-hidden="true" />No sandbox</span>}
+        {chat.open && <span className="w-open">{two ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
         {chat.ws !== wsOf(s) && <span>{chat.ws}</span>}
         {result && (
           <span className="w-result" role="status">
             <span>{result.says}</span>
-            {result.undo && <Button size="sm" onPress={() => set({ ...result.undo, result: null })}>Undo</Button>}
+            {result.undo && <Button size="sm" onPress={() => { set({ ...result.undo, result: null }); if (two) toTerminal(); }}>Undo</Button>}
           </span>
         )}
         <span className="w-space" />

@@ -1,7 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { clearFinished, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, tabOf, tabsOf, tileAll, toggleLow, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf } from "./store";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook } from "./ui";
@@ -20,6 +20,8 @@ export function Palette() {
     ["New chat", "", startChat],
     ...(front ? ([
       ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ["Stop this chat", "", () => stopChat(front)],
+      ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopTree(front)]] : []),
+      ...(two ? [["Close this pane", "", () => closePane(front)]] : []),
     ] as [string, string, () => void][]) : []),
     ...(two ? ([
       ...(tabsOf(s).length > 1 ? [["Tile all", "", () => tileAll(Math.floor((document.querySelector(".w-panes")!.clientWidth + 8) / (leastOf(innerWidth < 1200 ? 60 : 40).width + 8)))]] : []),
@@ -40,6 +42,7 @@ export function Palette() {
   const shown = all.filter(([says]) => says.toLowerCase().includes(asked.toLowerCase())).slice(0, 60);
   const close = () => {
     set({ palette: false });
+    if (two && back.current === document.body) toTerminal();
     back.current?.focus();
   };
   const run = (one: (typeof all)[number] | undefined) => {

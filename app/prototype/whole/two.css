@@ -70,8 +70,18 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 .w-window[data-two] .w-status { gap: 8px; }
 .w-window[data-two] .w-status > button { display: flex; align-items: center; gap: 6px; margin: 0; }
 .w-window[data-two] .w-status > button:last-child { margin-inline-end: -8px; }
+/* Stop everything: at the far end of the window from the hand. Stopped, it is the one filled thing
+   down there, in the words' own colour: red is kept for what needs you. */
+.w-window[data-two] .w-status > .w-stop-all { margin-inline: -8px 4px; color: var(--text-secondary) !important; }
+.w-stop-all > svg { inline-size: 14px; block-size: 14px; stroke-width: 1.5; }
+.w-window[data-two] .w-status > .w-stop-all:hover { background: var(--step-2) !important; color: var(--text-primary) !important; }
+.w-window[data-two] .w-status > .w-stop-all:active { background: var(--step-3) !important; }
+.w-window[data-two] .w-status > .w-stop-all[data-stopped] { margin-inline: -8px 8px; padding-inline: 10px !important; background: var(--text-primary) !important; color: var(--window-background) !important; font-weight: 600 !important; }
+.w-window[data-two] .w-status > .w-stop-all[data-stopped]:is(:hover, :active) { background: var(--text-secondary) !important; color: var(--window-background) !important; }
+.w-stopped { color: var(--text-primary); }
+.w-stopped:empty { display: none; }
 .w-status > .w-doctor { color: var(--text-secondary); }
-.w-doctor > svg { inline-size: 14px; block-size: 14px; stroke-width: 1.5; color: var(--state-failed); }
+.w-doctor > svg { inline-size: 14px; block-size: 14px; stroke-width: 1.5; }
 
 /* ---- The hand's list, the card, the bridges ----------------------------------------------------- */
 .w-hand-tip { display: grid; gap: 2px; min-inline-size: 180px; padding-block: 2px; }
@@ -97,8 +107,38 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 .w-window:is([data-frame="lifted"], [data-frame="shared"]) .w-tab[data-on] { background: var(--front); box-shadow: inset 0 0 0 1px var(--edge); }
 .w-unsaved { display: flex; align-items: center; gap: 6px; }
 .w-window[data-two] .w-answers [data-variant="grants"] [data-part="icon"] { display: none; }
-/* A mark with no shape beside it has its letters in the middle. */
-.w-window[data-marks="out"] .calm-mark:not([data-state]) .calm-who::before, .w-window[data-work="none"] .calm-mark[data-state="working"] .calm-who::before { translate: -0.5px 0; }
+/* ---- The last mending ---------------------------------------------------------------------------
+   Red is for the hand, and for a hand, "?" or ✕ on a chat's own mark. */
+.w-window[data-two] .w-icon[data-wrong] { color: var(--text-muted); }
+.w-window[data-two] .w-project-tile > b { background: color-mix(in srgb, var(--text-primary) 18%, var(--window-background)); color: var(--text-primary); }
+/* Finished is over: its shapes say how each ended, and nothing in it calls. */
+.w-window[data-two] [data-row^="finished/"] .calm-shape { color: var(--calm-grey) !important; }
+.w-window[data-two] [data-row^="finished/"] .calm-who { background: transparent !important; border-color: color-mix(in srgb, var(--accent-base) 62%, transparent) !important; color: var(--accent-base) !important; }
+/* The choices of the search stand over the list as a line, never on it. */
+.w-window .w-narrowed { display: flex; flex-wrap: wrap; gap: 4px; }
+.w-window .w-narrowed > .w-pick { background: var(--step-1) !important; }
+.w-window .w-narrowed > .w-pick:hover { background: var(--step-2) !important; }
+.w-window .w-narrowed > .w-pick:active { background: var(--step-3) !important; }
+/* What an answer did, at the foot of Asks. */
+.w-answered { flex: none; }
+.w-answered > div { margin: 0 8px 8px; padding: 6px 12px; border-radius: var(--radius-control); background: var(--step-1); line-height: 18px; animation: w-fade 100ms ease-out; }
+.w-answered b { display: block; font-weight: 600; }
+.w-answered span { display: block; color: var(--text-secondary); font-size: 12px; text-wrap: pretty; }
+/* A split with no room, and the way that has it. */
+.w-window .w-pane > .w-refused { inset-block-start: 40px; flex-wrap: wrap; justify-content: flex-end; padding: 8px 4px 8px 12px; outline: none; }
+.w-refused > p { flex: 1 1 60%; line-height: 18px; }
+.w-pane-buttons > [data-no-room] { color: var(--text-quiet) !important; }
+.w-pane-buttons > [data-no-room] svg { opacity: 0.55; }
+/* A split tab's picture. */
+.w-tab > button > .w-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-tab [data-scope="tabs"][data-part="picture"] { flex: none; inline-size: 14px; block-size: 14px; margin-inline-start: 4px; color: var(--text-quiet); }
+/* No sandbox: a full shield with a "!" cut out. */
+.w-window[data-two] .w-view[data-view="chats"] .calm-fact { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M21.5 13c0 5.6-3.9 8.6-8.7 10.3a2 2 0 0 1-1.6 0C6.4 21.6 2.5 18.6 2.5 13V5.500a2 2 0 0 1 2-2c2 0 4.300-1.200 6.100-2.700a2.200 2.200 0 0 1 2.800 0c1.800 1.500 4.100 2.700 6.100 2.700a2 2 0 0 1 2 2zM10.500 6.200v7.600h3V6.200zM10.500 16v3h3v-3z'/%3E%3C/svg%3E"); }
+.w-open > .w-no-sandbox { inline-size: 14px; block-size: 14px; stroke-width: 0; }
+/* 1024: half the step in, so the name keeps the rest. The line runs down nearer the mark's side. */
+.w-window[data-narrow] .w-view[data-view="chats"] { --row-in: 8px; }
+.w-window[data-narrow] .w-view[data-view="chats"] [data-scope="tree"][data-part="root"]::before { --at: 3.5px; }
+.w-window[data-narrow] .w-view[data-view="chats"] [data-scope="tree"][data-part="root"][data-turn]::after { inset-inline-start: calc(var(--row-pad) + 3.5px + (var(--drawn) - 1) * var(--row-in)); inline-size: 4.5px; }
 
 /* Only the pane in front needs the space: elsewhere the buttons lie over the head. */
 .w-window[data-buttons="head"] .w-pane:not([data-front]) .w-space { display: none; }

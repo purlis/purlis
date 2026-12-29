@@ -37,8 +37,10 @@ const steps = {
   async "splitting and typing"() {
     const panes = await count(PANES);
     await press('[aria-label="Split to the right"]');
+    // In D a split that would hide a pane is refused, and the other way offered.
+    if (await count(".w-refused")) { check("no room: it offers the other way", (await focus()).includes("Split below"), await focus()); await page.keyboard.press("Enter"); await settle(400); }
     check("one pane more", (await count(PANES)) === panes + 1);
-    check("its terminal has the keyboard", (await focus()).includes("Terminal of New chat"), await focus());
+    await settle(300); check("its terminal has the keyboard", (await focus()).includes("Terminal of New chat"), await focus());
     await page.keyboard.type("Tidy the basket"); await page.keyboard.press("Enter"); await settle();
     check("the chat takes its name", (await page.locator(".w-pane[data-front]").getAttribute("aria-label")).includes("Tidy the basket"));
     const handle = page.locator('.w-handle[data-at="panes"][data-dir="row"]').first();
@@ -75,7 +77,7 @@ const steps = {
     check("F6 goes round", been.size >= 3, [...been].join(" | "));
   },
   async "asks"() {
-    await page.keyboard.press("Meta+Shift+i"); await settle();
+    await page.keyboard.press("Meta+Shift+i"); await settle(400);
     check("the keyboard is in the ask", (await page.evaluate(() => !!document.activeElement?.closest(".w-ask"))), await focus());
     const n = await page.locator(".w-hand").getAttribute("aria-label");
     await press(".w-ask >> text=Deny");

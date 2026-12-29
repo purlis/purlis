@@ -6,7 +6,7 @@ import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
 import { Button } from "../../src/ui/button/Button";
-import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, wsOf, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, stopTree, toTerminal, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
@@ -49,10 +49,12 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
     if (finished.length === 0) return roots.map(made);
     return [...roots.map(made), {
-      id: "finished", name: "Finished",
+      id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
   }, [chats, order, project, size, ws, asked, only, all, two, s.cleared]);
+
+  const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
   // Open at first: the family of the chat in front. The rest say "3 ›".
   const family = useMemo(() => {
@@ -77,17 +79,19 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (chats[id] === undefined) return undefined;
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
     if (what === "Stop") return stopChat(id);
+    if (what === "Stop with everything under it") return stopTree(id);
     if (what === "Hibernate") return hibernate(id);
     const before = { order: s.order, tabs: s.tabs };
     if (front === id) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id) }));
-    return say(`Closed: ${chats[id].name}`, before);
+    say(`Closed: ${chats[id].name}`, before);
+    return two ? toTerminal() : undefined;
   };
 
   // What waits out of sight, as one line at the list's edge.
   const scroller = useRef<HTMLDivElement>(null);
   const [below, setBelow] = useState(0);
-  const look = () => setBelow(scroller.current === null ? 0 : waitingBelow(scroller.current).length);
+  const look = () => setBelow(scroller.current === null ? 0 : waitingBelow(scroller.current).reduce((sum, row) => sum + Number(two ? row.dataset.waits : 1), 0));
   useEffect(() => {
     const at = requestAnimationFrame(look);
     const seen = new ResizeObserver(look);
@@ -105,36 +109,57 @@ export function Chats({ groups }: { groups: Group[] }) {
   };
   const chosen = [all && "every workspace", only && ONLY[only].toLowerCase()].filter(Boolean).join(", ");
   const [near, setNear] = useState(false);
+  // While a press is under way nothing under the pointer moves: what it stands on is what it does.
+  const pressing = useRef(false);
+  useEffect(() => {
+    const down = () => { pressing.current = true; };
+    const up = () => { pressing.current = false; };
+    addEventListener("pointerdown", down, true);
+    addEventListener("pointerup", up, true);
+    addEventListener("pointercancel", up, true);
+    return () => { removeEventListener("pointerdown", down, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); };
+  }, []);
+  // In the second round the choices are a line of their own, which pushes the list down: the field
+  // and they are left together.
+  const left = (event: React.FocusEvent<HTMLElement>) => {
+    const to = event.relatedTarget;
+    if (event.currentTarget.contains(to) || (two && to instanceof Element && to.closest(".w-find, .w-narrowed"))) return;
+    const leave = () => {
+      setNear(false);
+      if (asked === "" && chosen === "") setFinding(false);
+    };
+    if (two && pressing.current) addEventListener("pointerup", () => setTimeout(leave, 60), { once: true });
+    else leave();
+  };
+  const escape = (event: React.KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    clear();
+    setNear(false);
+    setFinding(false);
+    if (two) toTerminal();
+  };
+  const picks = (
+    <div className={two ? "w-line w-narrowed" : "w-choices"} role="group" aria-label="Show" onBlur={two ? left : undefined} onKeyDown={two ? escape : undefined}>
+      <Pick on={!all} says="This workspace" act={() => setAll(false)} />
+      <Pick on={all} says="All" act={() => setAll(true)} />
+      <Pick on={only === "needs"} says={ONLY.needs} act={() => setOnly(only === "needs" ? null : "needs")} />
+      <Pick on={only === "working"} says={ONLY.working} act={() => setOnly(only === "working" ? null : "working")} />
+    </div>
+  );
   const field = (
     <div
       className="w-find"
       onFocus={() => setNear(true)}
-      onBlur={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget)) return;
-        setNear(false);
-        if (asked === "" && chosen === "") setFinding(false);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        clear();
-        setNear(false);
-        setFinding(false);
-      }}
+      onBlur={left}
+      onKeyDown={escape}
     >
       <TextField
         aria-label="Find a chat" value={asked} onChange={setAsked} autoFocus={choices.head === "line"}
         placeholder={chosen !== "" ? `Showing ${chosen}` : choices.head === "field" ? "Chats" : "Find a chat"}
         icon={chosen !== "" ? <ListFilter aria-hidden="true" /> : <Search aria-hidden="true" />}
       />
-      {near && (
-        <div className="w-choices" role="group" aria-label="Show">
-          <Pick on={!all} says="This workspace" act={() => setAll(false)} />
-          <Pick on={all} says="All" act={() => setAll(true)} />
-          <Pick on={only === "needs"} says={ONLY.needs} act={() => setOnly(only === "needs" ? null : "needs")} />
-          <Pick on={only === "working"} says={ONLY.working} act={() => setOnly(only === "working" ? null : "working")} />
-        </div>
-      )}
+      {near && !two && picks}
     </div>
   );
   const more = (
@@ -163,6 +188,7 @@ export function Chats({ groups }: { groups: Group[] }) {
           : <><h2>Chats</h2><span className="w-on-hover">{more}</span><Icon aria-label="Find a chat" icon={<Search aria-hidden="true" />} onPress={() => setFinding(true)} />{plus}</>)}
       </header>
       {choices.head === "title" && <div className="w-line">{field}</div>}
+      {two && (near || chosen !== "") && picks}
       <div className="w-scroll" ref={scroller} onScroll={look}>
         {nodes.length === 0 ? (
           <div className="w-empty">
@@ -176,8 +202,8 @@ export function Chats({ groups }: { groups: Group[] }) {
               if (chats[id] !== undefined) return openChat(id);
               return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
             }}
-            acts={["Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : undefined : undefined}
+            hand={two} acts={["Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) ? ["Open beside", "Stop", "Stop with everything under it", "Hibernate", "Close"] : undefined : undefined}
           />
         )}
       </div>
@@ -195,6 +221,6 @@ export function Chats({ groups }: { groups: Group[] }) {
 function waitingBelow(box: HTMLElement): HTMLElement[] {
   const edge = box.getBoundingClientRect().bottom - 32;
   return [...box.querySelectorAll<HTMLElement>('[role="row"]')].filter(
-    (row) => row.getBoundingClientRect().top > edge && row.querySelector('.calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"])') !== null,
+    (row) => row.getBoundingClientRect().top > edge && row.dataset.row?.startsWith("finished") !== true && row.querySelector('.calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"])') !== null,
   );
 }

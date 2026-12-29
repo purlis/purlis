@@ -12,6 +12,16 @@ export type Least = { width: number; height: number };
 export const leastOf = (columns: number): Least => ({ width: Math.ceil(columns * 7.8) + 34, height: 8 * 17 + 60 });
 export const RAIL = 40;
 const GAP = 8;
+/** The room the panes have now, as `Work` measured it; no least outside the second round. */
+export const space: { room: Least; least: Least | null } = { room: { width: 0, height: 0 }, least: null };
+/** The panes that are drawn as panes, not as icons. */
+const shownIn = (laid: Laid): string[] => laid.kind === "chat" ? [laid.id] : laid.kind === "fold" ? shownIn(laid.kept) : [...shownIn(laid.a), ...shownIn(laid.b)];
+/** Whether `next` would fold away a pane that is in view in `now`: a split may not (round two did). */
+export const hides = (now: Pane, focus: string, next: Pane, nextFocus: string) => {
+  if (space.least === null) return false;
+  const after = shownIn(lay(next, nextFocus, space.room, space.least));
+  return shownIn(lay(now, focus, space.room, space.least)).some((id) => !after.includes(id));
+};
 
 const along = (node: Pane, dir: "row" | "column", least: Least): number => {
   if (node.kind === "chat") return dir === "row" ? least.width : least.height;

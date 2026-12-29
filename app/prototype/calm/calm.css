@@ -23,12 +23,13 @@
   --chats-mark: var(--mark-box);
   /* Second round (#10905): the shape stands out of the corner, so no letter loses a part. The
      bite is a circle in the mark: its centre, where it is clear, where it ends. */
-  --letters-up: -4px;
+  /* The same in every state, so no letter moves when a shape comes or goes. */
+  --letters-up: -2px;
   --shape-loud: 12px;
   --shape-out-x: -1.5px;
   --shape-out-y: -1px;
   --bite: 19.5px 18px, transparent 6.6px, #000 7.1px;
-  --bite-loud: 19.5px 18.5px, transparent 7.4px, #000 7.9px;
+  --bite-loud: 19.5px 18.5px, transparent 7px, #000 7.5px;
   --calm-working: var(--calm-grey);
 }
 /* The values of #10900 as the first round drew them. */
