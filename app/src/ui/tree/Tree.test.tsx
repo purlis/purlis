@@ -674,6 +674,15 @@ describe("a tree row's tooltip, as its description (#6123)", () => {
     expect(row()).not.toHaveAttribute("aria-describedby");
   });
 
+  it("goes on a press on the row (#10927)", async () => {
+    render(<Tipped words="a.txt" />);
+    const row = screen.getByRole("row", { name: /^a\.txt/ });
+    fireEvent.pointerEnter(row, { pointerType: "mouse" });
+    await screen.findByRole("tooltip", {}, { timeout: 2000 });
+    fireEvent.pointerDown(row, { pointerType: "mouse" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("keeps what else describes the row as its tooltip comes and goes", async () => {
     // An id written by something outside the family, as React Aria might write its own.
     render(

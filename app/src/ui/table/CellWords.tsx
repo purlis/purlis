@@ -235,7 +235,10 @@ function Chosen({
     if (event.pointerType === "touch") return;
     window.clearTimeout(leaving.current);
     window.clearTimeout(soon.current);
-    soon.current = window.setTimeout(() => setPointed(true), TOOLTIP_DELAY);
+    soon.current = window.setTimeout(() => {
+      setDismissed(false);
+      setPointed(true);
+    }, TOOLTIP_DELAY);
   }, []);
   const onPointerLeave = useCallback(() => {
     window.clearTimeout(soon.current);
@@ -243,16 +246,19 @@ function Chosen({
     leaving.current = window.setTimeout(() => setPointed(false), TOOLTIP_CLOSE_DELAY);
   }, []);
   const onTip = useCallback(() => window.clearTimeout(leaving.current), []);
-  // Gone from the window, which an engine may not say on the words: no tooltip to cross to (#3095).
-  useWindowLeft((why) => {
-    if (why !== "pointer") return;
+  /** The pointer's tooltip goes at once. */
+  const gone = useCallback(() => {
     window.clearTimeout(soon.current);
     window.clearTimeout(leaving.current);
     setPointed(false);
+  }, []);
+  // Gone from the window, which an engine may not say on the words: no tooltip to cross to (#3095).
+  useWindowLeft((why) => {
+    if (why === "pointer") gone();
   }, cut);
 
   const keyboard = ownStop ? isFocusVisible : keyboardOn;
-  // A dismissed tooltip comes back only once the pointer and the keyboard have both left.
+  // A dismissed tooltip comes back once the pointer rests again, or the keyboard has left.
   const away = !pointed && !keyboard;
   const [wasAway, setWasAway] = useState(away);
   if (away !== wasAway) {
@@ -291,7 +297,10 @@ function Chosen({
       {shown && (
         <AnchoredTooltip
           anchor={words}
-          onDismiss={() => setDismissed(true)}
+          onDismiss={() => {
+            gone();
+            setDismissed(true);
+          }}
           onPointerEnter={onTip}
           onPointerLeave={onPointerLeave}
         >

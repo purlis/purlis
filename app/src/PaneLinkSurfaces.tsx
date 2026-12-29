@@ -246,11 +246,12 @@ export function usePaneLinks({
             core,
             from: () => withFolder(now.current.from, now.current.folder?.()),
             hovered,
+            scrolled: dismiss,
             answered,
             colour: () => now.current.colour(),
             mac: onAMac,
           },
-    [core, hovered, answered],
+    [core, hovered, dismiss, answered],
   );
 
   const anchor = useRef<HTMLSpanElement>(null);

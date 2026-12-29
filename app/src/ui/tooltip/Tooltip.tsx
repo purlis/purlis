@@ -145,6 +145,31 @@ export function onTooltipEscape(dismiss: () => void): () => void {
   };
 }
 
+/** What each tooltip that a press takes down does on one. */
+const pressed = new Set<() => void>();
+
+// **A press anywhere but on a tooltip takes down what is up** (#10927): React Aria hears one on a
+// `Tooltip`'s own target, and an `AnchoredTooltip` has none to hear it on. One listener for the
+// window, on its capture phase, so a control that keeps its press to itself is heard too.
+if (typeof window !== "undefined")
+  window.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (pressed.size === 0) return;
+      if (event.target instanceof Element && event.target.closest('[data-scope="tooltip"]')) return;
+      for (const dismiss of [...pressed]) dismiss();
+    },
+    true,
+  );
+
+/** Tells `dismiss` of each press while it is held; hands back what lets it go. */
+function onTooltipPress(dismiss: () => void): () => void {
+  pressed.add(dismiss);
+  return () => {
+    pressed.delete(dismiss);
+  };
+}
+
 /** The elements that take the keyboard of their own. */
 const NATIVELY_FOCUSED = new Set(["button", "a", "input", "select", "textarea", "summary"]);
 
@@ -596,8 +621,14 @@ export function Tooltip({
   );
 }
 
-/** The state of a tooltip whose drawer opens and closes it. */
-const ALWAYS_OPEN = { isOpen: true, shouldSkipAnimation: false, open: () => {}, close: () => {} };
+/** Whether `now` stands anywhere but where `was` does. An anchor not laid out has no place to
+ *  have kept. */
+const moved = (was: DOMRect | null, now: DOMRect | undefined): boolean =>
+  was === null ||
+  now === undefined ||
+  (now.width === 0 && now.height === 0) ||
+  Math.abs(now.left - was.left) >= 1 ||
+  Math.abs(now.top - was.top) >= 1;
 
 /**
  * **A tooltip opened by what it stands by, not by a pointer on it**: a menu row's, which shows
@@ -606,7 +637,13 @@ const ALWAYS_OPEN = { isOpen: true, shouldSkipAnimation: false, open: () => {}, 
  * submenu opens there). Whoever opens it takes it down.
  *
  * **What takes every tooltip down is heard here**, once for all its drawers, and told to its
- * drawer as `onDismiss`: the first Esc, which is the tooltip's alone (WCAG 1.4.13, #10929).
+ * drawer as `onDismiss`:
+ *
+ * - the first Esc, which is the tooltip's alone (WCAG 1.4.13, #10929);
+ * - a press, anywhere but on the tooltip (#10927);
+ * - a scroll that moves its anchor (#10927), heard by React Aria's own listener. The keyboard's
+ *   arrival on a row scrolls its list to it and the scroll's event comes a frame later, so one
+ *   that left the anchor where the tooltip opened takes nothing down (as a menu's, #3797).
  *
  * **It keeps its own width** (#3328): the side is chosen for the whole tooltip (`side.ts`), and
  * it stands under its anchor where neither side has room, never squeezed against the window's
@@ -643,14 +680,35 @@ export function AnchoredTooltip({
   useLayoutEffect(() => {
     latest.current = onDismiss;
   });
+  // Where its anchor stood as it opened.
+  const opened = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    opened.current = shown ? (anchor.current?.getBoundingClientRect() ?? null) : null;
+  }, [shown, anchor]);
+  // Gone in the event that dismissed it, never a frame after.
+  const dismiss = useCallback(() => flushSync(() => latest.current()), []);
   useEffect(() => {
     if (!shown) return;
-    return onTooltipEscape(() => flushSync(() => latest.current()));
-  }, [shown]);
+    const letGo = [onTooltipEscape(dismiss), onTooltipPress(dismiss)];
+    return () => letGo.forEach((one) => one());
+  }, [shown, dismiss]);
+  // Open for as long as it is drawn: whoever draws it takes it down. React Aria asks it to close
+  // at once only for a scroll of what holds its anchor; the pointer leaving it asks for no such
+  // haste, and is its drawer's to weigh.
+  const state = useMemo(
+    () => ({
+      isOpen: true,
+      shouldSkipAnimation: false,
+      open: () => {},
+      close: (atOnce?: boolean) => {
+        if (atOnce && moved(opened.current, anchor.current?.getBoundingClientRect())) dismiss();
+      },
+    }),
+    [anchor, dismiss],
+  );
   if (!shown) return null;
   return (
-    // Open for as long as it is drawn: whoever draws it takes it down.
-    <TooltipTriggerStateContext.Provider value={ALWAYS_OPEN}>
+    <TooltipTriggerStateContext.Provider value={state}>
       <AriaTooltip
         ref={mergeRefs(own, tooltipRef)}
         triggerRef={anchor}

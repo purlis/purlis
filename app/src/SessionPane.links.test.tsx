@@ -468,6 +468,40 @@ describe("a link's tooltip, dismissed", () => {
     press(term, "Escape", 27);
     await waitFor(() => expect(typed()).toEqual(["\u001b"]));
   });
+
+  it("goes on a press on the link, and does not come back while the pointer stays (#10927)", async () => {
+    const { drawn } = await hovered();
+    await tipUp();
+
+    fireEvent.pointerDown(drawn, over(8, 0));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => click(drawn, 8, 0));
+    await act(() => new Promise((settle) => setTimeout(settle, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    // Off the link and back to rest on it: it is there again.
+    act(() => void hover(drawn, 40, 3));
+    await act(() => new Promise((settle) => setTimeout(settle, 50)));
+    act(() => void hover(drawn, 8, 0));
+    await tipUp();
+  });
+
+  it("goes as the terminal scrolls its link away (#10927)", async () => {
+    const { term } = await hovered();
+    await tipUp();
+
+    await act(() => write(term, "\r\n".repeat(30)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("stays while output comes in under a link that does not move", async () => {
+    const { term } = await hovered();
+    await tipUp();
+
+    await act(() => write(term, "\r\nmore output"));
+    await act(() => new Promise((settle) => setTimeout(settle, 400)));
+    expect(screen.queryByRole("tooltip")).not.toBeNull();
+  });
 });
 
 describe("the folder a pane's program says it is in (OSC 7, #6367)", () => {
