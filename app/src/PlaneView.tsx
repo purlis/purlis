@@ -5812,6 +5812,15 @@ export const PlaneView = memo(function PlaneView({
   const nameOfNow = useRef<(session: number) => string>((session) => String(session));
   /** What a chat the project lists is called now, or nothing for one it does not list. */
   const nameOfListed = useCallback((session: number) => chatNames.get(session), [chatNames]);
+  /** The open tasks that have reported and wait on their requests (#10654). */
+  const waitingTasks = useMemo(
+    () =>
+      [
+        ...(sidebar?.workspaces.flatMap((ws) => ws.chats) ?? []),
+        ...(sidebar?.unfiled ?? []),
+      ].filter((chat) => chat.from?.task === true && chat.from.request != null),
+    [sidebar],
+  );
   /**
    * What a chat is called here: as its row names it (`shownName`). **A chat the project does not
    * list yet** (#5308) is named as `shownName` will name it once its row arrives: the name of the
@@ -6200,6 +6209,7 @@ export const PlaneView = memo(function PlaneView({
                 harness={factsOf(content.session)?.harness ?? null}
                 report={factsOf(content.session)?.report ?? null}
                 outcome={factsOf(content.session)?.outcome ?? null}
+                request={factsOf(content.session)?.request ?? null}
               />
             ),
             // Its mark wears the chat's state, ✋ among them: the rail draws no second (#5447).
@@ -10557,6 +10567,10 @@ export const PlaneView = memo(function PlaneView({
     running?: readonly string[];
     /** Its persona chats that have reported and close with it, by name. */
     closing?: readonly string[];
+    /** How many tasks waiting on their requests end with it, and with the chats at work below
+     *  it stopped too (#10654). */
+    waiting?: number;
+    waitingIfStopped?: number;
     /** How many tasks below the closing session have a tab of their own (#1489). */
     ownTabs?: number;
     /** The closing chat's theme drafts (#2332), which the close asks Keep or Revert about. */
@@ -10647,7 +10661,17 @@ export const PlaneView = memo(function PlaneView({
         const closing = Array.isArray(said?.tasks)
           ? said.tasks.filter((one) => one.closes_with_its_asker).map((one) => one.name)
           : [];
-        setEndingChat({ offer, session, smart, running, closing, drafts, fromALink });
+        setEndingChat({
+          offer,
+          session,
+          smart,
+          running,
+          closing,
+          waiting: said?.waiting,
+          waitingIfStopped: said?.waiting_if_stopped,
+          drafts,
+          fromALink,
+        });
         return { ok: true };
       }
       return carryOut(offer);
@@ -11492,6 +11516,8 @@ export const PlaneView = memo(function PlaneView({
   // **Without what its chats are doing**, which is added as it is reported, below: that changes
   // with every move, and a report rebuilt here for each one was the whole view redrawn for each.
   // **Nor the queue** (#1034), for the same reason: what reads it is added there too (`queued`).
+  /** Its tasks that wait on their requests (#10654), which closing the project ends. */
+  const waitingOnRequests = waitingTasks.length;
   const mine = useMemo<
     Omit<PlaneReport, "ending" | "asking" | "offers" | "workspaces"> & {
       workspaces?: Omit<ReportedWorkspaces, "waiting">;
@@ -11500,6 +11526,7 @@ export const PlaneView = memo(function PlaneView({
     () => ({
       quiet: quietHere,
       settled,
+      waitingOnRequests,
       run,
       // Its stores, which All chats' rows in this window read a working chat's line from (#6013).
       lent: { chats, doings },
@@ -11552,6 +11579,7 @@ export const PlaneView = memo(function PlaneView({
       nearBranch,
       ofWorkspace,
       quietHere,
+      waitingOnRequests,
       readOnlySaid,
       report,
       run,
@@ -11814,7 +11842,7 @@ export const PlaneView = memo(function PlaneView({
   const derivedUpdates = useMemo(() => {
     const at = seenAt();
     return [
-      ...taskUpdates([...finishedTasks.values()].flat(), nameOf, at),
+      ...taskUpdates([...finishedTasks.values()].flat(), nameOf, at, waitingTasks),
       ...resumeUpdates(reopened, at),
       ...sandboxUpdates(sandboxBlocks, nameOf, at),
       ...awayUpdates(awayRefused ?? []),
@@ -11837,6 +11865,7 @@ export const PlaneView = memo(function PlaneView({
     ];
   }, [
     sidebar,
+    waitingTasks,
     browserAsksEnded,
     finishedTurns,
     onFinishRows,
@@ -11980,6 +12009,10 @@ export const PlaneView = memo(function PlaneView({
     const tasks = new Map(
       [...finishedTasks.values()].flat().map((task) => [`task:${task.id}`, task]),
     );
+    // A task that waits on its request has no finished row yet (#10654): Go shows its chat.
+    const onRequest = new Map(
+      waitingTasks.map((chat) => [`task:${chat.from?.waiting?.id}`, chat.session]),
+    );
     const away = new Map((awayRefused ?? []).map((one) => [awayUpdateKey(one), one]));
     const open = (session: number | null) =>
       session !== null && tabHolding(tabs, session) !== undefined ? session : undefined;
@@ -12003,7 +12036,7 @@ export const PlaneView = memo(function PlaneView({
       const session =
         update.kind === "arrived" && update.session !== null && chatNames.has(update.session)
           ? update.session
-          : open(update.session);
+          : (onRequest.get(update.key) ?? open(update.session));
       const go =
         task !== undefined
           ? () => (showFinished(task), read())
@@ -12171,6 +12204,7 @@ export const PlaneView = memo(function PlaneView({
     };
   }, [
     keptUpdates,
+    waitingTasks,
     finishedTurns,
     finishAsks,
     finishedTurns,
@@ -13790,6 +13824,8 @@ export const PlaneView = memo(function PlaneView({
                     smart={endingChat.smart}
                     running={endingChat.running}
                     closing={endingChat.closing}
+                    waiting={endingChat.waiting}
+                    waitingIfStopped={endingChat.waitingIfStopped}
                     ownTabs={endingChat.ownTabs}
                     drafts={endingChat.drafts}
                     fromALink={endingChat.fromALink}
