@@ -17911,7 +17911,6 @@ fn a_kept_pool_rule(id: &str, session: u32, grant: &str) -> purlis_core::askrule
         root: std::path::PathBuf::from("/p"),
         session,
         request: r#"["pool-move","builds"]"#.to_owned(),
-        waiting: None,
         source: "pool-move".to_owned(),
         says: String::new(),
         label: "Approve, and let this chat use pool builds".to_owned(),
