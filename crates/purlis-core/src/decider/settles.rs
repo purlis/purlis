@@ -87,6 +87,8 @@ impl Home {
             summary: &back.summary,
             said: back.task.as_ref(),
             below: Vec::new(),
+            // No window is there to read its request and hold its wait, so it ends at its report.
+            starts: None,
         };
         let standing = Standing {
             from,

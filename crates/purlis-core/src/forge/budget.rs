@@ -261,15 +261,20 @@ impl VirtualClock {
         self.readings().waiting.clone()
     }
 
-    /// Blocks until `n` waits have begun on this clock.
+    /// Blocks until `n` waits have begun on this clock. A test whose thread never waits fails
+    /// here, and does not hang.
+    ///
+    /// # Panics
+    /// Where fewer have begun after two minutes.
     pub fn until_waiting(&self, n: usize) {
-        let mut readings = self.readings();
-        while readings.waits_begun < n {
-            readings = self
-                .moved
-                .wait(readings)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
+        let most = std::time::Duration::from_secs(120);
+        let (readings, late) = self
+            .moved
+            .wait_timeout_while(self.readings(), most, |readings| readings.waits_begun < n)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let begun = readings.waits_begun;
+        drop(readings);
+        assert!(!late.timed_out(), "{begun} of {n} waits began in {most:?}");
     }
 }
 

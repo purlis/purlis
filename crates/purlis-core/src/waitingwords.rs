@@ -66,6 +66,15 @@ pub enum Became {
     /// The chat that is told was resumed, and the task was asked for before that: it still
     /// `waits`, or it ended with its request open.
     LeftOpen { waits: bool },
+    /// The task ended at its report: `most` tasks of its lineage already wait (#10659).
+    AtTheCap { most: usize },
+    /// The task ended at its report, since it can't be put to sleep to wait (#10659): `why`, and
+    /// the `branch` a fix round goes on.
+    CannotWait {
+        why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
 }
 
 /// purlis's note to a chat of what became of a waiting task below it: the app's number for the
@@ -144,6 +153,8 @@ pub fn wait_said(word: &WaitWord) -> String {
              person can merge it in the Review tab.",
             request_of(word.request, repo)
         ),
+        Became::AtTheCap { most } => at_the_cap(&word.task, *most),
+        Became::CannotWait { why, branch } => cannot_wait(&word.task, word.request, why, branch),
     };
     format!("⬢ purlis: {said} This line is purlis's own.")
 }
@@ -217,6 +228,39 @@ pub fn at_the_cap(task: &str, most: usize) -> String {
     )
 }
 
+/// **Why task `task` ends at its report and does not wait on request `request`** (R-203): `why` says
+/// what keeps it from being put to sleep. The way on is a new task on its `branch`.
+fn cannot_wait(task: &str, request: u64, why: &str, branch: &Option<String>) -> String {
+    let on = branch
+        .as_deref()
+        .map(|branch| format!(" on {}", code(branch)))
+        .unwrap_or_default();
+    format!(
+        "{} can't wait on request {request}: {why}. For a fix round, dispatch a new task{on}, or \
+         tell the person.",
+        code(task)
+    )
+}
+
+/// Why a chat that can never be put to sleep can't, as [`Became::CannotWait`] says it.
+pub fn never_sleeps(why: crate::rested::NotRested) -> &'static str {
+    use crate::rested::NotRested;
+    match why {
+        NotRested::OnARunner => "it runs on a runner",
+        NotRested::CannotResume => "its harness can't pick its conversation up again",
+        NotRested::CannotSeeItsOwnWork => "its harness doesn't say what work it leaves running",
+        _ => "purlis can't put it to sleep",
+    }
+}
+
+/// Why a task at rest was not put to sleep, where its session host gave `why`.
+pub fn not_put_to_sleep(why: &str) -> String {
+    format!(
+        "purlis could not put it to sleep ({})",
+        code(&crate::shown::one_line(why, 200))
+    )
+}
+
 /// What a waiting task that is closed reported, where no report of its is kept any more.
 pub fn reported_and_waited_on(request: u64) -> String {
     format!("The task reported done, and ended while it waited on request {request}.")
@@ -242,6 +286,31 @@ mod tests {
             .iter()
             .map(|request| (Some(repo.to_owned()), *request))
             .collect()
+    }
+
+    #[test]
+    fn a_task_that_does_not_wait_says_why_and_how_to_send_a_fix() {
+        let cannot = |why: String, branch: Option<&str>| {
+            let branch = branch.map(str::to_owned);
+            wait_said(&word(Some("app"), Became::CannotWait { why, branch }))
+        };
+        let on_a_runner = never_sleeps(crate::rested::NotRested::OnARunner).to_owned();
+        assert_eq!(
+            cannot(on_a_runner, Some("task/work-1")),
+            "⬢ purlis: `build the form` can't wait on request 12: it runs on a runner. For a fix \
+             round, dispatch a new task on `task/work-1`, or tell the person. This line is \
+             purlis's own."
+        );
+        assert_eq!(
+            cannot(not_put_to_sleep("the `host` said no"), None),
+            "⬢ purlis: `build the form` can't wait on request 12: purlis could not put it to \
+             sleep (`the host said no`). For a fix round, dispatch a new task, or tell the \
+             person. This line is purlis's own."
+        );
+        assert!(
+            wait_said(&word(None, Became::AtTheCap { most: 16 }))
+                .contains(&at_the_cap("build the form", 16))
+        );
     }
 
     #[test]

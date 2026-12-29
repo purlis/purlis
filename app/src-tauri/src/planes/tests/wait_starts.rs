@@ -6,7 +6,7 @@
 //! report is sent as `purlis dispatch report` sends it, and the forge is GitHub's fake
 //! (`crates/fake-forge`), asked in-process.
 
-use super::wake_rights::{a_chat, dispatched_by, tells, was_sent, words_for};
+use super::wake_rights::{dispatched_by, tells, was_sent, words_for};
 use super::*;
 
 use fake_forge::FakeForge;
@@ -65,14 +65,26 @@ impl World {
         }
     }
 
+    /// A chat at rest on Claude Code: a task waits only on a harness that says what work of its own
+    /// it leaves running (R-203).
     fn a_chat(&self) -> u32 {
-        a_chat(&self.held, self.dir.path())
+        let chat = a_claude_chat_resting(&self.held, self.dir.path(), "claude one");
+        a_turn(&self.held, chat);
+        chat
     }
 
     /// A task of `asker`'s in a turn, on [`BRANCH`] of `app`, owing its report, its dispatch
     /// changed by `change` first.
     fn a_task(&self, asker: u32, change: impl FnOnce(&mut Opening)) -> u32 {
-        let task = a_task_heard_at_rest(&self.held, self.dir.path(), asker, Owed::Due);
+        let task = self.a_chat();
+        self.is_owed_its_report_by(task, asker);
+        self.dispatched_on_its_branch(asker, task, change);
+        task
+    }
+
+    /// The record of `task`'s dispatch by `asker` on [`BRANCH`], changed by `change` first, and
+    /// `task` in a turn.
+    fn dispatched_on_its_branch(&self, asker: u32, task: u32, change: impl FnOnce(&mut Opening)) {
         dispatched_by(&self.held, asker, task, |opening| {
             opening.place.worktree = Some(Worktree {
                 repo: "app".to_owned(),
@@ -90,7 +102,27 @@ impl World {
             .ledger()
             .started(task, std::time::SystemTime::now());
         a_turn_begins(&self.held, task);
-        task
+    }
+
+    /// `task` was dispatched by `asker`, which waits for its report.
+    fn is_owed_its_report_by(&self, task: u32, asker: u32) {
+        self.held.chats().handed_from_for_tests(
+            task,
+            purlis_core::reopen::HandedFrom {
+                id: None,
+                chat: asker,
+                name: "asker".to_owned(),
+                workspace: purlis_core::active::Place::PlaneRoot,
+                report: Owed::Due,
+                mode: purlis_core::dispatchdecision::Mode::Task,
+                depth: 1,
+                root: None,
+                above: Some(vec![None]),
+                by_person: false,
+                long: false,
+                policy: None,
+            },
+        );
     }
 
     /// [`BRANCH`] has a commit on the forge.
@@ -340,6 +372,28 @@ fn a_task_on_a_runner_ends_at_its_report_and_its_asking_chat_is_told_what_to_do_
     assert!(words[0].contains(&why), "{words:?}");
 }
 
+/// R-203: Codex says nothing of the work it leaves running, so its task could be put to sleep over
+/// it.
+#[test]
+fn a_task_on_a_harness_that_hides_its_own_work_ends_at_its_report_and_its_asking_chat_is_told() {
+    let world = World::new();
+    let asker = world.a_chat();
+    let task = a_task_heard_at_rest(&world.held, world.dir.path(), asker, Owed::Due);
+    world.dispatched_on_its_branch(asker, task, |_| {});
+    world.is_pushed();
+    world.opens_into("main");
+
+    world.reports(task, Outcome::Done);
+
+    world.ended_at_its_report(task);
+    let words = words_for(&world.held, asker);
+    assert_eq!(words.len(), 1, "{words:?}");
+    assert!(
+        words[0].contains("its harness doesn't say what work it leaves running"),
+        "{words:?}"
+    );
+}
+
 /// R-203: found out only as it comes to rest.
 #[test]
 fn a_waiting_task_that_could_not_be_put_to_sleep_ends_and_its_asking_chat_is_told_why() {
@@ -445,6 +499,49 @@ fn a_waiting_task_told_of_three_fixes_ends_only_as_its_request_merges() {
     };
     let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
     assert!(!record.running(), "it ended with its request");
+}
+
+/// A forge that answers once the test lets it.
+struct Late(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl purlis_core::forge::transport::Transport for Late {
+    fn send(
+        &self,
+        forge: &purlis_core::forge::Forge,
+        call: &purlis_core::forge::transport::Call,
+    ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer> {
+        let _ = self.0.lock().expect("held").recv();
+        Silent.send(forge, call)
+    }
+
+    fn check_auth(
+        &self,
+        _: &purlis_core::forge::Forge,
+    ) -> Result<(), purlis_core::forge::ForgeError> {
+        Ok(())
+    }
+}
+
+/// R-201, late: the report is answered, and the task ends at it.
+#[test]
+fn a_task_whose_request_is_not_read_in_time_ends_at_its_report_and_writes_no_wait() {
+    let world = World::new();
+    let task = world.a_task(world.a_chat(), |_| {});
+    let (answers, late) = std::sync::mpsc::channel();
+    world
+        .held
+        .merge_holds()
+        .forge_over_for_a_test(Arc::new(Late(Mutex::new(late))));
+    world
+        .held
+        .tasks()
+        .start_read_has(std::time::Duration::from_millis(50));
+
+    let said = world.reports(task, Outcome::Done);
+
+    assert!(matches!(said, Answer::Finished { .. }), "{said:?}");
+    world.ended_at_its_report(task);
+    drop(answers);
 }
 
 impl World {

@@ -617,7 +617,7 @@ pub(crate) fn report_for_held(
         outcome,
         changed: None,
     };
-    report_under(held, chat, text, Some(&task), false, None).map(|(_, tell)| tell)
+    report_under(held, chat, text, Some(&task), false, ReadBefore::default()).map(|(_, tell)| tell)
 }
 
 /// What follows a report of task `chat` once the lock it was taken under is let go: the chat
@@ -723,6 +723,10 @@ fn report_it(
     settled_at_home(held, chat);
     // Read before the lock, since it runs git (#9796). A branch of its own is a task's alone.
     let home = task.and_then(|_| crate::dispatches::home_of(held, chat));
+    // And this asks the forge (#10659): only for a report that may start the task waiting.
+    let found = task
+        .filter(|_| voice == Voice::Chat)
+        .and_then(|said| crate::waitstarts::read(held, chat, said));
     // From "is one owed" to "one was sent" under one lock, so two reports in flight are one
     // report and one refusal, and a restart of the chat that asked lands on one side of it.
     let deciding = held.chats().deciding();
@@ -739,7 +743,8 @@ fn report_it(
     }
     // The one report a stop asks for, tested and taken in one call.
     let last_words = voice == Voice::Chat && held.stopping().take_last_report(chat);
-    let said = report_under(held, chat, summary, task, last_words, home);
+    let known = ReadBefore { home, found };
+    let said = report_under(held, chat, summary, task, last_words, known);
     if said.is_err() && last_words {
         held.stopping().give_back_last_report(chat);
     }
@@ -751,17 +756,25 @@ fn report_it(
     Ok(answer)
 }
 
+/// What [`report_it`] reads of a task before its lock.
+#[derive(Default)]
+struct ReadBefore {
+    /// Where its last commit is, of a task on a runner ([`crate::dispatches::home_of`]).
+    home: Option<purlis_core::handback::Home>,
+    /// The open request it may start to wait on ([`crate::waitstarts::read`]).
+    found: Option<crate::waitstarts::Found>,
+}
+
 /// [`report_it`], under its lock. `asked_for_it` says this is the one report its stop, or its
-/// cancel, asked for; `home` is where its last commit is, of a task on a runner
-/// ([`crate::dispatches::home_of`]). Answers, beside the answer, the asking chat to tell that a
-/// task's report landed, once the lock is let go.
+/// cancel, asked for; `known` is what was read before it. Answers, beside the answer, the asking
+/// chat to tell that a task's report landed, once the lock is let go.
 fn report_under(
     held: &Held,
     chat: u32,
     summary: &str,
     task: Option<&TaskReport>,
     asked_for_it: bool,
-    home: Option<purlis_core::handback::Home>,
+    ReadBefore { home, found }: ReadBefore,
 ) -> Result<(Answer, Option<u32>), String> {
     let from = held.chats().handed_from(chat).ok_or_else(|| {
         // A chat reopened from a finished task is an ordinary chat (#1485, V100-8): the task
@@ -783,15 +796,25 @@ fn report_under(
         .known
         .branch
         .map(|branch| purlis_core::handback::Branch { home, ..branch });
+    let start = found
+        .as_ref()
+        .and_then(|found| crate::waitstarts::decided(held, chat, &from, found));
     let word = Word::Report {
         summary,
         said: task,
         below: held.stopping().ended_below(chat),
+        starts: match &start {
+            Some(crate::waitstarts::Start::Waits(request)) => Some(*request),
+            _ => None,
+        },
     };
     let Some(comes) = comes::comes_to(at, word)? else {
         return Err(format!("chat {chat} has nothing to report"));
     };
     let delivered = delivered_and_settled(held, chat, &from, &comes)?;
+    if let (Some(found), Some(crate::waitstarts::Start::Ends(why))) = (&found, start) {
+        crate::waitstarts::told_why(held, found, *why);
+    }
     // **Whether its program is now to be ended is the ledger's own word**, set as the report
     // was delivered (#1485): from what this app holds of that delivery, never from a record on
     // disk. A task whose asking chat has gone ends at its report too (#1510, V100-64).
@@ -5403,14 +5426,9 @@ pub(crate) fn closing_chat_of(held: &Held, session: u32) -> ClosingChat {
             .filter(|task| task.closes_with_its_asker)
             .map(|task| task.session),
     );
-    let waiting = crate::waitends::ending_with(held, &gone);
-    let at_work = at_work_below(held, session);
-    let waiting_if_stopped = if at_work.is_empty() {
-        waiting
-    } else {
-        gone.extend(at_work);
-        crate::waitends::ending_with(held, &gone)
-    };
+    let mut stopped = gone.clone();
+    stopped.extend(at_work_below(held, session));
+    let [waiting, waiting_if_stopped] = crate::waitends::ending_with_each(held, [&gone, &stopped]);
     ClosingChat {
         running: running_below(held, session),
         waiting,

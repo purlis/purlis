@@ -351,6 +351,7 @@ mod vaultswaiting;
 mod views;
 mod waitback;
 mod waitends;
+mod waitstarts;
 mod watchset;
 mod windowevents;
 mod windowprefs;
