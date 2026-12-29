@@ -18,6 +18,7 @@ import { needSays } from "./chatState";
 import { mergePressed } from "./asks";
 import { refusedWord } from "./copy";
 import { KEPT_FOR_MS } from "./inboxRules";
+import { kindOfUpdate } from "./InboxRow";
 import {
   INBOX_UPDATE_KEPT,
   KIND_SAID,
@@ -567,6 +568,12 @@ describe("noting, keeping and settling (#1693)", () => {
     );
     expect(KIND_SAID["merge-to-check"]).toBe("Check a merge");
     expect(fromOf("merge-to-check")).toBe("mine");
+  });
+
+  it("lists a merge carried without the person's press From your chats, and marks no trouble (#10662)", () => {
+    expect(KIND_SAID["merge-carried"]).toBe("Merged without your press");
+    expect(fromOf("merge-carried")).toBe("mine");
+    expect(kindOfUpdate("merge-carried")).toBe("update");
   });
 
   it("reads again in every window of the project once the app kept an update (#9491)", async () => {

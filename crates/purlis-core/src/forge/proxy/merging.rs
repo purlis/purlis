@@ -8,6 +8,7 @@
 //! `tools/merge-lineage-words.test.mjs` reads the whole file for its vocabulary.
 
 use crate::forge::createdbranches::{AtMerge, NotOwned};
+use crate::forge::mergeending::quoted;
 use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 
 /// **What the decision on a merge came to**, under `guards.merge` = `log` or `off`.
@@ -40,6 +41,8 @@ pub enum Merging {
         head: String,
         /// The lasting id of the chat whose vouch it is carried on.
         voucher: String,
+        /// The lasting id of the chat that pushed the head, as the record has it: only told.
+        pushed_by: Option<String>,
     },
     /// The person is asked.
     Held(MergeHeldBy),
@@ -75,6 +78,8 @@ pub enum MergeHeldBy {
     LogFull,
     /// The merge's line could not be written to the enforcement log at `log`, in the project.
     LogUnwritten { log: String },
+    /// This machine's Inbox can't keep the merge's Update (#10662).
+    UpdateUnkept,
 }
 
 // The number the sentence of `LogFull` says.
@@ -124,6 +129,9 @@ impl MergeHeldBy {
                 "purlis can't write its enforcement log (`{log}`), so it carries no merge without \
                  the person"
             ),
+            Self::UpdateUnkept => "purlis can't write this machine's Inbox updates, so it carries \
+                                   no merge without the person"
+                .to_owned(),
         };
         format!("Held whatever `guards.merge` says: {why}.")
     }
@@ -154,7 +162,10 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
             chat_named(owner.as_deref(), "the chat that pushed the head")
         ),
         Some(NotOwned::NotCut { branch }) => {
-            format!("{} was not cut by a chat in this lineage", quoted(branch))
+            format!(
+                "{} was not cut by a chat in this lineage",
+                quoted(branch, LONGEST_NAME)
+            )
         }
         None => "this chat does not own the head at the forge's tip".to_owned(),
     }
@@ -183,7 +194,7 @@ pub(super) fn by_its_vouch(
                 .filter(|name| !name.trim().is_empty())
                 .map_or_else(
                     || WHO_CAN.to_owned(),
-                    |name| format!("{} can.", quoted(name))
+                    |name| format!("{} can.", quoted(name, LONGEST_NAME))
                 )
         ),
         WhoCan::Others => format!(" This chat can't vouch for it. {WHO_CAN}"),
@@ -201,7 +212,7 @@ pub(super) fn by_its_vouch(
                 .filter(|name| !name.trim().is_empty())
                 .map_or_else(
                     || "a chat purlis has no name for".to_owned(),
-                    |name| format!("the chat {}", quoted(name)),
+                    |name| format!("the chat {}", quoted(name, LONGEST_NAME)),
                 );
             format!(
                 "Refused: {who} said not ready at `{now}`, and no other chat's ready changes \
@@ -244,19 +255,11 @@ fn short(sha: &str) -> &str {
 /// The chat named `name`, or `unnamed` where purlis has no name for it.
 pub(crate) fn chat_named(name: Option<&str>, unnamed: &str) -> String {
     name.filter(|name| !name.trim().is_empty())
-        .map_or_else(|| unnamed.to_owned(), quoted)
+        .map_or_else(|| unnamed.to_owned(), |name| quoted(name, LONGEST_NAME))
 }
 
-/// `name` in a sentence: another chat may have written it, so it stays on one line, inside its
-/// quotes, and no longer than a name is.
-fn quoted(name: &str) -> String {
-    const LONGEST: usize = 100;
-    let mut shown: String = name.chars().take(LONGEST).collect();
-    if shown.len() < name.len() {
-        shown.push('…');
-    }
-    inert(&shown)
-}
+/// The most characters of a name or a branch in a sentence: another chat may have written it.
+const LONGEST_NAME: usize = 100;
 
 /// `text` whole in a sentence, on one line and inside its quotes.
 fn inert(text: &str) -> String {

@@ -427,7 +427,8 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
         Merging::Carried {
             request: 7,
             head: TIP.to_owned(),
-            voucher: VOUCHER.to_owned()
+            voucher: VOUCHER.to_owned(),
+            pushed_by: None,
         }
     );
     // The same merge, with nothing that says a vouch counts: refused, and never carried.
@@ -508,7 +509,8 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
             [Merging::Carried {
                 request: 7,
                 head: TIP.to_owned(),
-                voucher: VOUCHER.to_owned()
+                voucher: VOUCHER.to_owned(),
+                pushed_by: None,
             }],
             "{}",
             shape.what

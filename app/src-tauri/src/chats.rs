@@ -9021,6 +9021,7 @@ impl Chats {
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
             chat: Some(id.to_owned()),
+            teller: None,
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {

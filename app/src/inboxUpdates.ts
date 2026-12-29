@@ -105,6 +105,7 @@ export const KIND_SAID: Record<UpdateKind, string> = {
   "turn-finished": "Turn finished",
   "chat-failed": "Chat failed",
   "merge-to-check": "Check a merge",
+  "merge-carried": "Merged without your press",
 };
 
 /**
@@ -140,6 +141,7 @@ const FROM: Record<UpdateKind, UpdateFrom> = {
   "turn-finished": "mine",
   "chat-failed": "mine",
   "merge-to-check": "mine",
+  "merge-carried": "mine",
 };
 
 /** The list an update of `kind` is listed in. */

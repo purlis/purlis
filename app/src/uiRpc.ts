@@ -4930,6 +4930,17 @@ export type ByHand = {
 	cwd: string | null,
 };
 
+/**  What became of a merge carried without the person (#10662). */
+export type CarriedEnding = 
+/**  The forge merged it. */
+{ is: "merged" } | 
+/**  The forge put it in its merge queue. */
+{ is: "queued" } | 
+/**  The forge refused it, for this reason: its own words, as data. */
+{ is: "refused"; reason: string } | 
+/**  The forge did not answer. It may have merged. */
+{ is: "no-answer" };
+
 /**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
 export type CarriedMerge = {
 	/**  Its repo's path on its forge, `owner/repo`. */
@@ -4942,6 +4953,8 @@ export type CarriedMerge = {
 	vouched: boolean,
 	/**  The number of the chat that vouched, while it is open here. */
 	voucher: number | null,
+	/**  What became of it; `null` until the forge's answer is recorded. */
+	ending: CarriedEnding | null,
 };
 
 /**
@@ -21030,7 +21043,9 @@ export type UpdateKind =
  *  A merge the person pressed went into another base than the ask's, or its base could not
  *  be read after (#9463).
  */
-"merge-to-check";
+"merge-to-check" | 
+/**  A merge a chat made without the person's press, and what the forge answered (#10662). */
+"merge-carried";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {

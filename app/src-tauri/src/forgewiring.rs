@@ -1252,6 +1252,23 @@ pub(crate) fn merge_waits_in(
     }
 }
 
+/// What the route of `chat` reads of it, in the project the app holds open as `held`, with who
+/// tells the person of its merges (#10662).
+pub(crate) fn floors_in(
+    held: Option<Arc<Held>>,
+    chat: &str,
+    chain: Option<&str>,
+) -> purlis_core::forge::mergestance::ChatFloors {
+    use purlis_core::forge::mergestance::ChatFloors;
+    ChatFloors {
+        teller: Some(crate::carriedmerges::teller_of(held.as_ref())),
+        ..match &held {
+            Some(held) => held.chats().route_floors(chat, chain),
+            None => ChatFloors::fixed(chain),
+        }
+    }
+}
+
 impl HeldSinks for AppHeldSinks {
     fn sink(&self, project: &Path, sessions: Arc<dyn SessionOfRun>) -> Option<Box<dyn HeldSink>> {
         let (held, _) = self.context_of(project, sessions)?;
@@ -1269,10 +1286,11 @@ impl HeldSinks for AppHeldSinks {
         chain: Option<&str>,
     ) -> purlis_core::forge::mergestance::ChatFloors {
         use tauri::Manager as _;
-        match self.app.state::<crate::planes::Planes>().held_at(project) {
-            Some(held) => held.chats().route_floors(chat, chain),
-            None => purlis_core::forge::mergestance::ChatFloors::fixed(chain),
-        }
+        floors_in(
+            self.app.state::<crate::planes::Planes>().held_at(project),
+            chat,
+            chain,
+        )
     }
 
     fn merge_waits(

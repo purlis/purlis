@@ -8896,9 +8896,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   whether `guards.merge` is `log` or `off`. Its `host` is the repo, `<host>/<owner>/<repo>`, and
   it alone has `"request": <the request's number>`, `"head": "<the whole commit it was pinned
   to>"`, and, each only where there is one, `"voucher": "<the id of the chat that vouched for
-  it>"` and `"ending": "<what came of it>"`, on a second line of the same request and head. A
-  reader counts the first line and not the second. An older build reads both without the fields
-  it does not know. `<chat>` is the chat's own id (its
+  it>"` and `"ending": "<what came of it>"`, on a second line of the same request and head
+  (#10662): `merged`, `queued`, `refused <the forge's reason, on one line, or HTTP <status>>`, or
+  `no answer`, where it may have merged. A reader counts the first line and not the second, which
+  closes the oldest line of its repo, request and head that has no ending. A first line with none
+  is a merge whose answer purlis has not recorded. An older build reads both without the fields it
+  does not know. `<chat>` is the chat's own id (its
   ULID, ADR 0066), as the app started its harness with it (`$PURLIS_CHAT_ULID`). A harness the
   app did not start has none, and writes nothing.
 - **Status:** **internal** — **purlis only**. **Written by the app alone**: a hook, a git hook
@@ -8908,13 +8911,16 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   a host that is no `host:port`. A log stops at 10,000 lines (`enforcement::MOST_LINES`); a line
   past it is dropped. Best effort: a line that cannot be written changes no outcome, **except a
   carried merge's**: it is on the disk before the merge is sent, and where it cannot be written,
-  or the log has no room for it and its ending, the merge is held for the person. The hook socket
+  or the log has no room for it and its ending, the merge is held for the person. The room for an
+  ending that has not come is kept from every other line. The ending is written once the merge's
+  Inbox update is kept, and one that cannot be written leaves the first line open. The hook socket
   takes no line with a merge's fields. **Out of a chat's reach**: the
   folder is in the app's own (`app/`), which every harness's compiled sandbox denies a chat
   writing; a chat with no sandbox runs as the person and can write it.
 - **Tier:** Clone state, transient — what a chat was let do past a rule; lost, nothing is
   allowed or refused differently.
-- **Written by:** `purlis_core::enforcement::record`, and `write_carried` for a carried merge.
+- **Written by:** `purlis_core::enforcement::record`, and `write_carried` and `write_ending` for a
+  carried merge.
 - **Read by:** `purlis_core::enforcement::read_log`.
 - **Git:** gitignored (under the state directory).
 

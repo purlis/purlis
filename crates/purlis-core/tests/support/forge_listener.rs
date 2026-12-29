@@ -408,6 +408,43 @@ impl World {
         )
     }
 
+    /// [`Self::new`]'s repos, merges carried as `stance` says, with the person's credential from
+    /// `credentials` and the forge's objects from `objects`. The chat pushed every head itself, and
+    /// left it at `head`.
+    #[allow(dead_code)]
+    pub fn carrying(
+        credentials: Box<dyn CredentialSource>,
+        objects: Box<dyn ObjectRepo>,
+        stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        head: Arc<OnceLock<String>>,
+    ) -> Self {
+        Self::carrying_as(credentials, objects, stance, Arc::new(own_push_at(head)))
+    }
+
+    /// [`Self::carrying`], the chat standing to each head, and the vouches for it, as `standing`
+    /// says at the ask.
+    #[allow(dead_code)]
+    pub fn carrying_as(
+        credentials: Box<dyn CredentialSource>,
+        objects: Box<dyn ObjectRepo>,
+        stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        standing: purlis_core::forge::proxy::MergeStanding,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(credentials, objects)
+                .with_held(Box::new(
+                    purlis_core::forge::hostroute::desk::AsksOnTheDesktop,
+                ))
+                .with_standing(standing),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(stance),
+            None,
+            None,
+            None,
+        )
+    }
+
     /// `repos` in place of [`Self::new`]'s, the proxy asking `named` which CI storage host the
     /// project names for a GitLab instance (G9b-I), as the app reads `[gitlab_ci_storage]`.
     #[allow(dead_code)]

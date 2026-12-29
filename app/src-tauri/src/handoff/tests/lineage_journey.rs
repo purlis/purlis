@@ -154,7 +154,9 @@ fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
             .keeping_queued_merges(Some(purlis_core::mergequeued::Store::at(queued)))
             .telling_question_updates(Arc::new(move |_, update| {
                 updates.lock().unwrap().push(update);
-            })),
+                true
+            }))
+            .asking_whether_updates_are_kept(Arc::new(|_| true)),
     )
 }
 
@@ -400,6 +402,27 @@ impl Lineage {
         enforcement::read_log(self.held.root(), &self.lasting(chat))
     }
 
+    /// What became of the merges of chat `chat`, as the ending lines of its log say it.
+    fn endings(&self, chat: u32) -> Vec<String> {
+        let log = enforcement::log_file(self.held.root(), &self.lasting(chat)).expect("a log");
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Logged>(line).ok()?.ending)
+            .collect()
+    }
+
+    /// Chat `chat` asks for a place in the merge queue for `request`, pinned to `head`.
+    fn enqueues(&self, chat: u32, request: &Opened, head: &str) -> (u16, Value) {
+        let read = format!("/repos/acme/app/pulls/{}", request.number);
+        let (_, said) = self.sends(chat, "GET", &read, None);
+        let query = format!(
+            "mutation{{enqueuePullRequest(input:{{pullRequestId:{},expectedHeadOid:\"{head}\"}}){{\
+             mergeQueueEntry{{position}}}}}}",
+            said["node_id"]
+        );
+        self.sends(chat, "POST", "/graphql", Some(&json!({ "query": query })))
+    }
+
     /// The Updates kept so far.
     fn updates(&self) -> Vec<Update> {
         self.updates.lock().unwrap().clone()
@@ -525,10 +548,28 @@ fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() 
         world.let_through(task).is_empty(),
         "the task merged nothing"
     );
-    assert!(
-        world.updates().is_empty(),
-        "a carried merge keeps no Update today"
+    // #10662: the forge's answer is the merge's ending, so there is this one Update of it.
+    let kept = world.updates();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let sha = &request.head[..12];
+    let named = |chat| world.held.chats().shown_name(chat).expect("its name");
+    let (steward, pushed) = (named(world.steward), named(task));
+    assert_eq!(
+        kept[0].says,
+        format!(
+            "`{steward}` merged request {} of `acme/app` at `{sha}` without your press. \
+             `{pushed}` pushed it; the chat `{steward}` vouched for it.",
+            request.number
+        )
     );
+    assert_eq!(
+        kept[0].key,
+        format!("merge-carried:acme/app:{}:{}", request.number, request.head)
+    );
+    assert_eq!(kept[0].session, Some(world.steward));
+    assert_eq!(kept[0].chain, [steward]);
+    assert_eq!(json!(kept[0].kind), "merge-carried");
+    assert_eq!(world.endings(world.steward), ["merged"]);
 
     // The keeper is the app's: an Update landed code keeps is in the same list.
     asks(
@@ -540,11 +581,11 @@ fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() 
         },
     );
     world.held.close_chat(task).expect("the task's chat closes");
-    let kept = eventually(|| Some(world.updates()).filter(|kept| !kept.is_empty()))
+    let kept = eventually(|| Some(world.updates()).filter(|kept| kept.len() > 1))
         .expect("the question closed unanswered is an Update");
-    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept.len(), 2, "{kept:?}");
     assert_eq!(
-        (kept[0].kind, kept[0].session),
+        (kept[1].kind, kept[1].session),
         (Kind::QuestionClosed, Some(task))
     );
     world.the_forge_was_asked_only_what_it_knows();
@@ -581,6 +622,73 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
     assert!(world.let_through(world.steward).is_empty());
     assert!(world.updates().is_empty());
     world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10662: a place in the queue is not its ending yet, and the one Update says so.
+#[test]
+fn a_carried_enqueue_keeps_one_update_that_says_the_request_is_in_the_merge_queue() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
+
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said.get("errors"), None, "{said}");
+    let kept = world.updates();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let named = |chat| world.held.chats().shown_name(chat).expect("its name");
+    assert_eq!(
+        kept[0].says,
+        format!(
+            "`{}` put request {} of `acme/app` at `{}` in the merge queue without your press. \
+             `{}` pushed it; the chat `{}` vouched for it.",
+            named(world.steward),
+            request.number,
+            &request.head[..12],
+            named(task),
+            named(world.steward)
+        )
+    );
+    assert_eq!(world.endings(world.steward), ["queued"]);
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10662: a merge the forge refuses says so in the Inbox, and the same head merged later still
+/// has an Update of its own.
+#[test]
+fn a_merge_the_forge_refused_and_then_took_keeps_an_update_of_each() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+
+    // Its base merges through the queue alone, so the forge refuses a direct merge.
+    let (status, said) = world.merges(world.steward, &request);
+    assert!((400..500).contains(&status), "{status}: {said}");
+    let refused = world.updates();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0]
+            .says
+            .contains("without your press, and the forge refused it: `"),
+        "{refused:?}"
+    );
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
+    assert_eq!(status, 200, "{said}");
+    let kept = world.updates();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_ne!(kept[0].key, kept[1].key, "a store keeps the first of a key");
+    let endings = world.endings(world.steward);
+    assert!(endings[0].starts_with("refused "), "{endings:?}");
+    assert_eq!(endings[1..], ["queued"]);
 }
 
 /// #10657: with no room in the steward's log for the merge's line and its ending, `off` sends the
@@ -896,26 +1004,6 @@ impl Lineage {
         )
         .expect("recorded");
         self.requests(chat, branch.to_owned(), head, branch)
-    }
-
-    /// Chat `chat` puts `request` in the merge queue, pinned to `head`.
-    fn enqueues(&self, chat: u32, request: &Opened, head: &str) -> (u16, Value) {
-        let url = format!(
-            "https://api.github.com/repos/acme/app/pulls/{}",
-            request.number
-        );
-        let (_, said) = self.over.ask("GET", &url, None);
-        let read: Value = serde_json::from_str(&said).expect("a pull request");
-        let id = read["node_id"].as_str().expect("its node id");
-        self.sends(
-            chat,
-            "POST",
-            "/graphql",
-            Some(&json!({"query": format!(
-                "mutation {{ enqueuePullRequest(input: {{pullRequestId: \"{id}\", \
-                 expectedHeadOid: \"{head}\"}}) {{ clientMutationId }} }}"
-            )})),
-        )
     }
 }
 
