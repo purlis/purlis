@@ -715,15 +715,21 @@ fn a_held_merges_row_names_the_chat_that_vouched_once_its_vouch_is_judged() {
             .expect("the held merge's row")
     };
     assert_eq!(vouch(), None, "it is not judged while the chat waits");
-    // The record of the open chats is written behind them.
-    for _ in 0..100 {
+
+    // Judged by the record of the open chats, which this window does not write by itself: the
+    // vouch of a chat that is not open does not count, and no row names it.
+    let open = world.held.chats().record();
+    let watched_with = |record: &purlis_core::reopen::Record| {
+        purlis_core::reopen::write(world.held.root(), record).expect("the record is written");
         crate::mergeholds::MergeHolds::watch_once_in_a_test(&world.held);
-        if matches!(vouch(), Some(VouchShown::Ready { .. })) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let shown = vouch();
+        vouch()
+    };
+    let closed = purlis_core::reopen::Record {
+        chats: Vec::new(),
+        ..open.clone()
+    };
+    assert_eq!(watched_with(&closed), Some(VouchShown::Nobody));
+    let shown = watched_with(&open);
     assert!(matches!(shown, Some(VouchShown::Ready { .. })), "{shown:?}");
 }
 
