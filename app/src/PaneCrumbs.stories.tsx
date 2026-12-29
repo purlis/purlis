@@ -165,15 +165,25 @@ export const WhoAskedNarrowest: Story = {
   play: toWhoAsked(true),
 };
 
-/** **A press moves no name from under the pointer**: only the keyboard brings a cut one in. */
+/**
+ * **A press moves no name from under the pointer**: only the keyboard brings a cut one in. The name
+ * pressed is whole: the test's pointer scrolls one that is cut into sight before it presses.
+ */
 export const PressedNarrow: Story = {
   args: { width: 230 },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     const own = canvas.getByRole("button", { name: "release steward" });
     const between = canvas.getByRole("button", { name: "fix the login page" });
-    // The premise: the path is cut at its start, and the name pressed shows enough to press.
+    // As narrow as leaves the name pressed whole, whatever the theme's font and density.
+    const line = canvasElement.querySelector<HTMLElement>(".pane-chips");
+    const isWhole = () => between.getBoundingClientRect().left >= clipOf(between).left;
+    for (let width = 180; line !== null && width < 400; width += 2) {
+      line.style.inlineSize = `${width}px`;
+      if (isWhole()) break;
+    }
+    // The premise: the name pressed is whole, and the one before it is cut away.
+    await expect(isWhole()).toBe(true);
     await expect(own.getBoundingClientRect().left).toBeLessThan(clipOf(own).left - 1);
-    await expect(widthShown(between)).toBeGreaterThan(8);
     const before = between.getBoundingClientRect().left;
 
     if (!(await pressWithTheEnginesPointer(between))) return;

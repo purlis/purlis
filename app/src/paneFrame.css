@@ -686,10 +686,10 @@
   outline-offset: var(--focus-ring-inset);
 }
 
-/* `asked by you` has its ring outside it, half as far as a control's: the line is that much taller
-   than its words, and cuts the rest. */
+/* `asked by you` has its ring at the edge of its words: the compact line is a ring's width taller
+   than they are on either side, and cuts whatever is past that. */
 .pane-crumbs .crumb-by:focus-visible {
-  outline-offset: calc(var(--focus-ring-offset) / 2);
+  outline-offset: 0;
 }
 
 /* **An item of the line set aside** (`wholeWays.ts`, #3144): in the narrowest pane, once both
