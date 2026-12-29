@@ -69,7 +69,7 @@ pub fn pass(
         } else {
             &Pressure::Off
         };
-        if !may_clear(consent, under, because) && now.size == 0 {
+        if !may_clear(consent, under, because) {
             continue;
         }
         if let Some(bytes) = clear(&due.folder, because) {
@@ -77,10 +77,7 @@ pub fn pass(
             passed.bytes = passed.bytes.saturating_add(bytes);
         }
         now = match read(room) {
-            Ok(room) => Room {
-                free: now.free,
-                ..room
-            },
+            Ok(room) => room,
             Err(why) => {
                 tracing::warn!(%why, "purlis: clearing stops: free space was not read again");
                 break;

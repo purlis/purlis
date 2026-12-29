@@ -181,7 +181,7 @@ fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
             let under = Pressure::next(free, size, &was, with.limits);
             let may = match under {
                 Pressure::Off => with.consent.is_some(),
-                Pressure::On { .. } => (with.whole)(mount.device),
+                Pressure::On { .. } => with.consent.is_some() && (with.whole)(mount.device),
                 Pressure::Floor => (with.whole)(mount.device),
             };
             (size > 0 && may).then_some((mount, was, folders))
@@ -227,9 +227,10 @@ fn candidate(
     let reached_base = match one.reached_base {
         ReachedBase::No => false,
         ReachedBase::Yes => true,
-        ReachedBase::IfCommitted => one.branch.as_deref().is_some_and(|branch| {
-            !branch.is_empty() || committed_on(with.plane, folder, branch, with.isolation)
-        }),
+        ReachedBase::IfCommitted => one
+            .branch
+            .as_deref()
+            .is_some_and(|branch| committed_on(with.plane, folder, branch, with.isolation)),
     };
     let used_after = before(now, with.limits.unused_after);
     let mut candidate = Candidate {
@@ -435,7 +436,7 @@ impl Waits {
                         .entry(mark.id)
                         .or_insert_with(|| walk(place.in_places(places))),
                 };
-                bytes = bytes.saturating_add(held.saturating_sub(held));
+                bytes = bytes.saturating_add(held);
             }
         }
         Ok(bytes)

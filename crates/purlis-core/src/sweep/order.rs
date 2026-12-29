@@ -92,8 +92,8 @@ impl Room {
     pub fn is_short(&self, whose: Whose, limits: &Limits) -> bool {
         let on = limits.on_disk(self.size);
         let stop = match whose {
-            Whose::Computer { yes: false } if self.free <= on.resume() => on.resume(),
-            Whose::Runner | Whose::Computer { .. } => on.low.saturating_add(on.step),
+            Whose::Computer { yes: false } => on.resume(),
+            Whose::Runner | Whose::Computer { yes: true } => on.low.saturating_add(on.step),
         };
         self.free.saturating_add(self.coming) < stop
     }
