@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798526753715,
+  "lastUpdate": 1798530178901,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91560,6 +91560,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0962265,
             "unit": "ms",
             "extra": "median of 5 runs: 100.439, 100.739, 101.096, 101.928, 102.039 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0aebab7ee9893e842d14529928973e51d656972f",
+          "message": "B-10: a task that waits on its request says so on its row, as it is closed and at its report (#10654) (#10954)\n\n* Tests: a task that waits on its request, on its row, as it is closed and at its report (#10654)\n\nThe tests, with the facts they read declared and saying nothing, so that CI shows them red.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVC9W9CJMKWFF0Z39N3H15\nPurlis-Persona: steward\n\n* Tests: a kept rule has no wait of its own (#10654)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVC9W9CJMKWFF0Z39N3H15\nPurlis-Persona: steward\n\n* A task that waits on its request says so, as it is closed and at its report too (#10654)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVC9W9CJMKWFF0Z39N3H15\nPurlis-Persona: steward\n\n* Pictures of a task waiting on its request, in both engines (#10654)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVC9W9CJMKWFF0Z39N3H15\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T06:52:53Z",
+          "tree_id": "cff55941734e14083604b1577860d1af011c3317",
+          "url": "https://github.com/purlis/purlis/commit/0aebab7ee9893e842d14529928973e51d656972f"
+        },
+        "date": 1798530158028,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.67804,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.674, 0.675, 0.678, 0.684, 0.688 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.471650500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.432, 16.440, 16.472, 16.679, 16.724 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.55643599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.223, 101.453, 101.556, 101.660, 102.800 ms"
           }
         ]
       }
