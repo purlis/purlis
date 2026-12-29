@@ -123,7 +123,12 @@ pub(crate) fn begin(held: &Held, record: &Record) -> Begun {
     // held aside as a chat that did not start, under the chat that asked, and starts only on
     // their Try to start again. Registered once the rest are, so a record written meanwhile
     // holds every chat.
-    let (starting, waiting) = held_for_the_person(held, &launch);
+    let (mut starting, waiting) = held_for_the_person(held, &launch);
+    // A task that waited for disk and whose dispatch has a record was being cut as the app ended
+    // (#8208): the record is its end, and it does not wait again.
+    starting
+        .waiting_for_disk
+        .retain(|task| records.iter().all(|record| record.id != task.id));
     let ended_with_their_runners =
         held.chats()
             .begin_put_back(&starting, &|chat| launch.told(chat), &|chat| {

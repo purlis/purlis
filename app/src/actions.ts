@@ -3938,7 +3938,7 @@ export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
   putItBack: "folder_put_back (M4)",
   deleteIt: "set_aside_delete_question / set_aside_delete (M4)",
   reveal: "folder_reveal over revealSaid (M4)",
-  startAnyway: "task_start_anyway (phase 4)",
+  startAnyway: "task_start_anyway (U9 draws it)",
   remove: "folders_preview / folders_apply (F2)",
   putAway: "folders_preview / folders_apply (phase 4)",
   clearBuildOutputs: "folders_preview / folders_apply (phase 4)",

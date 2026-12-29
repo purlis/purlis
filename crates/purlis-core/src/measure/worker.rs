@@ -22,6 +22,10 @@
 //!   each measure pass, and every [`Limits::free_space_every`] while a window is shown; that
 //!   read pauses while every window is hidden, the others do not. Its pressure sets the
 //!   queue's pace (design §5.2) and is in the model ([`Worker::disks`]).
+//! - **While a task waits for disk** ([`Worker::tasks_wait`], D5, #8208) that read does not
+//!   pause: the disks waited for, and no others, are read every [`Limits::free_space_every`],
+//!   hidden or not (ADR 0086, amended 2026-12-29). Each good reading of one is told once
+//!   ([`Built::room`]), which is what a waiting task resumes on.
 //! - **Counted in the scope it is handed** (T6, D25.3): none in the app, a test's own through
 //!   [`Worker::start_counted`], never the scope of the thread that builds it. Each folder's
 //!   measure enters it, and each wake whose time came is a wakeup in it.
@@ -39,9 +43,10 @@ use super::disks::{Disks, Seen};
 use super::queue::Queue;
 use super::sizes::Sizes;
 use super::{Measure, Mount, Volume};
+use crate::diskwait::Room;
 use crate::forge::budget::Time;
 use crate::forklock::counting::Carried;
-use crate::reposmodel::Size;
+use crate::reposmodel::{Size, WaitingTask};
 use crate::sweep::sweeper::Limiter;
 use crate::sweep::{Folder, Limits, Timestamp};
 
@@ -125,6 +130,12 @@ pub struct Built {
     /// [`Limits::coalesce_measuring`] on the injected clock, however many folders a pass
     /// measures. The app's `repos-model-changed` emitter (V2.5) is its caller's.
     pub changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// **Told each good reading of a disk a task waits for** (R-267), once per reading, on this
+    /// thread: it only hands over. The readings are the ones taken for the tasks: as the first
+    /// begins to wait, every 60 s, and as a trash deletion ends. One after a sweep is told to no
+    /// one, since a task's own cut brings a sweep and would start the next before it had written
+    /// anything.
+    pub room: Option<Arc<dyn Fn(Room) + Send + Sync>>,
     /// **The timer as the fallback** (R-252, D5.4): on Linux the watch covers only the folders
     /// git knows, so every [`Limits::timer`] each folder is marked, measured at the pace.
     pub timer_fallback: bool,
@@ -139,6 +150,10 @@ enum Told {
     /// A clearing took build outputs out of this folder (#8206): its bytes and its run's time
     /// where low disk space caused it.
     Cleared(Folder, Option<(u64, jiff::Timestamp)>),
+    /// Something was deleted from the trash: the disks waited for are to be read now.
+    Emptied,
+    /// The tasks that wait for disk now, each with where to read its disk.
+    Waiting(Vec<(PathBuf, WaitingTask)>),
     /// The filesystem holding this path was read, for a trash deletion.
     Read(PathBuf, io::Result<(u64, u64)>),
 }
@@ -266,6 +281,31 @@ impl Worker {
         answer
     }
 
+    /// **The tasks that wait for disk now** (D5, #8208), each with where to read its disk
+    /// ([`crate::diskwait::reads_at`]), oldest first. The first to wait has its disk read at once.
+    pub fn tasks_wait(&self, tasks: Vec<(PathBuf, WaitingTask)>) {
+        self.tell(Told::Waiting(tasks));
+    }
+
+    /// **A deletion from the trash ended** (R-267): each disk a task waits for is read now, whatever
+    /// the windows. Nothing is read while none waits.
+    pub fn trash_emptied(&self) {
+        self.tell(Told::Emptied);
+    }
+
+    /// **The disk holding `at`, read now** on the thread that asks: its device, free bytes and
+    /// size. It is told to no one and starts no process.
+    pub fn room(&self, at: &Path) -> io::Result<Room> {
+        let device = self.volume.mount(at)?.device;
+        let (free, size) = self.volume.free(at)?;
+        Ok(Room { device, free, size })
+    }
+
+    /// The device of the disk holding `at`.
+    pub fn device(&self, at: &Path) -> io::Result<u64> {
+        Ok(self.volume.mount(at)?.device)
+    }
+
     /// **The disks holding this project's folders**, as last read (D3, R-255): one per
     /// filesystem, and each workspace's disk notices.
     pub fn disks(&self) -> Seen {
@@ -354,6 +394,10 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
     let mut queue = Queue::new(built.limits.clone());
     // When free space is next read while a window is shown; none before the first reading.
     let mut free_due: Option<Timestamp> = None;
+    // Whether a task waits for a disk, and when the disks waited for are next read, hidden or not
+    // (#8208): none while no task waits.
+    let mut tasks_wait = false;
+    let mut waited_due: Option<Timestamp> = None;
     // A measure pass ran since free space was last read: it is read once the pass ends.
     let mut measured_unread = false;
     let mut launched = false;
@@ -422,28 +466,65 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     queue.dirtied(folder, now);
                 }
                 Told::ViewOpen(open) => queue.set_view_open(open),
+                Told::Emptied => {
+                    if tasks_wait {
+                        read_disks(&built, shared, &mut queue, &mut telling, Which::WaitedFor);
+                    }
+                }
+                Told::Waiting(tasks) => {
+                    // Named outside the lock, as a folder's filesystem is.
+                    let waiting = on_their_disks(&built, tasks);
+                    let mut kept = lock(&shared.kept);
+                    let waited = !kept.disks.waited_for().is_empty();
+                    if kept.disks.wait(waiting) {
+                        telling.owed = true;
+                    }
+                    tasks_wait = !kept.disks.waited_for().is_empty();
+                    drop(kept);
+                    if tasks_wait && !waited {
+                        // The first to wait: its disk is read at once, then every minute.
+                        read_disks(&built, shared, &mut queue, &mut telling, Which::WaitedFor);
+                        waited_due = Some(now.after(built.limits.free_space_every));
+                    }
+                    waited_due = waited_due.filter(|_| tasks_wait);
+                }
                 Told::Read(at, answer) => {
                     // Kept where it is a disk that holds folders; the 60 s read keeps its time.
                     if let Ok(mount) = built.volume.mount(&at) {
                         let mut kept = lock(&shared.kept);
+                        let read = good(mount.device, &answer);
                         if kept.disks.heard(mount.device, answer, wall(time)) {
                             telling.owed = true;
                         }
                         queue.set_pressure(kept.disks.under_pressure());
+                        drop(kept);
+                        tell_room(&built, shared, read);
                     }
                 }
             }
         }
         let told = || !lock(&shared.told).is_empty();
+        // Every 60 s while a task waits, hidden or not, and only the disks waited for (R-267).
+        // A timer of its own: a task's cut brings a sweep, and the reading after that starts none.
+        if waited_due.is_some_and(|due| due <= now) {
+            read_disks(&built, shared, &mut queue, &mut telling, Which::WaitedFor);
+            waited_due = Some(now.after(built.limits.free_space_every));
+        }
         if built.shown.every_hidden() {
             if std::mem::take(&mut measured_unread) {
                 // A pass that ended as every window hid is read now, not once one is shown.
                 free_due = reread(&built, shared, &mut queue, &mut telling, now);
             }
-            // Paused (R-254): marks are kept, nothing is measured, until a window is shown.
-            time.wait_until_or(u64::MAX, &|| {
-                stopped() || told() || !built.shown.every_hidden()
-            });
+            // Paused (R-254): marks are kept, nothing is measured, until a window is shown. Only a
+            // task waiting for disk wakes it meanwhile.
+            let woken = || stopped() || told() || !built.shown.every_hidden();
+            let came = match waited_due {
+                Some(due) => due.wait_on_or(time, &woken),
+                None => time.wait_until_or(u64::MAX, &woken),
+            };
+            if came && !stopped() {
+                counts.enter(crate::forklock::counting::note_a_wakeup);
+            }
             continue;
         }
         // Every 60 s while a window is shown (R-257); past due on being shown again, at once.
@@ -499,6 +580,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
             telling.due(&built.limits),
             timer,
             free_due,
+            waited_due,
         ]
         .into_iter()
         .flatten()
@@ -553,27 +635,95 @@ fn reread(
     telling: &mut Telling,
     now: Timestamp,
 ) -> Option<Timestamp> {
-    read_disks(built, shared, queue, telling).then(|| now.after(built.limits.free_space_every))
+    read_disks(built, shared, queue, telling, Which::Every)
+        .then(|| now.after(built.limits.free_space_every))
 }
 
-/// **Reads free space on each filesystem holding folders**, once each, outside the lock, and
+/// Which filesystems a reading reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Which {
+    /// Each one that holds folders, or that a task waits for.
+    Every,
+    /// Only the ones a task waits for.
+    WaitedFor,
+}
+
+/// Each of `tasks` on the filesystem its folder would be cut is on. One whose disk cannot be named is
+/// left out: it waits on, and Start anyway starts it.
+fn on_their_disks(built: &Built, tasks: Vec<(PathBuf, WaitingTask)>) -> Vec<(Mount, WaitingTask)> {
+    tasks
+        .into_iter()
+        .filter_map(|(at, task)| match built.volume.mount(&at) {
+            Ok(mount) => Some((mount, task)),
+            Err(why) => {
+                tracing::warn!(%why, task = task.number, "the disk a task waits for is not known");
+                None
+            }
+        })
+        .collect()
+}
+
+/// The reading `answer` is of the filesystem on `device`; none where it failed, or answered a size
+/// of 0, which is no figure.
+fn good(device: u64, answer: &io::Result<(u64, u64)>) -> Option<Room> {
+    match answer {
+        Ok((free, size)) if *size > 0 => Some(Room {
+            device,
+            free: *free,
+            size: *size,
+        }),
+        _ => None,
+    }
+}
+
+/// **Tells the owner each of `read` that a task waits for**, under no lock: one may resume on it.
+fn tell_room(built: &Built, shared: &Shared, read: impl IntoIterator<Item = Room>) {
+    let Some(room) = &built.room else {
+        return;
+    };
+    for one in read {
+        if lock(&shared.kept).disks.is_waited_for(one.device) {
+            room(one);
+        }
+    }
+}
+
+/// **Reads free space on `which` filesystems**, once each, outside the lock, and
 /// keeps the answers: the queue's pace follows the pressure, and the owner is told where the
 /// model moved. Whether there was any to read: with none, nothing is read every minute.
-fn read_disks(built: &Built, shared: &Shared, queue: &mut Queue, telling: &mut Telling) -> bool {
-    let mounts = lock(&shared.kept).disks.mounts();
+fn read_disks(
+    built: &Built,
+    shared: &Shared,
+    queue: &mut Queue,
+    telling: &mut Telling,
+    which: Which,
+) -> bool {
+    let mounts = {
+        let kept = lock(&shared.kept);
+        match which {
+            Which::Every => kept.disks.mounts(),
+            Which::WaitedFor => kept.disks.waited_for(),
+        }
+    };
     let any = !mounts.is_empty();
     let answers: Vec<_> = mounts
         .into_iter()
         .map(|(device, name)| (device, built.volume.free(&name)))
         .collect();
     let at = wall(&*built.time);
+    let mut read = Vec::new();
     let mut kept = lock(&shared.kept);
     for (device, answer) in answers {
+        read.extend(good(device, &answer));
         if kept.disks.heard(device, answer, at) {
             telling.owed = true;
         }
     }
     queue.set_pressure(kept.disks.under_pressure());
+    drop(kept);
+    if which == Which::WaitedFor {
+        tell_room(built, shared, read);
+    }
     any
 }
 

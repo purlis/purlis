@@ -154,12 +154,16 @@ pub(crate) fn moved(held: &Held, session: u32) {
 /// the chat starts ([`opened`]), or a record of a start that did not happen where it is
 /// refused. A record that could not be written is said in the app's log, as [`opened`] says
 /// one, and the cut goes on as it did before.
-pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) {
-    if let Err(why) =
-        dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
-    {
-        tracing::warn!("purlis: a worktree task's record was not opened before its cut ({why})");
-    }
+///
+/// Whether it was written.
+pub(crate) fn before_the_cut(held: &Held, id: &str, opening: Opening) -> bool {
+    dispatchrecord::open_as(held.root(), id.to_owned(), opening, jiff::Timestamp::now())
+        .inspect_err(|why| {
+            tracing::warn!(
+                "purlis: a worktree task's record was not opened before its cut ({why})"
+            );
+        })
+        .is_ok()
 }
 
 /// **Takes back dispatch `id`'s record opened before its cut** ([`before_the_cut`]) where the

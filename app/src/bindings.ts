@@ -461,6 +461,12 @@ export const commands = {
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
+	 *  **Starts task `number`, which waits for disk, now** (R-265): it alone, whatever its disk has free.
+	 *  Refused where it does not wait. Its cut and its start follow, and the chats' list says how it
+	 *  went, as it does of every task.
+	 */
+	taskStartAnyway: (plane: PlaneId, number: number) => typedError<Accepted, string>(__TAURI_INVOKE("task_start_anyway", { plane, number })),
+	/**
 	 *  **`merge_watch_focus`** (R-228, a `Model` command of R-315's): the window says what it
 	 *  shows, and every merge watch takes it at once.
 	 */
@@ -10449,10 +10455,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns

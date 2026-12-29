@@ -10,6 +10,7 @@ use purlis_core::sweep::{Folder, Timestamp};
 
 mod a_disk_under_pressure_sets_the_measure_pace;
 mod a_folder_gone_is_forgotten_and_one_cut_again_is_measured_anew;
+mod a_hidden_window_reads_free_space_only_while_a_task_waits;
 mod a_measure_pass_emits_at_most_one_event_a_second;
 mod a_trash_deletion_still_reads_free_space_while_hidden;
 mod a_two_disk_model_serializes_as_its_snapshot;
@@ -189,6 +190,7 @@ pub(super) fn worker_with(
             shown: Arc::clone(shown),
             limits: Limits::default(),
             changed: None,
+            room: None,
             timer_fallback,
         },
         counts,

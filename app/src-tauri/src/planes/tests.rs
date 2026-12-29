@@ -1114,6 +1114,7 @@ fn one_chat_on(program: &str) -> reopen::Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     }
 }
 

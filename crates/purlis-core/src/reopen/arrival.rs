@@ -217,6 +217,9 @@ fn reminted(record: Record, here: &CloneSeat) -> Record {
         Record {
             chats,
             focuses,
+            // The disk a task waits for, and the chat that asked for it, are the original's, which
+            // starts it: a copy would start it a second time (R-486).
+            waiting_for_disk: Vec::new(),
             ..record
         },
         here,
@@ -405,6 +408,36 @@ mod tests {
 
         assert_eq!(arrival, Arrival::Moved);
         assert_eq!(on_disk.focuses.get("alpha"), Some(&focus));
+    }
+
+    #[test]
+    fn a_copy_and_a_backup_restore_drop_the_tasks_waiting_for_disk_and_a_move_keeps_them() {
+        // R-263, R-486 (D5, #8208): the original starts them, so a copy that did would start each a
+        // second time.
+        let dir = tempfile::tempdir().unwrap();
+        let (original, copy, moved) = (
+            dir.path().join("a"),
+            dir.path().join("b"),
+            dir.path().join("c"),
+        );
+        a_project_with_a_chat(&original, Some(DEVICE));
+        let task = crate::diskwait::tests::waiting(7);
+        let record = Record {
+            waiting_for_disk: vec![task.clone()],
+            ..read(&original)
+        };
+        write(&original, &record).expect("the record is written");
+        copied(&original, &copy);
+
+        let (arrival, on_disk) = launched(&copy, Some(OTHER_DEVICE));
+        assert_eq!(arrival, Arrival::Copied);
+        assert!(on_disk.waiting_for_disk.is_empty());
+        assert_eq!(on_disk.dealt, 7, "and its number is still not dealt again");
+
+        std::fs::rename(&original, &moved).unwrap();
+        let (arrival, on_disk) = launched(&moved, Some(DEVICE));
+        assert_eq!(arrival, Arrival::Moved);
+        assert_eq!(on_disk.waiting_for_disk, [task]);
     }
 
     #[test]

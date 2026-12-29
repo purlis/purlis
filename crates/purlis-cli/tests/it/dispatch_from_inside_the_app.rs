@@ -1845,6 +1845,58 @@ fn a_wait_that_runs_out_says_the_task_is_still_running_and_how_to_check() {
 }
 
 #[test]
+fn a_dispatch_waiting_for_disk_says_its_number_and_a_wait_on_it_what_it_needs() {
+    // #8208, R-264. Held, not refused: stdout, exit 0.
+    let tmp = daily();
+    let (app, _reading, _asked) = an_app(&tmp, |tickets, connection, ask| {
+        on_a_ticket(tickets, connection, ask, |_| Answer::WaitingForDisk {
+            chat: 7,
+            name: "check the queue".to_owned(),
+            persona: Some("qa".to_owned()),
+        })
+    });
+    let out = dispatch(
+        &root(&tmp),
+        Some(&app),
+        &["--to", "qa", "--name", "check the queue"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' as qa is waiting for disk (chat 7), and has not started \
+         yet. It starts by itself once the disk its folder goes on has room. `purlis dispatch wait \
+         7` and `purlis dispatch list` say what it needs, and its report reaches this chat as any \
+         task's does. Carry on with other work, and do not dispatch it again.\n"
+    );
+
+    let tmp = daily();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| {
+        waited(Waited::ForDisk {
+            needs: "needs 20 GB free; 12 GB now. The person can start it from the Chats list."
+                .to_owned(),
+        })
+    });
+    let out = purlis_as(
+        &root(&tmp),
+        Some(&app),
+        ASKING,
+        &["dispatch", "wait", "9"],
+        "",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' (chat 9) is waiting for disk, and has not started yet: \
+         needs 20 GB free; 12 GB now. The person can start it from the Chats list. It starts by \
+         itself, and its report reaches this chat as context when it lands. Carry on with other \
+         work, and do not dispatch it again.\n"
+    );
+    assert_eq!(the_task_asks(&asked).len(), 1, "nothing was read");
+}
+
+#[test]
 fn a_wait_is_held_no_longer_than_a_wait_may_be() {
     let tmp = daily();
     let (app, _reading, asked) = an_app_answering_tasks(&tmp, |_| waited(Waited::Ended));

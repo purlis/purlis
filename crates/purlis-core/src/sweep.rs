@@ -179,6 +179,8 @@ pub enum Trigger {
     Prune,
     FirstSweep,
     SettingChanged,
+    /// A task began to wait for disk (#8208).
+    DiskWait,
 }
 
 impl Trigger {
@@ -193,6 +195,7 @@ impl Trigger {
             Self::Prune => "prune",
             Self::FirstSweep => "first_sweep",
             Self::SettingChanged => "setting_changed",
+            Self::DiskWait => "disk_wait",
         }
     }
 
@@ -220,6 +223,7 @@ impl Trigger {
             "prune" => Self::Prune,
             "first_sweep" => Self::FirstSweep,
             "setting_changed" => Self::SettingChanged,
+            "disk_wait" => Self::DiskWait,
             unknown => return Err(format!("an unknown trigger: {unknown}")),
         };
         match request {
@@ -2096,6 +2100,57 @@ pub mod mounted {
     impl Drop for Guard {
         fn drop(&mut self) {
             SET.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+/// **Whether a task a chat dispatches waits for disk below the floor** (R-631, D5, #8208): false
+/// until #8217 draws the waiting row and its Start anyway, so no task is held where the person
+/// cannot let it go. While it is false a task below the floor is cut as one above it is, and
+/// nothing waits. A test sets it through [`tasks_wait_for_a_test`]; a release build cannot.
+pub fn tasks_wait_for_disk() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        tasks_wait::SET.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        TASKS_WAIT_AS_SHIPPED
+    }
+}
+
+/// What a release build answers [`tasks_wait_for_disk`] with, and a test that sets nothing: #8217
+/// turns it on.
+pub const TASKS_WAIT_AS_SHIPPED: bool = false;
+
+/// **[`tasks_wait_for_disk`] answers `wait` until the guard is dropped**, then as shipped, held
+/// by one test at a time as [`view_mounted_for_a_test`]'s guard is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn tasks_wait_for_a_test(wait: bool) -> tasks_wait::Guard {
+    let held = tasks_wait::ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tasks_wait::SET.store(wait, std::sync::atomic::Ordering::SeqCst);
+    tasks_wait::Guard { _held: held }
+}
+
+/// What [`tasks_wait_for_a_test`] holds.
+#[cfg(any(test, feature = "test-support"))]
+pub mod tasks_wait {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+
+    pub(super) static SET: AtomicBool = AtomicBool::new(super::TASKS_WAIT_AS_SHIPPED);
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
+
+    /// While held, [`super::tasks_wait_for_disk`] answers what the test set.
+    pub struct Guard {
+        pub(super) _held: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SET.store(super::TASKS_WAIT_AS_SHIPPED, Ordering::SeqCst);
         }
     }
 }

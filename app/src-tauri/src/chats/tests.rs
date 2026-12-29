@@ -5009,6 +5009,7 @@ fn putting_a_record_back_writes_it_once_when_every_chat_is_back() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5290,6 +5291,7 @@ fn the_chat_that_was_in_front_comes_back_in_front() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5323,6 +5325,7 @@ fn a_record_is_put_back_as_one_session_for_each_chat_it_holds() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5348,6 +5351,7 @@ fn a_chat_put_back_with_a_conversation_is_resumed_by_it() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5387,6 +5391,7 @@ fn the_chat_that_was_in_front_is_the_one_the_window_is_told_to_show() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5414,6 +5419,7 @@ fn a_chat_put_back_with_no_conversation_says_so_and_starts_a_new_one() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5441,6 +5447,7 @@ fn the_record_names_the_process_each_chat_runs_as_now_and_not_the_one_it_was_put
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5507,6 +5514,7 @@ fn a_claude_chat_reopened_after_its_workspace_was_renamed_starts_fresh_and_says_
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     };
     // What `charter workspace rename alpha beta` does to the record.
     assert!(purlis_core::wscmd::rename::Move::in_plane(&root, "alpha", "beta").record(&mut record));
@@ -5551,6 +5559,7 @@ fn a_chat_that_could_not_be_started_stays_in_the_record_for_the_next_launch() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5594,6 +5603,7 @@ fn a_record_cannot_ask_a_launch_to_start_an_unbounded_number_of_programs() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5628,6 +5638,7 @@ fn a_chat_that_could_not_be_started_is_named_with_the_reason() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5655,6 +5666,7 @@ fn a_chat_that_could_not_be_started_is_still_recorded_after_a_later_change() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5677,6 +5689,7 @@ fn one_recorded(program: &str) -> Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     }
 }
 
@@ -6122,6 +6135,7 @@ fn of_two_waiting_chats_with_one_name_forget_drops_only_the_one_named_by_its_id(
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6175,6 +6189,7 @@ fn a_record_holding_one_id_twice_puts_back_two_chats_with_their_own_ids_and_keep
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6374,6 +6389,7 @@ fn a_chat_whose_program_has_gone_is_left_out_and_the_others_still_come_back() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6600,6 +6616,7 @@ fn a_record_written_before_chats_kept_their_numbers_is_put_back_as_it_always_was
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6624,6 +6641,7 @@ fn a_chat_put_back_is_one_the_next_quit_records_again() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -9479,6 +9497,7 @@ fn a_chat_put_back_keeps_the_name_it_was_given() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );

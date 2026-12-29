@@ -100,6 +100,10 @@ pub enum Answered {
     /// yet, and it starts by itself once memory frees. The chat is told again, in one of the
     /// words above, when it starts or gives up.
     WaitingOnMemory,
+    /// It was let through after its command had returned, and the disk its folder would be cut on
+    /// is below its floor (#8208): nothing has started yet, and it starts by itself once that disk
+    /// has room. [`Handback::summary`] is the number to wait on it by.
+    WaitingForDisk,
     /// The person allowed it, or it needed no answer, and its start is under way (#9928):
     /// [`Handback::summary`] is where it has got to. A later word on the same dispatch takes
     /// the place of one its chat has not read ([`leave_at`]), so stages never pile up.
@@ -1501,6 +1505,10 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
              memory to spare.** This chat is told on a later turn when it starts or gives up; \
              there is nothing to dispatch again."
         ),
+        Answered::WaitingForDisk => format!(
+            "⬢ **Your dispatch `{task}` is waiting for disk.** It starts by itself once its disk \
+             has room. Its number is quoted below; there is nothing to dispatch again."
+        ),
         Answered::Starting => format!(
             "⬢ **Your dispatch `{task}` is starting.** Where its start has got to is quoted \
              below. This chat is told again when it starts or stops; there is nothing to \
@@ -2027,6 +2035,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_dispatch_let_through_late_that_waits_for_disk_is_told_its_number() {
+        let waiting =
+            context(&[answered(Answered::WaitingForDisk, "it is chat 7")], false).expect("context");
+        assert_eq!(
+            waiting,
+            "⬢ **Your dispatch `check the queue` is waiting for disk.** It starts by itself once \
+             its disk has room. Its number is quoted below; there is nothing to dispatch again.\n\
+             > it is chat 7"
+        );
+    }
+
     // ----- a start under way, and one lost (#9928) -----------------------------------------
 
     #[test]
@@ -2116,6 +2136,7 @@ mod tests {
             (Answered::KeptBlocked, "\"kept_blocked\""),
             (Answered::NotStarted, "\"not_started\""),
             (Answered::WaitingOnMemory, "\"waiting_on_memory\""),
+            (Answered::WaitingForDisk, "\"waiting_for_disk\""),
             (Answered::Starting, "\"starting\""),
             (Answered::Lost, "\"lost\""),
             (Answered::PushedFromHere, "\"pushed_from_here\""),
@@ -2172,6 +2193,7 @@ mod tests {
                 Answered::KeptBlocked,
                 Answered::NotStarted,
                 Answered::WaitingOnMemory,
+                Answered::WaitingForDisk,
                 Answered::Starting,
                 Answered::Lost,
             ] {

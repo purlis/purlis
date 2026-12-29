@@ -101,8 +101,7 @@ pub struct Disk {
     /// When its free space was read: the tooltip's "read 1m ago".
     pub read_at: Timestamp,
     pub pressure: Pressure,
-    /// The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-    /// D5.
+    /// The tasks waiting for disk, oldest first; Start anyway names one by its number.
     pub waiting_for_disk: Vec<WaitingTask>,
     /// **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
     /// off at its threshold plus this, and a dismissed notice comes back once free space falls a

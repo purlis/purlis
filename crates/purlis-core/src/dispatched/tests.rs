@@ -1382,6 +1382,35 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
          its finished row is cleared or this chat ends."
     );
 
+    // #8208: one that waits for disk is listed under the number it was dealt, with what it needs.
+    let for_disk = Row {
+        chat: 13,
+        name: "tidy up".to_owned(),
+        persona: Some("steward".to_owned()),
+        place: "alpha".to_owned(),
+        state: "waiting for disk: needs 20 GB free; 12 GB now.".to_owned(),
+        age_secs: None,
+        by_person: false,
+        branch: None,
+        branch_stands: None,
+        notes_waiting: None,
+        long: false,
+        last_note: None,
+        noted_secs: None,
+        waits_to_start: true,
+        was: None,
+        waiting: None,
+        finished: false,
+        liveness: None,
+    };
+    let listed = list_text(std::slice::from_ref(&for_disk));
+    assert!(
+        listed.contains("chat 13 · 'tidy up' · steward · ")
+            && listed
+                .contains(" · waiting for disk: needs 20 GB free; 12 GB now. · not started yet"),
+        "{listed}"
+    );
+
     // #1453: a task given a worktree of its own is listed with the branch purlis cut and
     // how it stands, from the dispatch's record.
     let on_a_branch = Row {

@@ -204,6 +204,8 @@ fn a_plane() -> Plane {
                     crate::reopen::Focus::named("other", "svc", None).unwrap(),
                 ),
             ]),
+            // A task waiting for disk (#8208), its folder to be cut in alpha.
+            waiting_for_disk: vec![crate::diskwait::tests::waiting(9)],
         },
     )
     .unwrap();
@@ -391,6 +393,9 @@ fn everything_follows(plane: &Plane) {
         record.focus.as_ref().map(|focus| focus.workspace.as_str()),
         Some("beta")
     );
+    // And so does a task waiting for disk (#8208): it is cut in the workspace's new folder.
+    assert_eq!(record.waiting_for_disk.len(), 1);
+    assert_eq!(record.waiting_for_disk[0].repo.workspace, "beta");
     // And so does each workspace's narrowing (R-377): alpha's key is beta's now, with its place.
     assert_eq!(
         record.focuses,

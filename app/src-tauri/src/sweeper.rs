@@ -586,6 +586,11 @@ fn measure_worker(
                 }
             })
         }),
+        // A disk a task waits for was read (#8208): where it has room, one starts.
+        room: Some({
+            let held = Arc::downgrade(held);
+            Arc::new(move |room| crate::diskwait::resumes(&held, room))
+        }),
         // Linux's watch covers only the folders git knows (`branchwatch.rs`): the timer too.
         timer_fallback: cfg!(target_os = "linux"),
     };

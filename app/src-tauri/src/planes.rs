@@ -2382,6 +2382,8 @@ impl Held {
         // while it ends the program. With the stop already let go of, that thread finds
         // nothing to end. What letting go asks for (the chat above beginning its own stop) is
         // carried out by whoever holds the lock this runs under, once it is let go.
+        // A task of it that waits for disk is stopped with it, asked while the stop still holds.
+        crate::diskwait::asker_closes(self, session);
         crate::stopping::closed(self, session);
         // Its folder is measured again once it is quiet (D2, R-252): asked while the chat is
         // still on the board, so its folder is known.
@@ -3747,6 +3749,8 @@ impl Held {
             .store(true, std::sync::atomic::Ordering::SeqCst);
         // A task put back waiting on its request has its repo read from now (#10650).
         crate::requestends::told_later(self);
+        // And one put back waiting for disk has its disk read from now (#8208).
+        crate::diskwait::chats_are_back(self);
         if let Some(sweeper) = self
             .sweeper
             .lock()
@@ -5757,14 +5761,10 @@ impl Planes {
             let reread = Arc::downgrade(&held);
             *held.reaped.lock().unwrap_or_else(PoisonError::into_inner) =
                 Some(Arc::new(move || {
-                    if let Some(held) = reread.upgrade()
-                        && let Some(sweeper) = held
-                            .sweeper
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .as_ref()
-                    {
-                        sweeper.read_every_mark();
+                    if let Some(held) = reread.upgrade() {
+                        held.with_sweeper(purlis_core::sweep::sweeper::Sweeper::read_every_mark);
+                        // And a task may have room now (R-267).
+                        crate::diskwait::trash_emptied(&held);
                     }
                 }));
         }
@@ -7017,7 +7017,8 @@ impl Planes {
                 let record = reopen::read_or_refusal(&root).ok()?.without_settings();
                 flagged |= record.relaunch_after_update;
                 record.holds_anything().then_some(Waiting {
-                    chats: record.chats.len(),
+                    // A task that waits for disk comes back too, as the chat it is to be (#8208).
+                    chats: record.chats.len() + record.waiting_for_disk.len(),
                     views: record.views.len(),
                     root,
                 })

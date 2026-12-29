@@ -273,6 +273,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "sandbox_kept_blocked",
             "session_record",
             "task_folder_shared",
+            "task_start_anyway",
             "tasks_sharing_a_folder",
         ],
     ),

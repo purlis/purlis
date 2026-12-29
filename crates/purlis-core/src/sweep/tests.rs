@@ -46,6 +46,7 @@ fn every_trigger_round_trips_through_the_removed_line() {
         (Trigger::Prune, "prune"),
         (Trigger::FirstSweep, "first_sweep"),
         (Trigger::SettingChanged, "setting_changed"),
+        (Trigger::DiskWait, "disk_wait"),
     ];
     for (trigger, spelled) in every {
         let written = serde_json::to_value(a_line(trigger)).expect("a line writes");

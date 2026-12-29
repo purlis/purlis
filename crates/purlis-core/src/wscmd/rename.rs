@@ -256,6 +256,9 @@ impl Move {
             changed |= self.focus(focus);
         }
         changed |= self.focuses(&mut record.focuses);
+        for task in &mut record.waiting_for_disk {
+            changed |= self.waiting(task);
+        }
         if let Some(layout) = record.layout.as_mut() {
             changed |= self.layout(layout);
         }
@@ -300,6 +303,17 @@ impl Move {
         self.focus(&mut focus);
         focuses.insert(self.new.clone(), focus);
         true
+    }
+
+    /// Follows the move in a task waiting for disk (#8208): the workspace its folder is cut in, and
+    /// the one it was asked from. `true` when it changed.
+    pub fn waiting(&self, task: &mut crate::diskwait::Waiting) -> bool {
+        let mut changed = self.chat(&mut task.chat);
+        if task.repo.workspace == self.old {
+            task.repo.workspace.clone_from(&self.new);
+            changed = true;
+        }
+        changed
     }
 
     /// Follows the move in the branch the window focused its sidebar on (FM-5); `true` when it
