@@ -1,0 +1,62 @@
+/* PROTOTYPE (#10913), throwaway: never merged. The rows page: its bench, and the pieces round the rows. */
+body { margin: 0; background: var(--surface-base); }
+.bench { box-sizing: border-box; block-size: 100vh; padding: 12px 16px 44px; display: flex; gap: 24px; background: var(--surface-base); color: var(--text-primary); font: 13px/1.5 var(--font-ui); overflow: auto; }
+.stand { display: flex; flex-direction: column; flex: none; min-block-size: 0; }
+/* The bench's own words are the prototype's, not the product's: in the bar's font. */
+.stand > h2, .bench-note { margin: 0 0 6px; font: 600 12px/18px system-ui, sans-serif; color: var(--text-muted); }
+.bench-note { font-weight: 400; margin: 6px 0 0; max-inline-size: 62ch; }
+.column { position: relative; display: flex; flex-direction: column; box-sizing: border-box; flex: 1; min-block-size: 0; background: var(--surface-raised); border: var(--panel-border-width) solid var(--border-input); border-radius: var(--panel-corner-radius); overflow: hidden; }
+.column > header { flex: none; display: flex; align-items: center; min-block-size: 28px; padding: 8px 8px 8px 16px; font-weight: 600; }
+.column > header .calm-count { margin-inline-start: 6px; font-weight: 400; color: var(--text-quiet); }
+.scroll { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--step-2) transparent; }
+/* Drawn in part, a tree places its rows itself: its room stands outside it. */
+[data-calm] .column .many-tree[data-part="body"] { gap: 0; padding: 0; margin-inline: 8px; }
+.many-tree { flex: 1; min-block-size: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--step-2) transparent; }
+/* A list scrolled under its header: one line, only then. */
+.column[data-scrolled] > header { box-shadow: 0 1px 0 var(--step-2); }
+.today-frame { position: relative; flex: none; overflow: hidden; border-radius: var(--panel-corner-radius); }
+.today-frame iframe { position: absolute; border: 0; inline-size: 1440px; block-size: 900px; }
+
+/* A tree's row icon: a file's is one grey. */
+[data-calm] [data-files] [data-part="lead"] svg { inline-size: 16px; block-size: 16px; stroke-width: 1.5; color: var(--text-muted); }
+[data-calm] [data-files] [data-part="root"] [data-part="lead"] { flex: none; inline-size: 20px; }
+
+/* Two lines, 44 high: what happened, and why. */
+.two { flex: 1; min-inline-size: 0; display: grid; line-height: 17px; }
+.two > span { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.two > .why { font-size: 12px; font-weight: 400; color: var(--text-quiet); }
+[data-pressed] .two > .why { color: var(--text-secondary); }
+[data-calm] [data-two] { column-gap: 8px !important; }
+[data-calm] [data-two] > [role="gridcell"] > .at { align-self: flex-start; margin-block-start: 4px; flex: none; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--text-quiet); font-variant-numeric: tabular-nums; }
+.sign { flex: none; display: grid; place-items: center; inline-size: 24px; block-size: 24px; color: var(--text-muted); }
+.sign svg { inline-size: 16px; block-size: 16px; stroke-width: 1.5; }
+.sign[data-wrong] { color: var(--state-failed); }
+/* A row's one way on: over the row's end, under the pointer or the keyboard. */
+.way { position: absolute; inset-block: 0; inset-inline-end: 8px; display: flex; align-items: center; gap: 4px; opacity: 0; transition: opacity 100ms ease-out; }
+[data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within) .way { opacity: 1; }
+[data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within):has(.way) .at { opacity: 0; }
+[data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within):has(.way) .two { mask-image: linear-gradient(to left, transparent var(--way, 60px), #000 calc(var(--way, 60px) + 24px)); }
+/* A narrow column: the fix takes the second line's end only, so what went wrong stays readable. */
+[data-stacked] .way { flex-direction: column-reverse; align-items: flex-end; justify-content: center; gap: 0; }
+[data-calm] [data-stacked] .way [data-scope="button"][data-part="root"] { block-size: 21px; min-block-size: 0; }
+[data-part="root"][data-stacked]:is([data-hovered], [data-focus-visible], :focus-within) .two { mask-image: none; }
+[data-part="root"][data-stacked]:is([data-hovered], [data-focus-visible], :focus-within) .why { mask-image: linear-gradient(to left, transparent calc(var(--way) - 30px), #000 var(--way)); }
+.group { padding: 12px 8px 4px; font-size: 12px; color: var(--text-quiet); }
+
+/* The panes a press opens in and a drag lands on. */
+.panes { display: flex; gap: 8px; flex: 1; min-block-size: 0; }
+.pane { position: relative; flex: 1; min-inline-size: 0; display: flex; flex-direction: column; background: var(--surface-raised); border: var(--panel-border-width) solid var(--border-input); border-radius: var(--panel-corner-radius); overflow: hidden; }
+.pane > header { display: flex; align-items: center; gap: 6px; padding: 8px 16px; min-inline-size: 0; }
+.pane > header b { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pane > header span:last-child { color: var(--text-quiet); font-size: 12px; white-space: nowrap; }
+.pane pre { margin: 0; padding: 8px 16px; font: 12px/1.6 var(--font-mono); color: var(--text-secondary); white-space: pre-wrap; }
+.land { position: absolute; inset: 0; display: flex; pointer-events: none; }
+.land > i { flex: 1; margin: 6px; border-radius: var(--radius-lg); opacity: 0; box-shadow: inset 0 0 0 2px var(--accent-base); background: var(--step-1); transition: opacity 100ms ease-out; display: grid; place-items: center; font-style: normal; }
+.land > i[data-over] { opacity: 1; }
+.carried { position: fixed; z-index: 100; inset: 0 auto auto 0; display: flex; align-items: center; gap: 4px; box-sizing: border-box; block-size: 28px; max-inline-size: 240px; padding-inline: 8px 12px; border-radius: var(--radius-control); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); pointer-events: none; will-change: transform; }
+.carried > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+[data-carrying] [data-part="root"] { cursor: grabbing; }
+/* Its lines stay whole: they belong to the rows round it too. */
+[data-part="root"][data-lifted] :is([data-part="lead"], [data-part="label"], [data-part="trail"]) { opacity: 0.45; }
+[data-carrying] .calm-more { opacity: 0 !important; }
+@media (prefers-reduced-motion: reduce) { .way, .land > i { transition: none; } }

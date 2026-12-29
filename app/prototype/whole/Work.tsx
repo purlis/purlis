@@ -1,0 +1,273 @@
+// PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ChevronDown, Columns2, Pin, Plus, Rows2, ShieldOff, Square, X } from "lucide-react";
+import { Mark } from "../calm/parts";
+import { Shape } from "../calm/Shape";
+import { SAID } from "../calm/Shape";
+import { Button } from "../../src/ui/button/Button";
+import { TabPicture } from "../../src/ui/tabs/Tabs";
+import { pictureOf } from "../../src/layoutPicture";
+import type { Layout } from "../../src/tabs";
+import { bits, screenFor, type Bit } from "./data";
+import {
+  closePane, closeTab, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
+  tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
+} from "./store";
+import { AskCard } from "./views";
+import { lay, leastOf, space, type Laid } from "./fold";
+import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
+import { useWide } from "./Shell";
+import { details } from "./quiet";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
+import { Handle, Icon, More, useAll, useLook } from "./ui";
+
+export function Work() {
+  const s = useAll();
+  const { choices, two } = useLook();
+  const wide = useWide();
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const look = () => setRoom({ width: box.current!.clientWidth, height: box.current!.clientHeight });
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, []);
+  const least = two && room.width > 0 ? leastOf(wide < 1200 ? 60 : 40) : null;
+  // What a split is measured against, from a press and from ⌘K alike.
+  Object.assign(space, { room, least });
+  const tab = tabOf(s);
+  const single = tab?.tree.kind === "chat";
+  const inHead = choices.buttons === "head";
+  const inBar = !inHead && (choices.buttons === "bar" || (choices.says === "tab" && single));
+  return (
+    <main className="w-work" aria-label="Editor">
+      <header className="bar w-tabs" data-tips={two ? "below" : undefined}>
+        <Tabs />
+        {inBar && tab && <PaneButtons id={tab.focus} always />}
+      </header>
+      <div className="w-panes" ref={box} data-single={single || undefined}>
+        {tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
+          <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+/** A tab's panes as the app's own picture of a split takes them. */
+const layoutOf = (tree: Pane): Layout => tree.kind === "chat" ? { kind: "pane", pane: 0 } as unknown as Layout
+  : { kind: "split", direction: tree.dir, share: Math.round(tree.share * 1000), children: [layoutOf(tree.a), layoutOf(tree.b)] };
+
+function Tabs() {
+  const s = useAll();
+  const { theme, two } = useLook();
+  const all = two ? pinnedFirst(tabsOf(s)) : tabsOf(s);
+  const front = tabOf(s);
+  const box = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(3);
+  useLayoutEffect(() => {
+    const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 112) / 148)));
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, []);
+  // Those that fit, the one in front always among them.
+  const at = all.findIndex((one) => one.id === front?.id);
+  const shown = all.length <= fits ? all : at < fits ? all.slice(0, fits) : [...all.slice(0, fits - 1), all[at]];
+  const rest = all.filter((one) => !shown.includes(one));
+  const walk = (event: React.KeyboardEvent) => {
+    if (event.key === "Delete" || event.key === "Backspace") return front && closeTab(front.id);
+    const to = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (to === undefined) return undefined;
+    event.preventDefault();
+    showTab(all[(at + to + all.length) % all.length].id);
+    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    return undefined;
+  };
+  return (
+    <div className="w-strip" ref={box}>
+      <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk}>
+        {shown.map((tab) => {
+          const chat = s.chats[tab.focus];
+          const on = tab.id === front?.id;
+          const picture = two ? pictureOf(layoutOf(tab.tree)) : undefined;
+          return (
+            <span className="w-tab" role="presentation" key={tab.id} data-on={on || undefined}>
+              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} data-card={two ? tab.focus : undefined} aria-label={`${chat.name}, ${SAID[chat.state]}${two && tab.pinned ? ", pinned" : ""}${picture ? `, split, ${picture.panes} panes` : ""}`}>
+                <Mark who={chat.who} state={chat.state} theme={theme} /><span className="w-tab-name">{chat.name}</span>{picture && <TabPicture picture={picture} />}
+              </button>
+              {/* For the pointer: a tablist holds tabs only, and Delete closes the tab from the keyboard. */}
+              {two && tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
+            </span>
+          );
+        })}
+      </div>
+      {rest.length > 0 && (
+        <More label={`${rest.length} more tabs`} className="w-rest-tabs" icon={<><span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: rest.map((tab) => ({ id: tab.id, says: s.chats[tab.focus].name, act: () => showTab(tab.id) })) }]} />
+      )}
+      <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
+    </div>
+  );
+}
+
+function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean }) {
+  if (laid.kind === "fold") {
+    const rail = <FoldRail laid={laid} />;
+    return <div className="w-folds" data-as={laid.as}>{laid.first && rail}<Tree node={laid.kept} tab={tab} inBar={inBar} />{!laid.first && rail}</div>;
+  }
+  if (laid.kind === "chat") return <PaneBox id={laid.id} tab={tab} inBar={inBar} />;
+  const { node } = laid;
+  const whole = (box: DOMRect) => (node.dir === "row" ? box.width : box.height);
+  return (
+    <div className="w-split" data-dir={node.dir} style={{ "--share": laid.share } as CSSProperties}>
+      <div className="w-part"><Tree node={laid.a} tab={tab} inBar={inBar} /></div>
+      <Handle label="Between two panes" dir={node.dir} at="panes" now={laid.share * 100} onMove={(by, box) => setShare(node, laid.share + by / whole(box))} onReset={() => setShare(node, 0.5)} />
+      <div className="w-part"><Tree node={laid.b} tab={tab} inBar={inBar} /></div>
+    </div>
+  );
+}
+
+/** Stop, the splits, ⋯ and close, for one pane. */
+function PaneButtons({ id, always }: { id: string; always: boolean }) {
+  const s = useAll();
+  const chat = s.chats[id];
+  const tab = always ? undefined : false;
+  const { two } = useLook();
+  const pin = tabOf(s);
+  return (
+    <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
+      {chat.state === "working"
+        ? <Icon aria-label="Stop" tooltip={two ? "This chat only" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
+        : null}
+      <Icon aria-label="Split to the right" tooltip={splitRefused(s, id, "row")?.why} data-no-room={splitRefused(s, id, "row") !== null || undefined} excludeFromTabOrder={tab === false} icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
+      <Icon aria-label="Split below" tooltip={splitRefused(s, id, "column")?.why} data-no-room={splitRefused(s, id, "column") !== null || undefined} excludeFromTabOrder={tab === false} icon={<Rows2 aria-hidden="true" />} onPress={() => split(id, "column")} />
+      <More
+        label={`More for ${chat.name}`} tab={tab}
+        groups={[
+          { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
+          { rows: [{ id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
+          { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
+        ]}
+      />
+      <Icon aria-label="Close the pane" excludeFromTabOrder={tab === false} icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />
+    </span>
+  );
+}
+
+/** A split that has no room: why, and the way that has. Nothing in view goes away for a new pane. */
+function RefusedSplit({ refused }: { refused: Refused }) {
+  const close = () => { set({ refused: null }); toTerminal(); };
+  return (
+    <div
+      className="w-peek w-refused" role="alert" tabIndex={-1} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}
+      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) set({ refused: null }); }}
+    >
+      <p>{refused.why}</p>
+      {refused.offer && <Button size="sm" onPress={() => split(refused.id, refused.offer!, refused.beside)}>{refused.offer === "column" ? "Split below" : "Split to the right"}</Button>}
+      <Icon size="sm" aria-label="Close" icon={<X aria-hidden="true" />} onPress={close} />
+    </div>
+  );
+}
+
+function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
+  const s = useAll();
+  const { theme, choices, two } = useLook();
+  const inHead = choices.buttons === "head";
+  const asking = two && choices.card === "ask";
+  const [holding, setHolding] = useState(false);
+  const chat = s.chats[id];
+  const front = frontOf(s) === id;
+  const single = tab.tree.kind === "chat";
+  const ask = s.asks.find((one) => one.chat === id && one.kind === "reply");
+  const [answering, setAnswering] = useState(false);
+  const floating = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (answering) floating.current?.querySelector<HTMLElement>(".w-answers button, input")?.focus(); }, [answering]);
+  const peek = ask !== undefined && !s.peeked.includes(ask.id);
+  const result = front ? s.result : null;
+  // Another pane's own button acts there, and the pane in front stays.
+  const come = (on: EventTarget) => { if (!(two && !front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
+  return (
+    <section
+      className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
+      onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}
+    >
+      {inHead ? (
+        <header className="w-pane-head" data-tips="below">
+          {/* One pane: its tab says who it is, so the head says what it does. */}
+          {choices.says === "tab" && single
+            ? <span className="w-pane-words w-now">{chat.doing}</span>
+            : <>{asking ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip> : <Mark who={chat.who} state={chat.state} theme={theme} />}<span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
+          {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
+          <span className="w-space" />
+          <PaneButtons id={id} always={front} />
+        </header>
+      ) : !(choices.says === "tab" && single) && (
+        <header className="w-pane-head">
+          <Mark who={chat.who} state={chat.state} theme={theme} />
+          <span className="w-pane-words"><span className="w-pane-name">{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>
+          <span className="w-space" />
+          {!inBar && <PaneButtons id={id} always={choices.buttons === "always" || (choices.buttons === "front" && front)} />}
+        </header>
+      )}
+      <Terminal id={id} front={front} />
+      {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
+      {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
+      {peek && !(holding && front) && s.refused?.id !== id && (
+        <div ref={floating} className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); if (two) toTerminal(); } }}>
+          {answering ? <AskCard ask={ask} inPane /> : <><Shape state="needs" alone /><span>{ask.asks}</span><Button size="sm" onPress={() => setAnswering(true)}>Answer</Button></>}
+          {!answering && <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => set({ peeked: [...s.peeked, ask.id] })} />}
+        </div>
+      )}
+      <footer className="w-foot">
+        {chat.open && <span className="w-open">{two ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
+        {chat.ws !== wsOf(s) && <span>{chat.ws}</span>}
+        {result && (
+          <span className="w-result" role="status">
+            <span>{result.says}</span>
+            {result.undo && <Button size="sm" onPress={() => { set({ ...result.undo, result: null }); if (two) toTerminal(); }}>Undo</Button>}
+          </span>
+        )}
+        <span className="w-space" />
+        {chat.context >= 75 && <span>Context {chat.context}% full</span>}
+      </footer>
+    </section>
+  );
+}
+
+const INK: Record<string, string> = { red: "var(--terminal-ansi-red)", green: "var(--terminal-ansi-green)", yellow: "var(--terminal-ansi-yellow)", cyan: "var(--terminal-ansi-cyan)" };
+const Ink = ({ all }: { all: Bit[] }) => all.map((one, at) => /^\u2500{20,}$/.test(one.text) ? <span key={at} className="w-ruled" /> : (
+  <span key={at} style={{ color: one.colour ? INK[one.colour] : one.faint ? "var(--terminal-faint)" : undefined, fontWeight: one.bold ? 700 : undefined }}>{one.text}</span>
+));
+/** A written page that takes typing: Enter makes the chat work for a moment, then end. */
+function Terminal({ id, front }: { id: string; front: boolean }) {
+  const s = useAll();
+  const chat = s.chats[id];
+  const box = useRef<HTMLDivElement>(null);
+  const said = s.said[id];
+  // As it was when it opened: a state that changes writes nothing in a terminal.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const page = useMemo(() => bits(screenFor(chat)), [id]);
+  useEffect(() => {
+    const down = () => box.current && (box.current.scrollTop = box.current.scrollHeight);
+    down();
+    const seen = new ResizeObserver(down);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, [id, said, s.typed[id]]);
+  return (
+    <div
+      ref={box} className="xterm w-term" role="textbox" aria-multiline="true" aria-label={`Terminal of ${chat.name}`} tabIndex={0} data-front={front || undefined}
+      onKeyDown={(event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key.length !== 1 && event.key !== "Enter" && event.key !== "Backspace") return;
+        event.preventDefault();
+        typeInto(id, event.key);
+      }}
+    >
+      <pre><Ink all={page} />{said}{s.typed[id]}<i className="w-cursor" /></pre>
+    </div>
+  );
+}
