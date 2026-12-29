@@ -812,7 +812,7 @@ fn a_task_the_person_closes_as_their_stop_of_it_ends_is_told_of_once() {
 }
 
 /// Presses a stop of `task` that asks for a report, and answers what it is to carry out.
-fn a_stop_begins(held: &Arc<Held>, task: u32) -> Vec<crate::stopping::Act> {
+fn a_stop_begins(held: &Arc<Held>, task: u32) -> Vec<purlis_core::stops::Act> {
     let way = crate::stopping::Way::Report;
     let acts = crate::stopping::record_in_a_test(held, task, way, false, || ()).expect("pressed");
     assert!(held.stopping().is_stopping(task));
