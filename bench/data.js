@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798565527855,
+  "lastUpdate": 1798568332759,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92442,6 +92442,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5495765,
             "unit": "ms",
             "extra": "median of 5 runs: 101.003, 101.440, 101.550, 101.565, 102.379 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0f490f8c2631f418df89a0bea6961ac3cf66e769",
+          "message": "The keyboard goes to Show it again when the part it was in breaks (#10944) (#11001)\n\n* Failing test: one pane's drawing error takes the whole window down (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n* A drawing error takes down the pane, split or window it is in, and each can be shown again (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n* Pictures of the three stories of what stands where a part broke, in both engines (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n* The keyboard goes to Show it again where it was in what broke, and a nested split says part of the tab (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T17:04:34Z",
+          "tree_id": "26aed4c8ad0d57d2ca89910f513518306cc6fb3f",
+          "url": "https://github.com/purlis/purlis/commit/0f490f8c2631f418df89a0bea6961ac3cf66e769"
+        },
+        "date": 1798568307883,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.568948,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.556, 0.569, 0.573, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.226199,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.192, 16.199, 16.226, 16.271, 16.289 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5280605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.158, 101.008, 101.528, 101.878, 102.013 ms"
           }
         ]
       }
