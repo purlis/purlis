@@ -128,7 +128,7 @@ pub struct UsageDataQuestion {
     /// What a yes is a yes to.
     pub terms: UsageDataTerms,
     /// What a send holds, byte for byte, with made-up values: made by the code that makes a real
-    /// one, for every fact there is.
+    /// one, for every kind of fact there is.
     pub sample: String,
 }
 
@@ -152,13 +152,19 @@ fn question(
 }
 
 /// **The bytes `build` would send**, made as a real send's are: a device of its own, in a folder
-/// that goes again at once, says yes and records every fact there is. Its IDs are drawn for this
-/// and for nothing else, and nothing carries it.
+/// that goes again at once, says yes and records all that one device can say. Its IDs are drawn for
+/// this and for nothing else, and nothing carries it.
+///
+/// Steps of setting up go first, as they do on a real one: the first answered chat ends them. Each
+/// is told once, with the first reason it had.
 fn sample(build: &Build, now: Timestamp) -> std::io::Result<String> {
     let folder = tempfile::tempdir()?;
     let device = usagedata::open(folder.path(), Some(build.clone()), false)?;
     device.say_yes(&[], now).map_err(std::io::Error::other)?;
-    for &fact in Fact::ALL {
+    let (setting_up, after): (Vec<Fact>, Vec<Fact>) = Fact::ALL
+        .iter()
+        .partition(|fact| matches!(fact, Fact::SetupBlocked(_)));
+    for fact in setting_up.into_iter().chain(after) {
         device.record(fact, now)?;
     }
     device
@@ -397,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sample_is_the_recipients_own_body_of_every_fact_there_is() {
+    fn the_sample_is_the_recipients_own_body_of_every_kind_of_fact_once() {
         let build = build(TERMS);
         let asked = question(&build, Sends::NotAnswered, false, now()).expect("a question");
         assert_eq!(asked.terms.company, "Example Company");
@@ -405,8 +411,18 @@ mod tests {
         let body: serde_json::Value = serde_json::from_str(&asked.sample).expect("a body");
         let events: Vec<usagedata::Event> =
             serde_json::from_value(body["events"].clone()).expect("events");
-        let facts: Vec<Fact> = events.iter().map(|one| one.fact).collect();
-        assert_eq!(facts, Fact::ALL);
+        // A blocked step is one kind, whatever its reason.
+        let kind = |fact: &Fact| {
+            let mut said = serde_json::to_value(fact).expect("a fact");
+            said.as_object_mut().expect("an object").remove("reason");
+            said.to_string()
+        };
+        let mut shown: Vec<String> = events.iter().map(|one| kind(&one.fact)).collect();
+        shown.sort();
+        let mut every: Vec<String> = Fact::ALL.iter().map(kind).collect();
+        every.sort();
+        every.dedup();
+        assert_eq!(shown, every);
         assert_eq!(build.recipient.request(&events).body, asked.sample);
         for one in &events {
             assert_eq!(one.day.to_string(), "2026-12-28");
