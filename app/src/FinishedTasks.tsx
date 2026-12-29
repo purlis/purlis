@@ -65,7 +65,7 @@ export function finishedRows({
   tasks: readonly FinishedTask[];
   /** Takes these rows away, and forgets what their tasks said (#1520): their records stay.
    *  Answers why not, where the core refused (#10931). */
-  onClear: (ids: string[]) => Promise<string | undefined | void>;
+  onClear: (ids: string[]) => Promise<string | undefined>;
   /** Reopens one as an ordinary chat; answers why not, where it could not. */
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   /** A row was opened to read its report: a task that failed has then been looked at, and
@@ -133,7 +133,7 @@ const FinishedFold = memo(function FinishedFold({
 }: {
   session: number;
   folded: readonly FinishedTask[];
-  onClear: (ids: string[]) => Promise<string | undefined | void>;
+  onClear: (ids: string[]) => Promise<string | undefined>;
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   onChanges?: (task: FinishedTask) => void;
   onPress?: (offer: Offer) => void;
@@ -146,7 +146,7 @@ const FinishedFold = memo(function FinishedFold({
     setClearing(true);
     setRefused(undefined);
     void onClear(folded.map((task) => task.id))
-      .then((why) => setRefused(why ?? undefined))
+      .then(setRefused)
       .finally(() => setClearing(false));
   };
   return (
@@ -223,7 +223,7 @@ function FinishedRow({
   onPress,
 }: {
   task: FinishedTask;
-  onClear?: (ids: string[]) => Promise<string | undefined | void>;
+  onClear?: (ids: string[]) => Promise<string | undefined>;
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   onLook?: (task: FinishedTask) => void;
   onChanges?: (task: FinishedTask) => void;
@@ -259,15 +259,13 @@ function FinishedRow({
   const hover = [ended.join(" · "), firstLine(task.report), waits === null ? (used.said ?? "") : ""]
     .filter((one) => one !== "")
     .join("\n");
-  const doing = (what: Promise<string | undefined | void>) => {
+  const doing = (what: Promise<string | undefined>) => {
     setBusy(true);
     setRefused(undefined);
-    return what
-      .then((why) => setRefused(why ?? undefined))
-      .finally(() => {
-        setBusy(false);
-        setEnding(false);
-      });
+    return what.then(setRefused).finally(() => {
+      setBusy(false);
+      setEnding(false);
+    });
   };
   const reopen = () => {
     if (cannot !== undefined || busy) return;

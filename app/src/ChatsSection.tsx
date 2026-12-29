@@ -357,7 +357,7 @@ export function ChatsSection({
   /** Each chat's finished tasks, by its number (#1485). */
   finished?: ReadonlyMap<number, FinishedTask[]>;
   /** Clear finished: takes those rows away, and nothing else. */
-  onClearFinished?: (ids: string[]) => Promise<string | undefined | void>;
+  onClearFinished?: (ids: string[]) => Promise<string | undefined>;
   /** Reopens a finished task as an ordinary chat; answers why not, where it could not. */
   onReopen?: (task: FinishedTask) => Promise<string | undefined>;
   /**

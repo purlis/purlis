@@ -276,6 +276,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "the Doctor dialog's own refusal, and what its last Fix changed or why it was refused " +
       "(FX-1): inside the dialog, over the rows it changed",
   },
+  "EndingChat.tsx": {
+    count: 1,
+    why: ACTION + ": the end the core refused, in the End… dialog that asked for it (#10931)",
+  },
   "Explorer.tsx": {
     count: 3,
     why:
@@ -298,12 +302,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "FindBar.tsx": { count: 1, why: "the find bar's match count, a live value" },
   "FinishedTasks.tsx": {
-    count: 1,
+    count: 2,
     why:
       ACTION +
       ": a finished task that could not be reopened, on its row beside Reopen. The core's " +
       "sentence says why (its folder is gone, its harness named no conversation), and its " +
-      "report is still on the row to read (#1485)",
+      "report is still on the row to read (#1485); and why Clear finished was refused, on the " +
+      "row it was pressed on (#10931)",
   },
   "FirstRun.tsx": {
     count: 6,
@@ -669,14 +674,15 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "UnsavedWorkQuestion.tsx": { count: 1, why: ACTION },
   "SigningSetupDialog.tsx": {
-    count: 19,
+    count: 20,
     why:
       ACTION +
       ". Set up signing's own lines (#5628, #5629, #5631), inside its dialog: each step's progress " +
       "while it runs by itself (reading, making the key, asking GitHub for a code, adding the " +
       "key, the wait on GitHub's page, the watch for a key added by hand, the check), each " +
       "step's refusal in the core's or the forge's words, the Verified line, GitLab's wait for a " +
-      "first signed push, the by-hand step's key the Keychain wouldn't give (#5681), and the email " +
+      "first signed push, the by-hand step's key the Keychain wouldn't give (#5681) and why the forge could not be " +
+      "asked for its keys on I've added it (#10931), and the email " +
       "step's reading, its no-verified-email sentence and its refusal; its Try again, Check again, Use this email, Done and Cancel are the way out",
   },
   "SkillBudget.tsx": {

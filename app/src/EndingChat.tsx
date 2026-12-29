@@ -120,7 +120,7 @@ export function EndingChat({
   /** `stop` is the answer about the running persona chats: stop them, or keep them running.
    *  `keepDrafts` is the answer about its theme drafts, where it has any. Resolves to why the
    *  core refused, which is said here (#10931); once it ended, the caller takes the dialog away. */
-  onEnd: (stop: boolean, keepDrafts?: boolean) => void | Promise<string | undefined>;
+  onEnd: (stop: boolean, keepDrafts?: boolean) => Promise<string | undefined> | undefined;
   onSmartClose: (stop: boolean, keepDrafts?: boolean) => void;
   onCancel: () => void;
 }) {
@@ -139,9 +139,7 @@ export function EndingChat({
     setEnding(true);
     setRefused(undefined);
     return Promise.resolve(keepDrafts === undefined ? onEnd(stop) : onEnd(stop, keepDrafts))
-      .then((why) => {
-        if (typeof why === "string") setRefused(why);
-      })
+      .then(setRefused)
       .finally(() => setEnding(false));
   };
   // Not while the core is ending it: a refusal would land on a dialog nobody sees.

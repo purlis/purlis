@@ -541,7 +541,7 @@ describe("an action on an extension's row (charter-app#341)", () => {
   });
 
   it("runs once when it is pressed again while the first run is out (#10930)", async () => {
-    let answered = (_: ActionAnswer) => {};
+    let answered: (answer: ActionAnswer) => void = () => {};
     const running = new Promise<ActionAnswer>((resolve) => {
       answered = resolve;
     });

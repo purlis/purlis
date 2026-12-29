@@ -392,7 +392,7 @@ describe("the first task", () => {
   });
 
   it("opens one shell when Show its diff is pressed again while the first starts (#10930)", async () => {
-    let opened = (_: number) => {};
+    let opened: (session: number) => void = () => {};
     const starting = new Promise<number>((resolve) => {
       opened = resolve;
     });
