@@ -54,12 +54,19 @@ npm run window:count -- --scene busy --surface chats
 ```
 
 - Pictures land in `prototype/shots` (ignored by git), or in `--out`.
-- `--press "<selector>"` presses something first. `--squint` blurs. `--errors` prints the page's
+- `--surface chats` takes one surface alone (the names are in `shoot.mjs`). `--press "<selector>"`
+  presses something in it first. `--squint` blurs. `--errors` prints the page's
   errors.
 - It builds once into `prototype/dist` and uses that again. **After changing anything, or after a
   pull, add `--rebuild`** to `window:shoot`.
 - The browsers are Playwright's: `npx playwright install chromium webkit` if they are missing.
 - One browser is opened for a whole list, so ask for many pictures in one command.
+
+## What has been tried
+
+Every scene, in dark or light, and every Settings page in dark: Chromium on a Mac, with
+`window:shoot`. **Not tried: the server (`npm run window`), WebKit and Linux.** The sandbox this was built
+in allows no local port, and Playwright's WebKit does not start there.
 
 ## What it cannot show
 

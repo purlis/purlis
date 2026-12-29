@@ -102,7 +102,8 @@ export async function show(page, query = {}) {
       const now = globalThis.purlisPrototype.asked.length;
       const was = globalThis.__was ?? { count: -1, at: 0 };
       if (was.count !== now) globalThis.__was = { count: now, at: performance.now() };
-      return performance.now() - globalThis.__was.at > 1000;
+      // `live` never goes quiet: twenty seconds is enough of it.
+      return performance.now() - globalThis.__was.at > 1000 || performance.now() > 20_000;
     },
     undefined,
     { timeout: 45_000, polling: 100 },

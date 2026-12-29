@@ -62,7 +62,10 @@ colour. Each place after the first is one repeat.
 What counts:
 
 - An icon beside the word it stands for is one place, not two. So is a chosen row or card and its
-  own fill, mark or outline.
+  own fill, mark, outline and words, such as "Chosen here".
+- A place says a fact only if it **names** it. A sentence that explains a level ("This machine
+  only") does not repeat its name, a badge for who chose does not repeat what is chosen, and
+  a tab for a kind ("Workspace") does not repeat the name of one.
 - A list you choose from does not repeat the heading of the page it opened, whatever its row says.
 - A mark passed up to a parent row is a repeat when the row it came from is drawn too.
 - Count a repeat once for a kind of row, not once for each row.
@@ -132,7 +135,8 @@ only for `title-bar`, `rail`, `tabs`, `pane` and `status-bar`, which cannot be c
 3. Search or filter: a full-width field directly under the heading.
 4. Rows: 30 px high, one line each.
 5. The chosen row: the same fill and left mark as in the Repos panel.
-6. Numbers and dates: at the right end of the row, small and grey.
+6. Numbers and dates: at the right end of the row, small and grey. A group's own row counts as a
+   row, a filter chip does not.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -152,7 +156,8 @@ Before pressing each, write down what you expect from the picture alone, with no
 
 A guess is right when the thing that opens, moves or changes is the one you named. "Opens a menu"
 is right for ⋯, whatever is in the menu. The core here is invented, so an act may be asked for
-and not happen: when `asked` names the act you guessed, the guess is right.
+and not happen: when `asked` names the act you guessed, the guess is right. It stays right if
+something else happens too; write that down.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -228,7 +233,7 @@ piece is any drawn words: labels, placeholders, headings, sentences and counts w
 icons with no words, a piece you already have, and names and text a person or a chat wrote. If
 there are fewer than ten, take them all. A piece fails if any of these is true:
 
-- it holds one of these words with nothing **in this surface** that explains it: persona, forge,
+- it holds one of these words with no sentence **in this surface** that explains it (another choice beside it explains nothing): persona, forge,
   pool, vault, harness, runner, workspace, level, dispatch, sandbox, "part" or "ctx"
 - it is a button that acts, and does not start with a verb. Done, Cancel and a tab, choice, filter
   or link that names what it shows all pass
@@ -271,3 +276,18 @@ after it. Both look for the control inside the surface. The value is a Playwrigh
 
 Then the total out of 48, and the three lowest checks. **The low checks matter more than the
 total**: a surface with one 0 is not at the bar, whatever its total.
+
+## How close two readers were
+
+Two readers scored `chats` and `settings` (page `you.theme`) separately, on 2026-12-29.
+
+| | Judged checks the same | Largest difference | `chats`, of 48 | `settings`, of 48 |
+| --- | --- | --- | --- | --- |
+| First wording | 14 of 16 | 1 point | 22 and 21 | 31 and 30 |
+| Revised wording | 15 of 16 | 1 point | 22 and 22 | 28 and 27 |
+
+The other eight checks are counted by the script, so they are the same for everyone. The last
+difference was check 3 on `settings`; the rule that a place must **name** a fact was written
+after it, with the other choices the readers still had, and has not been read again. Both readers
+were Claude agents, not people. Scores from the two rounds do not compare: the wording and the
+script both changed.

@@ -3,7 +3,7 @@
 import "../.storybook/handed";
 import { themes } from "virtual:purlis-handed";
 import { invent } from "./core";
-import { idOf, chatsOf, rootOf, WORKSPACES } from "./world";
+import { chatsOf, rootOf, WORKSPACES } from "./world";
 import { SCENES } from "./scenes";
 
 const asked = new URLSearchParams(location.search);
@@ -25,13 +25,6 @@ const regions = Object.entries(sides).map(([id, side]) => ({
   collapsed: false,
   view: scene.views?.[id as keyof typeof sides],
 }));
-const folds = scene.unfolded
-  ? Object.fromEntries(
-      chatsOf(0, scene.size)
-        .slice(0, 48)
-        .map((one) => [idOf(0, one.chat.session), false]),
-    )
-  : undefined;
 Object.assign((globalThis as Record<string, unknown>).__CHARTER_AT_CREATION__ as object, {
   layout: {
     path: "layout.json",
@@ -40,7 +33,7 @@ Object.assign((globalThis as Record<string, unknown>).__CHARTER_AT_CREATION__ as
     document: {
       version: 2,
       regions,
-      projects: folds ? { [rootOf(0)]: { chats: { folds } } } : {},
+      projects: {},
     },
   },
   first: {
@@ -60,6 +53,12 @@ Object.assign((globalThis as Record<string, unknown>).__CHARTER_AT_CREATION__ as
   },
 });
 sessionStorage.clear();
+// As a reload of this window keeps them (`src/chatFolds.ts`): by session, false is unfolded.
+if (scene.unfolded)
+  sessionStorage.setItem(
+    `purlis.chats.folds:${rootOf(0)}`,
+    JSON.stringify(Object.fromEntries(chatsOf(0, scene.size).map((one) => [one.chat.session, false]))),
+  );
 invent(scene, light);
 await import("../src/main");
 if (settings !== null) {
