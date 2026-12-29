@@ -53,7 +53,8 @@ pub mod given;
 mod kept;
 
 pub use kept::{
-    DIR, began, began_here, keep_across_restarts, root, unknown_before, write_what_is_owed,
+    DIR, any_was_handed_one_not_masked, began, began_here, handed_one_not_masked,
+    keep_across_restarts, root, unknown_before, was_handed_one_not_masked, write_what_is_owed,
 };
 
 /// The shortest value remembered, in bytes.

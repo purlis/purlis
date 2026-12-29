@@ -2974,6 +2974,35 @@ fn a_report_reaches_the_chat_that_asked_at_its_next_turn_and_raises_no_needs_you
     );
 }
 
+/// A brief and a report are words of one chat given to another, so what the one may repeat that is not
+/// masked, the other may too. No other chat's reading changes.
+#[test]
+fn a_brief_and_a_report_carry_whether_a_chat_may_repeat_what_is_not_masked() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let may_repeat = |chat| held.chats().may_repeat_one_not_masked(chat);
+    let task = |name| {
+        let (child, _) = a_task_of_alpha(&held, &id, &tickets, asking, Some(name)).expect("opened");
+        child
+    };
+    let (first, second) = (task("first"), task("second"));
+    reports_back(&held, &id, &tickets, first, "Done.");
+    assert!(![asking, first, second].into_iter().any(may_repeat));
+
+    held.chats().handed_one_not_masked(second, None);
+    assert!(!may_repeat(asking), "nothing was given yet");
+    reports_back(&held, &id, &tickets, second, "Done.");
+
+    assert!(may_repeat(asking), "by the report");
+    let (handed, _) = hand_off(&held, &id, &tickets, asking, None).expect("opened");
+    assert!(may_repeat(handed), "by the brief");
+}
+
 #[test]
 fn a_chat_reports_once_and_a_prompt_afterwards_does_not_let_it_report_again() {
     let plane = Plane::new();

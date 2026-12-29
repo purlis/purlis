@@ -781,7 +781,10 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 })
             })
             .unwrap_or_else(no),
-        What::Output { of } => output(held, asker, *of).unwrap_or_else(no),
+        What::Output { of } => {
+            held.chats().hands_words_to(*of, asker, None);
+            output(held, asker, *of).unwrap_or_else(no)
+        }
         What::Close { of } => {
             let mut steps = CloseSteps::default();
             let answer = close(held, asker, *of, &mut steps).unwrap_or_else(no);
@@ -2679,6 +2682,7 @@ fn tell_numbered(
         text,
         instruction: number,
     };
+    held.chats().hands_words_to(asker, to, None);
     let file = dispatchtalk::leave(held.root(), to, &message).map_err(kept)?;
     held.tasks().ledger().landed(to, Landed::FollowUp);
     // One more message on the task's dispatch record (#1452), now that it is kept.
@@ -2750,6 +2754,8 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
     };
     let limits = limits_between(held, asker, sender);
     let sender_key = key(held, sender);
+    held.chats()
+        .hands_words_to(sender, asker, from.id.as_deref());
     {
         // One hold from "has it a question open" to "this is its question", so of two
         // questions sent at once one is asked and the other refused with nothing left behind.
@@ -2857,6 +2863,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
     let limits = limits_between(held, asker, to);
     // A reply to a command on a runner goes over its link: with that down, none reaches it.
     let link_down = held.chats().sessions().reconnecting().contains(&to);
+    held.chats().hands_words_to(asker, to, None);
     let (number, waits_in) = {
         // The hold the person's own answer is taken under ([`person_answers`]): of the two,
         // one is the answer and the other is told who gave it.

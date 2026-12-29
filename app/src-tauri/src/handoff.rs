@@ -998,6 +998,9 @@ pub(crate) fn deliver(
     // A waiting task's report of a fix ends nothing, and is the latest of several (#10641).
     let waits = !was_stopped && goes_on_waiting(held, chat, from);
     let again = waits || from.report == Owed::Again;
+    // The chat that asked reads it also where it is gone now and comes back.
+    held.chats()
+        .hands_words_to(chat, from.chat, from.id.as_deref());
     let kept = handback::leave_at(held.root(), whose, &report)
         .map_err(|why| format!("the report could not be kept ({why})"))?;
     // **Kept for a workspace because the chat that asked has gone**: a task's record says so,
@@ -2123,6 +2126,11 @@ fn start_on(
     if own && crate::stopping::refuses_a_start(held, opening.from.chat) {
         return Err(crate::stopping::STARTS_NOTHING.to_owned());
     }
+    // Its brief is the asking chat's words: by its number before it runs, and by its id once it has one.
+    let is_handed = |chat| {
+        held.chats().hands_words_to(opening.from.chat, chat, None);
+    };
+    is_handed(number);
     // No lock is held here: the deciding lock was let go before the start (#4415).
     let starts = || {
         crate::hostedsessions::a_dispatchs_start(|| held.chats().start_ready(&chat, &ready, size))
@@ -2132,6 +2140,7 @@ fn start_on(
     } else {
         starts()
     }?;
+    is_handed(session);
     // **The stop may have been pressed while this chat was starting** (#1448). The press reads
     // the lineage and records the stop in one hold, and this asks in the same hold: either the
     // press saw this chat and stops it with the rest, or this sees the stop and ends the chat

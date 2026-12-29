@@ -25,7 +25,7 @@ import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
 import { stateOf, stateSaid } from "./grouped";
 import type { Ask, Chat, Entry, EntryKind, Shown } from "./home";
-import { BeingRead, MAY_HOLD_A_SECRET, NotAnswered, OnTheComputer } from "./Reading";
+import { BeingRead, NotAnswered, OnTheComputer } from "./Reading";
 import { ago, chatSaid, oneLine, whole } from "./said";
 import type { NotRead, Stream, Talk } from "./talk";
 
@@ -222,7 +222,7 @@ function drawn({ at, kind }: Entry, around: Around): Drawn | undefined {
   if ("withheld" in kind)
     return note(
       "Not shown on a phone",
-      `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`,
+      "It may hold a secret that purlis can't mask. Open the chat on your computer to read it.",
     );
   return undefined;
 }

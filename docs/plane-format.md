@@ -2203,7 +2203,8 @@ and its tab says so (#3787).
   (1); `epoch`, 32 hex digits made anew where more is known or unknown than the file says;
   `unknown_before`, where there is one, the time in milliseconds since 1970 before which a chat may
   have drawn a value that is not here; `begun_since`, where there are any, the ids of the chats the app
-  saw begin since that time, the newest 4,096; `more_known`, true where the app knew
+  saw begin since that time, the newest 4,096; `not_masked`, where there are any, the ids of the chats
+  that were handed a value that is not here, the newest 4,096; `more_known`, true where the app knew
   more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
   digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
   tell, each with `closed` (true where it was), `bytes`, `whole`, `short` (a length to digests) and
@@ -2231,7 +2232,8 @@ and its tab says so (#3787).
   may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
   began, and as one from before where that cannot be told. While there is an `unknown_before`, a chat
-  that is not in `begun_since` is from before it whatever time its id has.
+  that is not in `begun_since` is from before it whatever time its id has. Of a chat in `not_masked`,
+  and of one that goes on from it, a phone is shown its asks as a mask and nothing else it may repeat.
 - **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
   sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
   rebuilt whole. A value still in its vault is learned again as it is next read. One changed or

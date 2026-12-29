@@ -85,6 +85,10 @@ const FROM_BEFORE_KEPT: usize = 256;
 /// The most chats kept by their ids as begun since something became unknown ([`Kept::begun_since`]).
 const BEGUN_SINCE_KEPT: usize = 4096;
 
+/// The most chats kept that were handed a value that is not masked ([`Kept::not_masked`]): past it
+/// the oldest goes first, and what came before is then unknown.
+const NOT_MASKED_KEPT: usize = 4096;
+
 /// The least time between two writes, but for the one as the app quits.
 const WRITTEN_EVERY: Duration = Duration::from_secs(1);
 
@@ -308,6 +312,8 @@ struct Kept {
     /// The chats the app saw begin since that time, by their ids, where there is one. Any other is
     /// from before it, whatever time its id has: a clock may have been set anew in between.
     begun_since: BTreeSet<String>,
+    /// The chats that were handed a value that is not masked, by their ids.
+    not_masked: BTreeSet<String>,
     /// Whether this process knows more than the file is to hold: what came before the next start
     /// is then unknown to it.
     more_known: bool,
@@ -325,6 +331,9 @@ struct File {
     /// The chats the app saw begin since that time.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     begun_since: BTreeSet<String>,
+    /// The chats that were handed a value that is not masked.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    not_masked: BTreeSet<String>,
     /// Whether the app knew more than is here as it wrote this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     more_known: bool,
@@ -520,6 +529,7 @@ impl Kept {
             values: Arc::default(),
             unknown_before: None,
             begun_since: BTreeSet::new(),
+            not_masked: BTreeSet::new(),
             more_known: false,
             owed: false,
         };
@@ -598,6 +608,7 @@ impl Kept {
         self.values = Arc::new(values);
         self.unknown_before = file.unknown_before;
         self.begun_since = file.begun_since;
+        self.not_masked = file.not_masked;
         self.on_disk = vec![file.epoch];
         self.behind = false;
         if let Some(now) = unknown_now {
@@ -612,6 +623,19 @@ impl Kept {
         self.begun_since.clear();
         self.behind = true;
         self.owed = true;
+    }
+
+    /// Chat `id` was handed a value that is not masked, at `now`. The file is behind until it says so,
+    /// as it is of a value learned.
+    fn handed_one_not_masked(&mut self, id: String, now: u64) {
+        if !self.not_masked.insert(id) {
+            return;
+        }
+        if self.not_masked.len() > NOT_MASKED_KEPT {
+            self.not_masked.pop_first();
+            self.is_unknown_before(now);
+        }
+        self.is_learned();
     }
 
     /// Chat `id` begins, which is kept while something from before is unknown. A file without it says
@@ -700,6 +724,7 @@ impl Kept {
             epoch: epoch.to_owned(),
             unknown_before: self.unknown_before,
             begun_since: self.begun_since.clone(),
+            not_masked: self.not_masked.clone(),
             more_known: self.more_known || left_out,
             values: self.values.iter().map(ValueLine::of).collect(),
             chats,
@@ -890,6 +915,8 @@ struct State {
     unwritten: bool,
     /// The chats that began in this process until the file is open, by their ids.
     began_here: BTreeSet<String>,
+    /// Those handed a value that is not masked until then, by their ids.
+    not_masked: BTreeSet<String>,
 }
 
 impl State {
@@ -900,7 +927,15 @@ impl State {
         dir: None,
         unwritten: false,
         began_here: BTreeSet::new(),
+        not_masked: BTreeSet::new(),
     };
+
+    /// The chats handed a value that is not masked, by their ids.
+    fn not_masked(&self) -> &BTreeSet<String> {
+        self.kept
+            .as_ref()
+            .map_or(&self.not_masked, |kept| &kept.not_masked)
+    }
 }
 
 static STATE: Mutex<State> = Mutex::new(State::NEW);
@@ -1004,6 +1039,9 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
         }
         for id in std::mem::take(&mut held.began_here) {
             kept.begins(id);
+        }
+        for id in std::mem::take(&mut held.not_masked) {
+            kept.handed_one_not_masked(id, now_ms());
         }
         held.kept = Some(kept);
     }
@@ -1132,6 +1170,34 @@ pub fn began(id: &str) -> Option<u64> {
         Some(_) => 0,
         None => at,
     })
+}
+
+/// **Chat `id` was handed a value that is not masked**: from now on, and after a restart, no phone
+/// reads what it may repeat ([`was_handed_one_not_masked`]). Kept once this returns, as a value
+/// learned is.
+pub fn handed_one_not_masked(id: &str) {
+    {
+        let mut held = state();
+        if let Some(kept) = held.kept.as_mut() {
+            kept.handed_one_not_masked(id.to_owned(), now_ms());
+            BEHIND.notify_all();
+        } else if held.not_masked.insert(id.to_owned())
+            && let Some(dir) = &held.dir
+        {
+            mark_unwritten(dir);
+        }
+    }
+    settles();
+}
+
+/// Whether chat `id` was handed a value that is not masked ([`handed_one_not_masked`]).
+pub fn was_handed_one_not_masked(id: &str) -> bool {
+    state().not_masked().contains(id)
+}
+
+/// Whether any chat was ([`was_handed_one_not_masked`]).
+pub fn any_was_handed_one_not_masked() -> bool {
+    !state().not_masked().is_empty()
 }
 
 /// `change` made to what is kept, and the writer told; `None` where the file is not open.

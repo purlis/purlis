@@ -48,13 +48,10 @@ export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLar
       role="status"
       variant="panel"
       headline={`The ${what} can't be shown on a phone`}
-      body={`${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`}
+      body="Open the chat on your computer to read it."
     />
   );
 }
-
-/** Why the home keeps something to itself. */
-export const MAY_HOLD_A_SECRET = "It may hold a secret that purlis can't mask.";
 
 type Got<T> = { from: () => Promise<Read<T>>; tries: number; read?: Read<T> };
 
