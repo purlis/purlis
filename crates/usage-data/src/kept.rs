@@ -23,6 +23,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use crate::counted::Day;
 use crate::fact::Event;
 use crate::recipient::Terms;
 
@@ -160,6 +161,16 @@ impl Entry<Event> {
     }
 }
 
+impl Entry<Day> {
+    /// The day it counts, if it says.
+    pub fn day(&self) -> Option<Date> {
+        match self {
+            Entry::Whole(counting) => Some(counting.day),
+            Entry::Newer(found) => found.get("day")?.as_str()?.parse().ok(),
+        }
+    }
+}
+
 impl Entry<Sent> {
     /// The send, as far as this build can show it.
     pub fn shown(self) -> Option<Sent> {
@@ -196,6 +207,13 @@ pub(crate) struct Kept {
     /// When a send in the list or a previous ID was first found too old, while one is. It is
     /// deleted only once it has been so for a day, so that a wrong clock deletes nothing.
     pub old_since: Option<Timestamp>,
+    /// The day that is being counted, until it is over. Its counts go with it.
+    pub counting: Option<Entry<Day>>,
+    /// The last day that was counted to its end. No day up to it is counted again.
+    pub counted: Option<Date>,
+    /// When the clock was first found to be behind the day last counted, while it is. Which of the
+    /// two days is wrong is known a day later.
+    pub counted_ahead_since: Option<Timestamp>,
     /// Fields a newer build wrote.
     #[serde(flatten)]
     pub other: Map<String, Value>,

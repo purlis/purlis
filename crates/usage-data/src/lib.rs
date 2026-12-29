@@ -22,6 +22,8 @@
 //! - **A blocked setup step is told only while the person sets up**: until this device's first chat
 //!   is answered, or is noted as passed. So someone who has used purlis for months does not look
 //!   like someone who is stuck in setting it up (#10710).
+//! - **A day the person used purlis leaves as one summary**, once it is over ([`counted`]): in
+//!   ranges, and never twice, whatever restarts or changes of the clock come between (#10711).
 //! - **The ID is random, made on the yes, and replaced after 13 months.** The one replaced is kept
 //!   for as long as what was sent under it can exist, so the person can ask for that to be
 //!   deleted; it is never sent. **No send holds two IDs, and no event is sent under one and then
@@ -41,6 +43,7 @@
 //!   behind the day the ID was made records and sends nothing.
 //! - **What a newer build wrote is kept**, and is sent by none that would lose some of it.
 
+mod counted;
 pub mod fact;
 mod kept;
 pub mod recipient;
@@ -60,13 +63,14 @@ use serde_json::Map;
 use uuid::Uuid;
 
 pub use fact::{
-    About, AgentReason, Blocked, Channel, CreateProjectReason, Device, Event, Fact,
-    GetProjectReason, GitReason, LocalProjectReason, Milestone, Os, SignInReason, StartChatReason,
-    Version,
+    About, Agent, AgentReason, Blocked, Channel, CreateProjectReason, DailySummary, Device, Event,
+    Fact, Feature, GetProjectReason, GitReason, Happened, LocalProjectReason, Milestone, Os, Range,
+    SignInReason, StartChatReason, Thing, Used, Version,
 };
 pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent};
 pub use recipient::{Carried, Carrier, Recipient, Request, Terms};
 
+use counted::Counts;
 use kept::{DeviceId, Entry, Kept, Previous, SentList};
 
 /// How long an ID is used.
@@ -259,6 +263,7 @@ impl UsageData {
                 }),
                 once: was.once,
                 last_send: was.last_send,
+                counted: was.counted,
                 ..Kept::default()
             },
         )?;
@@ -288,6 +293,12 @@ impl UsageData {
     /// stands, nor a second time where it is told once, nor where it is of setting up and that is
     /// over.
     pub fn record(&self, fact: Fact, now: Timestamp) -> io::Result<bool> {
+        let happened = match fact {
+            Fact::PersonActed => return self.count(Counts::Active, now),
+            Fact::Used(used) => return self.count(Counts::Used(used), now),
+            Fact::Milestone { milestone } => Happened::Milestone { milestone },
+            Fact::SetupBlocked(blocked) => Happened::SetupBlocked(blocked),
+        };
         let was_awake = self.was_awake(now);
         let kept = self.change_if_it_sends(
             |kept, build| {
@@ -312,19 +323,7 @@ impl UsageData {
                 {
                     return Ok(false);
                 }
-                kept.waiting.push(Entry::Whole(Event {
-                    event_id: self.random_id()?,
-                    fact,
-                    day: day(now),
-                    id,
-                    format: fact::FORMAT,
-                    about: build.about,
-                }));
-                if none_of_ours && kept.send_at.is_some_and(|due| due <= now) {
-                    // Came due with nothing to send, so it is not this fact's time.
-                    kept.send_at = None;
-                }
-                self.schedule(kept, now)?;
+                self.wait(kept, build, id, happened, day(now), now)?;
                 Ok(true)
             },
             now,
@@ -337,6 +336,59 @@ impl UsageData {
         Ok(kept.unwrap_or(false))
     }
 
+    /// Counts one use on its day. A fact that is only counted leaves what [`UsageData::record`] keeps
+    /// of sleep as it is: the next look finds it out for itself.
+    fn count(&self, counts: Counts, now: Timestamp) -> io::Result<bool> {
+        self.change_if_it_sends(
+            |kept, build| {
+                if is_behind(kept, day(now)) {
+                    return Ok(false);
+                }
+                self.end_the_day(kept, build, now)?;
+                Ok(counted::count(kept, counts, day(now)))
+            },
+            now,
+        )
+        .map(|counted| counted.unwrap_or(false))
+    }
+
+    /// Has the summary of the day being counted wait to be sent, where that day is over and was
+    /// active. Its counts are gone from the device either way.
+    fn end_the_day(&self, kept: &mut Kept, build: &Build, now: Timestamp) -> io::Result<()> {
+        let Some(DeviceId { id, .. }) = kept.id else {
+            return Ok(());
+        };
+        if let Some((day, summary)) = counted::take_over(kept, day(now)) {
+            self.wait(kept, build, id, Happened::DailySummary(summary), day, now)?;
+        }
+        Ok(())
+    }
+
+    /// Has what `happened` on `day` wait for the next send.
+    fn wait(
+        &self,
+        kept: &mut Kept,
+        build: &Build,
+        id: Uuid,
+        happened: Happened,
+        day: Date,
+        now: Timestamp,
+    ) -> io::Result<()> {
+        if can_send(kept).is_empty() && kept.send_at.is_some_and(|due| due <= now) {
+            // Came due with nothing to send, so it is not this one's time.
+            kept.send_at = None;
+        }
+        kept.waiting.push(Entry::Whole(Event {
+            event_id: self.random_id()?,
+            happened,
+            day,
+            id,
+            format: fact::FORMAT,
+            about: build.about,
+        }));
+        self.schedule(kept, now)
+    }
+
     /// **Sends what waits, if a send is due**, by `carrier`, and answers what came of it. To be
     /// called every [`LOOK_EVERY`], off any thread that something waits on: it blocks for as long
     /// as the carrier does, holding nothing. So a no given meanwhile is kept at once, and does not
@@ -346,6 +398,9 @@ impl UsageData {
         self.forget_old(now)?;
         let due = self.change_if_it_sends(
             |kept, build| {
+                if !is_behind(kept, day(now)) {
+                    self.end_the_day(kept, build, now)?;
+                }
                 if !self.is_due(kept, was_awake, now)? {
                     return Ok(None);
                 }
@@ -633,6 +688,7 @@ impl UsageData {
                     held.ahead_since = None;
                 }
             }
+            counted::believe_the_clock(kept, today, now);
             // Again, now that it is known which days are to come.
             drop_waited(kept, today);
             if kept
@@ -725,6 +781,7 @@ fn retire(kept: &mut Kept) {
         });
     }
     kept.waiting.clear();
+    kept.counting = None;
     kept.send_at = None;
 }
 
@@ -753,7 +810,7 @@ fn is_behind(kept: &Kept, today: Date) -> bool {
 }
 
 /// Drops each event that has waited its days, or that a wrong clock put on a day to come, unless it
-/// is this clock that is wrong. One that says no day has none it could be kept until.
+/// is this clock that is wrong; and the counts of a day whose summary would have waited its days. One that says no day has none it could be kept until.
 fn drop_waited(kept: &mut Kept, today: Date) {
     let behind = is_behind(kept, today);
     let oldest = today.saturating_sub(DAYS_WAITING.days());
@@ -761,6 +818,8 @@ fn drop_waited(kept: &mut Kept, today: Date) {
         one.day()
             .is_some_and(|happened| oldest < happened && (behind || happened <= today))
     });
+    kept.counting
+        .take_if(|counting| counting.day().is_none_or(|day| day <= oldest));
 }
 
 /// Whether nothing sent under it can be left at the service.
