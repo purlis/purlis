@@ -372,3 +372,111 @@ fn a_native_host_is_reached_another_way_and_keeps_its_runner_and_profiles() {
     assert_eq!(read.profiles(), Some(["work".to_owned()].as_slice()));
     assert_eq!(host_runners(config.path()).unwrap(), [kept]);
 }
+
+/// A config home keeping the native SSH host `box`, and its runner.
+fn a_machine_with_box() -> (tempfile::TempDir, HostKept) {
+    let config = tempfile::tempdir().unwrap();
+    let kept = a_runner("box");
+    keep(config.path(), &a_pool("box"), &kept).unwrap();
+    (config, kept)
+}
+
+/// #10847: a native host holds the limits any pool has, set, read back from the file and reset.
+#[test]
+fn a_native_hosts_limit_is_set_read_back_and_reset() {
+    use super::super::{chosen_limits_of, limits_held_of, set_pool_limit};
+    use crate::poollimits::LimitId::{CodeSendTime, CodeSize};
+    crate::unsteered!();
+    let (machine, _) = a_machine_with_box();
+    let config = machine.path();
+    let in_force = |id| chosen_limits_of(config, "box").unwrap().in_force(id);
+
+    set_pool_limit(config, "box", CodeSize, Some(1472)).unwrap();
+    set_pool_limit(config, "box", CodeSendTime, Some(20)).unwrap();
+    assert_eq!((in_force(CodeSize), in_force(CodeSendTime)), (1472, 20));
+
+    set_pool_limit(config, "box", CodeSize, None).unwrap();
+    let held = limits_held_of(config, "box").unwrap();
+    assert_eq!(held.chosen.get(CodeSize), None);
+    assert_eq!(held.chosen.get(CodeSendTime), Some(20));
+}
+
+/// #10847: a native host has no runner purlis makes and is claimed from no cluster, so it takes no
+/// limit of either, and says why in words of its own.
+#[test]
+fn a_native_host_refuses_the_limits_only_another_kind_of_pool_has() {
+    use super::super::{limits_held_of, set_pool_limit};
+    use crate::poollimits::LimitId::{Cpus, Memory, VouchWait};
+    crate::unsteered!();
+    let (machine, _) = a_machine_with_box();
+    for (id, value) in [(Cpus, 1500), (Memory, 8192), (VouchWait, 10)] {
+        let why = set_pool_limit(machine.path(), "box", id, Some(value))
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(id.limit().plain), "{why}");
+        assert!(why.contains("box is a machine without Docker"), "{why}");
+        let held = limits_held_of(machine.path(), "box").unwrap();
+        assert_eq!(held.chosen.get(id), None, "{why}");
+    }
+}
+
+/// #10847, as #4381 on the other kinds: a limit's bad value costs that limit alone, stays as it
+/// was typed, and goes once the limit is set or reset.
+#[test]
+fn a_native_hosts_bad_value_in_the_file_costs_that_limit_alone() {
+    use super::super::{limits_held_of, set_pool_limit};
+    use crate::poollimits::LimitId::{CodeSendTime, CodeSize};
+    crate::unsteered!();
+    let (machine, kept) = a_machine_with_box();
+    let config = machine.path();
+    let path = crate::machine::dir(config).join(crate::machine::RUNNERS_FILE);
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    file["pools"][0]["codeSize"] = "lots".into();
+    file["pools"][0]["codeSendTime"] = 20.into();
+    std::fs::write(&path, file.to_string()).unwrap();
+
+    let held = limits_held_of(config, "box").unwrap();
+    assert_eq!(held.chosen.get(CodeSendTime), Some(20));
+    assert_eq!(held.refused.len(), 1);
+    assert_eq!(held.refused[0].limit, CodeSize);
+    assert_eq!(host_runners(config).unwrap(), [kept]);
+
+    // Another limit's save writes the bad value back as it was typed.
+    set_pool_limit(config, "box", CodeSendTime, Some(30)).unwrap();
+    assert_eq!(limits_held_of(config, "box").unwrap().refused.len(), 1);
+    set_pool_limit(config, "box", CodeSize, None).unwrap();
+    assert!(limits_held_of(config, "box").unwrap().refused.is_empty());
+}
+
+/// #10847: the machine's new address (#10265) and a new version there (#10269) leave the limits
+/// the person set as they are.
+#[test]
+fn a_native_hosts_limits_stay_as_it_is_reached_another_way_or_updated() {
+    use super::super::{chosen_limits_of, set_pool_limit};
+    use crate::poollimits::LimitId::CodeSize;
+    crate::unsteered!();
+    let (machine, kept) = a_machine_with_box();
+    let config = machine.path();
+    set_pool_limit(config, "box", CodeSize, Some(1472)).unwrap();
+
+    let route = Route::parse("ssh://ada@10.0.0.7").unwrap();
+    let moved = a_pool("box").reached_by(route, a_host_key()).unwrap();
+    reach_at(config, &moved, &kept).unwrap();
+    move_to(config, &kept, &at_version(&kept, "1.2.4")).unwrap();
+
+    let chosen = chosen_limits_of(config, "box").unwrap();
+    assert_eq!(chosen.get(CodeSize), Some(1472));
+}
+
+/// #10847: the link to a native host leaves this machine, as a remote Docker pool's does.
+#[test]
+fn a_native_hosts_link_leaves_this_machine() {
+    crate::unsteered!();
+    let (machine, _) = a_machine_with_box();
+    let bearing = super::super::bearing(machine.path(), "box", "box").unwrap();
+    assert!(super::super::leaves_this_machine(bearing.pool));
+    for on_this_machine in ["docker", "none", "unknown"] {
+        assert!(!super::super::leaves_this_machine(on_this_machine));
+    }
+}

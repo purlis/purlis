@@ -62,6 +62,14 @@ struct Reading {
     pressure: Pressure,
 }
 
+/// **A filesystem under pressure**, and the workspaces with a folder on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pressed {
+    pub device: u64,
+    pub pressure: Pressure,
+    pub workspaces: BTreeSet<String>,
+}
+
 /// **What the read model shows of the disks** (design §7.1): one [`Disk`] per filesystem
 /// holding folders, by mount, and each workspace's disk notices.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -254,6 +262,24 @@ impl Disks {
                 .get(device)
                 .is_some_and(|read| read.pressure.is_on())
         })
+    }
+
+    /// **Each filesystem under pressure** (D4.2, #8207), as last read.
+    pub fn pressed(&self) -> Vec<Pressed> {
+        self.read
+            .iter()
+            .filter(|(_, read)| read.pressure.is_on())
+            .map(|(device, read)| Pressed {
+                device: *device,
+                pressure: read.pressure.clone(),
+                workspaces: self
+                    .placed
+                    .iter()
+                    .filter(|(_, on)| *on == device)
+                    .map(|(folder, _)| folder.ws.clone())
+                    .collect(),
+            })
+            .collect()
     }
 
     /// **What the read model shows**: each filesystem read, by mount, and each workspace's

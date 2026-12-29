@@ -6558,9 +6558,10 @@ export const commands = {
 	 *  to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
 	 *  request from that branch says `Closes #12` in its block, once.
 	 * 
-	 *  On a blocking thread: it pushes, and opens or updates each member's request.
+	 *  On a blocking thread: it pushes, and opens or updates each member's request. `waiting` is told
+	 *  what each step waits for (#10977): on a busy machine or a slow network one can take minutes.
 	 */
-	changePush: (plane: PlaneId, workspace: string, change: string, confirmed: PushDestination[]) => typedError<string[], string>(__TAURI_INVOKE("change_push", { plane, workspace, change, confirmed })),
+	changePush: (plane: PlaneId, workspace: string, change: string, confirmed: PushDestination[], waiting: Channel<PressWaits>) => typedError<string[], string>(__TAURI_INVOKE("change_push", { plane, workspace, change, confirmed, waiting })),
 	/**
 	 *  What Land would do to `repo` of `change`: every gate taken, and the request, the head its
 	 *  checks passed at and how it lands named, or the gate's refusal. Merges nothing.
@@ -8937,6 +8938,17 @@ export type ByHand = {
 	cwd: string | null,
 };
 
+/**  What became of a merge carried without the person (#10662). */
+export type CarriedEnding = 
+/**  The forge merged it. */
+{ is: "merged" } | 
+/**  The forge put it in its merge queue. */
+{ is: "queued" } | 
+/**  The forge refused it, for this reason: its own words, as data. */
+{ is: "refused"; reason: string } | 
+/**  The forge did not answer. It may have merged. */
+{ is: "no-answer" };
+
 /**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
 export type CarriedMerge = {
 	/**  Its repo's path on its forge, `owner/repo`. */
@@ -8949,6 +8961,8 @@ export type CarriedMerge = {
 	vouched: boolean,
 	/**  The number of the chat that vouched, while it is open here. */
 	voucher: number | null,
+	/**  What became of it; `null` until the forge's answer is recorded. */
+	ending: CarriedEnding | null,
 };
 
 /**
@@ -9959,6 +9973,8 @@ export type ClearedBecause =
 "pressure" | 
 /**  Its commits reached its base, and something keeps the folder. */
 "reached_base" | 
+/**  Every chat known to have worked in the folder ended (#10748). */
+"chat_ended" | 
 /**  The person's **Clear build outputs**. */
 "you";
 
@@ -14562,6 +14578,18 @@ export type MergeShown = {
 	 *  them through here.
 	 */
 	unaccepted: boolean,
+	/**
+	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
+	 *  first. None where `guards.merge` alone holds it.
+	 */
+	reason: string | null,
+	/**
+	 *  **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
+	 *  sentence names it.
+	 */
+	owner: string | null,
+	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
+	vouch: VouchShown | null,
 };
 
 /**  **How the merge watch stands** (design §4.3). */
@@ -15423,6 +15451,11 @@ export type OpenChat = {
 	beside?: number | null,
 	/**  The conversation it was resumed by, where it was. The UI says which happened. */
 	resumed: string | null,
+	/**
+	 *  The requests its tasks opened that are still open as far as purlis knows, where it was
+	 *  resumed or came back at a launch (#10653). `null` where there is none.
+	 */
+	requests_open?: RequestOpen[] | null,
 	/**  Why it is a new chat rather than the one it was, where it is. */
 	fresh: string | null,
 	/**
@@ -16766,7 +16799,8 @@ export type PlaneSaving = {
 	toResolve?: string | null,
 	/**
 	 *  What git is stopped part-way in, by kind: `merge`, `rebase`, `am`, `cherry-pick`,
-	 *  `revert`, `bisect`, or `conflicts` for unmerged files alone; `null` when it is not.
+	 *  `revert`, `sequence` (a cherry-pick or a revert, not known which), `bisect`, or
+	 *  `conflicts` for unmerged files alone; `null` when it is not.
 	 */
 	stoppedBy?: string | null,
 	/**
@@ -18245,6 +18279,12 @@ export type PresetsChanged = {
 
 /**  A press on a login's notice. */
 export type Press = "once" | "chat" | "always" | "keep";
+
+/**  What a running press waits for now (#10977), as the window says it: "Waiting for git…". */
+export type PressWaits = {
+	/**  `git`, or the forge by its name. */
+	on: string,
+};
 
 /**  What a press answered. */
 export type Pressed = 
@@ -19728,6 +19768,16 @@ export type ReposModelChanged = {
 	 *  event carries them, and every other window's is empty.
 	 */
 	acts: ActResult[],
+};
+
+/**
+ *  A request a task of a chat opened, still open as far as purlis knows: what the window says of
+ *  a chat that came back.
+ */
+export type RequestOpen = {
+	/**  The repo it is of, by its folder in the workspace, where the dispatch says one. */
+	repo: string | null,
+	request: number,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -25019,7 +25069,9 @@ export type UpdateKind =
  *  A merge the person pressed went into another base than the ask's, or its base could not
  *  be read after (#9463).
  */
-"merge-to-check";
+"merge-to-check" | 
+/**  A merge a chat made without the person's press, and what the forge answered (#10662). */
+"merge-carried";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {
@@ -25447,6 +25499,17 @@ export type ViewTab = {
 	 */
 	split?: number | null,
 };
+
+/**  **What the chats said of a held merge's head** (#10656), as its row says it. */
+export type VouchShown = 
+/**  `chat` vouched, as a sentence names it, and none said not ready. */
+{ said: "ready"; chat: string } | 
+/**  `chat` said not ready, as a sentence names it. */
+{ said: "not-ready"; chat: string } | 
+/**  No chat vouched for this head. */
+{ said: "nobody" } | 
+/**  The record can't be read, from `line` on, or at all. */
+{ said: "unread"; path: string; line: number | null };
 
 /**
  *  What a waiting task's dispatch record says of its wait, as its row and its Update say it

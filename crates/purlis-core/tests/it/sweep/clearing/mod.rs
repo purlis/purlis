@@ -44,6 +44,7 @@ mod a_clearing_writes_one_removed_line_per_folder_with_no_restore;
 mod a_failed_clearing_rename_is_refused_with_its_fail_why_and_the_rest_go;
 mod a_folder_a_chat_uses_keeps_its_build_outputs;
 mod a_link_planted_as_target_is_refused_and_the_claim_is_unchanged;
+mod a_run_clears_what_it_read;
 mod a_running_build_keeps_target_past_the_hour;
 mod build_outputs_stay_inside_the_folder;
 mod build_outputs_used_in_the_last_hour_are_kept;
@@ -178,6 +179,7 @@ pub fn standing(at: &Path, builds: bool) -> OpenNow {
             id: Some(CHAT.to_owned()),
             at: at.to_path_buf(),
             builds,
+            idle_since: None,
         }],
     }
 }

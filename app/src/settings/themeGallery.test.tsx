@@ -247,7 +247,7 @@ function Row({ setting }: { setting: LiveSetting }) {
       <span id={`${setting.id}-label`}>{setting.label}</span>
       {control({ id: setting.id, labelledBy: `${setting.id}-label` })}
       {reset && (
-        <button type="button" disabled={reset.disabled} onClick={reset.onReset}>
+        <button type="button" disabled={reset.nothing} onClick={reset.onReset}>
           {reset.label}
         </button>
       )}

@@ -480,7 +480,7 @@ no list of roles or classes to let one through.
   A status item takes `pending` and `unavailable` too, and a card button `unavailable`.
   `purlis/button-at-work` refuses `aria-busy`, `aria-disabled` and a busy `isDisabled` by hand on
   all of them in every file, a busy `isDisabled` in a dialog's `main`, `alternative` or `cancel`
-  (#9835; a `cancel` says `unavailable`), a component's own `disabled` handed on to `isDisabled`,
+  (#9835; a `cancel` says `unavailable`), a `disabled` a function was given handed on to `isDisabled` (`props.disabled`, `disabled || x`),
   and a one-word button's `pendingSays`.
 - **Stories hold it** (`Button.stories.tsx`, `docs/component-stories.md`): each variant, size and
   state, Allow beside Keep blocked, a row of one size, the icon buttons and a toggle, each walked

@@ -18,6 +18,7 @@ import { needSays } from "./chatState";
 import { mergePressed } from "./asks";
 import { refusedWord } from "./copy";
 import { KEPT_FOR_MS } from "./inboxRules";
+import { kindOfUpdate } from "./InboxRow";
 import {
   INBOX_UPDATE_KEPT,
   KIND_SAID,
@@ -174,6 +175,27 @@ describe("each source, said as updates", () => {
     expect(said.map((one) => [one.session, one.says])).toEqual([
       [1, "Resumed its conversation"],
       [2, "Came back as a new chat: its conversation was gone"],
+    ]);
+  });
+
+  it("names the requests a chat that came back left open, and where the person merges them", () => {
+    const chat = (session: number, requests: { repo: string | null; request: number }[]) =>
+      ({
+        session,
+        name: `chat ${session}`,
+        resumed: "conv-1",
+        fresh: null,
+        requests_open: requests,
+      }) as unknown as OpenChat;
+    const app = (request: number) => ({ repo: "app", request });
+    const said = resumeUpdates(
+      [chat(1, [app(12)]), chat(2, [app(15), app(12)]), chat(3, [{ repo: null, request: 4 }])],
+      NOW,
+    );
+    expect(said.map((one) => one.says)).toEqual([
+      "Resumed its conversation. Its tasks opened request 12 of app: merge it in the Review tab",
+      "Resumed its conversation. Its tasks opened requests 12 and 15 of app: merge them in the Review tab",
+      "Resumed its conversation. Its tasks opened request 4: merge it in the Review tab",
     ]);
   });
 
@@ -567,6 +589,12 @@ describe("noting, keeping and settling (#1693)", () => {
     );
     expect(KIND_SAID["merge-to-check"]).toBe("Check a merge");
     expect(fromOf("merge-to-check")).toBe("mine");
+  });
+
+  it("lists a merge carried without the person's press From your chats, and marks no trouble (#10662)", () => {
+    expect(KIND_SAID["merge-carried"]).toBe("Merged without your press");
+    expect(fromOf("merge-carried")).toBe("mine");
+    expect(kindOfUpdate("merge-carried")).toBe("update");
   });
 
   it("reads again in every window of the project once the app kept an update (#9491)", async () => {

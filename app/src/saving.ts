@@ -61,19 +61,27 @@ export function askSavingTab(plane: string): void {
  *  in one place. */
 export const UPDATE_ASKED = "charter-update-asked";
 
+/** What an asker is given once its Update runs: the update, which settles as it answers. */
+type Follow = (update: Promise<void>) => void;
+
 /** The projects whose Update was asked and not yet taken: an ask outlives the moment it takes
  *  the Saving tab to open. */
-const updatesAsked = new Set<string>();
+const updatesAsked = new Map<string, Follow>();
 
-/** Ask the Saving view of the project `plane` to update it from its remote. */
-export function askUpdate(plane: string): void {
-  updatesAsked.add(plane);
+/** Ask the Saving view of the project `plane` to update it from its remote. `follow` is given the
+ *  update as the view starts it, so the button that asked says it works while one runs, and never
+ *  for an ask no view took. */
+export function askUpdate(plane: string, follow: Follow): void {
+  updatesAsked.set(plane, follow);
   window.dispatchEvent(new CustomEvent<{ plane: string }>(UPDATE_ASKED, { detail: { plane } }));
 }
 
-/** Whether an Update was asked of `plane` and not yet taken, taking it: asked once, run once. */
-export function takeUpdateAsk(plane: string): boolean {
-  return updatesAsked.delete(plane);
+/** The Update asked of `plane` and not yet taken, taking it: asked once, run once. What it gives
+ *  back is told of the update it starts. */
+export function takeUpdateAsk(plane: string): Follow | undefined {
+  const follow = updatesAsked.get(plane);
+  updatesAsked.delete(plane);
+  return follow;
 }
 
 /** Say that a save of some project finished. */

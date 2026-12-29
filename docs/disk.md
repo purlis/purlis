@@ -74,8 +74,17 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
   `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
-  using, a build in progress, and anything outside the folder. **Nothing calls it yet**: the Mac's
-  clearing is #8207, a runner's #10748.
+  using, a build in progress, and anything outside the folder. The sweeper calls it on the Mac, and
+  a runner's session host on a runner (below).
+- Which folders' build outputs may go, in what order, and until when, is one pure function
+  (`sweep/order.rs`), for the Mac and a runner. Both also read when an output was last used in one
+  way, as deep in a `target/` as a build writes.
+- **The sweeper clears build outputs by itself** (#8207, `sweep/clearing/run.rs`): under the floor
+  now, and when the disk is low or the folder's commits reached their base once the person has said
+  yes (#8194, not built). One disk and one folder at a time: commits on their base, then the longest
+  unused, then the largest. An ended chat's outputs count as an idle one's until #10749. It waits
+  until this computer's clock has been steady for half an hour. A chat standing in a folder cleared
+  for low disk is told at its next turn.
 
 **On a runner**
 
@@ -87,10 +96,16 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).
-- **Nothing removes an ended chat's folder or its build outputs.**
+- A runner's session host clears its chats' build outputs by itself, with no desktop linked
+  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's once they are unused
+  for an hour, and while the disk is low the longest unused first. It looks as it starts and then
+  every minute, or every two while the disk is low. Only the project copies in purlis's data home
+  are read. After an update, chats that ended under the older version's host count as open and idle,
+  so their outputs go only while the disk is low.
+- **Nothing removes an ended chat's folder** (#10328).
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
-nothing looks for it.
+nothing looked for it.
 
 ## Decisions
 

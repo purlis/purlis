@@ -59,6 +59,9 @@ const HOLD: Shown = {
       ruleset_why: null,
       lock_changed: false,
       unaccepted: false,
+      reason: null,
+      owner: null,
+      vouch: null,
       look: "viewed",
       approved_by: null,
       since_viewed: null,
@@ -166,32 +169,40 @@ const working = () =>
 
 describe("the words of a held merge's press follow what is under way (#10789)", () => {
   it.each([
-    ["on the chat's pane", HOLD, "Merge", "Merging…"],
-    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing…"],
-    ["on its row in Asks", HOLD, "Merge", "Merging…"],
-    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing…"],
-    ["on the chat's pane, whatever its label", RELABELLED, "Queue it", "Enqueueing…"],
-  ])("%s, %#: Checking… while it is read again, then the act", async (where, ask, label, doing) => {
-    const user = userEvent.setup();
-    const core = phasedCore(ask);
-    if (where === "on its row in Asks") {
-      render(<Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />);
-      await user.click(screen.getByRole("button", { name: /^Answer/ }));
-    } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
-    await screen.findByRole("button", { name: label });
-    await settled();
-    await user.click(screen.getByRole("button", { name: label }));
-    await waitFor(() => expect(working()).toHaveLength(1));
-    await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking…$/));
+    ["on the chat's pane", HOLD, "Merge", "Merging on the forge…"],
+    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing on the forge…"],
+    ["on its row in Asks", HOLD, "Merge", "Merging on the forge…"],
+    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing on the forge…"],
+    ["on the chat's pane, whatever its label", RELABELLED, "Queue it", "Enqueueing on the forge…"],
+  ])(
+    "%s, %#: Checking with the forge… while it is read again, then the act",
+    async (where, ask, label, doing) => {
+      const user = userEvent.setup();
+      const core = phasedCore(ask);
+      if (where === "on its row in Asks") {
+        render(
+          <Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />,
+        );
+        await user.click(screen.getByRole("button", { name: /^Answer/ }));
+      } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
+      await screen.findByRole("button", { name: label });
+      await settled();
+      await user.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => expect(working()).toHaveLength(1));
+      await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking with the forge…$/));
 
-    act(() => core.read());
-    await screen.findByRole("button", { name: "Cancel" });
-    expect(working()).toEqual([]);
-    await settled();
-    const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
-    await user.click(sure);
-    await waitFor(() => expect(working()).toEqual([sure]));
-    await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
-  });
+      act(() => core.read());
+      await screen.findByRole("button", { name: "Cancel" });
+      expect(working()).toEqual([]);
+      await settled();
+      const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
+      await user.click(sure);
+      await waitFor(() => expect(working()).toEqual([sure]));
+      await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    },
+  );
 });

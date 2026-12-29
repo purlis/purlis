@@ -3480,6 +3480,7 @@ fn nothing_this_build_writes_reads_back_as_a_field_it_does_not_know() {
             height: 4,
             rest: Default::default(),
         }],
+        forgot_a_project: true,
         rest: Default::default(),
     };
 

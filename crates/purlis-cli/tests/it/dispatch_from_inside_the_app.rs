@@ -3525,6 +3525,111 @@ fn a_report_reaches_its_asking_chat_though_the_app_takes_it_and_answers_late() {
     assert!(!told_by_the_app_on_its_next_turn(&root, &app, ASKING).contains("Forty are stuck."));
 }
 
+/// A report kept for a workspace, where the app did not answer the start of the chat it is for: that
+/// chat's next turn asks for it in words of its own, and is handed it once.
+#[test]
+fn a_report_kept_for_a_workspace_reaches_a_chat_whose_start_the_app_did_not_answer_in_time() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    handback::leave(&root, For::Place(&kept.to_workspace), &kept).expect("left");
+    let at = root.clone();
+    let (app, _reading, asked) = an_app_answering_tasks(&tmp, move |what| match what {
+        What::LateHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::own_waiting(&at, folder, names),
+        })),
+        What::TookHandbacks { folder, names } => Answer::Task(Box::new(Answered::Took {
+            taken: handback::took_waiting(&at, folder, names),
+        })),
+        What::OwnHandbacks { .. } => {
+            std::thread::sleep(A_BUSY_APP_TAKES);
+            Answer::Task(Box::new(Answered::Noted))
+        }
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+    let of_alpha = |word: &str, payload: &str| {
+        let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", word], None);
+        command.env("CHARTER_WORKSPACE", "alpha");
+        let out = finished(command, payload);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+
+    let started = of_alpha("sessionstart", r#"{"session_id":"s-1","source":"startup"}"#);
+    assert!(!started.contains("Forty are stuck."), "{started}");
+    let prompt = r#"{"session_id":"s-1","prompt":"carry on"}"#;
+    let next = of_alpha("userpromptsubmit", prompt);
+    assert!(next.contains("Forty are stuck."), "{next}");
+    let after = of_alpha("userpromptsubmit", prompt);
+    assert!(!after.contains("Forty are stuck."), "{after}");
+
+    let late = the_task_asks(&asked)
+        .into_iter()
+        .filter(|(_, ask)| matches!(ask.what, What::LateHandbacks { .. }));
+    assert_eq!(late.count(), 1, "none is asked for where none waits");
+}
+
+/// A chat whose hook takes it to be at a place that the app did not start it at is handed none of the
+/// reports kept there, and is told so as it starts, not at each turn.
+#[test]
+fn a_chat_the_app_has_at_another_place_is_told_that_the_reports_kept_there_wait() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    let place = For::Place(&kept.to_workspace);
+    handback::leave(&root, place, &kept).expect("left");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
+        why: handback::NOT_ITS_PLACE.to_owned(),
+    });
+    let of_alpha = |word: &str, payload: &str| {
+        let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", word], None);
+        command.env("CHARTER_WORKSPACE", "alpha");
+        let out = finished(command, payload);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    let says_so = "Reports are kept for workspace 'alpha'";
+
+    let started = of_alpha("sessionstart", r#"{"session_id":"s-1","source":"startup"}"#);
+    assert!(started.contains(says_so), "{started}");
+    assert!(!started.contains("Forty are stuck."), "{started}");
+    let next = of_alpha(
+        "userpromptsubmit",
+        r#"{"session_id":"s-1","prompt":"carry on"}"#,
+    );
+    assert!(!next.contains(says_so), "{next}");
+    assert!(!next.contains("Forty are stuck."), "{next}");
+    assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
+}
+
+/// Any other refusal says nothing of where the chat is, so neither does its start.
+#[test]
+fn a_chat_refused_its_places_reports_for_another_reason_is_told_nothing_of_its_place() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    let place = For::Place(&kept.to_workspace);
+    handback::leave(&root, place, &kept).expect("left");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
+        why: "this chat is not one the app has open".to_owned(),
+    });
+    let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", "sessionstart"], None);
+    command.env("CHARTER_WORKSPACE", "alpha");
+
+    let out = finished(command, r#"{"session_id":"s-1","source":"startup"}"#);
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let started = text(&out.stdout);
+    assert!(!started.contains("Reports are kept for"), "{started}");
+    assert!(!started.contains("Forty are stuck."), "{started}");
+    assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
+}
+
 /// #8368: a cancel the app answers late is asked again, and says what happened. A cancel
 /// asked twice is one cancel.
 #[test]

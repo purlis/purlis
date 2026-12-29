@@ -51,6 +51,7 @@ use super::transport::{Call, Reply, Transport};
 use super::{Forge, ForgeError, Kind, host_ok};
 use crate::names::KEYCHAIN_PREFIX;
 use crate::secrets::keyring::{FileStore, OsStore, Presence, STUB_FILE, Store};
+use crate::usagedata::{Blocked, SignInReason, step_was_blocked};
 
 mod memory;
 pub mod workflow;
@@ -943,6 +944,7 @@ pub(super) fn sign_in(
         None,
         None,
     )
+    .inspect_err(|_| step_was_blocked(Blocked::SignIn(SignInReason::Other)))
 }
 
 /// Sign in to `kind` on the host `typed` with what a browser sign-in was `granted` (ADR 0077
@@ -989,6 +991,7 @@ pub fn sign_in_with_grant(
         Some(client_id.to_string()),
         None,
     )
+    .inspect_err(|_| step_was_blocked(Blocked::SignIn(SignInReason::Other)))
 }
 
 /// The scopes a step-up of `account` asks for: those it holds (what a sign-in needs, where the

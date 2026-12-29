@@ -347,7 +347,7 @@ fn open(path: &Path, fresh: bool) -> std::io::Result<File> {
 /// Each line of `path` that is text, read only when it is a regular file, not a link, owned by
 /// this user, that nobody else may read or write, and no longer than [`READ_AT_MOST`]. A line
 /// that is not text, a torn last one among them, is passed over alone.
-fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
+pub(crate) fn read_private(path: &Path) -> std::io::Result<Vec<String>> {
     let refused = |why: &str| std::io::Error::other(format!("{} {why}", path.display()));
     let mut opened = File::options()
         .read(true)

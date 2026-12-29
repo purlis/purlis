@@ -79,11 +79,12 @@ import type { ExtensionView, Shown } from "./bindings";
 import { qualifierOf, shownOf } from "./finished";
 import { HarnessChip } from "./HarnessCard";
 import { movedAt, stateOf, useChatsHere, useChatsSelect } from "./chatState";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 import { EmptyPane } from "./EmptyPane";
 import { EndedBand, endedBy, endedState, resumeOf } from "./EndedBand";
 import { RunnerGoneScreen, RunnerLeftBehindScreen } from "./RunnerGoneScreen";
 import { StudioChatChip, useStudioChats } from "./studioChats";
-import { markOf } from "./StripMarks";
+import { Doer, markOf } from "./StripMarks";
 import {
   type RestartAct,
   type RestartSaid,
@@ -1249,8 +1250,66 @@ function railOf(
     }));
 }
 
+/**
+ * **A tab's layout, each pane and each split of it in a boundary of its own** (#10944): what
+ * throws as one is drawn, or in its effects, takes down that one and says so in its place. An
+ * error in a split itself (#10932 was one) is outside every pane, so the split has one too.
+ */
+export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
+  const { layout, tab, focused, onFocus, onOpenFolded = onFocus, path } = props;
+  return (
+    <DrawingBoundary
+      of={JSON.stringify([tab, layout])}
+      instead={(again, at) => {
+        // The keyboard follows into what is drawn: Show it again goes as it is pressed.
+        const show = (pane: number) => () => {
+          again();
+          onOpenFolded(pane);
+        };
+        if (layout.kind === "split")
+          return (
+            <div className="pane view">
+              <DrawingBroke what={path ? "part" : "split"} onAgain={show(focused)} at={at} />
+            </div>
+          );
+        const { pane } = layout;
+        return (
+          <div
+            className="pane-frame"
+            data-focused={pane === focused || undefined}
+            onPointerDown={() => onFocus(pane)}
+            {...dropPane(tab, pane)}
+          >
+            <div
+              className={pane === focused ? "pane view focused" : "pane view"}
+              onFocus={() => onFocus(pane)}
+            >
+              <DrawingBroke
+                what="pane"
+                onAgain={show(pane)}
+                at={at}
+                also={
+                  // A tab's only pane has no close: its tab's own does the same.
+                  !props.alone && (
+                    <Doer
+                      offer={props.closeOf(pane)}
+                      onPress={(offer) => props.onPaneDoes(pane, offer)}
+                    />
+                  )
+                }
+              />
+            </div>
+          </div>
+        );
+      }}
+    >
+      <LayoutDrawn {...props} />
+    </DrawingBoundary>
+  );
+}
+
 /** A tab's layout, as panes with a handle between each split. */
-export function LayoutPanes({
+function LayoutDrawn({
   plane,
   restoring = NONE_RESTORING,
   withoutAScreen = NONE_RESTORING,

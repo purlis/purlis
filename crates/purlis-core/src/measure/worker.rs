@@ -154,6 +154,8 @@ enum Told {
     Emptied,
     /// The tasks that wait for disk now, each with where to read its disk.
     Waiting(Vec<(PathBuf, WaitingTask)>),
+    /// Each filesystem is to be read now.
+    ReadDisks,
     /// The filesystem holding this path was read, for a trash deletion.
     Read(PathBuf, io::Result<(u64, u64)>),
 }
@@ -176,6 +178,8 @@ struct Kept {
 
 struct Shared {
     stopped: AtomicBool,
+    /// Steps by one each time a filesystem's pressure moved.
+    pressure_moved: std::sync::atomic::AtomicU64,
     told: Mutex<Vec<Told>>,
     kept: Mutex<Kept>,
 }
@@ -206,6 +210,7 @@ impl Worker {
     fn starting(built: Built, counts: Carried) -> io::Result<Worker> {
         let shared = Arc::new(Shared {
             stopped: AtomicBool::new(false),
+            pressure_moved: std::sync::atomic::AtomicU64::default(),
             told: Mutex::default(),
             kept: Mutex::default(),
         });
@@ -262,6 +267,12 @@ impl Worker {
         self.tell(Told::Cleared(folder, pressure.then_some((bytes, at))));
     }
 
+    /// **Reads each filesystem holding folders now**, whatever the windows (D4.2, #8207): while
+    /// every one is hidden nothing is read each minute, and builds go on filling the disk.
+    pub fn read_disks(&self) {
+        self.tell(Told::ReadDisks);
+    }
+
     /// Whether the Repos view is open: the pace's 10 min limit is off while it is.
     pub fn set_view_open(&self, open: bool) {
         self.tell(Told::ViewOpen(open));
@@ -310,6 +321,38 @@ impl Worker {
     /// filesystem, and each workspace's disk notices.
     pub fn disks(&self) -> Seen {
         lock(&self.shared.kept).disks.seen()
+    }
+
+    /// **Each filesystem under pressure that holds this project's folders** (D4.2, #8207).
+    pub fn pressed(&self) -> Vec<super::disks::Pressed> {
+        lock(&self.shared.kept).disks.pressed()
+    }
+
+    /// The pressure last known of the filesystem on `device`; `Off` where it was never read.
+    pub fn pressure_on(&self, device: u64) -> crate::reposmodel::Pressure {
+        self.pressed()
+            .into_iter()
+            .find(|one| one.device == device)
+            .map_or(crate::reposmodel::Pressure::Off, |one| one.pressure)
+    }
+
+    /// Steps by one each time the pressure of a filesystem moved, and wakes the clock. Read under
+    /// no lock, so a wait on the clock may ask it.
+    pub fn pressure_moves(&self) -> u64 {
+        self.shared.pressure_moved.load(Ordering::SeqCst)
+    }
+
+    /// The disk it reads free space of.
+    pub fn volume(&self) -> &dyn Volume {
+        &*self.volume
+    }
+
+    /// The figures it keeps, each build output's among them.
+    pub fn kept_sizes(&self) -> Sizes {
+        lock(&self.shared.kept)
+            .sizes
+            .clone()
+            .unwrap_or_else(Sizes::none)
     }
 
     /// **Each folder's size, as known**: measured since it started, or kept from before and
@@ -456,6 +499,9 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     // After each sweep, hidden or not (R-257).
                     free_due = reread(&built, shared, &mut queue, &mut telling, now);
                 }
+                Told::ReadDisks => {
+                    free_due = reread(&built, shared, &mut queue, &mut telling, now);
+                }
                 Told::Dirtied(folder) => queue.dirtied(folder, now),
                 Told::Cleared(folder, under_pressure) => {
                     if let Some((bytes, at)) = under_pressure
@@ -491,13 +537,17 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                 Told::Read(at, answer) => {
                     // Kept where it is a disk that holds folders; the 60 s read keeps its time.
                     if let Ok(mount) = built.volume.mount(&at) {
+                        let read_at = wall(time);
                         let mut kept = lock(&shared.kept);
                         let read = good(mount.device, &answer);
-                        if kept.disks.heard(mount.device, answer, wall(time)) {
+                        let was = kept.disks.pressed();
+                        if kept.disks.heard(mount.device, answer, read_at) {
                             telling.owed = true;
                         }
                         queue.set_pressure(kept.disks.under_pressure());
+                        let moved = kept.disks.pressed() != was;
                         drop(kept);
+                        pressure_moved(moved, shared, time);
                         tell_room(&built, shared, read);
                     }
                 }
@@ -713,6 +763,7 @@ fn read_disks(
     let at = wall(&*built.time);
     let mut read = Vec::new();
     let mut kept = lock(&shared.kept);
+    let was = kept.disks.pressed();
     for (device, answer) in answers {
         read.extend(good(device, &answer));
         if kept.disks.heard(device, answer, at) {
@@ -720,11 +771,22 @@ fn read_disks(
         }
     }
     queue.set_pressure(kept.disks.under_pressure());
+    let moved = kept.disks.pressed() != was;
     drop(kept);
+    pressure_moved(moved, shared, &*built.time);
     if which == Which::WaitedFor {
         tell_room(built, shared, read);
     }
     any
+}
+
+/// Where a filesystem's pressure `moved`, wakes who waits on the clock for it: the sweeper, which
+/// clears build outputs while a disk is low (D4.2, #8207).
+fn pressure_moved(moved: bool, shared: &Shared, time: &dyn Time) {
+    if moved {
+        shared.pressure_moved.fetch_add(1, Ordering::SeqCst);
+        time.wake();
+    }
 }
 
 /// **When the owner was last told sizes moved**, and whether it is owed a tell (R-540): told at

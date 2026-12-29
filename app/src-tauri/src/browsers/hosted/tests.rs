@@ -1694,7 +1694,10 @@ fn a_chat_with_no_sandbox_on_a_pools_runner_ends_its_browsers_there_and_starts_n
         .browsers
         .connection
         .to_a_pool("builds")
-        .ran_unsandboxed()
+        .ran_unsandboxed(&purlis_core::runnertaint::Marked::now(
+            purlis_core::runnertaint::Cause::Ran,
+            None,
+        ))
         .expect("nothing to keep on a machine that keeps no runners");
 
     assert_eq!(*told.lock().unwrap(), ["builds"], "its browsers are ended");

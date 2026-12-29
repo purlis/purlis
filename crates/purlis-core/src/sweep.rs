@@ -389,6 +389,33 @@ pub struct Swept {
     /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
     /// there and that git answered for is in it.
     pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
+    /// **Each folder whose build outputs may be judged for clearing** (D4.2, #8207): one the run
+    /// judged and left, whose commits were read, in a workspace whose links were. A folder with
+    /// git's own lock is kept from every cleanup, and is not in it.
+    pub clearable: Vec<Clearable>,
+}
+
+/// **Whether a folder's commits reached its base** (R-234), as a run read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachedBase {
+    No,
+    /// `Carried` or `InMergedRequest`: commits of its own did.
+    Yes,
+    /// `OnBase`: every commit of its branch is on its base, as those of a branch just cut are
+    /// too. It counts once a commit was made on the branch, which only a clearing asks.
+    IfCommitted,
+}
+
+/// **A folder whose build outputs may be judged for clearing**, as a run read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clearable {
+    pub folder: Folder,
+    pub reached_base: ReachedBase,
+    /// The branch it is on, and the commit that was at, where they were read.
+    pub branch: Option<String>,
+    pub tip: Option<String>,
+    /// Where the links of the workspace's other folders point in it, resolved (R-239).
+    pub linked_into: Vec<std::path::PathBuf>,
 }
 
 impl Swept {
@@ -524,9 +551,15 @@ pub enum ClearedBecause {
     Pressure,
     /// Its commits reached its base, and something keeps the folder.
     ReachedBase,
+    /// Every chat known to have worked in the folder ended (#10748).
+    ChatEnded,
     /// The person's **Clear build outputs**.
     You,
 }
+
+/// The kind of the event log's line for a clearing a runner did by itself (#10748): its folder,
+/// why, and the bytes that went.
+pub const CLEARED_KIND: &str = "build_outputs.cleared";
 
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
@@ -1891,6 +1924,7 @@ pub mod said {
         let why = match because {
             B::Pressure => "Build outputs cleared · disk was low".to_owned(),
             B::ReachedBase => format!("Build outputs cleared · its commits are on {base}"),
+            B::ChatEnded => "Build outputs cleared · its chat ended".to_owned(),
             B::You => "You cleared its build outputs".to_owned(),
         };
         match bytes {
@@ -2396,6 +2430,9 @@ pub struct Limits {
     pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
+    /// How far the wall and the monotonic clock may part before the clock is said to have moved
+    /// (design §3.6, R-529).
+    pub clocks_apart: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
     /// Under pressure the measure queue measures a folder at most this often (design §5.2).
@@ -2568,6 +2605,7 @@ impl Default for Limits {
             mergeability_retry: MINUTE,
             mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
+            clocks_apart: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
             measure_closed_every: MINUTE.saturating_mul(10),
@@ -2606,6 +2644,7 @@ pub const TRASH: &str = "trash";
 pub mod child;
 #[cfg(unix)]
 pub mod clearing;
+mod clocks;
 #[cfg(unix)]
 pub mod deleter;
 pub mod here;
@@ -2618,6 +2657,7 @@ pub mod manifest;
 mod memory;
 pub mod merges;
 pub mod mounts;
+pub mod order;
 #[cfg(unix)]
 pub mod queue;
 mod reading;
@@ -2626,6 +2666,8 @@ pub mod removed;
 mod removing;
 #[cfg(unix)]
 pub mod restore;
+#[cfg(unix)]
+pub mod runner;
 mod schedule;
 #[cfg(unix)]
 pub mod small;

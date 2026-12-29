@@ -763,6 +763,17 @@ pub fn place_of(
     Some((place, all.max(place)))
 }
 
+/// **The chats of `project` that hold a slot or wait for one**, by number, as the host answered
+/// ([`listed`]): a build of theirs runs, or is about to.
+pub fn building(slots: &purlis_session_protocol::session::BuildSlots, project: &str) -> Vec<u32> {
+    slots
+        .builds
+        .iter()
+        .filter(|build| build.project.as_deref() == Some(project))
+        .filter_map(|build| build.chat)
+        .collect()
+}
+
 /// What hears a `build_slot` line where nothing keeps build slots: told so, a slot wide, and
 /// closed. The asker builds at once.
 pub fn unpooled() -> Leasing {

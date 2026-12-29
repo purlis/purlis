@@ -3,7 +3,7 @@
 
 //! **Whether a workspace's code fits a pool** (#9925): Try it measures the code of the workspace
 //! it starts its chat in, and where that is over the pool's Largest code sent to a runner, offers
-//! the limit that holds it before setup counts as done. A new pool's 1024 MiB otherwise refused
+//! the limit that holds it before setup counts as done. A new pool's default otherwise refused
 //! the first chat of a large repository only once it was sent.
 //!
 //! **What is measured** ([`largest_clone`]): each clone of the workspace on its own, as a send

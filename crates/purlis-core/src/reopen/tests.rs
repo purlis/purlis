@@ -510,6 +510,7 @@ fn a_chat_s_id_and_current_run_survive_a_quit_and_are_read_by_its_number() {
         run: Some(RUN.to_owned()),
         resumed_from: Some(RESUMED.to_owned()),
         root: Some(CarriedRoot::Of(CHAT.to_owned())),
+        copied_from: vec![RESUMED.to_owned(), RUN.to_owned()],
     };
     write(
         plane.path(),

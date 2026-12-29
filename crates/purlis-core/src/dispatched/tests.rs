@@ -1557,7 +1557,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
 // ----- cancelling ----------------------------------------------------------------------
 //
 // How a cancel's one bounded turn goes (what is typed, and when the task is ended) is the
-// app's stop machine's, and is tested there (`stopping::tests`, #1459). The ledger keeps
+// stop machine's, and is tested there (`crate::stops`, #1459). The ledger keeps
 // what a cancel is: who asked for it, that it is under way, and the outcome it sets.
 
 fn cancelling() -> Ledger {

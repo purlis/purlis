@@ -3274,6 +3274,7 @@ fn a_task_that_reported_and_waits(root: &Path) -> Record {
         }),
         usage: None,
     };
+    assert!(starts_waiting(root, &task.id, 12).unwrap());
     assert!(reported_while_waiting(root, &task.id, ending, at("2026-10-07T13:00:00Z")).unwrap());
     task
 }
@@ -3311,6 +3312,26 @@ fn a_waiting_task_whose_chat_is_gone_ends_with_the_report_it_sent_and_is_owed_to
     );
     assert_eq!((ended.ended_by, ended.undelivered), (None, None));
     assert!(ended.earlier.is_empty(), "moved, not copied");
+}
+
+/// What it waits on could not be written on its record, or an older build wrote it: the report it
+/// sent as it began to wait says that it does.
+#[test]
+fn a_task_whose_record_keeps_only_the_report_it_waits_with_is_a_waiting_one() {
+    let (_d, root) = project();
+    let task = a_task_that_reported_and_waits(&root);
+    change(&root, &task.id, |record| record.waits.take().is_some()).unwrap();
+    let (id, chat) = (devops().id.unwrap(), devops().chat);
+    let now = at("2026-10-08T09:00:00Z");
+
+    assert_eq!(ended_unwatched(&root, &id, chat, now), 0);
+    assert!(read(&root, &task.id).unwrap().running());
+
+    assert_eq!(settle(&root, |_| false, now), 1);
+    let ended = read(&root, &task.id).unwrap();
+    let said = ended.report.map(|report| report.text);
+    assert_eq!(said.as_deref(), Some("Built it."));
+    assert_eq!((ended.ended_by, ended.undelivered), (None, None));
 }
 
 #[test]
@@ -4434,12 +4455,17 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
     });
     let record = open(&root, opening, at("2026-10-01T10:00:00Z")).unwrap();
 
+    let cost = Usage {
+        input_tokens: Some(1_200),
+        ..Usage::default()
+    };
+
     let ending = ended_reporting(
         &record,
         Outcome::Blocked,
         "no access",
         Some("pushed to branch main"),
-        None,
+        Some(cost),
     );
 
     let report = ending.report.unwrap();
@@ -4450,7 +4476,7 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
         Some("pushed to branch main")
     );
     assert_eq!(report.changed.branch.as_deref(), Some("check-prod"));
-    assert_eq!(ending.usage, None);
+    assert_eq!(ending.usage, Some(cost));
 }
 
 #[test]

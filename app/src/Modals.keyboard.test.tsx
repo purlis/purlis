@@ -646,7 +646,7 @@ describe("what a keyboard reaches in the window's modal surfaces", () => {
                 note: ENDS_IT,
               }}
               smart={{ available: true, why: null, close_first: false }}
-              onEnd={() => {}}
+              onEnd={() => undefined}
               onSmartClose={() => {}}
               onCancel={() => {}}
             />,

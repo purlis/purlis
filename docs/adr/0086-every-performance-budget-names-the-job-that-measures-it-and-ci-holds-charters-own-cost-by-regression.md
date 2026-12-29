@@ -195,8 +195,8 @@ is not yet known: it is the row most likely to break M1 (*At risk* above). A cha
 | D3 | a hibernated chat's scrollback snapshot on disk | ≤ 1 MB, an initial value | CI absolute (`stress`) | SC-4 |
 | D4 | every store that grows is bounded | the audit: 1 year and 2 GiB (V25b). The event log: the retention FD-24 states (ADR 0066), which this record does not set. `.charter/sessions`, traces and reports: SC-7's rule. Indexes: rebuildable (ADR 0079) | CI absolute (`rust`: each store's prune is tested) | FD-24, SC-7 |
 
-The disk-space guard (GL-15: a warning when less than 20 GB is left, and no new branch folder
-when less than 5 GB is) is a guard, not a budget. It is listed in the spec beside these rows and keeps GL-15's numbers.
+The disk-space guard (GL-15) is a guard, not a budget. It is listed in the spec beside these rows. It goes by
+the size of the disk, and clears unused build outputs when the disk is low (amended 2026-12-27 and 2026-12-29).
 
 **Context.**
 

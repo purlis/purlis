@@ -11,7 +11,7 @@ import { SETTLE_MS } from "../noticeSettle";
 import { ReadOnlySaid } from "../ReadOnlyLine";
 import { KEYCHAIN_REFUSED } from "../PrerequisiteDialog";
 import { forgetPolicies, holdPolicy } from "../projectPolicy";
-import { CARRIED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import { CARRIED_MERGES, ENDED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import type { LiveSetting } from "./groups";
 import { forgetGroups, settingsPlace, useShownGroup } from "./links";
 import {
@@ -444,6 +444,21 @@ describe("the project's policy in Settings", () => {
       `${said}. 2026-12-29T11:00:00Z`,
     ]);
     expect(await screen.findByText("Would have blocked: 3")).toBeTruthy();
+  });
+
+  it("says what became of a carried merge on its own row (#10662)", async () => {
+    core(WATCH, ENDED_MERGES);
+    render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
+    const items = await screen.findAllByRole("listitem");
+    const said =
+      "merge-hold Carried for #12: request 7 of acme/app at 1234567890ab; the chat #9 vouched for it.";
+    expect(items.map((one) => one.textContent)).toEqual([
+      `${said} It merged. 2026-12-29T11:00:00Z`,
+      `${said} It is queued. 2026-12-29T11:00:00Z`,
+      `${said} The forge refused it: Head branch was modified. 2026-12-29T11:00:00Z`,
+      `${said} The forge gave no answer. 2026-12-29T11:00:00Z`,
+      `${said} 2026-12-29T11:00:00Z`,
+    ]);
   });
 
   it("says how many of the log are shown where it holds more than the window is handed", async () => {

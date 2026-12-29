@@ -27,6 +27,8 @@ const PLANE: &str = "/plane";
 struct Tasks {
     waiting: Mutex<Vec<Waits>>,
     ended: Mutex<Vec<(u32, How)>>,
+    /// Whether they waited before the app started.
+    restored: std::sync::atomic::AtomicBool,
 }
 
 impl Tasks {
@@ -64,6 +66,10 @@ impl Waiting for Tasks {
         assert_eq!(path, "acme/app");
         lock(&self.waiting).retain(|it| it != one);
         lock(&self.ended).push((one.task, how));
+    }
+
+    fn waited_before(&self, _one: &Waits) -> bool {
+        self.restored.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -166,6 +172,21 @@ fn a_request_the_forge_says_is_open_keeps_its_task_waiting() {
     let (left, asked) = hears(&reader, &tasks, &naming(&[7]), |_| Ok(State::Open));
     assert_eq!((left, asked), (0, vec![7]));
     assert_eq!(tasks.ended(), []);
+}
+
+/// A stale "open", or an end the task could not take yet (#10653): a later list has moved past
+/// the request, and it is asked of again until no task waits on it.
+#[test]
+fn a_request_a_list_named_once_is_asked_of_until_its_task_ends_though_later_lists_drop_it() {
+    let (reader, tasks) = (Reader::default(), Tasks::on(&[7]));
+    hears(&reader, &tasks, &naming(&[7]), |_| Ok(State::Open));
+
+    let (_, asked) = hears(&reader, &tasks, &naming(&[40]), merged);
+    assert_eq!(asked, [7]);
+    assert_eq!(tasks.ended(), [(1, How::Merged)]);
+
+    let (_, asked) = hears(&reader, &tasks, &Polled::Unchanged, merged);
+    assert_eq!(asked, Vec::<u64>::new(), "no task waits on it any more");
 }
 
 #[test]
@@ -432,4 +453,27 @@ fn a_merge_made_through_purlis_ends_the_task_at_the_prompted_read() {
 
     hidden.until_due_at(61_000 + BACKGROUND_MS);
     assert_eq!(hidden.tasks.ended(), [(1, How::Merged)]);
+}
+
+/// Asked of for the launch alone, which no list ever named: "open" settles it, and only a list that
+/// names it has it asked of again (Q-M14). A read that failed settles nothing.
+#[test]
+fn a_restored_tasks_open_request_is_read_once_and_again_only_once_a_list_names_it() {
+    let (reader, tasks) = (Reader::default(), Tasks::on(&[7]));
+    tasks
+        .restored
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let open = |_| Ok(State::Open);
+
+    let failed = |_| Err(ForgeError::new("the forge did not answer".to_owned()));
+    assert_eq!(hears(&reader, &tasks, &naming(&[]), failed), (1, vec![7]));
+    assert_eq!(hears(&reader, &tasks, &naming(&[]), open), (0, vec![7]));
+    for polled in [naming(&[]), Polled::Unchanged, naming(&[40])] {
+        assert_eq!(hears(&reader, &tasks, &polled, open), (0, vec![]));
+    }
+
+    // A stale "open" of one a list named is asked of again, as any other.
+    assert_eq!(hears(&reader, &tasks, &naming(&[7]), open), (0, vec![7]));
+    assert_eq!(hears(&reader, &tasks, &naming(&[40]), merged).1, [7]);
+    assert_eq!(tasks.ended(), [(1, How::Merged)]);
 }

@@ -16,13 +16,16 @@
 //! comment is read; a label (`automerge`) is a bot's trigger. A command is found by a line that
 //! **starts** with it, which is how each reads it, so a sentence about merging is not one.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value as Json;
 
 use super::Kind;
 use super::policy::Refusal;
 use crate::forge::requestvouch::comment::{
-    Comment, Fault, MOST_SUMMARY, NotPostable, names_a_private_path,
+    Comment, Fault, MOST_SUMMARY, NotPostable, may_hold_an_absolute_path, names_a_private_path,
 };
 
 /// The largest body read. A write over it is refused, never scanned in part.
@@ -50,6 +53,13 @@ const COMMANDS: &[&str] = &[
     "@kodiak merge",
     "@kodiakhq",
 ];
+
+/// The names of the bots in [`COMMANDS`] and [`MERGE_LABELS`], with or without their `@`. `bors` is
+/// not read inside a longer word (`neighbors`), unless its command follows. Read of folded text.
+static BOT_NAMES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|\P{L})bors|bors\s+r[+=]|mergify|dependabot|kodiak")
+        .expect("a pattern this module wrote")
+});
 
 /// Labels a bot merges on, compared with `_` and spaces taken as `-`, in lower case.
 const MERGE_LABELS: &[&str] = &[
@@ -313,26 +323,38 @@ pub(super) fn refused_on(kind: Kind, texts: &[&str]) -> Option<Refusal> {
 /// posts for a chat, held to what the chat's own route refuses ([`refused_on`]) on both forges,
 /// whichever this one is.
 ///
-/// The summary and the title are screened alone, as a bot that reads one word would, and then the
-/// whole comment. A head owner's title that can't be posted is left out for its lasting id: that
-/// title is not the vouching chat's to mend.
+/// The summary and the titles are screened alone, as a bot that reads one word would, and then the
+/// whole comment. The summary is screened as it was given and as it is posted. A title that can't
+/// be posted, alone or in the whole, is left out for its chat's lasting id: no chat can mend a
+/// title, its own included. So a fault of the whole that is refused is there with no title at all,
+/// and other words in the summary mend it.
 pub fn vouch_comment(comment: &Comment<'_>) -> Result<String, NotPostable> {
+    if let Some(field) = comment.misshapen() {
+        return Err(NotPostable::Unusable(field));
+    }
     let of = |text: &str| fault_of(text, comment.project);
-    if let Some(fault) = of(comment.summary) {
+    if let Some(fault) = of(comment.summary).or_else(|| of(comment.posted_summary())) {
         return Err(NotPostable::Summary(fault));
     }
-    if let Some(fault) = comment.title.and_then(of) {
-        return Err(NotPostable::Title(fault));
-    }
-    let owner = comment
-        .owner
-        .filter(|owner| of(owner).is_none())
-        .unwrap_or(comment.owner_id);
-    let whole = comment.drafted(owner);
-    match unpostable(&whole, comment.project) {
-        Some(fault) => Err(NotPostable::Summary(fault)),
-        None => Ok(whole),
-    }
+    let postable = |title: &&str| of(title).is_none();
+    let title = comment.title.filter(postable);
+    let owner = comment.owner.filter(postable);
+    let drafted = |title, owner| {
+        let whole = Comment {
+            title,
+            owner,
+            ..*comment
+        }
+        .drafted();
+        match unpostable(&whole, comment.project) {
+            Some(fault) => Err(NotPostable::Whole(fault)),
+            None => Ok(whole),
+        }
+    };
+    drafted(title, owner)
+        .or_else(|_| drafted(None, owner))
+        .or_else(|_| drafted(title, None))
+        .or_else(|_| drafted(None, None))
 }
 
 /// What keeps `text`, a part of a comment a chat wrote, out of it.
@@ -354,7 +376,25 @@ fn fault_of(text: &str, project: &std::path::Path) -> Option<Fault> {
     if text.contains(crate::panel::undrawable) {
         return Some(Fault::Unseen);
     }
+    if opens_with_a_slash_word(text) || is_a_bots_words(text) {
+        return Some(Fault::Command);
+    }
     unpostable(text, project)
+}
+
+/// Whether `text` opens, past any list or quote markers, with a `/` and a word that is no path:
+/// a quick action's shape, whether or not a forge has one of that name.
+fn opens_with_a_slash_word(text: &str) -> bool {
+    past_markers(text)
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.strip_prefix('/'))
+        .is_some_and(|word| !word.is_empty() && !word.contains(['/', '\\']))
+}
+
+/// Whether `text`, less any punctuation round it, is a label a bot merges on or a bot's command.
+fn is_a_bots_words(text: &str) -> bool {
+    has_merge_command(text.trim_matches(|c: char| !c.is_alphanumeric()))
 }
 
 /// What keeps `text` out of a comment on either forge, whoever wrote it.
@@ -364,10 +404,16 @@ fn unpostable(text: &str, project: &std::path::Path) -> Option<Fault> {
         .any(|kind| refused_on(kind, &[text]).is_some())
     {
         Some(Fault::Command)
+    } else if BOT_NAMES.is_match(&crate::casefold::folded(text)) {
+        // Only here, never on the chat's own route: that one carries whole descriptions, where a
+        // bot's name is a word like any other.
+        Some(Fault::BotName)
     } else if crate::dispatchrecord::holds_a_secret(text) {
         Some(Fault::Secret)
     } else if names_a_private_path(text, project) {
         Some(Fault::PrivatePath)
+    } else if may_hold_an_absolute_path(text) {
+        Some(Fault::AbsolutePath)
     } else {
         None
     }
