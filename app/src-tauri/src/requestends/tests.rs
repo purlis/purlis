@@ -168,6 +168,21 @@ fn a_request_the_forge_says_is_open_keeps_its_task_waiting() {
     assert_eq!(tasks.ended(), []);
 }
 
+/// A stale "open", or an end the task could not take yet (#10653): a later list has moved past
+/// the request, and it is asked of again until no task waits on it.
+#[test]
+fn a_request_a_list_named_once_is_asked_of_until_its_task_ends_though_later_lists_drop_it() {
+    let (reader, tasks) = (Reader::default(), Tasks::on(&[7]));
+    hears(&reader, &tasks, &naming(&[7]), |_| Ok(State::Open));
+
+    let (_, asked) = hears(&reader, &tasks, &naming(&[40]), merged);
+    assert_eq!(asked, [7]);
+    assert_eq!(tasks.ended(), [(1, How::Merged)]);
+
+    let (_, asked) = hears(&reader, &tasks, &Polled::Unchanged, merged);
+    assert_eq!(asked, Vec::<u64>::new(), "no task waits on it any more");
+}
+
 #[test]
 fn a_task_that_starts_to_wait_after_its_request_was_listed_ends_at_an_unchanged_read() {
     let (reader, tasks) = (Reader::default(), Tasks::on(&[]));

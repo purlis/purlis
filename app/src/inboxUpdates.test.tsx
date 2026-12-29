@@ -110,6 +110,27 @@ describe("each source, said as updates", () => {
     ]);
   });
 
+  it("names the requests a chat that came back left open, and where the person merges them", () => {
+    const chat = (session: number, requests: { repo: string | null; request: number }[]) =>
+      ({
+        session,
+        name: `chat ${session}`,
+        resumed: "conv-1",
+        fresh: null,
+        requests_open: requests,
+      }) as unknown as OpenChat;
+    const app = (request: number) => ({ repo: "app", request });
+    const said = resumeUpdates(
+      [chat(1, [app(12)]), chat(2, [app(15), app(12)]), chat(3, [{ repo: null, request: 4 }])],
+      NOW,
+    );
+    expect(said.map((one) => one.says)).toEqual([
+      "Resumed its conversation. Its tasks opened request 12 of app: merge it in the Review tab",
+      "Resumed its conversation. Its tasks opened requests 12 and 15 of app: merge them in the Review tab",
+      "Resumed its conversation. Its tasks opened request 4: merge it in the Review tab",
+    ]);
+  });
+
   it("makes an announced chat the person has not looked at an update, keyed by its id (#4759)", () => {
     const chat = (
       session: number,
