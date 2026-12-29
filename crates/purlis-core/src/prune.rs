@@ -579,6 +579,7 @@ fn pruned(
             trigger: crate::sweep::Trigger::Prune,
             sizes,
             mounts: None,
+            agreed: None,
             trash,
         },
         now,

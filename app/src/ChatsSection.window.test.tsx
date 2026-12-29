@@ -2650,6 +2650,36 @@ describe("a chat's row is one line, with a hover card (#1675)", () => {
     expect(facts(await theCard())).toMatchObject({ Workspace: "beta" });
   });
 
+  it.each([
+    ["a right-click, before the card is up", "right-click", false],
+    ["its ⋯, before the card is up", "⋯", false],
+    ["a right-click, with the card up", "right-click", true],
+    ["its ⋯, with the card up", "⋯", true],
+  ] as const)(
+    "brings up no card beside the row's menu, opened by %s (#10826)",
+    async (_, by, up) => {
+      core(threeTasks());
+      render(<App />);
+      const tree = await section();
+      await waitFor(() => expect(shape(tree)).toHaveLength(4));
+
+      const one = row(tree, "devops 2");
+      await userEvent.hover(one);
+      if (up) expect(await theCard()).toHaveTextContent("devops 2");
+      if (by === "⋯") {
+        await userEvent.click(one.querySelector(".chat-more button") as HTMLElement);
+      } else {
+        await userEvent.pointer({ keys: "[MouseRight]", target: one });
+      }
+      await screen.findByRole("menu");
+
+      // Longer than a rest: a wait the press did not end would have brought the card up by now.
+      await act(() => new Promise((done) => setTimeout(done, CARD_DELAY_MS + 200)));
+      expect(card()).toBeNull();
+      expect(screen.getByRole("menu")).toBeInTheDocument();
+    },
+  );
+
   it("has one card up at a time: the keyboard's goes when the pointer brings up another (#1687)", async () => {
     core(threeTasks());
     render(<App />);

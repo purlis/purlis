@@ -1640,6 +1640,8 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         first_gaps: String::new(),
         unaccepted: false,
         asking: purlis_core::mergehold::Asking::default(),
+        recorded: purlis_core::mergehold::Recorded::default(),
+        names: std::collections::BTreeMap::new(),
     }
 }
 
@@ -1710,6 +1712,9 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
                 unaccepted: false,
+                reason: None,
+                owner: None,
+                vouch: None,
             }),
             queues: false,
             performing: None,
@@ -1740,6 +1745,37 @@ fn a_held_merge_is_a_high_risk_ask() {
         risk.confirm,
         "Merge request 12 of o/r at 0123456 into main?"
     );
+}
+
+/// R-121: whatever purlis says of them, two held merges of one chat are two asks, each high-risk,
+/// and neither offers a rule.
+#[test]
+fn held_merges_stay_ungrouped_and_never_become_a_rule_whatever_is_said_of_them() {
+    let mut world = World::new();
+    world.merges = [12, 13]
+        .map(|number| {
+            let mut merge = a_held_merge(3);
+            merge.key.number = number;
+            merge.recorded = purlis_core::mergehold::Recorded {
+                reason: Some("Held whatever `guards.merge` says: a rule.".to_owned()),
+                owner: Some("chat-one".to_owned()),
+                vouch: Some(purlis_core::mergehold::Vouch::Ready("chat-two".to_owned())),
+            };
+            merge
+        })
+        .into();
+    let asks = world.asks();
+    let held: Vec<&Shown> = asks
+        .iter()
+        .filter(|ask| ask.source == AskSource::MergeHold)
+        .collect();
+    assert_eq!(held.len(), 2, "{asks:?}");
+    for ask in held {
+        assert!(high_risk(ask));
+        assert!(ask.rule.is_none());
+        assert_eq!(ids(ask), [MERGE, DONT_MERGE]);
+        assert!(ask.options.iter().all(|one| one.scope.is_none()));
+    }
 }
 
 #[test]

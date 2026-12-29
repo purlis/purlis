@@ -15,7 +15,7 @@
 //! answer to its shape, and to the number the answer itself carries, rather than to a literal.
 
 use purlis_core::forge::backend::Visibility;
-use purlis_core::forge::pr::HeadAt;
+use purlis_core::forge::pr::{HeadAt, HeadBranch};
 use purlis_core::forge::{ForgeRef, Kind, RepoRecord};
 use serde_json::Value;
 
@@ -136,6 +136,10 @@ impl Scene {
                 author: "octo".into(),
                 squash: true,
                 conflicts: false,
+                from: Some(HeadBranch {
+                    repo_id: 1,
+                    branch: "feature".into(),
+                }),
             },
             merged: 12,
             merge: MERGE.into(),
@@ -184,6 +188,10 @@ impl Scene {
         scene.head_at = HeadAt {
             sha: run.head.clone(),
             base: run.base.clone(),
+            from: self.head_at.from.clone().map(|from| HeadBranch {
+                branch: run.head_branch.clone(),
+                ..from
+            }),
             ..self.head_at.clone()
         };
         scene.queue = run.queue;

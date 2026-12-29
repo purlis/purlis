@@ -431,7 +431,7 @@ function galleryRow(group: string, at: ThemeAt | null): LiveSetting {
         // Back to no choice here: the levels underneath decide, as the badge then says.
         reset: {
           label: "Use the default",
-          disabled: yours === null,
+          nothing: yours === null,
           onReset: () => {
             const was = yours;
             putBack();

@@ -52,6 +52,7 @@ import { useIsHidden } from "react-aria/private/collections/Hidden";
 import { useProjectShown } from "../../projectShown";
 import { moves } from "../../workspaceSlide";
 import { useLayerUp } from "../layers";
+import { OnPage } from "../onPage";
 import { pressableTrigger } from "../trigger";
 import { keptOffPages } from "./offPage";
 
@@ -345,7 +346,10 @@ export function Surface({
       data-variant={kind}
       ref={surface}
     >
-      <SurfaceAround.Provider value={inner}>{children}</SurfaceAround.Provider>
+      <SurfaceAround.Provider value={inner}>
+        {/* On no page, whichever it was opened from: the page's styles stop at the page (#10937). */}
+        <OnPage.Provider value={false}>{children}</OnPage.Provider>
+      </SurfaceAround.Provider>
       <HandsBack surface={surface} gone={gone} outer={outer} inner={inner} />
       {kind === "menu" && <MenuUp />}
     </AriaPopover>
