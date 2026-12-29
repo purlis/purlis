@@ -10,14 +10,16 @@ import { Shape } from "../calm/Shape";
 import { PROJECTS } from "../world";
 import { goAsks, waitingAway } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
-import { Busy, usePhase } from "./Act";
-import { AskCard, Breaks, isSmall, Left, Rich } from "./Card";
+import { Busy, usePhase, useSign } from "./Act";
+import { AskCard } from "./Ask";
+import { Breaks, Left, Rich } from "./Card";
+import { ago, isSmall } from "./face";
 import { byKey, goBack, hold, keyTo } from "./place";
 import { dismiss, put, q, takeBack, urgent, useQ, type Ask, type Ended, type Work } from "./queue";
 import { switches } from "./switches";
 
-const folds = (ask: Ask) => ask.long === true && ask.until === undefined && !isSmall(ask);
-const ago = (since: number) => { const m = Math.round((Date.now() - since) / 60_000); return m < 1 ? "now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h`; };
+/** The calm card is short for every kind, so none of the first is a row for its length. */
+const folds = (ask: Ask) => switches.look === "last" && ask.long === true && ask.until === undefined && !isSmall(ask);
 
 /** One place in the list. It is the place that is kept, not the ask: what stood in it may be over. */
 type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number };
@@ -57,7 +59,9 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     }
     for (const one of asks) if (live.has(one.id)) next.push({ ask: one, open: false });
   } else {
-    asks.forEach((ask, at) => next.push({ ask, open: urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask))) }));
+    // What the person opened keeps its ×: a title that wraps again would move what is under it.
+    const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
+    asks.forEach((ask, at) => next.push({ ask, open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
     for (const gone of overs) next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
   }
   slots.current = next;
@@ -184,9 +188,10 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
 function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: string; lasts?: boolean }) {
   const { how, says } = gone!;
   const answered = how === "answered";
+  const sign = useSign(ask.id);
   return (
     <div className="n-ghost" data-over={how === "over" || undefined} data-ghost={ask.id} data-rest="" tabIndex={-1} role="group" aria-label={`${ask.short}: ${says.replaceAll("`", "")}`} style={high ? { blockSize: high } : undefined}>
-      {how === "over" ? <Clock aria-hidden="true" /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
+      {how === "over" ? <Clock aria-hidden="true" /> : sign ? <Busy /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
       <span><b><Rich text={answered ? says : ask.short} /></b>{answered ? <span>{ask.short}{who && `, ${who}`}</span> : <span>{says}</span>}</span>
       {lasts && <Button size="sm" onPress={() => { hold(); takeBack(ask.id); }}>Undo</Button>}
       {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={() => { hold(); dismiss(ask.id); goBack(true); }} />}
@@ -198,11 +203,12 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
   const s = useAll();
   const { theme } = useLook();
   const phase = usePhase(work?.since);
+  const sign = useSign(ask.id);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
   const who = here ? "" : chat?.name ?? "This project";
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
-      <span className="n-row-mark">{phase === "marked" ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
+      <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first"><Breaks text={ask.short} /></span>
         {(work || trouble || ask.heavy || who) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{ask.heavy && <b>{ask.heavy}</b>}{ask.heavy && who && ", "}{who}</>}</span>}

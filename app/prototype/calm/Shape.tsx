@@ -36,7 +36,7 @@ const DRAWN: Record<State, ReactNode> = {
       <path className="cut" d="m4.3 4.3 4.4 4.4m0-4.4L4.3 8.7" fill="none" strokeWidth="1.7" strokeLinecap="round" />
     </>
   ),
-  working: <rect x="2" y="0" width="7" height="11" rx="1" fill="currentColor" />,
+  working: <path d="M5.5 1.1a4.4 4.4 0 1 0 4.4 4.4" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />,
   idle: <rect x="2.65" y=".65" width="5.7" height="9.7" rx=".9" fill="none" stroke="currentColor" strokeWidth="1.3" />,
   ended: <path d="M1.2 6 4.2 9 10 2.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />,
   waiting: <path d="M2 .8h7v1.4L6.5 5.5 9 8.8v1.4H2V8.8l2.5-3.3L2 2.2z" fill="currentColor" />,

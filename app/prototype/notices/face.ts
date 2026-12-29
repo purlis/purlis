@@ -1,0 +1,77 @@
+// PROTOTYPE (#10907), throwaway: never merged. What the closed card of an ask says, for every kind in
+// the same few places: what happens, to what, the one thing that is grave, and what is folded.
+import type { Ask, FileChange } from "./cards";
+
+export type Face = {
+  /** The act as purlis knows it, in one sentence: verb, thing, place. A command in it is in backticks. */
+  line: string;
+  /** What happens, in one line. */
+  title: string;
+  /** To what: a branch, a host, a command. */
+  what?: string;
+  /** `what` is a machine's own words. */
+  code?: boolean;
+  /** The gravest thing, alone, in words. */
+  grave?: string;
+  /** The one quiet row: what is behind it. */
+  fold?: string;
+  /** It has to be opened, in place, before its yes: what the first answer says until then. */
+  first?: string;
+};
+export const ago = (since: number) => { const m = Math.round((Date.now() - since) / 60_000); return m < 1 ? "now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h`; };
+/** A change this short is read in its card. */
+export const isSmall = (ask: Ask) => ask.files !== undefined && (ask.others?.length ?? 0) === 0 && ask.files.reduce((sum, one) => sum + one.lines.length, 0) <= 6;
+
+/** The gravest first: what gives something away, then what runs at another time, then what got tighter. */
+const GRAVE: [RegExp, (name: string) => string][] = [
+  [/^Publishes on every/, (name) => `${name} publishes on every v* tag`],
+  [/^May sign in elsewhere/, (name) => `${name} may sign in elsewhere as this repo`],
+  [/^Decides who reviews/, () => "Anyone in acme may review now"],
+  [/^Runs on weekdays/, (name) => `${name} runs on weekdays only now`],
+  [/^May only read/, (name) => `${name} may only read the repo now`],
+];
+const gravest = (files: readonly FileChange[]) => {
+  for (const [is, says] of GRAVE) for (const one of files) if (one.says.some((two) => is.test(two))) return says(one.path.split("/").at(-1)!);
+  return undefined;
+};
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** Longer than this, a command is not read at a glance: its yes waits until it was opened. */
+const LONG = 90;
+
+/** Two rows at most: a place too long for them says its repo in the details. */
+const inRepo = (says: string, ask: Ask) => { const whole = `${says} of ${ask.where?.split("/").at(-1)}`; return whole.length > 66 ? says : whole; };
+
+export function faceOf(ask: Ask): Face {
+  const files = ask.files ?? [], others = ask.others ?? [];
+  const all = files.length + others.length;
+  const to = ask.q.split("`").at(-2) ?? "";
+  const host = ask.q.split("`")[1] ?? "";
+  const long = (ask.command?.length ?? 0) > LONG;
+  switch (ask.kind) {
+    case "push": {
+      const only = files.length === 1 && others.length === 0 ? files[0].path.split("/").at(-1)! : undefined;
+      const more = files.filter((one) => one.says.length > 0).length - 1;
+      return {
+        line: inRepo(`Push ${count(all, "file")} to ${to === "CODEOWNERS" ? "main" : to}`, ask),
+        title: only ? `Push ${only}` : all === files.length ? `Push ${count(all, "CI file")}` : `Push ${count(all, "file")}, ${files.length} for CI`, what: to,
+        grave: ask.signIn ? "It needs a sign-in that allows CI files" : gravest(files) ?? `Changes ${count(files.length, "CI file")}`,
+        fold: isSmall(ask) ? `Its ${files[0].lines.length} lines` : more > 0 ? `${more} more to look at` : "Its files", first: isSmall(ask) ? "View changes" : undefined,
+      };
+    }
+    case "merge": return { line: inRepo(ask.short, ask), title: ask.short, what: ask.quote, grave: "lint failed. It is not a required check", fold: count(all, "file") };
+    case "tag": return { line: inRepo(`${ask.short} on main`, ask), title: ask.short, what: "main, as of 4be1c07", grave: "release.yml publishes on this tag", fold: "Its commit" };
+    case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
+    case "permission": return ask.risk
+      ? { line: `Run \`${ask.command}\``, title: "Push to main", what: ask.command, code: true, grave: "main is protected. There is no undo" }
+      : { line: long ? "Run a long command" : `Run \`${ask.command}\``, title: "Run a command", what: long ? undefined : ask.command, code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined };
+    case "reach": return { line: `Reach ${host} until this chat ends`, title: `Reach ${host}`, what: "Until this chat ends" };
+    case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is ./bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
+    case "login": return { line: `${ask.short} as bot`, title: ask.short, what: "As bot, with its password from vault team", grave: "First time on this site", fold: "Its address" };
+    case "policy": return { line: "Loosen 9 rules for every chat on this machine", title: "Loosen 9 rules", what: "On this machine, for every chat", grave: "Secrets go out without asking you", fold: "8 more to look at", first: "Read them" };
+    case "dispatch": return { line: `${ask.short} on this Mac`, title: ask.short, what: "On this Mac, with reviewer's tools and access", fold: `Its brief, ${ask.brief!.length} lines` };
+    case "question": return { line: ask.q, title: ask.q, what: ask.words };
+    case "save": return { line: ask.q, title: ask.q, what: "The forge refused it. Your changes are safe on this machine" };
+    case "runner": return { line: ask.q, title: ask.q, what: "No answer since 11:20" };
+    default: return { line: ask.q, title: ask.q, what: ask.facts?.[0]?.says };
+  }
+}

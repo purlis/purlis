@@ -37,7 +37,8 @@ export default defineConfig(async (env) => {
     enforce: "pre",
     transform(code, id) {
       if (!id.split("?")[0].endsWith("/src/ui/tooltip/Tooltip.tsx")) return undefined;
-      const now = code.replaceAll("closeDelay={TOOLTIP_CLOSE_DELAY}", "closeDelay={(globalThis as { purlisTipClose?: number }).purlisTipClose ?? TOOLTIP_CLOSE_DELAY}");
+      const now = code.replaceAll("closeDelay={TOOLTIP_CLOSE_DELAY}", "closeDelay={(globalThis as { purlisTipClose?: number }).purlisTipClose ?? TOOLTIP_CLOSE_DELAY}")
+        .replaceAll(" delay={TOOLTIP_DELAY}", " delay={(globalThis as { purlisTipOpen?: number }).purlisTipOpen ?? TOOLTIP_DELAY}");
       if (now === code) throw new Error("The tooltip's closing time is no longer where the prototype looks for it");
       return { code: now, map: null };
     },
