@@ -152,17 +152,26 @@ const pressed = new Set<() => void>();
 
 // **A press anywhere but on a tooltip takes down what is up** (#10927): React Aria hears one on a
 // `Tooltip`'s own target, and an `AnchoredTooltip` has none to hear it on. One listener for the
-// window, on its capture phase, so a control that keeps its press to itself is heard too.
-if (typeof window !== "undefined")
-  window.addEventListener(
-    "pointerdown",
-    (event) => {
-      if (pressed.size === 0) return;
-      if (event.target instanceof Element && event.target.closest('[data-scope="tooltip"]')) return;
-      for (const dismiss of [...pressed]) dismiss();
-    },
-    true,
-  );
+// window, on its capture phase, so a control that keeps its press to itself is heard too. **A key
+// that presses or opens a menu is a press** (#10826): the menu it opens has the next Esc.
+if (typeof window !== "undefined") {
+  const press = (event: Event) => {
+    if (pressed.size === 0) return;
+    if (event.target instanceof Element && event.target.closest('[data-scope="tooltip"]')) return;
+    for (const dismiss of [...pressed]) dismiss();
+  };
+  window.addEventListener("pointerdown", press, true);
+  window.addEventListener("keydown", (event) => void (pressesByKey(event) && press(event)), true);
+}
+
+/** Whether a key presses what has the keyboard (Enter, Space) or asks for its menu (Shift+F10, the
+ *  menu key). One typed in a field is neither, and the arrows only move. */
+function pressesByKey(event: KeyboardEvent): boolean {
+  if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) return true;
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  const on = event.target;
+  return !(on instanceof HTMLElement && (on.isContentEditable || on.matches("input, textarea")));
+}
 
 /** Tells `dismiss` of each press while it is held; hands back what lets it go. */
 function onTooltipPress(dismiss: () => void): () => void {
@@ -420,6 +429,7 @@ function Target({
   heard,
   pointerOnly: theirs = false,
   opensOnFocus,
+  unshown,
   unavailableNow,
   handed,
   handedRef,
@@ -430,6 +440,8 @@ function Target({
   /** Its hint only repeats its words: the keyboard's focus never opens it. */
   pointerOnly?: boolean;
   opensOnFocus?: () => boolean;
+  /** Its hint, heard as its description while no tooltip says it: the focus may not open one. */
+  unshown?: string;
   unavailableNow: boolean;
   handed: Record<string, unknown>;
   handedRef: Ref<HTMLElement> | undefined;
@@ -503,6 +515,7 @@ function Target({
       ...(children.props as object),
       ...drawn,
       "aria-describedby": describedBy,
+      ...(unshown !== undefined && !state?.isOpen ? { "aria-description": unshown } : {}),
       "data-tooltip-target": has ? "" : undefined,
       ref,
     }) as object,
@@ -641,6 +654,11 @@ export function Tooltip({
         heard={heard}
         pointerOnly={repeats}
         opensOnFocus={opensOnFocus}
+        unshown={
+          opensOnFocus && heard.kind === "tooltip" && typeof tip === "string" && has
+            ? tip
+            : undefined
+        }
         unavailableNow={unavailableNow}
         handed={handed}
         handedRef={ref}

@@ -368,6 +368,25 @@ describe("a menu whose first row has a tooltip, opened by key (#10928)", () => {
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
+  it("still says why its first row can't run, to a reader, with no tooltip up", async () => {
+    render(
+      <MenuTrigger>
+        <Button>Things</Button>
+        <Menu aria-label="Things">
+          <MenuItem id="one" textValue="One" aria-disabled tooltip="Nothing to do it to">
+            <MenuWords said="One" />
+          </MenuItem>
+        </Menu>
+      </MenuTrigger>,
+    );
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    const one = screen.getByRole("menuitem", { name: "One" });
+    await waitFor(() => expect(one).toHaveFocus());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(one).toHaveAccessibleDescription("Nothing to do it to");
+  });
+
   it("still shows the tooltip of a row the arrows move to, the first one included", async () => {
     await opened("{Enter}");
     await userEvent.keyboard("{ArrowDown}");
