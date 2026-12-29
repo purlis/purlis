@@ -5317,9 +5317,11 @@ fn the_standing_reads_an_unchanged_file_once_and_a_changed_one_again() {
         secrets_in("a.md", if answer { "password: hunter2is" } else { "" })
     };
     let remembered = |file: &Path, ask: &dyn Fn() -> Sightings| {
-        let read = || super::OnDiskRead {
-            found: ask(),
-            unread: false,
+        let read = || {
+            Ok(super::OnDiskRead {
+                found: ask(),
+                unread: false,
+            })
         };
         !super::remembered(file, read).found.is_empty()
     };

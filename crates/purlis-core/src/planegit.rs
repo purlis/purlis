@@ -4529,11 +4529,10 @@ fn commit_push(
                 "--diff-filter=D",
             ],
         );
-        let taken_out = removed.map_err(|said| {
+        let taken_out = removed.inspect_err(|_| {
             // Refused below, and still with none of them left staged.
             let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
             let _ = ondisk::hold_back(root, &paths);
-            said
         });
         let taken_out = taken_out.and_then(|removed| {
             movedfrom::name_before(root, &mut late, &removed.iter().collect::<Vec<_>>());
