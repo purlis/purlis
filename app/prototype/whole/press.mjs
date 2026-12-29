@@ -9,6 +9,9 @@ let wrong = 0;
 const check = (says, ok, more = "") => { if (!ok) wrong += 1; console.log(`${ok ? "  ok  " : "  NO  "} ${says}${ok ? "" : ` ${more}`}`); };
 const count = (css) => page.locator(css).count();
 const focus = () => page.evaluate(() => { const on = document.activeElement; return `${on?.getAttribute("role") ?? on?.tagName} ${on?.getAttribute("aria-label") ?? on?.textContent?.slice(0, 40)}`; });
+// In D a pane with no room for its columns is an icon: it is still there, and a handle stops at that least.
+const PANES = ".w-pane, .w-fold-one";
+const leastWidth = () => page.evaluate(() => Math.min(...[...document.querySelectorAll(".w-pane")].map((one) => one.getBoundingClientRect().width)));
 const settle = (ms = 120) => page.waitForTimeout(ms);
 const press = async (css) => { await page.locator(css).first().click({ timeout: 4000 }); await settle(); };
 const steps = {
@@ -32,9 +35,9 @@ const steps = {
     check("focus is back on the row", (await focus()).startsWith("row"), await focus());
   },
   async "splitting and typing"() {
-    const panes = await count(".w-pane");
+    const panes = await count(PANES);
     await press('[aria-label="Split to the right"]');
-    check("one pane more", (await count(".w-pane")) === panes + 1);
+    check("one pane more", (await count(PANES)) === panes + 1);
     check("its terminal has the keyboard", (await focus()).includes("Terminal of New chat"), await focus());
     await page.keyboard.type("Tidy the basket"); await page.keyboard.press("Enter"); await settle();
     check("the chat takes its name", (await page.locator(".w-pane[data-front]").getAttribute("aria-label")).includes("Tidy the basket"));
@@ -49,12 +52,12 @@ const steps = {
     for (let by = 1; by <= 6; by += 1) await page.mouse.move(at.x + 3 + by * 15, at.y + 300);
     await page.mouse.up(); await settle();
     const moved = (await handle.boundingBox()).x - at.x;
-    check("a drag follows the pointer", Math.abs(moved - 90) < 12, `90 asked, ${moved} got`);
+    check("a drag follows the pointer, to the least a pane may have", Math.abs(moved - 90) < 12 || (moved > 10 && (await leastWidth()) < 348), `90 asked, ${moved} got`);
     await page.locator(".w-pane[data-front]").hover();
     await press('.w-pane[data-front] [aria-label="Close the pane"], .w-tabs [aria-label="Close the pane"]');
     check("closing says so", (await page.locator(".w-result").innerText()).includes("closed"));
     await press(".w-result button");
-    check("Undo brings it back", (await count(".w-pane")) === panes + 1);
+    check("Undo brings it back", (await count(PANES)) === panes + 1);
   },
   async "views, lower third, F6"() {
     await press('button[aria-label="Search"]');
