@@ -100,21 +100,34 @@ describe("a row's tooltip, after a press or a scroll (#10927)", () => {
     const at = drawnScrolled();
     render(<Folders />);
     rest();
+    act(() => void vi.advanceTimersByTime(100));
     expect(screen.getByRole("tooltip")).toHaveTextContent("Its branch");
     at.scrolled = 40;
     fireEvent.scroll(screen.getByRole("grid", { name: "Folders" }));
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
-  it("stays on the late scroll event of the arrow that brought the keyboard to its row", async () => {
-    drawnScrolled();
-    const user = userEvent.setup();
+  // React Aria scrolls the row the keyboard came to into view a frame after its tooltip is up, and
+  // the scroll event comes a frame after that: the row has moved, and the person scrolled nothing.
+  it("stays as the list scrolls the row an arrow reached into view, and goes on the next scroll", () => {
+    vi.useFakeTimers();
+    const at = drawnScrolled();
     render(<Folders />);
-    await user.tab();
-    await user.keyboard("{ArrowDown}");
+    const list = screen.getByRole("grid", { name: "Folders" });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => rowA().focus());
+    fireEvent.keyDown(rowA(), { key: "ArrowDown" });
     expect(screen.getByRole("tooltip")).toHaveTextContent("Another branch");
-    fireEvent.scroll(screen.getByRole("grid", { name: "Folders" }));
+    requestAnimationFrame(() => {
+      at.scrolled = 40;
+      requestAnimationFrame(() => fireEvent.scroll(list));
+    });
+    act(() => void vi.advanceTimersByTime(100));
+    expect(at.scrolled).toBe(40);
     expect(screen.getByRole("tooltip")).toHaveTextContent("Another branch");
+    at.scrolled = 80;
+    fireEvent.scroll(list);
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });
 

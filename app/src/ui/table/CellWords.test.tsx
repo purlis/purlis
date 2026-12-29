@@ -302,6 +302,8 @@ describe("a table of controls whose columns chose (#3671)", () => {
 
   it("takes its tooltip down when a scroll moves its cell (#10927)", async () => {
     const { chat, table } = await rested();
+    // Up for longer than the two frames a tooltip takes to settle.
+    await act(() => new Promise((done) => setTimeout(done, 100)));
     vi.spyOn(chat, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -40, 120, 20));
     fireEvent.scroll(table);
     expect(shownTip()).toBeNull();

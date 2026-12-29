@@ -659,8 +659,7 @@ export function Tooltip({
 
 /** Whether `now` stands anywhere but where `was` does. An anchor not laid out has no place to
  *  have kept. */
-const moved = (was: DOMRect | null, now: DOMRect | undefined): boolean =>
-  was === null ||
+const moved = (was: DOMRect, now: DOMRect | undefined): boolean =>
   now === undefined ||
   (now.width === 0 && now.height === 0) ||
   Math.abs(now.left - was.left) >= 1 ||
@@ -716,10 +715,21 @@ export function AnchoredTooltip({
   useLayoutEffect(() => {
     latest.current = onDismiss;
   });
-  // Where its anchor stood as it opened.
-  const opened = useRef<DOMRect | null>(null);
+  // **Where its anchor stands once it has settled**, two frames after it opened: until then no
+  // scroll is the person's. A list scrolls the row the keyboard came to into view in the frame
+  // after its tooltip opened (React Aria's), and that scroll's event starts the frame after that.
+  const settled = useRef<DOMRect | null>(null);
   useLayoutEffect(() => {
-    opened.current = shown ? (anchor.current?.getBoundingClientRect() ?? null) : null;
+    if (!shown) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        settled.current = anchor.current?.getBoundingClientRect() ?? null;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      settled.current = null;
+    };
   }, [shown, anchor]);
   // Gone in the event that dismissed it, never a frame after.
   const dismiss = useCallback(() => flushSync(() => latest.current()), []);
@@ -737,7 +747,8 @@ export function AnchoredTooltip({
       shouldSkipAnimation: false,
       open: () => {},
       close: (atOnce?: boolean) => {
-        if (atOnce && moved(opened.current, anchor.current?.getBoundingClientRect())) dismiss();
+        const was = settled.current;
+        if (atOnce && was && moved(was, anchor.current?.getBoundingClientRect())) dismiss();
       },
     }),
     [anchor, dismiss],
