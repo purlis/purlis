@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798554592039,
+  "lastUpdate": 1798555318964,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92190,6 +92190,48 @@ window.BENCHMARK_DATA = {
             "value": 101.060712,
             "unit": "ms",
             "extra": "median of 5 runs: 100.714, 100.950, 101.061, 102.075, 102.122 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fae109d07cc319028189cf8c406c76ca06a63202",
+          "message": "The rules of a stop move to the core, unchanged (#2226, part 3) (#10987)\n\n* Test: a task that ended with no window there is reported once to its asker (#2226)\n\nRed on purpose: the session host settles the dispatch, and the window that comes back still\nholds the report as owed, so by reading it leaves a second one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task that ended with no window there is reported once to its asker (#2226)\n\nIts session host had ended its record as unreported, and the window that came back still held the\nreport as owed: the launch handed over the host's word, and the program's end made a second one.\nThe window now takes the host's settlement as the task's one end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A task's end its host settled is told once in every order (#2226)\n\nReview of #10855. The person's own task, which its host marks as owed to no chat, is still\nreported to its tab. An asker handed the host's word as it came back is woken for it, and a wait\ntakes that word's file back. The claim is made once the record has ended, so a host still settling\nas the window links leaves nothing owed, and a report another handed over meanwhile is taken back.\nA copy kept after the host's mark is named on the record, so it goes with the hand-over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: a wait says it has the report before its copy goes (#2226)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test: what a chat's report, stop or end comes to is the core's rule (#2226)\n\nEach rule is a stub here, so its tests fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a chat's report, stop or end comes to moves into the core (#2226)\n\nEach rule is the desktop's own, with what it read of the app now given to it.\nThe desktop calls them. No behaviour changes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home settles its chats' ends with no window: tests first, its rule still off (#2226, part 2)\n\nEverything but the four rules the new tests ask for: the home still settles nothing (alone_with\nanswers none), and a report's own rules stand as they were. CI is to see those tests fail here; the\nnext commit turns them on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The files the last commit names (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home settles its chats' ends where no window is, its rules on (#2226, part 2)\n\nThe rules the tests two commits back ask for. The returning window also raises a report its home\ncould hand to no chat, as it does one it took itself, so a blocked task is not lost unseen; the\nrecord's settlement says so (unread).\n\nFixed on the way: the returning window looked for a record written at home by a path that is\nrelative to the project, and a test's stand-in lacked the connection it is asked on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What the home settled is told until a window says it knows it (#2226, part 2)\n\n- A settlement ends by its id alone, never by what the window says the task owes: a task blocked\n  twice, and one waiting on its request, owe the same before and after. A session record written\n  at home is kept until it is known too.\n- A waiting task's report is taken over as a report made while it waits, so it is not asked again.\n- The home is told of each stop and cancel as it is recorded.\n- A task the person started, whose report was read, is flagged and typed for as any other.\n- The home writes a session record only for a window that says it takes one over.\n- The records are read with nothing held that a chat's question waits on, and a window that takes\n  the project waits for no git.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The window's first telling says nothing it knows, so it builds (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test's home is told with the masks beside the facts, so it builds (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a home that writes a record counts the words apart from what it was sent (#2226, part 2)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The stop rules move to the core, unchanged (#2226, part 3)\n\nWhat decides how a chat's stop, a task's end and a cancel go (the last turn, its lines, the\nstop machine) stood in the app's stopping.rs. It stands in purlis_core::stops now, with its\ntests, so the home can decide by the same code. Nothing else changes: the window presses,\ntypes, ends and tells as before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test names a stop's act where it is now, so it builds (#2226, part 3)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T13:25:10Z",
+          "tree_id": "e1ec13b08cd4ba98a81275d84941576e90624bb9",
+          "url": "https://github.com/purlis/purlis/commit/fae109d07cc319028189cf8c406c76ca06a63202"
+        },
+        "date": 1798555295115,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.762972,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.724, 0.743, 0.763, 0.768, 0.769 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.677754999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.275, 16.392, 16.678, 16.793, 16.879 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4313755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.168, 101.273, 101.431, 101.542, 101.655 ms"
           }
         ]
       }
