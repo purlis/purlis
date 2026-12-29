@@ -6,6 +6,8 @@ import { PNG } from "pngjs";
 import { launch, openWindow, show } from "../shoot.mjs";
 
 const wanted = process.argv.slice(2);
+/** The version it runs on: the mix, or `V=d` for round two. */
+const V = process.env.V ?? "m";
 const browser = await launch("chromium");
 let page;
 let wrong = 0;
@@ -80,7 +82,7 @@ const mendings = {
     check("from what is in view, to the workspace, to the project", scopes.join() === "chat,workspace,project", scopes.join());
     check("each result is said in Asks, with its chat's name", said.length === 0, said[0]);
     check("and not on another chat's pane", (await count(".w-result")) === 0);
-    await show(page, { v: "d" });
+    await show(page, { v: V });
     await page.keyboard.press("Meta+Shift+i");
     await settle(500);
     const left = () => store(() => window.whole.get().asks.length);
@@ -100,7 +102,7 @@ const mendings = {
     await page.keyboard.press("Enter");
     await settle(500);
     check("and Enter opens its first ask", (await store(() => window.whole.get().project)) > 0 && (await store(() => document.activeElement.closest(".w-ask") !== null)), await focus());
-    await show(page, { v: "d" });
+    await show(page, { v: V });
     for (const [says, css] of [["Stop", '.w-pane[data-front] [aria-label="Stop"]'], ["Close the pane", '.w-pane[data-front] [aria-label="Close the pane"]']]) {
       await page.locator(css).focus();
       await page.keyboard.press("Enter");
@@ -124,7 +126,7 @@ const mendings = {
   async "mending 3: a split hides nothing"() {
     for (const width of [1440, 1280, 1024]) {
       await page.setViewportSize({ width, height: width === 1024 ? 768 : 900 });
-      await show(page, { v: "d" });
+      await show(page, { v: V });
       const seen = () => page.locator(".w-pane").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label").split(",")[0]));
       const was = await seen();
       await press('.w-pane[data-front] [aria-label="Split to the right"]') || await command("split to the right");
@@ -139,7 +141,7 @@ const mendings = {
       check(`${width}: Split below splits, and hides nothing`, now.length === was.length + 1 && was.every((one) => now.includes(one)), now.join(", "));
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await show(page, { v: "d" });
+    await show(page, { v: V });
     await page.keyboard.press("Meta+k");
     await page.keyboard.type("split to the right");
     await page.keyboard.press("Enter");
@@ -186,7 +188,7 @@ const mendings = {
     await settle(300);
     check("a press on the first opens the first", (await FRONT()).endsWith(name), `${name}: ${await FRONT()}`);
     check("and what was found stays, uncovered", (await covered()) === 0 && (await count('[data-view="chats"] [data-row]')) === n);
-    await show(page, { v: "d" });
+    await show(page, { v: V });
     await press('button[aria-label="Find a chat"]');
     const row = page.locator('[data-view="chats"] [data-row]').nth(4);
     const want = (await row.innerText()).split("\n")[0].trim();
@@ -198,19 +200,19 @@ const mendings = {
   async "mending 6: names"() {
     for (const [width, side, step] of [[1024, 154, 8], [1440, 240, 16], [1600, 280, 16], [1920, 280, 16]]) {
       await page.setViewportSize({ width, height: 900 });
-      await show(page, { v: "d" });
+      await show(page, { v: V });
       const got = await store(() => { const x = (one) => one.querySelector(".calm-mark").getBoundingClientRect().x; const rows = [...document.querySelectorAll('[data-view="chats"] [data-row]')]; const child = rows.findIndex((one) => one.getAttribute("aria-level") === "2"); return { side: document.querySelector('.w-side[data-side="left"]').getBoundingClientRect().width, step: x(rows[child]) - x(rows[child - 1]) }; });
       check(`${width}: a column of ${side}, ${step} a level`, got.side === side && got.step === step, `${got.side}, ${got.step}`);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await show(page, { v: "d" });
+    await show(page, { v: V });
     check("the no-sandbox shield is full, with no slash", (await store(() => getComputedStyle(document.querySelector(".calm-fact")).maskImage)).includes("evenodd"));
   },
   async "mending 7: what was lost"() {
     const was = await count(".w-pane");
     check("⌘K has Close this pane", (await command("close this pane")).startsWith("Close this pane") && (await count(".w-pane")) === was - 1);
     check("and the keyboard is in the pane in front", (await focus()) === (await FRONT()), await focus());
-    await show(page, { v: "d" });
+    await show(page, { v: V });
     const under = () => store(() => { const s = window.whole.get(); const all = (id) => [id, ...Object.values(s.chats).filter((one) => one.from === id).flatMap((one) => all(one.id))]; return all(Object.values(s.chats).find((one) => one.name.startsWith("Make the basket")).id).filter((id) => s.chats[id].state === "working").length; });
     const [before, offered] = [await under(), await command("everything under")];
     check("⌘K stops a chat with everything under it", before > 1 && offered.startsWith("Stop this chat and everything under it") && (await under()) === 0, `${before} worked, ${await under()} do; ${offered}`);
@@ -225,9 +227,10 @@ const mendings = {
     const views = () => page.locator('[aria-label="Navigation"] .w-view').evaluateAll((all) => all.map((one) => one.dataset.view).join());
     const two = await views();
     await press('button[aria-label="Chats"]');
-    check("a press on the upper view's icon closes only the upper view", two === "chats,repos" && (await views()) === "repos", `${two} became ${await views()}`);
+    // With icons at both ends, the upper part's own icon takes the column away, and brings it back as it was.
+    check(V === "m" ? "a press on the upper view's icon hides the column" : "a press on the upper view's icon closes only the upper view", two === (V === "m" ? "chats" : "chats,repos") && (await views()) === (V === "m" ? "" : "repos"), `${two} became ${await views()}`);
     await press('button[aria-label="Chats"]');
-    check("and brings it back above the other", (await views()) === "chats,repos", await views());
+    check("and brings it back above the other", (await views()) === (V === "m" ? "chats" : "chats,repos"), await views());
   },
   async "mending 8: letters hold still"() {
     const up = () => store(() => { const by = {}; for (const one of document.querySelectorAll(".calm-mark")) { const at = getComputedStyle(one.querySelector(".calm-who"), "::before").translate; (by[at] ??= new Set()).add(one.dataset.state ?? "none"); } return Object.entries(by).map(([at, states]) => `${at}: ${[...states].join(" ")}`); });
@@ -240,7 +243,7 @@ const mendings = {
   },
   async "mending 10: what is red"() {
     for (const theme of ["dark", "light"]) {
-      await show(page, { v: "d", theme });
+      await show(page, { v: V, theme });
       await page.locator('[aria-label="More for Chats"]').click({ force: true });
       await settle(200);
       await page.locator('[role="menuitem"]:text-is("Fold everything")').click();
@@ -277,11 +280,11 @@ const steps = {
     await point(700, 600);
     await point(...await at('button[aria-label="Explorer"]'));
     await settle(750);
-    check("a tooltip after a rest", (await tips())[0] === "Explorer", String(await tips()));
+    check("a tooltip after a rest", (await tips())[0]?.startsWith("Explorer"), String(await tips()));
     const [x, y] = await at('button[aria-label="Search"]');
     await page.mouse.move(x, y);
     await settle(40);
-    check("the next in the row 40 ms later, alone", String(await tips()) === "Search", String(await tips()));
+    check("the next in the row 40 ms later, alone", /^Search[^,]*(, \S+)?$/.test(String(await tips())), String(await tips()));
     // Timed in the page: a busy machine is late to ask, not the tooltip late to go.
     await page.evaluate(() => {
       const button = document.querySelector('button[aria-label="Search"]');
@@ -382,7 +385,7 @@ const steps = {
     await settle(500);
     check("the button shows its work", (await count('.w-ask [data-pending], .w-ask [aria-disabled="true"]')) > 0);
     await settle(1500);
-    check("then it is saved, and one less waits", (await page.locator(".w-saved").innerText()) === "Saved" && (await page.locator(".w-hand").innerText()).trim() === "30", await page.locator(".w-hand").innerText());
+    check("then it is saved, and one less waits", (await page.locator(".w-saved").innerText()) === "Saved" && (V === "m" ? (await page.locator(".w-hand").getAttribute("aria-label")).startsWith("30") : (await page.locator(".w-hand").innerText()).trim() === "30"), await page.locator(".w-hand").innerText());
     check("and the keyboard is on the next ask", (await store(() => document.activeElement.closest(".w-ask") !== null)), await focus());
   },
   async "command K: tile, projects, pin, clear finished"() {
@@ -412,7 +415,7 @@ const steps = {
   async "widths"() {
     for (const [width, height, least] of [[1440, 900, 40], [1280, 800, 40], [1024, 768, 60]]) {
       await page.setViewportSize({ width, height });
-      await show(page, { v: "d" });
+      await show(page, { v: V });
       const all = await panes();
       const spilled = await page.evaluate(() => [...document.querySelectorAll(".w-window button, .w-window [data-scope=button]")].filter((one) => { const r = one.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length);
       check(`${width}: front has ${least} columns or more`, all.find((one) => one.front).columns >= least, all.map((one) => `${one.front ? "front " : ""}${one.columns} x ${one.rows}`).join(", "));
@@ -440,7 +443,9 @@ const steps = {
 try {
   for (const [name, step] of Object.entries(steps)) {
     if (wanted.length && !wanted.some((one) => name.includes(one))) continue;
-    const query = { v: "d", bar: name === "reduced motion" ? "on" : "off" };
+    // The mix has no card by hover: `prove.mjs` has its details.
+    if (V === "m" && name.startsWith("the card")) continue;
+    const query = { v: V, bar: name === "reduced motion" ? "on" : "off" };
     if (page === undefined) page = await openWindow(browser, query);
     else { await page.setViewportSize({ width: 1440, height: 900 }); await page.mouse.move(700, 1); await show(page, query); }
     console.log(` ${name}`);

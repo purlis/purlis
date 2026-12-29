@@ -42,6 +42,10 @@ export type Node = {
   news?: boolean;
   /** One fact, as plain words. */
   fact?: string;
+  /** It is open in another pane: a small picture of where. Only the last round draws it. */
+  beside?: ReactNode;
+  /** Its context is nearly used up. Only the last round draws it. */
+  full?: boolean;
   /** Stands in the mark's place: a file's icon. */
   icon?: ReactNode;
   /** The icon while its rows are shown. */
@@ -117,7 +121,7 @@ export function CalmTree({
     const folded = parent && !open.has(node.id);
     const waiting = hand && folded ? waits(node) : 0;
     const below = hand ? (waiting > 0 ? "needs" as const : undefined) : folded && !files ? loudest(node) : undefined;
-    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${SAID[below]} below`), node.fact].filter(Boolean).join(", ");
+    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
     return (
       <TreeRow
         key={node.id}
@@ -145,8 +149,10 @@ export function CalmTree({
             )}
             <RowLabel>{node.name}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
-            {((folded && !files) || node.fact !== undefined || (stateAt === "end" && node.state !== undefined)) && (
+            {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined)) && (
             <RowTrail>
+              {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
+              {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {folded && !files ? (
                 <>
                   {below && <Shape state={below} alone />}

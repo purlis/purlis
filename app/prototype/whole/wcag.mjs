@@ -7,12 +7,14 @@ import { launch, openWindow, show } from "../shoot.mjs";
 
 const more = Object.fromEntries(new URLSearchParams(process.argv[2] ?? ""));
 const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
+/** The version it runs on: the mix, or `V=d` for round two. */
+const V = process.env.V ?? "m";
 const browser = await launch("chromium");
 let page;
 let all = 0;
 try {
   for (const theme of ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom"]) {
-    const query = { v: "d", theme, ...more };
+    const query = { v: V, theme, ...more };
     if (page === undefined) page = await openWindow(browser, query);
     else await show(page, query);
     await page.evaluate(axe);

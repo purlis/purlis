@@ -9,13 +9,15 @@ import { launch, openWindow, show } from "../shoot.mjs";
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
 const ROWS = [["round one", "in", "lit"], ["quiet grey", "out", "quiet"], ["no block", "out", "none"], ["white", "out", "lit"]];
+/** The version it runs on: the mix, or `V=d` for round two. */
+const V = process.env.V ?? "m";
 const browser = await launch("chromium");
 let wrong = 0;
 let page;
 try {
   for (const theme of ["dark", "light"]) {
-    if (page === undefined) page = await openWindow(browser, { v: "d", theme });
-    else await show(page, { v: "d", theme });
+    if (page === undefined) page = await openWindow(browser, { v: V, theme });
+    else await show(page, { v: V, theme });
     await page.evaluate((rows) => {
       const from = {};
       for (const one of document.querySelectorAll(".w-window .calm-shape")) from[one.dataset.state] ??= one.outerHTML.replace(/ data-alone="[^"]*"/, "");

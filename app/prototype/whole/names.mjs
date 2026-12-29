@@ -3,12 +3,14 @@
 //   node prototype/whole/names.mjs          DIST=<another build> node prototype/whole/names.mjs
 import { launch, openWindow, show } from "../shoot.mjs";
 
+/** The version it runs on: the mix, or `V=d` for round two. */
+const V = process.env.V ?? "m";
 const browser = await launch("chromium");
 let page;
 try {
   for (const [width, height] of [[1024, 768], [1280, 800], [1440, 900], [1920, 1080]]) {
-    if (page === undefined) page = await openWindow(browser, { v: "d" }, { width, height });
-    else { await page.setViewportSize({ width, height }); await show(page, { v: "d" }); }
+    if (page === undefined) page = await openWindow(browser, { v: V }, { width, height });
+    else { await page.setViewportSize({ width, height }); await show(page, { v: V }); }
     const got = await page.evaluate(() => {
       const box = document.querySelector('[data-view="chats"] .w-scroll').getBoundingClientRect();
       const rows = [...document.querySelectorAll('[data-view="chats"] [data-row]')].filter((row) => row.getBoundingClientRect().bottom <= box.bottom);

@@ -21,6 +21,8 @@ export type S = {
   asks: Ask[]; scope: Scope; openAsk: string | null; peeked: string[];
   left: SideHas; right: SideHas; lastTop: Record<Side, string>; lastLow: Record<Side, string>;
   wide: Record<Side, number>; low: Record<Side, number>;
+  /** The views whose icon is at the foot, the columns put away, and a lower part folded (false) or opened (true) by hand. */
+  lows: Record<Side, string[]>; shut: Record<Side, boolean>; byHand: Record<Side, boolean | null>;
   result: Result | null; typed: Record<string, string>; said: Record<string, string>;
   /** The second round's: finished chats cleared, the projects out of the bar, bells emptied. */
   cleared: boolean; noRail: boolean; heard: string[];
@@ -38,6 +40,9 @@ export function set(next: Partial<S> | ((s: S) => Partial<S>)) {
 }
 export const listen = (one: () => void) => (heard.add(one), () => void heard.delete(one));
 
+/** Above, what is looked at to choose what to do next; below, what stays in sight beside it. */
+const LOWS: Record<Side, string[]> = { left: ["repos", "skills"], right: ["memory", "todos", "personas", "sessions", "vaults"] };
+const remembered = (): Record<Side, string[]> => { try { return { ...LOWS, ...JSON.parse(localStorage.getItem("proto-lows") ?? "{}") }; } catch { return LOWS; } };
 export function begin(size: Size) {
   const chats: Record<string, Chat> = {};
   const order: string[] = [];
@@ -61,7 +66,7 @@ export function begin(size: Size) {
   state = {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
-    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, result: null, typed: {}, said: {}, cleared: false, noRail: false, heard: [], answered: null, refused: null, quiet: false, stopped: null,
+    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, cleared: false, noRail: false, heard: [], answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0,
   };
   set({ scope: narrowest(state) });
@@ -293,7 +298,41 @@ export function typeInto(id: string, key: string) {
 }
 
 // ---- The side columns ------------------------------------------------------------------------
+/** The rail has icons at both ends (`ends.tsx`), and whether the window has room for two parts. */
+export const ends = { on: false, tall: true };
+export const lowsOf = (s: S, side: Side) => s.lows[side];
+/** Open while there is room, unless the person said otherwise. */
+export const lowOpen = (s: S, side: Side, tall = ends.tall) => s.byHand[side] ?? tall;
+const setHand = (side: Side, open: boolean) => ({ byHand: { ...state.byHand, [side]: open === ends.tall ? null : open } });
+export const toggleEnd = (side: Side) => {
+  if (state.shut[side]) return set({ shut: { ...state.shut, [side]: false }, ...setHand(side, true) });
+  if (state[side].low !== null) set(setHand(side, !lowOpen(state, side)));
+};
+/** A view in its own part, open. */
+export function showEnd(side: Side, id: string) {
+  const low = state.lows[side].includes(id);
+  set({ [side]: { ...state[side], [low ? "low" : "top"]: id }, shut: { ...state.shut, [side]: false }, ...(low ? setHand(side, true) : {}), ...(side === "left" && id !== "explorer" && !low ? { branch: null } : {}) } as Partial<S>);
+}
+/** A press on an icon: its part shows it. On the lit one: the lower part folds, the upper takes the column away. */
+export function pressEnd(side: Side, id: string) {
+  const low = state.lows[side].includes(id);
+  if (!state.shut[side] && !low && state[side].top === id) return set({ shut: { ...state.shut, [side]: true } });
+  if (!state.shut[side] && low && state[side].low === id && lowOpen(state, side)) return set(setHand(side, false));
+  showEnd(side, id);
+}
+export function moveEnd(side: Side, id: string, to: "up" | "low") {
+  const was = state.lows[side];
+  const lows = { ...state.lows, [side]: to === "low" ? [...was, id] : was.filter((one) => one !== id) };
+  const has = state[side];
+  const first = side === "left" ? ["chats", "explorer", "search", "repos", "skills"] : ["asks", "updates", "notices", "memory", "todos", "personas"];
+  const next: SideHas = to === "low"
+    ? { top: has.top === id ? first.find((one) => !lows[side].includes(one))! : has.top, low: id }
+    : { top: id, low: has.low === id ? (lows[side][0] ?? null) : has.low };
+  localStorage.setItem("proto-lows", JSON.stringify(lows));
+  set({ lows, [side]: next, shut: { ...state.shut, [side]: false }, ...(to === "low" ? setHand(side, true) : {}) } as Partial<S>);
+}
 export function pressView(side: Side, view: string) {
+  if (ends.on) return pressEnd(side, view);
   const has = state[side];
   if (has.low === view) return set({ [side]: { ...has, low: null } } as Partial<S>);
   if (has.top === view && isTwo) return set({ [side]: { ...has, top: null }, lastTop: { ...state.lastTop, [side]: view } } as Partial<S>);
@@ -301,6 +340,12 @@ export function pressView(side: Side, view: string) {
   set({ [side]: { ...has, top: view }, lastTop: { ...state.lastTop, [side]: view }, ...(view === "explorer" ? {} : { branch: null }) } as Partial<S>);
 }
 export function moveView(side: Side, view: string, to: "top" | "low" | "gone") {
+  if (ends.on) {
+    if (to !== "gone") return moveEnd(side, view, to === "low" ? "low" : "up");
+    if (state.lows[side].includes(view)) return set(setHand(side, false));
+    set({ shut: { ...state.shut, [side]: true } });
+    return void setTimeout(() => document.activeElement === document.body && back(), 200);
+  }
   const has = state[side];
   const other = side === "left" ? "chats" : "asks";
   const next: SideHas = to === "low" ? { top: has.top === view ? (has.low ?? other) : has.top ?? other, low: view }
@@ -311,10 +356,11 @@ export function moveView(side: Side, view: string, to: "top" | "low" | "gone") {
   if (to === "gone") setTimeout(() => document.activeElement === document.body && back(), 200);
 }
 /** ⌘J: the lower part away, or back. */
-export const toggleLow = (side: Side) => state[side].low ? moveView(side, state[side].low!, "gone") : moveView(side, state.lastLow[side], "low");
+export const toggleLow = (side: Side) => ends.on ? toggleEnd(side) : state[side].low ? moveView(side, state[side].low!, "gone") : moveView(side, state.lastLow[side], "low");
 export function showAsks() {
   const scope = narrowest(state);
-  set({ scope, openAsk: asksOf(state, scope)[0]?.id ?? null, right: { ...state.right, top: "asks" } });
+  set({ scope, openAsk: asksOf(state, scope)[0]?.id ?? null, ...(ends.on ? {} : { right: { ...state.right, top: "asks" } }) });
+  if (ends.on) showEnd("right", "asks");
   if (isTwo) return toAsk();
   requestAnimationFrame(() => (document.querySelector<HTMLElement>('[aria-label="Attention"] .w-answers button') ?? document.querySelector<HTMLElement>('[aria-label="Attention"] button'))?.focus());
 }
@@ -337,7 +383,8 @@ export const saveAgain = () => new Promise<void>((done) => setTimeout(() => {
   done();
 }, 1400));
 export function showSave() {
-  set({ scope: "project", openAsk: "save", right: { ...state.right, top: "asks" } });
+  set({ scope: "project", openAsk: "save", ...(ends.on ? {} : { right: { ...state.right, top: "asks" } }) });
+  if (ends.on) showEnd("right", "asks");
   requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-label="Attention"] .w-answers button')?.focus());
 }
 /** Another ask of the list, or a wider scope, with the keyboard on it. */

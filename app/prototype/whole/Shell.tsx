@@ -1,16 +1,19 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, CircleStop, Ellipsis, Hand, House, Play, Plus, RotateCcw, Stethoscope } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { tintVariables } from "../../src/theme/theme";
-import { asksOf, get, projectsOf, pressView, say, set, showAsks, showSave, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
+import { asksOf, ends, get, projectsOf, pressView, say, set, showAsks, showSave, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
 import { Palette } from "./Palette";
 import { ViewIn, viewOf, VIEWS } from "./views";
 import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
+import { pickOf, useAway } from "./pick";
+import { Details, useNames } from "./quiet";
+import { End, Parts, useViewKeys } from "./ends";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook } from "./ui";
 
 /** Under this height a column shows one view at a time. */
@@ -38,23 +41,27 @@ export function Shell() {
   const wide = useWide();
   const tall = useTall();
   useKeys();
+  useAway();
+  useNames(two && choices.card === "ask");
+  useViewKeys(ends.on);
+  ends.tall = tall;
   const joined = choices.rail === "joined";
   const colour = COLOURS[WORKSPACES.indexOf(wsOf(s))];
   const tint = choices.accent === "workspace" && s.project === 0
     ? tintVariables(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
-    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} style={tint as CSSProperties}>
+    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} style={tint as CSSProperties}>
       <TitleBar />
       <div className="w-body">
-        {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" />{!s.noRail && <><hr /><Projects /></>}</nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" /></nav></>}
+        {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" tall={tall} projects={!s.noRail && <Projects />} /></nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" tall={tall} /></nav></>}
         <SideColumn side="left" tall={tall} />
         <Work />
         <SideColumn side="right" tall={tall} />
-        <nav className="w-bar" aria-label="Right views"><ViewIcons side="right" /></nav>
+        <nav className="w-bar" aria-label="Right views"><ViewIcons side="right" tall={tall} /></nav>
       </div>
       <StatusBar />
       {s.palette && <Palette />}
-      {two && <ChatCards />}
+      {two && (choices.card === "hover" ? <ChatCards /> : <Details />)}
     </div>
   );
 }
@@ -103,10 +110,11 @@ function useKeys() {
 /** A row's own menu, by its ⋯: the calm tree has no context menu of its own. */
 function menuOf(on: EventTarget | null) {
   const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"]');
-  const button = row?.querySelector<HTMLElement>(".calm-more button");
+  const icon = (on as Element | null)?.closest?.<HTMLElement>(".w-view-icon");
+  const button = (row ?? icon)?.querySelector<HTMLElement>(row ? ".calm-more button" : ".w-end-menu button");
   button?.click();
   // Closed again, the keyboard is back on the row it came from, not on its button.
-  setTimeout(() => button?.addEventListener("focus", () => row?.focus(), { once: true }), 150);
+  setTimeout(() => button?.addEventListener("focus", () => (row ?? icon?.querySelector("button"))?.focus(), { once: true }), 150);
   return button != null;
 }
 
@@ -127,6 +135,7 @@ function TitleBar() {
     was.current = waiting.length;
   }, [waiting.length, s.quiet]);
   const { choices, two } = useLook();
+  const asking = choices.card === "ask";
   const n = waiting.length;
   const refused = waiting.some((one) => one.kind === "save");
   const elsewhere = s.asks.length - n;
@@ -138,8 +147,8 @@ function TitleBar() {
       <span className="w-space" />
       {s.saved
         ? <span className="w-saved">Saved</span>
-        : refused ? <Button variant="ghost" size="md" tooltip="The forge refused the push. Open its ask" onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
-        : <Button variant="ghost" size="md" tooltip="Two files of the project are not saved yet" onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>}
+        : refused ? <Button variant="ghost" size="md" tooltip={asking ? undefined : "The forge refused the push. Open its ask"} onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
+        : <Button variant="ghost" size="md" tooltip={two && asking ? undefined : "Two files of the project are not saved yet"} onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>}
       {/* The second round has it at the foot, at the other end of the window from the hand. */}
       {!two && (
         <Icon
@@ -147,7 +156,7 @@ function TitleBar() {
           icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
         />
       )}
-      <Tooltip tip={two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
+      <Tooltip tip={two && asking ? "Asks, ⌘⇧I" : two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
         <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={two ? handSays() : n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
           <Hand aria-hidden="true" />{n > 0 && <span>{choices.count === "true" ? upTo99(n) : nine(n)}</span>}
         </button>
@@ -209,9 +218,20 @@ function Projects() {
   const s = useAll();
   const { choices } = useLook();
   const slim = choices.rail === "slim";
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [s.project]);
+  const add = <Icon aria-label="Open a project" icon={<Plus aria-hidden="true" />} onPress={() => say("Opening a project is not drawn here")} />;
+  if (ends.on) return <><div className="w-projects" role="group" aria-label="Projects" ref={list}>{tiles()}</div>{add}<span className="w-space" /></>;
   return (
     <>
-      {projectsOf(s).map((name, at) => {
+      {tiles()}
+      {slim
+        ? <button type="button" className="w-project-tile" aria-label="Open a project" onClick={() => say("Opening a project is not drawn here")}><span className="w-tile w-add"><Plus aria-hidden="true" /></span><span className="w-tile-name">Open a project</span></button>
+        : add}
+    </>
+  );
+  function tiles() {
+    return projectsOf(s).map((name, at) => {
         const waits = s.asks.filter((one) => one.project === at).length;
         const front = at === s.project;
         const tile = (
@@ -222,18 +242,21 @@ function Projects() {
           </button>
         );
         return slim ? tile : <Tooltip key={name} tip={waits && !front ? `${name}: ${waits} need you` : name}>{tile}</Tooltip>;
-      })}
-      {slim
-        ? <button type="button" className="w-project-tile" aria-label="Open a project" onClick={() => say("Opening a project is not drawn here")}><span className="w-tile w-add"><Plus aria-hidden="true" /></span><span className="w-tile-name">Open a project</span></button>
-        : <Icon aria-label="Open a project" icon={<Plus aria-hidden="true" />} onPress={() => say("Opening a project is not drawn here")} />}
-    </>
-  );
+      });
+  }
 }
 
 // ---- The sides --------------------------------------------------------------------------------
-function ViewIcons({ side }: { side: Side }) {
+function ViewIcons({ side, tall, projects }: { side: Side; tall: boolean; projects?: ReactNode }) {
   const s = useAll();
-  const { two } = useLook();
+  const { two, choices } = useLook();
+  if (ends.on) return (
+    <>
+      <End side={side} part="up" tall={tall} />
+      {projects ? <><hr />{projects}</> : <span className="w-space" />}
+      {choices.low === "ends" && <End side={side} part="low" tall={tall} />}
+    </>
+  );
   const shown = [s[side].top, s[side].low];
   const mine = VIEWS.filter((one) => one.side === side);
   const more = mine.filter((one) => one.more);
@@ -251,6 +274,7 @@ function ViewIcons({ side }: { side: Side }) {
           <More label="More views" icon={<Ellipsis aria-hidden="true" />} groups={[{ rows: more.map((one) => ({ id: one.id, says: one.name, act: () => pressView(side, one.id) })) }]} />
         </span>
       )}
+      {projects && <><hr />{projects}</>}
     </>
   );
 }
@@ -259,7 +283,7 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
   const { choices, two } = useLook();
   const window_ = useWide();
   const { top, low } = s[side];
-  if (top === null && low === null) return null;
+  if ((top === null && low === null) || (ends.on && s.shut[side])) return null;
   const first = two ? firstOf(side, window_) : FIRST[side](choices);
   const wide = s.wide[side] || first;
   const both = tall && top !== null && low !== null;
@@ -267,8 +291,8 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
   const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(480, Math.max(two ? 150 : 180, (now.wide[side] || first) + (side === "left" ? by : -by))) } }));
   return (
     <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} style={{ inlineSize: wide }}>
-      <ViewIn key={only} side={side} id={only} low={false} />
-      {both && (
+      {ends.on ? <Parts side={side} tall={tall} view={(id, isLow) => <ViewIn key={id} side={side} id={id} low={isLow} />} /> : <ViewIn key={only} side={side} id={only} low={false} />}
+      {!ends.on && both && (
         <>
           <Handle label={`Between ${viewOf(top).name} and ${viewOf(low).name}`} dir="column" at="low" now={s.low[side] * 100} onReset={() => set((now) => ({ low: { ...now.low, [side]: 0.34 } }))} onMove={(by, box) => set((now) => ({ low: { ...now.low, [side]: Math.min(0.7, Math.max(0.15, now.low[side] - by / box.height)) } }))} />
           <div className="w-lower" style={{ flexBasis: `${s.low[side] * 100}%` }}><ViewIn key={low} side={side} id={low} low /></div>
@@ -282,18 +306,21 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
 function StatusBar() {
   const s = useAll();
   const running = Object.values(s.chats).filter((one) => one.project === s.project && one.ws === wsOf(s) && one.state === "working").length;
-  const { two } = useLook();
+  const { two, choices } = useLook();
   if (two) {
+    const stopSays = s.stopped === null ? "Stops every chat, in every project. You can start them again" : "Lets every chat go on where it stopped";
+    // Its words say what it does: no tooltip, and a reader is told the rest.
+    const stop = (
+          <button type="button" className="w-stop-all" data-stopped={s.stopped !== null || undefined} aria-description={stopSays} onClick={stopAll}>
+            {s.stopped === null ? <><CircleStop aria-hidden="true" />Stop everything</> : <><Play aria-hidden="true" />Stopped · Start again</>}
+          </button>
+    );
     const all = Object.values(s.chats).filter((one) => one.project === s.project && one.state === "working").length;
     const shown = s.right.top === "notices" || s.right.low === "notices";
     return (
       <footer className="w-status" aria-label="Status">
         {/* One press and no question (ADR 0071): nothing is lost, and the same press starts them again. */}
-        <Tooltip tip={s.stopped === null ? "Stops every chat, in every project. You can start them again" : "Lets every chat go on where it stopped"}>
-          <button type="button" className="w-stop-all" data-stopped={s.stopped !== null || undefined} onClick={stopAll}>
-            {s.stopped === null ? <><CircleStop aria-hidden="true" />Stop everything</> : <><Play aria-hidden="true" />Stopped · Start again</>}
-          </button>
-        </Tooltip>
+        {choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
         <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} chats are stopped, in every project. No chat starts until you start again.`}</span>
         <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${running} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
         <span className="w-space" />

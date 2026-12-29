@@ -6,8 +6,10 @@ import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
 import { Button } from "../../src/ui/button/Button";
-import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, stopTree, toTerminal, wsOf, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
+import { besideIn } from "./pick";
+import { detailsOfRow } from "./quiet";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
 type Only = "needs" | "working" | null;
@@ -25,6 +27,9 @@ export function Chats({ groups }: { groups: Group[] }) {
   const front = frontOf(s);
   const { chats, order, project, size } = s;
 
+  const tab = tabOf(s);
+  const asking = two && choices.card === "ask";
+  const beside = useMemo(() => (choices.pick === "was" || !tab ? {} : besideIn(tab)), [choices.pick, tab]);
   const nodes = useMemo(() => {
     const mine = order.map((id) => chats[id]).filter((one) => one !== undefined && one.project === project && (all || one.ws === ws));
     const words = asked.trim().toLowerCase();
@@ -32,7 +37,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       // Found rows stand flat, in the tree's order.
       return mine
         .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "needs" ? NEEDS.includes(one.state) : one.state === "working")))
-        .map((one): Node => ({ id: one.id, name: one.name, who: one.who, state: one.state, news: one.news }));
+        .map((one): Node => ({ id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
     }
     const here = new Set(mine.map((one) => one.id));
     const under = new Map<string | undefined, Chat[]>();
@@ -41,7 +46,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       under.set(at, [...(under.get(at) ?? []), one]);
     }
     const made = (one: Chat): Node => ({
-      id: one.id, name: one.name, who: one.who, state: one.state, news: one.news,
+      id: one.id, name: one.name, who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75,
       fact: one.open ? "No sandbox" : undefined, under: (under.get(one.id) ?? []).map(made),
     });
     const roots = under.get(undefined) ?? [];
@@ -52,7 +57,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared]);
+  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, beside, asking]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -77,6 +82,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (two && id.startsWith("finished/")) return say("A finished chat would open again");
     if (id === "finished") return say("Finished chats cleared from the list");
     if (chats[id] === undefined) return undefined;
+    if (what === "Details") return detailsOfRow(id);
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
     if (what === "Stop") return stopChat(id);
     if (what === "Stop with everything under it") return stopTree(id);
@@ -202,8 +208,8 @@ export function Chats({ groups }: { groups: Group[] }) {
               if (chats[id] !== undefined) return openChat(id);
               return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
             }}
-            hand={two} acts={["Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) ? ["Open beside", "Stop", "Stop with everything under it", "Hibernate", "Close"] : undefined : undefined}
+            hand={two} acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) ? [...(asking ? ["Details"] : []), "Open beside", "Stop", "Stop with everything under it", "Hibernate", "Close"] : undefined : undefined}
           />
         )}
       </div>

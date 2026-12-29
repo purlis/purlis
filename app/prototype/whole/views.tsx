@@ -1,7 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  Archive, ArrowLeft, Bell, FileText, FolderTree, GitBranch, Hand, History, KeyRound, ListTodo, MessageSquare,
+  Archive, ArrowLeft, Bell, Brain, FileText, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText,
   Plus, Search, Sparkles, TriangleAlert, Users,
 } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
@@ -13,7 +13,7 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { answer, asksOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side } from "./store";
+import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side } from "./store";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
@@ -34,11 +34,28 @@ export const VIEWS: View[] = [
   { id: "sessions", name: "Sessions", side: "right", icon: i(History), more: true },
   { id: "vaults", name: "Vaults", side: "right", icon: i(KeyRound), more: true },
 ];
+/** One sign, one meaning: what ran is a clock running back, the bell is the notices alone, here and in
+ *  a pane's head. Memory and Skills are on trial. */
+export function signs(one: boolean, tried: boolean) {
+  const to = (id: string, name: string, icon: ReactNode) => Object.assign(viewOf(id), { name, icon });
+  to("updates", one ? "Log" : "Updates", i(one ? History : Bell));
+  to("notices", "Notices", i(one ? Bell : TriangleAlert));
+  to("sessions", "Sessions", i(one ? NotebookText : History));
+  to("memory", "Memory", i(tried ? Brain : Archive));
+  to("skills", "Skills", i(tried ? GraduationCap : Sparkles));
+}
 export const viewOf = (id: string) => VIEWS.find((one) => one.id === id)!;
 
 /** One view in a column, whole or in its lower third. */
 export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean }) {
-  const place: Group = {
+  const s = useAll();
+  const last = VIEWS.filter((one) => one.side === side && !s.lows[side].includes(one.id)).length < 2;
+  const place: Group = ends.on ? {
+    rows: [
+      ...(low ? [{ id: "up", says: "Move to the upper part", act: () => moveView(side, id, "top") }] : last ? [] : [{ id: "down", says: "Move to the lower part", act: () => moveView(side, id, "low") }]),
+      { id: "gone", says: low ? "Fold the lower part" : "Hide this column", act: () => moveView(side, id, "gone") },
+    ],
+  } : {
     rows: [
       ...(id === "asks" ? [] : low
         ? [{ id: "up", says: "Show on top", act: () => moveView(side, id, "top") }]
@@ -201,20 +218,24 @@ function Updates({ groups }: Props) {
   const { theme } = useLook();
   const [read, setRead] = useState<ReadonlySet<string>>(new Set());
   const [gone, setGone] = useState(false);
+  const { choices } = useLook();
+  const [last, setLast] = useState<string | null>(null);
   const rows = useMemo(() => updatesIn(s.project, s.size), [s.project, s.size]);
+  // A record waits for nobody: nothing in it is unread.
+  const log = choices.signs !== "was";
   return (
     <>
-      <Head name="Updates" groups={[{ rows: [
+      <Head name={viewOf("updates").name} groups={[{ rows: log ? [{ id: "gone", says: "Clear the list", act: () => setGone(true) }] : [
         { id: "read", says: "Mark all read", act: () => setRead(new Set(rows.map((one) => one.id))) },
         { id: "gone", says: "Dismiss all", act: () => setGone(true) },
       ] }, ...groups]} />
       <div className="w-scroll">
-        {gone || rows.length === 0 ? <div className="w-empty"><p>Nothing new from your chats.</p></div> : (
-          <List aria-label="Updates" onAction={(id) => { setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)!.chat); }}>
+        {gone || rows.length === 0 ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
+          <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)!.chat); }}>
             {rows.map((one) => {
               const news = !one.read && !read.has(one.id);
               return (
-                <ListRow key={one.id} id={one.id} textValue={`${one.name}: ${one.says}`} data-two="" data-news={news || undefined} data-quiet={!news || undefined}>
+                <ListRow key={one.id} id={one.id} textValue={`${one.name}: ${one.says}`} data-two="" current={choices.pick !== "was" && last === one.id && one.chat === frontOf(s)} data-news={(!log && news) || undefined} data-quiet={(!log && !news) || undefined}>
                   <RowLead><Mark who={s.chats[one.chat]?.who ?? "steward"} state={one.wrong ? "failed" : "ended"} theme={theme} /></RowLead>
                   <Two first={one.name} second={one.says} />
                   <RowTrail>{one.when}</RowTrail>
@@ -341,7 +362,7 @@ function Explorer({ groups }: Props) {
     <>
       <Head name="Explorer" groups={groups} />
       {s.branch !== null && (
-        <button type="button" className="w-back" onClick={() => set(below ? { branch: null } : { branch: null, left: { ...s.left, top: "repos" } })}>
+        <button type="button" className="w-back" onClick={() => { set({ branch: null, ...(below || ends.on ? {} : { left: { ...s.left, top: "repos" } }) }); if (ends.on) showEnd("left", "repos"); }}>
           <ArrowLeft aria-hidden="true" /><span>{below ? "All files" : "Repos"}</span><b>{s.branch}</b>
         </button>
       )}
@@ -359,7 +380,9 @@ function Explorer({ groups }: Props) {
   );
 }
 function Repos({ groups, low }: Props) {
-  const { theme } = useLook();
+  const { theme, choices } = useLook();
+  const { branch } = useAll();
+  const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront"]));
   const nodes = useMemo(() => Object.entries(BRANCHES).map(([repo, branches]): Node => ({
     id: repo, name: repo,
@@ -370,7 +393,7 @@ function Repos({ groups, low }: Props) {
       <Head name="Repos" groups={groups} />
       <div className="w-scroll">
         <CalmTree
-          files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen}
+          files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
           onOpen={(id) => {
             if (!id.includes("/")) return setOpen(turned(open, id));
             return set((s) => ({ branch: id.split("/")[1], left: low ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));
@@ -386,6 +409,8 @@ const HITS = [
 ];
 function Find({ groups }: Props) {
   const [asked, setAsked] = useState("kept");
+  const { choices } = useLook();
+  const [last, setLast] = useState<string[] | null>(null);
   const hits = asked.trim() === "" ? [] : HITS.filter((one) => one.join(" ").toLowerCase().includes(asked.toLowerCase()));
   return (
     <>
@@ -393,8 +418,8 @@ function Find({ groups }: Props) {
       <div className="w-line"><TextField aria-label="Search files" placeholder="Search files" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>
       <div className="w-scroll">
         {hits.length === 0 ? <div className="w-empty"><p>{asked ? "Nothing matches." : "Type what to look for."}</p></div> : (
-          <List aria-label="Found" onAction={() => notDrawn("The file")}>
-            {hits.map(([file, line], at) => <ListRow key={at} id={String(at)} textValue={line} data-two=""><Two first={<span className="calm-mono">{line}</span>} second={file} /></ListRow>)}
+          <List aria-label="Found" onAction={(id) => { setLast(hits[Number(id)]); notDrawn("The file"); }}>
+            {hits.map(([file, line], at) => <ListRow key={at} id={String(at)} textValue={line} current={choices.pick !== "was" && last === hits[at]} data-two=""><Two first={<span className="calm-mono">{line}</span>} second={file} /></ListRow>)}
           </List>
         )}
       </div>

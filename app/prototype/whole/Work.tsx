@@ -17,6 +17,8 @@ import { AskCard } from "./views";
 import { lay, leastOf, space, type Laid } from "./fold";
 import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
+import { details } from "./quiet";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Handle, Icon, More, useAll, useLook } from "./ui";
 
 export function Work() {
@@ -174,6 +176,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const s = useAll();
   const { theme, choices, two } = useLook();
   const inHead = choices.buttons === "head";
+  const asking = two && choices.card === "ask";
   const [holding, setHolding] = useState(false);
   const chat = s.chats[id];
   const front = frontOf(s) === id;
@@ -196,7 +199,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
           {/* One pane: its tab says who it is, so the head says what it does. */}
           {choices.says === "tab" && single
             ? <span className="w-pane-words w-now">{chat.doing}</span>
-            : <><Mark who={chat.who} state={chat.state} theme={theme} /><span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
+            : <>{asking ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip> : <Mark who={chat.who} state={chat.state} theme={theme} />}<span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
           {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
           <span className="w-space" />
           <PaneButtons id={id} always={front} />

@@ -19,6 +19,7 @@ const pick = <T,>(list: readonly T[], at: number): T => list[((at % list.length)
 export const PROJECTS = [
   "lantern", "tidepool", "marmalade", "quarry-tools", "fernhill",
   "the-very-long-named-interplanetary-parcel-tracker", "saltbox",
+  "ember-notes", "hollow-creek", "juniper", "kettle-works", "northwind-maps", "orchard", "pebble", "wicker",
 ];
 export const WORKSPACES = [
   "checkout-flow", "search-rewrite", "mobile-onboarding",

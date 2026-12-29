@@ -1,0 +1,190 @@
+/* PROTOTYPE (#10905), throwaway: never merged. Room between rows, what a selected row looks like,
+   and smaller squares: the maintainer's three points on version D. Everything hangs on `data-new`,
+   which D as it was does not have, and on a window or a sheet (`Sheet.tsx`), so two can stand side by side.
+
+   `data-new` a, b, c: the selection. `data-pitch` 34, 36. `data-icons` 20, 18, 16. `data-tight`: compact.
+   A row is as high as the pitch, with no gap, so there is nowhere between two rows a press is lost;
+   the plate is the row's drawing, smaller than it, from the item's own square to the list's end. */
+.w-window[data-new] {
+  --pitch: 34px; --plate: 28px; --pitch-two: 50px; --plate-two: 46px; --pitch-file: 28px; --plate-file: 24px;
+  --plate-out: 5px; --plate-round: var(--radius-control);
+  --hover: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --press: color-mix(in srgb, var(--text-primary) 17%, transparent);
+  --held: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  --pick-line: var(--calm-line);
+  --pick-wide: 1px;
+}
+.w-window[data-new][data-pitch="36"] { --pitch: 36px; --plate: 30px; --pitch-two: 52px; --plate-two: 48px; --pitch-file: 30px; --plate-file: 26px; }
+.w-window[data-new][data-pitch="30"] { --pitch: 30px; --plate: 28px; --pitch-two: 46px; --plate-two: 44px; --pitch-file: 26px; --plate-file: 24px; }
+.w-window[data-new][data-tight] { --pitch: 30px; --plate: 26px; --pitch-two: 46px; --plate-two: 42px; --pitch-file: 26px; --plate-file: 22px; }
+.w-window[data-new][data-tight][data-pitch="36"] { --pitch: 32px; --plate: 28px; --pitch-two: 48px; --plate-two: 44px; --pitch-file: 27px; --plate-file: 23px; }
+[data-contrast="more"] .w-window[data-new] { --pick-line: var(--edge-front); --pick-wide: 2px; --hover: color-mix(in srgb, var(--text-primary) 9%, transparent); }
+
+/* ---- The squares, in the lists only: tabs and pane heads keep theirs --------------------------- */
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] { --who: 10px; --who-wide: 8px; --who-top: 2px; }
+.w-window[data-new][data-icons="18"] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] {
+  --mark: 18px; --mark-box: 22px; --who: 9px; --who-wide: 7px; --shape-quiet: 10px; --shape-loud: 11px; --shape-out-x: -1px; --shape-out-y: -2px;
+  --bite: 18px 17px, transparent 6px, #000 6.5px; --bite-loud: 17.5px 16.5px, transparent 6.4px, #000 6.9px;
+}
+.w-window[data-new][data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] {
+  --mark: 16px; --mark-box: 20px; --who: 9px; --who-wide: 7px; --shape-quiet: 9px; --shape-loud: 10px; --shape-out-x: -0.5px; --shape-out-y: -2px;
+  --bite: 16px 15.5px, transparent 5.5px, #000 6px; --bite-loud: 15.5px 15px, transparent 5.9px, #000 6.4px;
+}
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who { inset-block-start: var(--who-top); font-size: var(--who); }
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who:is([data-initials="WW"], [data-initials="MM"], [data-initials="WM"], [data-initials="MW"]) { font-size: var(--who-wide); }
+.w-window[data-new]:not([data-icons="20"]) [data-part="root"] .calm-mark .calm-shape:not([data-state="needs"], [data-state="stuck"], [data-state="failed"]) { inline-size: var(--shape-quiet); block-size: var(--shape-quiet); }
+.w-window[data-new]:not([data-icons="20"]) [data-files] [data-part="lead"] > svg { inline-size: 14px; block-size: 14px; }
+
+/* 16 px: the letters of 18, heavier and closer, with no room lost at the edge. */
+.w-window[data-new][data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who { font-weight: 700; letter-spacing: -0.3px; border-radius: min(5px, var(--radius-md)); }
+
+/* ---- The row ----------------------------------------------------------------------------------- */
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] { gap: 0; }
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:not([data-variant="card"], [data-size="touch"]) {
+  --row: var(--pitch); --high: var(--plate); --item: var(--row-pad); --sink: 0px;
+  isolation: isolate; background: transparent !important; box-shadow: none !important;
+}
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-two]:not([data-variant="card"], [data-size="touch"]) { --row: var(--pitch-two); --high: var(--plate-two); }
+.w-window[data-new] [data-scope="tree"][data-part="root"]:not([data-variant="card"], [data-size="touch"]) { --item: calc(var(--row-pad) + var(--drawn, 0) * var(--row-in)); }
+.w-window[data-new] [data-files] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:not([data-variant="card"], [data-size="touch"]) { --row: var(--pitch-file); --high: var(--plate-file); }
+/* A file begins at its icon, a folder at its chevron. */
+.w-window[data-new] [data-files] [data-scope="tree"][data-part="root"]:not([data-variant="card"], [data-size="touch"], [aria-expanded]) { --item: calc(var(--row-pad) + (var(--drawn, 0) + 1) * var(--row-in)); }
+/* The plate. It is there in every state, so a selection that moves moves nothing else. */
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:not([data-variant="card"], [data-size="touch"], [data-line]) > [role="gridcell"]::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset-block: calc((var(--row) - var(--high)) / 2 + var(--sink));
+  inset-inline: calc(var(--item) - var(--plate-out) + var(--sink)) var(--sink);
+  inline-size: auto; block-size: auto; border-radius: var(--plate-round); background: transparent; box-shadow: none;
+}
+.w-window[data-new] [data-part="root"][data-hovered]:not([data-disabled]) > [role="gridcell"]::before { background: var(--hover) !important; }
+/* Pressed: darker, and a pixel in all round, so it is told without its colour. */
+.w-window[data-new] [data-part="root"][data-pressed]:not([data-disabled]) { --sink: 1px !important; }
+.w-window[data-new] [data-part="root"][data-pressed]:not([data-disabled]) > [role="gridcell"]::before { background: var(--press) !important; }
+.w-window[data-new] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-focus-visible] { outline: none !important; }
+.w-window[data-new] [data-part="root"][data-focus-visible] > [role="gridcell"]::before { outline: 2px solid var(--focus-ring); outline-offset: 0; }
+
+/* The selected name: full strength, and heavier by a stroke, not by a wider face: no letter moves.
+   600 is kept for what is new. */
+.w-window[data-new] [data-part="root"]:is([data-selected], [aria-current="true"]) { color: var(--text-primary) !important; }
+.w-window[data-new] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-news]) > [role="gridcell"] > [data-part="label"] { -webkit-text-stroke: 0.4px currentColor; }
+.w-window[data-new] [data-part="root"]:is([data-selected], [aria-current="true"]) .w-second { -webkit-text-stroke: 0; }
+
+/* ---- The lines from chat to chat, for a row with no gap under it and a square of any size -------- */
+.w-window[data-new] [data-scope="tree"][data-part="root"]::before { inset-block: 0; }
+.w-window[data-new] [data-twist="trail"] [data-scope="tree"][data-part="root"]::before { background-size: calc(var(--pass-0, 0) * 1px) 100%, calc(var(--pass-1, 0) * 1px) 100%, calc(var(--pass-2, 0) * 1px) 100%, calc(var(--leads, 0) * 1px) calc(50% - var(--mark) / 2); }
+.w-window[data-new] [data-scope="tree"][data-part="root"][data-turn]::after { inline-size: calc(var(--row-in) - var(--mark) / 2 + 0.5px); block-size: calc(50% + 0.5px); }
+.w-window[data-new][data-narrow] .w-view[data-view="chats"] [data-scope="tree"][data-part="root"][data-turn]::after { inline-size: 4.5px; }
+.w-window[data-new] [data-twist="trail"] [data-scope="tree"][data-part="twist"]::before { inset-block: calc((var(--row) - 22px) / 2); }
+
+/* ---- As D was: its bar over the full width, on the new rows ---------------------------------------- */
+.w-window[data-new="was"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:not([data-variant="card"], [data-size="touch"]) { --plate-out: var(--item); --hover: var(--step-1); --press: var(--step-3); --sink: 0px !important; }
+.w-window[data-new="was"] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-pressed]) > [role="gridcell"]::before { background: linear-gradient(var(--list-selected-edge), var(--list-selected-edge)) 2px 50% / 3px 14px no-repeat, var(--list-selected) !important; }
+.w-window[data-new="was"] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-news]) > [role="gridcell"] > [data-part="label"] { -webkit-text-stroke: 0; }
+
+/* ---- A: a shape that hugs the item --------------------------------------------------------------- */
+.w-window[data-new="a"] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-pressed]) > [role="gridcell"]::before { background: var(--held) !important; }
+[data-contrast="more"] .w-window[data-new="a"] [data-part="root"]:is([data-selected], [aria-current="true"]) > [role="gridcell"]::before { box-shadow: inset 0 0 0 1px var(--text-secondary) !important; }
+.w-window[data-new="a"] [data-away] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-pressed]) > [role="gridcell"]::before { background: transparent !important; box-shadow: inset 0 0 0 1px var(--border-input) !important; }
+
+/* ---- B: no shape; the name, and a ring on the square ---------------------------------------------- */
+.w-window[data-new="b"] { --hover: color-mix(in srgb, var(--text-primary) 3.5%, transparent); }
+.w-window[data-new="b"] [data-part="root"]:is([data-selected], [aria-current="true"]) { --ring: 2px; --ring-is: var(--accent-base); }
+.w-window[data-new="b"] [data-away] [data-part="root"]:is([data-selected], [aria-current="true"]) { --ring: 1px; --ring-is: var(--text-muted); }
+.w-window[data-new="b"] [data-part="root"]:is([data-selected], [aria-current="true"]) .calm-mark::before {
+  content: ""; position: absolute; inset: calc(var(--who-top) - 3px) auto auto -3px; box-sizing: border-box;
+  inline-size: calc(var(--mark) + 6px); block-size: calc(var(--mark) + 6px); border: var(--ring) solid var(--ring-is); border-radius: min(8px, var(--radius-control));
+}
+.w-window[data-new="b"] [data-part="root"]:is([data-selected], [aria-current="true"]) .calm-mark:is([data-state="needs"], [data-state="stuck"], [data-state="failed"])::before { mask-image: radial-gradient(circle at calc(var(--mark) + 2.5px) calc(var(--mark) + 1.5px), transparent 7px, #000 7.5px); }
+.w-window[data-new="b"] [data-part="root"]:is([data-selected], [aria-current="true"]) .calm-mark:is([data-state="idle"], [data-state="ended"], [data-state="waiting"], [data-state="hibernated"], [data-state="cant-tell"])::before { mask-image: radial-gradient(circle at calc(var(--mark) + 3px) calc(var(--mark) + 2px), transparent 6.5px, #000 7px); }
+.w-window[data-new="b"] [data-scope="tree"][data-part="root"][data-turn]:is([data-selected], [aria-current="true"])::after { border-color: var(--ring-is); }
+/* No square: a short piece of the tree's line, lit, before the item. */
+.w-window[data-new="b"] [data-part="root"]:is([data-selected], [aria-current="true"]):not(:has(.calm-mark), [data-pressed], [data-hovered]) > [role="gridcell"]::before {
+  inset-inline: calc(var(--item) - 6px) auto !important; inset-block: calc(50% - 8px) !important; inline-size: var(--ring) !important; border-radius: 1px; background: var(--ring-is) !important;
+}
+
+/* ---- C: the pane's own piece ------------------------------------------------------------------------
+   The ground of the pane in front, held in the line the tree is drawn with. */
+.w-window[data-new="c"] [data-part="root"]:is([data-selected], [aria-current="true"]) > [role="gridcell"]::before { box-shadow: inset 0 0 0 var(--pick-wide) var(--pick-line) !important; }
+.w-window[data-new="c"] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-pressed]) > [role="gridcell"]::before { background: var(--front) !important; }
+.w-window[data-new="c"] [data-away] [data-part="root"]:is([data-selected], [aria-current="true"]):not([data-pressed]) > [role="gridcell"]::before { box-shadow: none !important; }
+
+/* The same piece wherever one of a few is on: a choice of three, and an icon of the rail. */
+.w-window[data-new="c"] .w-pick[aria-pressed="true"] { background: var(--front); box-shadow: inset 0 0 0 var(--pick-wide) var(--pick-line); }
+
+/* ---- Open in another pane: where it stands, small ---------------------------------------------------- */
+.calm-beside { display: none; }
+.w-window[data-new] .calm-beside { display: block; flex: none; inline-size: 14px; block-size: 12px; color: var(--text-secondary); }
+.w-window[data-new] .calm-full, .w-window[data-two] .calm-full { display: block; inline-size: 14px; block-size: 14px; color: var(--text-secondary); }
+.calm-full > svg { block-size: 14px !important; }
+.calm-beside > svg { display: block; inline-size: 14px; block-size: 12px; overflow: visible; }
+[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) .calm-beside { opacity: 0; }
+
+/* ---- A name that is cut ------------------------------------------------------------------------------- */
+/* After a rest: whole, on its own line, in the piece's own line. */
+.w-over { position: fixed; z-index: 9; block-size: 22px; padding-inline: 4px 8px; border-radius: min(6px, var(--radius-md)); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--tree-guide); color: var(--text-primary); font: 13px/22px var(--font-ui); white-space: nowrap; pointer-events: none; }
+.w-live { display: contents; }
+.w-window .w-who { flex: none; display: block; border-radius: min(6px, var(--radius-md)); }
+.w-window .w-who:hover .calm-who { filter: brightness(1.15); }
+.w-window .w-who:active .calm-who { filter: brightness(0.85); }
+
+/* ---- A column in two parts (`ends.tsx`) ----------------------------------------------------------------
+   The lower part is a shelf: one ground under it and under its icons, out to the window's edge. */
+.w-window { --shelf: color-mix(in srgb, var(--text-primary) 5%, var(--desk)); --shelf-edge: var(--border-subtle); }
+[data-contrast="more"] .w-window { --shelf: color-mix(in srgb, var(--text-primary) 11%, var(--desk)); --shelf-edge: var(--edge-front); }
+.w-bar:has(> .w-end) { padding-block: 6px 0; min-block-size: 0; }
+.w-end { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; align-self: stretch; box-sizing: border-box; }
+.w-end[data-part="low"] { padding-block: 6px 8px; border-block-start: 1px solid transparent; }
+.w-end[data-part="low"][data-open] { background: var(--shelf); border-color: var(--shelf-edge); }
+.w-end[data-part="low"]:empty { padding: 0; }
+.w-shelf { flex: none; position: relative; display: flex; flex-direction: column; min-block-size: 0; box-sizing: border-box; background: var(--shelf); border-block-start: 1px solid var(--shelf-edge); }
+.w-shelf[data-open] > .w-view { background: transparent; border-radius: 0; }
+.w-low-line { flex: none; display: flex; align-items: center; gap: 8px; block-size: 36px; padding: 0 12px 0 16px !important; font-size: 13px; font-weight: 600 !important; text-align: start; color: var(--text-primary) !important; }
+.w-low-line > span { flex: 1; }
+.w-low-line > svg { inline-size: 16px; block-size: 16px; color: var(--text-muted); }
+.w-low-line:hover { background: var(--step-1) !important; }
+.w-low-line:active { background: var(--step-3) !important; }
+.w-low-line:hover > svg { color: var(--text-primary); }
+/* Lit: the pane's own piece. Put away: the piece folded to a line, as the part is, and the icon at full strength. */
+.w-window .w-view-icon[data-lit] [data-scope="button"] { color: var(--text-primary); }
+.w-window .w-view-icon[data-lit="open"] > [data-scope="button"], .w-window .w-view-icon[data-lit="open"] > span > [data-scope="button"], .w-window .w-view-icon[data-lit="open"] > .w-low-name { background: var(--front) !important; box-shadow: inset 0 0 0 1px var(--tree-guide); }
+.w-window .w-view-icon[data-lit="away"]::after { content: ""; position: absolute; inset: auto 6px 1px; block-size: 2px; border-radius: 1px; background: var(--text-secondary); pointer-events: none; }
+[data-contrast="more"] .w-window .w-view-icon[data-lit="open"] > :is([data-scope="button"], .w-low-name) { box-shadow: inset 0 0 0 2px var(--edge-front); }
+.w-window .w-end-menu { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.w-window .w-end-menu [data-scope="button"] { box-shadow: none !important; background: none !important; }
+.w-bar[data-dragging="low"] > .w-end[data-part="low"], .w-bar[data-dragging="up"] > .w-end[data-part="up"] { outline: 1px dashed var(--border-input); outline-offset: -2px; border-radius: var(--radius-control); min-block-size: 44px; }
+.w-bar[data-over][data-dragging="low"] > .w-end[data-part="low"], .w-bar[data-over][data-dragging="up"] > .w-end[data-part="up"] { outline: 2px solid var(--accent-base); }
+.w-view-icon[data-held] { z-index: 9; opacity: 0.85; cursor: grabbing; }
+/* The projects have the room between the two ends, and scroll in it. */
+.w-projects { flex: 0 1 auto; min-block-size: 40px; align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 4px; padding-block: 2px; overflow-y: auto; scrollbar-width: none; }
+.w-bar:has(> .w-projects) > hr { flex: none; }
+.w-bar:has(> .w-projects) > :not(.w-projects, .w-space) { flex-shrink: 0; }
+/* The lower part's icons in its own title. */
+.w-low-title { flex: none; display: flex; align-items: center; gap: 2px; block-size: 40px; padding-inline: 10px 8px; }
+.w-shelf[data-titled][data-open] .w-low-title > .w-space { min-inline-size: 30px; }
+.w-low-name { display: flex; align-items: center; gap: 6px; block-size: 28px; padding: 0 8px 0 6px !important; border-radius: var(--radius-control); font-size: 13px !important; font-weight: 600 !important; color: var(--text-primary) !important; }
+.w-low-name > svg { inline-size: 16px; block-size: 16px; }
+.w-low-name:hover { background: var(--step-1) !important; }
+.w-low-name:active { background: var(--step-3) !important; }
+.w-shelf[data-titled] > .w-view { position: static; }
+.w-shelf[data-titled] > .w-view > .w-head { position: absolute; inset: 0 36px auto auto; padding: 0; }
+.w-shelf[data-titled] > .w-view > .w-head > h2 { display: none; }
+.w-window[data-narrow] .w-low-name > span { display: none; }
+
+@media (forced-colors: active) {
+  .w-window[data-new] [data-part="root"]:is([data-selected], [aria-current="true"]) > [role="gridcell"]::before { outline: 2px solid Highlight !important; outline-offset: -2px; }
+}
+
+/* ---- The sheet of states: not the product --------------------------------------------------------------- */
+.w-sheet { block-size: 100%; overflow: auto; background: var(--ground-back); color: var(--text-primary); font: 13px/18px var(--font-ui); }
+.w-sheet-in { display: grid; grid-template-columns: 96px repeat(4, 264px); gap: 0 20px; padding: 16px 16px 72px; inline-size: max-content; }
+.w-sheet .w-window { block-size: auto; background: transparent; }
+.w-sheet h2 { margin: 0; padding: 0 16px 8px; font-size: 13px; font-weight: 600; }
+.w-sheet h3 { margin: 0; padding: 12px 0 0; font-size: 12px; font-weight: 400; color: var(--text-muted); }
+.w-sheet .w-cell { padding-block-start: 8px; min-inline-size: 0; }
+.w-sheet .w-view { overflow: visible; }
+.w-signs { padding: 24px; display: grid; gap: 4px; inline-size: 900px; }
+.w-signs svg { inline-size: 16px; block-size: 16px; }
+.w-signs-row { display: flex; gap: 20px; margin: 0 0 16px; }
+.w-signs > div { display: grid; grid-template-columns: 80px 250px repeat(4, 130px); align-items: center; block-size: 32px; border-block-start: 1px solid var(--border-subtle); }
+.w-signs > div > span { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+.w-signs > div > [data-first] { color: var(--text-primary); }

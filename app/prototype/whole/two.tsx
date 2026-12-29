@@ -154,7 +154,7 @@ export function ChatCards() {
   }, []);
   return shown === null ? null : <Card key={shown.id} id={shown.id} on={shown.on} />;
 }
-function Card({ id, on }: { id: string; on: HTMLElement }) {
+export function Card({ id, on, asked = false }: { id: string; on: HTMLElement; asked?: boolean }) {
   const s = useAll();
   const { theme } = useLook();
   const box = useRef<HTMLDivElement>(null);
@@ -187,16 +187,17 @@ function Card({ id, on }: { id: string; on: HTMLElement }) {
   const facts: [string, string][] = [
     ["Persona", chat.who], ["Harness", chat.harness ?? "Claude Code"], ["Context", `${100 - chat.context}% left`],
     ["From", from?.name ?? "You started it"], ...(chat.ws === wsOf(s) ? [] : [["Workspace", chat.ws] as [string, string]]),
-    ...(chat.open ? [["Sandbox", "None"] as [string, string]] : []),
+    ...(chat.open || asked ? [["Sandbox", chat.open ? "None" : "On"] as [string, string]] : []),
   ];
-  return createPortal(
-    <div ref={box} id="w-card" role="tooltip" className="w-card">
+  const card = (
+    <div ref={box} id="w-card" role={asked ? "group" : "tooltip"} aria-label={asked ? `Details of ${chat.name}` : undefined} className="w-card" data-asked={asked || undefined}>
       <div className="w-card-top">
         <Mark who={chat.who} state={chat.state} theme={theme} />
         <div><b>{chat.name}</b><span>{chat.doing}</span></div>
       </div>
       <dl>{facts.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>
-    </div>,
-    document.querySelector(".w-window")!,
+    </div>
   );
+  // Asked for, it is said by the live region it stands in.
+  return asked ? card : createPortal(card, document.querySelector(".w-window")!);
 }

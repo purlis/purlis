@@ -1,7 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook } from "./ui";
@@ -30,10 +30,10 @@ export function Palette() {
     ] as [string, string, () => void][]) : []),
     ["Show or hide the lower view", "⌘J", () => toggleLow("left")],
     ...VIEWS.flatMap((one): [string, string, () => void][] => [
-      [`Show ${one.name}`, "", () => s[one.side].top !== one.id && pressView(one.side, one.id)],
-      ...(one.id === "asks" ? [] : [[`Show ${one.name} below`, "", () => moveView(one.side, one.id, "low")] as [string, string, () => void]]),
+      [`Show ${one.name}`, "", () => ends.on ? showEnd(one.side, one.id) : s[one.side].top !== one.id && pressView(one.side, one.id)],
+      ...(one.id === "asks" ? [] : [[ends.on ? `Move ${one.name} to the lower part` : `Show ${one.name} below`, "", () => (ends.on && s.lows[one.side].includes(one.id)) || moveView(one.side, one.id, "low")] as [string, string, () => void]]),
     ]),
-    ["Mark all updates read", "", () => say("All updates are read")], ["Snooze all asks", "", () => say("Snoozed for an hour")],
+    ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
     ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
     [s.stopped === null ? "Stop everything" : "Start everything again", "", stopAll],
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => set({ ws: { ...s.ws, [s.project]: one } })]),

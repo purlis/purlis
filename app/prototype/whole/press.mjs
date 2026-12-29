@@ -66,12 +66,12 @@ const steps = {
     check("Search opens in its column", (await count('[aria-label="Navigation"] .w-view')) >= 1);
     await press('button[aria-label="Search"]');
     await press('button[aria-label="Chats"]');
-    const low = await count('[aria-label="Navigation"] .w-lower');
+    const low = await count('[aria-label="Navigation"] :is(.w-lower, .w-shelf[data-open])');
     await page.locator('[aria-label="Navigation"] input, [aria-label="Navigation"] button').first().focus();
     await page.keyboard.press("Meta+j"); await settle();
-    check("Command J changes the lower third", (await count('[aria-label="Navigation"] .w-lower')) !== low);
+    check("Command J changes the lower third", (await count('[aria-label="Navigation"] :is(.w-lower, .w-shelf[data-open])')) !== low);
     await page.keyboard.press("Meta+j"); await settle();
-    check("and changes it back", (await count('[aria-label="Navigation"] .w-lower')) === low);
+    check("and changes it back", (await count('[aria-label="Navigation"] :is(.w-lower, .w-shelf[data-open])')) === low);
     const been = new Set();
     for (let at = 0; at < 5; at += 1) { await page.keyboard.press("F6"); await settle(60); been.add(await focus()); }
     check("F6 goes round", been.size >= 3, [...been].join(" | "));
