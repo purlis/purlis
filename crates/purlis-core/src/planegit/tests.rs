@@ -6312,6 +6312,50 @@ mod held_back {
         crate::plane::state_dir(root).join("held-files.json")
     }
 
+    /// A project whose `.gitignore` does not name it, as an older one's may not.
+    #[test]
+    fn no_save_commits_the_list_of_held_files_even_where_nothing_ignores_it() {
+        let fixture = committing();
+        // The list alone, so that nothing else of the folder is part of what is asked.
+        let ignores: String = crate::names::STATE_DIR
+            .spellings()
+            .map(|state| format!("/{state}/*\n!/{state}/held-files.json\n"))
+            .collect();
+        std::fs::write(fixture.root.join(".gitignore"), ignores).unwrap();
+        run(&fixture.root, &["add", ".gitignore"]);
+        run(&fixture.root, &["commit", "-q", "-m", "nothing ignores it"]);
+        write(&fixture, "a.md", SECRET);
+        assert_eq!(held_paths(&fixture), ["a.md"], "a look writes the list");
+        let lists: Vec<String> = crate::names::STATE_DIR
+            .spellings()
+            .map(|state| format!("{state}/{}", crate::planegit::heldbefore::FILE))
+            .collect();
+        for list in &lists {
+            if !fixture.root.join(list).exists() {
+                write(&fixture, list, "{}\n");
+            }
+            let seen = ask(
+                &fixture.root,
+                &["status", "--porcelain", "-uall", "--", list],
+            );
+            assert_eq!(seen, format!("?? {list}\n"), "the premise: git sees it");
+        }
+        write(&fixture, "other.md", "more\n");
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:other.md"]), "more\n");
+        let changed = changed_paths(&fixture.root).unwrap();
+        for list in &lists {
+            assert_eq!(ask(&fixture.root, &["ls-files", list]), "", "{said}");
+            assert!(
+                !changed.contains(list),
+                "nor is it unsaved work: {changed:?}"
+            );
+        }
+    }
+
     fn remembered(root: &Path) -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(remembered_at(root)).unwrap()).unwrap()
     }

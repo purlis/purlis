@@ -9996,7 +9996,8 @@ rewritten.
   standing, every save and a workspace's rename, under the state folder's lock and from what is
   there then. A look takes out only what was there when it began.
 - **Read by:** the standing, a save, and Continue in a resolve folder.
-- **Git:** gitignored (under `/.charter/`).
+- **Git:** gitignored (under `/.charter/`). No save stages it, nor counts it as unsaved work, where a
+  project's `.gitignore` lacks that line.
 
 ### `resolve/` — a save's resolve folder
 

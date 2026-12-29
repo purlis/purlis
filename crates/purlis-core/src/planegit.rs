@@ -2736,7 +2736,8 @@ const WHOLE_TREE_FLAGS: [&str; 5] = ["-A", "--all", "--no-ignore-removal", "-u",
 /// and the lockfile of the skills installed there (ADR 0100 §2, #2773), whatever the plane's
 /// `.gitignore` says, since `skills.local/` is this machine's own and a plane whose `.gitignore`
 /// lost its line would otherwise commit it to the team; a Try it's throwaway pieces (#2772),
-/// which last as long as their chats; and a resolve folder ([`resolvefolder`]).
+/// which last as long as their chats; a resolve folder ([`resolvefolder`]); and the list of the
+/// files held back.
 pub fn never_staged() -> Vec<String> {
     purlis_skills::local_globs()
         .iter()
@@ -2745,13 +2746,11 @@ pub fn never_staged() -> Vec<String> {
             ":(exclude,literal)skills.local.lock".to_owned(),
             ":(exclude,glob)workspaces/.throwaway/**".to_owned(),
         ])
-        // A resolve folder, under each spelling of the state folder, where `.gitignore` does not
-        // already keep it out (#5824 F7).
-        .chain(
-            crate::names::STATE_DIR
-                .spellings()
-                .map(|state| format!(":(exclude,literal){state}/resolve")),
-        )
+        // A resolve folder (#5824 F7) and the list of files held back, under each spelling of the
+        // state folder, where `.gitignore` does not already keep them out.
+        .chain(crate::names::STATE_DIR.spellings().flat_map(|state| {
+            ["resolve", heldbefore::FILE].map(|kept| format!(":(exclude,literal){state}/{kept}"))
+        }))
         .collect()
 }
 
@@ -3653,8 +3652,8 @@ impl<'a> Staging<'a> {
 }
 
 /// Whether `path` (plane-relative) is inside what a save never stages ([`never_staged`]): a
-/// level's `skills.local/` by the one level rule, the installed skills' local lockfile, or a
-/// throwaway piece.
+/// level's `skills.local/` by the one level rule, the installed skills' local lockfile, a
+/// throwaway piece, a resolve folder or the list of the files held back.
 fn kept_out(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     purlis_skills::in_local_level(path)
@@ -3664,7 +3663,8 @@ fn kept_out(path: &str) -> bool {
         )
         || matches!(
             parts.as_slice(),
-            [state, "resolve", ..] if crate::names::STATE_DIR.spellings().any(|s| s == *state)
+            [state, "resolve", ..] | [state, heldbefore::FILE]
+                if crate::names::STATE_DIR.spellings().any(|s| s == *state)
         )
 }
 
@@ -4496,11 +4496,11 @@ fn commit_push(
                 "--diff-filter=D",
             ],
         );
-        let taken_out = removed.or_else(|said| {
+        let taken_out = removed.map_err(|said| {
             // Refused below, and still with none of them left staged.
             let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
             let _ = ondisk::hold_back(root, &paths);
-            Err(said)
+            said
         });
         let taken_out = taken_out.and_then(|removed| {
             movedfrom::name_before(root, &mut late, &removed.iter().collect::<Vec<_>>());

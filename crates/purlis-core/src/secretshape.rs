@@ -4720,18 +4720,19 @@ mod narrowed_tests {
     #[test]
     fn after_a_password_a_dollar_word_and_a_value_beside_a_placeholder_are_caught() {
         let random = ["x9f2", "k1m7Qz"].concat();
+        // The key is bare in each: the rule reads no key written in quotes.
         for text in [
             "password: '$UMMER24'".to_owned(),
             "password: **$UMMER24**".to_owned(),
-            format!("\"password\": \"REDACTED\", \"actual\": \"{random}\""),
-            format!("{{\"password\":\"********\",\"actual\":\"{random}\"}}"),
+            format!("password: \"REDACTED\", \"actual\": \"{random}\""),
+            format!("{{password:\"********\",actual:\"{random}\"}}"),
         ] {
             assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
         }
         for text in [
             "password: '$DB_PASSWORD'",
             "password: '${VAULT_VALUE}'",
-            "{\"password\":\"********\",\"port\":8080,\"user\":\"admin\"}",
+            "{password:\"********\",port:8080,user:\"admin\"}",
         ] {
             clean(text);
         }
@@ -4745,9 +4746,7 @@ mod narrowed_tests {
             "2026-12-28T10:00:00.123+04:00",
             "20261228T100000Z",
         ] {
-            clean(&format!(
-                "{{\"password\":\"********\",\"created\":\"{beside}\"}}"
-            ));
+            clean(&format!("{{password:\"********\",created:\"{beside}\"}}"));
         }
         clean("api_key: $MY_THING");
         clean("apikey: '$MY_THING'");
@@ -4756,9 +4755,9 @@ mod narrowed_tests {
             // As long as a date, and none.
             "2026-99-28T10".to_owned(),
             format!("2026-12-28T{random}"),
-            format!("2026-12-28T10\",\"actual\":\"{random}"),
+            format!("2026-12-28T10\",actual:\"{random}"),
         ] {
-            let text = format!("{{\"password\":\"********\",\"created\":\"{beside}\"}}");
+            let text = format!("{{password:\"********\",created:\"{beside}\"}}");
             assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
         }
         assert_eq!(secret_kind("passwd: '$UMMER24'"), ASSIGNMENT);

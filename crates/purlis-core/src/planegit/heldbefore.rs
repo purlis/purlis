@@ -22,6 +22,9 @@ use crate::unknownkeys::Unknown;
 /// The version of the file this build writes. One of a newer version is read and never written.
 const VERSION: u64 = 1;
 
+/// Its name in the project's state folder. No save stages it ([`super::never_staged`]).
+pub(super) const FILE: &str = "held-files.json";
+
 /// Each path, and why it is held.
 type Files = BTreeMap<String, Entry>;
 
@@ -44,7 +47,7 @@ struct Kept {
 
 /// Where it is kept: beside the save journal, in the project's state folder.
 fn path_of(root: &Path) -> PathBuf {
-    crate::plane::state_dir(root).join("held-files.json")
+    crate::plane::state_dir(root).join(FILE)
 }
 
 /// Whether a file held for `reason` is remembered: for a value, or because what held one is not
