@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798568332759,
+  "lastUpdate": 1798570126796,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92484,6 +92484,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5280605,
             "unit": "ms",
             "extra": "median of 5 runs: 99.158, 101.008, 101.528, 101.878, 102.013 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0966b8a2f7c10a280ab7786b4d8f0f6af64e9e0c",
+          "message": "Docs for merging by lineage: the key, the vouch, waiting and giving (#10637) (#10683)\n\n* Docs for merging by lineage: the key, the vouch, waiting and giving (#10637)\n\ndocs/plane-format.md gains [merge_lineage] and its policy_accepted pair; docs/policy.md the merge\nrule, the one list of what denies lineage and the log line's fields; CONTEXT.md the terms; and\nADRs 0128, 0090 and 0125 an amendment each. What is not built yet says so, with its issue.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM6QF1MD32EA76HV9NGQAW\nPurlis-Persona: steward\n\n* Docs for merging by lineage: what #10636, #10640 and #10641 brought is in (#10637)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM6QF1MD32EA76HV9NGQAW\nPurlis-Persona: steward\n\n* Mark every unbuilt lineage condition where it is stated (#10637)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM6QF1MD32EA76HV9NGQAW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T17:13:36Z",
+          "tree_id": "dccbbe3ebb33fac9db1933d0720e412f407f7471",
+          "url": "https://github.com/purlis/purlis/commit/0966b8a2f7c10a280ab7786b4d8f0f6af64e9e0c"
+        },
+        "date": 1798570099778,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.58542,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.580, 0.581, 0.585, 0.599, 0.602 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.375651,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.307, 16.349, 16.376, 16.402, 16.406 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.237243,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.264, 101.542, 102.237, 102.663, 103.009 ms"
           }
         ]
       }
