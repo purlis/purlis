@@ -38,13 +38,40 @@ export const TWO_LINES: PolicyLog = {
   count: 2,
   dropped: 0,
   lines: [
-    { at: "2026-11-17T11:00:00Z", rule: "A3", family: "guards.git", session: 12, host: null },
+    {
+      at: "2026-11-17T11:00:00Z",
+      rule: "A3",
+      family: "guards.git",
+      session: 12,
+      host: null,
+      carried: null,
+    },
     {
       at: "2026-11-17T10:00:00Z",
       rule: "host-ask",
       family: "asks",
       session: null,
       host: "example.com:443",
+      carried: null,
     },
   ],
+};
+
+/** A log of merges carried without the person (#10657): on a chat's vouch, on one by a chat that
+ *  has closed since, and on none. */
+export const CARRIED_MERGES: PolicyLog = {
+  count: 3,
+  dropped: 0,
+  lines: [
+    { vouched: true, voucher: 9 },
+    { vouched: true, voucher: null },
+    { vouched: false, voucher: null },
+  ].map((vouch) => ({
+    at: "2026-12-29T11:00:00Z",
+    rule: "merge-hold",
+    family: "guards.merge",
+    session: 12,
+    host: "github.com/acme/app",
+    carried: { repo: "acme/app", request: 7, head: "1234567890ab", ...vouch },
+  })),
 };

@@ -11,7 +11,7 @@ import { SETTLE_MS } from "../noticeSettle";
 import { ReadOnlySaid } from "../ReadOnlyLine";
 import { KEYCHAIN_REFUSED } from "../PrerequisiteDialog";
 import { forgetPolicies, holdPolicy } from "../projectPolicy";
-import { TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import { CARRIED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import type { LiveSetting } from "./groups";
 import { forgetGroups, settingsPlace, useShownGroup } from "./links";
 import {
@@ -429,14 +429,7 @@ describe("the project's policy in Settings", () => {
   });
 
   it("says a carried merge by its request, its commit and the chat that vouched, and counts it", async () => {
-    const merge = { ...TWO_LINES.lines[0], rule: "merge-hold", family: "guards.merge" };
-    const of = { repo: "acme/app", request: 7, head: "1234567890ab" };
-    const carried = [
-      { ...merge, carried: { ...of, vouched: true, voucher: 9 } },
-      { ...merge, carried: { ...of, vouched: true, voucher: null } },
-      { ...merge, carried: { ...of, vouched: false, voucher: null } },
-    ];
-    core(WATCH, { count: 3, dropped: 0, lines: carried });
+    core(WATCH, CARRIED_MERGES);
     render(
       <>
         <WouldHaveBlocked plane={PLANE} ids={IDS} />
@@ -446,9 +439,9 @@ describe("the project's policy in Settings", () => {
     const items = await screen.findAllByRole("listitem");
     const said = "merge-hold Carried for #12: request 7 of acme/app at 1234567890ab";
     expect(items.map((one) => one.textContent)).toEqual([
-      `${said}; the chat #9 vouched for it. 2026-11-17T11:00:00Z`,
-      `${said}; a chat purlis does not know vouched for it. 2026-11-17T11:00:00Z`,
-      `${said}. 2026-11-17T11:00:00Z`,
+      `${said}; the chat #9 vouched for it. 2026-12-29T11:00:00Z`,
+      `${said}; a chat purlis does not know vouched for it. 2026-12-29T11:00:00Z`,
+      `${said}. 2026-12-29T11:00:00Z`,
     ]);
     expect(await screen.findByText("Would have blocked: 3")).toBeTruthy();
   });

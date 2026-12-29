@@ -2651,7 +2651,11 @@ pub fn log_file(root: &Path, chat: &str) -> Option<PathBuf> {
 
 /// One line of a chat's enforcement log: the rule, the family, the chat and the host, and never
 /// a command, a path or a URL (Q308a).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// **A merge the forge route carried without the person** (#10657) is a line too, in every mode of
+/// `guards.merge`: its `host` is the repo as `host/owner/repo`, and it alone has a `request` and a
+/// `head`. An older build reads it without them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Logged {
     /// When, UTC, RFC 3339.
     pub at: String,
@@ -2664,6 +2668,18 @@ pub struct Logged {
     /// The host it was about, where the rule is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The number of the request a carried merge merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
+    /// The commit it was pinned to, whole and in lower case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// The lasting id of the chat whose vouch it was carried on, where it rests on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voucher: Option<String>,
+    /// What came of it, on a second line of the same request and head. The first has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<String>,
 }
 
 /// The most of a rule id or a host a log line keeps, in characters.
@@ -2829,8 +2845,9 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
         family: family.key().to_owned(),
         chat: chat.to_owned(),
         host: host.map(|host| crate::shown::one_line(host, MOST_CHARS)),
+        ..Logged::default()
     };
-    if let Err(why) = append(root, &path, &line) {
+    if let Err(why) = append(root, &path, &line, 1) {
         tracing::warn!(
             "purlis: an enforcement log line for {} was not written ({why})",
             family.key()
@@ -2838,7 +2855,67 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
     }
 }
 
-fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
+/// A merge the forge route is about to send without the person (#10657).
+#[derive(Debug, Clone, Copy)]
+pub struct CarriedMerge<'a> {
+    /// Its repo, as `host/owner/repo`.
+    pub repo: &'a str,
+    pub request: u64,
+    /// The commit it is pinned to, whole and in lower case.
+    pub head: &'a str,
+    /// The lasting id of the chat whose vouch it is carried on, where it rests on one.
+    pub voucher: Option<&'a str>,
+}
+
+/// Why a carried merge's line is not in its chat's log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotLogged {
+    /// The log holds [`MOST_LINES`], or has no room for the line and its ending.
+    Full,
+    /// It could not be written: the log, by its path in the project.
+    Unwritten { log: PathBuf },
+}
+
+/// **The app's write of the line of a merge that is about to be sent** for chat `chat`. Unlike
+/// [`record`], it says when the line is not there: the merge is then not sent. The line is on the
+/// disk before this returns, and is written only where its ending has room after it.
+pub fn write_carried(root: &Path, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), NotLogged> {
+    let unwritten = |log: &Path, why: &dyn std::fmt::Display| {
+        tracing::warn!("purlis: a carried merge's enforcement log line was not written ({why})");
+        NotLogged::Unwritten {
+            log: log.strip_prefix(root).unwrap_or(log).to_path_buf(),
+        }
+    };
+    let Some(path) = log_file(root, chat) else {
+        return Err(unwritten(&log_dir(root), &"its chat's id names no file"));
+    };
+    let line = Logged {
+        at: jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+            .to_string(),
+        rule: RULE_MERGE_HOLD.to_owned(),
+        family: Family::GuardsMerge.key().to_owned(),
+        chat: chat.to_owned(),
+        host: Some(merge.repo.to_owned()),
+        request: Some(merge.request),
+        head: Some(merge.head.to_owned()),
+        voucher: merge.voucher.map(str::to_owned),
+        ending: None,
+    };
+    let written = append(root, &path, &line, 2)
+        .and_then(|file| file.map(|file| file.sync_data()).transpose())
+        .map_err(|why| unwritten(&path, &why))?;
+    written.ok_or(NotLogged::Full)
+}
+
+/// Appends `line` to the log at `path` where it has room for `room` lines, `line` the first of
+/// them, and gives back the file written to; `None`, and nothing written, where it has not.
+fn append(
+    root: &Path,
+    path: &Path,
+    line: &Logged,
+    room: usize,
+) -> std::io::Result<Option<std::fs::File>> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(root);
     crate::contain::no_link_on_the_way(root, dir)?;
@@ -2870,9 +2947,9 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
         Some(kept) if kept.same_file(&now) => kept.lines,
         _ => lines_in(&mut file)?,
     };
-    if lines >= MOST_LINES {
+    if lines + room > MOST_LINES {
         counts.insert(path.to_path_buf(), Counted { lines, ..now });
-        return Ok(());
+        return Ok(None);
     }
     let mut text = serde_json::to_string(line).map_err(std::io::Error::other)?;
     text.push('\n');
@@ -2881,7 +2958,7 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
         path.to_path_buf(),
         Counted::of(&file.metadata()?, lines + 1),
     );
-    Ok(())
+    Ok(Some(file))
 }
 
 /// **How many lines each log held after the app's last write to it** (#7073), so a line is not
@@ -2952,7 +3029,7 @@ fn lines_in(file: &mut std::fs::File) -> std::io::Result<usize> {
 }
 
 /// Chat `chat`'s enforcement log, oldest first: what the window's count and a test read. Lines
-/// that do not read are left out.
+/// that do not read are left out, and so is a carried merge's ending: its first line counts it.
 pub fn read_log(root: &Path, chat: &str) -> Vec<Logged> {
     let Some(path) = log_file(root, chat) else {
         return Vec::new();
@@ -2961,6 +3038,7 @@ pub fn read_log(root: &Path, chat: &str) -> Vec<Logged> {
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|line: &Logged| line.ending.is_none())
         .collect()
 }
 

@@ -455,8 +455,9 @@ impl MergeStance for Told {
         Mode::Log
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str, merging: &Merging) {
+    fn forwarded(&self, _: &str, _: &str, _: &str, merging: &Merging) -> Result<(), MergeHeldBy> {
         self.0.lock().unwrap().push(merging.clone());
+        Ok(())
     }
 }
 
