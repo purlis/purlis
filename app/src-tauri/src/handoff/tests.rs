@@ -1873,6 +1873,29 @@ fn dispatch_records(held: &Held) -> Vec<purlis_core::dispatchrecord::Record> {
     purlis_core::dispatchrecord::list(held.root())
 }
 
+/// #10710: Usage data is told of a task once its chat has started, and not of a handoff.
+#[test]
+fn a_task_is_told_as_dispatched_once_its_chat_starts_and_a_handoff_is_not() {
+    use purlis_core::usagedata::{Fact, Milestone};
+    let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
+    let plane = Plane::new();
+    let telling = Arc::clone(&told);
+    let planes = planes_on(&Pretend::default()).telling_usage_data(Arc::new(move |fact| {
+        telling.lock().expect("told").push(fact);
+    }));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let dispatched = Fact::milestone(Milestone::FirstTaskDispatched);
+
+    hand_off(&held, &id, &tickets, asking, Some("drop commons")).expect("opened");
+    assert!(!told.lock().expect("told").contains(&dispatched));
+
+    a_task_of_alpha(&held, &id, &tickets, asking, Some("check prod")).expect("opened");
+    assert_eq!(told.lock().expect("told").last(), Some(&dispatched));
+}
+
 #[test]
 fn a_finished_task_s_record_holds_every_field_and_no_cost_its_harness_did_not_report() {
     use purlis_core::dispatchrecord::{Mode, Outcome};
