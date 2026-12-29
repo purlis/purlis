@@ -109,7 +109,7 @@ pub use browsers::{
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
 #[cfg(unix)]
-pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, OpenHere};
+pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, NobodyHere, OpenHere};
 #[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]

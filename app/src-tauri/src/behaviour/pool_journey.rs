@@ -1323,3 +1323,203 @@ mod a_stopped_runners_conversations_are_carried {
         );
     }
 }
+
+/// **A stopped older runner held for its chats' conversations loses its build outputs and nothing
+/// else** (#10754), on real containers: its home is cleared by a container of the pool's image, as
+/// the engine runs it, over a chat's branch folder that the chat itself made its work in. **The
+/// home's disk is filled to the floor**, where an ended chat's outputs do not wait their hour.
+mod a_stopped_older_runner_loses_its_build_outputs_alone {
+    use super::*;
+    use crate::poolfollow::{Stopped, stopped_homes_cleared};
+    use purlis_core::dockerpool::{Docker, Made};
+
+    const CLONE: &str = "web";
+    const TASK: &str = "fix-login-1a2b";
+
+    /// A chat's program: it commits a file, leaves a tracked one changed and another untracked,
+    /// and builds.
+    const PROGRAM: &str = "#!/bin/sh\n\
+        [ \"$1\" = login ] && [ \"$2\" = status ] && exit 0\n\
+        for word in \"$@\"; do [ \"$word\" = --version ] && { echo 'codex-cli 0.147.0'; exit 0; }; done\n\
+        echo done > task.txt\n\
+        purlis worktree commit -m 'the task' task.txt || exit 1\n\
+        echo '# changed' >> Cargo.toml\n\
+        echo untracked > notes.md\n\
+        mkdir -p target/debug && echo made > target/debug/made && echo 'BUILT.'\n\
+        read line\n";
+
+    /// Leaves half of the floor free on the home's disk, by a file of the home's own.
+    const FILLS_THE_DISK: &str = r#"set -e
+set -- $(df -P -B1 "$HOME" | tail -n 1)
+size=$2 free=$4 floor=$(($2 / 10))
+[ "$floor" -le 15000000000 ] || floor=15000000000
+[ "$free" -le $((floor / 2)) ] || fallocate -l $((free - floor / 2)) "$HOME/fills-the-disk""#;
+
+    #[test]
+    fn in_a_docker_pool() {
+        let Some((image, next)) = the_journeys_images() else {
+            return;
+        };
+        let scripts = tempfile::tempdir().expect("a folder for its docker");
+        let docker = a_docker_of_the_jobs_registry(scripts.path());
+        let (target, machine, pool, again) = a_window_again_on_a_pool_of(&image, docker);
+        it_does(&target, &machine, &pool, &again, || {
+            moved_here(&machine, &next)
+        });
+    }
+
+    #[test]
+    fn in_a_remote_docker_pool() {
+        let Some((target, machine, pool, again)) = super::super::a_remote_docker_pool() else {
+            return;
+        };
+        it_does(&target, &machine, &pool, &again, || {
+            moved_there(&machine, &pool)
+        });
+    }
+
+    /// What `script` prints in `made`'s home, its runner stopped.
+    fn in_its_home(docker: &Docker, made: &Made, script: &str) -> String {
+        let runner = &made.runner;
+        let mount = format!(
+            "type=volume,source={},target={}",
+            runner.volume(),
+            runner.home()
+        );
+        let mut command = docker.command().expect("a bare docker command");
+        command.args(["run", "--rm", "--network", "none", "--user"]);
+        command.args([&runner.user().spelled(), "--mount", &mount]);
+        command.args(["--entrypoint", "sh", runner.image().as_str(), "-c", script]);
+        let out = purlis_core::forklock::output(&mut command).expect("docker runs");
+        assert!(out.status.success(), "{script}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    fn it_does(
+        target: &Target,
+        machine: &Machine,
+        pool: &str,
+        again: &AWindowAgain,
+        moves: impl FnOnce(),
+    ) {
+        let old = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
+        let docker = machine.for_pool(pool).expect("its engine answers").docker;
+
+        // The person's clone, and the branch folder a chat works in on the runner.
+        let clone = target.root.join("workspaces").join(WORKSPACE).join(CLONE);
+        std::fs::create_dir_all(&clone).expect("its clone");
+        git(&clone, &["init", "-q", "-b", "main"]);
+        git(&clone, &["config", "user.name", "Person"]);
+        git(&clone, &["config", "user.email", "person@example.invalid"]);
+        git(&clone, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("written");
+        std::fs::write(clone.join(".gitignore"), "target/\n").expect("written");
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", "one"]);
+        let trees = target.root.join("workspaces").join(WORKSPACE);
+        let tree = trees.join(".worktrees").join(CLONE).join(TASK);
+        std::fs::create_dir_all(tree.parent().expect("a parent")).expect("its folder");
+        let cut = tree.display().to_string();
+        git(&clone, &["worktree", "add", "-q", "-b", TASK, &cut]);
+        let bin = tempfile::tempdir().expect("a folder for the harness");
+        let program = stand_in::program(bin.path(), "codex", PROGRAM);
+        a_profile_of(target, "codex", "work", &program);
+
+        let id = target
+            .sessions
+            .open_named(
+                None,
+                &Named {
+                    workspace: Some(WORKSPACE.to_owned()),
+                    folder: Some(tree),
+                    ..named("the task", false)
+                },
+                purlis_core::sandbox::plan::Hearing::default(),
+                &|_| {},
+            )
+            .expect("the task starts on the runner")
+            .number;
+        Pane::on(target, id).shows_within("BUILT.", LONG);
+        target.sessions.close(id).expect("it closes");
+        again.cut();
+
+        // A conversation and a sign-in, where a harness keeps them.
+        let kept = [
+            ".local/share/purlis/profiles/work/config/projects/-home-purlis-p/0b5e7c1d.jsonl",
+            ".local/share/purlis/profiles/work/config/.credentials.json",
+        ];
+        let runner = the_runner(machine, pool);
+        for file in kept {
+            let folder = Path::new(file).parent().expect("a folder").display();
+            runner.runs(
+                false,
+                &format!("umask 077 && mkdir -p \"$HOME/{folder}\" && cat > \"$HOME/{file}\""),
+                file.as_bytes(),
+            );
+        }
+
+        moves();
+        purlis_core::pools::hold(&machine.config, old.name()).expect("held");
+        docker.stop(&old.made).expect("it stops");
+        in_its_home(&docker, &old.made, FILLS_THE_DISK);
+
+        let project =
+            purlis_core::scaffold::planefile::id_to_hold_by(&target.root).expect("its id");
+        let folder = format!(
+            "{}/{}/{project}/workspaces/{WORKSPACE}/.worktrees/{CLONE}/{TASK}",
+            purlis_core::datahome::IN_A_RUNNER_CONTAINER,
+            purlis_core::datahome::PROJECTS,
+        );
+        let work = format!(
+            "cd '{folder}' && git rev-parse HEAD '{TASK}' && git log -1 --format=%s && \
+             git status --porcelain && cat task.txt Cargo.toml notes.md && \
+             cd \"$HOME\" && cat '{}' '{}' && ls fills-the-disk",
+            kept[0], kept[1]
+        );
+        let built = format!("ls -d '{folder}/target' 2>/dev/null || echo none");
+        let before = in_its_home(&docker, &old.made, &work);
+        assert!(
+            before.contains("the task\n M Cargo.toml\n?? notes.md\n"),
+            "{before}"
+        );
+        assert_ne!(in_its_home(&docker, &old.made, &built).trim(), "none");
+
+        let said = stopped_homes_cleared(machine, Stopped::Draining);
+
+        assert!(
+            said.iter()
+                .any(|line| line.contains("build outputs are cleared")),
+            "{said:?}"
+        );
+        assert_eq!(in_its_home(&docker, &old.made, &built).trim(), "none");
+        assert_eq!(
+            in_its_home(&docker, &old.made, &work),
+            before,
+            "its branch, its uncommitted files, its conversation and its sign-in are as they were"
+        );
+        assert_eq!(
+            stopped_homes_cleared(machine, Stopped::Draining),
+            Vec::<String>::new(),
+            "once a stop"
+        );
+        in_its_home(&docker, &old.made, "rm \"$HOME/fills-the-disk\"");
+
+        // The runner starts while a clearing has its home: the clearing goes first.
+        let with = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
+        let label = purlis_core::runners::desktop_label(&machine.config);
+        let mut clearing = docker.command().expect("a bare docker command");
+        clearing.args(with.made.clear_home_args(&old.made, &label));
+        let made = purlis_core::forklock::output(&mut clearing).expect("docker runs");
+        assert!(made.status.success(), "{made:?}");
+        let resumed = docker.resumed(&old.made).expect("it starts");
+        assert!(resumed.started);
+        let mut listed = docker.command().expect("a bare docker command");
+        listed.args(["container", "ls", "--all", "--format", "{{.Names}}"]);
+        let listed = purlis_core::forklock::output(&mut listed).expect("docker runs");
+        let names = String::from_utf8_lossy(&listed.stdout).into_owned();
+        assert!(
+            !names.lines().any(|name| name == old.made.clear_container()),
+            "neither the clearing nor the start's hold is left: {names}"
+        );
+    }
+}

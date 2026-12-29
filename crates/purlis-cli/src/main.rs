@@ -37,6 +37,8 @@ mod brokered;
 mod browsing;
 mod change;
 mod check;
+#[cfg(unix)]
+mod clearhome;
 mod clierror;
 mod curation;
 mod dispatch;
@@ -141,6 +143,10 @@ enum Command {
     /// a container that holds the two homes and nothing else, as a pool's old runner drains.
     #[command(name = "seed-code", hide = true)]
     SeedCode(Box<SeedCodeCommand>),
+    /// Clear the build outputs in a stopped runner's home (#10754). The app runs it in a container
+    /// that holds that home and nothing else.
+    #[command(name = "clear-stopped-home", hide = true)]
+    ClearStoppedHome,
 
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
@@ -4333,6 +4339,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         | Command::Listen { .. }
         | Command::BuildSlot { .. }
         | Command::SeedCode(_)
+        | Command::ClearStoppedHome
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -6235,6 +6242,11 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     if let Command::SeedCode(seed) = &cli.command {
         return seedcode::run(&seed.from, &seed.into, &seed.named);
+    }
+    // Needs no project: it looks at each one the home holds (#10754).
+    #[cfg(unix)]
+    if let Command::ClearStoppedHome = &cli.command {
+        return clearhome::run();
     }
     // Needs no project: a runner's bridge to its own host, or its pairing (ADR 0078 §2, §3).
     if let Command::Bridge {

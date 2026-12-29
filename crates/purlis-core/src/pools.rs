@@ -4411,5 +4411,6 @@ fn claim_released(
     }
 }
 
+pub mod clearing;
 #[cfg(test)]
 mod tests;

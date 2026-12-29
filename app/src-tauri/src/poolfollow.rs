@@ -94,13 +94,15 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
         "removing runners that have drained",
         move || {
             let machine = Machine::here(&looked_in)?;
-            Ok::<_, String>(follow_and_drain(
+            let mut said = follow_and_drain(
                 &machine,
                 None,
                 &|to| crate::runnerlinks::chats_on(to),
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
                 &crate::runnerlinks::repos_held_on,
-            ))
+            );
+            said.extend(stopped_homes_cleared(&machine, Stopped::Draining));
+            Ok::<_, String>(said)
         },
     )
     .await;
@@ -151,6 +153,7 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
                 &crate::runnerlinks::repos_held_on,
             ));
+            said.extend(stopped_homes_cleared(&machine, Stopped::Every));
             Ok::<_, String>(said)
         },
     )
@@ -1151,6 +1154,52 @@ pub fn unused_images_removed(machine: &Machine) -> Vec<String> {
             }
         };
         said.extend(images_swept(&machine.config, &docker));
+    }
+    said
+}
+
+/// Which runners [`stopped_homes_cleared`] looks at.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The draining ones, which every look asks after.
+    Draining,
+    /// The pools' own too, which suspend themselves.
+    Every,
+}
+
+/// **Clears the build outputs in the home of each stopped runner of a Docker pool on `machine`**
+/// ([`purlis_core::pools::clearing`], #10754), after the drains, so none that goes is cleared
+/// first: a line for each cleared, and for each that could not be, which stays as it is.
+#[cfg(unix)]
+pub fn stopped_homes_cleared(machine: &Machine, which: Stopped) -> Vec<String> {
+    use purlis_core::pools::clearing::{HomeLook, clear_stopped_home};
+
+    let kept = match purlis_core::runners::read(&machine.config) {
+        Ok(kept) => kept,
+        Err(why) => return vec![format!("no stopped runner's home was looked at: {why}")],
+    };
+    let mut said = Vec::new();
+    for one in kept
+        .iter()
+        .filter(|one| one.draining || which == Stopped::Every)
+    {
+        let looked = machine.for_pool(one.pool()).and_then(|on| {
+            clear_stopped_home(&machine.config, &on.docker, one.name())
+                .map_err(|why| why.to_string())
+        });
+        match looked {
+            Ok(HomeLook::Cleared(home)) if home.bytes > 0 => said.push(format!(
+                "stopped runner {}'s build outputs are cleared: {} bytes",
+                one.name(),
+                home.bytes
+            )),
+            Ok(_) => {}
+            Err(why) => said.push(format!(
+                "stopped runner {}'s build outputs stay as they are: {why}",
+                one.name()
+            )),
+        }
     }
     said
 }

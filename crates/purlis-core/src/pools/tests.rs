@@ -16,6 +16,9 @@ use crate::runners::Set;
 use crate::runners::tests::pool;
 use purlis_session_protocol::hostlink::LinkKey;
 
+#[cfg(unix)]
+mod clearing;
+
 const OURS: &str = "01JA0DESKT0P00000000000000";
 
 fn desktop() -> Pinned {

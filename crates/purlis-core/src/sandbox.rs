@@ -2988,6 +2988,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::pulledimages::FILE),
                 Access::ReadWrite,
             );
+            // When each stopped runner's build outputs were cleared (#10754): a line there could
+            // keep a runner from ever being cleared, or have it cleared at each look.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::pools::clearing::FILE),
+                Access::ReadWrite,
+            );
             // When each of those runners ran (#3492): denied as they are.
             deny(
                 Class::HumanPowers,

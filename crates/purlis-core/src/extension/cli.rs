@@ -41,6 +41,7 @@ pub const CORE_WORDS: [&str; 58] = [
     "build-slot",
     "change",
     "check",
+    "clear-stopped-home",
     "clone",
     "curation",
     "discover",
