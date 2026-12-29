@@ -348,7 +348,11 @@ const MEASURED: &[(&str, Ask)] = &[
     // The person's start of a task that waits for disk (D5): the cut and the start are on a thread of
     // their own, and here none waits.
     ("task_start_anyway", |app, plane| {
-        counted(crate::startanyway::tests::start(&app.state(), plane, 7))
+        counted(crate::startanyway::task_start_anyway(
+            app.state(),
+            plane.clone(),
+            7,
+        ))
     }),
     // The Work model of `alpha` (W5), with one clone made before the count: it asks git for
     // the clone's `origin`.

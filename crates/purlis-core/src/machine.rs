@@ -752,10 +752,9 @@ impl Contribution {
             // A task that waits for disk is started too, once its disk has room (#8208), in a
             // folder cut from this clone.
             for task in &record.waiting_for_disk {
-                let cwd = plane
-                    .join("workspaces")
-                    .join(&task.repo.workspace)
-                    .join(&task.repo.repo);
+                // A clone that cannot be reached starts nothing, and is still asked about.
+                let cwd = crate::repofolder::folder(plane, &task.repo.workspace, &task.repo.repo)
+                    .unwrap_or_else(|_| plane.to_path_buf());
                 out.profiles.insert(
                     serde_json::json!({
                         "profile": task.chat.profile,

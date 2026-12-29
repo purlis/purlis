@@ -22,12 +22,12 @@ pub async fn task_start_anyway(
     plane: PlaneId,
     number: u32,
 ) -> Result<Accepted, String> {
-    let start = started(&planes, &plane, number)?;
+    let start = starting_anyway(&planes, &plane, number)?;
     crate::answer("task_start_anyway", STARTING, start).await
 }
 
 /// What [`task_start_anyway`] does off the window's thread. It starts no process.
-pub(crate) fn started(
+pub(crate) fn starting_anyway(
     planes: &Planes,
     plane: &PlaneId,
     number: u32,
@@ -39,20 +39,4 @@ pub(crate) fn started(
             id: format!("task-{number}"),
         })
     })
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::{Accepted, STARTING, started};
-    use crate::planes::{PlaneId, Planes};
-
-    /// `task_start_anyway` of task `number`, as the window asks it.
-    pub(crate) async fn start(
-        planes: &Planes,
-        plane: &PlaneId,
-        number: u32,
-    ) -> Result<Accepted, String> {
-        let start = started(planes, plane, number)?;
-        crate::answer("task_start_anyway", STARTING, start).await
-    }
 }

@@ -333,7 +333,7 @@ const PLACES: readonly Place[] = [
   {
     file: "crates/purlis-core/src/diskwait.rs",
     what: "what a task waiting for disk needs, and its row's words (D5, R-264, R-265, R-633)",
-    opener: /\bpub fn (?:needs_said|row_said)\([^)]*\)[^{;]*\{/g,
+    opener: /\bpub fn (?:needs_said|row_said|person_starts_it_said)\([^)]*\)[^{;]*\{/g,
   },
   {
     file: "app/src-tauri/src/panels.rs",

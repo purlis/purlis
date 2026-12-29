@@ -6449,10 +6449,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns

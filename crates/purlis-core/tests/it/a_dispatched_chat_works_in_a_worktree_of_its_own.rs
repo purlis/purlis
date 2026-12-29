@@ -2853,8 +2853,8 @@ fn a_named_branch_the_remote_lacks_is_told_from_a_remote_that_does_not_answer() 
 
 #[test]
 fn a_task_that_waited_is_cut_from_its_asker_s_branch_though_that_worktree_has_gone() {
-    // #8208: the branch is read as the task begins to wait.
     purlis_core::unsteered!();
+    // #8208: the branch is read as the task begins to wait.
     let f = support::plane_with_clone("api");
     let asker = cut(&f, "the asking chat's work");
     let mut from = Repo {

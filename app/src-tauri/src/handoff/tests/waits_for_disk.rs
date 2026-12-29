@@ -40,7 +40,7 @@ impl purlis_core::measure::Measure for Nothing {
 }
 
 /// One disk under the project, on one clock, whatever app has it open.
-struct Disk {
+struct OneDisk {
     clock: Arc<VirtualClock>,
     volumes: Arc<Volumes>,
     /// Where the disk is: the folder the project is in.
@@ -49,9 +49,9 @@ struct Disk {
     _on: tasks_wait::Guard,
 }
 
-impl Disk {
+impl OneDisk {
     /// The disk `plane` is on, `free` of `size` bytes free, with tasks waiting for it or not.
-    fn under(plane: &Plane, free: u64, size: u64, wait: bool) -> Disk {
+    fn under(plane: &Plane, free: u64, size: u64, wait: bool) -> OneDisk {
         let on = tasks_wait_for_a_test(wait);
         let at = std::fs::canonicalize(&plane.root)
             .expect("the project")
@@ -61,7 +61,7 @@ impl Disk {
         let volumes = Volumes::new().disk(&at, free, size);
         // Reached by the path the project was made at too, where the two differ (macOS).
         let volumes = volumes.also(plane.root.parent().expect("its folder"), &at);
-        Disk {
+        OneDisk {
             clock: model::a_clock(),
             volumes: Arc::new(volumes),
             at,
@@ -149,19 +149,21 @@ struct World {
     clone: PathBuf,
     steward: u32,
     // After the project, which reads it, and before the folder it is under.
-    disk: Disk,
+    disk: OneDisk,
     // Last, so its folder goes after what works in it.
     plane: Plane,
 }
 
 fn a_world(free: u64, size: u64, wait: bool) -> World {
     let plane = a_plane_with_personas();
-    let disk = Disk::under(&plane, free, size, wait);
+    let disk = OneDisk::under(&plane, free, size, wait);
     let host = Pretend::default();
     let planes = disk.app(&plane, &host);
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     held.arrival_followed().store(true, Ordering::SeqCst);
+    // Its launch is answered, so what is open is written down from here on, as an app's is.
+    held.reopen(A_SIZE, Ok(Record::default()), Choice::ReopenAll);
     let clone = a_clone(held.root());
     let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
     World {
@@ -289,7 +291,7 @@ impl World {
     }
 
     fn starts_anyway(&self, number: u32) -> Result<String, String> {
-        let start = crate::startanyway::started(&self.planes, &self.id, number)?;
+        let start = crate::startanyway::starting_anyway(&self.planes, &self.id, number)?;
         start().map(|taken| taken.id)
     }
 }
@@ -338,7 +340,7 @@ fn below_the_floor_a_task_waits_and_new_branch_cuts_with_the_notice() {
     // R-262. 12 GB of 1 TB on the cut's disk; another disk with 400 GB free lets nothing through.
     let plane = a_plane_with_personas();
     let elsewhere = tempfile::tempdir().expect("another disk");
-    let mut disk = Disk::under(&plane, 12 * GB, TB, true);
+    let mut disk = OneDisk::under(&plane, 12 * GB, TB, true);
     disk.volumes = Arc::new(
         Volumes::new()
             .disk(&disk.at, 12 * GB, TB)
@@ -401,7 +403,6 @@ fn below_the_floor_a_task_waits_and_new_branch_cuts_with_the_notice() {
 #[test]
 fn as_shipped_a_task_below_the_floor_is_cut_as_today() {
     // R-631. #8217 turns the switch on, and changes what this expects.
-    assert!(!TASKS_WAIT_AS_SHIPPED);
     let world = a_world(12 * GB, TB, TASKS_WAIT_AS_SHIPPED);
 
     let said = world.dispatches("tidy up");

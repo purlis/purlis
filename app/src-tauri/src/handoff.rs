@@ -4433,7 +4433,7 @@ fn still_let_through(held: &Held, task: &purlis_core::diskwait::Waiting) -> Resu
         persona: task.asking_as.clone(),
         held: false,
         above: purlis_core::dispatchchain::Above::of(&task.chat),
-        policy: from.policy.clone(),
+        policy: purlis_core::reopen::chain_floor(task.chat.from.as_ref()).map(str::to_owned),
     };
     let works_in = Some(task.repo.workspace.as_str());
     match crate::dispatchgrants::covers_now(held, &asking, to, works_in) {
