@@ -8,9 +8,9 @@
 //! No type here holds free text. The one field read from text, purlis's version, is kept as its
 //! numbers ([`Version`]), so nothing else fits in it.
 //!
-//! **To add a fact**, add it to [`Fact`] (or a [`Milestone`]), name what makes it once per device
-//! in [`Fact::once`], and add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until
-//! each is done.
+//! **To add a fact**, add it to [`Fact`] (or a [`Milestone`], or a reason to a step of
+//! [`Blocked`]) and to [`Fact::ALL`], name what makes it once per device in [`Fact::once`], and
+//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done.
 
 use std::fmt;
 use std::str::FromStr;
@@ -28,34 +28,174 @@ pub const FORMAT: u32 = 1;
 pub enum Fact {
     /// Something that happens for the first time once.
     Milestone { milestone: Milestone },
+    /// A step of setting purlis up could not be done, and why. Told only until this device's first
+    /// chat is answered: setting up is over then.
+    SetupBlocked(Blocked),
 }
 
 /// The first times that are told, each once per device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Milestone {
+    /// A project was opened.
+    FirstProjectOpened,
+    /// A chat's own agent was started.
+    FirstChatStarted,
     /// A chat's own agent ended a turn: it answered.
     FirstChatAnswered,
+    /// A chat that another chat, or the person from it, gave a task to was started.
+    FirstTaskDispatched,
+    /// A phone was paired with this computer.
+    PhonePaired,
+}
+
+/// **A step of setting up that was blocked, and why**, each step once per device, with the first
+/// reason it had. Each step has reasons of its own, so no other pair can be said. An error purlis
+/// does not recognise is a step's `Other`: what it said is dropped where it happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "step", content = "reason", rename_all = "snake_case")]
+pub enum Blocked {
+    /// Signing in to a forge.
+    SignIn(SignInReason),
+    /// Having a git that purlis can run.
+    Git(GitReason),
+    /// Creating a project on a forge.
+    CreateProject(CreateProjectReason),
+    /// Getting a project from a forge: its clone.
+    GetProject(GetProjectReason),
+    /// Having an agent that purlis can start.
+    Agent(AgentReason),
+    /// Starting a chat.
+    StartChat(StartChatReason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInReason {
+    /// The time to confirm it ran out.
+    Expired,
+    /// It was declined on the forge's page.
+    Declined,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitReason {
+    NotInstalled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CreateProjectReason {
+    /// The forge did not take purlis's sign-in.
+    NotSignedIn,
+    /// The account may not make a repo there.
+    NoAccess,
+    /// The forge could not be reached.
+    Unreachable,
+    /// The forge has a repo of that name.
+    NameTaken,
+    /// The folder it was to go into holds something, or cannot be made.
+    FolderNotUsable,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GetProjectReason {
+    /// The forge has no such project, or hides it from this sign-in.
+    NotFound,
+    /// The forge did not let the person in.
+    NoAccess,
+    /// The forge could not be reached.
+    Unreachable,
+    /// The folder it was to go into holds something, or cannot be made.
+    FolderNotUsable,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentReason {
+    /// None of the agents purlis starts is installed.
+    NotInstalled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartChatReason {
+    /// The program its profile names is not on this device.
+    AgentNotInstalled,
+    /// Its agent says it is not signed in.
+    AgentNotSignedIn,
+    Other,
 }
 
 impl Fact {
     /// Every fact there is, for whoever holds the list to the approved one.
-    pub const ALL: &'static [Fact] = &[Fact::milestone(Milestone::FirstChatAnswered)];
+    pub const ALL: &'static [Fact] = &[
+        Fact::milestone(Milestone::FirstProjectOpened),
+        Fact::milestone(Milestone::FirstChatStarted),
+        Fact::milestone(Milestone::FirstChatAnswered),
+        Fact::milestone(Milestone::FirstTaskDispatched),
+        Fact::milestone(Milestone::PhonePaired),
+        Fact::SetupBlocked(Blocked::SignIn(SignInReason::Expired)),
+        Fact::SetupBlocked(Blocked::SignIn(SignInReason::Declined)),
+        Fact::SetupBlocked(Blocked::SignIn(SignInReason::Other)),
+        Fact::SetupBlocked(Blocked::Git(GitReason::NotInstalled)),
+        Fact::SetupBlocked(Blocked::CreateProject(CreateProjectReason::NotSignedIn)),
+        Fact::SetupBlocked(Blocked::CreateProject(CreateProjectReason::NoAccess)),
+        Fact::SetupBlocked(Blocked::CreateProject(CreateProjectReason::Unreachable)),
+        Fact::SetupBlocked(Blocked::CreateProject(CreateProjectReason::NameTaken)),
+        Fact::SetupBlocked(Blocked::CreateProject(CreateProjectReason::FolderNotUsable)),
+        Fact::SetupBlocked(Blocked::CreateProject(CreateProjectReason::Other)),
+        Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::NotFound)),
+        Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::NoAccess)),
+        Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::Unreachable)),
+        Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::FolderNotUsable)),
+        Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::Other)),
+        Fact::SetupBlocked(Blocked::Agent(AgentReason::NotInstalled)),
+        Fact::SetupBlocked(Blocked::StartChat(StartChatReason::AgentNotInstalled)),
+        Fact::SetupBlocked(Blocked::StartChat(StartChatReason::AgentNotSignedIn)),
+        Fact::SetupBlocked(Blocked::StartChat(StartChatReason::Other)),
+    ];
 
     pub const fn milestone(milestone: Milestone) -> Fact {
         Fact::Milestone { milestone }
     }
 
+    /// Whether it is told only while the person sets purlis up.
+    pub(crate) fn is_of_setting_up(self) -> bool {
+        matches!(self, Fact::SetupBlocked(_))
+    }
+
     /// What this fact is noted as where it is told once per device: a word of its own, that no
-    /// other fact has.
+    /// other fact has. A blocked step's is the step's, whatever its reason. Other builds read
+    /// these words in the file, so one that is out is never changed.
     pub(crate) fn once(self) -> Option<&'static str> {
-        match self {
-            Fact::Milestone { milestone } => Some(match milestone {
-                Milestone::FirstChatAnswered => "first_chat_answered",
-            }),
-        }
+        Some(match self {
+            Fact::Milestone { milestone } => match milestone {
+                Milestone::FirstProjectOpened => "first_project_opened",
+                Milestone::FirstChatStarted => "first_chat_started",
+                Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
+                Milestone::FirstTaskDispatched => "first_task_dispatched",
+                Milestone::PhonePaired => "phone_paired",
+            },
+            Fact::SetupBlocked(blocked) => match blocked {
+                Blocked::SignIn(_) => "setup_blocked_sign_in",
+                Blocked::Git(_) => "setup_blocked_git",
+                Blocked::CreateProject(_) => "setup_blocked_create_project",
+                Blocked::GetProject(_) => "setup_blocked_get_project",
+                Blocked::Agent(_) => "setup_blocked_agent",
+                Blocked::StartChat(_) => "setup_blocked_start_chat",
+            },
+        })
     }
 }
+
+/// [`Milestone::FirstChatAnswered`]'s word, which also says that setting up is over.
+pub(crate) const FIRST_CHAT_ANSWERED: &str = "first_chat_answered";
 
 /// What every event says of the purlis it left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

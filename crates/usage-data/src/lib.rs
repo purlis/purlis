@@ -19,6 +19,9 @@
 //!   the same to [`UsageData::record`] and [`UsageData::send_due`]: [`Sends`] says which.
 //! - **Once per device means once.** What was recorded, or had happened at the yes or when purlis
 //!   next followed under it, is noted and never told again: not after a no and another yes, and not under a new ID.
+//! - **A blocked setup step is told only while the person sets up**: until this device's first chat
+//!   is answered, or is noted as passed. So someone who has used purlis for months does not look
+//!   like someone who is stuck in setting it up (#10710).
 //! - **The ID is random, made on the yes, and replaced after 13 months.** The one replaced is kept
 //!   for as long as what was sent under it can exist, so the person can ask for that to be
 //!   deleted; it is never sent. **No send holds two IDs, and no event is sent under one and then
@@ -56,7 +59,10 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 use serde_json::Map;
 use uuid::Uuid;
 
-pub use fact::{About, Channel, Device, Event, Fact, Milestone, Os, Version};
+pub use fact::{
+    About, AgentReason, Blocked, Channel, CreateProjectReason, Device, Event, Fact,
+    GetProjectReason, GitReason, Milestone, Os, SignInReason, StartChatReason, Version,
+};
 pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent};
 pub use recipient::{Carried, Carrier, Recipient, Request, Terms};
 
@@ -278,7 +284,8 @@ impl UsageData {
     }
 
     /// **`fact` happened.** Answers whether it was kept to be sent: it is not without a yes that
-    /// stands, nor a second time where it is told once.
+    /// stands, nor a second time where it is told once, nor where it is of setting up and that is
+    /// over.
     pub fn record(&self, fact: Fact, now: Timestamp) -> io::Result<bool> {
         let was_awake = self.was_awake(now);
         let kept = self.change_if_it_sends(
@@ -296,6 +303,9 @@ impl UsageData {
                 let Some(DeviceId { id, .. }) = kept.id else {
                     return Ok(false);
                 };
+                if fact.is_of_setting_up() && kept.once.contains(fact::FIRST_CHAT_ANSWERED) {
+                    return Ok(false);
+                }
                 if let Some(once) = fact.once()
                     && !kept.once.insert(once.to_owned())
                 {
