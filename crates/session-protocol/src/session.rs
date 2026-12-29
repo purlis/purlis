@@ -898,9 +898,13 @@ use crate::view::{Limits, Views};
 /// 1.131 has a session host be the home of a project (#10618, ADR 0134): it opens it with no
 /// window, and again each time the host starts ([`Command::OpenAtHome`], [`HOMES`]). A project
 /// nobody approved on that machine stays closed and is asked about ([`HomeStands::Asks`]).
+///
+/// 1.132 has a window say whose bytes it types into a chat ([`Command::Write`], [`Whose`],
+/// #10601), so the host can follow what the chat's prompt is known to hold. Bytes that do not say
+/// are typed all the same, and leave that not known; a host before 1.132 ignores the word.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 131,
+    minor: 132,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
@@ -1592,6 +1596,26 @@ pub const REFUSALS: &[&str] = &[
     IN_USE,
 ];
 
+/// **Whose bytes a [`Command::Write`] types into a chat** (#10601): what the host follows a
+/// chat's prompt by. It changes nothing of what is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whose {
+    /// The person's keys or paste, from the chat's pane.
+    Person,
+    /// The person's too, kept while the chat could not take them and typed as it wakes.
+    PersonAsItWoke,
+    /// The terminal's own answer to its program, or a mouse report: no key at all.
+    Terminal,
+    /// A line purlis sends, or a key such as an interrupt.
+    Purlis,
+    /// Text purlis puts in the prompt, for the person to send.
+    PurlisPutThere,
+    /// A word of a later minor this one does not know: nobody's, as far as this end can say.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1610,6 +1634,9 @@ pub enum Command {
         chat: String,
         #[serde(with = "base64_bytes")]
         bytes: Vec<u8>,
+        /// Whose they are, where the client says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whose: Option<Whose>,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -6091,6 +6118,7 @@ impl Client {
         self.done(Command::Write {
             chat: chat.into(),
             bytes: bytes.to_vec(),
+            whose: None,
         })
         .await
     }
