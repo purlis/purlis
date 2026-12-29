@@ -122,13 +122,13 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
   const s = useAll();
   const chat = s.chats[id];
   const tab = always ? undefined : false;
-  const { choices, two } = useLook();
+  const { two } = useLook();
   const pin = tabOf(s);
   return (
     <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
       {chat.state === "working"
         ? <Icon aria-label="Stop" tooltip={two ? "This chat only" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
-        : choices.buttons === "head" && <span className="w-slot" />}
+        : null}
       <Icon aria-label="Split to the right" excludeFromTabOrder={tab === false} icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
       <Icon aria-label="Split below" excludeFromTabOrder={tab === false} icon={<Rows2 aria-hidden="true" />} onPress={() => split(id, "column")} />
       <More
@@ -158,10 +158,12 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   useEffect(() => { if (answering) floating.current?.querySelector<HTMLElement>(".w-answers button, input")?.focus(); }, [answering]);
   const peek = ask !== undefined && !s.peeked.includes(ask.id);
   const result = front ? s.result : null;
+  // Another pane's own button acts there, and the pane in front stays.
+  const come = (on: EventTarget) => { if (!(two && !front && (on as Element).closest?.(".w-pane-buttons"))) focusPane(id); };
   return (
     <section
       className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
-      onPointerDownCapture={() => focusPane(id)} onFocusCapture={() => focusPane(id)}
+      onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}
     >
       {inHead ? (
         <header className="w-pane-head" data-tips="below">
@@ -170,6 +172,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
             ? <span className="w-pane-words w-now">{chat.doing}</span>
             : <><Mark who={chat.who} state={chat.state} theme={theme} /><span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
           {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
+          <span className="w-space" />
           <PaneButtons id={id} always={front} />
         </header>
       ) : !(choices.says === "tab" && single) && (

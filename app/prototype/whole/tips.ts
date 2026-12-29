@@ -12,6 +12,9 @@ export function bridgeTips() {
         requestAnimationFrame(() => {
           const on = [...document.querySelectorAll<HTMLElement>("[data-tooltip-target]:hover, [data-scope='button'][data-part='root']:hover")].at(-1);
           if (on === undefined) return;
+          // The app tells a pointer's tooltip by the last press or key, so after a key it takes no
+          // pointer. What is hovered says it better.
+          tip.dataset.bridge = "";
           const from = on.getBoundingClientRect(), to = tip.getBoundingClientRect();
           const below = to.top >= from.bottom - 1, above = to.bottom <= from.top + 1;
           const put = (name: string, value: number) => tip.style.setProperty(name, `${value}px`);

@@ -4,9 +4,10 @@
    The nearer, the lighter, in light as in dark. The theme has it the other way round in light, so
    there the desk takes a darker step, and what stands over the work takes the lightest. */
 html[data-ground="lifted"] { --front: var(--terminal-background); --ground-back: var(--surface-deep); --edge: var(--border-subtle); --edge-front: var(--border-strong); --edge-wide: 1px; }
-html[data-ground="lifted"][data-calm="light"] { --front: var(--window-background); --ground-back: var(--surface-raised); --surface-overlay: var(--window-background); --elevation-overlay: 0 0 0 1px var(--border-subtle), 0 8px 24px #2523291f; }
+html[data-ground="lifted"][data-calm="light"] { --front: var(--window-background); --ground-back: var(--surface-raised); --surface-overlay: var(--window-background) !important; --elevation-overlay: 0 0 0 1px var(--border-subtle), 0 8px 24px #2523291f !important; }
 html[data-ground="lifted"][data-contrast="more"] { --edge: var(--border-strong); --edge-front: var(--text-secondary); --edge-wide: 2px; }
-html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevation-overlay: 0 0 0 1px var(--border-strong), 0 8px 24px #2523291f; }
+html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevation-overlay: 0 0 0 1px var(--border-strong), 0 8px 24px #2523291f !important; }
+.w-window:is([data-frame="lifted"], [data-frame="shared"]) .w-title { background: transparent; }
 .w-window:is([data-frame="lifted"], [data-frame="shared"]) { --desk: var(--ground-back); --side: transparent; --card: var(--surface-raised); --work: transparent; }
 [data-calm="light"] .w-window:is([data-frame="lifted"], [data-frame="shared"]) { --card: var(--window-background); }
 .w-window:is([data-frame="lifted"], [data-frame="shared"]) .w-pane[data-front] { background: var(--front); }
@@ -25,13 +26,12 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 
 /* ---- The pane's head -------------------------------------------------------------------------- */
 .w-window[data-buttons="head"] .w-pane-head { position: relative; }
-.w-window[data-buttons="head"] .w-pane-words { flex: 1 1 0; }
+.w-window[data-buttons="head"] .w-pane:not([data-front]) .w-pane-words { flex: 1 1 0; }
 .w-window[data-buttons="head"] .w-pane-name { inline-size: fit-content; max-inline-size: 100%; }
 .w-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); padding-inline-start: 4px; }
-.w-slot { flex: none; inline-size: 28px; }
-.w-window .w-pane-buttons .w-stop { stroke-width: 0; }
+.w-window .w-pane-buttons .w-stop { stroke-width: 0; opacity: 0.85; }
 /* Stop is one thing, the layout another. */
-.w-window[data-buttons="head"] .w-pane-buttons > :first-child { margin-inline-end: 8px; }
+.w-window[data-buttons="head"] .w-pane-buttons > [aria-label="Stop"] { margin-inline-end: 8px; }
 /* The others' lie over the end of the name, which fades under them. Nothing moves. */
 .w-window[data-buttons="head"] .w-pane:not([data-front]) .w-pane-buttons { position: absolute; inset-inline-end: 4px; opacity: 0; transition: opacity 100ms ease-out; }
 .w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-buttons { opacity: 1; }
@@ -39,7 +39,7 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 @container (width < 340px) { .w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-words { mask-image: linear-gradient(to left, transparent 96px, #000 116px); } }
 .w-window[data-buttons="head"][data-says="tab"] .w-pane[data-single] { --round-it: 60px; }
 .w-window[data-buttons="head"][data-says="tab"] .w-pane[data-single] > .w-peek { inset-block-start: 40px; }
-.w-held { padding: 8px 4px 8px 12px; align-items: flex-start; }
+.w-window .w-pane > .w-held { inset: 40px auto auto 12px; padding: 8px 4px 8px 12px; align-items: flex-start; }
 .w-held > div { flex: 1 1 0; min-inline-size: 0; padding-block: 2px; line-height: 18px; }
 
 /* ---- Marks ------------------------------------------------------------------------------------- */
@@ -79,7 +79,8 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 .w-hand-tip > span > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-hand-tip > span > span:last-child { font-variant-numeric: tabular-nums; }
 .w-hand-tip > .w-hand-rest { color: var(--text-muted); }
-[data-scope="tooltip"][data-pointer]::before, .w-card::before { content: ""; position: absolute; inset-inline-start: var(--bridge-x, 0); inset-block-start: var(--bridge-y, 0); inline-size: var(--bridge-w, 0); block-size: var(--bridge-h, 0); }
+[data-scope="tooltip"][data-part="root"][data-bridge] { pointer-events: auto; }
+[data-scope="tooltip"][data-bridge]::before, .w-card::before { content: ""; position: absolute; inset-inline-start: var(--bridge-x, 0); inset-block-start: var(--bridge-y, 0); inline-size: var(--bridge-w, 0); block-size: var(--bridge-h, 0); }
 .w-card { position: fixed; z-index: 15; inset: 0 auto auto 0; box-sizing: border-box; inline-size: 272px; padding: 12px; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); color: var(--text-primary); font: 13px/18px var(--font-ui); animation: w-fade 100ms ease-out; }
 .w-card-top { display: flex; gap: 8px; }
 .w-card-top b { display: block; font-weight: 600; text-wrap: pretty; }
@@ -98,3 +99,6 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 .w-window[data-two] .w-answers [data-variant="grants"] [data-part="icon"] { display: none; }
 /* A mark with no shape beside it has its letters in the middle. */
 .w-window[data-marks="out"] .calm-mark:not([data-state]) .calm-who::before, .w-window[data-work="none"] .calm-mark[data-state="working"] .calm-who::before { translate: -0.5px 0; }
+
+/* Only the pane in front needs the space: elsewhere the buttons lie over the head. */
+.w-window[data-buttons="head"] .w-pane:not([data-front]) .w-space { display: none; }

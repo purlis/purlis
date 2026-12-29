@@ -133,7 +133,7 @@ export function closePane(id: string) {
   const tree = swap(tab.tree, id, () => null);
   if (tree === null) return closeTab(tab.id);
   const before = { tabs: state.tabs };
-  set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree)[0] }) });
+  set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree).includes(tab.focus) ? tab.focus : panesOf(tree)[0] }) });
   say("Pane closed. Its chat goes on.", before);
 }
 /** A split's share, by the first chat on each side of it. */

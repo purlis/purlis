@@ -49,11 +49,12 @@ function App() {
       wide: { left: 0, right: 0 },
     }));
   }, [choices.column, v]);
-  // What only the second round has: the refused save among the asks, and tooltips that go at once.
+  // What only the second round has: the refused save among the asks, and tooltips that go at once:
+  // one frame, since at 0 the tooltip is gone before the pointer can come onto it.
   useLayoutEffect(() => {
     second(v === "d");
     document.documentElement.dataset.second = String(v === "d");
-    (globalThis as { purlisTipClose?: number }).purlisTipClose = v === "d" ? 0 : undefined;
+    (globalThis as { purlisTipClose?: number }).purlisTipClose = v === "d" ? 16 : undefined;
   }, [v]);
   useLayoutEffect(() => { document.documentElement.dataset.ground = v === "d" || choices.frame === "lifted" || choices.frame === "shared" ? "lifted" : "first"; }, [v, choices.frame]);
   const to = (key: string, value: string | null) => {

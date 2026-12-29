@@ -215,7 +215,7 @@ function Projects() {
         const front = at === s.project;
         const tile = (
           <button key={name} type="button" className="w-project-tile" aria-current={front || undefined} aria-label={waits && !front ? `${name}, ${waits} need you` : name} onClick={() => set({ project: at, openAsk: null })}>
-            <span className="w-tile">{initials(name)}</span>
+            <span className="w-tile" data-initials={initials(name)} />
             {waits > 0 && !front && <b>{nine(waits)}</b>}
             {slim && <span className="w-tile-name">{name}</span>}
           </button>

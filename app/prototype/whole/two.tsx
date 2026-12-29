@@ -94,11 +94,12 @@ export function ChatCards() {
   now.current = shown;
   useEffect(() => {
     let timer = 0;
+    let leaving = 0;
     let on: HTMLElement | null = null;
     let warm = 0;
     let shut: HTMLElement | null = null;
     const find = (target: EventTarget | null) => {
-      if (!(target instanceof Element) || target.closest(".calm-more, .w-tab-close")) return null;
+      if (!(target instanceof Element) || target.closest(".w-tab-close")) return null;
       const box = target.closest<HTMLElement>("[data-card], .w-view[data-view='chats'] [data-row]");
       return box !== null && get().chats[box.dataset.card ?? box.dataset.row!] !== undefined ? box : null;
     };
@@ -111,8 +112,14 @@ export function ChatCards() {
     };
     const over = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
-      if (event.target instanceof Element && event.target.closest(".w-card")) return;
+      if (event.target instanceof Element && event.target.closest(".w-card")) return clearTimeout(leaving);
       const box = find(event.target);
+      // ⋯ has a tooltip of its own. Passing over it keeps the card; resting on it does not.
+      clearTimeout(leaving);
+      if (event.target instanceof Element && event.target.closest(".calm-more")) {
+        if (!now.current || box !== on) go(); else leaving = window.setTimeout(go, 300);
+        return;
+      }
       if (box === on && box !== null) return;
       if (box !== shut) shut = null;
       if (box === null) { if (on !== null && !now.current?.byKey) go(); return; }
@@ -133,6 +140,7 @@ export function ChatCards() {
     addEventListener("keydown", key, true); addEventListener("scroll", out, true); document.documentElement.addEventListener("pointerleave", out);
     return () => {
       clearTimeout(timer);
+      clearTimeout(leaving);
       removeEventListener("pointerover", over); removeEventListener("pointerdown", press, true); removeEventListener("focusin", focus);
       removeEventListener("keydown", key, true); removeEventListener("scroll", out, true); document.documentElement.removeEventListener("pointerleave", out);
     };
@@ -182,6 +190,6 @@ function Card({ id, on }: { id: string; on: HTMLElement }) {
       </div>
       <dl>{facts.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>
     </div>,
-    document.body,
+    document.querySelector(".w-window")!,
   );
 }
