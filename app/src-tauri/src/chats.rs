@@ -4146,6 +4146,13 @@ impl Chats {
         origin.began.map(|began| began.min(own))
     }
 
+    /// The id of the chat that chat `session` goes on from, where it resumed one.
+    pub(crate) fn goes_on_from(&self, session: u32) -> Option<String> {
+        lock(&self.open)
+            .get(&session)
+            .and_then(|one| one.chat.identity.resumed_from.clone())
+    }
+
     /// When the first of the chats the chat with id `from` goes on from began, itself among them:
     /// `None` where one of them is not known, or named its session itself.
     fn origin_of(&self, from: &str) -> Option<u64> {
@@ -8897,6 +8904,7 @@ impl Chats {
         let started = lock(&self.reattached_starts).get(id).cloned().flatten();
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
+            chat: Some(id.to_owned()),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {
@@ -11309,6 +11317,17 @@ impl Chats {
         lock(&self.coming)
             .iter()
             .any(|one| !one.starting && Some(one.number) == front)
+    }
+
+    /// Whether a task open here, or still coming back, waits on its request (#10649).
+    pub(crate) fn any_waits_on_its_request(&self) -> bool {
+        let waits = |chat: &Chat| {
+            chat.from
+                .as_ref()
+                .is_some_and(|from| from.report.request().is_some())
+        };
+        lock(&self.open).values().any(|one| waits(&one.chat))
+            || lock(&self.coming).iter().any(|one| waits(&one.chat))
     }
 
     /// How many chats a launch has registered and not started yet, those starting among them.

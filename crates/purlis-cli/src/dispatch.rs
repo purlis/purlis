@@ -2426,9 +2426,10 @@ pub fn list() -> Result<String, CliError> {
 /// `purlis dispatch close <chat>`: closes finished task `of` (#1981 D-4).
 pub fn close(of: u32) -> Result<String, CliError> {
     match asked(What::Close { of }, crate::handoff::A_TICKET_TAKES_AT_MOST)? {
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, left } => Ok(format!(
             "{SAYS} closed '{name}' (chat {of}). Its report stays on its dispatch record; the \
-             Dispatches tab shows it."
+             Dispatches tab shows it.{}",
+            left.map(|left| format!(" {left}")).unwrap_or_default()
         )),
         _ => Err(not_asked_for("close")),
     }
@@ -2476,7 +2477,7 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
         )),
         // **Its chat never started** (#8371): the app ended its dispatch, and there is no
         // turn to end and no report to come.
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, .. } => Ok(format!(
             "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
              dispatch as one that did not start. No report comes from it. A branch folder cut \
              for it can be removed now.",

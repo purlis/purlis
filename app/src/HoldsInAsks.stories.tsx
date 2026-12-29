@@ -58,6 +58,7 @@ const hold = (session: number, since: number, offered = false): Shown => ({
       pushed_here: true,
       digest: "d-passed",
     },
+    queues: false,
     performing: null,
   },
   risk: {

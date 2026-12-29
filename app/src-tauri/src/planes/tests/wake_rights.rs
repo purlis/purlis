@@ -14,13 +14,18 @@ use purlis_core::dispatchtalk::Delivered;
 use purlis_core::hookwire::Answer;
 
 /// A chat at rest that nobody dispatched.
-fn a_chat(held: &Held, dir: &Path) -> u32 {
+pub(super) fn a_chat(held: &Held, dir: &Path) -> u32 {
     a_chat_heard_at_rest(held, dir, purlis_core::ownwork::Said::default(), false)
 }
 
 /// The record of `worker`'s dispatch by `asker`, in one workspace and as one persona, changed by
 /// `change` first.
-fn dispatched_by(held: &Held, asker: u32, worker: u32, change: impl FnOnce(&mut Opening)) {
+pub(super) fn dispatched_by(
+    held: &Held,
+    asker: u32,
+    worker: u32,
+    change: impl FnOnce(&mut Opening),
+) {
     let chat = |session| {
         let mut chat = crate::dispatches::chat_ref(held, session).expect("its chat");
         chat.persona = Some("builder".to_owned());
@@ -64,14 +69,14 @@ fn a_sleeping_task(host: &Pretend, held: &Held, dir: &Path, asker: u32) -> u32 {
 }
 
 /// A task of `asker`'s that still owes its report, with its dispatch record.
-fn a_working_task(held: &Held, dir: &Path, asker: u32) -> u32 {
+pub(super) fn a_working_task(held: &Held, dir: &Path, asker: u32) -> u32 {
     let task = a_task_heard_at_rest(held, dir, asker, purlis_core::reopen::Owed::Due);
     dispatched_by(held, asker, task, |_| {});
     task
 }
 
 /// `sender` tells `task` of a fix: what it is answered, once every chat that wakes has.
-fn tells(held: &Held, sender: u32, task: u32) -> Answer {
+pub(super) fn tells(held: &Held, sender: u32, task: u32) -> Answer {
     let said = asks_after(
         held,
         sender,
@@ -85,7 +90,7 @@ fn tells(held: &Held, sender: u32, task: u32) -> Answer {
 }
 
 /// Whether `said` is that the tell was sent.
-fn was_sent(said: &Answer) -> bool {
+pub(super) fn was_sent(said: &Answer) -> bool {
     matches!(said, Answer::Task(answered) if matches!(**answered, Answered::Sent { .. }))
 }
 
@@ -141,7 +146,7 @@ fn became(held: &Held, sender: u32) -> Vec<Delivered> {
 }
 
 /// purlis's own words waiting for chat `chat`'s next turn.
-fn words_for(held: &Held, chat: u32) -> Vec<String> {
+pub(super) fn words_for(held: &Held, chat: u32) -> Vec<String> {
     held.tasks()
         .ledger()
         .talk

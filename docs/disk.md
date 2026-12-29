@@ -55,14 +55,18 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
 - What counts as low goes by the disk's size (D-DISK-7, `sweep::Limits::on_disk`).
 - Sizes, free space and low disk are measured (`measure.rs`, `measure/disks.rs`,
-  `measure/volume.rs`). **The window does not draw the low-disk notice yet.**
+  `measure/volume.rs`), and the title bar says when the disk is low, on the chip of each workspace
+  with a folder there and in the Notices centre (`LowDiskNotices.tsx`).
 - A task's asking chat is told by purlis, once a fall, when the disk the task works on is under the
   floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
-- **Nothing clears build outputs.** `sweep::clear` is designed in #8206 and not built.
+- One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
+  `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
+  using, a build in progress, and anything outside the folder. **Nothing calls it yet**: the Mac's
+  clearing is #8207, a runner's #10748.
 
 **On a runner**
 

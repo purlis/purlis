@@ -133,6 +133,7 @@ fn every_command() -> Vec<Command> {
         Command::Write {
             chat: CHAT.into(),
             bytes: b"y".to_vec(),
+            whose: None,
         },
         Command::Resize {
             chat: CHAT.into(),
@@ -300,6 +301,9 @@ fn every_command() -> Vec<Command> {
         Command::TellHome {
             project: "01J9PRJCT00000000000000000".into(),
             facts: serde_json::json!({}),
+            masks: Some(purlis_session_protocol::session::GivenMasks::new(
+                "a part".into(),
+            )),
         },
         // Which projects the host is the home of: a device with full rights alone (1.131).
         Command::OpenAtHome {

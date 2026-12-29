@@ -37,6 +37,7 @@ import {
   Children,
   cloneElement,
   isValidElement,
+  type FocusEvent,
   type PointerEvent,
   type ReactElement,
   type ReactNode,
@@ -65,6 +66,8 @@ import {
   useId,
   useObjectRef,
 } from "react-aria";
+import { flushSync } from "react-dom";
+import type { FocusableElement } from "@react-types/shared";
 import { unavailable } from "../unavailable";
 import { useProjectShown } from "../../projectShown";
 import { sideWithRoom, type TooltipSide } from "./side";
@@ -142,6 +145,61 @@ export function onTooltipEscape(dismiss: () => void): () => void {
   return () => {
     dismissers.delete(dismiss);
   };
+}
+
+/** What each tooltip that a press takes down does on one. */
+const pressed = new Set<() => void>();
+
+// **A press anywhere but on a tooltip takes down what is up** (#10927): React Aria hears one on a
+// `Tooltip`'s own target, and an `AnchoredTooltip` has none to hear it on. One listener for the
+// window, on its capture phase, so a control that keeps its press to itself is heard too. **A key
+// that presses or opens a menu is a press** (#10826): the menu it opens has the next Esc.
+if (typeof window !== "undefined") {
+  const press = (event: Event) => {
+    if (pressed.size === 0) return;
+    if (event.target instanceof Element && event.target.closest('[data-scope="tooltip"]')) return;
+    for (const dismiss of [...pressed]) dismiss();
+  };
+  window.addEventListener("pointerdown", press, true);
+  window.addEventListener("keydown", (event) => void (pressesByKey(event) && press(event)), true);
+}
+
+/** Whether a key presses what has the keyboard (Enter, Space) or asks for its menu (Shift+F10, the
+ *  menu key). One typed in a field is neither, nor is one on what can't run: it opens nothing, and
+ *  its tooltip is what says why. The arrows only move. */
+function pressesByKey(event: KeyboardEvent): boolean {
+  if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) return true;
+  if (event.key !== "Enter" && event.key !== " ") return false;
+  const on = event.target;
+  if (!(on instanceof HTMLElement)) return true;
+  return !on.isContentEditable && !on.matches('input, textarea, [aria-disabled="true"]');
+}
+
+/** Tells `dismiss` of each press while it is held; hands back what lets it go. */
+function onTooltipPress(dismiss: () => void): () => void {
+  pressed.add(dismiss);
+  return () => {
+    pressed.delete(dismiss);
+  };
+}
+
+/**
+ * **The pointer has come to rest on a target**: `open` is called once it has stayed for the
+ * window's delay, unless what this hands back is called first (the pointer left), or **a press
+ * comes first** (#10826): the person has acted, and a tooltip that came up after it would stand
+ * over the menu the press opened, and take its Esc.
+ */
+export function onTooltipRest(open: () => void): () => void {
+  const end = () => {
+    window.clearTimeout(waiting);
+    letGo();
+  };
+  const letGo = onTooltipPress(end);
+  const waiting = window.setTimeout(() => {
+    letGo();
+    open();
+  }, TOOLTIP_DELAY);
+  return end;
 }
 
 /** The elements that take the keyboard of their own. */
@@ -372,6 +430,8 @@ function Target({
   has,
   heard,
   pointerOnly: theirs = false,
+  opensOnFocus,
+  unshown,
   unavailableNow,
   handed,
   handedRef,
@@ -381,6 +441,9 @@ function Target({
   heard: Heard;
   /** Its hint only repeats its words: the keyboard's focus never opens it. */
   pointerOnly?: boolean;
+  opensOnFocus?: () => boolean;
+  /** Its hint, heard as its description while no tooltip says it: the focus may not open one. */
+  unshown?: string;
   unavailableNow: boolean;
   handed: Record<string, unknown>;
   handedRef: Ref<HTMLElement> | undefined;
@@ -421,7 +484,15 @@ function Target({
       : WORDS.has(children.type as object);
   const { tabIndex, onFocus, onBlur, ...rest } = focusableProps;
   // The keyboard's focus opens no tooltip that only repeats what the element says.
-  const focusable = theirs ? rest : { ...rest, onFocus, onBlur };
+  const focusable = theirs
+    ? rest
+    : {
+        ...rest,
+        onBlur,
+        onFocus: (event: FocusEvent<FocusableElement>) => {
+          if (opensOnFocus?.() ?? true) onFocus?.(event);
+        },
+      };
   const slotted = asSlot(handed, props as Record<string, unknown>);
   const drawn = mergeProps(
     focusable,
@@ -446,6 +517,7 @@ function Target({
       ...(children.props as object),
       ...drawn,
       "aria-describedby": describedBy,
+      ...(unshown !== undefined && !state?.isOpen ? { "aria-description": unshown } : {}),
       "data-tooltip-target": has ? "" : undefined,
       ref,
     }) as object,
@@ -515,6 +587,7 @@ const showsWords = (children: unknown): boolean =>
 export function Tooltip({
   tip,
   shortcut,
+  opensOnFocus,
   children,
   ref,
   ...handed
@@ -522,6 +595,9 @@ export function Tooltip({
   tip: Tip;
   /** The key that does the same, drawn after the hint's words (#2921). */
   shortcut?: string;
+  /** Asked as the keyboard comes to it: whether that opens it, where not every coming is a
+   *  person's (a menu's own, onto its first row). Without it, every one does. */
+  opensOnFocus?: () => boolean;
   children: ReactElement;
   ref?: Ref<HTMLElement>;
   [prop: string]: unknown;
@@ -579,6 +655,12 @@ export function Tooltip({
         has={has}
         heard={heard}
         pointerOnly={repeats}
+        opensOnFocus={opensOnFocus}
+        unshown={
+          opensOnFocus && heard.kind === "tooltip" && typeof tip === "string" && has
+            ? tip
+            : undefined
+        }
         unavailableNow={unavailableNow}
         handed={handed}
         handedRef={ref}
@@ -595,14 +677,28 @@ export function Tooltip({
   );
 }
 
-/** The state of a tooltip whose drawer opens and closes it. */
-const ALWAYS_OPEN = { isOpen: true, shouldSkipAnimation: false, open: () => {}, close: () => {} };
+/** Whether `now` stands anywhere but where `was` does. An anchor not laid out has no place to
+ *  have kept. */
+const moved = (was: DOMRect, now: DOMRect | undefined): boolean =>
+  now === undefined ||
+  (now.width === 0 && now.height === 0) ||
+  Math.abs(now.left - was.left) >= 1 ||
+  Math.abs(now.top - was.top) >= 1;
 
 /**
  * **A tooltip opened by what it stands by, not by a pointer on it**: a menu row's, which shows
  * while the keyboard or the pointer has rested on its row (`ui/menu/MenuTip.tsx`). It stands
  * beside `anchor` as every tooltip does, at the end, or at the start where the end is taken (a
- * submenu opens there). Whoever opens it takes it down, Esc among the ways.
+ * submenu opens there). Whoever opens it takes it down.
+ *
+ * **What takes every tooltip down is heard here**, once for all its drawers, and told to its
+ * drawer as `onDismiss`:
+ *
+ * - the first Esc, which is the tooltip's alone (WCAG 1.4.13, #10929);
+ * - a press, anywhere but on the tooltip (#10927);
+ * - a scroll that moves its anchor (#10927), heard by React Aria's own listener. The keyboard's
+ *   arrival on a row scrolls its list to it and the scroll's event comes a frame later, so one
+ *   that left the anchor where the tooltip opened takes nothing down (as a menu's, #3797).
  *
  * **It keeps its own width** (#3328): the side is chosen for the whole tooltip (`side.ts`), and
  * it stands under its anchor where neither side has room, never squeezed against the window's
@@ -611,12 +707,16 @@ const ALWAYS_OPEN = { isOpen: true, shouldSkipAnimation: false, open: () => {}, 
 export function AnchoredTooltip({
   anchor,
   side = "end",
+  onDismiss,
   onPointerEnter,
   onPointerLeave,
   tooltipRef,
   children,
 }: {
   anchor: RefObject<Element | null>;
+  /** The person has dismissed it: its drawer takes it down, at once, and keeps it down until the
+   *  pointer rests or the keyboard comes again. */
+  onDismiss: () => void;
   /** Its element, which what it describes names (a row's, `ui/list/RowTip.tsx`). */
   tooltipRef?: Ref<HTMLDivElement>;
   /** Beside its anchor, at its end or its start; or `bottom`, under it (over it at the window's
@@ -631,10 +731,51 @@ export function AnchoredTooltip({
   const shown = useProjectShown();
   const beside = side !== "bottom";
   const [own, room] = useRoom(anchor, beside ? side : "end", shown && beside);
+  const latest = useRef(onDismiss);
+  useLayoutEffect(() => {
+    latest.current = onDismiss;
+  });
+  // **Where its anchor stands once it has settled**, two frames after it opened: until then no
+  // scroll is the person's. A list scrolls the row the keyboard came to into view in the frame
+  // after its tooltip opened (React Aria's), and that scroll's event starts the frame after that.
+  const settled = useRef<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    if (!shown) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        settled.current = anchor.current?.getBoundingClientRect() ?? null;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      settled.current = null;
+    };
+  }, [shown, anchor]);
+  // Gone in the event that dismissed it, never a frame after.
+  const dismiss = useCallback(() => flushSync(() => latest.current()), []);
+  useEffect(() => {
+    if (!shown) return;
+    const letGo = [onTooltipEscape(dismiss), onTooltipPress(dismiss)];
+    return () => letGo.forEach((one) => one());
+  }, [shown, dismiss]);
+  // Open for as long as it is drawn: whoever draws it takes it down. React Aria asks it to close
+  // at once only for a scroll of what holds its anchor; the pointer leaving it asks for no such
+  // haste, and is its drawer's to weigh.
+  const state = useMemo(
+    () => ({
+      isOpen: true,
+      shouldSkipAnimation: false,
+      open: () => {},
+      close: (atOnce?: boolean) => {
+        const was = settled.current;
+        if (atOnce && was && moved(was, anchor.current?.getBoundingClientRect())) dismiss();
+      },
+    }),
+    [anchor, dismiss],
+  );
   if (!shown) return null;
   return (
-    // Open for as long as it is drawn: whoever draws it takes it down.
-    <TooltipTriggerStateContext.Provider value={ALWAYS_OPEN}>
+    <TooltipTriggerStateContext.Provider value={state}>
       <AriaTooltip
         ref={mergeRefs(own, tooltipRef)}
         triggerRef={anchor}

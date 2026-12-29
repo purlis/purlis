@@ -90,7 +90,7 @@ export function RestartWithoutSandbox({
           </p>
         </>
       }
-      cancel={{ isDisabled: busy }}
+      cancel={{ unavailable: busy }}
       main={{
         children: "Restart without the sandbox",
         working: "Restarting without the sandbox…",

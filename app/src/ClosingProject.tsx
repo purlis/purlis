@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { WAITING_SAYS } from "./EndingChat";
 import { EndingList, type Ending } from "./QuitWarning";
 import { AlertDialog } from "./ui/dialog/Dialog";
 
@@ -29,6 +30,7 @@ import { AlertDialog } from "./ui/dialog/Dialog";
 export function ClosingProject({
   name,
   chats,
+  waiting = 0,
   heard,
   onClose,
   onCancel,
@@ -37,6 +39,8 @@ export function ClosingProject({
   name: string;
   /** Every chat it has open, which is what closing it ends. */
   chats: readonly Ending[];
+  /** How many of its tasks wait on their requests, which closing it ends too (#10654). */
+  waiting?: number;
   /** Whether the project has said what it has open. Until it has, the list may be short. */
   heard: boolean;
   onClose: () => void;
@@ -64,10 +68,11 @@ export function ClosingProject({
         children: chats.length > 0 ? `Close and end ${count}` : "Close project",
         // `danger` only where a chat may end (D-1719-3): closing a project with nothing open
         // loses nothing, and it opens again as it was.
-        variant: chats.length > 0 || !heard ? "danger" : "secondary",
+        variant: chats.length > 0 || waiting > 0 || !heard ? "danger" : "secondary",
         onPress: onClose,
       }}
     >
+      {waiting > 0 && <p className="honest">{WAITING_SAYS(waiting)}</p>}
       {/* The quit warning's rows, so the two cannot drift apart. */}
       {chats.length > 0 && <EndingList chats={chats} />}
     </AlertDialog>

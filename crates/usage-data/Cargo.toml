@@ -15,8 +15,8 @@ publish = false
 # The recording stand-in (`recording`): a recipient and carrier for tests, in no build that ships.
 test-support = []
 
-# No crate of purlis's own, no network client and no runtime: the iPhone app's bridge links it too
-# (#10706), so each one added is one more the phone builds. `tests/it/the_phone_can_link_it.rs`
+# No crate of purlis's own, no network client and no runtime: the iPhone app's bridge will link it
+# too (#10702), so each one added is one more the phone builds. `tests/it/the_phone_can_link_it.rs`
 # holds the list.
 [dependencies]
 serde.workspace = true

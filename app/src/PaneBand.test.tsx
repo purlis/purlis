@@ -21,9 +21,11 @@ import { drawnWith } from "./cascade.testkit";
 
 afterEach(cleanup);
 
+const noop = () => undefined;
+
 /** A pane as `PaneFrame` draws one: the header and the band under it at its top, the terminal
  *  under them (#4754). */
-function Pane({ children }: { children: ReactNode }) {
+function Pane({ children, minimised }: { children: ReactNode; minimised?: boolean }) {
   return (
     <div className="pane-frame pane-headed" data-testid="frame">
       <div className="pane-top">
@@ -38,7 +40,15 @@ function Pane({ children }: { children: ReactNode }) {
             <span className="pane-harness">Claude Code</span>
           </div>
         </PaneHead>
-        <NoticePaneRow>{children}</NoticePaneRow>
+        <NoticePaneRow
+          bell={
+            minimised === undefined
+              ? undefined
+              : { minimised, minimise: noop, expand: noop, onHolds: noop, focus: noop }
+          }
+        >
+          {children}
+        </NoticePaneRow>
       </div>
       <div className="pane-body">
         <div className="pane" data-testid="pane">
@@ -381,6 +391,52 @@ describe("the pane's rules", () => {
     expect(top).toMatch(/flex-direction:\s*column/);
     expect(top).not.toMatch(/max-block-size/);
     expect(rule("\\.pane-frame\\.pane-headed > \\.pane-body")).toMatch(/--terminal-row/);
+  });
+
+  /** A pane whose chat waits on a decision, its band folded to its line or open. */
+  const waiting = async (minimised: boolean) => {
+    render(
+      <Pane minimised={minimised}>
+        <Notice
+          cause="vault-refused:7:forge"
+          at="pane"
+          tone="trouble"
+          label="Vault"
+          fixes={[
+            { label: "Allow steward to use this vault", onPress: noop, allows: true },
+            { label: "Keep blocked", onPress: noop },
+          ]}
+        >
+          This chat runs as steward, and vault forge is tagged for devops.
+        </Notice>
+      </Pane>,
+    );
+    await screen.findByRole("button", {
+      name: minimised ? /^1 waiting · Vault/ : "Fold the band",
+    });
+    const frame = screen.getByTestId("frame");
+    const top = frame.querySelector(".pane-top") as Element;
+    return {
+      top,
+      band: top.querySelector('[data-scope="notice-row"][data-part="root"]') as Element,
+      body: frame.querySelector(".pane-body") as Element,
+    };
+  };
+
+  it("never takes room from the folded line: the terminal gives way to it (#10933)", async () => {
+    const { top, band, body } = await waiting(true);
+
+    expect(drawnWith(top, "flex")).toBe("none");
+    expect(drawnWith(band, "flex")).toBe("none");
+    expect(drawnWith(body, "min-block-size")).toBe("0");
+  });
+
+  it("lets an open band give way and scroll, and the terminal keep its lines (#5215)", async () => {
+    const { top, band, body } = await waiting(false);
+
+    expect(drawnWith(top, "flex")).toBe("0 1 auto");
+    expect(drawnWith(band, "flex")).toBe("0 1 auto");
+    expect(drawnWith(body, "min-block-size")).toMatch(/--terminal-row/);
   });
 
   it("scrolls the warnings inside the band past its room", () => {

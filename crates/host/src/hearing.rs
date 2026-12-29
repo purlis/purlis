@@ -25,7 +25,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting};
+use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting, Whose};
 
 /// Hands line `id`, as JSON, on to whoever holds the project: `false` when nobody is there to
 /// hear it.
@@ -138,6 +138,12 @@ pub trait Channel: Send + Sync + 'static {
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.
     fn commits_in(&self, _starts: &InABranchFolder<'_>) {}
+    /// **`bytes` are about to be typed into chat `number`** (#10601), and `whose` they are,
+    /// where the client said: told before its program reads them, so before any hook they set
+    /// off. A channel that follows no prompt ignores it.
+    fn typed(&self, _number: u32, _whose: Option<Whose>, _bytes: &[u8]) {}
+    /// What [`Self::typed`] told of chat `number` last did not reach its program.
+    fn not_typed(&self, _number: u32) {}
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps
@@ -159,6 +165,12 @@ pub trait Channel: Send + Sync + 'static {
     /// hold: what the channel kept for a window while none held it is handed on to it now. A
     /// channel that keeps nothing for a window ignores it.
     fn window_holds(&self, _link: u64) {}
+    /// **`link` takes the project** (#10619), told under the host's hold and before any line is
+    /// handed to it, so its [`crate::Decider`] never learns late who a line went to. It returns at
+    /// once, and calls nothing of the host.
+    fn link_takes(&self, _link: u64) {}
+    /// `link` holds the project no more, told as [`Self::link_takes`] is.
+    fn link_leaves(&self, _link: u64) {}
     /// **`link` holds the project no more** (#10773), told outside the host's hold: another may
     /// still. Where none does, [`Self::no_window`] is told after it.
     fn link_let_go(&self, _link: u64) {}
@@ -196,6 +208,11 @@ pub trait Channel: Send + Sync + 'static {
         _answer: &purlis_session_protocol::asks::AnswerToCarry,
     ) -> purlis_session_protocol::asks::AskOutcome {
         purlis_session_protocol::asks::AskOutcome::Gone {}
+    }
+    /// **The window on `link` gives its project's home `part` of what it masks** (#10619), as the
+    /// core says it, or why it was not taken, in a sentence that quotes none of it.
+    fn home_takes_masks(&self, _link: u64, _part: &str) -> Result<(), String> {
+        Err("this host takes no masks".to_owned())
     }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the
     /// chats it hears, answered [`Answer::TurnUndone`] or [`Answer::UndoWaits`]. A channel that

@@ -2224,7 +2224,7 @@ jobs:
           npm test -- \
             e2e/dialogs.test.ts e2e/fakeGitLab.test.ts e2e/fence.test.ts e2e/gitAnswer.test.ts e2e/recordedForge.test.ts \
             e2e/standInForge.test.ts e2e/upgrade.test.ts src/LoopPauseAsk.window.test.tsx src/PersonaMark.test.tsx src/StripMarks.test.tsx \
-            src/allowLabels.test.ts src/artifactPage.test.ts src/askLabels.guard.test.ts src/copy.rust.test.ts src/layoutProjects.test.ts src/phone/home.test.ts src/settings/linkedGroups.test.ts \
+            src/allowLabels.test.ts src/artifactPage.test.ts src/askLabels.guard.test.ts src/copy.rust.test.ts src/keptUpdates.rust.test.ts src/layoutProjects.test.ts src/phone/home.test.ts src/settings/linkedGroups.test.ts \
             src/specimen/Specimen.test.tsx src/theme/consentToggles.test.ts src/theme/contrast.test.ts src/theme/core.test.ts \
             src/theme/forced-colors.test.ts src/theme/grounds.test.ts src/theme/railIcons.vendor.test.ts src/theme/registry.test.ts \
             src/theme/theme.test.ts src/theme/themeIds.test.ts src/theme/tint.test.ts src/ui/buildingDoc.test.ts src/ui/field/fieldHelp.guard.test.ts \
@@ -2970,12 +2970,18 @@ jobs:
         with:
           directory: app
       - uses: ./.github/actions/rust-toolchain
-      - name: The Rust target for the simulator
-        run: rustup target add aarch64-apple-ios-sim
+      - name: The Rust targets for the simulator and for an iPhone
+        run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - name: The machine
         run: |
           sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
           xcodebuild -version
+      # Usage data's crate is made for the phone too, and the bridge does not link it yet (#10702):
+      # until it does, this is what says that it builds for one (#10806). A library needs no signing.
+      - name: Usage data's crate, for an iPhone
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: cargo build --locked -p purlis-usage-data --target aarch64-apple-ios
       - name: The app's tests
         run: sh ios/test.sh
       - name: The test results
