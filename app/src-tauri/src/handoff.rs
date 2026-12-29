@@ -1138,17 +1138,25 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
 /// records, so of a task that is not open here too. Asked once the home has said which chats read a
 /// value this window does not mask, and before [`settled_at_home`] takes a record's word off.
 pub(crate) fn handed_over_at_home(held: &Held) {
-    for record in purlis_core::dispatchrecord::list(held.root()) {
-        if record.settled_at_home.is_none() {
-            continue;
+    use purlis_core::handback::Whose;
+    let mut left: Vec<_> = purlis_core::dispatchrecord::list(held.root())
+        .into_iter()
+        .filter(|record| record.settled_at_home.is_some())
+        .map(|record| {
+            let whose = record.worker.chat.id.map_or(Whose::NotKnown, Whose::Chat);
+            (whose, record.asker.chat)
+        })
+        .collect();
+    // A chat that had one task's words may have reported in turn, whichever record comes first.
+    loop {
+        let before = left.len();
+        left.retain(|(whose, asker)| {
+            let chats = held.chats();
+            !chats.is_handed_a_kept_report(whose, asker.chat, asker.id.as_deref())
+        });
+        if left.len() == before {
+            return;
         }
-        let (task, asker) = (record.worker.chat, record.asker.chat);
-        let whose = task.id.map_or(
-            purlis_core::handback::Whose::NotKnown,
-            purlis_core::handback::Whose::Chat,
-        );
-        held.chats()
-            .is_handed_a_kept_report(&whose, asker.chat, asker.id.as_deref());
     }
 }
 
@@ -1180,7 +1188,7 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
     let record = dispatchrecord::latest_for(held.root(), &me)?;
     let settled = record.settled_at_home.as_ref()?;
     held.chats()
-        .hands_words_to(chat, from.chat, from.id.as_deref());
+        .hands_a_settled_report_to(chat, from.chat, from.id.as_deref());
     // Read as it was settled, or handed since to the chat that asked, as that one came back: one
     // the person started is kept for no workspace, so nothing hands it over later.
     let reached = !settled.unread || (record.undelivered.is_none() && !from.by_person);

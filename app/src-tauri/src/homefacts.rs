@@ -273,6 +273,10 @@ struct Tells {
     teller: Option<(u64, Teller)>,
     /// The next teller's number.
     next: u64,
+    /// The first teller whose home ends the wait for one ([`HomeTold::is_awaited`]).
+    awaited: u64,
+    /// The project, once it is followed.
+    held: Weak<Held>,
     /// The person pressed Accept since the home was last told.
     accepted: bool,
     /// What this window took over of what the home settled, and the home was not told so yet.
@@ -347,6 +351,28 @@ impl HomeTold {
         self.changed();
     }
 
+    /// **The project is about to be held at its home**, which may know of its chats what this window does
+    /// not: until that home answered its first telling, a report it settled or that was kept is taken as
+    /// one of a chat that may repeat a value that is not masked.
+    pub(crate) fn is_awaited(&self) {
+        let held = {
+            let mut state = self.state();
+            state.awaited = state.next + 1;
+            state.held.upgrade()
+        };
+        if let Some(held) = held {
+            held.chats().awaits_its_home();
+        }
+    }
+
+    /// The host that holds the project is no home that answers, so there is nothing to wait for.
+    pub(crate) fn is_none(&self) {
+        let held = self.state().held.upgrade();
+        if let Some(held) = held {
+            held.chats().home_is_heard();
+        }
+    }
+
     /// Something the home is told may have changed. Returns at once, whatever lock is held.
     pub(crate) fn changed(&self) {
         if let Some(wake) = &self.state().wake {
@@ -365,7 +391,11 @@ impl HomeTold {
     /// with the project.
     pub(crate) fn follows(self: &Arc<Self>, held: Weak<Held>) {
         let (wake, woken) = mpsc::sync_channel(1);
-        self.state().wake = Some(wake);
+        {
+            let mut state = self.state();
+            state.wake = Some(wake);
+            state.held = Weak::clone(&held);
+        }
         let told = Arc::downgrade(self);
         // A value learned is given to the home at once.
         let learned: seen::Remembered = {
@@ -500,6 +530,10 @@ impl HomeTold {
                     again |= unknown.insert(one);
                 }
                 if is_whole {
+                    // Each chat it named is marked. One held anew meanwhile is waited for still.
+                    if of >= self.state().awaited {
+                        held.chats().home_is_heard();
+                    }
                     crate::handoff::handed_over_at_home(held);
                 }
                 self.takes_over(held, holds.wrote, holds.settled);
@@ -520,6 +554,18 @@ impl HomeTold {
             }
         }
     }
+}
+
+/// `held`'s home is told once and answers `holds`, for a test.
+#[cfg(test)]
+pub(crate) fn answers_for_tests(held: &Held, holds: HomeHolds) {
+    let home = HomeTold::default();
+    let holds = Mutex::new(Some(holds));
+    home.tell_through(Arc::new(move |_, _| {
+        let mut holds = holds.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(holds.take().unwrap_or_default())
+    }));
+    assert!(home.tell(held, &mut Said::default(), &mut Unknown::new()));
 }
 
 #[cfg(test)]

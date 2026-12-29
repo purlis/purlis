@@ -469,7 +469,16 @@ pub fn leave_of(
     by: Option<&str>,
 ) -> std::io::Result<PathBuf> {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    leave_named(root, whose, report, by, &id)
+    leave_named(root, whose, report, Of::Said(by), &id)
+}
+
+/// The chat a report is of, as the one that leaves it says.
+#[derive(Clone, Copy)]
+enum Of<'a> {
+    /// The app does: the chat with this lasting id, or one that has none.
+    Said(Option<&'a str>),
+    /// Nobody does, so the file has no seal ([`Whose::NotKnown`]).
+    NotKnown,
 }
 
 /// [`leave_at`], in a file named by when it arrived and by `id`.
@@ -477,7 +486,7 @@ fn leave_named(
     root: &Path,
     whose: For<'_>,
     report: &Handback,
-    by: Option<&str>,
+    of: Of<'_>,
     id: &str,
 ) -> std::io::Result<PathBuf> {
     let Some(name) = folder_for(whose) else {
@@ -490,7 +499,10 @@ fn leave_named(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     let file = format!("{nanos:024}-{id}.json");
-    let text = sealed_text(root, &name, &file, report, by)?;
+    let text = match of {
+        Of::Said(by) => sealed_text(root, &name, &file, report, by)?,
+        Of::NotKnown => serde_json::to_string(report).map_err(std::io::Error::other)?,
+    };
     // Beside its final name, then renamed: a reader never sees half of one. The dot keeps a
     // reader from taking it before the rename.
     folder.write_new(&format!(".{file}"), &file, &text)?;
@@ -508,7 +520,7 @@ pub fn leave_settling(
     by: Option<&str>,
     settlement: &str,
 ) -> std::io::Result<PathBuf> {
-    let left = leave_named(root, whose, report, by, settlement)?;
+    let left = leave_named(root, whose, report, Of::Said(by), settlement)?;
     let same = |one: &Waiting| {
         serde_json::from_str::<Handback>(&one.text).is_ok_and(|waits| waits == *report)
     };
@@ -632,21 +644,20 @@ fn named_by(value: &serde_json::Value) -> Option<String> {
 /// says itself, as that a dispatch started or that a task ended without a report.
 fn whose_words_in(root: &Path, waiting: &Waiting) -> Option<Whose> {
     let report = sound(&waiting.text)?;
-    let id = if sealed(root, waiting) {
+    if sealed(root, waiting) {
         let is_purlis_s = report.summary.is_empty()
             || report.answered.is_some()
             || report.task.as_ref().is_some_and(|task| task.unreported);
         if is_purlis_s {
             return None;
         }
-        serde_json::from_str(&waiting.text)
+        let id = serde_json::from_str(&waiting.text)
             .ok()
-            .and_then(|value| named_by(&value))
-    } else {
-        // Written by another program, so what it says of itself is not known.
-        None
-    };
-    Some(id.map_or(Whose::NotKnown, Whose::Chat))
+            .and_then(|value| named_by(&value));
+        return Some(id.map_or(Whose::NotNamed, Whose::Chat));
+    }
+    // Written by another program, so what it says of itself is not known.
+    Some(Whose::NotKnown)
 }
 
 /// Whose words a report holds ([`whose_words`]).
@@ -654,8 +665,10 @@ fn whose_words_in(root: &Path, waiting: &Waiting) -> Option<Whose> {
 pub enum Whose {
     /// The chat's with this lasting id.
     Chat(String),
-    /// A chat's of which the file does not say which: one from before it did, or that the app did
-    /// not write.
+    /// A chat's of which the file, which the app wrote, does not say which: one from before it did, or
+    /// of a chat that has no id.
+    NotNamed,
+    /// It is not known whose: the app did not write the file where it waits.
     NotKnown,
 }
 
@@ -728,6 +741,16 @@ fn waiting_in(root: &Path, folder_name: &str) -> Vec<Waiting> {
             })
         })
         .collect()
+}
+
+/// Whether the report waiting in a file named `name` was left by `when`, as its name says.
+pub fn left_by(name: &str, when: std::time::SystemTime) -> bool {
+    let when = when
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    name.split_once('-')
+        .and_then(|(nanos, _)| nanos.parse::<u128>().ok())
+        .is_some_and(|nanos| nanos <= when)
 }
 
 /// **The folder of the reports waiting for `whose`**, as [`Waiting::folder`] names it.
@@ -947,8 +970,8 @@ pub fn take(root: &Path, whose: For<'_>) -> Vec<Handback> {
         .collect()
 }
 
-/// [`take`], with the lasting id of the chat each report is of, where its file says so.
-fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Option<String>)> {
+/// [`take`], with whose words each report holds.
+fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Option<Whose>)> {
     let waiting = waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Vec::new();
@@ -958,14 +981,28 @@ fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Option<String>)> {
     waiting
         .iter()
         .flat_map(|one| {
-            let by = match whose_words_in(root, one) {
-                Some(Whose::Chat(id)) => Some(id),
-                Some(Whose::NotKnown) | None => None,
-            };
+            let of = whose_words_in(root, one);
             let handed = taken.handed(std::slice::from_ref(one));
-            handed.into_iter().map(move |report| (report, by.clone()))
+            handed.into_iter().map(move |report| (report, of.clone()))
         })
         .collect()
+}
+
+/// Leaves `report`, which [`take_of`] took and said is `of` that chat's words, for `whose`. One of which
+/// that is not known is so there too.
+fn leave_again(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    of: Option<&Whose>,
+) -> std::io::Result<PathBuf> {
+    let of = match of {
+        Some(Whose::Chat(id)) => Of::Said(Some(id.as_str())),
+        Some(Whose::NotNamed) | None => Of::Said(None),
+        Some(Whose::NotKnown) => Of::NotKnown,
+    };
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    leave_named(root, whose, report, of, &id)
 }
 
 /// Moves every report waiting for `chat` to the workspace each was meant for, because `chat`
@@ -997,9 +1034,9 @@ pub fn orphan_kept(root: &Path, chat: u32) -> Vec<(Handback, Option<PathBuf>)> {
                 Some(Answered::WaitingOnMemory | Answered::Starting)
             )
         })
-        .map(|(report, by)| {
+        .map(|(report, of)| {
             let place = For::Place(&report.to_workspace);
-            let kept = leave_of(root, place, &report, by.as_deref()).ok();
+            let kept = leave_again(root, place, &report, of.as_ref()).ok();
             (report, kept)
         })
         .collect()
@@ -1011,8 +1048,8 @@ pub fn moved(root: &Path, old: u32, new: u32) {
     if old == new {
         return;
     }
-    for (report, by) in take_of(root, For::Chat(old)) {
-        let _ = leave_of(root, For::Chat(new), &report, by.as_deref());
+    for (report, of) in take_of(root, For::Chat(old)) {
+        let _ = leave_again(root, For::Chat(new), &report, of.as_ref());
     }
 }
 
@@ -3560,11 +3597,14 @@ mod tests {
     }
 
     #[test]
-    fn a_report_that_names_no_chat_or_another_than_the_app_wrote_is_of_one_not_known() {
+    fn a_report_that_says_another_chat_than_the_app_wrote_is_of_one_not_known() {
         let plane = tempfile::tempdir().unwrap();
         let root = plane.path();
+        // One the app wrote that names none says that, and no more.
         leave(root, For::Chat(3), &a_report("done")).unwrap();
-        assert_eq!(whose_wait(root, For::Chat(3)), [Whose::NotKnown]);
+        assert_eq!(whose_wait(root, For::Chat(3)), [Whose::NotNamed]);
+        moved(root, 3, 5);
+        assert_eq!(whose_wait(root, For::Chat(5)), [Whose::NotNamed]);
 
         let of = Some("01K5XWB3QZ0000000000000000");
         let file = leave_of(root, For::Chat(4), &a_report("done"), of).unwrap();
@@ -3577,6 +3617,25 @@ mod tests {
             std::fs::write(&file, changed).unwrap();
             assert_eq!(whose_wait(root, For::Chat(4)), [Whose::NotKnown]);
         }
+
+        // Nor is it known once the app has kept it elsewhere.
+        moved(root, 4, 6);
+        assert_eq!(whose_wait(root, For::Chat(6)), [Whose::NotKnown]);
+        orphan(root, 6);
+        assert_eq!(whose_wait(root, For::Place(&ops())), [Whose::NotKnown]);
+        assert_eq!(take(root, For::Place(&ops())), vec![a_report("done")]);
+    }
+
+    #[test]
+    fn a_reports_name_says_whether_it_was_left_by_a_time() {
+        let plane = tempfile::tempdir().unwrap();
+        let before = std::time::SystemTime::now();
+        let file = leave_at(plane.path(), For::Chat(3), &a_report("done")).unwrap();
+        let name = file.file_name().unwrap().to_str().unwrap();
+
+        assert!(left_by(name, std::time::SystemTime::now()));
+        assert!(!left_by(name, before - std::time::Duration::from_secs(1)));
+        assert!(!left_by("by-hand.json", std::time::SystemTime::now()));
     }
 
     #[test]

@@ -733,6 +733,11 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
                 crate::dispatch::messages(hook.root, chat),
             )
         });
+        // And what waited for its place as it began, where its start was not handed it.
+        let late = chat.map(|_| {
+            let place = purlis_core::briefing::place_of(&briefing_ask(hook));
+            crate::dispatch::late_handbacks(hook.root, &place)
+        });
         // What the operator changed since this chat's last turn (ADR 0084 §8): context on a
         // turn it began anyway. The report made after this hook is what closes those edits.
         let edits = chat.and_then(|_| crate::dispatch::human_edits());
@@ -752,6 +757,9 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
             parts.extend(purlis_core::handback::context(&reports.handed, false));
             parts.extend(purlis_core::dispatchtalk::context(&messages.said));
         }
+        if let Some(late) = &late {
+            parts.extend(purlis_core::handback::context(&late.handed, true));
+        }
         parts.extend(person.as_ref().map(|person| person.told.clone()));
         parts.extend(working);
         parts.extend(edits);
@@ -764,6 +772,9 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
         if let Some((reports, messages)) = taken {
             reports.handed_over(hook.root);
             messages.handed_over(hook.root);
+        }
+        if let Some(late) = late {
+            late.handed_over(hook.root);
         }
         // **Only now does the turn have what the person said**: it is printed. Said to the
         // app after that and never before, so a hook ended anywhere above loses nothing: the

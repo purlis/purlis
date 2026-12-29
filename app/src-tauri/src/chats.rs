@@ -1055,6 +1055,8 @@ pub struct Chats {
     /// The chats handed a value that is not masked, by their numbers in this run
     /// ([`Self::handed_one_not_masked`]).
     not_masked: Mutex<std::collections::BTreeSet<u32>>,
+    /// The project's home has not answered this window yet ([`Self::awaits_its_home`]).
+    awaits_the_home: AtomicBool,
     /// When each open chat's runner last said it made a commit for it (#9796), which only a fetch
     /// begun since can have brought. In memory alone: a window started since knows of none.
     made_there: Mutex<HashMap<u32, std::time::Instant>>,
@@ -2141,6 +2143,7 @@ impl Chats {
             let_go: Mutex::new(HashMap::new()),
             origins: Mutex::default(),
             not_masked: Mutex::default(),
+            awaits_the_home: AtomicBool::new(false),
             made_there: Mutex::default(),
             asking_home: Mutex::default(),
             never_started: Mutex::new(None),
@@ -4197,21 +4200,45 @@ impl Chats {
         !origin.is_whole || origin.ids.iter().any(|id| seen::is_marked(id))
     }
 
+    /// The project's home is about to be asked which chats read a value this window does not mask: until
+    /// it answered, a report that was kept, or that it settled, is taken as one of such a chat.
+    pub(crate) fn awaits_its_home(&self) {
+        self.awaits_the_home.store(true, Ordering::SeqCst);
+    }
+
+    /// The home answered, and each chat it named is marked; or there is no home to answer.
+    pub(crate) fn home_is_heard(&self) {
+        self.awaits_the_home.store(false, Ordering::SeqCst);
+    }
+
     /// **Chat `to`, of id `id` where that is known, is handed a report that was kept**, of `whose`
     /// words: what it may repeat goes by the chat that report is of. Told before it is handed over.
+    /// Whether that one may repeat a value that is not masked.
     pub(crate) fn is_handed_a_kept_report(
         &self,
         whose: &purlis_core::handback::Whose,
         to: u32,
         id: Option<&str>,
-    ) {
+    ) -> bool {
         use purlis_core::handback::Whose;
-        let any = !lock(&self.not_masked).is_empty() || purlis_core::secrets::seen::any_is_marked();
-        let may_hold_one = any
-            && match whose {
-                Whose::Chat(of) => self.goes_on_from_one_marked(of.clone()),
-                Whose::NotKnown => true,
-            };
+        let any =
+            || !lock(&self.not_masked).is_empty() || purlis_core::secrets::seen::any_is_marked();
+        let may_hold_one = self.awaits_the_home.load(Ordering::SeqCst)
+            || (any()
+                && match whose {
+                    Whose::Chat(of) => self.goes_on_from_one_marked(of.clone()),
+                    Whose::NotNamed | Whose::NotKnown => true,
+                });
+        self.is_handed_words(&self.words_for(to, id, may_hold_one));
+        may_hold_one
+    }
+
+    /// **Chat `to`, of id `id` where that is known, has the report of chat `from` that their home
+    /// settled**: as [`Self::hands_words_to`], and while the home has not answered, as one of a chat that
+    /// may repeat a value that is not masked.
+    pub(crate) fn hands_a_settled_report_to(&self, from: u32, to: u32, id: Option<&str>) {
+        let may_hold_one =
+            self.awaits_the_home.load(Ordering::SeqCst) || self.may_repeat_one_not_masked(from);
         self.is_handed_words(&self.words_for(to, id, may_hold_one));
     }
 
@@ -4326,6 +4353,12 @@ impl Chats {
             .values()
             .find(|chat| is_it(chat))
             .cloned()
+    }
+
+    /// Chat `session`, `at` that place, is starting and not listed as open yet, for a test.
+    #[cfg(test)]
+    pub(crate) fn is_starting_for_tests(&self, session: u32, at: ChatAt) {
+        lock(&self.starting_at).insert(session, at);
     }
 
     /// **The number of the open chat whose lasting id is `id`** (ADR 0066), where one is: what a

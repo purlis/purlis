@@ -161,6 +161,10 @@ pub enum What {
     /// **Which of the reports `names` in `folder` the app wrote** (#8411), with nothing
     /// taken: what a hook asks before it prints them.
     OwnHandbacks { folder: String, names: Vec<String> },
+    /// **[`Self::OwnHandbacks`], of the reports kept for this chat's place, asked at a later turn**:
+    /// answered of those alone that waited there as the chat began, which its start was not handed as
+    /// the app did not answer in time.
+    LateHandbacks { folder: String, names: Vec<String> },
     /// **The turn has read the reports named `names` in `folder`** ([`crate::handback::waiting`]):
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.

@@ -1,5 +1,4 @@
 ### Changed
 
-- **A report kept for a workspace says which chat it is from.** The chat that reads it there follows
-  the same rule on your phone as the chat that wrote it. While purlis's window is closed, the report
-  waits for it.
+- **A report kept for a workspace says which chat it is from.** The next chat to start there reads it
+  once purlis's window has answered, as it starts or at a later turn.

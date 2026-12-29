@@ -1849,15 +1849,38 @@ fn is_the_app_s(said: Option<Option<&std::io::Result<Answer>>>) -> bool {
 /// chat is handed before it is (ADR 0138). One left for the chat itself was noted as it was left, or
 /// is as the home that left it says so.
 pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) -> Reports {
+    handbacks_the_app_says(root, whose, |folder, names| What::OwnHandbacks {
+        folder,
+        names,
+    })
+}
+
+/// **The reports kept for `place` that this chat's start was not handed**, as its app did not answer
+/// that in time: asked again at each later turn ([`What::LateHandbacks`]), and handed as
+/// [`handbacks`] does. None in a chat no app started, whose start reads them itself.
+pub fn late_handbacks(root: &std::path::Path, place: &purlis_core::active::Place) -> Reports {
+    let whose = purlis_core::handback::For::Place(place);
+    if !waits_for_the_app(whose) {
+        return Reports::default();
+    }
+    handbacks_the_app_says(root, whose, |folder, names| What::LateHandbacks {
+        folder,
+        names,
+    })
+}
+
+/// [`handbacks`], where `asks` is what the app is asked of the files in a folder.
+fn handbacks_the_app_says(
+    root: &std::path::Path,
+    whose: purlis_core::handback::For<'_>,
+    asks: impl Fn(String, Vec<String>) -> What,
+) -> Reports {
     let waiting = purlis_core::handback::waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Reports::default();
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
-    let what = What::OwnHandbacks {
-        folder: folder.clone(),
-        names: names.clone(),
-    };
+    let what = asks(folder.clone(), names.clone());
     let by_the_app = crate::hookwait::asked(move || {
         let (mut asking, chat) = the_app()?;
         let asked = Ask::Task(Box::new(Asked { chat, what }));

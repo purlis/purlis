@@ -3251,6 +3251,194 @@ fn a_report_kept_for_a_workspace_carries_whether_its_chat_may_repeat_what_is_not
     assert!(reads(), "the report of one that may");
 }
 
+/// A report between two chats of workspace `alpha`, in one's words.
+fn a_plain_report() -> purlis_core::handback::Handback {
+    let alpha = || purlis_core::active::Place::Workspace("alpha".to_owned());
+    purlis_core::handback::Handback {
+        from: "check prod".to_owned(),
+        from_workspace: alpha(),
+        to: "steward 1".to_owned(),
+        to_workspace: alpha(),
+        summary: "Forty are stuck.".to_owned(),
+        task: None,
+        answered: None,
+        stopped: None,
+    }
+}
+
+/// [`a_plain_report`], left in `folder` by another program, so with no seal: its file's name.
+fn left_by_another_program(held: &Held, folder: &str) -> String {
+    let name = format!("{:024}-by-hand.json", 7);
+    let dir = purlis_core::handback::dir(held.root()).join(folder);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let text = serde_json::to_string(&a_plain_report()).expect("a report");
+    std::fs::write(dir.join(&name), text).expect("written");
+    name
+}
+
+/// Of a report whose file does not say whose it is in a way that holds, the reader counts as one of a
+/// chat that may repeat what is not masked, where there is any such chat: in its own folder and in its
+/// place's. One the app wrote for that chat alone was noted as it was left.
+#[test]
+fn a_report_of_a_chat_not_known_counts_as_one_that_may_repeat_what_is_not_masked() {
+    use purlis_core::handback::{For, folder_of, leave_at};
+
+    let (plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let place = purlis_core::active::Place::Workspace("alpha".to_owned());
+    let alpha = held.root().join("workspaces").join("alpha");
+    let reads = |chat: u32, folder: &str, name: &str| {
+        let what = What::OwnHandbacks {
+            folder: folder.to_owned(),
+            names: vec![name.to_owned()],
+        };
+        let judged = asks(&held, &id, chat, what);
+        assert!(matches!(judged, Answer::Task(_)), "{judged:?}");
+        held.chats().may_repeat_one_not_masked(chat)
+    };
+    let a_reader = || a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let own = |chat| folder_of(For::Chat(chat)).expect("a folder");
+    let kept = folder_of(For::Place(&place)).expect("a folder");
+
+    let first = a_reader();
+    let name = left_by_another_program(&held, &own(first));
+    assert!(!reads(first, &own(first), &name), "there is no such chat");
+
+    held.chats().handed_one_not_masked(task, None);
+    assert!(reads(first, &own(first), &name));
+    let second = a_reader();
+    let name = left_by_another_program(&held, &kept);
+    assert!(reads(second, &kept, &name));
+
+    let third = a_reader();
+    let file = leave_at(held.root(), For::Chat(third), &a_plain_report()).expect("left");
+    let name = file.file_name().unwrap().to_str().unwrap();
+    assert!(!reads(third, &own(third), name));
+    assert!(!held.chats().may_repeat_one_not_masked(steward));
+}
+
+/// A harness may ask for what is kept for its place before the chat is listed as open; and where the
+/// app did not answer its start in time, its later turns ask for what waited as it began.
+#[test]
+fn a_chat_is_answered_of_its_places_reports_while_it_starts_and_of_those_from_before_it_later() {
+    use purlis_core::dispatched::Answered;
+    use purlis_core::handback::{For, folder_of, waiting};
+
+    let (plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let place = purlis_core::active::Place::Workspace("alpha".to_owned());
+    let alpha = held.root().join("workspaces").join("alpha");
+    let folder = folder_of(For::Place(&place)).expect("a folder");
+    let names = || -> Vec<String> {
+        let waiting = waiting(held.root(), For::Place(&place));
+        waiting.into_iter().map(|one| one.name).collect()
+    };
+    let late = |chat: u32, folder: &str| {
+        let what = What::LateHandbacks {
+            folder: folder.to_owned(),
+            names: names(),
+        };
+        match asks(&held, &id, chat, what) {
+            Answer::Task(answered) => match *answered {
+                Answered::Took { taken } => taken.taken,
+                other => panic!("said, not {other:?}"),
+            },
+            other => panic!("said, not {other:?}"),
+        }
+    };
+    let second = a_task_of(&held, &id, steward, "check the rest");
+    let from_before = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    held.chats().close(steward).unwrap();
+    held.chats().handed_one_not_masked(task, None);
+    reports(&held, &id, task);
+    let waited = names();
+    assert_eq!(waited.len(), 1);
+    assert!(late(from_before, &folder).is_empty(), "left since it began");
+    assert!(!held.chats().may_repeat_one_not_masked(from_before));
+
+    // Starting, it has a place and an id, and is marked by that id.
+    let starting = purlis_core::reopen::mint();
+    held.chats().is_starting_for_tests(
+        901,
+        crate::chats::ChatAt {
+            id: Some(starting.clone()),
+            cwd: Some(alpha.clone()),
+        },
+    );
+    let what = What::OwnHandbacks {
+        folder: folder.clone(),
+        names: waited.clone(),
+    };
+    let judged = asks(&held, &id, 901, what);
+    assert!(matches!(judged, Answer::Task(_)), "{judged:?}");
+    assert!(purlis_core::secrets::seen::is_marked(&starting));
+
+    let begun = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    reports(&held, &id, second);
+    assert_eq!(names().len(), 2);
+    assert_eq!(late(begun, &folder), waited, "and not the one left since");
+    assert!(held.chats().may_repeat_one_not_masked(begun));
+    // Its own folder is asked for as ever, and not so.
+    let own = folder_of(For::Chat(begun)).expect("a folder");
+    assert!(late(begun, &own).is_empty());
+}
+
+/// The window is back, and takes a task's settled report over before its home said which chats read a
+/// value it does not mask.
+#[test]
+fn a_report_taken_over_before_its_home_has_answered_is_one_of_a_chat_not_known() {
+    use purlis_core::dispatchrecord::Outcome;
+
+    for is_awaited in [false, true] {
+        let (_plane, _host, _planes, held, asking, task) = a_pretend_task();
+        its_home_settles(&held, task, Outcome::Done, Owed::Sent, false);
+        if is_awaited {
+            held.chats().awaits_its_home();
+        }
+
+        super::settled_at_home(&held, task);
+
+        assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_awaited);
+    }
+}
+
+/// A task's words went to the task above it, whose own went to the session, all with no window there.
+/// The home names the first one alone, and hands over the settled reports in the order it has them.
+#[test]
+fn each_chat_that_had_a_named_chats_words_at_home_is_judged_before_any_report_is_taken_over() {
+    use purlis_core::decider::{HomeHolds, Settled};
+    use purlis_core::dispatchrecord::Outcome;
+
+    let (_plane, _host, _planes, id, held, steward, middle) = a_steward_and_its_task();
+    let deeper = a_task_of(&held, &id, middle, "check one shard");
+    for task in [middle, deeper] {
+        its_home_settles(&held, task, Outcome::Done, Owed::Sent, false);
+    }
+    let settled = |chat: u32| Settled {
+        chat,
+        id: held.chats().id_of(chat),
+        settlement: format!("of {chat}"),
+        owes: Owed::Sent,
+    };
+
+    crate::homefacts::answers_for_tests(
+        &held,
+        HomeHolds {
+            untaken: vec![(deeper, held.chats().id_of(deeper))],
+            settled: vec![settled(middle), settled(deeper)],
+            ..HomeHolds::default()
+        },
+    );
+
+    for chat in [deeper, middle, steward] {
+        assert!(held.chats().may_repeat_one_not_masked(chat), "chat {chat}");
+    }
+    for task in [middle, deeper] {
+        assert!(
+            record_of(&held, task).settled_at_home.is_none(),
+            "taken over"
+        );
+    }
+}
+
 /// Its home handed the report over with no window there to note it, and the task may be closed by the
 /// time one is back.
 #[test]

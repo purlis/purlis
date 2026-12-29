@@ -827,18 +827,19 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }),
         // The reports this chat's turn read, in its own folder or its place's, and no other:
         // taken off disk here, where the folder is the app's to write (#3718's first slice).
-        What::OwnHandbacks { folder, names } | What::TookHandbacks { folder, names } => {
+        What::OwnHandbacks { folder, names }
+        | What::LateHandbacks { folder, names }
+        | What::TookHandbacks { folder, names } => {
             let take = matches!(asked.what, What::TookHandbacks { .. });
-            let place = held
-                .chats()
-                .chat_at(asker)
-                .and_then(|at| at.cwd)
-                .map(
-                    |cwd| match purlis_core::active::workspace_of_tree(held.root(), &cwd) {
-                        Some(ws) => purlis_core::active::Place::Workspace(ws),
-                        None => purlis_core::active::Place::PlaneRoot,
-                    },
-                );
+            // Its harness may ask before the chat is listed as open.
+            let at = held.chats().chat_at_or_starting(asker);
+            let id = at.as_ref().and_then(|at| at.id.clone());
+            let place = at.and_then(|at| at.cwd).map(|cwd| {
+                match purlis_core::active::workspace_of_tree(held.root(), &cwd) {
+                    Some(ws) => purlis_core::active::Place::Workspace(ws),
+                    None => purlis_core::active::Place::PlaneRoot,
+                }
+            });
             let its_own = [
                 purlis_core::handback::folder_of(purlis_core::handback::For::Chat(asker)),
                 place.as_ref().and_then(|place| {
@@ -848,12 +849,20 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             if !its_own.iter().flatten().any(|own| own == folder) {
                 return no("those reports are not this chat's to take".to_owned());
             }
-            // Before it is told that it may read them. What waits for this chat alone was noted as it
-            // was left, so one of those that says nothing of whose it is changes nothing.
             let is_for_any = its_own[0].as_ref() != Some(folder);
+            let waited: Vec<String>;
+            let names: &[String] = if matches!(asked.what, What::LateHandbacks { .. }) {
+                waited = waited_as_it_began(held, asker, names).unwrap_or_default();
+                if is_for_any { &waited } else { &[] }
+            } else {
+                names
+            };
+            // Before it is told that it may read them. What waits for this chat alone was noted as it
+            // was left, so one of those that the app wrote with no name in it changes nothing.
             for whose in purlis_core::handback::whose_words(held.root(), folder, names) {
-                if is_for_any || whose != purlis_core::handback::Whose::NotKnown {
-                    held.chats().is_handed_a_kept_report(&whose, asker, None);
+                if is_for_any || whose != purlis_core::handback::Whose::NotNamed {
+                    held.chats()
+                        .is_handed_a_kept_report(&whose, asker, id.as_deref());
                 }
             }
             if !take {
@@ -894,6 +903,20 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             task(Answered::TookMessages { taken })
         }
     }
+}
+
+/// Of the reports named `names`, kept for the place of chat `chat`, those that waited there as it began
+/// here: none for a chat that was resumed, or that another run of this app started.
+fn waited_as_it_began(held: &Held, chat: u32, names: &[String]) -> Option<Vec<String>> {
+    if !held.chats().began_its_conversation_here(chat) {
+        return None;
+    }
+    let ago = held.chats().started_here_at(chat)?.elapsed();
+    let began = SystemTime::now().checked_sub(ago)?;
+    let waited = names
+        .iter()
+        .filter(|name| purlis_core::handback::left_by(name, began));
+    Some(waited.cloned().collect())
 }
 
 /// The name the person sees chat `chat` under, as a message says it is from.
