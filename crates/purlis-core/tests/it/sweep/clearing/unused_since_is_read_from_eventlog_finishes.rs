@@ -34,6 +34,7 @@ fn unused_since_is_read_from_eventlog_finishes() {
                 id: Some((*id).to_owned()),
                 at: at.clone(),
                 builds: false,
+                idle_since: None,
             })
             .collect(),
     };

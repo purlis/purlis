@@ -1602,7 +1602,7 @@ fn pool_limits_on(config: &std::path::Path, pool: &str) -> Result<PoolLimitsPage
     Ok(limits_shown(
         &held.chosen,
         &held.refused,
-        held.docker,
+        held.kind == purlis_core::poollimits::PoolKind::Docker,
         &waiting,
         code_file_said(&codes.file).as_ref(),
         &code_settings_shown(&codes, pool, local),
@@ -2735,7 +2735,7 @@ fn held_again_after_a_sign_out(pool: &str, name: &str) {
 /// on a pool of either kind.
 fn may_sign_in_on(config: &Path, pool: &str) -> Result<(), String> {
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+        return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
     }
     Ok(())
 }

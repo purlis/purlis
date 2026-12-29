@@ -29,6 +29,88 @@ fn asks_of(held: &Held, task: u32) -> Vec<crate::asking::Shown> {
         .collect()
 }
 
+/// Words of a chat that may repeat a value that is not masked, given to another chat by purlis, may
+/// hold it too: neither is read on a phone from then on. Those of any other chat change nothing.
+#[test]
+fn a_chat_given_words_of_one_that_may_repeat_what_is_not_masked_may_repeat_it_too() {
+    // What is given, and whether the task gives it to the chat that asked for it.
+    type Given = (&'static str, bool, fn(String, u32) -> What);
+    let text = || "It is done.".to_owned();
+    let ways: [Given; 4] = [
+        ("a note", true, |text, _| What::Note {
+            text,
+            ack: None,
+            waiting: None,
+        }),
+        ("a question", true, |text, _| What::Question { text }),
+        ("a follow-up", false, |text, to| What::Tell { to, text }),
+        ("its output", true, |_, of| What::Output { of }),
+    ];
+    for (how, by_the_task, what) in ways {
+        for may_repeat in [false, true] {
+            let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+            let (from, to) = if by_the_task {
+                (task, steward)
+            } else {
+                (steward, task)
+            };
+            if may_repeat {
+                held.chats().handed_one_not_masked(from, None);
+            }
+            assert!(!held.chats().may_repeat_one_not_masked(to), "{how}");
+
+            // The chat that asked reads the output itself.
+            let asks_it = if how == "its output" { steward } else { from };
+            asks(&held, &id, asks_it, what(text(), task));
+
+            let kept = held.chats().may_repeat_one_not_masked(to);
+            assert_eq!(kept, may_repeat, "{how}");
+        }
+    }
+}
+
+#[test]
+fn a_question_refused_gives_the_chat_that_asked_nothing() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    let asks_it = || {
+        let text = "Which one?".to_owned();
+        asks(&held, &id, task, What::Question { text })
+    };
+    asks_it();
+    held.chats().handed_one_not_masked(task, None);
+
+    // One is open already.
+    let said = asks_it();
+
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    assert!(!held.chats().may_repeat_one_not_masked(steward));
+}
+
+#[test]
+fn a_chat_refused_a_tasks_output_was_given_nothing_of_it() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    held.chats().handed_one_not_masked(steward, None);
+
+    // It dispatched no such task.
+    let said = asks(&held, &id, task, What::Output { of: steward });
+
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    assert!(!held.chats().may_repeat_one_not_masked(task));
+}
+
+#[test]
+fn an_answer_from_a_chat_that_may_repeat_what_is_not_masked_may_hold_it_too() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    let text = "Which one?".to_owned();
+    asks(&held, &id, task, What::Question { text });
+    held.chats().handed_one_not_masked(steward, None);
+
+    let text = "The blue one.".to_owned();
+    asks(&held, &id, steward, What::Answer { to: task, text });
+
+    assert!(held.chats().may_repeat_one_not_masked(task));
+}
+
 #[test]
 fn a_question_with_its_asking_chat_is_not_one_of_the_person_s_asks() {
     let (_plane, _host, _planes, id, held, _steward, task) = a_steward_and_a_working_task();

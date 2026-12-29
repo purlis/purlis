@@ -229,6 +229,29 @@ pub struct HeadAt {
     /// `conflict`. The forge refuses to merge or queue such a request, so nobody is asked to.
     /// A mergeability the forge has not worked out yet is no conflict.
     pub conflicts: bool,
+    /// **Where its head is** (#10656). `None` where it is in another repo than the request, or the
+    /// forge did not say: purlis records no push there.
+    pub from: Option<HeadBranch>,
+}
+
+/// **The branch a request's head is**, in the request's own repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadBranch {
+    /// The forge's numeric id of the repo.
+    pub repo_id: u64,
+    pub branch: String,
+}
+
+impl HeadBranch {
+    /// `branch`, where the repo it is in (`its`) is the request's own (`own`).
+    pub(super) fn of(own: Option<u64>, its: Option<u64>, branch: Option<&str>) -> Option<Self> {
+        let repo_id = own.filter(|own| Some(*own) == its)?;
+        let branch = branch.filter(|branch| !branch.is_empty())?;
+        Some(Self {
+            repo_id,
+            branch: branch.to_owned(),
+        })
+    }
 }
 
 /// **One review of a request** ([`super::backend::Requests::reviews`]), as the forge gives it:

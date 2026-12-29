@@ -1401,7 +1401,13 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     // What a chat's end leaves, kept as the window's own host keeps it (#2494),
                     // and the skills folders no running program uses tidied after each end, as
                     // the window tidies them after a chat closes (#2879).
-                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log))
+                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log.clone()))
+                    // The build outputs of its ended chats, and of idle ones when its disk is low,
+                    // cleared with no desktop linked (#10748).
+                    .clearing_with(purlis_core::sweep::runner::OnARunner::here(
+                        config.clone(),
+                        log,
+                    ))
                     // Said to each client that links, which may be of another build (#10478).
                     .built_as(purlis_session_protocol::version::Build::of(
                         purlis_core::adopt::release_version(),
@@ -5383,7 +5389,7 @@ fn pool_sign_in(
     });
     sign_in::terminal::follow_while(&driving, &lines, &mut ThisTerminal, name, pool, &|| {
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         Ok(())
     })
@@ -5400,7 +5406,7 @@ fn pool_profile(
 ) -> Result<purlis_core::profilestore::MachineProfile, String> {
     use purlis_core::profilestore::{self, sign_in};
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+        return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
     }
     let record = profilestore::list(config)?
         .into_iter()
@@ -5501,7 +5507,7 @@ fn pool_sign_in_in_terminal(
                 .map_err(|why| not_asked(pool, name, &why))
         })?;
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         let login = docker.checked_sign_in(&runner.made, &engine, name, provider, typed)?;
         if let Some(running) = &running {

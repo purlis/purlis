@@ -7,17 +7,19 @@
 use std::sync::Arc;
 
 use purlis_usage_data::recording::Recording;
-use purlis_usage_data::{FILE, NotKept, Sends, Terms, UsageData};
+use purlis_usage_data::{FILE, Fact, NotKept, Sends, Terms, UsageData};
 
 use crate::support::{ANSWERED, Rig, TERMS, at, days};
 
 const DAY_ONE: &str = "2026-12-27T09:00:00Z";
 
-/// Records a fact and looks for three days: nothing is kept, nothing leaves.
+/// Records every fact and looks for three days: nothing is kept, nothing leaves.
 fn keeps_and_sends_nothing(rig: &Rig, device: &UsageData, why: Sends) {
     let before = rig.on_disk();
     assert_eq!(device.standing(at(DAY_ONE)).unwrap().sends, why);
-    assert!(!device.record(ANSWERED, at(DAY_ONE)).unwrap());
+    for fact in Fact::ALL {
+        assert!(!device.record(*fact, at(DAY_ONE)).unwrap(), "{fact:?}");
+    }
     assert_eq!(rig.run(device, at(DAY_ONE), days(3)), 0);
     assert_eq!(rig.on_disk(), before, "something was kept");
 }

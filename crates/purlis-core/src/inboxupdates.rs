@@ -103,6 +103,9 @@ pub enum Kind {
     /// into another base than the ask's, or its base could not be read after. Kept after its
     /// ask's row has gone, so the warning outlives it.
     MergeToCheck,
+    /// **A merge the forge route carried without the person's press** (#10662), and what the forge
+    /// answered.
+    MergeCarried,
 }
 
 /// One update, as it is kept.
@@ -217,6 +220,12 @@ impl Store {
             }
             changed
         })
+    }
+
+    /// **Whether an update of the project at `root` can be kept at `now`**: its file is written
+    /// again as it is, so the answer is a write's own.
+    pub fn can_note(&self, root: &Path, now: u64) -> io::Result<()> {
+        self.change(root, now, |_| true).map(drop)
     }
 
     /// Settles the project at `root`'s updates named by `keys`, or every one where `keys` is

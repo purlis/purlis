@@ -42,6 +42,9 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   ruleset_why: null,
   lock_changed: false,
   unaccepted: false,
+  reason: null,
+  owner: null,
+  vouch: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -219,4 +222,75 @@ export const AMovedHeadNeedsTheOnceMorePress: Story = {
       }),
     ).toBeVisible();
   },
+};
+
+const says =
+  (sentence: string): Story["play"] =>
+  async ({ canvasElement }) => {
+    await expect(rowOf(canvasElement)).toHaveTextContent(sentence);
+  };
+
+/** The rule that held it, first, and a chat's ready vouch for the head (#10656). */
+export const VouchedReady: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      reason:
+        "Held whatever `guards.merge` says: its base isn't one `guards.merge_lineage_bases` lists.",
+      vouch: { said: "ready", chat: "`Verify request 12`" },
+    },
+  },
+  play: says("Vouched ready by `Verify request 12`."),
+};
+
+/** A chat said not ready of the head (#10656). */
+export const SaidNotReady: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { vouch: { said: "not-ready", chat: "`Verify request 12`" } },
+  },
+  play: says("`Verify request 12` said not ready."),
+};
+
+/** No chat vouched for the head (#10656). */
+export const NoVouch: Story = {
+  args: { ruleset: "protects", shown: { vouch: { said: "nobody" } } },
+  play: says("No chat has vouched for this head."),
+};
+
+/** The head of a chat the person started, which no chat above it can vouch for (#10661). */
+export const NoChatAboveCanVouch: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      reason: "No chat above `Fix the parser` can vouch for it, so the merge is yours to press.",
+      owner: "`Fix the parser`",
+      vouch: { said: "nobody" },
+    },
+  },
+  play: says("No chat above `Fix the parser` can vouch for it, so the merge is yours to press."),
+};
+
+/** Another chat pushed the head, and purlis's record names it (#10656). */
+export const NamesTheChatThatPushedTheHead: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { pushed_here: false, owner: "`Fix the parser`", vouch: { said: "nobody" } },
+  },
+  play: says("`Fix the parser` pushed this head."),
+};
+
+/** purlis can't read its record of the vouches: its path is drawn inertly (#10656). */
+export const VouchesUnread: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      vouch: {
+        said: "unread",
+        path: "/home/dev/.config/purlis/request-\u202evouches.jsonl",
+        line: 3,
+      },
+    },
+  },
+  play: says("(line 3). Merges that need a vouch are held."),
 };

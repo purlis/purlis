@@ -393,13 +393,14 @@ export function DispatchGrantNotice({
   );
   const pair = here.filter((one) => !one.any && one.undefined === null);
   const answer = (accepted: boolean) => () => {
-    if (busy) return;
+    if (busy) return undefined;
     setBusy(true);
     setSaid(undefined);
-    void arrival
+    return arrival
       .answer(accepted, pair)
-      .then(() => {
-        if (!accepted)
+      .then((refused) => {
+        if (refused !== undefined) setSaid(refused);
+        else if (!accepted)
           setSaid(
             `Not followed on this machine. This ${noun} to ${first.target} still waits for your answer here.`,
           );
@@ -412,7 +413,7 @@ export function DispatchGrantNotice({
     ...way,
     onPress: () => {
       if (!busy) onWay?.(way.label, ask);
-      way.onPress();
+      return way.onPress();
     },
   });
   const keepSaid = labelOf("keep");
@@ -492,7 +493,7 @@ export function DispatchGrantNotice({
         ` ${first.never_unread} Allowing here starts this one ${noun}, and the next one asks again.`}
       {said !== undefined && ` ${said}`}
       {moved === first.id && ` ${BOXES_CHANGED}`}
-      {here.length > 0 && arrival.said !== undefined && ` ${arrival.said}`}
+      {here.length > 0 && arrival.said !== undefined && arrival.said !== said && ` ${arrival.said}`}
       {behind}
     </Notice>
   );

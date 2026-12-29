@@ -1182,6 +1182,11 @@ impl Requests for GitLab {
                 record["state"].as_str(),
                 Some("closed" | "merged" | "locked")
             ) && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
+            from: super::pr::HeadBranch::of(
+                record["target_project_id"].as_u64(),
+                record["source_project_id"].as_u64(),
+                record["source_branch"].as_str(),
+            ),
         })
     }
 

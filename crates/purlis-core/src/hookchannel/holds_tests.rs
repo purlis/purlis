@@ -607,6 +607,9 @@ fn reads_in(asks: &HomeAsks, chat: u32, value: &str) -> bool {
         fn board(&self) -> serde_json::Value {
             serde_json::Value::Null
         }
+        fn connection(&self) -> u64 {
+            1
+        }
         fn still_waits(&self) -> bool {
             true
         }

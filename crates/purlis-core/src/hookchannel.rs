@@ -1740,6 +1740,8 @@ impl purlis_host::Channel for HookChannel {
         self.board.ended(number, exit);
         if let Some(decider) = self.decider.get() {
             decider.moved(number);
+            let board = serde_json::to_value(self.board.board().kept()).unwrap_or_default();
+            decider.ended_with_no_window(number, board);
         }
     }
 

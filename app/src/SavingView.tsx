@@ -1,7 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CircleAlert, CircleCheck, CircleDot, LoaderCircle, Save } from "lucide-react";
 import {
   commands,
@@ -781,18 +788,47 @@ export type SaveShown = {
 };
 
 /**
+ * **The keyboard, when Save or Update goes** (#10977): a save that worked leaves nothing to save,
+ * and an update nothing to bring in, so the button just pressed goes. Focus on an element that
+ * goes is focus on the page, where the next key does nothing: it goes to the stage's button,
+ * which always stays and says what the press came to. `held` is the button the keyboard was last
+ * on here, kept while nothing else took the keyboard.
+ */
+function useKeyboardKept(stage: RefObject<HTMLButtonElement | null>) {
+  const held = useRef<Element | null>(null);
+  // After every draw: a button goes in any of them.
+  useLayoutEffect(() => {
+    if (held.current === null || held.current.isConnected) return;
+    held.current = null;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost) stage.current?.focus();
+  });
+  return {
+    onFocus: (event: FocusEvent) => {
+      held.current = event.target;
+    },
+    onBlur: (event: FocusEvent) => {
+      if (event.relatedTarget !== null) held.current = null;
+    },
+  };
+}
+
+/**
  * **The title bar's save indicator** (charter-app#294): the stage of the project in front, as
  * a button that opens its Saving tab, and — while there is anything to take — a save button
  * beside it. Both are `<button tabIndex={0}>`: the tag is what the drag handler stops at, and
  * the tab index is what WebKit's sequence needs (`TitleBar.tsx`).
  */
 export function SaveIndicator(props: SaveShown | SaveStillReading) {
+  const where = useRef<HTMLButtonElement>(null);
+  const keyboard = useKeyboardKept(where);
   // **One button from reading to read** (#5325): the stage's button is the same element while
   // the standing is still coming, as its own mark, so the keyboard on it stays on it as it lands.
   if ("reading" in props)
     return (
-      <span className="save-indicator" data-stage="reading">
+      <span className="save-indicator" data-stage="reading" {...keyboard}>
         <StatusItem
+          ref={where}
           variant="pill"
           aria-label="Saving: reading the project"
           tooltip="Reading the project"
@@ -820,8 +856,14 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // Words stay the pill's; only the mark takes the stage's colour.
   const tone = stage === "blocked" || red ? "failed" : stage === "saved" ? "success" : "waiting";
   return (
-    <span className="save-indicator" data-stage={stage} data-checks={red ? "failed" : undefined}>
+    <span
+      className="save-indicator"
+      data-stage={stage}
+      data-checks={red ? "failed" : undefined}
+      {...keyboard}
+    >
       <StatusItem
+        ref={where}
         variant="pill"
         tone={tone}
         aria-label={`Saving: ${said}`}
@@ -945,6 +987,7 @@ const ONLY_GIT_FINISHES = new Set([
   "am",
   "cherry-pick",
   "revert",
+  "sequence",
   "bisect",
   // A resolve folder's (#5824 F7): its own Notice offers the chat, for its folder.
   "resolve",

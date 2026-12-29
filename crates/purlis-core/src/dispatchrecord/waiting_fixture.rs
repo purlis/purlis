@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use super::{Asker, ChatRef, Mode, Opening, Place, Record, Worker, Worktree, open};
+use super::{
+    Asker, ChatRef, Mode, Opening, Place, Record, Worker, Worktree, open, read, starts_waiting,
+};
 use crate::reopen::{HandedFrom, Owed};
 
 /// The number of the request the task waits on.
@@ -70,7 +72,9 @@ pub fn waiting_task_fixture(root: &Path) -> WaitingFixture {
         brief: "Build the form.".to_owned(),
         report_owed: true,
     };
-    let record = open(root, opening, jiff::Timestamp::UNIX_EPOCH).expect("its record is written");
+    let opened = open(root, opening, jiff::Timestamp::UNIX_EPOCH).expect("its record is written");
+    assert!(starts_waiting(root, &opened.id, REQUEST).expect("it says it waits"));
+    let record = read(root, &opened.id).expect("its record");
     WaitingFixture {
         record,
         from: HandedFrom {
