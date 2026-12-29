@@ -326,6 +326,12 @@ fn every_command() -> Vec<Command> {
         Command::ProgramsOf {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // And what a start it had no answer to came to (1.135, #10845).
+        Command::WhichHost,
+        Command::StartCameTo {
+            project: "01J9PRJCT00000000000000000".into(),
+            run: "01J9ZQ3V7K8M2N4P6R8T0V2X5A".into(),
+        },
         Command::Quit,
         // A host of another build making way (1.128, #10478): the window's alone, as a quit is.
         Command::StandDown,
@@ -738,6 +744,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "home_projects",
             "browse",
             "programs_of",
+            "which_host",
+            "start_came_to",
             "quit",
             "stand_down",
             "note_program",
@@ -851,6 +859,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "browse",
             // Which of its window's chats run, as the window comes back (#4271).
             "programs_of",
+            "which_host",
+            "start_came_to",
             // The desktop removing the runner (1.25, #2525).
             "unpair",
             "keep_profile",

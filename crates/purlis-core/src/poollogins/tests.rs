@@ -304,7 +304,12 @@ fn a_docker_runner_a_chat_ran_on_without_the_sandbox_is_sent_nothing() {
     let reached = Some("first/first-01234567");
     Bound::over_the_link_with(here(), config.path(), "first", reached)
         .expect("nothing has run there unconfined");
-    crate::runnertaint::mark_pool(config.path(), "first").unwrap();
+    crate::runnertaint::mark_pool(
+        config.path(),
+        "first",
+        &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
     let refused = Bound::over_the_link_with(here(), config.path(), "first", reached).unwrap_err();
     assert!(refused.contains("without the sandbox"), "{refused}");
 }
@@ -2112,7 +2117,12 @@ fn a_native_ssh_host_is_sent_a_value_until_a_chat_runs_there_without_the_sandbox
     let another = hosts::a_runner("box").reached();
     assert!(matches!(sent(Some(&another)), Err(NotSent::NotYours(_))));
 
-    crate::runnertaint::mark_pool(config.path(), "box").unwrap();
+    crate::runnertaint::mark_pool(
+        config.path(),
+        "box",
+        &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
 
     assert!(matches!(
         sent(Some(&kept.reached())),

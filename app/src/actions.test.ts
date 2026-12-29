@@ -146,7 +146,10 @@ function doing(): Doing & { calls: string[] } {
     restartWithoutSandbox: note("restartWithoutSandbox"),
     restartInSandbox: note("restartInSandbox"),
     moveChat: note("moveChat"),
-    endChat: note("endChat"),
+    endChat: async (session) => {
+      note("endChat")(session);
+      return { ok: true };
+    },
     askPersona: note("askPersona"),
     useSkill: note("useSkill"),
     listLinks: note("listLinks"),
