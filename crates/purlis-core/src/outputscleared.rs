@@ -58,7 +58,7 @@ pub fn told_since_last_turn(logs: &Path, chat: &str) -> io::Result<(Vec<HumanEdi
     let found = crate::humanedit::naming_since_last_turn(logs, chat, |event| {
         match (HumanEdit::of(event), OutputsCleared::of(event)) {
             (Some(edit), _) if names(&edit.chat_ids) => Some(Some(edit)),
-            (_, Some(_)) => Some(None),
+            (_, Some(cleared)) if names(&cleared.chat_ids) => Some(None),
             _ => None,
         }
     })?;

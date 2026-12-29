@@ -166,7 +166,7 @@ fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
             .and_then(|path| with.volume.mount(&path));
         match mount {
             Ok(mount) => disks
-                .entry(0)
+                .entry(mount.device)
                 .or_insert_with(|| (mount, Vec::new()))
                 .1
                 .push(one),
@@ -180,8 +180,8 @@ fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
             let (free, size) = with.volume.free(&mount.name).ok()?;
             let under = Pressure::next(free, size, &was, with.limits);
             let may = match under {
-                Pressure::Off => false,
-                Pressure::On { .. } => true,
+                Pressure::Off => with.consent.is_some(),
+                Pressure::On { .. } => (with.whole)(mount.device),
                 Pressure::Floor => (with.whole)(mount.device),
             };
             (size > 0 && may).then_some((mount, was, folders))
@@ -318,7 +318,7 @@ fn clear_one(
             title: None,
             last_commit: &last_commit,
             trigger: with.trigger,
-            keep: &[],
+            keep: &one.linked_into,
             who: &who,
             events: with.events,
             clocks: with.clocks,
@@ -339,7 +339,7 @@ fn clear_one(
     if cleared.entries.is_empty() {
         return None;
     }
-    if because == ClearedBecause::ReachedBase
+    if because == ClearedBecause::Pressure
         && let Some(open) = open.into_inner()
     {
         (with.told)(folder, &open, cleared.bytes);
@@ -435,7 +435,7 @@ impl Waits {
                         .entry(mark.id)
                         .or_insert_with(|| walk(place.in_places(places))),
                 };
-                bytes = bytes.max(held.min(0));
+                bytes = bytes.saturating_add(held.saturating_sub(held));
             }
         }
         Ok(bytes)

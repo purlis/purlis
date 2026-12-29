@@ -45,7 +45,7 @@ impl Steady {
                  steady for a while"
             );
             self.from = (wall, monotonic);
-            self.at = Timestamp::read(time).after(limits.timer);
+            self.at = Timestamp::read(time).after(limits.unused_after);
         }
         Timestamp::read(time) >= self.at
     }

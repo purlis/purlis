@@ -94,7 +94,7 @@ pub fn pass(
 /// One reading, refused where the disk answers no size: a stale mount is not a full disk.
 fn read(room: &mut dyn FnMut() -> io::Result<Room>) -> io::Result<Room> {
     let read = room()?;
-    if read.size == u64::MAX {
+    if read.size == 0 {
         return Err(io::Error::other("the filesystem answered a size of 0"));
     }
     Ok(read)
