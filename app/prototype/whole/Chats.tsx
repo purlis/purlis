@@ -1,0 +1,200 @@
+// PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ListFilter, Plus, Search, X } from "lucide-react";
+import { finishedOf } from "../world";
+import { CalmTree, type Node } from "../calm/parts";
+import { Shape } from "../calm/Shape";
+import { TextField } from "../../src/ui/field/Field";
+import { Button } from "../../src/ui/button/Button";
+import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, wsOf, workspacesOf } from "./store";
+import type { Chat } from "./data";
+import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
+
+type Only = "needs" | "working" | null;
+const NEEDS = ["needs", "stuck", "failed"];
+const ONLY = { needs: "Needs you", working: "Working" } as const;
+
+export function Chats({ groups }: { groups: Group[] }) {
+  const s = useAll();
+  const { theme, choices, two } = useLook();
+  const ws = wsOf(s);
+  const [asked, setAsked] = useState("");
+  const [only, setOnly] = useState<Only>(null);
+  const [all, setAll] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const front = frontOf(s);
+  const { chats, order, project, size } = s;
+
+  const nodes = useMemo(() => {
+    const mine = order.map((id) => chats[id]).filter((one) => one !== undefined && one.project === project && (all || one.ws === ws));
+    const words = asked.trim().toLowerCase();
+    if (words !== "" || only !== null) {
+      // Found rows stand flat, in the tree's order.
+      return mine
+        .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "needs" ? NEEDS.includes(one.state) : one.state === "working")))
+        .map((one): Node => ({ id: one.id, name: one.name, who: one.who, state: one.state, news: one.news }));
+    }
+    const here = new Set(mine.map((one) => one.id));
+    const under = new Map<string | undefined, Chat[]>();
+    for (const one of mine) {
+      const at = one.from !== undefined && here.has(one.from) ? one.from : undefined;
+      under.set(at, [...(under.get(at) ?? []), one]);
+    }
+    const made = (one: Chat): Node => ({
+      id: one.id, name: one.name, who: one.who, state: one.state, news: one.news,
+      fact: one.open ? "No sandbox" : undefined, under: (under.get(one.id) ?? []).map(made),
+    });
+    const roots = under.get(undefined) ?? [];
+    const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
+    if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
+    if (finished.length === 0) return roots.map(made);
+    return [...roots.map(made), {
+      id: "finished", name: "Finished",
+      under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
+    }];
+  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared]);
+
+  // Open at first: the family of the chat in front. The rest say "3 ›".
+  const family = useMemo(() => {
+    const now = get().chats;
+    const top = (one: Chat): Chat => (one.from !== undefined && now[one.from] ? top(now[one.from]) : one);
+    const mine = front === undefined ? undefined : now[front];
+    if (mine === undefined) return [];
+    const root = top(mine).id;
+    return Object.values(now).filter((one) => top(one).id === root).map((one) => one.id);
+    // Only another place opens another family: a press in the tree never folds anything.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, ws]);
+  const [folds, setFolds] = useState<Set<string> | null>(null);
+  useEffect(() => setFolds(null), [project, ws, all]);
+  const open = useMemo(() => folds ?? new Set([...family, `ws/${ws}`]), [folds, family, ws]);
+  const turn = (id: string) => setFolds(new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]));
+
+  const act = (what: string, id: string) => {
+    if (two && id === "finished") return clearFinished();
+    if (two && id.startsWith("finished/")) return say("A finished chat would open again");
+    if (id === "finished") return say("Finished chats cleared from the list");
+    if (chats[id] === undefined) return undefined;
+    if (what === "Open beside") return front !== undefined && split(front, "row", id);
+    if (what === "Stop") return stopChat(id);
+    if (what === "Hibernate") return hibernate(id);
+    const before = { order: s.order, tabs: s.tabs };
+    if (front === id) closePane(id);
+    set((now) => ({ order: now.order.filter((one) => one !== id) }));
+    return say(`Closed: ${chats[id].name}`, before);
+  };
+
+  // What waits out of sight, as one line at the list's edge.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [below, setBelow] = useState(0);
+  const look = () => setBelow(scroller.current === null ? 0 : waitingBelow(scroller.current).length);
+  useEffect(() => {
+    const at = requestAnimationFrame(look);
+    const seen = new ResizeObserver(look);
+    if (scroller.current) seen.observe(scroller.current);
+    return () => {
+      cancelAnimationFrame(at);
+      seen.disconnect();
+    };
+  }, [nodes, open]);
+
+  const clear = () => {
+    setAsked("");
+    setOnly(null);
+    setAll(false);
+  };
+  const chosen = [all && "every workspace", only && ONLY[only].toLowerCase()].filter(Boolean).join(", ");
+  const [near, setNear] = useState(false);
+  const field = (
+    <div
+      className="w-find"
+      onFocus={() => setNear(true)}
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        setNear(false);
+        if (asked === "" && chosen === "") setFinding(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        clear();
+        setNear(false);
+        setFinding(false);
+      }}
+    >
+      <TextField
+        aria-label="Find a chat" value={asked} onChange={setAsked} autoFocus={choices.head === "line"}
+        placeholder={chosen !== "" ? `Showing ${chosen}` : choices.head === "field" ? "Chats" : "Find a chat"}
+        icon={chosen !== "" ? <ListFilter aria-hidden="true" /> : <Search aria-hidden="true" />}
+      />
+      {near && (
+        <div className="w-choices" role="group" aria-label="Show">
+          <Pick on={!all} says="This workspace" act={() => setAll(false)} />
+          <Pick on={all} says="All" act={() => setAll(true)} />
+          <Pick on={only === "needs"} says={ONLY.needs} act={() => setOnly(only === "needs" ? null : "needs")} />
+          <Pick on={only === "working"} says={ONLY.working} act={() => setOnly(only === "working" ? null : "working")} />
+        </div>
+      )}
+    </div>
+  );
+  const more = (
+    <More
+      label="More for Chats"
+      groups={[
+        { rows: [
+          { id: "all", says: all ? "Show this workspace only" : "Show every workspace", act: () => setAll(!all) },
+          { id: "unfold", says: "Unfold everything", act: () => setFolds(new Set([...Object.keys(chats), "finished", ...workspacesOf(s).map((one) => `ws/${one}`)])) },
+          { id: "fold", says: "Fold everything", act: () => setFolds(new Set()) },
+        ] },
+        ...groups,
+      ]}
+    />
+  );
+  const plus = <Icon aria-label="New chat" icon={<Plus aria-hidden="true" />} onPress={startChat} />;
+  const showField = finding || asked !== "" || chosen !== "";
+
+  return (
+    <>
+      <header className="w-head" data-kind={choices.head}>
+        {choices.head === "title" && <><h2>Chats</h2>{plus}{more}</>}
+        {choices.head === "field" && <>{field}{plus}{more}</>}
+        {choices.head === "line" && (showField
+          ? <>{field}<Icon aria-label="Close the search" icon={<X aria-hidden="true" />} onPress={() => { clear(); setFinding(false); }} /></>
+          : <><h2>Chats</h2><span className="w-on-hover">{more}</span><Icon aria-label="Find a chat" icon={<Search aria-hidden="true" />} onPress={() => setFinding(true)} />{plus}</>)}
+      </header>
+      {choices.head === "title" && <div className="w-line">{field}</div>}
+      <div className="w-scroll" ref={scroller} onScroll={look}>
+        {nodes.length === 0 ? (
+          <div className="w-empty">
+            <p>{asked || only ? "No chat matches." : "No chats here yet."}</p>
+            {!(asked || only) && <Button onPress={startChat}>Start a chat</Button>}
+          </div>
+        ) : (
+          <CalmTree
+            label="Chats" nodes={nodes} theme={theme} open={open} onFold={setFolds} chosen={front}
+            onOpen={(id) => {
+              if (chats[id] !== undefined) return openChat(id);
+              return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
+            }}
+            acts={["Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : undefined : undefined}
+          />
+        )}
+      </div>
+      {below > 0 && (
+        <button type="button" className="w-below" onClick={() => waitingBelow(scroller.current!)[0]?.scrollIntoView({ block: "center" })}>
+          <Shape state="needs" alone />
+          {below === 1 ? "1 more waits below" : `${below} more wait below`}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** The rows that wait for you and stand under the list's lower edge. */
+function waitingBelow(box: HTMLElement): HTMLElement[] {
+  const edge = box.getBoundingClientRect().bottom - 32;
+  return [...box.querySelectorAll<HTMLElement>('[role="row"]')].filter(
+    (row) => row.getBoundingClientRect().top > edge && row.querySelector('.calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"])') !== null,
+  );
+}
