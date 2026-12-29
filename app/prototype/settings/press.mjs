@@ -36,6 +36,8 @@ for (const v of versions) {
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await wait(300);
+    // Now and then a fresh headless browser never ends the shared Select's closing: said by name.
+    await page.waitForSelector('[role="listbox"]', { state: "detached" }).catch(() => { throw new Error("the Select's list never went away"); });
     holds("picked", (await row("workspace").innerText()).includes("checkout-flow"));
     await row("workspace").getByRole("button", { name: /Undo/ }).click();
     holds("undone", (await row("workspace").innerText()).includes("Not set"));
@@ -67,8 +69,9 @@ for (const v of versions) {
     const seen = await page.evaluate(async () => {
       const at = document.querySelector('[data-setting="reports"]');
       const said = [];
-      at.querySelector('input[role="switch"], [role="switch"]').click();
+      // The clock starts before the press: the press itself draws, and that takes time too.
       const from = performance.now();
+      at.querySelector('input[role="switch"], [role="switch"]').click();
       while (performance.now() - from < 1900) {
         await new Promise(requestAnimationFrame);
         const now = at.querySelector(".sf-after").innerText.trim();
