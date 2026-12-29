@@ -3803,11 +3803,7 @@ fn from_the_cut(
         );
         // A task that waited for disk is its dispatch's record's from now (#8208). Where none was
         // written, it is still kept as one that waits until its start ends.
-        if recorded
-            && !purlis_core::diskwait::broken(
-                "a_waiting_task_whose_cut_fails_is_a_failed_task_and_the_next_one_starts",
-            )
-        {
+        if recorded {
             held.chats().waits_for_disk_no_more(number);
         }
     }
@@ -4598,16 +4594,7 @@ pub(crate) fn start_waiting(held: &Held, task: purlis_core::diskwait::Waiting) {
         let ended = crate::hostedsessions::waits_on_a_busy_runner(|| {
             from_the_cut(held, held.plane_id(), &wanted, through, STARTING)
         });
-        // MUTATION: a cut that failed puts its task back at the head of the queue.
-        if ended.is_err()
-            && purlis_core::diskwait::broken(
-                "a_waiting_task_whose_cut_fails_is_a_failed_task_and_the_next_one_starts",
-            )
-        {
-            held.chats().waits_for_disk_again(number);
-        } else {
-            held.chats().waits_for_disk_no_more(number);
-        }
+        held.chats().waits_for_disk_no_more(number);
         if let Some(token) = &wanted.start {
             drop(
                 held.starts()

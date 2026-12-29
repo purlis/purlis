@@ -153,11 +153,6 @@ pub fn reads_at(root: &Path, repo: &Repo, task: &str, id: &str) -> Option<PathBu
         .map(Path::to_path_buf)
 }
 
-/// MUTATION: whether this process runs `test`, and so its break is on.
-pub fn broken(test: &str) -> bool {
-    std::env::args().any(|arg| arg == test || arg.ends_with(&format!("::{test}")))
-}
-
 /// **Whether a new task waits**, on the disk `room` was read of: `others_wait` there already,
 /// whatever its free space, or it is below its floor. `None` is a disk whose free space could not
 /// be read, which holds nothing by itself.
@@ -277,13 +272,7 @@ impl Queue {
     /// [`MOST_BYTES_KEPT`] of the record. One put back by a launch is never turned away.
     pub fn has_room_for(&self, task: &Waiting) -> bool {
         let taken: usize = self.kept().map(kept::bytes).sum();
-        // MUTATION: four times the room, which is past what a launch reads.
-        let most = if broken("a_queue_filled_to_its_bound_reads_back_whole_with_every_open_chat") {
-            4 * MOST_BYTES_KEPT
-        } else {
-            MOST_BYTES_KEPT
-        };
-        taken + kept::bytes(task) <= most
+        taken + kept::bytes(task) <= MOST_BYTES_KEPT
     }
 
     /// **`task` begins to wait**, behind every task that waits already. Its caller asked
