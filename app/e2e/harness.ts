@@ -645,6 +645,17 @@ export const RUNS_A_SECRET = join(THE_RUNS_TREE, "runs-a-secret");
 /** The vault {@link RUNS_A_SECRET}'s command reads, named after the persona, as in #5227. */
 export const SECRET_VAULT = "steward";
 
+/**
+ * **Removes the file a spec kept {@link SECRET_VAULT} in**, in project `plane`, and the rotation
+ * record beside it, which filling a value writes. A record left alone makes the vault read as gone
+ * rather than empty: the next run's ask names no value to fill, so a spec's second attempt fails
+ * whatever its first one failed on (#10691).
+ */
+export function removeSecretVaultFile(plane: string): void {
+  for (const name of [`${SECRET_VAULT}-e2e.json`, `${SECRET_VAULT}-e2e.meta.json`])
+    rmSync(join(plane, ".charter", "vaults", name), { force: true });
+}
+
 /** The key it hands `curl`, which the vault lacks until the person fills it. */
 export const SECRET_KEY = "some-page";
 

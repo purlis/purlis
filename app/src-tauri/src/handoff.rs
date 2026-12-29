@@ -973,6 +973,9 @@ pub(crate) fn deliver(
             return Ok(Delivered { to, file: None });
         }
     };
+    // The chat that asked reads it also where it is gone now and comes back.
+    held.chats()
+        .hands_words_to(chat, from.chat, from.id.as_deref());
     // One sent again, where its home left it and stopped before the record said so, takes that
     // one's place (#2226).
     let settlement = crate::dispatches::chat_ref(held, chat)
@@ -2091,6 +2094,12 @@ fn start_on(
     if own && crate::stopping::refuses_a_start(held, opening.from.chat) {
         return Err(crate::stopping::STARTS_NOTHING.to_owned());
     }
+    // Its brief is the asking chat's words: marked by its number here, by its id before its program
+    // runs (`Chats::open_it`), and by the number it runs under.
+    let is_handed = |chat| {
+        held.chats().hands_words_to(opening.from.chat, chat, None);
+    };
+    is_handed(number);
     // No lock is held here: the deciding lock was let go before the start (#4415).
     let starts = || {
         crate::hostedsessions::a_dispatchs_start(|| held.chats().start_ready(&chat, &ready, size))
@@ -2100,6 +2109,7 @@ fn start_on(
     } else {
         starts()
     }?;
+    is_handed(session);
     // **The stop may have been pressed while this chat was starting** (#1448). The press reads
     // the lineage and records the stop in one hold, and this asks in the same hold: either the
     // press saw this chat and stops it with the rest, or this sees the stop and ends the chat

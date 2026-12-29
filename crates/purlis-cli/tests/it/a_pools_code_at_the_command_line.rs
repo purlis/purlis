@@ -428,7 +428,7 @@ fn pool_code_in_a_chat_shows_defaults_and_says_so() {
         [
             "codeTries\t3\tthe default\tMost tries of a code send\tset with `purlis pool code`",
             "codeSource\tlink\tthe default\tWhere history comes from\tset with `purlis pool code`",
-            "codeSize\t1024 MiB\tthe default\tLargest code sent to a runner\tset with `purlis pool limit`",
+            "codeSize\t2048 MiB\tthe default\tLargest code sent to a runner\tset with `purlis pool limit`",
             "codeSendTime\t10 minutes\tthe default\tLongest code send\tset with `purlis pool limit`",
         ],
         "{}",
@@ -440,4 +440,25 @@ fn pool_code_in_a_chat_shows_defaults_and_says_so() {
         said(&out)
     );
     assert!(chat.asked.try_recv().is_err());
+}
+
+/// #10847: a native SSH host has the code settings and code limits any pool has.
+#[test]
+fn a_native_ssh_hosts_code_is_shown_and_set() {
+    let machine = super::a_pools_limits_at_the_command_line::a_machine_with_a_native_host();
+    let config = machine.path();
+    let set = purlis(config, &["pool", "code", "box", "codeTries", "5"], &[]);
+    assert!(set.status.success(), "{}", said(&set));
+    let out = purlis(config, &["pool", "code", "box"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let shown: Vec<(&str, &str)> = stdout
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            Some((parts.next()?, parts.next()?))
+        })
+        .collect();
+    assert!(shown.contains(&("codeTries", "5")), "{stdout}");
+    assert!(shown.iter().any(|(key, _)| *key == "codeSize"), "{stdout}");
 }

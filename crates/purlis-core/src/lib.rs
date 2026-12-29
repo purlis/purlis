@@ -348,6 +348,7 @@ pub mod standings;
 pub mod start;
 pub mod state;
 pub(crate) mod steer;
+pub mod stops;
 pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;

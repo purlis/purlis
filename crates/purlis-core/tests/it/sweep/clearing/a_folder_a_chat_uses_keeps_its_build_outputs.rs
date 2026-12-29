@@ -62,6 +62,7 @@ fn a_folder_a_chat_uses_keeps_its_build_outputs() {
             id: None,
             at: one.clone(),
             builds: false,
+            idle_since: None,
         }],
         ..standing(&one, false)
     };

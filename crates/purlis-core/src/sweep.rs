@@ -520,9 +520,15 @@ pub enum ClearedBecause {
     Pressure,
     /// Its commits reached its base, and something keeps the folder.
     ReachedBase,
+    /// Every chat known to have worked in the folder ended (#10748).
+    ChatEnded,
     /// The person's **Clear build outputs**.
     You,
 }
+
+/// The kind of the event log's line for a clearing a runner did by itself (#10748): its folder,
+/// why, and the bytes that went.
+pub const CLEARED_KIND: &str = "build_outputs.cleared";
 
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
@@ -1887,6 +1893,7 @@ pub mod said {
         let why = match because {
             B::Pressure => "Build outputs cleared · disk was low".to_owned(),
             B::ReachedBase => format!("Build outputs cleared · its commits are on {base}"),
+            B::ChatEnded => "Build outputs cleared · its chat ended".to_owned(),
             B::You => "You cleared its build outputs".to_owned(),
         };
         match bytes {
@@ -2563,6 +2570,7 @@ pub mod manifest;
 mod memory;
 pub mod merges;
 pub mod mounts;
+pub mod order;
 #[cfg(unix)]
 pub mod queue;
 mod reading;
@@ -2571,6 +2579,8 @@ pub mod removed;
 mod removing;
 #[cfg(unix)]
 pub mod restore;
+#[cfg(unix)]
+pub mod runner;
 mod schedule;
 #[cfg(unix)]
 pub mod small;

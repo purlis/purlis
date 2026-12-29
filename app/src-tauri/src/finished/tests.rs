@@ -73,6 +73,7 @@ fn a_task(outcome: Outcome, text: &str) -> Record {
         undelivered: None,
         settled_at_home: None,
         earlier: Vec::new(),
+        waits: None,
         asker_last_record: None,
         from_a_phone: false,
         rest: Default::default(),

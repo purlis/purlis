@@ -85,7 +85,7 @@ const HOMONYMS: &[(&str, &str)] = &[
     ("Act", "src/skills/verbs/set.rs"),
     ("Act", "../../app/src-tauri/src/worklinks.rs"),
     ("Act", "../../app/src-tauri/src/asknotify.rs"),
-    ("Act", "../../app/src-tauri/src/stopping.rs"),
+    ("Act", "src/stops.rs"),
     ("Commit", "src/provenance/tests.rs"),
     ("Commit", "src/artifact/discuss.rs"),
     ("Commit", "src/artifact/history.rs"),

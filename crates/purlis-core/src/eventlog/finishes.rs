@@ -42,9 +42,11 @@ use super::stops::{
 use super::{Event, Phase};
 
 /// The kind a turn's prompt is recorded under.
-const PROMPT: &str = "hook.userpromptsubmit";
+pub(super) const PROMPT: &str = "hook.userpromptsubmit";
 /// The kind a turn's end is recorded under.
-const TURN_ENDED: &str = "hook.stop";
+pub(super) const TURN_ENDED: &str = "hook.stop";
+/// The kind the end of a run is recorded under.
+pub(super) const RUN_ENDED: &str = "run.ended";
 /// The start of a failed call's post-tool words, which are no call that came back.
 const FAILED: &str = "posttoolusefailure";
 
@@ -236,7 +238,7 @@ impl Record {
             ),
             PROMPT if own => Step::Prompt,
             TURN_ENDED if own => Step::TurnEnded(ending()),
-            "run.ended" if own => Step::RunEnded(
+            RUN_ENDED if own => Step::RunEnded(
                 (event.body.get("state").and_then(serde_json::Value::as_str) == Some("failed"))
                     .then(ending),
             ),
