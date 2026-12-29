@@ -1039,6 +1039,18 @@ pub struct Owing {
     pub report: Handback,
 }
 
+/// The last report `record`'s task sent while it waits on its request, as [`report_of`] rebuilds one:
+/// it is kept among the earlier ones, since it ended nothing.
+pub fn last_while_waiting(root: &Path, record: &dispatchrecord::Record) -> Option<Handback> {
+    let last = record.earlier.last()?.report.clone();
+    let as_ended = dispatchrecord::Record {
+        report: Some(last),
+        ended_by: None,
+        ..record.clone()
+    };
+    report_of(root, &as_ended)
+}
+
 /// `record`'s report as the chat that asked is told it, rebuilt from the record: its own
 /// report, purlis's word that it ended without one, or purlis's word that the person stopped
 /// it. `None` for a record with no report, and for one whose words a report may not carry:

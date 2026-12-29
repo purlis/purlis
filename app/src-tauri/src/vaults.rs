@@ -492,7 +492,8 @@ fn read_here_also(root: &std::path::Path, chat: u32, now: std::time::Instant) ->
 ///
 /// Refused, with nothing remembered, for a chat this app does not hold open, a value that may not
 /// be told (`purlis_core::secrets::tells::may_be_told`), and one there is no room for, of its chat
-/// or of all of them, which the app's log then says by its chat alone. One its chat's home masks
+/// or of all of them, which the app's log then says by its chat alone. No phone reads what that chat
+/// may repeat from then on ([`crate::chats::Chats::handed_one_not_masked`]). One its chat's home masks
 /// already is not counted as a value nobody knows ([`ValuesTold::kept_all`]) for as long as that
 /// home is there: it names its chat itself.
 pub(crate) fn value_read_in_chat(
@@ -501,6 +502,7 @@ pub(crate) fn value_read_in_chat(
 ) -> purlis_core::hookwire::Answer {
     use purlis_core::secrets::seen::NotKept;
     let no = |why: &str| {
+        held.chats().handed_one_not_masked(read.chat, None);
         match read.kept_at_home {
             Some(home) => held.values_told().refused_one_kept_by(home),
             None => held.values_told().refused_one(),

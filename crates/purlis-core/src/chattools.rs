@@ -1061,7 +1061,7 @@ pub static TOOLS: [Tool; 34] = [
                         "type": "string",
                         "description": "One line, 500 characters at most: what you looked at and \
                                         what you found. It is posted on the request: no secret, \
-                                        no private path, no backtick, no bot command.",
+                                        no absolute or private path, no backtick, no bot command.",
                     },
                 },
                 "required": ["repo", "request", "sha", "verdict", "summary"],

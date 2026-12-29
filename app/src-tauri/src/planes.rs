@@ -1557,6 +1557,8 @@ impl Held {
         ) {
             self.chats.stop_below_on_close(session, false);
         }
+        // The home is told which chats' tabs wait on a record (#2226).
+        self.hooks.home().changed();
         (self.smart)(crate::smartclose::SmartClosing {
             plane: self.id.clone(),
             session,
@@ -4905,11 +4907,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
         Some(crate::hostedasks::shown(
             held.hooks.asks(),
             std::time::Instant::now(),
-            &|session| {
-                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
-                    crate::asking::asker_in(&held.chats, chat)
-                })
-            },
+            &|session| crate::phonereads::chain(&held.chats, session),
             &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }

@@ -4455,12 +4455,17 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
     });
     let record = open(&root, opening, at("2026-10-01T10:00:00Z")).unwrap();
 
+    let cost = Usage {
+        input_tokens: Some(1_200),
+        ..Usage::default()
+    };
+
     let ending = ended_reporting(
         &record,
         Outcome::Blocked,
         "no access",
         Some("pushed to branch main"),
-        None,
+        Some(cost),
     );
 
     let report = ending.report.unwrap();
@@ -4471,5 +4476,5 @@ fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_
         Some("pushed to branch main")
     );
     assert_eq!(report.changed.branch.as_deref(), Some("check-prod"));
-    assert_eq!(ending.usage, None);
+    assert_eq!(ending.usage, Some(cost));
 }

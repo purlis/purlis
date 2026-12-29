@@ -178,6 +178,7 @@ pub fn standing(at: &Path, builds: bool) -> OpenNow {
             id: Some(CHAT.to_owned()),
             at: at.to_path_buf(),
             builds,
+            idle_since: None,
         }],
     }
 }

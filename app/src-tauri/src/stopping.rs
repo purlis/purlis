@@ -1396,6 +1396,9 @@ fn record(
         while_held();
         acts
     };
+    // Its home settles nothing of a chat being stopped, so it is told as the stop is recorded and
+    // before any of it is carried out (#2226).
+    held.hooks().home().changed();
     Ok(acts)
 }
 
@@ -1420,6 +1423,7 @@ pub(crate) fn press_below(held: &Held, order: &[u32], _deciding: &crate::handoff
         |chat| facts_of(held, chat),
     );
     cancels_stand_down(held, order);
+    held.hooks().home().changed();
     held.stopping().pend(acts);
 }
 
@@ -1883,6 +1887,8 @@ fn press_a_cancel(held: &Held, task: u32) {
         |chat| started_in(&started, chat),
         |chat| facts_of(held, chat),
     );
+    // As a stop: the home settles nothing of it.
+    held.hooks().home().changed();
     held.stopping().pend(acts);
 }
 

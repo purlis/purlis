@@ -3024,7 +3024,7 @@ fn the_home_answers_before_the_window_and_for_it_where_none_is_there() {
     };
     // Chat 1 is the home's to answer, chat 2 only where no window is there, chat 3 not at all.
     let decides = || -> Decides {
-        Box::new(|ask, _| match ask.chat() {
+        Box::new(|ask, _, _| match ask.chat() {
             1 => Some(Decision::Answered(Answer::Attended { attended: true })),
             2 => Some(Decision::WithNoWindow(Answer::Attended { attended: false })),
             _ => None,
@@ -3421,7 +3421,7 @@ fn a_window_is_told_which_value_its_chats_home_keeps_and_no_line_says_so_itself(
             })
         });
         *host.lock().unwrap() = Some(Arc::clone(&relaying));
-        relaying.deciding_with(Box::new(move |_, _| kept.map(Decision::KeptHere)));
+        relaying.deciding_with(Box::new(move |_, _, _| kept.map(Decision::KeptHere)));
         let hearing = relaying.hearing(Arc::new(ChatTokens::default()));
         let read = crate::hookwire::VaultValueReadAsk {
             chat: 3,
