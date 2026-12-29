@@ -809,6 +809,19 @@ impl Real {
         let mounts = super::mounts::on_this_machine();
         let sizes = worker.kept_sizes();
         let data = crate::appstate::data_home(&self.plane);
+        let mut elsewhere = data
+            .as_deref()
+            .map(super::child::every_state)
+            .unwrap_or_default();
+        elsewhere.retain(|other| other.state != self.state);
+        let pressed = worker.pressed();
+        let whole = |device: u64| match &pending.scope {
+            Scope::Folders(_) => false,
+            Scope::Every { ws } => pressed
+                .iter()
+                .find(|one| one.device == device)
+                .is_none_or(|one| one.workspaces.iter().all(|each| ws.contains(each))),
+        };
         let queue = self
             .deleting
             .as_deref()
@@ -823,6 +836,8 @@ impl Real {
                     folders: &swept.clearable,
                     ignored: &swept.ignored,
                     workspaces: &workspaces,
+                    elsewhere: &elsewhere,
+                    whole: &whole,
                     consent: consent.as_ref(),
                     was: &|device| worker.pressure_on(device),
                     volume: worker.volume(),
@@ -1830,7 +1845,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         asking.viewed(shared);
         // Before the disks are read: a move between the two wakes the wait below.
         let moved = moves();
-        let clocks_agree = steady.agree(time, &built.limits);
+        let mut clocks_agree = steady.agree(time, &built.limits);
         let pressed = measure.map_or_else(Vec::new, crate::measure::worker::Worker::pressed);
         if let Some(status) = &built.status
             && asking
@@ -1870,6 +1885,13 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             // Until B5 a due the timer alone caused runs nothing (R-624, D25.2); an app without
             // the lock runs nothing.
             if of_the_schedule && passes_over(&pending, &held.standing()) {
+                // Every window hidden, nothing else reads the disks: one that filled meanwhile
+                // is known at the timer, and wakes this thread to clear it.
+                if let Some(worker) = measure
+                    && held.standing() == Standing::Sweeps
+                {
+                    worker.read_disks();
+                }
                 schedule.ran(&Swept::default(), Timestamp::read(time));
                 continue;
             }
@@ -1904,6 +1926,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 read_marks(shared, time, &wss);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
                 steps.measure(&pending, &swept, &limiter);
+                // Read again: a computer that slept since this run began makes a build output in
+                // use look old.
+                clocks_agree = steady.agree(time, &built.limits);
                 steps.clear(&pending, &swept, clocks_agree, &stopped);
                 swept
             });

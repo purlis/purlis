@@ -7,16 +7,21 @@
 //! the measure worker are real, on one clock the test moves.
 
 use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use purlis_core::forge::budget::VirtualClock;
+use purlis_core::forge::budget::{Time as _, VirtualClock};
+use purlis_core::forklock::counting::Carried;
 use purlis_core::measure::disks::Pressed;
-use purlis_core::measure::worker::Worker;
+use purlis_core::measure::worker::{Shown, Worker};
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::sweeper::{Built, Limiter, Pressing, Steps, Sweeper};
 use purlis_core::sweep::{Heard, Limits, Pending, Scope, Swept, Trigger};
 
-use super::{GB, MINUTE, at, both_lanes, two_disks, worker_on};
+use super::{
+    GB, MINUTE, Recorded, TwoDisks, at, both_lanes, then_idle, two_disks, worker_on, worker_with,
+};
 
 /// Each clearing the thread asked: the workspaces read, and whether an age could be told.
 #[derive(Default)]
@@ -36,8 +41,15 @@ impl Cleared {
     }
 }
 
-/// Steps that read both lanes, and note each clearing asked of them.
-struct Noting(Arc<Cleared>, Arc<Worker>);
+/// Steps that read both lanes, and note each clearing asked of them. The computer sleeps eight
+/// hours during the `sleeps_in`th run.
+struct Noting {
+    cleared: Arc<Cleared>,
+    worker: Arc<Worker>,
+    clock: Arc<VirtualClock>,
+    runs: AtomicUsize,
+    sleeps_in: usize,
+}
 
 impl Steps for Noting {
     fn sweep(
@@ -47,6 +59,9 @@ impl Steps for Noting {
         _: &(dyn Fn() -> bool + Sync),
         _: &(dyn Fn(Heard) + Sync),
     ) -> Swept {
+        if self.runs.fetch_add(1, Ordering::SeqCst) + 1 == self.sleeps_in {
+            self.clock.set_wall(self.clock.wall() + 8 * 60 * MINUTE);
+        }
         Swept {
             ignored: both_lanes(),
             ..Swept::default()
@@ -54,7 +69,7 @@ impl Steps for Noting {
     }
 
     fn measure(&self, _: &Pending, swept: &Swept, _: &Limiter) {
-        self.1.swept(&swept.ignored, &[]);
+        self.worker.swept(&swept.ignored, &[]);
     }
 
     fn clear(
@@ -66,9 +81,9 @@ impl Steps for Noting {
     ) {
         let ws = pending.scope.workspaces();
         let ws = ws.into_iter().map(str::to_owned).collect();
-        let mut asked = self.0.asked.lock().unwrap();
+        let mut asked = self.cleared.asked.lock().unwrap();
         asked.push((pending.trigger, ws, clocks_agree));
-        self.0.more.notify_all();
+        self.cleared.more.notify_all();
     }
 
     fn clears_under(&self, pressure: &Pressure) -> bool {
@@ -83,6 +98,39 @@ fn until_moved(worker: &Worker, n: u64) {
     }
 }
 
+/// A sweeper over `disks`, whose computer sleeps in its `sleeps_in`th run.
+fn sweeper(
+    disks: &TwoDisks,
+    clock: &Arc<VirtualClock>,
+    worker: &Arc<Worker>,
+    cleared: &Arc<Cleared>,
+    state: &Path,
+    sleeps_in: usize,
+) -> Sweeper {
+    let (state, cleared) = (state.to_owned(), Arc::clone(cleared));
+    let (on, at) = (Arc::clone(worker), Arc::clone(clock));
+    Sweeper::start(Built {
+        plane: disks.p.plane.clone(),
+        state: Box::new(move || Ok(state.clone())),
+        time: Arc::clone(clock) as _,
+        steps: Box::new(move |_| {
+            Box::new(Noting {
+                cleared: Arc::clone(&cleared),
+                worker: Arc::clone(&on),
+                clock: Arc::clone(&at),
+                runs: AtomicUsize::new(0),
+                sleeps_in,
+            })
+        }),
+        limits: Limits::default(),
+        measure: Some(Arc::clone(worker)),
+        data: None,
+        status: None,
+        listed: None,
+    })
+    .unwrap()
+}
+
 #[test]
 fn pressure_on_turns_the_clearing_on_and_off_per_filesystem() {
     purlis_core::unsteered!();
@@ -91,23 +139,7 @@ fn pressure_on_turns_the_clearing_on_and_off_per_filesystem() {
     let worker = Arc::new(worker_on(&disks, &clock));
     let cleared = Arc::new(Cleared::default());
     let state = tempfile::tempdir().unwrap();
-    let (state_at, noting, on) = (
-        state.path().to_owned(),
-        Arc::clone(&cleared),
-        Arc::clone(&worker),
-    );
-    let sweeper = Sweeper::start(Built {
-        plane: disks.p.plane.clone(),
-        state: Box::new(move || Ok(state_at.clone())),
-        time: Arc::clone(&clock) as _,
-        steps: Box::new(move |_| Box::new(Noting(Arc::clone(&noting), Arc::clone(&on)))),
-        limits: Limits::default(),
-        measure: Some(Arc::clone(&worker)),
-        data: None,
-        status: None,
-        listed: None,
-    })
-    .unwrap();
+    let sweeper = sweeper(&disks, &clock, &worker, &cleared, state.path(), 4);
 
     // The open sweep, and then `alpha`'s disk is known to be low.
     let open = cleared.until(1);
@@ -129,9 +161,45 @@ fn pressure_on_turns_the_clearing_on_and_off_per_filesystem() {
     clock.advance(MINUTE);
     let asked = cleared.until(4);
 
-    let of = |ws: &str| (Trigger::Timer, vec![ws.to_owned()], true);
-    assert_eq!(asked[1..], [of("alpha"), of("alpha"), of("beta")]);
+    let of = |ws: &str, agree| (Trigger::Timer, vec![ws.to_owned()], agree);
+    // The computer slept in the middle of the last run: nothing may go in it, though its clocks
+    // agreed as it began.
+    assert_eq!(
+        asked[1..],
+        [of("alpha", true), of("alpha", true), of("beta", false)]
+    );
     drop(sweeper);
+}
+
+/// **With every window hidden** nothing reads free space each minute: the sweeper's timer does, so
+/// a disk that filled meanwhile is known, and its clearing follows.
+#[test]
+fn a_disk_that_fills_while_every_window_is_hidden_is_read_when_asked() {
+    purlis_core::unsteered!();
+    let disks = two_disks(500 * GB, 1_000 * GB, 500 * GB, 1_000 * GB);
+    let clock = Arc::new(VirtualClock::new(1_764_000_000_000, 0));
+    let shown = Shown::new();
+    let worker = worker_with(
+        &disks.p.plane,
+        &clock,
+        &Arc::new(Recorded::default()),
+        Arc::clone(&disks.volumes) as _,
+        &shown,
+        Carried::default(),
+        None,
+        false,
+    );
+    then_idle(&clock, || worker.swept(&both_lanes(), &[]));
+    then_idle(&clock, || shown.set_every_hidden(true));
+    disks.volumes.set_free(&disks.alpha, 5 * GB);
+    assert_eq!(worker.pressed(), []);
+
+    then_idle(&clock, || worker.read_disks());
+
+    let pressed = worker.pressed();
+    assert_eq!(pressed.len(), 1, "{pressed:?}");
+    assert_eq!(pressed[0].pressure, Pressure::Floor);
+    assert_eq!(pressed[0].workspaces, BTreeSet::from(["alpha".to_owned()]));
 }
 
 /// The rule itself: when a disk is due, and what makes it due again.
@@ -153,13 +221,12 @@ fn a_low_disk_is_due_at_once_then_each_half_hour_and_at_once_at_its_floor() {
     let every = |pressure: &Pressure| pressure.is_on();
     let mut pressing = Pressing::default();
     let zero = at(&clock);
-    let mut due =
-        |pressing: &mut Pressing, disks: &[Pressed], clears: &dyn Fn(&Pressure) -> bool| {
-            !pressing
-                .due(disks, clears, zero, &limits, at(&clock))
-                .1
-                .is_empty()
-        };
+    let due = |pressing: &mut Pressing, disks: &[Pressed], clears: &dyn Fn(&Pressure) -> bool| {
+        !pressing
+            .due(disks, clears, zero, &limits, at(&clock))
+            .1
+            .is_empty()
+    };
     let low = disk(Pressure::On { threshold: 100e9 });
     let floor = disk(Pressure::Floor);
 

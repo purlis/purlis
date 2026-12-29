@@ -955,11 +955,20 @@ fn judged(
     if asked.asker.stands_in == Some(&plain(folder)) {
         return Judged::Stays(PruneKept::StandsIn);
     }
+    // Step 1 (R-113, C45): git's lock on its registration, for a reason that is not purlis's,
+    // keeps it from every cleanup, with that reason. purlis's own lock names a mark, whose open
+    // marker refuses another removal at step 3.
+    let locked = listed
+        .of(&folder.repo)
+        .ok()
+        .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
+        .and_then(|p| p.locked.clone())
+        .filter(|reason| super::purlis_locked(reason).is_none());
     match dispatchplace::held_in_folder(plane, &folder.ws, &folder.repo, &folder.piece) {
         Some(InFolder::Task(record)) if record.running() => {
             // Its commits are not asked after: it is taken as ahead of its base, so low disk alone
             // clears its `target/`, and only once no chat has worked there for an hour.
-            beside.reached_base = Some(false);
+            beside.reached_base = locked.is_none().then_some(false);
             return Judged::Stays(PruneKept::TaskNotEnded(crate::shown::short(
                 &record.task.unwrap_or(record.worker.chat.name),
             )));
@@ -993,15 +1002,6 @@ fn judged(
         }
         Some(finished::held::Holder::Chat { by, why }) => Some((by, why)),
     };
-    // Step 1 (R-113, C45): git's lock on its registration, for a reason that is not purlis's,
-    // keeps it from every cleanup, with that reason. purlis's own lock names a mark, whose open
-    // marker refuses another removal at step 3.
-    let locked = listed
-        .of(&folder.repo)
-        .ok()
-        .and_then(|pieces| pieces.iter().find(|p| p.piece == folder.piece))
-        .and_then(|p| p.locked.clone())
-        .filter(|reason| super::purlis_locked(reason).is_none());
     let commits = if let Some(reason) = locked {
         let reason = reason.trim();
         Err(PruneKept::Locked(

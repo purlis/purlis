@@ -319,6 +319,17 @@ pub enum TurnNow {
     NoFinish,
 }
 
+/// **The events of the log in `dir` that [`turn_now`] judges by**: each prompt and each end, of
+/// every chat. The rest of the log, nearly all of it, is not parsed.
+pub fn turns(dir: &Path) -> io::Result<Vec<Event>> {
+    let kinds = [PROMPT, TURN_ENDED, "run.ended"].map(|kind| format!("\"{kind}\""));
+    super::read_where(dir, |line| {
+        kinds
+            .iter()
+            .any(|kind| line.windows(kind.len()).any(|part| part == kind.as_bytes()))
+    })
+}
+
 /// **Whether chat `chat` is in a turn, and when its last one ended** (R-237): its latest
 /// [`Finish`] among `events`, unless a prompt of its own came after it. What says whether a
 /// branch folder's build outputs are unused ([`crate::sweep::clearing::unused`]).

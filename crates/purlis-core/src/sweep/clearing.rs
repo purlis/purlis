@@ -675,10 +675,10 @@ fn again(plane: &Path, folder: &Folder, output: &Output) -> Result<Reached, NotC
     }
 }
 
-/// **Whether nobody uses the output `at`**: neither it nor anything directly in it changed later
-/// than `changed_after` (R-010; nanoseconds since the epoch), one `stat` an entry, and, for a
-/// `target/`, no build holds Cargo's locks in it, which are answered, held. What cannot be read
-/// is in use.
+/// **Whether nobody uses the output `at`**: neither it nor anything in it, as far below as
+/// [`changes_within`] says, changed later than `changed_after` (R-010; nanoseconds since the
+/// epoch), one `stat` an entry, and, for a `target/`, no build holds Cargo's locks in it, which
+/// are answered, held. What cannot be read is in use.
 fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, NotCleared> {
     let used = |why: InUse| NotCleared::InUse(why);
     let unread = |why: io::Error| used(InUse::NotKnown(format!("it could not be read: {why}")));
@@ -687,15 +687,41 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
         return Err(used(InUse::Changed));
     }
     let output = at.above.open_dir(&at.name).map_err(unread)?;
-    for name in output.names().map_err(unread)? {
-        if late(&output.stat(&name).map_err(unread)?) {
-            return Err(used(InUse::Changed));
-        }
+    if changed_within(&output, changed_after, changes_within(kind)).map_err(unread)? {
+        return Err(used(InUse::Changed));
     }
     match kind {
         Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
     }
+}
+
+/// **How many folders below an output what a build of its writes is looked for.** A build that
+/// has built before writes in `target/debug/deps`, `.fingerprint` and `incremental`, and touches
+/// neither `target/` nor `target/debug/`. Of another output only what is directly in it is read.
+pub(crate) fn changes_within(kind: Kind) -> usize {
+    match kind {
+        Kind::Target => LOCKS_WITHIN,
+        Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => 1,
+    }
+}
+
+/// Whether anything at most `within` folders below `dir` changed later than `after`.
+fn changed_within(dir: &HeldDirectory, after: i128, within: usize) -> io::Result<bool> {
+    if within == 0 {
+        return Ok(false);
+    }
+    for name in dir.names()? {
+        let stat = dir.stat(&name)?;
+        if stat.ctime_ns.max(stat.mtime_ns) > after
+            || (within > 1
+                && stat.kind == EntryKind::Folder
+                && changed_within(&dir.open_dir(&name)?, after, within - 1)?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The names Cargo gives the locks a build holds in its build folder.

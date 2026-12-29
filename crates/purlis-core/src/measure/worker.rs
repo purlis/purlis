@@ -139,6 +139,8 @@ enum Told {
     /// A clearing took build outputs out of this folder (#8206): its bytes and its run's time
     /// where low disk space caused it.
     Cleared(Folder, Option<(u64, jiff::Timestamp)>),
+    /// Each filesystem is to be read now.
+    ReadDisks,
     /// The filesystem holding this path was read, for a trash deletion.
     Read(PathBuf, io::Result<(u64, u64)>),
 }
@@ -248,6 +250,12 @@ impl Worker {
     ) {
         let pressure = because == crate::sweep::ClearedBecause::Pressure;
         self.tell(Told::Cleared(folder, pressure.then_some((bytes, at))));
+    }
+
+    /// **Reads each filesystem holding folders now**, whatever the windows (D4.2, #8207): while
+    /// every one is hidden nothing is read each minute, and builds go on filling the disk.
+    pub fn read_disks(&self) {
+        self.tell(Told::ReadDisks);
     }
 
     /// Whether the Repos view is open: the pace's 10 min limit is off while it is.
@@ -445,6 +453,9 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     let placed = place(&built, &unplaced);
                     lock(&shared.kept).disks.place(placed);
                     // After each sweep, hidden or not (R-257).
+                    free_due = reread(&built, shared, &mut queue, &mut telling, now);
+                }
+                Told::ReadDisks => {
                     free_due = reread(&built, shared, &mut queue, &mut telling, now);
                 }
                 Told::Dirtied(folder) => queue.dirtied(folder, now),

@@ -196,6 +196,33 @@ fn a_chat_in_a_cleared_folder_is_told_once_at_its_next_turn() {
     };
     let chat_ids = purlis_core::sweep::clearing::run::standing_in(held.root(), &at, &open);
     assert_eq!(chat_ids, [held.chats().id_of(there).expect("its id")]);
+    // Its turn ended and a helper of its own goes on: it is at work there still.
+    let builds = || {
+        let open = crate::sweeper::open_now(
+            &Arc::downgrade(&held),
+            &crate::sweeper::Window(Arc::downgrade(&held)),
+        );
+        let id = held.chats().id_of(there);
+        open.chats.iter().any(|chat| chat.id == id && chat.builds)
+    };
+    held.hooks().board().opened(there, None, None);
+    let stops = |helpers_at_work| {
+        held.hooks().board().reported(&Report {
+            chat: there,
+            event: Event::Stop,
+            conversation: Conversation::Unknown,
+            pid: None,
+            agent: None,
+            detail: Detail {
+                helpers_at_work,
+                ..Detail::default()
+            },
+        });
+    };
+    stops(false);
+    assert!(!builds(), "nothing of its own goes on");
+    stops(true);
+    assert!(builds(), "its helper goes on");
     let cleared = purlis_core::outputscleared::OutputsCleared {
         ws: at.ws,
         repo: at.repo,

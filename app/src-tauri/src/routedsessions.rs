@@ -1977,6 +1977,11 @@ impl SessionHost for RoutedSessions {
         self.here.build_slot_place(number)
     }
 
+    /// This machine's slots too: a pool's chat builds in its runner's folder, never in one here.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        self.here.building_in_a_slot()
+    }
+
     fn ask_who_is_open(&self, said: purlis_core::sweep::sweeper::Said) {
         let pools = self.pools();
         let one = joined(pools.len() + 1, said);

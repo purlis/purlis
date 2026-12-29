@@ -326,17 +326,12 @@ fn record(held: &Held, root: &Path, edit: &HumanEdit) -> Result<(), String> {
 pub(crate) fn line_for(held: &Held, chat: u32) -> Option<String> {
     let id = held.chats().id_of(chat)?;
     let logs = held.hooks().event_log_dir()?;
-    let edits = humanedit::since_last_turn(&logs, &id)
-        .map(|edits| humanedit::announcement(&edits))
-        .unwrap_or_else(|why| {
-            tracing::warn!("purlis: the event log did not read for a turn's human edits ({why})");
-            None
-        });
-    let cleared = outputscleared::since_last_turn(&logs, &id).unwrap_or_else(|why| {
-        tracing::warn!("purlis: the event log did not read for cleared build outputs ({why})");
-        false
-    });
-    let said: Vec<String> = edits
+    let (edits, cleared) = outputscleared::told_since_last_turn(&logs, &id)
+        .inspect_err(|why| {
+            tracing::warn!("purlis: the event log did not read for what a turn is told ({why})");
+        })
+        .ok()?;
+    let said: Vec<String> = humanedit::announcement(&edits)
         .into_iter()
         .chain(cleared.then(|| outputscleared::SAID.to_owned()))
         .collect();

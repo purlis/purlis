@@ -500,7 +500,7 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
                 .upgrade()
                 .and_then(|held| held.hooks().event_log_dir())
                 .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
-            purlis_core::eventlog::read(&logs)
+            purlis_core::eventlog::finishes::turns(&logs)
         }),
         device: Arc::new(|| {
             purlis_core::machine::known_device_id(&purlis_core::machine::config_root()?)
@@ -519,7 +519,8 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
 /// **Who is open in `held`, and which chat stands where** (R-237): `open`'s answer, with each
 /// chat the window holds, one with no program among them. What is not told apart keeps its
 /// folder: a chat still starting is in no list of open chats, so it stands here with no id, and
-/// where the host does not say who builds, every chat does.
+/// where the host does not say who builds, every chat does. A chat whose own background work goes
+/// on after its turn counts as building.
 #[cfg(unix)]
 pub(crate) fn open_now(
     held: &Weak<Held>,
@@ -541,7 +542,15 @@ pub(crate) fn open_now(
         .upgrade()
         .ok_or_else(|| "its session host is gone".to_owned())
         .and_then(|sessions| sessions.building_in_a_slot());
+    // Its turn ended, and a helper or a command of its own goes on: it works there still.
+    let works_on = |number: u32| {
+        let glance = held.board().glance(number);
+        glance.own_work
+            || glance.wakes_on_its_own_work
+            || held.hooks().board().own_work(number).is_some()
+    };
     let builds = |number: Option<u32>| match (&building, number) {
+        (_, Some(number)) if works_on(number) => true,
         (Ok(building), Some(number)) => building.contains(&number),
         (Ok(_), None) => false,
         (Err(_), _) => true,

@@ -14,6 +14,7 @@ use purlis_core::eventlog::Event;
 use purlis_core::measure::Volumes;
 use purlis_core::measure::sizes::Sizes;
 use purlis_core::reposmodel::Pressure;
+use purlis_core::sweep::child::Found;
 use purlis_core::sweep::clearing::run::{Clears, run, standing_in};
 use purlis_core::sweep::clearing::{Consent, OpenNow};
 use purlis_core::sweep::removed::Clocks;
@@ -32,25 +33,33 @@ const FLOOR: u64 = 10;
 
 /// A pass over what a run read: nobody open, the clocks agreed, unless it says otherwise.
 struct Pass {
-    /// The disks, each a folder it is mounted at, with its free and whole GB.
+    /// The disks, each a folder it is mounted at, with its free and whole bytes.
     disks: Vec<(PathBuf, u64, u64)>,
     yes: bool,
     who: OpenNow,
     events: Vec<Event>,
     clocks: Clocks,
     sizes: Sizes,
+    /// The pressure last known.
+    was: Pressure,
+    /// Whether the run read every folder on the disk.
+    whole: bool,
+    elsewhere: Vec<Found>,
 }
 
 impl Pass {
     /// The whole plane on a 1 TB disk with `free` GB free, before or after the yes.
     fn of(bench: &Bench, free: u64, yes: bool) -> Self {
         Self {
-            disks: vec![(bench.plane.clone(), free, 1_000)],
+            disks: vec![(bench.plane.clone(), free * GB, 1_000 * GB)],
             yes,
             who: nobody(),
             events: Vec::new(),
             clocks: Clocks::Agree,
             sizes: Sizes::none(),
+            was: Pressure::Off,
+            whole: true,
+            elsewhere: Vec::new(),
         }
     }
 
@@ -66,14 +75,23 @@ impl Pass {
 
     /// [`Pass::run`], and the chats told of each folder.
     fn told(&self, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
-        let volumes = self
-            .disks
+        let volumes = self.volumes();
+        self.on(&volumes, bench, read, now)
+    }
+
+    fn volumes(&self) -> Volumes {
+        self.disks
             .iter()
             .fold(Volumes::new(), |all, (at, free, size)| {
-                all.disk(at, free * GB, size * GB)
-            });
+                all.disk(at, *free, *size)
+            })
+    }
+
+    /// [`Pass::told`], on the disks `volumes`.
+    fn on(&self, volumes: &Volumes, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
         let yes = Consent::of_a_test();
-        let (did, told) = (RefCell::default(), RefCell::default());
+        let did = RefCell::new(Vec::new());
+        let told = RefCell::new(Vec::new());
         let trash = bench.trash();
         let workspaces: Vec<String> = purlis_core::sweep::sweeper::every_folder(&bench.plane)
             .workspaces()
@@ -87,8 +105,10 @@ impl Pass {
                 ignored: &read.ignored,
                 workspaces: &workspaces,
                 consent: self.yes.then_some(&yes),
-                was: &|_| Pressure::Off,
-                volume: &volumes,
+                was: &|_| self.was.clone(),
+                elsewhere: &self.elsewhere,
+                whole: &|_| self.whole,
+                volume: volumes,
                 trigger: Trigger::Timer,
                 who: &|| self.who.clone(),
                 events: &|| Ok(self.events.clone()),
@@ -332,7 +352,10 @@ fn pressure_clearing_runs_only_on_the_pressured_filesystem() {
 
     // Eight GB free is under the floor of a 1 TB disk, and room enough on a 20 GB one.
     let two = Pass {
-        disks: vec![(bench.plane.clone(), 8, 20), (beta, 8, 1_000)],
+        disks: vec![
+            (bench.plane.clone(), 8 * GB, 20 * GB),
+            (beta, 8 * GB, 1_000 * GB),
+        ],
         ..Pass::of(&bench, 8, false)
     };
     let did = two.run(&bench, &read, now);
@@ -376,6 +399,108 @@ fn a_run_counts_what_waits_in_the_trash_as_free() {
         assert_eq!(did.len(), cleared, "pass {pass}: {did:?}");
     }
     assert_eq!(outputs.iter().filter(|output| output.exists()).count(), 1);
+}
+
+/// An output nothing measured is walked in the trash: 10 bytes short of the stop, one folder is
+/// enough. And what another project of this machine moved to its trash counts too.
+#[test]
+fn a_run_counts_unmeasured_trash_and_another_project_s() {
+    purlis_core::unsteered!();
+    let two = || {
+        let bench = Bench::new(&["one", "two"]);
+        for piece in ["one", "two"] {
+            ahead(&bench.at(piece));
+            std::fs::write(bench.build(piece, "target").join("made.txt"), "0123456789").unwrap();
+        }
+        let outputs = ["one", "two"].map(|piece| bench.at(piece).join("target"));
+        let now = hours_later(&bench, &outputs);
+        (bench, now)
+    };
+    let (bench, now) = two();
+    // Low since it fell under 100 GB, it stops at 105.
+    let short = Pass {
+        disks: vec![(bench.plane.clone(), 105 * GB - 10, 1_000 * GB)],
+        was: Pressure::On { threshold: 100e9 },
+        ..Pass::of(&bench, LOW, true)
+    };
+    assert_eq!(short.run(&bench, &reads(&bench), now).len(), 1);
+
+    let (other, then) = two();
+    let mut floor = Pass::of(&other, FLOOR, false);
+    floor.sizes = other.sizes("one", &[("target", 60 * GB)]);
+    assert_eq!(floor.run(&other, &reads(&other), then).len(), 1);
+    let (bench, now) = two();
+    let read = reads(&bench);
+    let disk = Volumes::new()
+        .disk(&bench.plane, FLOOR * GB, 1_000 * GB)
+        .also(&other.plane, &bench.plane);
+    let elsewhere = vec![Found {
+        state: other.state.clone(),
+        plane: other.plane.clone(),
+        project_state: other.project_state.clone(),
+    }];
+    let beside = Pass {
+        elsewhere,
+        ..Pass::of(&bench, FLOOR, false)
+    };
+    assert_eq!(
+        beside.on(&disk, &bench, &read, now).0,
+        [],
+        "60 GB wait there"
+    );
+    // Without them, it goes on.
+    assert!(
+        !Pass::of(&bench, FLOOR, false)
+            .run(&bench, &read, now)
+            .is_empty()
+    );
+}
+
+/// A build that has built before writes only deep in `target/`: it is in use all the same.
+#[test]
+fn a_run_keeps_a_target_whose_last_build_wrote_only_deep_in_it() {
+    purlis_core::unsteered!();
+    let bench = Bench::built(&["target"]);
+    ahead(&bench.at("one"));
+    let target = bench.at("one").join("target");
+    let now = bench.since_changed(&target, 120);
+    // Ten minutes before the run, by the file's own time.
+    let deep = target.join("debug/deps/made.o");
+    std::fs::write(&deep, "1").unwrap();
+    let ago = std::time::UNIX_EPOCH
+        + std::time::Duration::from_millis(
+            u64::try_from(before(now, 10).as_millisecond()).unwrap(),
+        );
+    let file = std::fs::File::options().write(true).open(&deep).unwrap();
+    file.set_modified(ago).unwrap();
+
+    let did = Pass::of(&bench, FLOOR, true).run(&bench, &reads(&bench), now);
+
+    assert_eq!(did, []);
+    assert!(target.exists());
+}
+
+/// A run of some folders cannot say which comes first: it clears none for low disk space, and
+/// still takes the outputs of one whose commits reached its base, with room on the disk.
+#[test]
+fn a_run_of_some_folders_clears_nothing_for_low_disk() {
+    purlis_core::unsteered!();
+    let (bench, outputs) = both();
+    let now = hours_later(&bench, &outputs);
+    let read = reads(&bench);
+    for free in [LOW, FLOOR] {
+        let some = Pass {
+            whole: false,
+            ..Pass::of(&bench, free, true)
+        };
+        assert_eq!(some.run(&bench, &read, now), [], "{free} GB free");
+    }
+    let some = Pass {
+        whole: false,
+        ..Pass::of(&bench, ROOM, true)
+    };
+    let did = some.run(&bench, &read, now);
+    assert_eq!(did, [("one".to_owned(), ClearedBecause::ReachedBase)]);
 }
 
 /// **R-233**: with *Remove finished* off no folder goes, and a finished one's unused build

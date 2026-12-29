@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 
+use super::changes_within;
 use super::disk::{self, Candidate, Passed, Room};
 use super::order::Rank;
 use super::{
@@ -25,7 +26,10 @@ use super::{
     Records, Sizes, Step, StepKind, TrashPath, Trigger, before, clear, git, takes, unused,
 };
 use crate::measure::{self, Mount, Volume};
-use crate::sweep::{Clearable, LastCommit};
+use crate::sweep::child::Found;
+use crate::sweep::intent::StateRecords;
+use crate::sweep::trash::{self, Places};
+use crate::sweep::{Clearable, LastCommit, Place, PlaceRoot};
 use crate::worktree;
 
 /// **What a pass over the folders a run read is given.**
@@ -37,6 +41,11 @@ pub struct Clears<'a> {
     pub ignored: &'a BTreeMap<Folder, Vec<String>>,
     /// Every workspace of the project: whose marks say what waits in the trash.
     pub workspaces: &'a [String],
+    /// The other projects of this machine, whose trash may wait on the same disks.
+    pub elsewhere: &'a [Found],
+    /// Whether the run read every folder of the project on this device. A run of some folders
+    /// cannot say which comes first, so it clears nothing for low disk space.
+    pub whole: &'a dyn Fn(u64) -> bool,
     /// The person's yes, where they gave it.
     pub consent: Option<&'a Consent>,
     /// The pressure last known of the filesystem on a device.
@@ -176,8 +185,12 @@ fn disks<'a>(with: &Clears<'a>) -> Vec<OnDisk<'a>> {
             let was = (with.was)(mount.device);
             let (free, size) = with.volume.free(&mount.name).ok()?;
             let under = Pressure::next(free, size, &was, with.limits);
-            (size > 0 && (with.consent.is_some() || under == Pressure::Floor))
-                .then_some((mount, was, folders))
+            let may = match under {
+                Pressure::Off => with.consent.is_some(),
+                Pressure::On { .. } => with.consent.is_some() && (with.whole)(mount.device),
+                Pressure::Floor => (with.whole)(mount.device),
+            };
+            (size > 0 && may).then_some((mount, was, folders))
         })
         .collect()
 }
@@ -226,7 +239,7 @@ fn ranked(
             continue;
         }
         // One gone, or that cannot be read, is `clear`'s to refuse: it is not offered.
-        let Ok(changed) = last_changed(&path) else {
+        let Ok(changed) = last_changed(&path, changes_within(kind)) else {
             continue;
         };
         if changed.as_nanosecond() > used_after {
@@ -256,18 +269,18 @@ fn ranked(
     Ok((rank, paths))
 }
 
-/// When the output at `path`, or anything directly in it, last changed: what `clear` reads of it.
-fn last_changed(path: &Path) -> io::Result<Timestamp> {
+/// When the output at `path`, or anything at most `within` folders below it, last changed: what
+/// `clear` reads of it. No link is followed.
+fn last_changed(path: &Path, within: usize) -> io::Result<Timestamp> {
     use std::os::unix::fs::MetadataExt as _;
-    let of = |path: &Path| {
-        let meta = std::fs::symlink_metadata(path)?;
-        let at = |secs: i64, nanos: i64| i128::from(secs) * 1_000_000_000 + i128::from(nanos);
-        let latest = at(meta.ctime(), meta.ctime_nsec()).max(at(meta.mtime(), meta.mtime_nsec()));
-        Timestamp::from_nanosecond(latest).map_err(io::Error::other)
-    };
-    let mut latest = of(path)?;
-    for entry in std::fs::read_dir(path)? {
-        latest = latest.max(of(&entry?.path())?);
+    let meta = std::fs::symlink_metadata(path)?;
+    let at = |secs: i64, nanos: i64| i128::from(secs) * 1_000_000_000 + i128::from(nanos);
+    let latest = at(meta.ctime(), meta.ctime_nsec()).max(at(meta.mtime(), meta.mtime_nsec()));
+    let mut latest = Timestamp::from_nanosecond(latest).map_err(io::Error::other)?;
+    if within > 0 && meta.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            latest = latest.max(last_changed(&entry?.path(), within - 1)?);
+        }
     }
     Ok(latest)
 }
@@ -339,46 +352,93 @@ fn clear_one(
     Some(cleared.bytes)
 }
 
-/// **What waits in the trash, per filesystem** (R-238, C69): read from the marks at each ask. A
-/// removed folder's size is on no line, so its entry is walked, once a pass.
+/// **What waits in the trash, per filesystem** (R-238, C69), of every project on this machine:
+/// read from the marks at each ask. What no line gives a size is walked, once a pass.
 #[derive(Default)]
 struct Waits {
     walked: BTreeMap<ulid::Ulid, u64>,
-    devices: BTreeMap<Folder, Option<u64>>,
+    devices: BTreeMap<(PathBuf, Folder), Option<u64>>,
 }
 
 impl Waits {
     /// The bytes in the trash of the filesystem on `device`, not deleted yet. A mark set aside,
-    /// ended, or that no child will delete frees nothing, and counts for nothing.
+    /// ended, or that no child will delete frees nothing, and counts for nothing. Another
+    /// project's trash that cannot be read is left out; this one's ends the pass.
     fn on(&mut self, with: &Clears<'_>, device: u64) -> io::Result<u64> {
+        let mut bytes = self.of(
+            with,
+            device,
+            with.records,
+            with.workspaces,
+            &with.trash.places,
+        )?;
+        for other in with.elsewhere {
+            let places = Places {
+                plane: &other.plane,
+                state: &other.state,
+                project_state: &other.project_state,
+            };
+            let records = StateRecords::at(&other.state)
+                .with_project(&other.project_state)
+                .with_plane(&other.plane);
+            let every = crate::sweep::sweeper::every_folder(&other.plane);
+            let workspaces: Vec<String> =
+                every.workspaces().into_iter().map(str::to_owned).collect();
+            match self.of(with, device, &records, &workspaces, &places) {
+                Ok(more) => bytes = bytes.saturating_add(more),
+                Err(why) => tracing::debug!(%why, "another project's trash was not read"),
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// [`Waits::on`], of the project whose `records` and `places` these are.
+    fn of(
+        &mut self,
+        with: &Clears<'_>,
+        device: u64,
+        records: &dyn Records,
+        workspaces: &[String],
+        places: &Places<'_>,
+    ) -> io::Result<u64> {
+        let walk = |at: Option<PathBuf>| {
+            at.and_then(|at| trash::size_of(&at, with.limits.manifest_depth))
+                .unwrap_or(0)
+        };
         let mut bytes: u64 = 0;
         let mut seen = BTreeSet::new();
-        for ws in with.workspaces {
-            for mark in with.records.every_mark(ws)? {
+        for ws in workspaces {
+            for mark in records.every_mark(ws)? {
                 if !seen.insert(mark.id) {
                     continue;
                 }
-                let steps = with.records.steps_of(mark.id)?.unwrap_or_default();
+                let steps = records.steps_of(mark.id)?.unwrap_or_default();
                 let Some(entry) = Entry::of(&steps) else {
                     continue;
                 };
                 let on = *self
                     .devices
-                    .entry(mark.folder.clone())
-                    .or_insert_with(|| device_of(with, &mark.folder));
+                    .entry((places.plane.to_owned(), mark.folder.clone()))
+                    .or_insert_with(|| device_of(with, places.plane, &mark.folder));
                 if on != Some(device) || (with.stuck)(mark.id) {
                     continue;
                 }
                 let held = match entry {
-                    Entry::Outputs(bytes) => bytes,
-                    Entry::Folder(place) => *self.walked.entry(mark.id).or_insert_with(|| {
-                        place
-                            .in_places(&with.trash.places)
-                            .and_then(|at| {
-                                super::super::trash::size_of(&at, with.limits.manifest_depth)
+                    Entry::Outputs(Some(bytes)) => bytes,
+                    // Whichever of the project's two trash places it is in.
+                    Entry::Outputs(None) => *self.walked.entry(mark.id).or_insert_with(|| {
+                        [PlaceRoot::State, PlaceRoot::Project]
+                            .into_iter()
+                            .map(|at| {
+                                let path = format!("{}/{}", trash::DIR, mark.id);
+                                walk(Place { at, path }.in_places(places))
                             })
-                            .unwrap_or(0)
+                            .sum()
                     }),
+                    Entry::Folder(place) => *self
+                        .walked
+                        .entry(mark.id)
+                        .or_insert_with(|| walk(place.in_places(places))),
                 };
                 bytes = bytes.saturating_add(held);
             }
@@ -389,10 +449,10 @@ impl Waits {
 
 /// What a mark holds in the trash.
 enum Entry<'a> {
-    /// Build outputs, by their size as last measured.
-    Outputs(u64),
+    /// Build outputs, by their size as last measured; `None` where one was never measured.
+    Outputs(Option<u64>),
     /// A removed folder, where it is.
-    Folder(&'a super::super::Place),
+    Folder(&'a Place),
 }
 
 impl<'a> Entry<'a> {
@@ -408,8 +468,11 @@ impl<'a> Entry<'a> {
         if steps.iter().any(ended) {
             return None;
         }
+        let unmeasured = steps
+            .iter()
+            .any(|step| matches!(step, Step::ClearingEntry { bytes: None, .. }));
         steps.iter().rev().find_map(|step| match step {
-            Step::Cleared { bytes, .. } => Some(Entry::Outputs(*bytes)),
+            Step::Cleared { bytes, .. } => Some(Entry::Outputs((!unmeasured).then_some(*bytes))),
             Step::Moved(moved) => Some(Entry::Folder(&moved.trash)),
             _ => None,
         })
@@ -417,8 +480,8 @@ impl<'a> Entry<'a> {
 }
 
 /// The filesystem `folder` is on, or was: a removed folder's is its nearest folder's above.
-fn device_of(with: &Clears<'_>, folder: &Folder) -> Option<u64> {
-    let path = path_of(with.plane, folder)?;
+fn device_of(with: &Clears<'_>, plane: &Path, folder: &Folder) -> Option<u64> {
+    let path = path_of(plane, folder)?;
     path.ancestors()
         .find_map(|at| with.volume.mount(at).ok())
         .map(|mount| mount.device)

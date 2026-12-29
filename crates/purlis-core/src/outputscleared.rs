@@ -15,6 +15,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::eventlog::Event;
+use crate::humanedit::HumanEdit;
 
 /// The event's kind in the log.
 pub const KIND: &str = "disk.outputs_cleared";
@@ -49,13 +50,20 @@ impl OutputsCleared {
     }
 }
 
-/// **Whether chat `chat` (its id) stood in a folder whose build outputs were cleared since its
-/// last prompt**, as `logs` say it.
-pub fn since_last_turn(logs: &Path, chat: &str) -> io::Result<bool> {
-    let cleared = crate::humanedit::naming_since_last_turn(logs, chat, |event| {
-        OutputsCleared::of(event).filter(|cleared| cleared.chat_ids.iter().any(|id| id == chat))
+/// **What chat `chat` (its id) is told of its folder since its last prompt**: each edit the
+/// operator made there by hand, and whether its build outputs were cleared. One read back of
+/// `logs`, since a chat's hook waits for the answer.
+pub fn told_since_last_turn(logs: &Path, chat: &str) -> io::Result<(Vec<HumanEdit>, bool)> {
+    let names = |ids: &[String]| ids.iter().any(|id| id == chat);
+    let found = crate::humanedit::naming_since_last_turn(logs, chat, |event| {
+        match (HumanEdit::of(event), OutputsCleared::of(event)) {
+            (Some(edit), _) if names(&edit.chat_ids) => Some(Some(edit)),
+            (_, Some(cleared)) if names(&cleared.chat_ids) => Some(None),
+            _ => None,
+        }
     })?;
-    Ok(!cleared.is_empty())
+    let cleared = found.iter().any(Option::is_none);
+    Ok((found.into_iter().flatten().collect(), cleared))
 }
 
 #[cfg(test)]
@@ -85,10 +93,8 @@ mod tests {
             Log::open(&logs, "DEVICE").unwrap(),
             ArgsKey::open(&logs).unwrap(),
         );
-        assert!(
-            !since_last_turn(&logs, CHAT).unwrap(),
-            "nothing was cleared"
-        );
+        let told = |chat: &str| told_since_last_turn(&logs, chat).unwrap();
+        assert_eq!(told(CHAT), (Vec::new(), false), "nothing was cleared");
         let cleared = OutputsCleared {
             ws: "alpha".to_owned(),
             repo: "api".to_owned(),
@@ -104,7 +110,7 @@ mod tests {
                 body: cleared.body(),
             })
             .unwrap();
-        assert!(since_last_turn(&logs, CHAT).unwrap());
-        assert!(!since_last_turn(&logs, "01JDQ8Z2X5M3N4P6Q7R8S9T0VD").unwrap());
+        assert_eq!(told(CHAT), (Vec::new(), true));
+        assert_eq!(told("01JDQ8Z2X5M3N4P6Q7R8S9T0VD"), (Vec::new(), false));
     }
 }
