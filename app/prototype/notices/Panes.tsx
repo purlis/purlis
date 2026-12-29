@@ -80,7 +80,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         >
           <Shape state="needs" alone />
           <span className="n-line-says">{first.short}</span>
-          {mine.length > 1 && <span className="n-line-more">{mine.length - 1} more</span>}
+          {mine.length > 1 && <span className="n-line-more" aria-label={`${mine.length - 1} more`}><span>{mine.length - 1} more</span><span>+{mine.length - 1}</span></span>}
           {first.until !== undefined && <Left until={first.until} says="" />}
           <Button size="sm" data-opens="" onPress={(event) => show(first, event.target.closest(".n-line")!)}>Answer</Button>
           <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => put({ folded: [...all.folded, first.id] })} />

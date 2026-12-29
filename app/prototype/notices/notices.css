@@ -18,12 +18,13 @@
 .n-chat:hover, .n-link:hover { color: var(--text-primary) !important; text-decoration-color: currentColor; }
 .n-ask p[data-warn], .n-trouble { display: flex; gap: 6px; color: var(--text-primary); }
 .n-ask p[data-warn] > .calm-shape, .n-trouble > .calm-shape { margin-block-start: 3px; }
-.n-ask > .n-command { display: block; margin-block: 4px; padding: 7px 8px; border-radius: min(6px, var(--radius-md)); background: var(--terminal-background); color: var(--terminal-foreground); white-space: pre-wrap; user-select: text; }
+.n-ask > .n-command { display: block; margin-block: 4px; padding: 7px 8px; border-radius: min(6px, var(--radius-md)); background: var(--surface-deep); color: var(--terminal-foreground); white-space: pre-wrap; user-select: text; }
 .n-file { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
 .n-file > code { flex: 1 1 0; min-inline-size: 0; color: var(--text-primary); }
 .n-counts { flex: none; font: 12px/18px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .n-rules, .n-details { display: grid; }
 .n-rules > div { display: flex; gap: 8px; }
+.n-ask .n-rules dd { text-wrap: wrap; }
 .n-rules dt { flex: none; inline-size: 96px; color: var(--text-primary); }
 .n-details { margin-block-start: 4px !important; padding-block-start: 8px; border-block-start: 1px solid var(--border-subtle); font-size: 12px; }
 .n-details > div { display: flex; gap: 8px; }
@@ -87,6 +88,13 @@
 html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%, transparent) !important; --main-pressed: color-mix(in srgb, var(--accent-fill) 62%, var(--surface-deep)) !important; }
 .w-window .w-answers > [data-scope="button"]:active, .w-window [data-act][data-pressed] { transition: none !important; }
 
+/* The same word at work: its mark stands in the button's own padding, so nothing is kept for it. */
+[data-act] { position: relative; }
+[data-same] .n-words .n-mark { position: absolute; inset: 0 auto 0 2px; inline-size: 4px; margin: auto 0; }
+[data-same] .n-words .n-mark[data-as="ring"] { inline-size: 8px; block-size: 8px; inset-inline-start: 0; }
+.n-folder { display: grid; }
+.n-folder > .n-file { padding-inline-start: 12px; }
+
 /* ---- The line in a pane --------------------------------------------------------------------------
    Two rows of 17 at most, from the terminal's end. */
 .n-panes { gap: 8px; }
@@ -103,8 +111,11 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-line-says { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .n-line :is(.n-line-more, .n-left) { flex: none; color: var(--text-muted); font-size: 12px; }
 .n-line > [data-scope="button"] { flex: none; }
+.n-line-more > span:last-child { display: none; }
+@container (width < 340px) { .n-line-more > span:first-child { display: none; } .n-line .n-line-more > span:last-child { display: inline; } }
 .n-bell [data-scope="button"] { color: var(--needs-you-base) !important; }
 .n-head-answer { flex: none; }
+.n-head-answer { gap: 4px; }
 .n-head-answer svg { color: var(--needs-you-base); }
 .n-over { position: fixed; z-index: 14; inset: 0 auto auto 0; box-sizing: border-box; inline-size: 320px; max-block-size: calc(100% - 16px); overflow: auto; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-fade 100ms ease-out; }
 .n-over > .n-ask { background: none; }

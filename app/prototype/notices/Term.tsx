@@ -69,7 +69,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
   useLayoutEffect(() => {
     const pane = new Terminal({
       fontFamily: terminalFont(), theme: { ...xtermTheme(looks.current), background: "#00000000" }, ...xtermLook(looks.current, true),
-      fontSize: 13, allowTransparency: true, allowProposedApi: true, scrollback: 2000, cursorBlink: false,
+      fontSize: 13, allowTransparency: true, allowProposedApi: true, scrollback: 2000, overviewRuler: { width: 6 }, cursorBlink: false,
     });
     const fit = new FitAddon();
     pane.loadAddon(fit);
@@ -83,8 +83,8 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       const now = `${pane.cols}x${pane.rows}`;
       if (now === drawn) return;
       drawn = now;
-      pane.reset();
-      pane.write(page(program, pane.cols, pane.rows));
+      // In the stream, not `reset()`: a page still being read would be drawn after that.
+      pane.write(`\x1bc${page(program, pane.cols, pane.rows)}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();

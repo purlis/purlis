@@ -112,6 +112,8 @@ export function AskCard({ ask, answered, close, bare }: CardProps) {
   // The place goes back to the button that asked once more.
   const cancel = () => { setSure(false); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("[data-yes]")?.focus()); };
   const brief = ask.brief !== undefined && opened !== undefined;
+  // Its answers are under the changes then: one place, one main button.
+  const reading = all.shows?.ask === ask.id;
   return (
     <article ref={box} className="n-ask" data-kind={ask.kind} data-bare={bare || undefined} data-ask={ask.id} aria-label={ask.short}>
       <div className="n-q">
@@ -131,16 +133,16 @@ export function AskCard({ ask, answered, close, bare }: CardProps) {
       {ask.facts?.map((one) => (opened && one.says.startsWith("You haven't") ? null : <p key={one.says} data-warn={one.warn || undefined}>{one.warn && <Shape state="stuck" alone />}<span><Rich text={one.says} /></span></p>))}
       {ask.command && <code className="n-command">{ask.command}</code>}
       {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
-      {!small && shownFiles.map((one) => <FileLine key={one.path} file={one} />)}
+      {!small && <Files files={shownFiles} />}
       {small && files.map((one) => <div key={one.path} className="n-small"><FileLine file={one} /><Lines lines={one.lines} /></div>)}
       {files.length > shownFiles.length && <p>{files.length - shownFiles.length} more CI files</p>}
       {ask.kind === "push" && !small && (ask.others?.length ?? 0) > 0 && <p>{ask.others!.length} other files differ from <code>main</code> too.</p>}
       {ask.quote && <Quote text={ask.quote} is={ask.kind === "merge" ? "Title, as written" : "Message, from the chat"} />}
       {ask.signIn && <p data-warn=""><Shape state="stuck" alone /><span>It needs your sign-in that allows CI files, and that is not made yet.</span></p>}
-      {opened && !brief && <p className="n-by">Opened at {opened.at}.{ask.kind === "push" && switches.flow === "b" && " There is no undo."}</p>}
+      {opened && !brief && <p className="n-by">{reading ? "You are reading its changes. The answers are under them." : `Opened at ${opened.at}.${ask.kind === "push" && switches.flow === "b" ? " There is no undo." : ""}`}</p>}
       {brief && <div className="n-brief">{ask.brief!.map((one, at) => <p key={at}>{one || "\u00a0"}</p>)}</div>}
       {ask.brief && !opened && <p>Its brief: {ask.brief.length} lines.</p>}
-      <OneAtATime>
+      {!reading && <OneAtATime>
         <div className="n-foot">
           {why && <Trouble says={why} />}
           {sure ? <OnceMore ask={ask} answered={done} refused={refused} cancel={cancel} /> : ask.kind === "question" ? (
@@ -165,7 +167,7 @@ export function AskCard({ ask, answered, close, bare }: CardProps) {
             <div className="w-answers">
               {ask.signIn && <Act variant="primary" says="Allow CI files" working="Opening the forge" work={async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); }} />}
               {(ask.files ?? ask.others) && !small && (
-                <Act variant="secondary" data-yes={waits || undefined} says="View changes" working="Reading them" work={() => { setWhy(undefined); return openView(ask, "changes"); }} />
+                <Act variant="secondary" data-yes={waits || undefined} says="View changes" working="Reading" work={() => { setWhy(undefined); return openView(ask, "changes"); }} />
               )}
               {ask.brief && !opened && <Act variant="secondary" says="Read the brief" work={() => put((was) => ({ opened: { ...was.opened, [ask.id]: { at: clock(), lines: 1 } } }))} />}
               {yes && !waits && !ask.signIn && (again
@@ -188,7 +190,7 @@ export function AskCard({ ask, answered, close, bare }: CardProps) {
             </div>
           )}
         </div>
-      </OneAtATime>
+      </OneAtATime>}
       {details && <dl className="n-details">{ask.details!.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
     </article>
   );
@@ -200,6 +202,12 @@ function Quote({ text, is }: { text: string; is: string }) {
   return <p>{is}: “{text}”</p>;
 }
 const Counts = ({ file }: { file: FileChange }) => <span className="n-counts"><span>+{file.plus}</span> <span>−{file.minus}</span></span>;
+/** Files of one folder say it once, so each name is a row of its own. */
+function Files({ files }: { files: readonly FileChange[] }) {
+  const folder = files[0]?.path.replace(/[^/]+$/, "");
+  if (files.length < 2 || !files.every((one) => one.path.replace(/[^/]+$/, "") === folder)) return files.map((one) => <FileLine key={one.path} file={one} />);
+  return <div className="n-folder"><p><code>{folder}</code></p>{files.map((one) => <FileLine key={one.path} file={{ ...one, path: one.path.slice(folder.length) }} />)}</div>;
+}
 const FileLine = ({ file }: { file: FileChange }) => <p className="n-file"><code><Breaks text={file.path} /></code> <Counts file={file} /></p>;
 export function Lines({ lines }: { lines: readonly string[] }) {
   return (
@@ -260,7 +268,7 @@ export function Changes({ ask, answered }: { ask: Ask; answered: CardProps["answ
               {straight && opened && <p className="n-again">Pushes {files.length} CI files and {others.length} others to <code>{into}</code> on {ask.where}. There is no undo.</p>}
               <div className="w-answers">
                 {opened === undefined
-                  ? <Act variant="secondary" says="Open the new changes" working="Reading them" work={() => { setWhy(undefined); return openView(ask, "changes"); }} />
+                  ? <Act variant="secondary" says="Open the new changes" working="Reading" work={() => { setWhy(undefined); return openView(ask, "changes"); }} />
                   : ask.signIn ? <span className="n-by">Push waits for your sign-in that allows CI files.</span>
                   : straight ? <Act variant={yes.variant} says={yes.says} working={yes.working} onRefused={refused} work={async () => { setWhy(undefined); const one = await perform(ask); if (one) return one; done(yes.done); }} />
                   : <Button variant={yes.variant} onPress={() => { put((was) => ({ presses: was.presses + 1 })); setWhy(undefined); setSure(true); }}>{`${yes.says}…`}</Button>}

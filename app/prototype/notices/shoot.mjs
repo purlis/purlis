@@ -25,7 +25,7 @@ try {
     await page.setViewportSize({ width, height });
     await page.mouse.move(1, height - 1);
     await page.goto(`http://window.invalid/notices.html?${new URLSearchParams(asked)}`);
-    await page.waitForFunction(() => document.querySelector(".w-window"), undefined, { timeout: 25_000 });
+    await page.waitForFunction(() => document.querySelector(".w-window"), undefined, { timeout: 25_000 }).catch((error) => { console.log(page.troubles); throw error; });
     await page.waitForTimeout(500);
     try {
       for (const step of steps) {

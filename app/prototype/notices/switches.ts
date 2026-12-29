@@ -13,7 +13,7 @@ export const DEFS = {
   again: { says: "Moves", on: ["hand"], options: { each: "at each arrival, to try it", rule: "at most every 5 min (decided)" } },
   save: { says: "Not saved", on: ["hand", "settings"], options: { quiet: "grey, the hand counts it", red: "red, as in version D" } },
   count: { says: "Number", on: ["hand"], options: { true: "the true number", nine: "9+" } },
-  views: { says: "Views", on: ["inbox"], options: { three: "three: Asks, Updates, Notices", two: "two: setup inside Updates" } },
+  views: { says: "Views", on: ["hand"], options: { three: "three: Asks, Updates, Notices", two: "two: setup inside Updates" } },
   program: { says: "Terminal", on: ["line"], options: { editor: "an editor", diff: "a diff", prompt: "a permission prompt", fresh: "a new chat", shell: "a shell, no foot" } },
   line: { says: "In a pane", on: ["line"], options: { float: "a floating line", none: "nothing", today: "today: a strip above the terminal" } },
   allow: { says: "A permission", on: ["line"], options: { without: "without the line (decided)", with: "with the line" } },
@@ -28,8 +28,10 @@ export const DEFS = {
 } satisfies Record<string, Def>;
 export type Key = keyof typeof DEFS;
 const asked = new URLSearchParams(location.search);
+/** Keys that are numbers come in their own order, so these are named. */
+const FIRST: Record<string, string> = { card: "ci2", waiting: "5", width: "280" };
 export const switches = Object.fromEntries(
-  Object.entries(DEFS).map(([key, def]) => [key, asked.get(key) ?? (key === "card" ? "ci2" : Object.keys(def.options)[0])]),
+  Object.entries(DEFS).map(([key, def]) => [key, asked.get(key) ?? (FIRST[key] ?? Object.keys(def.options)[0])]),
 ) as Record<Key, string>;
 export const stopOf = (): Stop => (Object.keys(STOPS) as Stop[]).find((one) => one === asked.get("stop")) ?? "hand";
 export function keep(key: string, value: string) {

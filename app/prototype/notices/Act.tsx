@@ -88,14 +88,14 @@ export function Act({ says, working = says, work, onRefused, after, onPhase, cou
     <Button
       {...rest}
       icon={icon && (phase === "marked" ? <Busy /> : icon)}
-      data-act="" data-phase={phase} aria-busy={phase !== "rest" || undefined}
+      data-act="" data-same={working === says || undefined} data-phase={phase} aria-busy={phase !== "rest" || undefined}
       unavailable={unavailable || (together.busy && phase === "rest")}
       onPress={() => void press()}
     >
       <span className="n-words">
         <span>{phase === "marked" && !icon && <Busy />}{said}</span>
         <span aria-hidden="true" data-kept={says} />
-        <span aria-hidden="true" data-kept={working} data-marked={!icon || undefined} />
+        <span aria-hidden="true" data-kept={working} data-marked={(!icon && working !== says) || undefined} />
       </span>
     </Button>
   );

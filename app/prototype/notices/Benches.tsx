@@ -55,14 +55,14 @@ export function Hands() {
 function Column({ views, says }: { views: "three" | "two"; says: string }) {
   const s = useAll();
   const all = useQ();
-  const [on, setOn] = useState("asks");
+  const [on, setOn] = useState("updates");
   const list = [["asks", "Asks", Hand], ["updates", "Updates", Bell], ...(views === "three" ? [["notices", "Notices", TriangleAlert]] : [])] as [string, string, typeof Hand][];
   const waits = inScope(all, s, "project").length;
   return (
     <div className="n-column">
       <Says><b>{says}</b></Says>
       <div>
-        <section className="w-view" aria-label={`${says}: ${on}`}>{on === "asks" ? <Asks /> : on === "updates" && views === "two" ? <UpdatesWithSetup /> : <ViewIn side="right" id={on} low={false} />}</section>
+        {on === "asks" || (on === "updates" && views === "two") ? <section className="w-view" aria-label={`${says}: ${on}`}>{on === "asks" ? <Asks /> : <UpdatesWithSetup />}</section> : <ViewIn key={on} side="right" id={on} low={false} />}
         <nav className="w-bar" aria-label={says}>{list.map(([id, name, Drawn]) => <span key={id} className="w-view-icon" data-on={on === id || undefined}><Icon aria-label={id === "asks" && waits ? `${name}, ${waits}` : name} aria-pressed={on === id} icon={<Drawn aria-hidden="true" />} onPress={() => setOn(id)} /></span>)}</nav>
       </div>
     </div>

@@ -1,5 +1,6 @@
 // PROTOTYPE (#10907), throwaway: never merged. Notices, asks, loading buttons and tooltips, inside
 // version D of the whole window. README.md says what to look at.
+import "../../.storybook/handed";
 import "../../src/styles.css";
 import "../calm/calm.css";
 import "../whole/whole.css";
@@ -65,7 +66,7 @@ function setStop(stop: Stop) {
     set((s) => ({ chats, tabs: [{ id: "lined", project: 0, ws: wsOf(s), tree, focus: a }, ...s.tabs.filter((one) => one.id !== "lined")], front: { ...s.front, [`0/${wsOf(s)}`]: "lined" }, asks: [] }));
   } else {
     set((s) => ({ tabs: s.tabs.filter((one) => one.id !== "lined"), asks: [] }));
-    fill(stop === "asks" ? 0 : stop === "settings" ? 0 : Number(stop === "hand" || stop === "inbox" ? switches.waiting : 1));
+    fill(stop === "asks" ? 0 : stop === "settings" ? 0 : Number(stop === "hand" || stop === "inbox" ? switches.waiting : 5));
   }
 }
 setStop(stopOf());
@@ -225,7 +226,7 @@ function App() {
           <>
             <Title />
             <div className="w-body" key={`${switches.mark}${switches.after}`}>
-              <Bar side="left" />{stop !== "asks" && <Side side="left" />}<Main stop={stop} />{stop !== "asks" && stop !== "inbox" && <Side side="right" />}<Bar side="right" />
+              <Bar side="left" />{stop !== "asks" && <Side side="left" />}<Main stop={stop} />{stop !== "asks" && stop !== "inbox" && <Side side="right" />}{stop !== "asks" && stop !== "inbox" && <Bar side="right" />}
             </div>
             <footer className="w-status" aria-label="Status"><span>{Object.values(get().chats).filter((one) => one.project === 0 && one.state === "working").length} running in {PROJECTS[0]}</span></footer>
             <Announcer />
