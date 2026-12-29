@@ -3216,6 +3216,37 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
     }
 }
 
+/// How `record`'s dispatch ends with its persona chat's report: `outcome` and `text` are the
+/// report's, and `changed` is what it says changed, where it says.
+pub fn ended_reporting(
+    record: &Record,
+    outcome: Outcome,
+    text: &str,
+    changed: Option<&str>,
+    usage: Option<Usage>,
+) -> Ending {
+    Ending {
+        report: Some(Report {
+            outcome,
+            text: text.to_owned(),
+            // What it says changed is the chat's own words, kept as said (#1452). The branch
+            // is the one the app cut for it (#1453), from this record and never from the
+            // report.
+            changed: Changed {
+                said: changed.map(str::to_owned),
+                branch: record
+                    .place
+                    .worktree
+                    .as_ref()
+                    .and_then(|tree| tree.branch.clone()),
+                ..Changed::default()
+            },
+            rest: Default::default(),
+        }),
+        usage,
+    }
+}
+
 /// **When the record `file` holds is aged from**, for [`crate::retention`] to collect it 30
 /// days after (#1556), or `None` where it is one a chat in `live` asked for or worked on,
 /// which is kept however old. Matched as [`same_chat`] matches: by the chat's ULID, so a chat

@@ -467,3 +467,11 @@
 {"reply":{"re":299,"ok":"done"}}
 {"call":{"id":300,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"chats":[],"gone":[7]}}}
 {"reply":{"re":300,"ok":{"home_holds":{"unattended":[3]}}}}
+{"call":{"id":301,"command":"open_at_home","path":"/home/dev/ledger"}}
+{"reply":{"re":301,"ok":{"at_home":{"project":"01J9PRJCT00000000000000000","path":"/home/dev/ledger","stands":{"asks":{"digest":"ab12","first":true,"contributes":{"grants":{"ops":"{\"gh\":\"\"}"}}}}}}}}
+{"call":{"id":302,"command":"open_at_home","path":"/home/dev/ledger","approving":"ab12"}}
+{"reply":{"re":302,"ok":{"at_home":{"project":"01J9PRJCT00000000000000000","path":"/home/dev/ledger","stands":"open"}}}}
+{"call":{"id":303,"command":"home_projects"}}
+{"reply":{"re":303,"ok":{"home_projects":[{"project":"01J9PRJCT00000000000000000","path":"/home/dev/ledger","stands":{"closed":{"why":"it is not there"}}}]}}}
+{"call":{"id":304,"command":"leave_home","path":"/home/dev/ledger"}}
+{"reply":{"re":304,"ok":"done"}}

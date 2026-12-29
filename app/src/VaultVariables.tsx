@@ -124,6 +124,7 @@ function VariableRow({
   const kept = one.held === "keyring";
   const [changing, setChanging] = useState(false);
   const [filled, setFilled] = useState(false);
+  const [storing, setStoring] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const change = useRef<HTMLButtonElement>(null);
   /** Where the keyboard goes once the row is drawn again. */
@@ -146,8 +147,12 @@ function VariableRow({
     const token = box.current?.value ?? "";
     if (token === "" || busy) return;
     if (box.current) box.current.value = "";
-    setFilled(false);
-    if (await onStore(one.variable, token)) {
+    setStoring(true);
+    const kept = await onStore(one.variable, token).finally(() => {
+      setStoring(false);
+      setFilled(false);
+    });
+    if (kept) {
       next.current = "change";
       setChanging(false);
     }
@@ -180,7 +185,9 @@ function VariableRow({
             }}
           />
           <Button
-            isDisabled={busy || !filled}
+            pending={storing}
+            unavailable={busy}
+            isDisabled={!filled}
             onPress={() => void store()}
             aria-label={`Store the token for ${name}`}
           >
@@ -191,7 +198,7 @@ function VariableRow({
         <Button
           ref={change}
           size="sm"
-          isDisabled={busy}
+          unavailable={busy}
           onPress={() => {
             next.current = "box";
             setChanging(true);

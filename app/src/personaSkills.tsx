@@ -91,7 +91,6 @@ export function PersonaSkillAdd({
         type="submit"
         isDisabled={readOnly !== undefined || written.trim() === ""}
         pending={busy}
-        pendingSays="Adding…"
       >
         Add
       </Button>

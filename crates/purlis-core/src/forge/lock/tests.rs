@@ -86,6 +86,7 @@ fn the_person_alone() -> Protection {
         classic: vec![],
         sign_in_can_bypass: None,
         checks_bypassed: Vec::new(),
+        checks_bypass_unsaid: Vec::new(),
         ci: None,
         roles_only: false,
         unread_group_rules: None,

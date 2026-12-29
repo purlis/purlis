@@ -590,7 +590,8 @@ export function unconfirmedClones(plane: PlaneId): LiveSetting {
                         <Button
                           size="sm"
                           aria-label={`Confirm ${clone.folder}`}
-                          isDisabled={asking !== undefined}
+                          pending={asking?.folder === clone.folder}
+                          unavailable={asking !== undefined}
                           onPress={() => void confirm(clone)}
                         >
                           Confirm
