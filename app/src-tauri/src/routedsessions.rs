@@ -2292,6 +2292,10 @@ impl SessionHost for RoutedSessions {
         all.into_iter().collect()
     }
 
+    fn out_of_reach(&self, id: u32) -> bool {
+        self.host_of(id).is_some_and(|host| host.out_of_reach(id))
+    }
+
     fn runners_down(&self) -> Vec<crate::reconnecting::RunnerLinkDown> {
         let mut down: Vec<_> = self
             .named_pools()

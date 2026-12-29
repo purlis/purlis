@@ -5,8 +5,8 @@
 //! prints and Pool setup's status bar shows: the pool's state, the cause, the attempt, the next
 //! try, the last link's step times and the measured round trip.
 //!
-//! **Read from the kept link, never from a log** ([`purlis_session_protocol::hostlink::Status`]):
-//! the window holds each pool's link and answers from it, to a chat over the hook socket and to
+//! **Read from the links, never from a log** ([`purlis_session_protocol::hostlink::Status`]): the
+//! window answers from the links it keeps and from those its chats run over (#10915), to a chat over the hook socket and to
 //! the person's terminal over the window line. A chat may ask: it is a read, and it carries
 //! nothing a chat should not see.
 //!
@@ -40,7 +40,7 @@ pub enum State {
     KeyChanged,
     /// The runner is gone: removed outside purlis.
     RunnerGone,
-    /// Nothing in the window holds a link to it now: no chat or check runs there.
+    /// No link to it is open now, the window's or its chats': no chat or check runs there.
     NotLinked,
 }
 

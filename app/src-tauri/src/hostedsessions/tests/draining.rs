@@ -1203,36 +1203,28 @@ fn a_browser_on_a_runner_that_began_to_drain_during_the_put_back_is_taken_back_a
     }
 }
 
-/// **A link opened over an earlier window link is never answered as open** (#8506, #2007): after
-/// the window's host started again, a browser on a draining runner is not driven or ended over a
-/// link that leads nowhere, which the window's browsers would otherwise take before dialling.
+/// **A link that ended with the window's earlier host is never answered as open** (#8506, #2007):
+/// after that host started again, a browser on a draining runner is not driven or ended over a
+/// link that leads nowhere, which the window's browsers would otherwise take before dialling. One
+/// whose host ran on is open still (#10915).
 #[test]
-fn a_link_opened_over_an_earlier_window_link_is_not_answered_as_open() {
+fn a_link_that_ended_with_the_windows_earlier_host_is_not_answered_as_open() {
     let runtime = a_runtime();
     let pool = Pool::on(&runtime);
     let (_dir, root) = a_project();
     let to_it = pool.connection.to_a_pool("builds");
-    to_it
+    let link = to_it
         .of_project(&root, Duration::from_secs(5))
         .expect("the pool's runner is reached");
-    assert_eq!(to_it.links_open(&root).len(), 1);
 
-    let again = Arc::new(
-        runtime
-            .block_on(a_link_to(pool.desktop_host.clone(), || {}))
-            .expect("the window speaks to its host again"),
-    );
-    let dial: Dial = Arc::new({
-        let (handle, host) = (pool.handle.clone(), pool.desktop_host.clone());
-        move |within, naming| open_within(&handle, within, a_named_link_to(host.clone(), naming))
-    });
-    pool.connection.ready(again, dial);
+    the_windows_link_is_made_again(&pool, &runtime);
+    let open: Vec<u64> = to_it.links_open(&root).iter().map(|one| one.id).collect();
+    assert_eq!(open, [link.id], "its host ran on");
 
-    assert_eq!(
-        to_it.links_open(&root).len(),
-        0,
-        "none opened over the window's earlier link"
-    );
+    link.client.end_link();
+    until("the link has ended", || link.has_ended());
+    the_windows_link_is_made_again(&pool, &runtime);
+    assert_eq!(to_it.links_open(&root).len(), 0, "it ended with its host");
 }
 
 /// The project's chats on a restarted `window`, as the app routes them once every workspace moved
@@ -4840,4 +4832,270 @@ fn a_link_its_host_let_go_of_is_dialled_anew_as_the_project_is_held_again() {
 
     assert_ne!(again.id, first.id);
     assert!(!again.has_ended());
+}
+
+/// Opens a view of chat `id`, as its pane does: the host's refusal is the answer.
+fn shown(sessions: &dyn SessionHost, id: u32) -> Result<(), String> {
+    sessions.watch_drawn(id, Box::new(|_| {}), 100).map(|_| ())
+}
+
+/// The window's own link to its host is made again, the host having run on: the links it relays
+/// to a pool's runner are open all the while.
+fn the_windows_link_is_made_again(pool: &Pool, runtime: &tokio::runtime::Runtime) {
+    let again = runtime
+        .block_on(a_link_to(pool.desktop_host.clone(), || {}))
+        .expect("the window speaks to its host again");
+    let dial: Dial = Arc::new({
+        let (handle, host) = (pool.handle.clone(), pool.desktop_host.clone());
+        move |within, naming| open_within(&handle, within, a_named_link_to(host.clone(), naming))
+    });
+    pool.connection.ready(Arc::new(again), dial);
+}
+
+/// **A window started again shows each remote chat's screen** (#10915), one on a runner that
+/// drains among them, and so does a chat it starts after that.
+#[test]
+fn a_window_started_again_shows_every_remote_chats_screen() {
+    let runtime = a_runtime();
+    for follows in [false, true] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        let before = started(&restarted(&pool, &pool.connection, &root)).expect("it starts");
+        if follows {
+            pool.follows();
+        }
+
+        let window = pool.window_restarts(&runtime);
+        let sessions = restarted(&pool, &window, &root);
+        until("the chat is found", || {
+            sessions.left_running_in(before, None)
+        });
+        sessions.reattach(before, &|_| {}).expect("taken back");
+        sessions.close_what_was_not_reattached();
+        let since = started(&sessions).expect("it starts");
+
+        assert_eq!(
+            [shown(&sessions, before), shown(&sessions, since)],
+            [Ok(()), Ok(())],
+            "the pool followed an update: {follows}"
+        );
+    }
+}
+
+/// **A remote chat's pane asks the runner it runs on after the window's own link is made again**
+/// (#10915): its host ran on, so the link to the runner is open still, and the pool's name may
+/// reach another runner by now. A chat started after that shows its screen too, and the end of
+/// the one before is still heard.
+#[test]
+fn a_remote_chat_shows_its_screen_after_the_windows_own_link_is_made_again() {
+    let runtime = a_runtime();
+    for follows in [false, true] {
+        let pool = Pool::on(&runtime);
+        let (_dir, root) = a_project();
+        let sessions = restarted(&pool, &pool.connection, &root);
+        let ended = Arc::new(Mutex::new(Vec::new()));
+        sessions.when_one_ends({
+            let ended = Arc::clone(&ended);
+            Arc::new(move |id, _| ended.lock().unwrap().push(id))
+        });
+        let before = started(&sessions).expect("it starts");
+        if follows {
+            pool.follows();
+        }
+
+        the_windows_link_is_made_again(&pool, &runtime);
+
+        let said = format!("the pool followed an update: {follows}");
+        assert_eq!(shown(&sessions, before), Ok(()), "{said}");
+        let since = started(&sessions).expect("it starts");
+        assert_eq!(
+            [shown(&sessions, before), shown(&sessions, since)],
+            [Ok(()), Ok(())],
+            "{said}, once another started"
+        );
+        pool.old.last().ends(Exit::Code(0));
+        until("an end on its runner is heard", || {
+            !ended.lock().unwrap().is_empty()
+        });
+    }
+}
+
+/// **A chat shows its screen though its link ended and the pool's name reaches another runner now**
+/// (#10915): its runner is reached by its own name, and what is typed goes there too.
+#[test]
+fn a_chat_on_the_runner_the_pool_left_shows_its_screen_after_its_link_ended() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = restarted(&pool, &pool.connection, &root);
+    let chat = started(&sessions).expect("it starts");
+    assert!(!sessions.out_of_reach(chat), "its link is open");
+    pool.follows();
+    the_host_lets_the_link_go(&pool.connection, &root);
+
+    assert_eq!(shown(&sessions, chat), Ok(()));
+    assert_eq!(sessions.input(chat, b"hello\n"), Ok(()));
+    assert!(sessions.out_of_reach(chat), "its hooks come over no link");
+}
+
+/// **A pane that can't reach its chat's runner says which pool, and that the link ended**
+/// (#10915): never the words of another runner's host, which holds no such program.
+#[test]
+fn a_pane_whose_runner_is_not_reached_names_the_pool_and_the_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = restarted(&pool, &pool.connection, &root);
+    let chat = started(&sessions).expect("it starts");
+    pool.follows();
+    the_host_lets_the_link_go(&pool.connection, &root);
+    // The old runner is reached by no name any more.
+    let reaches = lock(&pool.connection.relayed).clone().expect("it relays");
+    let only_the_pool: RelayedDial = Arc::new(move |within, naming, named: &str| {
+        if named.contains('/') {
+            return Err("no such runner".to_owned());
+        }
+        reaches(within, naming, named)
+    });
+    *lock(&pool.connection.relayed) = Some(only_the_pool);
+
+    let why = shown(&sessions, chat).expect_err("its runner is not reached");
+
+    assert!(
+        why.contains("pool builds's runner") && why.contains("link") && why.contains("ended"),
+        "{why}"
+    );
+    assert!(!why.contains("holds no program"), "{why}");
+}
+
+/// **A pane refused while its runner's link is down names the pool and says the link is down**
+/// (#10915), whatever the host's words are.
+#[test]
+fn a_pane_refused_while_the_link_is_down_names_the_pool_and_the_link() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = restarted(&pool, &pool.connection, &root);
+    let chat = started(&sessions).expect("it starts");
+    let link = the_link_to_builds(&pool, &root);
+    link.call(Command::Close {
+        program: pool_program(&sessions, chat, &link, &root),
+    })
+    .expect("closed there, so a view of it is refused");
+    link.shared.runner_down.store(true, Ordering::SeqCst);
+
+    let why = shown(&sessions, chat).expect_err("refused");
+
+    assert!(
+        why.contains("pool builds") && why.contains("is down"),
+        "{why}"
+    );
+}
+
+/// **A chat whose runner's host started again without it is told it ended** (#10915), though the
+/// relay kept the window's link up: it is not shown as working for ever, with a pane that says the
+/// host holds no program. One the new host runs goes on.
+#[test]
+fn a_chat_its_runners_host_forgot_as_it_started_again_is_told_it_ended() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let sessions = restarted(&pool, &pool.connection, &root);
+    let ended = Arc::new(Mutex::new(Vec::new()));
+    sessions.when_one_ends({
+        let ended = Arc::clone(&ended);
+        Arc::new(move |id, _| ended.lock().unwrap().push(id))
+    });
+    let chat = started(&sessions).expect("it starts");
+    let link = the_link_to_builds(&pool, &root);
+
+    pool.old_runner_starts_again();
+
+    until("its end is told", || *ended.lock().unwrap() == [chat]);
+    assert!(sessions.lost_with_its_host(chat));
+    assert_eq!(the_link_to_builds(&pool, &root).id, link.id, "one link");
+    let since = started(&sessions).expect("it starts on the host that came back");
+    assert_eq!(shown(&sessions, since), Ok(()));
+    assert_eq!(*ended.lock().unwrap(), [chat], "the new one runs on");
+}
+
+/// The project at `root`'s own link to pool `builds`, open now.
+fn the_link_to_builds(pool: &Pool, root: &Path) -> Arc<HostLink> {
+    pool.connection
+        .to_a_pool("builds")
+        .held_link_of(root)
+        .expect("open")
+}
+
+/// The id of the one program the host at the other end of `link` runs for the project.
+fn pool_program(sessions: &dyn SessionHost, chat: u32, link: &HostLink, root: &Path) -> String {
+    assert!(sessions.running().contains(&chat));
+    let project = purlis_core::scaffold::planefile::id_to_hold_by(root).expect("its id");
+    match link.call(Command::ProgramsOf { project }) {
+        Ok(Answer::Programs(programs)) => {
+            programs
+                .into_iter()
+                .find(|one| one.number == chat)
+                .expect("it runs there")
+                .program
+        }
+        other => panic!("its programs, not {other:?}"),
+    }
+}
+
+/// **A chat listed on one runner is not taken back over a link that reaches another** (#10915):
+/// it is looked for again on its own runner, and shows its screen.
+#[test]
+fn a_chat_listed_before_its_link_moved_is_taken_back_on_its_own_runner() {
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let chat = started(&restarted(&pool, &pool.connection, &root)).expect("it starts");
+    let window = pool.window_restarts(&runtime);
+    let sessions = restarted(&pool, &window, &root);
+    until("the chat is found", || sessions.left_running_in(chat, None));
+    pool.follows();
+    the_host_lets_the_link_go(&window, &root);
+
+    assert!(
+        sessions.reattach(chat, &|_| {}).is_err(),
+        "not over a link to the pool's runner now"
+    );
+    until("it is found on its own runner", || {
+        sessions.left_running_in(chat, None)
+    });
+    assert_eq!(sessions.reattach(chat, &|_| {}), Ok(chat));
+    assert_eq!(shown(&sessions, chat), Ok(()));
+}
+
+/// **A pool's status counts the links its chats run over** (#10915): the window's host keeps
+/// them, so the window's own kept links never hold one.
+#[test]
+fn a_pool_a_chat_runs_on_is_linked_in_its_status_until_the_link_is_down() {
+    use purlis_core::poolstatus::State;
+    let runtime = a_runtime();
+    let pool = Pool::on(&runtime);
+    let (_dir, root) = a_project();
+    let kept = crate::poolstatus::Kept::default();
+    kept.with_the_chats_links_of(&pool.connection);
+    let state = || kept.standing("builds").expect("a pool's name").state;
+    assert_eq!(state(), State::NotLinked);
+
+    let sessions = restarted(&pool, &pool.connection, &root);
+    started(&sessions).expect("it starts");
+    assert_eq!(state(), State::Linked);
+
+    // Another project's link is up all the while: the chats on this one hear nothing.
+    let (_other_dir, other) = a_project();
+    started(&restarted(&pool, &pool.connection, &other)).expect("it starts");
+    let link = the_link_to_builds(&pool, &root);
+    link.shared.runner_down.store(true, Ordering::SeqCst);
+    assert_eq!(state(), State::Unreachable);
+    link.shared.runner_gave_up.store(true, Ordering::SeqCst);
+    assert_eq!(state(), State::Refused, "it tries no more");
+
+    the_host_lets_the_link_go(&pool.connection, &root);
+    assert_eq!(state(), State::Linked, "the other project's");
+    the_host_lets_the_link_go(&pool.connection, &other);
+    assert_eq!(state(), State::NotLinked);
 }

@@ -461,3 +461,46 @@ fn a_follow_up_while_the_runner_s_link_is_down_says_so() {
         "both are kept"
     );
 }
+
+/// **A follow-up is not listed as delivered while its task's runner can't be reached** (#10915),
+/// though the link was up as it was sent; one the task has is.
+#[test]
+fn a_follow_up_sent_before_the_link_went_is_not_listed_as_delivered_while_it_is_down() {
+    let (_plane, host, _planes, id, held, steward, task) = a_task_of_a_chat_here_on_a_runner();
+    handed_on_the_runner(&held, &id, task);
+    assert_eq!(
+        not_handed(asks(&held, &id, steward, tell(task, "Then stop."))),
+        None
+    );
+    let listed = || {
+        let records = crate::dispatched::records(&held, steward);
+        dispatchtalk::records_text(&records).expect("listed")
+    };
+    assert!(listed().contains("delivered"), "{}", listed());
+
+    host.link_down(&[task]);
+    let down = listed();
+    assert!(
+        !down.contains("delivered") && down.contains(POOL) && down.contains("is down"),
+        "{down}"
+    );
+
+    host.link_back(&[task]);
+    assert!(listed().contains("delivered"), "{}", listed());
+    let handed = handed_on_the_runner(&held, &id, task);
+    has_them(&held, &id, task, &handed);
+    host.link_down(&[task]);
+    assert!(listed().contains("delivered"), "it has it: {}", listed());
+}
+
+/// The window no longer reaches the runner a task runs on, with no word that its link is down.
+#[test]
+fn a_follow_up_to_a_task_whose_runner_is_out_of_reach_says_so() {
+    let (_plane, host, _planes, id, held, steward, task) = a_task_of_a_chat_here_on_a_runner();
+    handed_on_the_runner(&held, &id, task);
+    host.goes_out_of_reach(task);
+
+    let why = not_handed(asks(&held, &id, steward, tell(task, "Then stop."))).expect("said");
+
+    assert!(why.contains(POOL) && why.contains("is down"), "{why}");
+}
