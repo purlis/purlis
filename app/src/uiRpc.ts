@@ -12762,7 +12762,8 @@ export type PlaneSaving = {
 	toResolve?: string | null,
 	/**
 	 *  What git is stopped part-way in, by kind: `merge`, `rebase`, `am`, `cherry-pick`,
-	 *  `revert`, `bisect`, or `conflicts` for unmerged files alone; `null` when it is not.
+	 *  `revert`, `sequence` (a cherry-pick or a revert, not known which), `bisect`, or
+	 *  `conflicts` for unmerged files alone; `null` when it is not.
 	 */
 	stoppedBy?: string | null,
 	/**

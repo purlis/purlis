@@ -954,6 +954,7 @@ const ONLY_GIT_FINISHES = new Set([
   "am",
   "cherry-pick",
   "revert",
+  "sequence",
   "bisect",
   // A resolve folder's (#5824 F7): its own Notice offers the chat, for its folder.
   "resolve",
