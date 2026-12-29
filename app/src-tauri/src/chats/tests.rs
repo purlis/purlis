@@ -15725,7 +15725,7 @@ fn a_chat_that_resumed_an_earlier_conversation_or_was_taken_back_did_not_begin_i
                 prompt_key: None,
             },
         );
-        lock(&chats.started_here).insert(session, std::time::Instant::now());
+        lock(&chats.started_here).insert(session, StartedHere::now());
     }
     let began = |session| chats.began_its_conversation_here(session);
     assert!(!began(1), "a resume");
