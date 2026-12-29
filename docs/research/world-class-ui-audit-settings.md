@@ -33,8 +33,8 @@ The first audit's patterns 1 (one fact at every level), 4 (each panel builds its
 (everything at rest) hold here too. Its pattern 3 (marks on corners) does not.
 
 **The warnings on top of pages** have a plain answer, if the one meant is the one I found: it is not a
-`Notice` at all. It is written by hand in `SettingsTab.tsx:742-767`, stands over *every* page of a level, and
-is about one field that says the same again on its own row. See [Warnings](#warnings-on-top-of-pages).
+`Notice` at all. It is written by hand in `SettingsTab.tsx:742-767`, stands over
+*every* page of a level, and is about one field that says the same again on its own row. See [Warnings](#warnings-on-top-of-pages).
 
 The lowest scores: Accounts (25/48), Sandbox (26/48), Repos (22/42) and Network
 (23/42).
@@ -100,8 +100,10 @@ A second reader (an Opus sub-agent) scored two pages without seeing my scores.
 
 They were between two scores on check 6 and 9 for Accounts, and on 3 and 16 for Sandbox. On their
 own they also named the wall of text on Sandbox, the badge "signed out", the two filled buttons, and
-lines between rows on one page and not on the other. An equal total is partly the frame: half of the
-checks are counted by the same script.
+lines between rows on one page and not on the other. **The equal totals say less than they seem to.** Half of the checks are counted by the same script.
+And I settled two of mine after I had read theirs: check 8, where I was between 0 and 1 until they
+measured the Memory panel's heading (13 px against 15), and check 9 on Sandbox, where I made my last
+presses later. Only the other judged checks are two separate readings.
 
 ## Findings, by how much they hurt
 
@@ -325,7 +327,10 @@ right of the text over them. It opens on status. Its settings are behind the sec
 
 Project has 22 entries and the files below them, more than a 900 px window shows. Theme and
 Appearance stand apart, and the Theme page is the same at all three levels. "Set here" looks like a
-button and is a filter. "Open vault…" is a button inside a sentence. **Pattern 4.** **Real.**
+button and is a filter. "Open vault…" is a button inside a sentence. With the
+Skill studio on, a profile ("evenings") stands under Recorded skill acts and not under Harness &
+profiles, because its pages are added after the studio's (`settings/project.ts:638-646`).
+**Pattern 4.** **Real.**
 
 ### 20. Three kinds of fold
 
@@ -470,7 +475,7 @@ There are about 100 uses of the dialog family in some 75 files, and no dialog ou
 the same height, 600 px wide or 800, with the title at 16 px and the answers at the bottom right. As a
 frame this is the calmest and most even part of what I audited. What goes inside is less even.
 
-**Opened in the busy window (15):** New persona and New vault from their panels; New persona and New
+**Opened in the busy window (14):** New persona and New vault from their panels; New persona and New
 workspace from Settings; Start a chat; Sign in with a token; Use this application; Allow CI files;
 Remove signing; Pair a phone; Remove phone; Remove profile; What a report sends; Make live. Add a
 cluster pool opened inside the page.
@@ -512,6 +517,7 @@ dialog).
   its page has no `crypto.randomUUID`. That dialog was therefore only read. After "Turn the sandbox
   on" and a switch on Sandbox, the page jumped to Harness & profiles: the invented core answers a save
   with a file that does not read, and the page of that file goes. I did not try it in the app.
+- **A profile's own page** ("evenings") was not opened. All 48 other pages were.
 - **WebKit and Linux**, high contrast, other themes and larger text. All pictures are Chromium on a Mac.
 - **Light** was looked at on five pages and **1024 x 768** on seven, not on all.
 - **Speed.** The Mac was loaded and the core is invented.
