@@ -448,7 +448,7 @@ fn a_report_settled_at_home_says_the_person_typed_in_the_tasks_pane() {
 fn a_record_is_written_at_home_only_for_a_window_that_takes_it_over() {
     let plane = plane(OPEN);
     std::fs::create_dir_all(plane.path().join("workspaces/site")).expect("the workspace");
-    // As a window of 1.130 tells of it.
+    // As a window before 1.134 tells of it.
     let not_here = ChatFacts {
         records_here: false,
         smart_closing: true,

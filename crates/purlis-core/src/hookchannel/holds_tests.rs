@@ -8,9 +8,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::decider::word::Said;
 use crate::decider::{Home, Telling};
 use crate::harness::model::Choice;
 use crate::hookwire::permission::{Left, Waiting};
+use crate::hookwire::{Ask, VaultValueReadAsk};
+use crate::secrets::seen::given::Masks;
 use purlis_session_protocol::auth::Scope;
 
 const CHAT: u32 = 3;
@@ -28,18 +31,35 @@ fn known(chat: u32) -> ChatFacts {
     }
 }
 
+/// A home at `root` in a process that is purlis's app, told of nothing yet.
+fn the_apps_home(root: &Path) -> Home {
+    Home::of_the_app(root, Arc::default())
+}
+
+/// The window on `link`, which told `home` its chats, gives it all it masks, and says so: its last
+/// word, where it is about to go.
+fn gives_all_it_masks(home: &Home, link: u64, last: bool) {
+    let list = Masks::default().as_a_list(None);
+    for part in &list.parts {
+        home.takes_masks(link, part).expect("it takes masks");
+    }
+    let holds = home.keep(link, Telling::default()).expect("it is there");
+    let said = Said {
+        list: list.name,
+        ended: holds.lines_ended.expect("it takes masks"),
+        last,
+    };
+    let word = Telling {
+        word: Some(said),
+        ..Telling::default()
+    };
+    home.keep(link, word).expect("it is taken");
+}
+
 /// The asks of a home at `root` that was told of `chats`, and how often it said they moved.
 fn a_home(root: &Path, chats: Vec<ChatFacts>) -> (Arc<HomeAsks>, Arc<AtomicUsize>) {
-    let home = Home::of(root);
-    home.keep(
-        WINDOW,
-        Telling {
-            whole: true,
-            chats,
-            ..Telling::default()
-        },
-    )
-    .expect("it is taken");
+    let home = the_apps_home(root);
+    has_only(&home, chats);
     let decider: TheDecider = Arc::default();
     let given: Arc<dyn purlis_host::Decider> = Arc::new(home);
     assert!(decider.set(given).is_ok());
@@ -366,8 +386,10 @@ fn a_board_with_a_turn() -> KeptBoard {
     board
 }
 
-/// The window told `home` that `chats` are every chat it has.
+/// The window that holds the project told `home` that `chats` are every chat it has, and gave it all
+/// it masks.
 fn has_only(home: &Home, chats: Vec<ChatFacts>) {
+    home.held_by(WINDOW);
     home.keep(
         WINDOW,
         Telling {
@@ -377,6 +399,7 @@ fn has_only(home: &Home, chats: Vec<ChatFacts>) {
         },
     )
     .expect("it is taken");
+    gives_all_it_masks(home, WINDOW, false);
 }
 
 fn the_asks_of(root: &Path, home: &Arc<Home>, board: KeptBoard) -> Arc<HomeAsks> {
@@ -390,7 +413,7 @@ fn the_asks_of(root: &Path, home: &Arc<Home>, board: KeptBoard) -> Arc<HomeAsks>
 #[test]
 fn a_chat_left_out_of_a_telling_as_it_asks_loses_that_ask_alone_and_waits_in_its_pane() {
     let root = tempfile::tempdir().unwrap();
-    let home = Arc::new(Home::of(root.path()));
+    let home = Arc::new(the_apps_home(root.path()));
     has_only(&home, vec![known(CHAT)]);
     let board = a_board_with_a_turn();
     let asks = the_asks_of(root.path(), &home, board.clone());
@@ -420,7 +443,7 @@ fn a_chat_left_out_of_a_telling_as_it_asks_loses_that_ask_alone_and_waits_in_its
 #[test]
 fn an_answer_moves_the_board_past_its_prompt_and_an_ask_past_the_most_waits_in_the_pane() {
     let root = tempfile::tempdir().unwrap();
-    let home = Arc::new(Home::of(root.path()));
+    let home = Arc::new(the_apps_home(root.path()));
     has_only(&home, vec![known(CHAT)]);
     let board = a_board_with_a_turn();
     let asks = the_asks_of(root.path(), &home, board.clone());
@@ -502,7 +525,7 @@ fn a_channel_that_stops_lets_every_hook_go_with_no_option() {
 #[test]
 fn a_chat_told_by_a_window_that_went_keeps_its_asks_and_shows_a_mask_until_the_next_one_tells() {
     let root = tempfile::tempdir().unwrap();
-    let home = Arc::new(Home::of(root.path()));
+    let home = Arc::new(the_apps_home(root.path()));
     home.held_by(WINDOW);
     has_only(&home, vec![known(CHAT)]);
     let asks = the_asks_of(root.path(), &home, KeptBoard::default());
@@ -528,6 +551,8 @@ fn a_chat_told_by_a_window_that_went_keeps_its_asks_and_shows_a_mask_until_the_n
         ..Telling::default()
     };
     home.keep(WINDOW + 1, every).expect("it is taken");
+    assert_eq!(says(&asks), [mask, mask], "it has not said that is all");
+    gives_all_it_masks(&home, WINDOW + 1, false);
     assert_eq!(asks.shown()[0].says, "Run a command: npm test");
     let outcome = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
     assert_eq!(outcome, AskOutcome::Done {});
@@ -545,4 +570,346 @@ fn what_changes_the_homes_facts_has_its_asks_read_again() {
     assert!(asks.telling(|home| home.let_go_by(WINDOW)).is_some());
 
     assert_eq!(moves.load(Ordering::SeqCst), before + 2);
+}
+
+/// The one ask of [`CHAT`] in the home of `asks` is a mask, and a client's Allow of it is refused
+/// and never reaches `waiting`.
+fn is_a_mask_nobody_allows_elsewhere(asks: &HomeAsks, waiting: &Waiting) {
+    assert_eq!(asks.shown()[0].says, crate::secrets::forphone::MASK);
+    let allowed = asks.answer(&to_carry(asks, "allow", Scope::Approval));
+    assert!(matches!(allowed, AskOutcome::Refused { .. }), "{allowed:?}");
+    assert_eq!(chosen(waiting), None);
+}
+
+/// A home whose window closed in good order as [`CHAT`]'s ask of `npm test` waits in it, shown whole.
+fn a_home_left_alone(root: &Path) -> (Arc<Home>, Arc<HomeAsks>, Waiting) {
+    let home = Arc::new(the_apps_home(root));
+    home.held_by(WINDOW);
+    has_only(&home, vec![known(CHAT)]);
+    gives_all_it_masks(&home, WINDOW, true);
+    let asks = the_asks_of(root, &home, KeptBoard::default());
+    home.let_go_by(WINDOW);
+    let waiting = held(&asks, CHAT, "npm test");
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+    (home, asks, waiting)
+}
+
+/// [`CHAT`]'s own process says, on its hook's line, that it read `value`: whether the home tells the
+/// window that it masks it.
+fn reads(asks: &HomeAsks, value: &str) -> bool {
+    reads_in(asks, CHAT, value)
+}
+
+/// [`reads`], in chat `chat`.
+fn reads_in(asks: &HomeAsks, chat: u32, value: &str) -> bool {
+    struct Alone;
+    impl purlis_host::Asking for Alone {
+        fn board(&self) -> serde_json::Value {
+            serde_json::Value::Null
+        }
+        fn connection(&self) -> u64 {
+            1
+        }
+        fn still_waits(&self) -> bool {
+            true
+        }
+    }
+    let read = Ask::VaultValueRead(VaultValueReadAsk {
+        chat,
+        value: value.to_owned(),
+        kept_at_home: None,
+    });
+    let read = serde_json::to_value(read).unwrap();
+    let decided = asks.telling(|home| home.decide(&read, &Alone));
+    // The window is asked too.
+    match decided.expect("there is a decider") {
+        purlis_host::Decided::KeptHere(_) => true,
+        purlis_host::Decided::NotMine => false,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_clients_allow_reaches_the_chat_with_no_window() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    let allowed = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
+    assert_eq!(allowed, AskOutcome::Done {});
+    assert_eq!(chosen(&waiting).as_deref(), Some("allow"));
+}
+
+#[test]
+fn a_window_that_went_with_no_last_word_leaves_a_deny_only() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(the_apps_home(root.path()));
+    home.held_by(WINDOW);
+    has_only(&home, vec![known(CHAT)]);
+    let asks = the_asks_of(root.path(), &home, KeptBoard::default());
+    let waiting = held(&asks, CHAT, "npm test");
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+
+    home.let_go_by(WINDOW);
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    let denied = asks.answer(&to_carry(&asks, "deny", Scope::Approval));
+    assert_eq!(denied, AskOutcome::Done {});
+}
+
+#[test]
+fn an_ask_is_masked_again_for_every_client_as_a_line_that_may_hand_a_value_goes() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, moves) = a_home(root.path(), vec![known(CHAT)]);
+    let waiting = held(&asks, CHAT, "npm test");
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+    let before = moves.load(Ordering::SeqCst);
+
+    let line = asks.a_value_may_go(false);
+
+    assert!(line.is_some());
+    assert_eq!(
+        moves.load(Ordering::SeqCst),
+        before + 1,
+        "each reads it again"
+    );
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    drop(line);
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_chat_that_starts_has_every_ask_masked_until_the_window_says_again_that_is_all() {
+    let root = tempfile::tempdir().unwrap();
+    let (home, asks, waiting) = a_home_left_alone(root.path());
+
+    asks.telling(|home| home.starts(CHAT + 1));
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    home.held_by(WINDOW);
+    gives_all_it_masks(&home, WINDOW, false);
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+}
+
+#[test]
+fn a_value_learned_after_the_window_closed_is_never_shown() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, first) = a_home_left_alone(root.path());
+    let value = "learned-with-no-window-there-3Vq";
+
+    assert!(reads(&asks, value));
+
+    let _second = held(&asks, CHAT, &format!("deploy --with {value}"));
+    let said = serde_json::to_string(&asks.shown()).unwrap();
+    assert!(!said.contains(value), "{said}");
+    assert!(
+        said.contains("deploy --with"),
+        "the home masks it itself: {said}"
+    );
+    let allowed = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
+    assert_eq!(allowed, AskOutcome::Done {}, "the other holds none");
+    assert_eq!(chosen(&first).as_deref(), Some("allow"));
+}
+
+#[test]
+fn what_the_home_could_not_keep_leaves_a_deny_only_whoever_comes_in_that_project_alone() {
+    let (root, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, asks, waiting) = a_home_left_alone(root.path());
+    let (_other, its_asks, its_waiting) = a_home_left_alone(other.path());
+
+    assert!(!reads(&asks, ""));
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    home.held_by(WINDOW);
+    gives_all_it_masks(&home, WINDOW, false);
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    let allowed = its_asks.answer(&to_carry(&its_asks, "allow", Scope::Approval));
+    assert_eq!(allowed, AskOutcome::Done {});
+    assert_eq!(chosen(&its_waiting).as_deref(), Some("allow"));
+}
+
+#[test]
+fn a_chat_that_told_more_than_is_kept_of_one_leaves_a_deny_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    let most = crate::secrets::seen::VALUES_A_CHAT_TELLS;
+    for at in 0..most {
+        assert!(reads(&asks, &format!("n{at:04}-of-as-many-as-are-kept")));
+    }
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+
+    assert!(!reads(&asks, "and-one-more-than-that-Wd7"));
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_closed_chats_value_that_is_let_go_of_for_room_leaves_a_deny_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    // More chats that read one each and closed than are kept.
+    let closes = |chat: u32| {
+        reads_in(&asks, chat, &format!("read-by-chat-{chat:03}-and-closed"));
+        asks.telling(|home| home.closed(chat));
+    };
+    (100..110).for_each(closes);
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+
+    (110..200).for_each(closes);
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_line_no_window_took_shows_every_client_the_ask_whole_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    let moves = Arc::new(AtomicUsize::new(0));
+    asks.moved_tells({
+        let moves = Arc::clone(&moves);
+        Arc::new(move || {
+            moves.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    let line = asks.a_value_may_go(false).expect("a line");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    let before = moves.load(Ordering::SeqCst);
+
+    line.nobody_took_it();
+
+    assert_eq!(moves.load(Ordering::SeqCst), before + 1);
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+}
+
+#[test]
+fn an_ask_stays_whole_while_a_chat_only_waits_and_is_masked_as_what_it_waited_for_goes_back() {
+    let root = tempfile::tempdir().unwrap();
+    let (asks, moves) = a_home(root.path(), vec![known(CHAT)]);
+    let waiting = held(&asks, CHAT, "npm test");
+    let before = moves.load(Ordering::SeqCst);
+
+    let line = asks.a_value_may_go(true).expect("a line");
+
+    line.handed_on();
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+    assert_eq!(moves.load(Ordering::SeqCst), before);
+    drop(line);
+    assert_eq!(moves.load(Ordering::SeqCst), before + 1, "each reads it");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_chat_that_read_a_value_no_window_took_is_named_to_the_next_one() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(the_apps_home(root.path()));
+    let id = Some("01J9CHAT000000000000000000".to_owned());
+    let chat = ChatFacts {
+        id: id.clone(),
+        ..known(CHAT)
+    };
+    has_only(&home, vec![chat.clone()]);
+    let whole = |link, chats| {
+        let every = Telling {
+            whole: true,
+            chats,
+            ..Telling::default()
+        };
+        home.held_by(link);
+        home.keep(link, every).expect("it is taken")
+    };
+    assert!(whole(WINDOW, vec![chat.clone()]).untaken.is_empty());
+    let asks = the_asks_of(root.path(), &home, KeptBoard::default());
+    home.let_go_by(WINDOW);
+
+    reads(&asks, "read-with-no-window-there-Xe8");
+    asks.telling(|home| home.no_window_took_the_value(CHAT));
+
+    // Named to one that has not put the chat back yet, and again once it did.
+    let named = [(CHAT, id)];
+    assert_eq!(whole(WINDOW + 1, Vec::new()).untaken, named);
+    assert_eq!(whole(WINDOW + 1, vec![chat]).untaken, named);
+}
+
+#[test]
+fn a_home_opened_again_says_when_it_began_and_relies_on_nothing_said_to_the_last() {
+    let root = tempfile::tempdir().unwrap();
+    let (first, _asks, _waiting) = a_home_left_alone(root.path());
+    first.held_by(WINDOW);
+    let its = first.keep(WINDOW, Telling::default()).expect("it is there");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    let again = Arc::new(the_apps_home(root.path()));
+    again.held_by(WINDOW);
+    let every = Telling {
+        whole: true,
+        chats: vec![known(CHAT)],
+        ..Telling::default()
+    };
+    let holds = again.keep(WINDOW, every).expect("it is taken");
+
+    assert!(holds.since > its.since, "{holds:?} after {its:?}");
+    let asks = the_asks_of(root.path(), &again, KeptBoard::default());
+    let waiting = held(&asks, CHAT, "npm test");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_telling_on_its_way_as_its_link_ended_brings_no_word_and_no_masks() {
+    let root = tempfile::tempdir().unwrap();
+    let home = the_apps_home(root.path());
+    has_only(&home, vec![known(CHAT)]);
+    home.let_go_by(WINDOW);
+    let list = Masks::default().as_a_list(None);
+    assert!(home.takes_masks(WINDOW, &list.parts[0]).is_err());
+    let late = Telling {
+        word: Some(Said {
+            list: list.name,
+            ended: 0,
+            last: true,
+        }),
+        ..Telling::default()
+    };
+    assert!(home.keep(WINDOW, late).is_err());
+}
+
+#[test]
+fn a_home_that_is_not_the_apps_takes_no_masks_and_shows_no_ask_whole() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(Home::of(root.path()));
+    let every = Telling {
+        whole: true,
+        chats: vec![known(CHAT)],
+        ..Telling::default()
+    };
+    let holds = home.keep(WINDOW, every).expect("it is taken");
+    assert_eq!(holds.lines_ended, None, "so it is given none");
+    let list = Masks::default().as_a_list(None);
+    assert!(home.takes_masks(WINDOW, &list.parts[0]).is_err());
+    let asks = the_asks_of(root.path(), &home, KeptBoard::default());
+    let waiting = held(&asks, CHAT, "npm test");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn an_allow_refused_as_the_homes_trust_ran_out_has_every_client_shown_the_mask() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(the_apps_home(root.path()));
+    home.held_by(WINDOW);
+    has_only(&home, vec![known(CHAT)]);
+    let asks = the_asks_of(root.path(), &home, KeptBoard::default());
+    let _waiting = held(&asks, CHAT, "npm test");
+    let seen_whole = to_carry(&asks, "allow", Scope::Approval);
+    let moves = Arc::new(AtomicUsize::new(0));
+    asks.moved_tells({
+        let moves = Arc::clone(&moves);
+        Arc::new(move || {
+            moves.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    // Behind the asks' back, as time passing is.
+    home.let_go_by(WINDOW);
+    assert_eq!(moves.load(Ordering::SeqCst), 0);
+
+    let allowed = asks.answer(&seen_whole);
+
+    assert!(matches!(allowed, AskOutcome::Refused { .. }), "{allowed:?}");
+    assert_eq!(moves.load(Ordering::SeqCst), 1);
 }

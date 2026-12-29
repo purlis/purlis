@@ -31,7 +31,8 @@
   on its request.
 - **A window that takes the project waits for a report being settled, and for no session record**,
   which asks git. One still being written then is said to be (`HomeHolds::writing`), and the window
-  tells the home again in a moment, up to five times over half a minute, and then as anything changes.
+  tells the home again in a moment, up to five times over half a minute, and then as anything changes,
+  or every 3 seconds to a home that takes masks. It gives that home its masks once.
 - **A report sent again because its home stopped before recording it is read once.** The file it is
   left in is named by which settlement it is, and the same words of the same settlement, still
   unread, are replaced. Where the chat that asked had read the first already, it reads it twice,

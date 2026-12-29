@@ -44,8 +44,10 @@ use crate::prerequisites::{self, Reason};
 use crate::reopen::{HandedFrom, Mode, Owed};
 use crate::state::{Board, State};
 
+pub mod gives;
 mod home;
 mod settles;
+pub mod word;
 pub use home::{Decides, Home, HomeHolds, Telling};
 use settles::ToldSettled;
 pub use settles::{Settled, WroteRecord};
@@ -97,9 +99,9 @@ pub struct ChatFacts {
     /// The turn a sandbox block's Notice went up in, while the person's ask over it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_in_turn: Option<u32>,
-    /// **Whether the home's masks know every value it may repeat** (#10619). A window says so only
-    /// once it has given the home every value it knows, which none does yet: until then the
-    /// chat's asks are shown as a mask, and only a window allows one.
+    /// **Whether the home's masks know every value it may repeat** (#10619), as its window judges
+    /// it. The home relies on it only while that window's word stands ([`word::Word::stands`]):
+    /// else the chat's asks are shown as a mask, and only a window allows one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub masks_know: bool,
     /// **Whether the home may settle its report while no window is there** (#2226): its window

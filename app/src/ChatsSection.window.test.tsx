@@ -1307,6 +1307,40 @@ describe("how the tree reads to a screen reader (#1448)", () => {
     expect(fold.getAttribute("tabindex")).toBe("-1");
   });
 
+  it("says a task waits on its request, and what that means, on its row and in its card (#10654)", async () => {
+    const waits = {
+      reported: true,
+      request: 12,
+      waiting: { id: "01M", repo: "app", reported: null },
+    };
+    const { move } = core(
+      threeDeep().map((one) =>
+        one.session === 3 && one.from ? { ...one, from: { ...one.from, ...waits } } : one,
+      ),
+    );
+    render(<App />);
+    const tree = await section();
+    await waitFor(() => expect(shape(tree)).toHaveLength(4));
+    move(3, "waiting", 10, []);
+    const SAYS =
+      "Waiting on request 12 of `app`. Its asking chat can still send it fixes. It ends when " +
+      "the request merges or closes.";
+    const task = row(tree, "devops 3");
+    await waitFor(() =>
+      expect(task.getAttribute("aria-description")).toContain("waiting on request 12"),
+    );
+    expect(task.getAttribute("aria-description")).toContain(SAYS);
+    expect(task.getAttribute("aria-description")).not.toMatch(/done/);
+    expect(task.querySelector('[data-scope="chat-mark"][data-part="root"]')).toHaveAttribute(
+      "data-variant",
+      "waiting",
+    );
+
+    await userEvent.keyboard("{Shift}");
+    act(() => task.focus());
+    expect(await theCard()).toHaveTextContent(SAYS);
+  });
+
   // #3886: the card's `aria-describedby` overrides the row's `aria-description`, so what the
   // row says has to be in the card too; and the memory hint was on the line's hover alone.
   it("says what a row says with its card up as well as down, and draws it in the card (#3886)", async () => {

@@ -3015,8 +3015,12 @@ impl Hosting {
         let Some(held) = state.projects.get_mut(&at) else {
             return Err(no_such_project(&at.project));
         };
-        *held.links.entry(link).or_default() += 1;
         let channel = held.channel.clone();
+        // Before the link is among those a line is handed to.
+        if let Some(channel) = channel.as_ref().filter(|_| !held.links.contains_key(&link)) {
+            channel.link_takes(link);
+        }
+        *held.links.entry(link).or_default() += 1;
         state.unheld_since.remove(&at);
         if peer.scope() == Scope::LocalUi {
             note_a_window(&mut state, link);
@@ -3027,11 +3031,6 @@ impl Hosting {
         // to it now, not at some chat's next line (#10009).
         if let Some(channel) = channel {
             channel.window_holds(link);
-            // The link may have ended meanwhile, its let go told before this: told again, so the
-            // last word on it is that it holds nothing.
-            if peer.has_ended() {
-                channel.link_let_go(link);
-            }
         }
         Ok(Answer::Done)
     }
@@ -3050,6 +3049,9 @@ impl Hosting {
             Some(holds) if *holds > 1 => *holds -= 1,
             Some(_) => {
                 held.links.remove(&link);
+                if let Some(channel) = &held.channel {
+                    channel.link_leaves(link);
+                }
             }
             None => return Err(no_such_project(project)),
         }
@@ -3114,6 +3116,9 @@ impl Hosting {
                 .into_iter()
                 .map(|(at, mut held)| {
                     if held.links.remove(&link).is_some() {
+                        if let Some(channel) = &held.channel {
+                            channel.link_leaves(link);
+                        }
                         let last = held.links.is_empty();
                         let_go.extend(held.channel.clone().map(|channel| (channel, last)));
                     }
@@ -5948,15 +5953,25 @@ impl session::Host for Hosting {
                 }
                 Ok(Answer::Done)
             }
-            Command::TellHome { project, facts } => match self.held_channel(&project, peer)? {
-                Some(channel) => channel
-                    .home_told(link_of(peer), facts)
-                    .map(Answer::HomeHolds)
-                    .map_err(|why| Refusal {
+            Command::TellHome {
+                project,
+                facts,
+                masks,
+            } => match self.held_channel(&project, peer)? {
+                Some(channel) => {
+                    let link = link_of(peer);
+                    let told = channel.home_told(link, facts).and_then(|holds| {
+                        if let Some(masks) = &masks {
+                            channel.home_takes_masks(link, masks.as_str())?;
+                        }
+                        Ok(Answer::HomeHolds(holds))
+                    });
+                    told.map_err(|why| Refusal {
                         code: session::NOT_ALLOWED.into(),
                         why,
                         data: None,
-                    }),
+                    })
+                }
                 None => Ok(Answer::HomeHolds(serde_json::Value::Null)),
             },
             Command::OpenAtHome { path, approving } => self.open_at_home(path, approving).await,

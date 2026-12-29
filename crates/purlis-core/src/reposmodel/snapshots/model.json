@@ -8199,7 +8199,8 @@
           "title": "Probe the cache"
         }
       ],
-      "hysteresis": 5000000000.0
+      "hysteresis": 5000000000.0,
+      "cleared": null
     }
   ],
   "proposal": {

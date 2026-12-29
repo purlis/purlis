@@ -36,6 +36,7 @@ import { sandboxCommandReturned } from "../sandboxAsked";
 import { inertly } from "../sandboxBlocks";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { useWindowFocused } from "../windowFocused";
+import { carriedSaid, UNKNOWN_CHAT_SAID } from "./carriedSaid";
 import { Choice, type RowIds } from "./components";
 import { useNotYet, type LiveSetting, type SettingsGroup } from "./groups";
 import { linkedControl, linkToGroup, settingsPlace } from "./links";
@@ -347,14 +348,17 @@ const droppedSaid = (dropped: number): string =>
     ? "One line of the log is not as purlis writes it, so it is left out."
     : `${dropped} lines of the log are not as purlis writes them, so they are left out.`;
 
-/** One line of the log as the window says it: the family, the rule, the chat and the host. */
+/** One line of the log as the window says it: the family, the rule, the chat and the host, or the
+ *  merge that was carried. */
 function lineSaid(line: PolicyLog["lines"][number]): string {
-  const chat = line.session === null ? "a chat purlis does not know" : chatNumberSaid(line.session);
+  if (line.carried) return carriedSaid(line.carried, line.session);
+  const chat = line.session === null ? UNKNOWN_CHAT_SAID : chatNumberSaid(line.session);
   const host = line.host === null ? "" : `, about ${line.host}`;
   return `${line.family} would have blocked it in ${chat}${host}`;
 }
 
-/** **The enforcement log** (Q308a): each block a family set to `log` let through, newest first. */
+/** **The enforcement log** (Q308a): each block a family set to `log` let through, and each merge
+ *  carried without the person, newest first. */
 export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
   const { log, said } = usePolicyLog(plane);
   return (
@@ -368,7 +372,7 @@ export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
           <ul className="granted-list" aria-label="Enforcement log">
             {log.lines.map((line, at) => (
               <li key={`${at}\u0000${line.at}\u0000${line.rule}`}>
-                <code>{line.rule}</code> <span>{lineSaid(line)}</span>{" "}
+                <code>{line.rule}</code> <span>{codeSpans(lineSaid(line))}</span>{" "}
                 <span className="granted-note">{line.at}</span>
               </li>
             ))}
@@ -583,7 +587,7 @@ export function policyGroup(plane: PlaneId, file = "the project's settings file"
         id: `${POLICY}.blocked`,
         label: "Would have blocked",
         writes: "nothing",
-        help: "What a family set to log let through, in every chat here: each would have been blocked under enforce.",
+        help: "What a family set to log let through, in every chat here, and each merge carried without your press: each would have been blocked under enforce.",
         useControl: () => ({
           control: (ids) => <WouldHaveBlocked plane={plane} ids={ids} />,
         }),
@@ -597,7 +601,7 @@ export function policyLogGroup(plane: PlaneId): SettingsGroup {
   return {
     id: POLICY_LOG,
     label: "Enforcement log",
-    help: "Each block a family set to log let through, newest first: the rule, the family, the chat and the host:port it was about, never the command, a path or a value.",
+    help: "Each block a family set to log let through, newest first: the rule, the family, the chat and the host:port it was about, never the command, a path or a value. A merge carried without your press is listed whether guards.merge is log or off, with its request, repo and commit.",
     sub: true,
     settings: [
       {

@@ -74,6 +74,8 @@ describe("the order the sessions stand in (V100-47)", () => {
   it("counts a task asking its asker, and a chat nothing is heard from, as at work", () => {
     expect([rankOf("asking"), rankOf("unheard"), rankOf("working")]).toEqual([1, 1, 1]);
     expect([rankOf("idle"), rankOf("done"), rankOf(undefined)]).toEqual([2, 2, 2]);
+    // It has reported and works on nothing: with the rest, on purpose (#10654).
+    expect(rankOf("waiting-on-request")).toBe(2);
     expect(rankOf("needs-you")).toBe(0);
   });
 

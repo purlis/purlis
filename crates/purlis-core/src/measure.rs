@@ -80,7 +80,7 @@ impl Kind {
 }
 
 /// The harness's folder, by the end of its path.
-const HARNESS: &str = ".claude/.cc-writes";
+pub(crate) const HARNESS: &str = ".claude/.cc-writes";
 
 /// **The build outputs of `piece`** (R-008, R-233): its ignored folders that
 /// [`crate::piececmd::regenerated`] passes, at any depth, each by its path and [`Kind`], in git's
@@ -196,6 +196,18 @@ impl Measured {
             .iter()
             .filter(|(_, kind, _)| counted(*kind))
             .try_fold(0u64, |sum, (_, _, kb)| Some(sum.saturating_add((*kb)?)))
+    }
+
+    /// **Each measured build output's bytes, by its path in `folder`** (#8206): what a clearing
+    /// says it freed. One not measured is left out.
+    pub fn output_bytes(&self, folder: &Path) -> std::collections::BTreeMap<String, u64> {
+        self.outputs
+            .iter()
+            .filter_map(|(path, _, kb)| {
+                let below = path.strip_prefix(folder).ok()?.to_str()?;
+                Some((below.to_owned(), (*kb)?.saturating_mul(1024)))
+            })
+            .collect()
     }
 
     /// The figures the sizes file keeps, in bytes, as measured at `measured_at` (ms since the

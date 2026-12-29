@@ -72,6 +72,18 @@ export function asksInAModal(ending: TaskEnding): boolean {
 }
 
 /**
+ * What ending a task that waits on its request leaves of that request (#10654): the chat that can
+ * still merge it, where one can, or only the person. Nothing for a task that waits on none.
+ */
+export function waitingSaid(ending: TaskEnding): string | undefined {
+  if (ending.request == null) return undefined;
+  const waits = `\`${ending.name}\` waits on request ${ending.request}.`;
+  return ending.can_merge === null
+    ? `${waits} If you close it, only you can merge the request.`
+    : `${waits} If you close it, \`${ending.can_merge}\` can still merge the request, but no chat can push fixes to it.`;
+}
+
+/**
  * The second step for a task that is not mid-turn and has nothing at work below it: what is
  * asked and what the answer does. Stop where it can be given its turn to report; otherwise
  * Close, with why it cannot be asked where that is what was pressed.
@@ -81,6 +93,8 @@ export function inPlace(
   way: TaskEndWay,
 ): Pick<TaskEndInline, "way" | "says" | "answer"> {
   const { name } = ending;
+  const waits = waitingSaid(ending);
+  if (waits !== undefined) return { way: "now", says: `${waits} Close it?`, answer: "Close it" };
   if (way === "report" && ending.no_report === null)
     return { way: "report", says: `Stop ${name} and get its report?`, answer: "Stop it" };
   // It has reported: there is no report to ask for, and ending it tells nobody anything more.
@@ -132,6 +146,7 @@ export function TaskEndAsk({
   onCancel: () => void;
 }) {
   const reports = asked.no_report === null && !asked.stopping;
+  const waits = waitingSaid(asked);
   // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
   const [pressed, setPressed] = useState<TaskEndWay>();
   const answer = (way: TaskEndWay) => {
@@ -175,6 +190,7 @@ export function TaskEndAsk({
       description={
         <>
           {asked.working && <p className="honest">It is working.</p>}
+          {waits !== undefined && <p className="honest">{waits}</p>}
           {asked.stopping ? (
             <p className="honest no-report">
               It is being stopped already. It has one short turn to say what it did. Close now ends

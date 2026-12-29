@@ -641,7 +641,15 @@ impl purlis_core::forge::mergestance::MergeStance for Unaccepted {
         purlis_core::enforcement::Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str, _: &purlis_core::forge::proxy::Merging) {}
+    fn forwarded(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &purlis_core::forge::proxy::Merging,
+    ) -> Result<(), purlis_core::forge::proxy::MergeHeldBy> {
+        Ok(())
+    }
 
     fn unaccepted(&self) -> bool {
         true

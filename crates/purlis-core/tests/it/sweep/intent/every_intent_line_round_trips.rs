@@ -7,8 +7,8 @@
 
 use purlis_core::sweep::intent::MarkFile;
 use purlis_core::sweep::{
-    BranchOutcome, Digests, FailWhy, InPlace, IntentLine, Mark, Place, PlaceRoot, Records,
-    SetAsideWhy, Step, StepKind,
+    BranchOutcome, ClearedBecause, ClearingLine, Digests, FailWhy, InPlace, IntentLine, LastCommit,
+    Mark, Place, PlaceRoot, Records, SetAsideWhy, Step, StepKind,
 };
 
 use super::{EXAMPLE_LINES, MARK, TS, example, folder, state};
@@ -163,11 +163,33 @@ fn every_intent_line_round_trips() {
             ws: other.ws.clone(),
             repo: other.repo.clone(),
             piece: other.piece.clone(),
+            line: Some(Box::new(ClearingLine {
+                because: ClearedBecause::Pressure,
+                branch: "fix/cache".to_owned(),
+                base: "main".to_owned(),
+                title: None,
+                last_commit: LastCommit {
+                    sha: "ab12".to_owned(),
+                    subject: "Probe the cache".to_owned(),
+                    at: TS.to_owned(),
+                },
+                trigger: "pr_merge_seen".to_owned(),
+                trigger_request: Some(12),
+            })),
         },
         Step::ClearingEntry {
             path: "target".to_owned(),
             dev: 1,
             ino: 2,
+            bytes: Some(9),
+            in_place: false,
+        },
+        Step::ClearingEntry {
+            path: "app/dist".to_owned(),
+            dev: 1,
+            ino: 3,
+            bytes: None,
+            in_place: true,
         },
         Step::Cleared {
             ts: TS.to_owned(),
@@ -176,6 +198,16 @@ fn every_intent_line_round_trips() {
     ];
     for step in &clearing_steps {
         s.records.step(&clearing, step.clone()).unwrap();
+    }
+    // The lines as they were written before #8206's fields: each still reads, and is written
+    // the same.
+    for line in [
+        r#"{"v":1,"mark":"01JDQ8Z2X5M3N4P6Q7R8S9T0VY","step":"clearing","ts":"t","ws":"alpha","repo":"api","piece":"one"}"#,
+        r#"{"v":1,"mark":"01JDQ8Z2X5M3N4P6Q7R8S9T0VY","step":"clearing_entry","path":"target","dev":1,"ino":2}"#,
+        r#"{"v":1,"mark":"01JDQ8Z2X5M3N4P6Q7R8S9T0VY","step":"cleared","ts":"t","bytes":9}"#,
+    ] {
+        let read = serde_json::from_str::<IntentLine>(line).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), line);
     }
     let lines_of = |mark: &Mark| match s.records.read(mark.id).unwrap() {
         Some(MarkFile::Lines(lines)) => lines,
