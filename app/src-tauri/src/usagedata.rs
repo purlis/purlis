@@ -10,7 +10,8 @@
 //! **No build has a recipient yet**, so a yes is refused, no thread starts, and nothing is kept or
 //! sent (`purlis_core::usagedata::this_build`).
 
-use purlis_core::usagedata::{self, Outcome, Sends, Teller, UsageData};
+use jiff::Timestamp;
+use purlis_core::usagedata::{self, Build, Fact, Outcome, Sends, Teller, UsageData};
 
 /// Whether this machine keeps and sends Usage data, and why not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -104,11 +105,64 @@ pub struct UsageDataStanding {
     pub waiting: Option<String>,
     /// Every send, newest first.
     pub sent: Vec<UsageDataSent>,
+    /// What there is to ask, or none in a build with nobody to send to, or where no sample could
+    /// be made to show with it.
+    pub question: Option<UsageDataQuestion>,
 }
 
-impl From<usagedata::Standing> for UsageDataStanding {
-    fn from(held: usagedata::Standing) -> Self {
+/// What this build asks the person about Usage data, and what it would send.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct UsageDataQuestion {
+    /// Whether the person is to be asked now: not answered, or a yes to other terms. Never while
+    /// `DO_NOT_TRACK` is set, which wins over any answer.
+    pub asks: bool,
+    /// What a yes is a yes to.
+    pub terms: UsageDataTerms,
+    /// What a send holds, byte for byte, with made-up values: made by the code that makes a real
+    /// one, for every fact there is.
+    pub sample: String,
+}
+
+/// What `build` asks about Usage data, where it stands at `sends`.
+fn question(
+    build: &Build,
+    sends: Sends,
+    do_not_track: bool,
+    now: Timestamp,
+) -> std::io::Result<UsageDataQuestion> {
+    let terms = build.recipient.terms();
+    Ok(UsageDataQuestion {
+        asks: !do_not_track && matches!(sends, Sends::NotAnswered | Sends::OtherTerms),
+        terms: UsageDataTerms {
+            company: terms.company.to_owned(),
+            recipient: terms.recipient.to_owned(),
+            notice: terms.notice,
+        },
+        sample: sample(build, now)?,
+    })
+}
+
+/// **The bytes `build` would send**, made as a real send's are: a device of its own, in a folder
+/// that goes again at once, says yes and records every fact there is. Its IDs are drawn for this
+/// and for nothing else, and nothing carries it.
+fn sample(build: &Build, now: Timestamp) -> std::io::Result<String> {
+    let folder = tempfile::tempdir()?;
+    let device = usagedata::open(folder.path(), Some(build.clone()), false)?;
+    device.say_yes(&[], now).map_err(std::io::Error::other)?;
+    for &fact in Fact::ALL {
+        device.record(fact, now)?;
+    }
+    device
+        .standing(now)?
+        .waiting
+        .ok_or_else(|| std::io::Error::other("nothing was recorded"))
+}
+
+impl UsageDataStanding {
+    /// What this machine holds, as a build that asks `question` shows it.
+    fn of(held: usagedata::Standing, question: Option<UsageDataQuestion>) -> Self {
         Self {
+            question,
             sends: held.sends.into(),
             answer: held.answer.map(|said| UsageDataAnswer {
                 yes: said.yes,
@@ -137,28 +191,54 @@ impl From<usagedata::Standing> for UsageDataStanding {
     }
 }
 
-/// Usage data as this machine and this build hold it, and the config home it is in.
-fn here() -> Result<(std::path::PathBuf, UsageData), String> {
+/// Usage data as this machine and this build hold it.
+struct Here {
+    root: std::path::PathBuf,
+    build: Option<Build>,
+    do_not_track: bool,
+    data: UsageData,
+}
+
+fn here() -> Result<Here, String> {
     let root = purlis_core::machine::config_root().ok_or_else(|| {
         "This machine has no config home, so purlis cannot keep your answer about Usage data."
             .to_owned()
     })?;
     let build = usagedata::this_build().map(|sending| sending.build);
-    let data = usagedata::open(&root, build, purlis_core::updates::opted_out_here())
+    let do_not_track = purlis_core::updates::opted_out_here();
+    let data = usagedata::open(&root, build.clone(), do_not_track)
         .map_err(|err| format!("purlis could not open Usage data on this machine: {err}"))?;
-    Ok((root, data))
+    Ok(Here {
+        root,
+        build,
+        do_not_track,
+        data,
+    })
 }
 
 /// What this machine holds of Usage data: the answer, what waits, and every send with its exact
-/// bytes. The window's alone. On a blocking thread.
+/// bytes; and what there is to ask, with a sample. The window's alone. On a blocking thread.
 #[tauri::command]
 #[specta::specta]
 pub async fn usage_data() -> Result<UsageDataStanding, String> {
     crate::answer("usage_data", "reading Usage data", || {
-        let (_, data) = here()?;
-        data.standing(jiff::Timestamp::now())
-            .map(Into::into)
-            .map_err(|err| format!("purlis could not read Usage data on this machine: {err}"))
+        let here = here()?;
+        let now = Timestamp::now();
+        let held = here
+            .data
+            .standing(now)
+            .map_err(|err| format!("purlis could not read Usage data on this machine: {err}"))?;
+        // A sample that cannot be made hides the question, never what this machine holds.
+        let asked = here.build.as_ref().and_then(|build| {
+            question(build, held.sends, here.do_not_track, now)
+                .inspect_err(|why| {
+                    tracing::warn!(
+                        "purlis: Usage data is not asked about, for want of a sample: {why}"
+                    );
+                })
+                .ok()
+        });
+        Ok(UsageDataStanding::of(held, asked))
     })
     .await
 }
@@ -172,8 +252,8 @@ pub async fn answer_usage_data(yes: bool) -> Result<(), String> {
         "answer_usage_data",
         "keeping your answer about Usage data",
         move || {
-            let (root, data) = here()?;
-            usagedata::answer(&data, &root, yes, jiff::Timestamp::now())
+            let here = here()?;
+            usagedata::answer(&here.data, &here.root, yes, Timestamp::now())
                 .map_err(|err| format!("purlis could not keep your answer about Usage data: {err}"))
         },
     )
@@ -207,5 +287,110 @@ pub(crate) fn heard(
 ) {
     if let Some(fact) = usagedata::answered(report, conversation) {
         tell(fact);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use purlis_core::usagedata::recording::Recording;
+    use purlis_core::usagedata::{About, Channel, Device, Os, Terms};
+
+    use super::*;
+
+    const TERMS: Terms = Terms {
+        company: "Example Company",
+        recipient: "a recording",
+        notice: 1,
+    };
+
+    fn build(terms: Terms) -> Build {
+        Build {
+            recipient: Arc::new(Recording::new(terms)),
+            about: About {
+                version: "0.5.2".parse().expect("a version"),
+                channel: Channel::Stable,
+                os: Os::Macos,
+                os_version: Some(26),
+                device: Device::Computer,
+            },
+        }
+    }
+
+    fn now() -> Timestamp {
+        "2026-12-28T09:30:00Z".parse().expect("a time")
+    }
+
+    /// Whether a machine whose files are under `home` is asked, by a build under `terms`.
+    fn asked(home: &Path, terms: Terms, do_not_track: bool) -> bool {
+        let build = build(terms);
+        let data = usagedata::open(home, Some(build.clone()), do_not_track).expect("it opens");
+        let sends = data.standing(now()).expect("it reads").sends;
+        question(&build, sends, do_not_track, now())
+            .expect("a question")
+            .asks
+    }
+
+    #[test]
+    fn a_person_is_asked_once_for_the_same_terms() {
+        for yes in [true, false] {
+            let home = tempfile::tempdir().expect("a folder");
+            assert!(asked(home.path(), TERMS, false), "nobody has answered");
+            let data = usagedata::open(home.path(), Some(build(TERMS)), false).expect("it opens");
+            usagedata::answer(&data, home.path(), yes, now()).expect("it is kept");
+            assert!(!asked(home.path(), TERMS, false), "answered {yes}");
+        }
+    }
+
+    #[test]
+    fn a_yes_to_another_company_recipient_or_notice_is_asked_again() {
+        let home = tempfile::tempdir().expect("a folder");
+        let data = usagedata::open(home.path(), Some(build(TERMS)), false).expect("it opens");
+        usagedata::answer(&data, home.path(), true, now()).expect("it is kept");
+        for changed in [
+            Terms {
+                company: "Another Company",
+                ..TERMS
+            },
+            Terms {
+                recipient: "another recording",
+                ..TERMS
+            },
+            Terms { notice: 2, ..TERMS },
+        ] {
+            assert!(asked(home.path(), changed, false), "{changed:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_asked_while_do_not_track_is_set_and_they_are_once_it_is_not() {
+        let home = tempfile::tempdir().expect("a folder");
+        assert!(!asked(home.path(), TERMS, true));
+        assert!(asked(home.path(), TERMS, false));
+    }
+
+    #[test]
+    fn the_sample_is_the_recipients_own_body_of_every_fact_there_is() {
+        let build = build(TERMS);
+        let asked = question(&build, Sends::NotAnswered, false, now()).expect("a question");
+        assert_eq!(asked.terms.company, "Example Company");
+
+        let body: serde_json::Value = serde_json::from_str(&asked.sample).expect("a body");
+        let events: Vec<usagedata::Event> =
+            serde_json::from_value(body["events"].clone()).expect("events");
+        let facts: Vec<Fact> = events.iter().map(|one| one.fact).collect();
+        assert_eq!(facts, Fact::ALL);
+        assert_eq!(build.recipient.request(&events).body, asked.sample);
+        for one in &events {
+            assert_eq!(one.day.to_string(), "2026-12-28");
+            assert_eq!(one.about, build.about);
+        }
+    }
+
+    #[test]
+    fn no_build_has_a_recipient() {
+        assert!(usagedata::this_build().is_none());
     }
 }
