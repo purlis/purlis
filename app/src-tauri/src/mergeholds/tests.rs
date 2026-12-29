@@ -105,7 +105,7 @@ fn at(sha: &str) -> mergehold::Read {
     }
 }
 
-fn facts() -> mergehold::Facts {
+pub(crate) fn facts() -> mergehold::Facts {
     mergehold::Facts {
         title: "Add the parser".to_owned(),
         author: "octo".to_owned(),

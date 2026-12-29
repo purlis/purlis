@@ -32,6 +32,9 @@ pub struct Recorded {
     pub reason: Option<String>,
     /// The chat whose push through its route put the head where it is.
     pub owner: Option<String>,
+    /// **The record of what the chats pushed, where it is there and can't be read** (#10664): no
+    /// owner is known then, which is not that there is none.
+    pub pushes_unread: Option<PathBuf>,
     /// `None` until the record was read, and while a *ready* in it is not judged yet.
     pub vouch: Option<Vouch>,
 }
@@ -95,7 +98,12 @@ pub fn read(
         }),
     };
     // A line the person's Allow wrote is no push of the chat's.
-    let owner = createdbranches::owner_line(config_root, host, repo_id, branch)
+    let (owner, pushes_unread) =
+        match createdbranches::owner_line_read(config_root, host, repo_id, branch) {
+            Ok(owner) => (owner, None),
+            Err(_) => (None, Some(createdbranches::file_in(config_root))),
+        };
+    let owner = owner
         .filter(|owner| {
             Some(owner.project.as_str()) == project_id
                 && owner.via == Some(Via::Route)
@@ -105,6 +113,7 @@ pub fn read(
     Recorded {
         reason: None,
         owner,
+        pushes_unread,
         vouch,
     }
 }
@@ -142,6 +151,9 @@ impl Recorded {
         newer.reason = newer.reason.or_else(|| self.reason.clone());
         if newer.vouch.is_none() {
             newer.vouch.clone_from(&self.vouch);
+            if newer.pushes_unread.is_none() {
+                newer.pushes_unread.clone_from(&self.pushes_unread);
+            }
             newer.owner = newer.owner.or_else(|| self.owner.clone());
         }
         newer

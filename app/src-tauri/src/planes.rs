@@ -2150,6 +2150,11 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And each merge carried without the person that the last run saw no end of is ended, now
+        // that the chats told of it are back (#10664).
+        if let Some(held) = self.me.get().and_then(std::sync::Weak::upgrade) {
+            crate::carriedmerges::complete_at_launch(&held);
+        }
         // And the push asks the last run left waiting are listed again, each under its chat put
         // back here; one whose chat is not is told as lost (#10507). Where the record of what was
         // open was refused, no chat could come back, so they wait in their file for the reopen

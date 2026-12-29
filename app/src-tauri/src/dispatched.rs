@@ -3262,8 +3262,7 @@ pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Up
 
 /// Whether this machine's Inbox takes an Update of the project at `root` now.
 pub fn can_keep_update(root: &std::path::Path) -> bool {
-    purlis_core::inboxupdates::Store::here()
-        .is_some_and(|store| store.can_note(root, now_secs(SystemTime::now())).is_ok())
+    purlis_core::inboxupdates::Store::here().is_some_and(|store| store.can_note(root).is_ok())
 }
 
 /// **Every task question waiting on the person**, oldest first (ADR 0107): each one the task

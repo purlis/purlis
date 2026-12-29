@@ -61,7 +61,11 @@ sent**, under `off` too: the chat, the repo, the request's number and the commit
 the line cannot be written, or the log is full, the merge waits for your press. **What the forge
 answered is an update in your Inbox**, "Merged without your press": the forge merged it, queued it,
 refused it, or did not answer. It says which chat merged, who pushed the head and who vouched for
-it. The log has the same on a second line, which closes the first (#10662). Where purlis can't keep
+it. The log has the same on a second line, which closes the first (#10662). **One the forge queued
+has a second update and a last line** once it merges or leaves the merge queue, and where it left,
+the chat that queued it and the chat that pushed the head are told. A merge purlis was stopped in
+the middle of is read from the forge as the project next opens, and gets its ending then
+(#10664). Where purlis can't keep
 updates on this machine, the merge waits for your press. Turning auto-merge
 off and leaving the queue merge nothing: `log` writes a line of them, the chat and the repo, and
 `off` none. **A merge of a head that is not the chat's is held for your press** under `log` and `off`

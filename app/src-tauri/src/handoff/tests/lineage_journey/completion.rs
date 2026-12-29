@@ -369,3 +369,72 @@ fn a_queued_request_merged_at_another_head_is_said_so() {
     );
     assert_eq!(world.endings(world.steward), ["queued", "left the queue"]);
 }
+
+/// R-032: a push takes the request out of the queue and the chat queues the new head before the watch
+/// looks: each of the two merges has its own ending.
+#[test]
+fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
+    let (world, task, request) = an_enqueue_is_carried();
+    let (_, head) = world.pushes(task, "more.rs");
+    let moved = Opened { head, ..request };
+    let (status, said) = world.enqueues(world.steward, &moved);
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said.get("errors"), None, "{said}");
+
+    world.watches(2);
+    assert_eq!(
+        world.endings(world.steward),
+        ["queued", "queued", "left the queue"]
+    );
+    world.the_queue_merges();
+    world.watches(1);
+    assert_eq!(world.endings(world.steward).last().unwrap(), "merged");
+    assert_eq!(world.updates().len(), 4);
+}
+
+/// R-125: a merge ask that waited as purlis stopped is told to its chat as lost, once, as the project
+/// opens again.
+#[test]
+fn a_chat_put_back_is_told_its_merge_ask_was_lost_once() {
+    use purlis_core::askoutcome::{About, Answer};
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let holds = world.held.merge_holds();
+    holds.raised_for_a_test(
+        world.steward,
+        purlis_core::mergehold::MergeKey {
+            repo: "acme/app".try_into().expect("a repo"),
+            number: request.number,
+            head: request.head.as_str().try_into().expect("a commit"),
+            base: "main".try_into().expect("a branch"),
+        },
+        crate::mergeholds::tests::facts(),
+        purlis_core::forge::pr::Repo {
+            forge: Forge::default_of(purlis_core::forge::Kind::GitHub),
+            path: "acme/app".to_owned(),
+        },
+    );
+    holds.keep_record();
+
+    let mut world = world;
+    for (launch, times) in [(1, 1), (2, 0)] {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let keep = Arc::clone(&told);
+        let over = Arc::clone(&world.over) as Arc<_>;
+        world = world.restarts_with(over, move |held| {
+            held.chats()
+                .tell_network_words_to(Arc::new(move |chat, outcome| {
+                    if matches!(outcome.about, About::Merge { .. }) {
+                        keep.lock().unwrap().push((chat, outcome.answer));
+                    }
+                }));
+        });
+        let told = told.lock().unwrap().clone();
+        assert_eq!(
+            told,
+            vec![(world.steward, Answer::LostInRestart); times],
+            "launch {launch}"
+        );
+    }
+}

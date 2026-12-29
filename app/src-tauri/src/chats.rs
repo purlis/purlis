@@ -9020,7 +9020,8 @@ impl Chats {
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
             chat: Some(id.to_owned()),
-            teller: None,
+            // Read for its mode alone: no merge goes through it.
+            teller: std::sync::Arc::new(purlis_core::forge::mergestance::TellsNobody),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {

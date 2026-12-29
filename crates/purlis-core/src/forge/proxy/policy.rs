@@ -1543,7 +1543,7 @@ impl ChatPolicy {
                 pin,
             } => (repo, head, asks_delete, pin),
         };
-        let (Some(request), Some(_)) = (head.number, &head.base_ref) else {
+        let (Some(request), Some(base)) = (head.number, head.base_ref.clone()) else {
             return Merging::Held(MergeHeldBy::HeadUnread);
         };
         let Some(pin) = pin else {
@@ -1565,6 +1565,7 @@ impl ChatPolicy {
                 .as_ref()
                 .zip(head_to_merge(repo, &head))
                 .and_then(|(pusher, head)| pusher(&head)),
+            base,
         }
     }
 

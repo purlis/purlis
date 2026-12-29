@@ -422,6 +422,7 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
             head: TIP.to_owned(),
             voucher: None,
             pushed_by: None,
+            base: "main".to_owned(),
         }
     );
     let refused = Decision::Refuse(Refusal::Merge);
@@ -494,6 +495,7 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
                 head: TIP.to_owned(),
                 voucher: None,
                 pushed_by: None,
+                base: "main".to_owned(),
             }],
             "{}",
             shape.what

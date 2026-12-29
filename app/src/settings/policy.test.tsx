@@ -457,6 +457,7 @@ describe("the project's policy in Settings", () => {
       `${said} It is queued. 2026-12-29T11:00:00Z`,
       `${said} The forge refused it: Head branch was modified. 2026-12-29T11:00:00Z`,
       `${said} The forge gave no answer. 2026-12-29T11:00:00Z`,
+      `${said} It left the merge queue. 2026-12-29T11:00:00Z`,
       `${said} 2026-12-29T11:00:00Z`,
     ]);
   });

@@ -2198,7 +2198,8 @@ and its tab says so (#3787).
   change of a listed request's base, so a chat that wrote it could take its own request off.
 - **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
   once nothing is queued. A request is added as the person's press puts it in the queue, or as
-  the app's watch of a merge ask finds it there, and is written again as a chat is named on it;
+  the app's watch of a merge ask finds it there, or as the forge queues a merge a chat made without
+  the person (#10664), and is written again as a chat is named on it;
   it goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with
   one of the kept ids is told how it ended. A chat with no lasting id is not kept: it is told
@@ -8895,11 +8896,16 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   whether `guards.merge` is `log` or `off`. Its `host` is the repo, `<host>/<owner>/<repo>`, and
   it alone has `"request": <the request's number>`, `"head": "<the whole commit it was pinned
   to>"`, and, each only where there is one, `"voucher": "<the id of the chat that vouched for
-  it>"` and `"ending": "<what came of it>"`, on a second line of the same request and head
-  (#10662): `merged`, `queued`, `refused <the forge's reason, on one line, or HTTP <status>>`, or
-  `no answer`, where it may have merged. A reader counts the first line and not the second, which
-  closes the oldest line of its repo, request and head that has no ending. A first line with none
-  is a merge whose answer purlis has not recorded. An older build reads both without the fields it
+  it>"`, `"pushed_by": "<the id of the chat that pushed the head>"` (#10664) and `"ending": "<what
+  came of it>"`, on a later line of the same request and head (#10662): `merged`, `queued`,
+  `refused <the forge's reason, on one line, or HTTP <status>>`, `no answer`, where it may have
+  merged, or `left the queue`. **A merge that is `queued` has a second ending** (#10664), `merged`
+  or `left the queue`, as its request merges or leaves the merge queue. A reader counts the first
+  line and no ending. `merged` and `left the queue` end the oldest queued line of their repo,
+  request and head, or with none the oldest with no ending; every other ending is of the oldest
+  with none. A first line with none is a merge whose answer purlis has not recorded: the next time
+  the project opens, one younger than a day is completed from one read of the forge, as is one
+  that is `queued` and no longer in `merge-queued`. An older build reads both without the fields it
   does not know. `<chat>` is the chat's own id (its
   ULID, ADR 0066), as the app started its harness with it (`$PURLIS_CHAT_ULID`). A harness the
   app did not start has none, and writes nothing.
@@ -8910,9 +8916,11 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   a host that is no `host:port`. A log stops at 10,000 lines (`enforcement::MOST_LINES`); a line
   past it is dropped. Best effort: a line that cannot be written changes no outcome, **except a
   carried merge's**: it is on the disk before the merge is sent, and where it cannot be written,
-  or the log has no room for it and its ending, the merge is held for the person. The room for an
-  ending that has not come is kept from every other line. The ending is written once the merge's
-  Inbox update is kept, and one that cannot be written leaves the first line open. The hook socket
+  or the log has no room for it and its ending, the merge is held for the person, and a line only
+  partly written is taken out again. The room for an ending that has not come, a queued merge's
+  second one included, is kept from every other line; `queued` itself is written only where that
+  room is left. An ending is written once the merge's Inbox update is kept, and one that cannot be
+  written leaves the first line open. The hook socket
   takes no line with a merge's fields. **Out of a chat's reach**: the
   folder is in the app's own (`app/`), which every harness's compiled sandbox denies a chat
   writing; a chat with no sandbox runs as the person and can write it.

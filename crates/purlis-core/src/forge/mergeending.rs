@@ -3,7 +3,8 @@
 
 //! **What became of a merge the forge route carried without the person** (#10662): read from the
 //! forge's first answer to it, kept as the second line of the chat's enforcement log, and told to
-//! the person as one Inbox Update.
+//! the person as one Inbox Update. **A merge the forge queued ends once more** (#10664), as the
+//! request merges or leaves the queue: a last line, and a second Update ([`update_at_the_end`]).
 //!
 //! The answer is the forge's, about a request of the chat's: a reason it gives is data, held to
 //! one line and a length, and never shown where it holds an address or the credential. What does
@@ -14,7 +15,7 @@
 
 use serde_json::Value;
 
-use crate::enforcement::CarriedMerge;
+use crate::enforcement::{self, CarriedMerge};
 use crate::forge::proxy::Kind;
 use crate::inboxupdates::{self, Update};
 use crate::mergehold::LandAs;
@@ -45,24 +46,31 @@ pub enum MergeEnding {
     Refused(String),
     /// The forge did not answer, or not in a way that says which: it may have merged.
     NoAnswer,
+    /// It was queued, and the merge queue let it go without merging it.
+    LeftQueue,
 }
+
+/// The reason a merge with no answer is refused for, where the request was found closed.
+const CLOSED: &str = "the request is closed";
 
 impl MergeEnding {
     /// The ending as its line of the enforcement log holds it.
     pub fn logged(&self) -> String {
         match self {
-            Self::Merged => "merged".to_owned(),
-            Self::Queued => "queued".to_owned(),
+            Self::Merged => enforcement::MERGED.to_owned(),
+            Self::Queued => enforcement::QUEUED.to_owned(),
             Self::Refused(reason) => format!("refused {reason}"),
             Self::NoAnswer => "no answer".to_owned(),
+            Self::LeftQueue => enforcement::LEFT_THE_QUEUE.to_owned(),
         }
     }
 
     /// The ending a line of the log says, or `None` where [`Self::logged`] writes no such text.
     pub fn of_log(text: &str) -> Option<Self> {
         match text {
-            "merged" => Some(Self::Merged),
-            "queued" => Some(Self::Queued),
+            enforcement::MERGED => Some(Self::Merged),
+            enforcement::QUEUED => Some(Self::Queued),
+            enforcement::LEFT_THE_QUEUE => Some(Self::LeftQueue),
             "no answer" => Some(Self::NoAnswer),
             _ => {
                 let reason = text.strip_prefix("refused ")?;
@@ -76,6 +84,22 @@ impl MergeEnding {
     pub fn refused_with(status: u16) -> Self {
         Self::Refused(format!("HTTP {status}"))
     }
+
+    /// A merge whose answer was never read, of a request that is closed now.
+    pub fn closed() -> Self {
+        Self::Refused(CLOSED.to_owned())
+    }
+}
+
+/// **How a merge ended after the forge queued it** (#10664), or, of one whose answer was never
+/// read, where it merged at another commit than the one it was pinned to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtTheEnd {
+    Merged,
+    /// The merge queue let it go without merging it.
+    Left,
+    /// The request merged at this commit, which is not the one carried (R-208).
+    MergedAt(String),
 }
 
 /// How a carried merge was sent.
@@ -163,6 +187,11 @@ fn read_graphql<'a>(kind: Kind, act: LandAs, said: &'a Value) -> Graphql<'a> {
         };
     }
     let errors = said["errors"].as_array().map_or(&[][..], Vec::as_slice);
+    // One about a field inside the payload comes after the mutation ran, whatever its kind.
+    let of_the_payload = |error: &Value| error["path"].as_array().is_some_and(|at| at.len() > 1);
+    if errors.iter().any(of_the_payload) {
+        return Graphql::Unsaid;
+    }
     // GitHub names the kind of every error it refused for. One with no kind is its own failure,
     // which may have come after the merge.
     let refusing = |error: &Value| {
@@ -198,10 +227,11 @@ pub struct Names {
     pub vouched_by: Option<String>,
 }
 
-/// **The one Update of a carried merge** (R-033), about chat `session`, which merged.
+/// **The first Update of a carried merge** (R-033), about chat `session`, which merged.
 ///
-/// It is kept under the merge's own key (R-031). An Update already kept is never written over, so
-/// one of a merge that did not go through has a key of its own: the same head may merge later.
+/// It is kept under the merge's own key (R-031), and one of a merge that did not go through under a
+/// key of its own. The Inbox keeps the merges of one head apart where it is merged again
+/// ([`family_of`]).
 pub fn update(
     merge: &CarriedMerge<'_>,
     names: &Names,
@@ -209,7 +239,7 @@ pub fn update(
     session: Option<u32>,
     at: u64,
 ) -> Update {
-    let repo = merge.repo.split_once('/').map_or(merge.repo, |(_, at)| at);
+    let repo = path_of(merge.repo);
     let chat = named(names.chat.as_deref(), "A chat purlis does not know");
     let what = format!(
         "request {} of {} at {}",
@@ -254,9 +284,77 @@ pub fn update(
             ),
             ":no-answer",
         ),
+        MergeEnding::LeftQueue => {
+            return update_at_the_end(merge, names, &AtTheEnd::Left, session, at);
+        }
     };
+    kept_as(merge, names, of_its_own, says, session, at)
+}
+
+/// **The second Update of a carried merge the forge queued** (R-032, R-208), about chat `session`,
+/// which merged: how it ended. The first is left as it is.
+pub fn update_at_the_end(
+    merge: &CarriedMerge<'_>,
+    names: &Names,
+    end: &AtTheEnd,
+    session: Option<u32>,
+    at: u64,
+) -> Update {
+    let request = request_of(merge);
+    let head = short(merge.head);
+    let by = named(names.chat.as_deref(), "a chat purlis does not know");
+    let says = match end {
+        AtTheEnd::Merged => format!("{request}, queued at {head} by {by}, merged."),
+        AtTheEnd::Left => {
+            format!("{request}, queued at {head} by {by}, left the merge queue without merging.")
+        }
+        AtTheEnd::MergedAt(other) => format!(
+            "{request} merged at {}, not at the carried {head}.",
+            short(other)
+        ),
+    };
+    kept_as(merge, names, ":ended", says, session, at)
+}
+
+/// **What the chat that merged and the chat that pushed the head are told** of a request the merge
+/// queue let go, after its name: `vouched`, where the merge went on a vouch, and `again`, where the
+/// request is open at `head` still, so it can be queued again.
+pub fn let_go_said(head: &str, vouched: bool, again: bool) -> String {
+    let next = match (again, vouched) {
+        (false, _) => "",
+        (true, true) => " Its ready vouch still stands; enqueue it again, pinned.",
+        (true, false) => " Enqueue it again, pinned.",
+    };
+    format!(
+        "left the merge queue at {} without merging.{next}",
+        short(head)
+    )
+}
+
+/// ``Request N of `<repo>` ``, which starts a sentence.
+fn request_of(merge: &CarriedMerge<'_>) -> String {
+    format!(
+        "Request {} of {}",
+        merge.request,
+        quoted(path_of(merge.repo), MOST_REPO)
+    )
+}
+
+/// The repo's path, of `host/owner/repo`.
+fn path_of(repo: &str) -> &str {
+    repo.split_once('/').map_or(repo, |(_, at)| at)
+}
+
+fn kept_as(
+    merge: &CarriedMerge<'_>,
+    names: &Names,
+    of_its_own: &str,
+    says: String,
+    session: Option<u32>,
+    at: u64,
+) -> Update {
     Update {
-        key: key(repo, merge.request, merge.head, of_its_own),
+        key: key(path_of(merge.repo), merge.request, merge.head, of_its_own),
         kind: inboxupdates::Kind::MergeCarried,
         at,
         session,
@@ -268,14 +366,30 @@ pub fn update(
     }
 }
 
-/// `merge-carried:<repo>:<n>:<sha>`. A key is cut at its end, where the commit is, so of a repo too
-/// long for one the end of its path is kept instead.
+/// What a key of a merge's Update starts with.
+const KEY: &str = "merge-carried:";
+
+/// The longest that may follow a merge's own key: which of its Updates it is, and its count where
+/// the same head was merged before ([`crate::inboxupdates::Store::note`]).
+const LONGEST_AFTER: usize = ":no-answer:200".len();
+
+/// `merge-carried:<repo>:<n>:<sha>`, and which of its Updates it is. A key is cut at its end, where
+/// the commit is, so of a repo too long for one the end of its path is kept instead: the same of
+/// each of its Updates.
 fn key(repo: &str, request: u64, head: &str, of_its_own: &str) -> String {
-    let rest = format!(":{request}:{head}{of_its_own}");
-    let room = inboxupdates::MOST_KEY - "merge-carried:".len() - rest.len();
+    let rest = format!(":{request}:{head}");
+    let room = inboxupdates::MOST_KEY - KEY.len() - rest.len() - LONGEST_AFTER;
     let skipped = repo.chars().count().saturating_sub(room);
     let repo: String = repo.chars().skip(skipped).collect();
-    format!("merge-carried:{repo}{rest}")
+    format!("{KEY}{repo}{rest}{of_its_own}")
+}
+
+/// **The merge `key` is of an Update of**: its repo, request and commit, whichever of its Updates
+/// it names. No repo's path holds a colon.
+pub(crate) fn family_of(key: &str) -> &str {
+    key.match_indices(':')
+        .nth(3)
+        .map_or(key, |(at, _)| &key[..at])
 }
 
 /// The chat named `name`, or `unnamed` where it has none.
@@ -319,6 +433,7 @@ mod tests {
             request: 7,
             head: HEAD,
             voucher,
+            ..CarriedMerge::default()
         }
     }
 
@@ -364,6 +479,28 @@ mod tests {
             says(None, &all, &MergeEnding::NoAnswer),
             "`steward` sent the merge of request 7 of `acme/app` at `1234567890ab` without your \
              press, and the forge did not answer. It may have merged."
+        );
+    }
+
+    /// #10664: the three ways a queued merge ends, with the design's words.
+    #[test]
+    fn a_queued_merges_second_update_says_how_it_ended() {
+        let says = |end| {
+            let merge = merge("github.com/acme/app", None);
+            update_at_the_end(&merge, &names("steward"), &end, None, 1).says
+        };
+        assert_eq!(
+            says(AtTheEnd::Merged),
+            "Request 7 of `acme/app`, queued at `1234567890ab` by `steward`, merged."
+        );
+        assert_eq!(
+            says(AtTheEnd::Left),
+            "Request 7 of `acme/app`, queued at `1234567890ab` by `steward`, left the merge queue \
+             without merging."
+        );
+        assert_eq!(
+            says(AtTheEnd::MergedAt("f".repeat(40))),
+            "Request 7 of `acme/app` merged at `ffffffffffff`, not at the carried `1234567890ab`."
         );
     }
 
@@ -427,6 +564,8 @@ mod tests {
             MergeEnding::Merged,
             MergeEnding::Queued,
             MergeEnding::NoAnswer,
+            MergeEnding::LeftQueue,
+            MergeEnding::closed(),
             MergeEnding::refused_with(405),
             MergeEnding::Refused(reason),
         ] {

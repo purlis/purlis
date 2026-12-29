@@ -290,9 +290,9 @@ impl Lineage {
         chat
     }
 
-    /// Task `task` commits `file` in its folder, pushes its branch as `purlis worktree push` does,
-    /// and opens a pull request for it into `main`.
-    fn opens_a_request(&self, task: u32, file: &str) -> Opened {
+    /// Task `task` commits `file` in its folder and pushes its branch as `purlis worktree push`
+    /// does: the branch, and its head now.
+    fn pushes(&self, task: u32, file: &str) -> (String, String) {
         let folder = self
             .held
             .chats()
@@ -324,7 +324,12 @@ impl Lineage {
             "the task's push: {pushed:?}"
         );
         assert_eq!(self.fake.tip(&branch).as_deref(), Some(head.as_str()));
+        (branch, head)
+    }
 
+    /// Task `task` [pushes](Self::pushes) `file` and opens a pull request for it into `main`.
+    fn opens_a_request(&self, task: u32, file: &str) -> Opened {
+        let (branch, head) = self.pushes(task, file);
         let (status, said) = self.sends(
             task,
             "POST",
@@ -455,6 +460,15 @@ impl Lineage {
 
     /// [`Self::restarts`], the next launch asking the forge through `over`.
     fn restarts_asking(self, over: Arc<dyn purlis_core::forge::transport::Transport>) -> Self {
+        self.restarts_with(over, |_| {})
+    }
+
+    /// [`Self::restarts_asking`], `before` done to the project before its chats are put back.
+    fn restarts_with(
+        self,
+        over: Arc<dyn purlis_core::forge::transport::Transport>,
+        before: impl FnOnce(&Held),
+    ) -> Self {
         let at_quit = across_restart::quits(&self.held);
         self.held.chats().end_all();
         let host = Pretend::default();
@@ -468,6 +482,7 @@ impl Lineage {
         held.merge_holds().forge_over_for_a_test(over);
         held.merge_holds()
             .records_in_for_a_test(&self.dir.path().join("config"));
+        before(&held);
         held.reopen(across_restart::A_SIZE, Ok(at_quit), Choice::ReopenAll);
         Self {
             host,

@@ -1261,7 +1261,7 @@ pub(crate) fn floors_in(
 ) -> purlis_core::forge::mergestance::ChatFloors {
     use purlis_core::forge::mergestance::ChatFloors;
     ChatFloors {
-        teller: Some(crate::carriedmerges::teller_of(held.as_ref())),
+        teller: crate::carriedmerges::teller_of(held.as_ref()),
         ..match &held {
             Some(held) => held.chats().route_floors(chat, chain),
             None => ChatFloors::fixed(chain),

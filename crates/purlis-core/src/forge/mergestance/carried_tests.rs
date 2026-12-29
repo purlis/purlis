@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::refusal_tests::sent_by_its_owner;
+use super::refusal_tests::{sent_by_its_owner, telling};
 use super::tests::{app_plane, press};
 use super::*;
 use crate::forge::proxy::{ChatId, HeldSink, Outcome};
@@ -27,7 +27,7 @@ fn merged(root: &Path) -> (Outcome, usize) {
     let asked = Arc::new(Mutex::new(0));
     let pinned = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
     let out = sent_by_its_owner(
-        PolicyMergeStance::of(root, None),
+        PolicyMergeStance::for_chat(root, telling(ChatFloors::fixed(None))),
         Some(Box::new(Asks(asked.clone()))),
         ("PUT", "/repos/acme/app/pulls/7/merge", &pinned),
     );
@@ -173,7 +173,7 @@ fn a_queued_merges_line_ends_again_when_it_leaves_the_queue() {
         repo: "github.com/acme/app",
         request: 7,
         head: &head,
-        voucher: None,
+        ..CarriedMerge::default()
     };
     for last in ["merged", "left the queue"] {
         let root = tempfile::tempdir().expect("a project");
@@ -209,16 +209,10 @@ impl MergeTeller for Tells {
         self.can
     }
 
-    fn tell(
-        &self,
-        chat: &str,
-        _: &CarriedMerge<'_>,
-        pushed_by: Option<&str>,
-        ending: &MergeEnding,
-    ) -> bool {
+    fn tell(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding) -> bool {
         self.told.lock().unwrap().push((
             chat.to_owned(),
-            pushed_by.map(str::to_owned),
+            merge.pushed_by.map(str::to_owned),
             ending.clone(),
         ));
         self.keeps
@@ -235,6 +229,7 @@ fn a_merge_the_person_cannot_be_told_of_is_held_and_one_not_told_keeps_its_line_
         head: "1".repeat(40),
         voucher: None,
         pushed_by: Some("task".to_owned()),
+        base: "main".to_owned(),
     };
     for (can, keeps, lines) in [(false, true, 0), (true, false, 1), (true, true, 2)] {
         let root = tempfile::tempdir().expect("a project");
@@ -245,7 +240,7 @@ fn a_merge_the_person_cannot_be_told_of_is_held_and_one_not_told_keeps_its_line_
         });
         let floors = ChatFloors {
             chat: Some("lasting".to_owned()),
-            teller: Some(teller.clone()),
+            teller: teller.clone(),
             ..ChatFloors::fixed(None)
         };
         let stance = PolicyMergeStance::reading_into(root.path(), &floors, || Mode::Off);
@@ -282,7 +277,7 @@ fn a_dequeue_is_sent_whatever_becomes_of_its_line() {
         let (root, _home) = accepted(mode);
         a_log_of(root.path(), before);
         let out = sent_by_its_owner(
-            PolicyMergeStance::of(root.path(), None),
+            PolicyMergeStance::for_chat(root.path(), telling(ChatFloors::fixed(None))),
             None,
             ("POST", "/graphql", &dequeue),
         );

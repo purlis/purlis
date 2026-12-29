@@ -59,13 +59,14 @@ export const TWO_LINES: PolicyLog = {
 
 /** What became of a carried merge (#10662), one row each, the last not known yet. */
 export const ENDED_MERGES: PolicyLog = {
-  count: 5,
+  count: 6,
   dropped: 0,
   lines: [
     { is: "merged" as const },
     { is: "queued" as const },
     { is: "refused" as const, reason: "Head branch was modified" },
     { is: "no-answer" as const },
+    { is: "left-queue" as const },
     null,
   ].map((ending) => ({
     at: "2026-12-29T11:00:00Z",

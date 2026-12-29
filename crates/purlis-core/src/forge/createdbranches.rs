@@ -653,7 +653,7 @@ pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) ->
 
 /// [`owner_line`], told apart from a record that could not be read, as [`owner_read`] says, from
 /// **one read of the file**.
-fn owner_line_read(
+pub fn owner_line_read(
     config_root: &Path,
     host: &str,
     repo_id: u64,

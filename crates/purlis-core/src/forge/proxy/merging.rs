@@ -42,6 +42,8 @@ pub enum Merging {
         voucher: Option<String>,
         /// The lasting id of the chat that pushed the head, as the record has it: only told.
         pushed_by: Option<String>,
+        /// The branch it merges into, as the forge says now.
+        base: String,
     },
     /// The person is asked.
     Held(MergeHeldBy),
