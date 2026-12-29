@@ -63,7 +63,9 @@ pub enum Blocked {
     CreateProject(CreateProjectReason),
     /// Getting a project from a forge: its clone.
     GetProject(GetProjectReason),
-    /// Having an agent that purlis can start.
+    /// Making the project purlis keeps on this device, or taking a repo of the device into it.
+    LocalProject(LocalProjectReason),
+    /// Having an agent that purlis can start, signed in.
     Agent(AgentReason),
     /// Starting a chat.
     StartChat(StartChatReason),
@@ -117,9 +119,17 @@ pub enum GetProjectReason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum LocalProjectReason {
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AgentReason {
     /// None of the agents purlis starts is installed.
     NotInstalled,
+    /// Some are, and purlis finds a sign-in for none of them.
+    NotSignedIn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +165,9 @@ impl Fact {
         Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::Unreachable)),
         Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::FolderNotUsable)),
         Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::Other)),
+        Fact::SetupBlocked(Blocked::LocalProject(LocalProjectReason::Other)),
         Fact::SetupBlocked(Blocked::Agent(AgentReason::NotInstalled)),
+        Fact::SetupBlocked(Blocked::Agent(AgentReason::NotSignedIn)),
         Fact::SetupBlocked(Blocked::StartChat(StartChatReason::AgentNotInstalled)),
         Fact::SetupBlocked(Blocked::StartChat(StartChatReason::AgentNotSignedIn)),
         Fact::SetupBlocked(Blocked::StartChat(StartChatReason::Other)),
@@ -187,6 +199,7 @@ impl Fact {
                 Blocked::Git(_) => "setup_blocked_git",
                 Blocked::CreateProject(_) => "setup_blocked_create_project",
                 Blocked::GetProject(_) => "setup_blocked_get_project",
+                Blocked::LocalProject(_) => "setup_blocked_local_project",
                 Blocked::Agent(_) => "setup_blocked_agent",
                 Blocked::StartChat(_) => "setup_blocked_start_chat",
             },

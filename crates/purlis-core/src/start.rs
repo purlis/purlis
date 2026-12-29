@@ -415,14 +415,14 @@ fn ready_given_on(
     has: &dyn Fn(&str) -> bool,
     launch: &(profiles::ProfileSet, profiles::IgnoreCheck),
 ) -> Result<Ready, String> {
-    judged(start, root, declared, on, has, launch).map_err(|refused| {
+    ready_or_why(start, root, declared, on, has, launch).map_err(|refused| {
         usagedata::step_was_blocked(Blocked::StartChat(refused.reason));
         refused.said
     })
 }
 
 /// [`ready_given_on`], with why a chat that cannot start cannot.
-fn judged(
+fn ready_or_why(
     start: &Start,
     root: &Path,
     declared: &crate::harness_declaration::Declarations,

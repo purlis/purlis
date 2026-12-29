@@ -300,6 +300,9 @@ impl Run<'_> {
         let plan = self.plan;
         let kind = plan.kind;
 
+        // What the work on this machine says is no reason purlis knows.
+        let unknown = Refusal::<CreateProjectReason>::from;
+
         progress(Stage::Checking);
         if let Some(why) = name_refusal(&plan.name) {
             return Err((Stage::Checking, why.into()));
@@ -351,7 +354,7 @@ impl Run<'_> {
         self.folder = Some(made);
         hands
             .lay_out(&plan.folder, plan)
-            .map_err(|why| (Stage::LayingOut, why.into()))?;
+            .map_err(|why| (Stage::LayingOut, unknown(why)))?;
         if self.off() {
             return Ok(None);
         }
@@ -359,7 +362,7 @@ impl Run<'_> {
         progress(Stage::Committing);
         hands
             .commit(&plan.folder, plan, &Author::of(kind, &plan.host, &you))
-            .map_err(|why| (Stage::Committing, why.into()))?;
+            .map_err(|why| (Stage::Committing, unknown(why)))?;
         if self.off() {
             return Ok(None);
         }
@@ -393,7 +396,7 @@ impl Run<'_> {
         progress(Stage::Pushing);
         hands
             .push(&plan.folder, plan, &repo)
-            .map_err(|why| (Stage::Pushing, why.into()))?;
+            .map_err(|why| (Stage::Pushing, unknown(why)))?;
         if self.off() {
             return Ok(None);
         }

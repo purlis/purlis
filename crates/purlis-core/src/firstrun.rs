@@ -50,7 +50,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::harness::Harness;
-use crate::usagedata::{AgentReason, Blocked, step_was_blocked};
+use crate::usagedata::{AgentReason, Blocked, LocalProjectReason, step_was_blocked};
 
 /// The local project's directory name in purlis's data home.
 pub const LOCAL_PLANE: &str = "local-project";
@@ -122,7 +122,14 @@ pub fn local_plane_ensured(data_home: &Path, forge: ForgeFrom<'_>) -> Result<Ens
     if let Some(root) = root.filter(|root| crate::names::has_manifest(root)) {
         return Ok(Ensured { root, made: false });
     }
-    made_local_plane(data_home, &at, forge).map(|root| Ensured { root, made: true })
+    made_local_plane(data_home, &at, forge)
+        .map(|root| Ensured { root, made: true })
+        .inspect_err(|why| {
+            // A question for the person is no blocked step (#10710).
+            if let NotMade::Refused(_) = why {
+                step_was_blocked(Blocked::LocalProject(LocalProjectReason::Other));
+            }
+        })
 }
 
 /// The local plane in the data home `data_home`, made first when it is not there yet.
@@ -260,6 +267,18 @@ pub fn take_in_from(root: &Path, repo: &Path, choice: &Choice) -> Result<TakenIn
 /// remote's host, with the owner its path names ([`crate::scaffold::fromremote::hosted_repo`]).
 /// A remote whose own host names its forge is read as it is, whatever was answered.
 pub fn take_in_as(
+    root: &Path,
+    repo: &Path,
+    choice: &Choice,
+    answered: Option<crate::forge::Kind>,
+) -> Result<TakenIn, String> {
+    // Told to Usage data as a setup step that is blocked, with none of what it says (#10710).
+    taken_in(root, repo, choice, answered)
+        .inspect_err(|_| step_was_blocked(Blocked::LocalProject(LocalProjectReason::Other)))
+}
+
+/// [`take_in_as`], telling no one what it refused.
+fn taken_in(
     root: &Path,
     repo: &Path,
     choice: &Choice,
@@ -459,8 +478,8 @@ pub fn only_ready(found: &[HarnessFound]) -> Option<Harness> {
     }
 }
 
-/// [`harnesses`] for this process: its environment, its home and its search path. None installed
-/// is a setup step that is blocked, told to Usage data (#10710).
+/// [`harnesses`] for this process: its environment, its home and its search path. None installed,
+/// or none of those signed in, is a setup step that is blocked, told to Usage data (#10710).
 pub fn harnesses_here() -> Vec<HarnessFound> {
     let env = crate::envvar::var;
     let home = crate::profiles::home();
@@ -470,13 +489,18 @@ pub fn harnesses_here() -> Vec<HarnessFound> {
         home: home.as_deref(),
         dirs: &dirs,
     });
-    tell_if_none(&found);
+    tell_if_none_is_ready(&found);
     found
 }
 
-fn tell_if_none(found: &[HarnessFound]) {
+fn tell_if_none_is_ready(found: &[HarnessFound]) {
     if crate::noharness::none_installed(found) {
         step_was_blocked(Blocked::Agent(AgentReason::NotInstalled));
+    } else if !found
+        .iter()
+        .any(|one| one.program.is_some() && one.signed_in)
+    {
+        step_was_blocked(Blocked::Agent(AgentReason::NotSignedIn));
     }
 }
 
@@ -595,18 +619,25 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_with_no_agent_is_told_as_blocked_and_one_with_any_is_not() {
+    fn a_machine_with_no_agent_or_none_signed_in_is_told_as_blocked() {
         let home = tempfile::tempdir().expect("a home");
         let _ = crate::usagedata::blocked_on_this_thread();
 
-        tell_if_none(&found(home.path(), &no_env));
+        tell_if_none_is_ready(&found(home.path(), &no_env));
         assert_eq!(
             crate::usagedata::blocked_on_this_thread(),
             [Blocked::Agent(AgentReason::NotInstalled)]
         );
 
         a_program(&home.path().join("bin"), "codex");
-        tell_if_none(&found(home.path(), &no_env));
+        tell_if_none_is_ready(&found(home.path(), &no_env));
+        assert_eq!(
+            crate::usagedata::blocked_on_this_thread(),
+            [Blocked::Agent(AgentReason::NotSignedIn)]
+        );
+
+        let keyed = |name: &str| (name == "OPENAI_API_KEY").then(|| "sk-test".to_owned());
+        tell_if_none_is_ready(&found(home.path(), &keyed));
         assert_eq!(crate::usagedata::blocked_on_this_thread(), []);
     }
 
@@ -1006,6 +1037,10 @@ mod tests {
             matches!(&made, Err(NotMade::Refused(why)) if why.contains("PURLIS_DATA_HOME")),
             "{made:?}"
         );
+        assert_eq!(
+            crate::usagedata::blocked_on_this_thread(),
+            [Blocked::LocalProject(LocalProjectReason::Other)]
+        );
         assert!(!local_plane(&data).exists(), "a folder was made");
     }
 
@@ -1103,6 +1138,10 @@ mod tests {
         std::fs::create_dir_all(&papers).expect("not a repo");
 
         let refused = take_in(&root, &papers).expect_err("only a repo is taken in");
+        assert_eq!(
+            crate::usagedata::blocked_on_this_thread(),
+            [Blocked::LocalProject(LocalProjectReason::Other)]
+        );
 
         assert!(
             refused.contains("is not the top level of a git repo"),

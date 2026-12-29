@@ -61,7 +61,8 @@ use uuid::Uuid;
 
 pub use fact::{
     About, AgentReason, Blocked, Channel, CreateProjectReason, Device, Event, Fact,
-    GetProjectReason, GitReason, Milestone, Os, SignInReason, StartChatReason, Version,
+    GetProjectReason, GitReason, LocalProjectReason, Milestone, Os, SignInReason, StartChatReason,
+    Version,
 };
 pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent};
 pub use recipient::{Carried, Carrier, Recipient, Request, Terms};

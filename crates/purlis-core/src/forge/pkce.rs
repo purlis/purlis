@@ -35,7 +35,7 @@ use super::loopback::{Clock, Listening, Stopped, take_the_redirect};
 use super::oauth::{Endpoint, Endpoints, Granted, said_safely};
 use super::registration::{Flow, REDIRECT_PATH, REDIRECT_PORTS, Registration, redirect_uri};
 use super::route::HostScope;
-use crate::usagedata::{Blocked, SignInReason, step_was_blocked};
+use crate::usagedata::{Blocked, Refusal, SignInReason, step_was_blocked};
 
 /// The longest code or `state` a redirect may carry. A forge's are tens of characters.
 const MOST_VALUE: usize = 512;
@@ -303,6 +303,10 @@ pub struct Ways<'a, G> {
 }
 
 /// Why a listener that stopped without a code did, as the person is told.
+/// Why nobody was signed in: what the person is told, and the reason Usage data may give, where a
+/// step of setting up was blocked at all (#10710).
+type NotSignedIn = Refusal<Option<SignInReason>>;
+
 fn stopped(why: Stopped, host: &str) -> NotSignedIn {
     let reason = match why {
         // The person's own change of mind blocks nothing.
@@ -314,21 +318,7 @@ fn stopped(why: Stopped, host: &str) -> NotSignedIn {
         }
     };
     let said = stopped_said(why, host);
-    NotSignedIn { reason, said }
-}
-
-/// Why nobody was signed in: what the person is told, and the reason Usage data may give, where a
-/// step of setting up was blocked at all (#10710).
-struct NotSignedIn {
-    reason: Option<SignInReason>,
-    said: String,
-}
-
-impl From<String> for NotSignedIn {
-    fn from(said: String) -> Self {
-        let reason = Some(SignInReason::Other);
-        Self { reason, said }
-    }
+    Refusal { reason, said }
 }
 
 fn stopped_said(why: Stopped, host: &str) -> String {

@@ -124,6 +124,7 @@ fn what_was_told_is_kept_by_these_words() {
             "setup_blocked_create_project",
             "setup_blocked_get_project",
             "setup_blocked_git",
+            "setup_blocked_local_project",
             "setup_blocked_sign_in",
             "setup_blocked_start_chat",
         ])

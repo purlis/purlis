@@ -37,8 +37,8 @@ pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
     About, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
     CreateProjectReason, Deleted, Device, Event, Fact, GetProjectReason, GitReason, LOOK_EVERY,
-    Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends, Sent, SignInReason,
-    Standing, StartChatReason, Terms, UsageData,
+    LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends,
+    Sent, SignInReason, Standing, StartChatReason, Terms, UsageData,
 };
 
 use crate::hookwire::Report;
@@ -334,6 +334,13 @@ pub(crate) struct Refusal<R> {
 impl From<String> for Refusal<StartChatReason> {
     fn from(said: String) -> Self {
         let reason = StartChatReason::Other;
+        Self { reason, said }
+    }
+}
+
+impl From<String> for Refusal<Option<SignInReason>> {
+    fn from(said: String) -> Self {
+        let reason = Some(SignInReason::Other);
         Self { reason, said }
     }
 }

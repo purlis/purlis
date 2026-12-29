@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use purlis_usage_data::{
-    AgentReason, Blocked, CreateProjectReason, Fact, GetProjectReason, GitReason, Milestone,
-    SignInReason, StartChatReason, UsageData, Version,
+    AgentReason, Blocked, CreateProjectReason, Fact, GetProjectReason, GitReason,
+    LocalProjectReason, Milestone, SignInReason, StartChatReason, UsageData, Version,
 };
 use serde_json::Value;
 
@@ -80,16 +80,18 @@ const fn place(fact: Fact) -> usize {
             Blocked::GetProject(GetProjectReason::Unreachable) => 17,
             Blocked::GetProject(GetProjectReason::FolderNotUsable) => 18,
             Blocked::GetProject(GetProjectReason::Other) => 19,
-            Blocked::Agent(AgentReason::NotInstalled) => 20,
-            Blocked::StartChat(StartChatReason::AgentNotInstalled) => 21,
-            Blocked::StartChat(StartChatReason::AgentNotSignedIn) => 22,
+            Blocked::LocalProject(LocalProjectReason::Other) => 20,
+            Blocked::Agent(AgentReason::NotInstalled) => 21,
+            Blocked::Agent(AgentReason::NotSignedIn) => 22,
+            Blocked::StartChat(StartChatReason::AgentNotInstalled) => 23,
+            Blocked::StartChat(StartChatReason::AgentNotSignedIn) => 24,
             Blocked::StartChat(StartChatReason::Other) => LAST,
         },
     }
 }
 
 /// The place of the last fact. Two facts given one place fail below.
-const LAST: usize = 23;
+const LAST: usize = 25;
 
 #[test]
 fn the_list_of_facts_holds_every_one() {
