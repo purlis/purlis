@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::{DiskNotice, FolderRow, Pressure, Reason, RemovedEntry, ReposModel};
+use super::{Disk, DiskNotice, FolderRow, Pressure, Reason, RemovedEntry, ReposModel};
 use crate::sweep::FailWhy;
 
 /// **One `repos-model-changed`** (design §7.2): what moved in `plane`'s model since its last
@@ -212,12 +212,60 @@ pub struct ReposGlance {
     pub badge: u32,
 }
 
-/// A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone.
+/// A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone, and
+/// the title bar's low-disk notice its words (#10747).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiskPressure {
     pub mount: String,
     pub pressure: Pressure,
+    /// What the notice says is free.
+    pub free_bytes: f64,
+    /// [`Disk::hysteresis`]: a dismissed notice comes back once free space falls this much
+    /// further.
+    pub hysteresis: f64,
+    /// Whether the notice names the disk: only where more than one holds folders.
+    pub named: bool,
+}
+
+/// **The disks under pressure, and whose folders are on them** (#10747): what the title bar's
+/// low-disk notice is drawn from. A window asks for it once as it opens a project, and follows
+/// it by the glance, or by the head where it holds the Repos view.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct LowDisks {
+    /// Each disk under pressure, by mount; none while every disk has room.
+    pub pressure: Vec<DiskPressure>,
+    /// Each workspace with a disk notice, and its notices.
+    pub notices: Vec<WorkspaceNotices>,
+}
+
+/// **Which of `disks` are low**, with each workspace's `notices`, in the order given.
+pub fn low_disks<'a>(
+    disks: &[Disk],
+    notices: impl IntoIterator<Item = (&'a str, &'a [DiskNotice])>,
+) -> LowDisks {
+    LowDisks {
+        pressure: disks
+            .iter()
+            .filter(|disk| disk.pressure.is_on())
+            .map(|disk| DiskPressure {
+                mount: disk.mount.clone(),
+                pressure: disk.pressure.clone(),
+                free_bytes: disk.free_bytes,
+                hysteresis: disk.hysteresis,
+                named: disks.len() > 1,
+            })
+            .collect(),
+        notices: notices
+            .into_iter()
+            .filter(|(_, notices)| !notices.is_empty())
+            .map(|(workspace, notices)| WorkspaceNotices {
+                workspace: workspace.to_owned(),
+                notices: notices.to_vec(),
+            })
+            .collect(),
+    }
 }
 
 /// One workspace's disk notices: the title bar's workspace chip (R-258, D3.8).
@@ -231,26 +279,17 @@ pub struct WorkspaceNotices {
 /// **`model`'s glance, for `plane`**: its disks under pressure and the workspaces with a disk
 /// notice, in the model's order.
 pub fn glance(plane: String, model: &ReposModel) -> ReposGlance {
-    ReposGlance {
-        plane,
-        pressure: model
-            .disks
-            .iter()
-            .filter(|disk| disk.pressure.is_on())
-            .map(|disk| DiskPressure {
-                mount: disk.mount.clone(),
-                pressure: disk.pressure.clone(),
-            })
-            .collect(),
-        notices: model
+    let LowDisks { pressure, notices } = low_disks(
+        &model.disks,
+        model
             .workspaces
             .iter()
-            .filter(|ws| !ws.notices.is_empty())
-            .map(|ws| WorkspaceNotices {
-                workspace: ws.workspace.clone(),
-                notices: ws.notices.clone(),
-            })
-            .collect(),
+            .map(|ws| (ws.workspace.as_str(), ws.notices.as_slice())),
+    );
+    ReposGlance {
+        plane,
+        pressure,
+        notices,
         badge: model.badge,
     }
 }

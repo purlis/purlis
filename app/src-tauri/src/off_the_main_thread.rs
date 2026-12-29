@@ -157,6 +157,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "keep_dispatch_blocked",
             "keep_sandbox_block",
             "keep_sandbox_block_for_tasks",
+            "low_disks",
             "mcp_failures",
             "native_window_drawn",
             "new_project_folder",

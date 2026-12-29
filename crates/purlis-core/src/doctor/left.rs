@@ -115,6 +115,13 @@ fn where_removed(d: &Doctor, state: &Path, records: &StateRecords, depth: usize)
         pieces.extend(
             every
                 .into_iter()
+                // A clearing removed no folder.
+                .filter(|(_, entry)| {
+                    !matches!(
+                        entry.why,
+                        crate::sweep::RemovedWhy::BuildOutputsCleared { .. }
+                    )
+                })
                 .map(|(ws, entry)| (ws, entry.repo, entry.piece)),
         );
     }

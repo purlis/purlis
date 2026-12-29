@@ -504,6 +504,38 @@ fn a_restart_shows_sizes_before_any_du() {
     }
 }
 
+/// What a clearing says it freed (#8206) is each build output's own figure, kept through a
+/// restart; an output that was not measured has none, and a folder that went takes its own.
+#[cfg(unix)]
+#[test]
+fn each_build_outputs_own_size_is_kept_through_a_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let lane = Folder {
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "lane".to_owned(),
+    };
+    let measured = Measured {
+        total_kb: Some(9),
+        outputs: vec![
+            (PathBuf::from("/f/target"), Kind::Target, Some(4)),
+            (PathBuf::from("/f/app/target"), Kind::Target, None),
+        ],
+    };
+    let mut sizes = Sizes::load(data.path(), project.path());
+    sizes.set_outputs(&lane, measured.output_bytes(std::path::Path::new("/f")));
+    sizes.set(lane.clone(), measured.sizes(5));
+    sizes.save().unwrap();
+
+    let mut restarted = Sizes::load(data.path(), project.path());
+
+    assert_eq!(restarted.output(&lane, "target"), Some(4096));
+    assert_eq!(restarted.output(&lane, "app/target"), None);
+    restarted.forget(&lane);
+    assert_eq!(restarted.output(&lane, "target"), None);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_moved_project_starts_with_no_sizes() {
