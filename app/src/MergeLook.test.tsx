@@ -344,7 +344,7 @@ describe("what purlis's records say of a held merge", () => {
     expect(said).toContain("`Fix login` pushed this head.");
     expect(said).not.toContain("This chat didn't push this head");
     cleanup();
-    expect(drawn({ pushed_here: false }).textContent).not.toContain("pushed this head.`");
+    expect(drawn({ pushed_here: false }).textContent).not.toContain("pushed this head.");
   });
 
   it.each([

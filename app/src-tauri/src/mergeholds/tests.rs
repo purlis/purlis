@@ -175,7 +175,7 @@ impl Fake {
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
             unaccepted: false,
-            says: Mutex::new(None),
+            says: Mutex::new(Some(mergehold::Recorded::default())),
             judged: Mutex::new(Vec::new()),
             clock: Mutex::new(None),
         };
@@ -3664,6 +3664,7 @@ fn a_held_merges_row_says_its_reason_its_owner_and_its_vouch() {
 #[test]
 fn a_merge_whose_records_are_late_is_raised_and_the_next_read_fills_them() {
     let project = Fake::new();
+    *project.says.lock().unwrap() = None;
     assert!(matches!(
         answer(&project, &project.ask(12)),
         Answer::MergeHeld { .. }
@@ -3685,6 +3686,92 @@ fn a_merge_whose_records_are_late_is_raised_and_the_next_read_fills_them() {
         "the row is drawn again"
     );
     assert_eq!(row(&project).changed, None, "it is no change of the merge");
+}
+
+/// The second press of the one ask, as the row shows it now, and how often it reached the forge
+/// for a merge.
+fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>, usize) {
+    let digest = project.holds.every()[0].digest();
+    pressed_shown(project, &digest)
+}
+
+/// [`pressed_as_shown`], of a row that showed `digest`.
+fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise>, String>, usize) {
+    let reached = Mutex::new(0);
+    let backend_of = |on: &OnForge| {
+        *reached.lock().unwrap() += 1;
+        on.forge.backend_over(recorded(Vec::new()))
+    };
+    let pressed = super::pressed_in(
+        project,
+        4,
+        "o/r",
+        12,
+        HEAD,
+        Seen::Protects,
+        digest,
+        &backend_of,
+    );
+    let reached = *reached.lock().unwrap();
+    (pressed, reached)
+}
+
+/// #10656: a press is refused where purlis's records do not read again, as where the forge does
+/// not: a not ready may be in what was not read. The person's yes stands for the next press.
+#[test]
+fn a_press_whose_records_do_not_read_again_performs_nothing() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    *project.says.lock().unwrap() = said(mergehold::Vouch::Nobody);
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+
+    let says = project.says.lock().unwrap().take();
+    let first = super::reread(&project, 4, "o/r", 12, HEAD, Reread::AsksOnceMore)
+        .expect_err("the first press");
+    assert_eq!(first, super::RECORDS_NOT_READ);
+    assert!(!project.holds.every()[0].asked, "nothing was asked");
+
+    *project.says.lock().unwrap() = says;
+    asked_once_more(&project);
+    *project.says.lock().unwrap() = None;
+    let (pressed, reached) = pressed_as_shown(&project);
+    assert_eq!(pressed, Err(super::RECORDS_NOT_READ.to_owned()));
+    assert_eq!(reached, 0, "the forge was asked for no merge");
+    assert!(project.holds.every()[0].asked, "the yes stands");
+}
+
+/// #10656: what the chats said is read before each press asks or performs. The first press asks
+/// of the merge as the records say it then; a change after it performs nothing and asks again.
+#[test]
+fn records_that_change_between_two_presses_perform_nothing_and_ask_again() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    *project.says.lock().unwrap() = said(mergehold::Vouch::Ready("chat-one".to_owned()));
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+
+    // The first press finds the vouch gone, and it is of that the person is asked.
+    *project.says.lock().unwrap() = said(mergehold::Vouch::Nobody);
+    asked_once_more(&project);
+    let asked = project.holds.every().remove(0);
+    assert!(asked.asked, "asked of what this press read");
+    assert_eq!(asked.asking.changed, None);
+    let shown = asked.digest();
+
+    *project.says.lock().unwrap() = said(mergehold::Vouch::NotReady("chat-one".to_owned()));
+    let (pressed, reached) = pressed_shown(&project, &shown);
+    let refused = pressed.expect_err("nothing merged");
+    assert!(refused.contains("a chat said not ready"), "{refused}");
+    assert_eq!(reached, 0, "the forge was asked for no merge");
+    let now = project.holds.every().remove(0);
+    assert!(!now.asked, "asked again");
+    assert_eq!(now.asking.changed.as_deref(), Some("a chat said not ready"));
+    assert_ne!(now.digest(), shown);
 }
 
 /// R-125: the asks that wait as purlis stops are told their chats at the next start, each once.

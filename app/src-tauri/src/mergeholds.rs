@@ -730,9 +730,12 @@ impl MergeHolds {
             .unwrap_or_else(PoisonError::into_inner) = Some(folder.to_owned());
     }
 
-    /// The watch looks once, for a test that drives the app's own project.
+    /// The watch looks once, for a test that drives the app's own project, while every request
+    /// is open on the forge.
     #[cfg(test)]
     pub(crate) fn watch_once_in_a_test(held: &Held) {
+        held.merge_holds()
+            .forge_says_for_a_test(Some(Landing::Open));
         watched_once(held);
     }
 
@@ -940,13 +943,11 @@ pub(crate) trait Project {
     /// within the wait `judging` gives.
     fn recorded(
         &self,
-        _on: &OnForge,
-        _number: u64,
-        _at: &purlis_core::forge::pr::HeadAt,
-        _judging: Judging,
-    ) -> Option<Recorded> {
-        None
-    }
+        on: &OnForge,
+        number: u64,
+        at: &purlis_core::forge::pr::HeadAt,
+        judging: Judging,
+    ) -> Option<Recorded>;
     /// What the person calls the chat whose lasting id is `id`, open or not.
     fn chat_name(&self, _id: &str) -> Option<String> {
         None
@@ -1994,6 +1995,10 @@ pub(crate) fn reread(
     reread_as(project, session, repo, number, head, why).map_err(Unread::said)
 }
 
+/// What a press is told where purlis's records of the merge did not read in time (#10656).
+const RECORDS_NOT_READ: &str = "purlis could not read its own records of it again. Nothing was \
+                                merged. Press Merge again.";
+
 /// Why a [`reread`] moved nothing: words of its own, or the core's refusal of the re-read.
 enum Unread {
     Said(String),
@@ -2053,6 +2058,11 @@ fn reread_as(
     // Said before the ask is refreshed, so the person is asked once more of this too, and a press
     // finds what changed of it; an ask that moved is told of it once it waits at its new head.
     let said = project.recorded(&on, now.number, &read.at, Judging::OffTheHook);
+    // The person's press goes no further on what the row said before, as where the forge does not
+    // answer: a not ready may be in the records that were not read.
+    if said.is_none() && why != Reread::Watches {
+        return Err(Unread::Said(RECORDS_NOT_READ.to_owned()));
+    }
     if let Some(said) = said.clone() {
         holds.holds.records(session, &now, said);
     }

@@ -478,6 +478,16 @@ impl Project for Journey {
     fn holds(&self) -> &MergeHolds {
         &self.holds
     }
+    /// Its records read, and hold nothing of any request.
+    fn recorded(
+        &self,
+        _on: &OnForge,
+        _number: u64,
+        _at: &purlis_core::forge::pr::HeadAt,
+        _judging: super::Judging,
+    ) -> Option<mergehold::Recorded> {
+        Some(mergehold::Recorded::default())
+    }
     fn read(
         &self,
         on: &OnForge,
