@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798554277030,
+  "lastUpdate": 1798554592039,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92148,6 +92148,48 @@ window.BENCHMARK_DATA = {
             "value": 102.09569249999998,
             "unit": "ms",
             "extra": "median of 5 runs: 101.188, 101.320, 102.096, 102.096, 103.224 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c9af3e71cd03c337dc8cd17a08b59df85633bacf",
+          "message": "C1-07a: A carried merge keeps an Update and says in the log what became of it (#10662) (#10967)\n\n* Tests: a carried merge keeps an Update and has its ending in the log (#10662)\n\nRed on purpose: the answer hook, the Update, the ending line and the log page's row come next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* Tests: the GitLab case reaches the listener through its TLS door (#10662)\n\nThe first push did not compile, so its red said nothing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* A merge carried without the person's press is an Update, and its line says what became of it (#10662)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* Regenerate the bindings for a carried merge's ending (#10662)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* What a request came to as a merge sits with its credential, so an outcome stays small (#10662)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* Pictures of the carried merges' story, as its stories run drew them (#10662)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* Draw the guard oracle's whole list for this pull request (#10662)\n\nThe next commit removes the marker.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#10662)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB06SSJ8437P560DXF5AJS21\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T13:21:09Z",
+          "tree_id": "be43ca5f148021605da52fd72eed66f111738ddc",
+          "url": "https://github.com/purlis/purlis/commit/c9af3e71cd03c337dc8cd17a08b59df85633bacf"
+        },
+        "date": 1798554570380,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5773465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.570, 0.577, 0.577, 0.588, 0.601 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3203505,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.165, 16.179, 16.320, 16.334, 16.453 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.060712,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.714, 100.950, 101.061, 102.075, 102.122 ms"
           }
         ]
       }
