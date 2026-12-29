@@ -34,13 +34,17 @@ import { Children, useId, useState, type ReactNode, type Ref } from "react";
 import { Button as AriaButton, type ButtonProps as AriaButtonProps } from "react-aria-components";
 import { mergeProps, useFocusRing } from "react-aria";
 import { pressable, renderPressed, type Native } from "../pressable";
+import { useWork, type Work } from "../work";
 
 /** The pressable card's variants. */
 export const CARD_BUTTON_VARIANTS = ["door", "pick", "row"] as const;
 export type CardButtonVariant = (typeof CARD_BUTTON_VARIANTS)[number];
 
 export interface CardButtonProps
-  extends Native, Omit<AriaButtonProps, "className" | "style" | "children" | "render"> {
+  extends
+    Native,
+    Pick<Work, "unavailable">,
+    Omit<AriaButtonProps, "className" | "style" | "children" | "render" | "isPending"> {
   variant?: CardButtonVariant;
   /** Its name, the first thing on it. */
   title: ReactNode;
@@ -73,15 +77,19 @@ export function CardButton({
   children,
   className,
   ref,
-  ...rest
+  ...given
 }: CardButtonProps) {
+  const { props: rest } = useWork(given);
   const lineId = useId();
   const [hovered, hover] = useState(false);
   const [pressed, press] = useState(false);
   const { focusProps, isFocusVisible } = useFocusRing();
   const { onHoverChange, onPressChange } = rest;
   const { native, aria, own } = pressable(rest);
-  const off = rest.isDisabled === true || String(rest["aria-disabled"]) === "true";
+  // One held and not yet shown so is drawn as it was (`ui/work.ts`).
+  const off =
+    rest.isDisabled === true ||
+    (String(rest["aria-disabled"]) === "true" && !("data-held" in rest));
   // What follows the title, where anything does (`{project && <Badge />}` may draw nothing).
   const more = Children.toArray(children).length > 0;
   const describedBy = [own, line !== undefined ? lineId : undefined].filter(Boolean).join(" ");

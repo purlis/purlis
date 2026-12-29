@@ -899,16 +899,69 @@ use crate::view::{Limits, Views};
 /// window, and again each time the host starts ([`Command::OpenAtHome`], [`HOMES`]). A project
 /// nobody approved on that machine stays closed and is asked about ([`HomeStands::Asks`]).
 ///
-/// 1.132 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
+/// 1.132 has a window say whose bytes it types into a chat ([`Command::Write`], [`Whose`],
+/// #10601), so the host can follow what the chat's prompt is known to hold. Bytes that do not say
+/// are typed all the same, and leave that not known; a host before 1.132 ignores the word.
+///
+/// 1.133 has the window give its own machine's home what it masks (#10619, ADR 0134), in parts
+/// ([`GivenMasks`], [`KNOWS_MASKS`]): digests and the keys they are made under, never a value. The
+/// home says in its answer whether it takes any. A host before it is given none, so on it a window
+/// alone allows a permission ask, as before.
+///
+/// 1.134 has the home settle what its chats say at their end while no window holds the project
+/// (#2226, ADR 0134): the window tells which chats' reports and session records are the home's to
+/// take, whose tab waits on a record and what the person stepped into (`settles_here`,
+/// `records_here`, `smart_closing` and `stepped_in` of a chat in [`Command::TellHome`]). The home
+/// says what it settled, which records it wrote and whether it writes one still (`settled`, `wrote`
+/// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
+/// a field more in a frame of 1.130: a window before 1.134 says none, so nothing is settled or
+/// written for it, and a host before it does neither.
+///
+/// 1.135 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
 /// its program's end and close ([`Command::StartCameTo`], [`SAYS_WHAT_STARTED`]): what a window
 /// asks where the start's answer was lost. A host names itself anew each time it starts
 /// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
-/// answers is the one it asked before the start. A host before 1.132 refuses both
+/// answers is the one it asked before the start. A host before 1.135 refuses both
 /// `unknown_command`.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 132,
+    minor: 135,
 };
+
+/// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
+/// is given none.
+pub const KNOWS_MASKS: Version = Version {
+    major: 1,
+    minor: 133,
+};
+
+/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
+/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GivenMasks(String);
+
+impl GivenMasks {
+    pub fn new(part: String) -> Self {
+        Self(part)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GivenMasks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GivenMasks(..)")
+    }
+}
+
+impl Drop for GivenMasks {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
 /// host before.
@@ -920,7 +973,7 @@ pub const KNOWS_STAND_DOWN: Version = Version {
 /// The version that first says what a start came to (#10845).
 pub const SAYS_WHAT_STARTED: Version = Version {
     major: 1,
-    minor: 132,
+    minor: 135,
 };
 
 /// The version whose host may be the home of a project (#10618).
@@ -1605,6 +1658,26 @@ pub const REFUSALS: &[&str] = &[
     IN_USE,
 ];
 
+/// **Whose bytes a [`Command::Write`] types into a chat** (#10601): what the host follows a
+/// chat's prompt by. It changes nothing of what is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whose {
+    /// The person's keys or paste, from the chat's pane.
+    Person,
+    /// The person's too, kept while the chat could not take them and typed as it wakes.
+    PersonAsItWoke,
+    /// The terminal's own answer to its program, or a mouse report: no key at all.
+    Terminal,
+    /// A line purlis sends, or a key such as an interrupt.
+    Purlis,
+    /// Text purlis puts in the prompt, for the person to send.
+    PurlisPutThere,
+    /// A word of a later minor this one does not know: nobody's, as far as this end can say.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1623,6 +1696,9 @@ pub enum Command {
         chat: String,
         #[serde(with = "base64_bytes")]
         bytes: Vec<u8>,
+        /// Whose they are, where the client says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whose: Option<Whose>,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -1862,6 +1938,9 @@ pub enum Command {
     TellHome {
         project: String,
         facts: serde_json::Value,
+        /// One part of what the window masks ([`KNOWS_MASKS`]), taken after `facts`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        masks: Option<GivenMasks>,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
@@ -1937,12 +2016,12 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
-    /// **Which host this is** (1.132, #10845): the name it gave itself as it started, another one
+    /// **Which host this is** (1.135, #10845): the name it gave itself as it started, another one
     /// each time and kept in its memory alone, so a window can tell the host it is about to send a
     /// start to from one that took its place. Answered [`Answer::ThisHost`]. The window's, as
     /// `programs_of` is ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
     WhichHost,
-    /// **What the start that was to begin `run` came to** (1.132, #10845), asked by the window that
+    /// **What the start that was to begin `run` came to** (1.135, #10845), asked by the window that
     /// sent it and had no answer. The answer names the host that gives it, for the window to hold
     /// against the one it asked [`Command::WhichHost`] before the start; the question does not say
     /// which that was. A host that says nothing started refuses that start if it comes after.
@@ -3757,10 +3836,10 @@ pub enum Answer {
     HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
-    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.132).
+    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
     ThisHost { host: String },
     /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
-    /// answers it: [`Command::StartCameTo`] (1.132).
+    /// answers it: [`Command::StartCameTo`] (1.135).
     StartCameTo { host: String, came_to: StartCameTo },
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
@@ -3974,7 +4053,7 @@ pub struct OpenChat {
     pub ended: bool,
 }
 
-/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.132).
+/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.135).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartCameTo {
@@ -6144,6 +6223,7 @@ impl Client {
         self.done(Command::Write {
             chat: chat.into(),
             bytes: bytes.to_vec(),
+            whose: None,
         })
         .await
     }

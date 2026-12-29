@@ -351,7 +351,7 @@ function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSett
         reset={{
           label: `Reset to ${setting.default_said}`,
           name: `Reset to ${setting.default_said}: ${setting.plain} on pool ${pool}`,
-          disabled: !(set || unread),
+          nothing: !(set || unread),
           onReset: () => save(null),
         }}
         control={(ids) => (
@@ -441,7 +441,7 @@ function LimitRow({ pool, row }: { pool: string; row: PoolLimitRow }) {
           label: `Reset to ${row.default_said}`,
           name: `Reset to ${row.default_said}: ${row.plain} on pool ${pool}`,
           // A refused value on a limit never set still has to be clearable.
-          disabled: !isSet && !refused && row.refused === null && (typed ?? "") === "",
+          nothing: !isSet && !refused && row.refused === null && (typed ?? "") === "",
           onReset: () => {
             const mine = ++typing.current;
             setWhy(undefined);

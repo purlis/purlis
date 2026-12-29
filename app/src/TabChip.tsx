@@ -177,6 +177,7 @@ const ROW_FACTS = [
   "report",
   "outcome",
   "asking",
+  "request",
   "harness",
 ] as const;
 
@@ -1024,6 +1025,7 @@ function TaskLine({
             shell={row.shell}
             report={row.report}
             outcome={row.outcome}
+            request={row.request}
             harness={row.harness}
           />
         ) : (

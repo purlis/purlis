@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! A window whose start's answer was lost asks the host what it came to (1.132, #10845), by the
+//! A window whose start's answer was lost asks the host what it came to (1.135, #10845), by the
 //! run it was to begin: whether it ran, and in which sandbox, past its end and its close; whether
 //! nothing started; or that this host cannot say. Spoken to over the session protocol on
 //! in-memory links, the programs stand-ins.

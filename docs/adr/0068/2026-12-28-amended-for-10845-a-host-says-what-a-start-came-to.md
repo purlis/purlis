@@ -1,6 +1,6 @@
 # Amended for #10845, a host says what a start came to, 2026-12-28
 
-Protocol 1.132 lets a window that lost the answer to a start ask what the start did. **Decided in
+Protocol 1.135 lets a window that lost the answer to a start ask what the start did. **Decided in
 implementation** (D-10845-5 and D-10845-6). What the window makes of it is
 [ADR 0089's amendment](../0089/2026-12-28-amended-for-10845-a-lost-start-is-asked-of-before-it-marks-for-good.md).
 
@@ -16,5 +16,5 @@ implementation** (D-10845-5 and D-10845-6). What the window makes of it is
    last 4,096 starts, and once it has let one go it answers `not_known` of any it does not have.
    *D-10845-6, amended 2026-12-29.*
 
-Both are allowed wherever `programs_of` is. A host before 1.132 answers `unknown_command`,
+Both are allowed wherever `programs_of` is. A host before 1.135 answers `unknown_command`,
 and nothing can then be shown of a start lost there.

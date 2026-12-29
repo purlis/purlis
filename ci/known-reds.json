@@ -17,11 +17,5 @@
     "job": "macos-tests",
     "ticket": 2458,
     "why": "The parts run out of their 100 minutes."
-  },
-  {
-    "workflow": "ci",
-    "job": "fedora",
-    "ticket": 10598,
-    "why": "About 200 tests fail every night, nearly all the same ones."
   }
 ]

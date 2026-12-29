@@ -234,7 +234,7 @@ impl Homes {
                     .into_iter()
                     .map(|one| one.path)
                     .collect();
-                if self.runs_elsewhere_in(&listed)? {
+                if Self::runs_elsewhere_in(&self.config, &listed)? {
                     return Ok(false);
                 }
                 *home = Some(held);
@@ -250,13 +250,13 @@ impl Homes {
 
     /// Whether a program the host of another version started still runs in one of the projects at
     /// `roots`, by the host record each version keeps. One that cannot be read is an error.
-    fn runs_elsewhere_in(&self, roots: &[PathBuf]) -> Result<bool, String> {
+    pub(crate) fn runs_elsewhere_in(config: &Path, roots: &[PathBuf]) -> Result<bool, String> {
         use crate::runnerinstall::{SERVER_DIR, prune};
         if roots.is_empty() {
             return Ok(false);
         }
-        let shared = crate::machine::charterd(&self.config);
-        let own = crate::machine::host_folder(&self.config);
+        let shared = crate::machine::charterd(config);
+        let own = crate::machine::host_folder(config);
         let unread = |at: &Path, why: &str| {
             format!(
                 "whether chats of another version of purlis still run on this machine could not \
@@ -354,7 +354,7 @@ impl purlis_host::Homes for Homes {
             path: root,
         };
         // It may not be on the list yet, whose projects alone were looked at for the lock.
-        if self.runs_elsewhere_in(std::slice::from_ref(&one.path))? {
+        if Self::runs_elsewhere_in(&self.config, std::slice::from_ref(&one.path))? {
             return Err(ANOTHER_IS_THE_HOME.to_owned());
         }
         let config = Some(self.config.as_path());

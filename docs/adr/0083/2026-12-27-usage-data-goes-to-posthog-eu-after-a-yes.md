@@ -35,17 +35,23 @@ It answers three questions, and an event that serves none of them is not collect
 
 ## The answer
 
-- **Nothing is kept or sent before the yes.** At the yes, a milestone that has already happened is
-  noted on the device as passed, and is never sent.
+- **Nothing is kept or sent before the yes.** At the yes, and each time purlis starts under
+  it, a milestone that may have happened unrecorded is noted on the device as passed, and is never
+  sent.
 - **It is asked once, as a choice of its own.** Someone new answers it beside the choices about
   reports. Someone who already answered those gets one Inbox Notice, and their earlier answers are
   never read as a yes to this.
 - Nothing is preselected. Not now, closing the question, and a missing or unreadable answer are
   all a no.
 - On a computer the answer is the machine's, never a project's, and only the window can give or
-  change it. No chat can read it, change it or answer for the person.
+  change it. No chat can read it, change it or answer for the person. Nor can a chat read the
+  network log, which says when the device sent, and so that the person said yes.
 - `DO_NOT_TRACK` wins over a yes.
-- **Turning it off** stops sending, and deletes the ID and everything waiting.
+- **Turning it off** stops sending, and deletes everything of Usage data from the device: the ID,
+  the IDs before it, what is waiting and the list of what was sent (ruled 2026-12-28, #10806).
+  Only what stops a repeat stays: the no itself, which milestones were told or had passed, and the
+  day of the last send. The window is handed the deleted IDs once, in memory only, so that it can
+  offer **Delete my data**. After that the device no longer knows them.
 - **The phone answers and sends for itself.** It asks after pairing, keeps its own answer and its
   own ID, and its data never passes through the computer. A yes on one device says nothing for
   another.
@@ -107,8 +113,14 @@ setup steps and their reasons are fixed in the code, in the same one place as th
   first-chat ones only from people who said so before their first chat. They are a hint, not a
   count of users.
 - **PostHog sees the IP address and the moment a send arrives**, as any server does. The
-  person is told plainly that it sees the address, which is not stored. The random delay keeps the
-  moment from saying when they worked.
+  person is told plainly that it sees the address, which is not stored. The random delay blurs the
+  moment: it does not say when something was done, or when purlis was opened. It does not hide that
+  purlis was open around then, because only an open purlis sends.
+- **A first answer that comes while nothing is recorded is never told.** As purlis starts under a
+  standing yes, it notes as passed what may have happened while it was not recording, such as under
+  `DO_NOT_TRACK`. It cannot always tell, and then takes it that it had. So someone who said yes on
+  their first day, and reached their first answer only after opening purlis again on a later day, is
+  not counted (#10806).
 - **A new question needs a new event**, and so a change to this record and a release. That is the
   price of a list a person can read.
 

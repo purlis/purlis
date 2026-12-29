@@ -29,7 +29,10 @@ import { shownState, type Shown, type ShownKind } from "./shownState";
 /** A row's state as `ChatShownState` draws it: the one function, on the row's own facts. */
 export function shownOfRow(
   states: ChatStates,
-  row: Pick<ListedChat, "session" | "shell" | "report" | "outcome" | "asking" | "harness">,
+  row: Pick<
+    ListedChat,
+    "session" | "shell" | "report" | "outcome" | "asking" | "request" | "harness"
+  >,
   /** The needs-you queue as a set, for a caller that asks about every row. */
   queue: ReadonlySet<number> = new Set(states.needsYou),
   /** How many tasks below it are working and are ones it waits on (#1491): with any, a row
@@ -43,7 +46,14 @@ export function shownOfRow(
     failuresUnseen: failuresUnseenOf(states, row.session),
     failedUnseen: failedUnseen(states, row.session),
     task:
-      row.report === null ? null : { report: row.report, outcome: row.outcome, asking: row.asking },
+      row.report === null
+        ? null
+        : {
+            report: row.report,
+            outcome: row.outcome,
+            asking: row.asking,
+            request: row.request ?? null,
+          },
     harness: row.harness,
     tasksAtWork,
     ownWork: ownWorkOf(states, row.session),

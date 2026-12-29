@@ -359,7 +359,7 @@ fn said_of(link: &HostLink, start: &LostStart) -> Said {
                 Said::NotKnown
             }
         }
-        // A host before 1.132 took the place of the one that was asked.
+        // A host before 1.135 took the place of the one that was asked.
         Err(refused) if refused.code == session::UNKNOWN_COMMAND => Said::NotKnown,
         // No answer, or a link that is down: nothing was said of the start.
         Ok(_) | Err(_) => Said::NotYet,
@@ -398,9 +398,9 @@ pub(super) fn goes_without_the_sandbox(start: &StartProgram) -> bool {
 
 impl HostLink {
     /// **Which host this link reaches now**, as [`runnertaint::instance_of`] keeps the name it
-    /// gives itself (1.132, #10845), asked just before a start is sent to it: only that very host
+    /// gives itself (1.135, #10845), asked just before a start is sent to it: only that very host
     /// can say later that the start did no harm. None where it gives no name, as one before
-    /// 1.132.
+    /// 1.135.
     ///
     /// It is waited for as the start itself is: until the person cancels, or, for a start nobody
     /// can cancel, for the pool's answer wait. Refused where it gives no answer: the start was

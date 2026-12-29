@@ -55,9 +55,10 @@ export function firstLine(report: string): string {
  * not know is handed on too, and is not guessed at.
  */
 function recordOf(how: FinishedTask["how"]): TaskFacts {
-  if (how === "unreported") return { report: "failed", outcome: null, asking: null };
-  if (how === "closed_by_person") return { report: "failed", outcome: how, asking: null };
-  return { report: "sent", outcome: how, asking: null };
+  if (how === "unreported") return { report: "failed", outcome: null, asking: null, request: null };
+  if (how === "closed_by_person")
+    return { report: "failed", outcome: how, asking: null, request: null };
+  return { report: "sent", outcome: how, asking: null, request: null };
 }
 
 /**

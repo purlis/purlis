@@ -965,7 +965,7 @@ point asks it.
 | 77 | ≤8 held dispatches per chat, ≤8 per pool | `app/src-tauri/src/runnerdispatches.rs:29,33` | `limits` |
 | 78 | Workspace naming a pool not kept / runner not kept starts no chat | `crates/purlis-core/src/runners.rs:741` (`runner_for`) | `runners` |
 | 79 | Draining runner starts no new chat | `crates/purlis-core/src/runners.rs:28-31` (doc; `draining`) | `runners` |
-| 80 | Pool limits: profileSize 128 MiB (≤1024), profileFiles 8192 (≤65 536), codeSize 1024 MiB, codeSendTime 10 min, signInWait 15, vouchWait 5 (clusters), answerWait 30, cpus 2000m, memory 4096 MiB, processes 1024, tmp 1024 MiB, suspendAfter 1440 min | `crates/purlis-core/src/poollimits.rs:216` (`ALL`), rows `:218-436`; `:492` (`check`) | `limits` |
+| 80 | Pool limits: profileSize 128 MiB (≤1024), profileFiles 8192 (≤65 536), codeSize 2048 MiB, codeSendTime 10 min, signInWait 15, vouchWait 5 (clusters), answerWait 30, cpus 2000m, memory 4096 MiB, processes 1024, tmp 1024 MiB, suspendAfter 1440 min | `crates/purlis-core/src/poollimits.rs:216` (`ALL`), rows `:218-436`; `:492` (`check`) | `limits` |
 
 ### Talk between asker and task; waits; restart
 

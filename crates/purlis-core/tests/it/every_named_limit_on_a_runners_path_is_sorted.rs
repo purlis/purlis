@@ -1094,8 +1094,8 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     (
         "crates/session-protocol/src/code.rs",
         "MOST_BUNDLE_BYTES",
-        PoolLimit,
-        "a default in poollimits",
+        Fixed,
+        "the top for an older runner, and for what a runner writes back",
     ),
     (
         "crates/session-protocol/src/code.rs",

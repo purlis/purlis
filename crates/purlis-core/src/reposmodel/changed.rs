@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::{DiskNotice, FolderRow, Pressure, Reason, RemovedEntry, ReposModel};
+use super::{Disk, DiskNotice, FolderRow, Pressure, Reason, RemovedEntry, ReposModel};
 use crate::sweep::FailWhy;
 
 /// **One `repos-model-changed`** (design §7.2): what moved in `plane`'s model since its last
@@ -70,7 +70,7 @@ pub struct RowGone {
 
 /// **What an act came to** (F2.1, R-303; design §7.2, C95): the act's id, as `Accepted`
 /// answered it, and its outcome. Sent only to the window that asked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ActResult {
     pub id: String,
@@ -78,7 +78,7 @@ pub struct ActResult {
 }
 
 /// **How an act ended**: carried out, with what it did, or refused, with why.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "of", rename_all = "snake_case")]
 pub enum ActOutcome {
@@ -86,16 +86,25 @@ pub enum ActOutcome {
     Refused(Reason),
 }
 
+/// **An id, and the workspace it is of**: a row's id is unique only in its workspace, and an act
+/// may span several (R-186).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct InWorkspace {
+    pub workspace: String,
+    pub id: String,
+}
+
 /// **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
 /// the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
 /// The after-act line, its refusal and the partial-act sentence are U5's drawing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Applied {
-    pub removed: Vec<String>,
-    pub kept: Vec<(String, Reason)>,
-    pub lines: Vec<String>,
-    pub failed: Vec<(String, FailWhy)>,
+    pub removed: Vec<InWorkspace>,
+    pub kept: Vec<(InWorkspace, Reason)>,
+    pub lines: Vec<InWorkspace>,
+    pub failed: Vec<(InWorkspace, FailWhy)>,
 }
 
 /// **What moved between two models**: the rows and the head of one event, before it is
@@ -212,12 +221,60 @@ pub struct ReposGlance {
     pub badge: u32,
 }
 
-/// A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone.
+/// A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone, and
+/// the title bar's low-disk notice its words (#10747).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiskPressure {
     pub mount: String,
     pub pressure: Pressure,
+    /// What the notice says is free.
+    pub free_bytes: f64,
+    /// [`Disk::hysteresis`]: a dismissed notice comes back once free space falls this much
+    /// further.
+    pub hysteresis: f64,
+    /// Whether the notice names the disk: only where more than one holds folders.
+    pub named: bool,
+}
+
+/// **The disks under pressure, and whose folders are on them** (#10747): what the title bar's
+/// low-disk notice is drawn from. A window asks for it once as it opens a project, and follows
+/// it by the glance, or by the head where it holds the Repos view.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct LowDisks {
+    /// Each disk under pressure, by mount; none while every disk has room.
+    pub pressure: Vec<DiskPressure>,
+    /// Each workspace with a disk notice, and its notices.
+    pub notices: Vec<WorkspaceNotices>,
+}
+
+/// **Which of `disks` are low**, with each workspace's `notices`, in the order given.
+pub fn low_disks<'a>(
+    disks: &[Disk],
+    notices: impl IntoIterator<Item = (&'a str, &'a [DiskNotice])>,
+) -> LowDisks {
+    LowDisks {
+        pressure: disks
+            .iter()
+            .filter(|disk| disk.pressure.is_on())
+            .map(|disk| DiskPressure {
+                mount: disk.mount.clone(),
+                pressure: disk.pressure.clone(),
+                free_bytes: disk.free_bytes,
+                hysteresis: disk.hysteresis,
+                named: disks.len() > 1,
+            })
+            .collect(),
+        notices: notices
+            .into_iter()
+            .filter(|(_, notices)| !notices.is_empty())
+            .map(|(workspace, notices)| WorkspaceNotices {
+                workspace: workspace.to_owned(),
+                notices: notices.to_vec(),
+            })
+            .collect(),
+    }
 }
 
 /// One workspace's disk notices: the title bar's workspace chip (R-258, D3.8).
@@ -231,26 +288,17 @@ pub struct WorkspaceNotices {
 /// **`model`'s glance, for `plane`**: its disks under pressure and the workspaces with a disk
 /// notice, in the model's order.
 pub fn glance(plane: String, model: &ReposModel) -> ReposGlance {
-    ReposGlance {
-        plane,
-        pressure: model
-            .disks
-            .iter()
-            .filter(|disk| disk.pressure.is_on())
-            .map(|disk| DiskPressure {
-                mount: disk.mount.clone(),
-                pressure: disk.pressure.clone(),
-            })
-            .collect(),
-        notices: model
+    let LowDisks { pressure, notices } = low_disks(
+        &model.disks,
+        model
             .workspaces
             .iter()
-            .filter(|ws| !ws.notices.is_empty())
-            .map(|ws| WorkspaceNotices {
-                workspace: ws.workspace.clone(),
-                notices: ws.notices.clone(),
-            })
-            .collect(),
+            .map(|ws| (ws.workspace.as_str(), ws.notices.as_slice())),
+    );
+    ReposGlance {
+        plane,
+        pressure,
+        notices,
         badge: model.badge,
     }
 }

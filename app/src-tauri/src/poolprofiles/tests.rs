@@ -887,7 +887,7 @@ fn a_pools_page_shows_what_the_team_set() {
     use purlis_core::poollimits::{Chosen, LimitId};
     let team = serde_json::json!({
         "signInWait": {"default": 10, "highest": 40},
-        "codeSize": {"default": 2048},
+        "codeSize": {"default": 4096},
     });
     let chosen = Chosen::default()
         .under_team(Some(&team))
@@ -912,8 +912,8 @@ fn a_pools_page_shows_what_the_team_set() {
             .contains("at most 40 minutes")
     );
     let code = rows.iter().find(|row| row.key == "codeSize").unwrap();
-    assert_eq!(code.default, 1024, "a higher default raises nothing");
-    assert_eq!(code.suggested, Some(2048));
+    assert_eq!(code.default, 2048, "a higher default raises nothing");
+    assert_eq!(code.suggested, Some(4096));
     let other = rows.iter().find(|row| row.key == "profileSize").unwrap();
     assert_eq!(other.highest_said, None);
 }
@@ -972,7 +972,11 @@ fn the_windows_check_refuses_as_the_file_does() {
         let config = tempfile::tempdir().unwrap();
         let by_window = limit_checked_on(config.path(), "builds", key, typed).unwrap_err();
         let row = serde_json::json!({ key: held });
-        let (_, refused) = Chosen::read_row(row.as_object().unwrap(), None);
+        let (_, refused) = Chosen::read_row(
+            row.as_object().unwrap(),
+            purlis_core::poollimits::PoolKind::Cluster,
+            "team",
+        );
         assert_eq!(by_window, refused[0].why);
         assert_eq!(
             Err(by_window),
@@ -1618,4 +1622,105 @@ fn a_native_ssh_host_is_sent_sign_ins_until_a_chat_runs_there_without_the_sandbo
 
     assert!(yours(config.path(), "box").is_err());
     assert!(still_that_host(config.path(), "box", &kept).is_err());
+}
+
+/// Where each kind of pool is kept, by its name there: one machine for each.
+#[cfg(unix)]
+fn a_pool_of_each_kind() -> [(&'static str, tempfile::TempDir); 3] {
+    let docker = tempfile::tempdir().unwrap();
+    purlis_core::runners::record_pool(
+        docker.path(),
+        &purlis_core::runners::Pool::new(
+            "builds",
+            purlis_core::dockerpool::Image::pinned(
+                "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+            .unwrap(),
+            purlis_core::runners::Set::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let cluster = tempfile::tempdir().unwrap();
+    crate::clusterpools::tests::a_cluster_pool_kept(cluster.path());
+    let native = tempfile::tempdir().unwrap();
+    crate::nativehosts::kept_for_a_test(native.path());
+    [("builds", docker), ("team", cluster), ("box", native)]
+}
+
+/// **Every limit an error sends the person to a pool's page for is on that page** (#10847), for
+/// each kind of pool, and one that kind can't have is not. What the window then draws of the page
+/// is `Pools.test.tsx`'s.
+#[cfg(unix)]
+#[test]
+fn every_limit_an_error_names_is_on_that_kind_of_pools_page() {
+    use purlis_core::poollimits::{LimitId, Refused, all};
+    use purlis_core::runners::{chosen_limits_of, limit_may_be_set};
+    for (pool, machine) in a_pool_of_each_kind() {
+        let config = machine.path();
+        let page = pool_limits_on(config, pool).unwrap();
+        let on_the_page: Vec<&str> = page
+            .groups
+            .iter()
+            .flat_map(|group| &group.limits)
+            .chain(&page.advanced)
+            .map(|row| row.plain.as_str())
+            .collect();
+        for limit in all() {
+            // Waited on only as a cluster pool is added, by Pool setup, which offers it itself.
+            if limit.id == LimitId::VouchWait {
+                continue;
+            }
+            let has_it = limit_may_be_set(config, pool, limit.id, Some(limit.default)).is_ok();
+            assert_eq!(
+                on_the_page.contains(&limit.plain),
+                has_it,
+                "{} on pool {pool}'s page",
+                limit.plain
+            );
+            if !has_it {
+                continue;
+            }
+            let chosen = chosen_limits_of(config, pool).unwrap();
+            let in_force = chosen.in_force(limit.id);
+            let said = crate::startnotes::stopped_said(
+                None,
+                "it did not start",
+                Some(&Refused {
+                    pool: pool.to_owned(),
+                    hits: vec![limit.hit(in_force, in_force, None)],
+                }),
+            );
+            assert!(
+                said.contains(&format!("raises {} to", limit.plain)),
+                "{said}"
+            );
+            assert!(said.contains(&format!("pool {pool}'s page")), "{said}");
+        }
+    }
+}
+
+/// **Every pool's page has the Code group** (#10847), which a chat that asks to change a code
+/// setting is sent to: both code limits, and each code setting that does something there.
+#[cfg(unix)]
+#[test]
+fn every_kind_of_pools_page_has_the_code_group() {
+    for (pool, machine) in a_pool_of_each_kind() {
+        let page = pool_limits_on(machine.path(), pool).unwrap();
+        let code = page
+            .groups
+            .iter()
+            .find(|group| group.label == "Code")
+            .unwrap_or_else(|| panic!("pool {pool} has no Code group"));
+        let limits: Vec<&str> = code.limits.iter().map(|row| row.key.as_str()).collect();
+        assert_eq!(limits, ["codeSize", "codeSendTime"], "{pool}");
+        let settings: Vec<&str> = code.settings.iter().map(|row| row.key.as_str()).collect();
+        // Both values of codeSource do the same where the link stays on this machine.
+        let expected: &[&str] = if pool == "builds" {
+            &["codeTries"]
+        } else {
+            &["codeTries", "codeSource"]
+        };
+        assert_eq!(settings, expected, "{pool}");
+    }
 }

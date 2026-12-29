@@ -157,8 +157,8 @@ export function SavingView({
   const asked = useRef<() => void>(() => undefined);
   useEffect(() => {
     asked.current = () => {
-      if (!takeUpdateAsk(plane) || busy) return;
-      void update();
+      const follow = takeUpdateAsk(plane);
+      if (follow !== undefined && !busy) follow(update());
     };
   });
   useEffect(() => {
@@ -444,8 +444,8 @@ export function SavingView({
               size="sm"
               onPress={() => void save()}
               pending={doing?.act === "save"}
-              unavailable={busy}
-              isDisabled={!planeSavable(saving)}
+              // Nothing left to save is what its own press comes to: off, with the keyboard kept.
+              unavailable={busy || !planeSavable(saving)}
               tooltip={readOnly}
               icon={<Save className="node-icon" aria-hidden="true" />}
               className="panel-view"
@@ -462,8 +462,7 @@ export function SavingView({
                   })
                 }
                 pending={doing?.act === "save-all"}
-                unavailable={busy}
-                isDisabled={!anyToSave(saving)}
+                unavailable={busy || !anyToSave(saving)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
               >
@@ -767,7 +766,10 @@ export type SaveShown = {
    *  stage across them and the plane. Its save is the project's only — a repo is saved from
    *  the Saving tab, where it says where the save goes (ADR 0051, amended 2026-09-25). */
   repos?: readonly RepoSaving[];
+  /** A save of the project's is under way. */
   busy: boolean;
+  /** An update the bar asked for is under way: the Saving view runs it, so the owner says so. */
+  updating?: boolean;
   onOpen: () => void;
   onSave: () => void;
   /** Update from remote (qw348): what pressing `↓N` does. With it, the count is a button of
@@ -802,7 +804,7 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
         </StatusItem>
       </span>
     );
-  const { saving, repos, busy, onOpen, onSave, onUpdate, off } = props;
+  const { saving, repos, busy, updating = false, onOpen, onSave, onUpdate, off } = props;
 
   const back = furthestBack(saving, repos ?? []);
   const { stage, incoming, red } = back;
@@ -849,7 +851,8 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label={updateSaid(incoming)}
           tooltip={updateSaid(incoming)}
-          isDisabled={busy}
+          pending={updating}
+          unavailable={busy}
           onPress={onUpdate}
           className="save-indicator-incoming"
         >
@@ -861,16 +864,12 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label="Save the project"
           tooltip={off ?? "Save the project"}
-          isDisabled={busy || off !== undefined}
+          pending={busy}
+          unavailable={updating}
+          isDisabled={off !== undefined}
           onPress={onSave}
           data-testid="save-indicator-save"
-          icon={
-            busy ? (
-              <LoaderCircle className="spinning" aria-hidden="true" />
-            ) : (
-              <Save aria-hidden="true" />
-            )
-          }
+          icon={<Save aria-hidden="true" />}
         />
       )}
     </span>
@@ -946,6 +945,7 @@ const ONLY_GIT_FINISHES = new Set([
   "am",
   "cherry-pick",
   "revert",
+  "sequence",
   "bisect",
   // A resolve folder's (#5824 F7): its own Notice offers the chat, for its folder.
   "resolve",

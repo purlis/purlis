@@ -1602,7 +1602,7 @@ fn pool_limits_on(config: &std::path::Path, pool: &str) -> Result<PoolLimitsPage
     Ok(limits_shown(
         &held.chosen,
         &held.refused,
-        held.docker,
+        held.kind == purlis_core::poollimits::PoolKind::Docker,
         &waiting,
         code_file_said(&codes.file).as_ref(),
         &code_settings_shown(&codes, pool, local),

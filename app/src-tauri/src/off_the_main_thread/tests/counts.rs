@@ -320,6 +320,31 @@ const MEASURED: &[(&str, Ask)] = &[
             "no-such-row".to_owned(),
         ))
     }),
+    // The lists a person says yes to (F2.2), of the model of nothing heard. A project's, with a
+    // sweeper, are [`the_repos_reads_start_no_process`]'s.
+    ("folders_preview", |app, plane| {
+        counted(crate::reposmodel::folders_preview(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            purlis_core::reposmodel::ConfirmAction::Remove,
+            vec!["no-such-row".to_owned()],
+        ))
+    }),
+    ("proposal_preview", |app, plane| {
+        counted(crate::reposmodel::proposal_preview(
+            app.state(),
+            plane.clone(),
+        ))
+    }),
+    // The yes to one (F2.2), handed to no sweeper: the act itself runs on the sweeper's thread.
+    ("folders_apply", |app, plane| {
+        counted(crate::foldersapply::tests::hand(
+            &app.state(),
+            plane,
+            purlis_core::reposmodel::ConfirmList::default(),
+        ))
+    }),
     // The Work model of `alpha` (W5), with one clone made before the count: it asks git for
     // the clone's `origin`.
     ("work_model", |app, plane| {
@@ -817,8 +842,8 @@ fn a_team_off_projects_counts_do_not_move_once_its_git_files_are_old_enough_to_k
 /// 2026-11-27 row A1, ceiling 0): `repos_model` asked of a project whose sweeper is held after
 /// git's listing, before any folder is read (cold), and again once the open sweep has read
 /// every folder (warm). Each ask is counted in a scope carried through the door, which it
-/// passes once: the positive control of each zero. F2 adds `removed_earlier`,
-/// `folder_why_kept`, `folders_preview` and `proposal_preview`.
+/// passes once: the positive control of each zero. So are `folder_why_kept`, `folders_preview`
+/// and `proposal_preview`; F3 adds `removed_earlier`.
 #[test]
 fn the_repos_reads_start_no_process() {
     use crate::reposmodel::tests as model;
@@ -838,11 +863,22 @@ fn the_repos_reads_start_no_process() {
     let (before, cold) = counting::counted(|| model::asked(&app, &plane));
     let id = model::id_of("web", "dirty");
     let (_, why_cold) = counting::counted(|| model::why_kept(&app, &plane, &id));
+    let done = [model::id_of("api", "on-base"), id.clone()];
+    let (none, list_cold) = counting::counted(|| model::folders_preview(&app, &plane, &done));
+    let (_, first_cold) = counting::counted(|| model::proposal_preview(&app, &plane));
+    assert!(none.goes.is_empty(), "nothing not read goes: {none:#?}");
     gate.release();
     clock.until_waiting(1);
     let (after, warm) = counting::counted(|| model::asked(&app, &plane));
     let (said, why_warm) = counting::counted(|| model::why_kept(&app, &plane, &id));
     assert!(!said.is_empty(), "warm, it names why: {after:#?}");
+    let (list, list_warm) = counting::counted(|| model::folders_preview(&app, &plane, &done));
+    let (first, first_warm) = counting::counted(|| model::proposal_preview(&app, &plane));
+    assert_eq!(
+        (list.goes.len(), list.stays.len(), first.goes.len()),
+        (1, 1, 1),
+        "warm, they list the finished folder: {list:#?} {first:#?}"
+    );
 
     assert!(
         matches!(before.workspaces[0].read, ReadState::Reading { .. }),
@@ -867,6 +903,20 @@ fn the_repos_reads_start_no_process() {
             "folder_why_kept {when}: {:?}",
             tally.programs
         );
+    }
+    for (name, when, tally) in [
+        ("folders_preview", "cold", &list_cold),
+        ("folders_preview", "warm", &list_warm),
+        ("proposal_preview", "cold", &first_cold),
+        ("proposal_preview", "warm", &first_warm),
+    ] {
+        assert_eq!(
+            (tally.started, tally.doors),
+            (0, 1),
+            "{name} {when}: {:?}",
+            tally.programs
+        );
+        assert_eq!(answer_class(name), Class::Model);
     }
     assert_eq!(answer_class("repos_model"), Class::Model);
     assert_eq!(answer_class("folder_why_kept"), Class::Model);

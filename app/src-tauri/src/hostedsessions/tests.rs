@@ -6027,6 +6027,98 @@ fn a_link_to_an_older_host_lists_not_all_it_holds() {
     assert!(!link.lists_all_it_holds);
 }
 
+/// #10619: this machine's own host of a version that knows them, and no runner's, whatever it says.
+#[test]
+fn what_this_window_masks_is_for_this_machines_own_host_alone() {
+    let knows = session::KNOWS_MASKS;
+    let older = purlis_session_protocol::version::Version {
+        minor: knows.minor - 1,
+        ..knows
+    };
+    assert!(may_be_given_masks(knows, false));
+    assert!(!may_be_given_masks(older, false));
+    for version in [older, knows] {
+        assert!(!may_be_given_masks(version, true), "a runner's");
+    }
+}
+
+/// A host that answers each telling as one that takes masks does, and keeps whether it was given any.
+#[derive(Clone)]
+struct TakesMasks {
+    host: Hosting,
+    given: Arc<Mutex<Vec<bool>>>,
+}
+
+impl session::Host for TakesMasks {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        if let session::Command::TellHome { masks, .. } = &command {
+            self.given.lock().unwrap().push(masks.is_some());
+            let holds = purlis_core::decider::HomeHolds {
+                lines_ended: Some(4),
+                since: Some(9),
+                ..Default::default()
+            };
+            return Ok(Answer::HomeHolds(serde_json::to_value(holds).unwrap()));
+        }
+        self.host.call(command, peer).await
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        self.host.subscribe(since, peer).await
+    }
+}
+
+/// #10619: what a runner's host says of the masks it takes is not heard, and it is given none; this
+/// machine's own is heard, and given them.
+#[test]
+fn a_runners_host_that_says_it_takes_masks_is_given_none_and_not_heard_to_say_so() {
+    let runtime = a_runtime();
+    for on_a_pool in [false, true] {
+        let given = Arc::<Mutex<Vec<bool>>>::default();
+        let host = TakesMasks {
+            host: Hosting::running_with(ComposesNothing, StandIns::default()),
+            given: Arc::clone(&given),
+        };
+        let mut link = runtime
+            .block_on(async {
+                let (a, b) = tokio::io::duplex(1 << 20);
+                let speaks = session::speaks;
+                let client = a_bare_link_speaking(a, b, host, || {}, speaks(), speaks()).await?;
+                HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+            })
+            .expect("the window speaks to the host");
+        link.pool = on_a_pool.then(|| "a-pool".to_owned());
+        let link = Arc::new(link);
+        let tells = home_teller(&link, "project");
+
+        let holds = tells(purlis_core::decider::Telling::default(), None).expect("it is told");
+
+        let heard = (holds.lines_ended, holds.since);
+        let list = purlis_core::secrets::seen::given::Masks::default().as_a_list(None);
+        let taken = tells(
+            purlis_core::decider::Telling::default(),
+            Some(&list.parts[0]),
+        );
+        if on_a_pool {
+            assert_eq!(heard, (None, None));
+            assert!(taken.is_err());
+            assert_eq!(*given.lock().unwrap(), [false]);
+        } else {
+            assert_eq!(heard, (Some(4), Some(9)));
+            assert!(taken.is_ok());
+            assert_eq!(*given.lock().unwrap(), [false, true]);
+        }
+    }
+}
+
 /// **Past [`MOST_STARTS_KEPT`] only the oldest Start kept is let go of** (#8805), as past
 /// [`MOST_UNCLAIMED_ENDS`]: a chat started a moment ago still draws its first view as part of its
 /// Start, where every Start kept was once let go of at once.

@@ -49,7 +49,7 @@ struct Losing {
     loses: Loses,
     /// Whether it answers what a start came to: until then the link is down.
     says: Arc<std::sync::atomic::AtomicBool>,
-    /// A host before 1.132, which knows neither command.
+    /// A host before 1.135, which knows neither command.
     older: bool,
     /// It never says which host it is.
     silent: bool,

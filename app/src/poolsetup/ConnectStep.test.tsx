@@ -1129,6 +1129,20 @@ describe("ConnectStep", () => {
     expect(screen.getByRole("button", { name: "Connect to lab" })).toBeEnabled();
   });
 
+  it("says why its files could not be kept (#10789)", async () => {
+    core({
+      pool_setup_tls_files: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(step({ machine: tlsMachine(), cause: "plain-tcp", state: "attention" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use TLS instead" }));
+    await userEvent.type(screen.getByRole("textbox", { name: "Authority (CA) file" }), "/a/ca.pem");
+    await userEvent.type(screen.getByRole("textbox", { name: "Certificate" }), "/a/cert.pem");
+    await userEvent.type(screen.getByRole("textbox", { name: "Key" }), "/a/key.pem");
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+  });
+
   // From a Docker context (#6268).
 
   const sshContext = {
@@ -1156,6 +1170,20 @@ describe("ConnectStep", () => {
     expect(screen.getByText("From your Docker contexts")).toBeVisible();
     expect(calls.some((call) => call.cmd === "pool_setup_machine")).toBe(false);
     expect(calls.some((call) => call.cmd === "pool_setup_connect")).toBe(false);
+  });
+
+  it("says why a picked context could not be kept (#10789)", async () => {
+    core({
+      pool_setup_ssh_hosts: () => ["gpu"],
+      pool_setup_docker_contexts: () => [sshContext],
+      pool_setup_docker_context: () => {
+        throw new Error("the core went away");
+      },
+    });
+    const props = draw(step({ machine: null }));
+    await userEvent.click(await screen.findByRole("radio", { name: /build-box/ }));
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(props.changed).not.toHaveBeenCalled();
   });
 
   it("picks the Docker context kept, and never takes its route for a machine typed", async () => {
@@ -1385,6 +1413,20 @@ describe("ConnectStep", () => {
       expect(calls.some((call) => call.cmd === "set_remote_pool_owned")).toBe(false);
     });
 
+    it("says why the answer could not be kept, and can be saved again (#10789)", async () => {
+      core({
+        pool_setup_choose_owned: () => {
+          throw new Error("the core went away");
+        },
+      });
+      const props = draw(trusted(false));
+      await userEvent.click(await screen.findByRole("radio", { name: /Only me/ }));
+      await userEvent.click(saving());
+      expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+      expect(props.changed).not.toHaveBeenCalled();
+      await waitFor(() => expect(saving()).not.toHaveAttribute("aria-disabled"));
+    });
+
     it("asks before taking back a made pool's mark, which forgets its logins", async () => {
       const calls = core();
       const props = { onShown: vi.fn(), changed: vi.fn(), onNext: vi.fn() };
@@ -1508,8 +1550,22 @@ describe("a press beside a finding (#10789)", () => {
     );
     await userEvent.click(await screen.findByRole("button", { name: "Keep the pool as it is" }));
     await atWork("Keep the pool as it is");
+    const again = screen.getByRole("button", { name: "Connect again" });
+    expect(again).toHaveAttribute("aria-disabled", "true");
+    expect(again.querySelector(".spinning")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /^Keep the pool as it is/ }));
     expect(sent(calls, "pool_setup_keep_pool_as_it_is")).toBe(1);
+  });
+
+  it("says why a pick was rejected", async () => {
+    core({
+      pool_setup_machine: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(step({ machine: null }));
+    await userEvent.type(await screen.findByRole("textbox", { name: "Its address" }), "me@gpu");
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
   });
 
   it("says why a call was rejected, and can be pressed again", async () => {

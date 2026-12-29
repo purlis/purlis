@@ -1528,7 +1528,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
 // ----- cancelling ----------------------------------------------------------------------
 //
 // How a cancel's one bounded turn goes (what is typed, and when the task is ended) is the
-// app's stop machine's, and is tested there (`stopping::tests`, #1459). The ledger keeps
+// stop machine's, and is tested there (`crate::stops`, #1459). The ledger keeps
 // what a cancel is: who asked for it, that it is under way, and the outcome it sets.
 
 fn cancelling() -> Ledger {
@@ -4081,6 +4081,19 @@ fn a_waiting_tasks_report_keeps_the_answers_on_their_way_to_it() {
     assert!(told.contains(&Landed::Answer), "{told:?}");
     assert!(told.contains(&Landed::PersonAnswered), "{told:?}");
     assert_eq!(ledger.talk.from_person(TASK).len(), 1, "to be handed over");
+}
+
+#[test]
+fn a_chat_is_typed_one_line_when_a_waiting_task_below_it_loses_the_chat_that_asked() {
+    assert_eq!(
+        nudge(&[Landed::Wait(9)]),
+        "purlis: purlis notes what became of a task below this chat that waited on its request \
+         (chat 9). It is attached to this turn as context."
+    );
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::Wait(TASK));
+    ledger.followed(TASK, 12);
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), vec![Landed::Wait(12)]);
 }
 
 #[test]

@@ -135,7 +135,7 @@ function VariableRow({
     if (next.current === "box") box.current?.focus();
     if (next.current === "change") change.current?.focus();
     next.current = undefined;
-  }, [changing, kept]);
+  }, [changing, kept, storing]);
 
   useEffect(() => {
     if (!focus) return;
@@ -148,13 +148,16 @@ function VariableRow({
     if (token === "" || busy) return;
     if (box.current) box.current.value = "";
     setStoring(true);
-    const kept = await onStore(one.variable, token).finally(() => {
+    // A refused store goes back to the emptied box, for the token again: Store has nothing to
+    // store, so it could not keep the keyboard. The refusal is said above, as an alert.
+    let to: "box" | "change" = "box";
+    try {
+      if (await onStore(one.variable, token)) to = "change";
+    } finally {
+      next.current = to;
       setStoring(false);
       setFilled(false);
-    });
-    if (kept) {
-      next.current = "change";
-      setChanging(false);
+      if (to === "change") setChanging(false);
     }
   };
 

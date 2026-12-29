@@ -19,7 +19,9 @@ use purlis_host::{
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
-use purlis_session_protocol::session::{self, Answer, Client, Command, Peer, Refusal, Reporting};
+use purlis_session_protocol::session::{
+    self, Answer, Client, Command, GivenMasks, Peer, Refusal, Reporting,
+};
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
 use tokio::io::duplex;
@@ -40,19 +42,31 @@ impl Compose for NothingRuns {
 /// Opens each project's channel, which waits for the gate, where there is one, as a window's hold
 /// is told to it.
 #[derive(Default)]
-struct Hears(Option<Arc<Gate>>);
+struct Hears {
+    gate: Option<Arc<Gate>>,
+    early: Arc<Mutex<Vec<bool>>>,
+}
 
 impl Hear for Hears {
-    fn open(&self, _: &str, _: &Path, _: HandOn) -> Result<Option<Arc<dyn Channel>>, String> {
-        Ok(Some(Arc::new(AskingChannel(
-            Mutex::default(),
-            self.0.clone(),
-        ))))
+    fn open(&self, _: &str, _: &Path, hand_on: HandOn) -> Result<Option<Arc<dyn Channel>>, String> {
+        Ok(Some(Arc::new(AskingChannel {
+            decider: Mutex::default(),
+            gate: self.gate.clone(),
+            hand_on,
+            early: Arc::clone(&self.early),
+        })))
     }
 }
 
 /// A channel that keeps the decider it is given.
-struct AskingChannel(Mutex<Option<Arc<dyn Decider>>>, Option<Arc<Gate>>);
+struct AskingChannel {
+    decider: Mutex<Option<Arc<dyn Decider>>>,
+    gate: Option<Arc<Gate>>,
+    hand_on: HandOn,
+    /// Whether a window had a line that was handed on as the decider was being told of a link, for
+    /// each link.
+    early: Arc<Mutex<Vec<bool>>>,
+}
 
 impl Channel for AskingChannel {
     fn report_to(&self, number: u32) -> Result<Reporting, String> {
@@ -65,27 +79,38 @@ impl Channel for AskingChannel {
     fn ended(&self, _: u32, _: u32) {}
     fn forget(&self, _: u32) {}
     fn replied(&self, _: u64, _: Value) {}
-    fn window_holds(&self, link: u64) {
-        if let Some(gate) = &self.1 {
+    fn window_holds(&self, _: u64) {
+        if let Some(gate) = &self.gate {
             gate.passes();
         }
-        if let Some(decider) = &*self.0.lock().unwrap() {
+    }
+    fn link_takes(&self, link: u64) {
+        let (went, goes) = std::sync::mpsc::channel();
+        let hand_on = Arc::clone(&self.hand_on);
+        std::thread::spawn(move || went.send(hand_on(7, json!({"doing": {}}))));
+        let had_it = goes.recv_timeout(Duration::from_millis(200)) == Ok(true);
+        self.early.lock().unwrap().push(had_it);
+        if let Some(decider) = &*self.decider.lock().unwrap() {
             decider.held_by(link);
         }
     }
-    fn link_let_go(&self, link: u64) {
-        if let Some(decider) = &*self.0.lock().unwrap() {
+    fn link_leaves(&self, link: u64) {
+        if let Some(decider) = &*self.decider.lock().unwrap() {
             decider.let_go_by(link);
         }
     }
     fn decides_with(&self, decider: Arc<dyn Decider>) {
-        *self.0.lock().unwrap() = Some(decider);
+        *self.decider.lock().unwrap() = Some(decider);
     }
     fn home_told(&self, link: u64, facts: Value) -> Result<Value, String> {
-        match &*self.0.lock().unwrap() {
+        match &*self.decider.lock().unwrap() {
             Some(decider) => decider.told(link, facts),
             None => Ok(Value::Null),
         }
+    }
+    fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
+        let decider = self.decider.lock().unwrap();
+        decider.as_ref().unwrap().takes_masks(link, part)
     }
 }
 
@@ -142,6 +167,12 @@ impl Decider for SaysBack {
             return Err("those are no facts of a chat".to_owned());
         }
         Ok(json!({ "project": self.0, "told": facts }))
+    }
+    fn takes_masks(&self, _: u64, part: &str) -> Result<(), String> {
+        match part {
+            "a part" => Ok(()),
+            _ => Err("it is no part of a list".to_owned()),
+        }
     }
     fn heard(&self, _: u32, _: &Value) {}
     fn moved(&self, _: u32) {}
@@ -269,10 +300,16 @@ async fn linked(hosting: &Hosting) -> Client {
 }
 
 async fn tells(client: &Client, facts: Value) -> Result<Answer, String> {
+    gives(client, facts, None).await
+}
+
+/// [`tells`], with one part of what the window masks.
+async fn gives(client: &Client, facts: Value, part: Option<&str>) -> Result<Answer, String> {
     client
         .call(Command::TellHome {
             project: PROJECT.into(),
             facts,
+            masks: part.map(|part| GivenMasks::new(part.to_owned())),
         })
         .await
         .map_err(|why| why.to_string())
@@ -294,6 +331,28 @@ async fn what_the_window_tells_of_its_chats_reaches_the_projects_decider() {
     );
     let refused = tells(&window, json!("nonsense")).await.unwrap_err();
     assert!(refused.contains("no facts of a chat"), "{refused}");
+}
+
+#[tokio::test]
+async fn what_the_window_masks_reaches_the_projects_decider_and_no_refusal_quotes_it() {
+    let project = tempfile::tempdir().unwrap();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(SaysBack(String::new()));
+    let window = linked(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let taken = gives(&window, json!({}), Some("a part")).await.unwrap();
+    assert_eq!(
+        taken,
+        Answer::HomeHolds(json!({"project": PROJECT, "told": {}}))
+    );
+    let refused = gives(&window, json!({}), Some("not one"))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("no part of a list"), "{refused}");
+    assert!(!refused.contains("not one"), "{refused}");
 }
 
 #[tokio::test]
@@ -355,6 +414,24 @@ async fn the_decider_is_told_which_link_holds_the_project_tells_it_and_lets_it_g
     );
 }
 
+/// #10619: which windows a line went to is known in the home whenever it goes.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_window_is_handed_a_line_before_the_home_knows_that_it_holds_the_project() {
+    let project = tempfile::tempdir().unwrap();
+    let hears = Hears::default();
+    let early = Arc::clone(&hears.early);
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), hears)
+        .deciding_with(KeepsLinks(Links::default()));
+    let window = linked(&hosting).await;
+    // Only a window that hears the host is handed a line.
+    window.subscribe(session::Since::new()).await.unwrap();
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(*early.lock().unwrap(), [false]);
+}
+
 #[tokio::test]
 async fn a_window_whose_link_ends_while_another_holds_the_project_lets_go_of_it_in_the_home() {
     let project = tempfile::tempdir().unwrap();
@@ -389,7 +466,10 @@ async fn a_hold_told_to_the_home_after_its_link_ended_does_not_stay_there() {
     let hosting = Hosting::hearing_with(
         NothingRuns,
         StandIns::default(),
-        Hears(Some(Arc::clone(&gate))),
+        Hears {
+            gate: Some(Arc::clone(&gate)),
+            ..Hears::default()
+        },
     )
     .deciding_with(KeepsLinks(Arc::clone(&links)));
 

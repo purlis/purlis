@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **What each start this host was sent came to** (1.132, #10845): kept by the run it was to
+//! **What each start this host was sent came to** (1.135, #10845): kept by the run it was to
 //! begin, past the program's end and its close, so a window whose start's answer was lost can ask
 //! whether it ran, and in which sandbox. `programs_of` cannot say it: a program closed since is
 //! in no list, and one not there yet may still come.

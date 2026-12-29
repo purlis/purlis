@@ -223,8 +223,14 @@ pub enum Answered {
     PassedOn { to: String },
     /// Task `of`, called `name`, is being cancelled; its report follows as any report does.
     Cancelling { of: u32, name: String },
-    /// Finished task `of`, called `name`, is closed (#1981 D-4).
-    Closed { of: u32, name: String },
+    /// Finished task `of`, called `name`, is closed (#1981 D-4). `left` is what is left of one
+    /// that waited on its request: that the request is open, and who can still merge it (#10649).
+    Closed {
+        of: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<String>,
+    },
     /// This chat's task numbered `waiting` on a question about the sandbox, called `name`, is
     /// cancelled (#9940): it never started and never will, so no report comes from it.
     CancelledWaiting { waiting: u32, name: String },
@@ -1033,6 +1039,9 @@ pub enum Landed {
     /// purlis's note of what became of a message this chat sent this task, which waited for room
     /// under a task limit (#10646).
     WentOut(u32),
+    /// purlis's note of what became of this task below the chat, which waited on its request
+    /// (#10649).
+    Wait(u32),
     /// purlis's note that the disk this task, which the chat dispatched, works on is almost full
     /// (#9010).
     DiskFull(u32),
@@ -1497,6 +1506,10 @@ pub fn nudge(landed: &[Landed]) -> String {
         Landed::WentOut(chat) => Some(*chat),
         _ => None,
     });
+    let waits = chats(|one| match one {
+        Landed::Wait(chat) => Some(*chat),
+        _ => None,
+    });
     let disks = chats(|one| match one {
         Landed::DiskFull(chat) => Some(*chat),
         _ => None,
@@ -1606,6 +1619,18 @@ pub fn nudge(landed: &[Landed]) -> String {
             many.join(", ")
         )),
     }
+    match waits.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes what became of a task below this chat that waited on its request (chat \
+             {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes what became of tasks below this chat that waited on their requests \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
     match disks.as_slice() {
         [] => {}
         [one] => said.push(format!(
@@ -1630,11 +1655,12 @@ pub fn nudge(landed: &[Landed]) -> String {
         + stopped.len()
         + over.len()
         + went_out.len()
+        + waits.len()
         + disks.len()
         == 1;
-    // purlis's own note on a quiet or a stopped task, on a task's request, on a queued message or
-    // on a task's disk, is purlis's words, and is not said to be quoted.
-    let notes = [&quiet, &stopped, &over, &went_out, &disks];
+    // purlis's own note on a quiet, a stopped or a waiting task, on a task's request, on a queued
+    // message or on a task's disk, is purlis's words, and is not said to be quoted.
+    let notes = [&quiet, &stopped, &over, &went_out, &waits, &disks];
     let only_purlis_s = notes.iter().any(|one| !one.is_empty())
         && reports.is_empty()
         && ended.is_empty()
@@ -1861,6 +1887,7 @@ impl Ledger {
                 Landed::Quiet(of)
                 | Landed::StoppedWaiting(of)
                 | Landed::WentOut(of)
+                | Landed::Wait(of)
                 | Landed::DiskFull(of) => *of != chat,
             });
         }
@@ -1909,6 +1936,7 @@ impl Ledger {
                     | Landed::StoppedWaiting(of)
                     | Landed::RequestEnded(of)
                     | Landed::WentOut(of)
+                    | Landed::Wait(of)
                     | Landed::DiskFull(of)
                         if *of == old =>
                     {
@@ -2250,14 +2278,12 @@ impl Ledger {
     /// The outcome `task`'s report is delivered with, given the one its chat `said`: a
     /// cancelled task's is `cancelled` whatever it says, and no other task's can be.
     pub fn outcome_for(&self, task: u32, said: Outcome) -> Result<Outcome, String> {
-        let cancelled = self.tasks.get(&task).is_some_and(|task| task.cancelled);
-        match (cancelled, said) {
-            (true, _) => Ok(Outcome::Cancelled),
-            (false, Outcome::Cancelled) => Err(NOT_CANCELLED.to_owned()),
-            // purlis's word alone (#1981): no line a chat sends can say it of itself.
-            (false, Outcome::LastMessage) => Err(NOT_LAST_MESSAGE.to_owned()),
-            (false, said) => Ok(said),
-        }
+        crate::taskreport::outcome_for(self.cancelled(task), said)
+    }
+
+    /// Whether the chat that asked cancelled `task`.
+    pub fn cancelled(&self, task: u32) -> bool {
+        self.tasks.get(&task).is_some_and(|task| task.cancelled)
     }
 
     /// `task`'s report was delivered: `report`, left in `file` for the asking chat `asker`'s
@@ -2613,6 +2639,7 @@ impl Ledger {
                 | Landed::StoppedWaiting(_)
                 | Landed::RequestEnded(_)
                 | Landed::WentOut(_)
+                | Landed::Wait(_)
                 | Landed::DiskFull(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,

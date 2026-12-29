@@ -12,7 +12,7 @@ and through it item 2 of
    and keeps the name's SHA-256 with the lost start. The host makes the name up as it starts and
    holds it in memory alone. A host that was started again or replaced since answers under another
    name, and that confirms the mark, whatever it says. So does a host that gives no name, one before
-   protocol 1.132 among them: there a start whose answer is lost is a mark at once. A start still waiting past the
+   protocol 1.135 among them: there a start whose answer is lost is a mark at once. A start still waiting past the
    pool's answer wait on such a host is left to its late answer, as a cancelled one is.
 3. **A mark is withdrawn within ten minutes of the start, or not at all**
    (`runnertaint::WITHDRAWN_WITHIN`). Past them it is a mark like any other, whether or not anything

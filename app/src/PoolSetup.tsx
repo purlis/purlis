@@ -488,6 +488,12 @@ function PoolSetupGuide({
   const reads = useRef(0);
   /** The read on its way, so a slow Docker is waited for and never asked twice at once. */
   const reading = useRef(0);
+  /**
+   * The newest read whose answer is shown. Only an answer older than it is dropped: one that a
+   * later read merely started after is shown, or presses faster than a read would drop them all
+   * (#10966).
+   */
+  const settled = useRef(0);
 
   /** A read through `run`: the plain read, or one that first tries a forward again or runs doctor. */
   const rereadThrough = useCallback(
@@ -496,7 +502,8 @@ function PoolSetupGuide({
       reading.current = mine;
       void run(plane).then((answer) => {
         if (reading.current === mine) reading.current = 0;
-        if (mine !== reads.current) return;
+        if (mine <= settled.current) return;
+        settled.current = mine;
         // A refusal of a pool that stands now is over.
         if (answer.status === "ok" && answer.data.pool !== null) {
           const step = answer.data.steps.find((one) => one.id === "pool");
@@ -520,7 +527,8 @@ function PoolSetupGuide({
   useEffect(() => {
     reread();
     return () => {
-      reads.current++;
+      // Nothing asked before this is shown after it.
+      settled.current = reads.current;
     };
   }, [reread]);
   // Work done elsewhere is picked up as the person comes back to the window (Q30): a command

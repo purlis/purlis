@@ -26,6 +26,12 @@ pub trait HeldSink: Send + Sync {
     /// Chat `chat` asked for `requested`. The ask is raised (or not, and why), and the answer is
     /// the one sentence the chat is told.
     fn ask(&self, chat: &ChatId, requested: &Requested) -> String;
+
+    /// [`Self::ask`], of a merge a rule held though `guards.merge` lets merges through: `why` is
+    /// that rule in one sentence, which the person's row says too (#10656).
+    fn ask_held_by(&self, chat: &ChatId, requested: &Requested, _why: Option<&str>) -> String {
+        self.ask(chat, requested)
+    }
 }
 
 /// **Where the ask to let a chat push a branch it has no record of is raised**: the app's

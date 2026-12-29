@@ -49,7 +49,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::forgeroute::prod::CoreListenerKeeping;
-use crate::forgeroute::stand_in::seams_of_a_project;
+use crate::forgeroute::stand_in::{FailsComments, seams_of_a_project};
 use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
 use crate::forgewiring::over_a_fake::{Folders, OverAFake};
 use crate::mergeholds::journey::OverTheFake;
@@ -64,22 +64,14 @@ const CLONE: &str = "app";
 /// reviews and the repository's rulesets, facts the ask then shows as not read.
 const AN_ASK_READS_UNSERVED: [&str; 2] = ["/reviews", "/repos/acme/app/rulesets"];
 
-/// How merges run: as `mode`, whatever the project's policy says, each one `log` lets through
-/// written to the chat's enforcement log as the app writes it.
+/// How merges run: as `mode`, whatever the project's policy says, each one carried written to the
+/// chat's enforcement log as the app writes it.
 fn merges_in(mode: Mode) -> MergesOf {
-    Arc::new(move |project: &Path, _: ChatFloors| {
-        let project = project.to_path_buf();
-        Arc::new(PolicyMergeStance::reading(
+    Arc::new(move |project: &Path, floors: ChatFloors| {
+        Arc::new(PolicyMergeStance::reading_into(
+            project,
+            &floors,
             move || mode,
-            move |chat: &str, said: &str| {
-                enforcement::write_line(
-                    &project,
-                    chat,
-                    Family::GuardsMerge,
-                    RULE_MERGE_HOLD,
-                    Some(said),
-                );
-            },
         )) as Arc<dyn MergeStance>
     })
 }
@@ -162,7 +154,9 @@ fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
             .keeping_queued_merges(Some(purlis_core::mergequeued::Store::at(queued)))
             .telling_question_updates(Arc::new(move |_, update| {
                 updates.lock().unwrap().push(update);
-            })),
+                true
+            }))
+            .asking_whether_updates_are_kept(Arc::new(|_| true)),
     )
 }
 
@@ -181,6 +175,8 @@ struct Lineage {
     listener: Arc<CoreListenerKeeping>,
     sinks: Arc<OverAFake>,
     updates: Updates,
+    /// How many of the next comments purlis posts the forge fails to take.
+    comments_fail: Arc<FailsComments>,
     /// The project, and the folders outside it: let go of last.
     plane: Plane,
     dir: tempfile::TempDir,
@@ -238,6 +234,7 @@ impl Lineage {
         ));
         sinks.window_is(&planes);
         let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&fake) as Arc<_>));
+        let comments_fail = Arc::new(FailsComments::default());
         let routes = install_for_a_test(
             dir.path().join("route"),
             helper,
@@ -248,10 +245,12 @@ impl Lineage {
                 &config,
                 Arc::clone(&sinks) as Arc<_>,
                 merges,
+                Arc::clone(&comments_fail),
             ),
         );
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&over) as Arc<_>);
+        held.merge_holds().records_in_for_a_test(&config);
         let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
         Self {
             host,
@@ -265,6 +264,7 @@ impl Lineage {
             listener,
             sinks,
             updates,
+            comments_fail,
             plane,
             dir,
         }
@@ -382,9 +382,35 @@ impl Lineage {
             .unwrap_or_else(|| panic!("chat {chat} has no forge route"))
     }
 
-    /// The merges of chat `chat`'s run let through under `log`, as its enforcement log has them.
+    /// Chat `chat`'s lasting id, which its enforcement log is named by.
+    fn lasting(&self, chat: u32) -> String {
+        self.held.chats().id_of(chat).expect("its lasting id")
+    }
+
+    /// The merges of chat `chat` carried without the person, as its enforcement log has them.
     fn let_through(&self, chat: u32) -> Vec<Logged> {
-        enforcement::read_log(self.held.root(), &self.route_of(chat).0)
+        enforcement::read_log(self.held.root(), &self.lasting(chat))
+    }
+
+    /// What became of the merges of chat `chat`, as the ending lines of its log say it.
+    fn endings(&self, chat: u32) -> Vec<String> {
+        let log = enforcement::log_file(self.held.root(), &self.lasting(chat)).expect("a log");
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<Logged>(line).ok()?.ending)
+            .collect()
+    }
+
+    /// Chat `chat` asks for a place in the merge queue for `request`, pinned to its head.
+    fn enqueues(&self, chat: u32, request: &Opened) -> (u16, Value) {
+        let read = format!("/repos/acme/app/pulls/{}", request.number);
+        let (_, said) = self.sends(chat, "GET", &read, None);
+        let query = format!(
+            "mutation{{enqueuePullRequest(input:{{pullRequestId:{},expectedHeadOid:\"{}\"}}){{\
+             mergeQueueEntry{{position}}}}}}",
+            said["node_id"], request.head
+        );
+        self.sends(chat, "POST", "/graphql", Some(&json!({ "query": query })))
     }
 
     /// The Updates kept so far.
@@ -434,6 +460,8 @@ impl Lineage {
         );
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        held.merge_holds()
+            .records_in_for_a_test(&self.dir.path().join("config"));
         Self {
             host,
             held,
@@ -494,14 +522,35 @@ fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() 
             .is_some_and(|at| at.ends_with("/acme/app")),
         "{logged:?}"
     );
+    assert_eq!(logged[0].request, Some(request.number));
+    assert_eq!(logged[0].head.as_deref(), Some(request.head.as_str()));
+    assert_eq!(logged[0].chat, world.lasting(world.steward));
     assert!(
         world.let_through(task).is_empty(),
         "the task merged nothing"
     );
-    assert!(
-        world.updates().is_empty(),
-        "a carried merge keeps no Update today"
+    // #10662: the forge's answer is the merge's ending, so there is this one Update of it.
+    let kept = world.updates();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let sha = &request.head[..12];
+    let named = |chat| world.held.chats().shown_name(chat).expect("its name");
+    let (steward, pushed) = (named(world.steward), named(task));
+    assert_eq!(
+        kept[0].says,
+        format!(
+            "`{steward}` merged request {} of `acme/app` at `{sha}` without your press. \
+             `{pushed}` pushed it.",
+            request.number
+        )
     );
+    assert_eq!(
+        kept[0].key,
+        format!("merge-carried:acme/app:{}:{}", request.number, request.head)
+    );
+    assert_eq!(kept[0].session, Some(world.steward));
+    assert_eq!(kept[0].chain, [steward]);
+    assert_eq!(json!(kept[0].kind), "merge-carried");
+    assert_eq!(world.endings(world.steward), ["merged"]);
 
     // The keeper is the app's: an Update landed code keeps is in the same list.
     asks(
@@ -513,11 +562,11 @@ fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() 
         },
     );
     world.held.close_chat(task).expect("the task's chat closes");
-    let kept = eventually(|| Some(world.updates()).filter(|kept| !kept.is_empty()))
+    let kept = eventually(|| Some(world.updates()).filter(|kept| kept.len() > 1))
         .expect("the question closed unanswered is an Update");
-    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept.len(), 2, "{kept:?}");
     assert_eq!(
-        (kept[0].kind, kept[0].session),
+        (kept[1].kind, kept[1].session),
         (Kind::QuestionClosed, Some(task))
     );
     world.the_forge_was_asked_only_what_it_knows();
@@ -544,9 +593,104 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
         told.contains(&raised[0].says),
         "the 403 names the ask the window lists: {told}"
     );
+    // The route's own record of the task's push names the head's owner on the row (#10656).
+    let crate::asking::AnswerPath::MergeHold { facts, .. } = &raised[0].answer else {
+        panic!("a merge hold's path: {:?}", raised[0].answer)
+    };
+    assert!(facts.owner.is_some(), "{facts:?}");
+    assert_eq!(facts.vouch, Some(crate::asking::VouchShown::Nobody));
     assert!(!world.is_merged(&request));
     assert!(world.let_through(world.steward).is_empty());
     assert!(world.updates().is_empty());
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10662: a place in the queue is not its ending yet, and the one Update says so.
+#[test]
+fn a_carried_enqueue_keeps_one_update_that_says_the_request_is_in_the_merge_queue() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+
+    let (status, said) = world.enqueues(world.steward, &request);
+
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said.get("errors"), None, "{said}");
+    let kept = world.updates();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let named = |chat| world.held.chats().shown_name(chat).expect("its name");
+    assert_eq!(
+        kept[0].says,
+        format!(
+            "`{}` put request {} of `acme/app` at `{}` in the merge queue without your press. \
+             `{}` pushed it.",
+            named(world.steward),
+            request.number,
+            &request.head[..12],
+            named(task)
+        )
+    );
+    assert_eq!(world.endings(world.steward), ["queued"]);
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10662: a merge the forge refuses says so in the Inbox, and the same head merged later still
+/// has an Update of its own.
+#[test]
+fn a_merge_the_forge_refused_and_then_took_keeps_an_update_of_each() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+
+    // Its base merges through the queue alone, so the forge refuses a direct merge.
+    let (status, said) = world.merges(world.steward, &request);
+    assert!((400..500).contains(&status), "{status}: {said}");
+    let refused = world.updates();
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0]
+            .says
+            .contains("without your press, and the forge refused it: `"),
+        "{refused:?}"
+    );
+    let (status, said) = world.enqueues(world.steward, &request);
+    assert_eq!(status, 200, "{said}");
+    let kept = world.updates();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_ne!(kept[0].key, kept[1].key, "a store keeps the first of a key");
+    let endings = world.endings(world.steward);
+    assert!(endings[0].starts_with("refused "), "{endings:?}");
+    assert_eq!(endings[1..], ["queued"]);
+}
+
+/// #10657: with no room in the steward's log for the merge's line and its ending, `off` sends the
+/// forge nothing to merge and the person is asked instead.
+#[test]
+fn a_merge_the_stewards_full_log_cannot_take_is_held_and_the_forge_is_sent_nothing() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let log = enforcement::log_file(world.held.root(), &world.lasting(world.steward))
+        .expect("its log has a file");
+    std::fs::create_dir_all(log.parent().expect("its folder")).expect("its folder");
+    let almost = "{}\n".repeat(enforcement::MOST_LINES - 1);
+    std::fs::write(&log, &almost).expect("a log with room for one line");
+
+    let (status, said) = world.merges(world.steward, &request);
+
+    assert_eq!(status, 403, "{said}");
+    let told = said["message"].as_str().expect("why it is held");
+    assert!(
+        told.contains("this chat's enforcement log is full (10,000 lines)"),
+        "{told}"
+    );
+    assert!(!world.is_merged(&request));
+    let asks = crate::asking::counted(&world.held).asks;
+    let raised = asks.iter().filter(|ask| ask.says.contains("acme/app"));
+    assert_eq!(raised.count(), 1, "{asks:?}");
+    assert_eq!(std::fs::read_to_string(&log).expect("the log"), almost);
     world.the_forge_was_asked_only_what_it_knows();
 }
 
@@ -617,6 +761,22 @@ impl Lineage {
         .collect()
     }
 
+    /// What the comments on `request` say, oldest first, read from the forge.
+    fn comments_on(&self, request: &Opened) -> Vec<String> {
+        let url = format!(
+            "https://api.github.com/repos/acme/app/issues/{}/comments",
+            request.number
+        );
+        let (status, said) = self.over.ask("GET", &url, None);
+        assert_eq!(status, 200, "{said}");
+        let read: Value = serde_json::from_str(&said).expect("a list of comments");
+        read.as_array()
+            .expect("a list")
+            .iter()
+            .map(|one| one["body"].as_str().expect("its text").to_owned())
+            .collect()
+    }
+
     fn lasting_id(&self, chat: u32) -> String {
         self.held.chats().logged_id_of(chat).expect("its id")
     }
@@ -648,6 +808,7 @@ fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_li
         .expect_err("the same asking chat");
     assert!(sibling.contains("in the same lineage"), "{sibling}");
     assert_eq!(world.vouched_by(&request), Vec::<String>::new());
+    assert_eq!(world.comments_on(&request), Vec::<String>::new());
 
     for chat in [world.steward, another] {
         world
@@ -658,6 +819,96 @@ fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_li
         world.vouched_by(&request),
         [world.lasting_id(world.steward), world.lasting_id(another)]
     );
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10656: the row says a ready vouch once the watch has judged it, as a merge would.
+#[test]
+fn a_held_merges_row_names_the_chat_that_vouched_once_its_vouch_is_judged() {
+    use crate::asking::{AnswerPath, VouchShown};
+    let world = Lineage::new(merges_as_the_app_does());
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.merges(world.steward, &request);
+    assert_eq!(status, 403, "{said}");
+
+    let vouch = || {
+        let asks = crate::asking::counted(&world.held).asks;
+        asks.into_iter()
+            .find_map(|ask| match ask.answer {
+                AnswerPath::MergeHold { facts, .. } => Some(facts.vouch),
+                _ => None,
+            })
+            .expect("the held merge's row")
+    };
+    assert_eq!(vouch(), None, "it is not judged while the chat waits");
+
+    // Judged by the record of the open chats, which this window does not write by itself: the
+    // vouch of a chat that is not open does not count, and no row names it.
+    let open = world.held.chats().record();
+    let watched_with = |record: &purlis_core::reopen::Record| {
+        purlis_core::reopen::write(world.held.root(), record).expect("the record is written");
+        crate::mergeholds::MergeHolds::watch_once_in_a_test(&world.held);
+        vouch()
+    };
+    let closed = purlis_core::reopen::Record {
+        chats: Vec::new(),
+        ..open.clone()
+    };
+    assert_eq!(watched_with(&closed), Some(VouchShown::Nobody));
+    let shown = watched_with(&open);
+    assert!(matches!(shown, Some(VouchShown::Ready { .. })), "{shown:?}");
+}
+
+/// R-072, R-073, R-074, on a public repository: each vouch is one comment there, and one the forge
+/// did not take is posted by the same vouch given again, with no second line on the record.
+#[test]
+fn a_vouch_is_posted_on_the_request_and_again_where_the_forge_did_not_take_it() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let vouches = || {
+        world
+            .vouches(world.steward, &request, &request.head)
+            .expect("the steward may vouch")
+    };
+
+    world
+        .comments_fail
+        .store(3, std::sync::atomic::Ordering::SeqCst);
+    let said = vouches();
+    assert!(
+        said.contains(&format!(
+            "Recorded. The comment on request {} could not be posted; vouch again at the same \
+             head to post it.",
+            request.number
+        )),
+        "{said}"
+    );
+    assert_eq!(world.comments_on(&request), Vec::<String>::new());
+
+    let said = vouches();
+    assert!(
+        said.contains("It stands, and nothing was written"),
+        "{said}"
+    );
+    let comments = world.comments_on(&request);
+    assert_eq!(comments.len(), 1, "{comments:?}");
+    assert!(
+        comments[0].starts_with(&format!(
+            "purlis: the chat `steward` (`{}`) said this request is ready at `{}`. The chat that \
+             pushed it: `",
+            world.lasting_id(world.steward),
+            &request.head[..12]
+        )),
+        "{comments:?}"
+    );
+    let record = purlis_core::forge::requestvouch::file_in(&world.dir.path().join("config"));
+    let lines = std::fs::read_to_string(record).expect("the record");
+    assert_eq!(lines.lines().count(), 1, "{lines}");
     world.the_forge_was_asked_only_what_it_knows();
 }
 

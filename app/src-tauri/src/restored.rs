@@ -347,6 +347,8 @@ pub(crate) fn finish(
     // What the chats queued while the app was away is delivered now that their tasks are back
     // (#3902), with nobody acting.
     crate::dispatched::deliver_all_queued(held);
+    // Last, with every chat that comes back known: a waiting task no chat is left to wake ends.
+    crate::waitends::put_back_settled(held, settles);
     opened
 }
 
@@ -482,6 +484,16 @@ fn tell_the_ledger(held: &Held, told: Vec<(u32, dispatchrestart::Ended)>) {
     }
 }
 
+/// Chat `chat`, which a launch could not start, is let go: no chat waits for it to start any more,
+/// so the tasks waiting on their requests below it are looked at (#10649).
+pub(crate) fn let_go(held: &Held, chat: &Chat) {
+    let ended = chat.identity.id.clone().map(|id| crate::waitends::Ended {
+        id,
+        name: purlis_core::reopen::shown_name(chat, None),
+    });
+    crate::waitends::chats_ended(held, ended.into_iter().collect());
+}
+
 /// **Forget on a chat a launch could not start** (#1513): `forget` lets it go, and where it was
 /// a task still owing its report, it has ended by itself and the chat that asked is told,
 /// once. Anything else is forgotten as it always was. Either keeps its closed record (#6487).
@@ -509,6 +521,7 @@ pub(crate) fn forgetting(
     };
     tell_the_ledger(held, told.into_iter().collect());
     held.rows_changed();
+    let_go(held, &chat);
     Ok(())
 }
 

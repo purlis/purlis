@@ -62,8 +62,8 @@ use std::time::{Duration, Instant};
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
     Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
-    GitAsk, GitWork, HarnessReason, Hearing, MemoryEnded, Report, SandboxBlocked, SessionSaved,
-    StartedByHand, ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
+    GitAsk, GitWork, HarnessReason, Hearing, MemoryEnded, PromptHeardLate, Report, SandboxBlocked,
+    SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -88,6 +88,10 @@ pub enum Heard {
         /// host, which is sent [`Replied::Alive`] in its place.
         #[serde(default)]
         tells: bool,
+        /// The home of the chat, where it masks the value `ask` tells already, by when it began
+        /// ([`Decision::KeptHere`], #10619). Unsaid by an older host, which keeps none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_at_home: Option<u64>,
     },
     /// A [`StartedByHand`]. Nothing is replied.
     StartedByHand(StartedByHand),
@@ -117,6 +121,9 @@ pub enum Heard {
     /// A [`MemoryEnded`], said by a runner's host (#10429). Nothing is replied, and a window older
     /// than it drops it.
     MemoryEnded(MemoryEnded),
+    /// A [`PromptHeardLate`], said by the host that drained it (#10601). Nothing is replied. A
+    /// window older than it drops it, and its copy of the prompt stays not known, as before.
+    PromptLate(PromptHeardLate),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -153,6 +160,7 @@ impl Heard {
             Heard::Committed(made) => Some(made.chat),
             Heard::Undeclared(asked) => Some(asked.chat),
             Heard::MemoryEnded(ended) => Some(ended.chat),
+            Heard::PromptLate(late) => Some(late.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -517,6 +525,10 @@ pub struct Relaying {
     windows: Mutex<Option<IsAWindow>>,
     /// What answers its chats' quick questions here (#10617); none, and each is the window's.
     decides: std::sync::OnceLock<Decides>,
+    /// What is told as a line that may hand a chat a value goes on (#10619); none, and nobody is.
+    value_goes: std::sync::OnceLock<ValueGoes>,
+    /// What is told of a value no window said it keeps (#10619); none, and nobody is.
+    value_untaken: std::sync::OnceLock<ValueUntaken>,
     /// What holds its chats' permission asks here where no window takes them (#10619); none, and
     /// each is left to its pane.
     holds: std::sync::OnceLock<Holds>,
@@ -568,11 +580,40 @@ pub enum Decision {
     Answered(Answer),
     /// The answer where no window is there to give a better one.
     WithNoWindow(Answer),
+    /// The window's to answer, and what the ask told is masked here from now on (#10619), by the home
+    /// that began then, in milliseconds since 1970.
+    KeptHere(u64),
 }
 
-/// What answers a chat's question in its home, told whether its asker still waits; none for one
-/// that is not its to answer, which is the window's.
-pub type Decides = Box<dyn Fn(&Ask, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
+/// What answers a chat's question in its home, told the hook connection it came on and whether its
+/// asker still waits; none for one that is not its to answer, which is the window's.
+pub type Decides =
+    Box<dyn Fn(&Ask, u64, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
+
+/// **Told as a line that may hand a chat a value is about to go to a window** (#10619). What it
+/// answers is dropped before the line's answer goes back. It is told whether the line only waits
+/// ([`crate::decider::word::only_waits`]).
+pub type ValueGoes = Box<dyn Fn(bool) -> Option<Box<dyn ValueLine>> + Send + Sync + 'static>;
+
+/// **Such a line, until its answer is about to go back**: then this is dropped.
+pub trait ValueLine: Send {
+    /// It is about to be handed to every window there is now.
+    fn handed_on(&self);
+    /// Some of its answer is about to go back, and more is to come.
+    fn answers_some(&self);
+    /// No window took it: it handed nothing over.
+    fn nobody_took_it(self: Box<Self>);
+}
+
+/// Told each chat that read a value which no window said it keeps (#10619).
+pub type ValueUntaken = Box<dyn Fn(u32) + Send + Sync + 'static>;
+
+/// No window took the line `value` is of.
+fn nobody_took(value: Option<Box<dyn ValueLine>>) {
+    if let Some(value) = value {
+        value.nobody_took_it();
+    }
+}
 
 /// **What the project's home makes of a permission ask no window took** (#10619).
 pub enum HeldHere {
@@ -662,6 +703,8 @@ impl Relaying {
             windows: Mutex::default(),
             decides: std::sync::OnceLock::new(),
             holds: std::sync::OnceLock::new(),
+            value_goes: std::sync::OnceLock::new(),
+            value_untaken: std::sync::OnceLock::new(),
             carrying: carrying::Carrying::default(),
             carry_waits: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
@@ -673,6 +716,30 @@ impl Relaying {
     /// asked. Given once, as the channel is opened.
     pub fn deciding_with(&self, decides: Decides) {
         let _ = self.decides.set(decides);
+    }
+
+    /// **`goes` is told of each line that may hand a chat a value** (#10619), before a window has
+    /// it. Given once, as the channel is opened.
+    pub fn telling_as_a_value_goes(&self, goes: ValueGoes) {
+        let _ = self.value_goes.set(goes);
+    }
+
+    /// **`untaken` is told each chat that read a value no window said it keeps** (#10619). Given
+    /// once, as the channel is opened.
+    pub fn telling_of_values_untaken(&self, untaken: ValueUntaken) {
+        let _ = self.value_untaken.set(untaken);
+    }
+
+    /// A line that may hand its chat a value is about to go to a window, or to be answered here.
+    fn a_value_may_go(&self) -> Option<Box<dyn ValueLine>> {
+        self.value_goes.get().and_then(|goes| goes(false))
+    }
+
+    /// [`Self::a_value_may_go`], where `ask` is such a line.
+    fn a_value_may_go_for(&self, ask: &Ask) -> Option<Box<dyn ValueLine>> {
+        use crate::decider::word::{may_hand_a_value, only_waits};
+        let goes = self.value_goes.get().filter(|_| may_hand_a_value(ask))?;
+        goes(only_waits(ask))
     }
 
     /// **`holds` holds its chats' permission asks where no window takes them** (#10619, ADR
@@ -831,6 +898,19 @@ impl Relaying {
             self.done(id);
             None
         }
+    }
+
+    /// [`Self::exchange`], for a line that may hand its chat a value: `value` is told first, as the
+    /// windows there are others than as the line came where it waited or something was slow.
+    fn exchange_a_value(
+        &self,
+        value: Option<&dyn ValueLine>,
+        heard: &Heard,
+    ) -> Option<(u64, mpsc::Receiver<Replied>)> {
+        if let Some(value) = value {
+            value.handed_on();
+        }
+        self.exchange(heard)
     }
 
     /// Line `id` waits for nothing more.
@@ -1070,10 +1150,12 @@ impl Relaying {
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
     /// looks at the asker, and tells the window once it has hung up.
     fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
-        if let Ask::Commit(commit) = &ask
-            && let Some(answer) = self.commit_here(commit)
-        {
-            return answer;
+        if let Ask::Commit(commit) = &ask {
+            let value = self.a_value_may_go();
+            if let Some(answer) = self.commit_here(commit) {
+                return answer;
+            }
+            nobody_took(value);
         }
         // The project's home answers its chats' quick questions itself, window or no window
         // (#10617); what only purlis's app can verify, a window there still answers.
@@ -1081,13 +1163,18 @@ impl Relaying {
         match self
             .decides
             .get()
-            .and_then(|decides| decides(&ask, &still_waits))
+            .and_then(|decides| decides(&ask, connection, &still_waits))
         {
             Some(Decision::Answered(answer)) => return answer,
             Some(Decision::WithNoWindow(answer)) => {
                 return self
-                    .from_a_window(tokens, connection, ask)
+                    .from_a_window(tokens, connection, ask, None)
                     .unwrap_or(answer);
+            }
+            Some(Decision::KeptHere(since)) => {
+                return self
+                    .from_a_window(tokens, connection, ask, Some(since))
+                    .unwrap_or_else(nobody);
             }
             None => {}
         }
@@ -1105,6 +1192,9 @@ impl Relaying {
             }
             return Answer::EndedForMemory { told, through };
         }
+        let value = matches!(ask, Ask::Git(_))
+            .then(|| self.a_value_may_go())
+            .flatten();
         if let Ask::Git(git) = &ask
             && let Some(answer) = self.network_git_here(git)
         {
@@ -1131,21 +1221,24 @@ impl Relaying {
             }
             return answer;
         }
+        nobody_took(value);
         self.by_the_window(tokens, connection, ask)
     }
 
     /// [`Self::answer`], for an ask this host does not answer itself: handed on to the window.
     fn by_the_window(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
-        self.from_a_window(tokens, connection, ask)
+        self.from_a_window(tokens, connection, ask, None)
             .unwrap_or_else(nobody)
     }
 
-    /// The window's answer to `ask`; none where no window is there to give one.
+    /// The window's answer to `ask`, told which home keeps what that tells; none where no
+    /// window is there to give one.
     fn from_a_window(
         self: &Arc<Self>,
         tokens: &ChatTokens,
         connection: u64,
         mut ask: Ask,
+        kept_at_home: Option<u64>,
     ) -> Option<Answer> {
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
@@ -1161,20 +1254,47 @@ impl Relaying {
         };
         // The asker holds a pulse only if it reads what the pulse says (#4080).
         let alive = super::alive::held().is_some();
-        let Some((id, replied)) = self.exchange(&Heard::Ask {
+        // Until this returns, just before the answer goes back.
+        let only_waits = crate::decider::word::only_waits(&ask);
+        let value = self.a_value_may_go_for(&ask);
+        let read = match &ask {
+            Ask::VaultValueRead(read) => Some(read.chat),
+            _ => None,
+        };
+        // Told before the line is over, so the window's next word is said knowing it.
+        let untaken = |chat: Option<u32>| {
+            if let (Some(chat), Some(told)) = (chat, self.value_untaken.get()) {
+                told(chat);
+            }
+        };
+        let heard = Heard::Ask {
             connection,
             ask,
             alive,
             tells: alive,
-        }) else {
+            kept_at_home,
+        };
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
+            untaken(read);
+            nobody_took(value);
             return browsing.map(|browse| self.wait_for_the_window(connection, browse));
         };
         self.hand_on_the_logins_that_waited();
         self.hand_on_the_undeclared_that_waited();
         self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
-        let answer = match self.answered(tokens, connection, id, &replied) {
-            None if browsing.is_none() => return None,
+        let answered = self.answered(tokens, connection, id, &replied, value.as_deref());
+        if !matches!(answered, Some(Answer::Said { .. })) {
+            untaken(read);
+        }
+        let answer = match answered {
+            None if browsing.is_none() => {
+                // The window went as the chat waited for it: nothing was done, and nothing said.
+                if only_waits {
+                    nobody_took(value);
+                }
+                return None;
+            }
             answer => answer.unwrap_or_else(nobody),
         };
         Some(match browsing {
@@ -1184,13 +1304,15 @@ impl Relaying {
     }
 
     /// The answer to the ask handed on as `id` on hook connection `connection`, waited for as
-    /// long as the window takes, the window told once its asker hangs up.
+    /// long as the window takes, the window told once its asker hangs up. Words that go back before
+    /// it are some of what `value` hands the chat.
     fn answered(
         &self,
         tokens: &ChatTokens,
         connection: u64,
         id: u64,
         replied: &mpsc::Receiver<Replied>,
+        value: Option<&dyn ValueLine>,
     ) -> Option<Answer> {
         let mut told_gone = false;
         let answer = loop {
@@ -1198,6 +1320,9 @@ impl Relaying {
                 Ok(Replied::Answer(answer)) => break Some(answer),
                 Ok(Replied::Alive) => super::alive::beat(),
                 Ok(Replied::Waiting { said }) => {
+                    if let Some(value) = value {
+                        value.answers_some();
+                    }
                     super::alive::tell(&said);
                 }
                 Ok(other) => {
@@ -1302,6 +1427,12 @@ impl Relaying {
         {
             self.keep_undeclared(unheard, true);
         }
+    }
+
+    /// **Tells the window a prompt was heard late** (#10601), expecting no reply. Where no window
+    /// hears it, it is not kept: one that comes back does not know what its chats' prompts hold.
+    pub fn tell_prompt_late(&self, late: PromptHeardLate) {
+        self.tell(&Heard::PromptLate(late));
     }
 
     /// **Its chats share the runner's memory in `sharing`** (#10429), and what is ended of theirs
@@ -1466,12 +1597,16 @@ impl Relaying {
         };
         browse.waited = true;
         let ask = Ask::Browse(Box::new(browse.clone()));
-        let Some((id, replied)) = self.exchange(&Heard::Ask {
+        let value = self.a_value_may_go();
+        let heard = Heard::Ask {
             connection,
             ask,
             alive: false,
             tells: false,
-        }) else {
+            kept_at_home: None,
+        };
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
+            nobody_took(value);
             browse.waited = false;
             let chat = browse.chat;
             if !self.waits(connection, browse, since) {
@@ -1607,12 +1742,14 @@ impl Relaying {
         ask.runs_as = None;
         ask.waited = false;
         ask.run = None;
+        // Until the command has ended, and all it wrote has gone back.
+        let value = self.a_value_may_go();
         // Out of the hold first: reading the chat's record reads its confinement's board too.
         let composed = self
             .at()
             .and_then(|root| crate::hostedchats::asker(&root, ask.chat));
         if let Some(asker) = composed {
-            return self.secret_exec_composed_here(asker, ask, reader, writer);
+            return self.secret_exec_composed_here(asker, ask, reader, writer, value.as_deref());
         }
         // One this host took back from the last (#10269): what its sandbox armed went with that
         // host, so nothing is run for it, here or by the window.
@@ -1622,7 +1759,9 @@ impl Relaying {
         {
             return brokered::refused(writer, RAN_ON_SAID.to_owned());
         }
-        let Some((id, replied)) = self.exchange(&Heard::SecretExec(ask)) else {
+        let heard = Heard::SecretExec(ask);
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
+            nobody_took(value);
             brokered::not_answered(writer);
             return;
         };
@@ -2208,10 +2347,14 @@ impl Heeding {
             Heard::Report(report) => reply(taken(carrying(|| (self.hearing.each)(report)))),
             Heard::Ask {
                 connection,
-                ask,
+                mut ask,
                 alive,
                 tells,
+                kept_at_home,
             } => {
+                if let Ask::VaultValueRead(read) = &mut ask {
+                    read.kept_at_home = kept_at_home;
+                }
                 // Whatever runs the ask beats this as it would the asker's own (#4161).
                 let pulse = alive.then(|| {
                     let reply = Arc::clone(&reply);
@@ -2245,7 +2388,10 @@ impl Heeding {
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
             // The window takes it as it comes, ahead of this hearing: no socket line is one.
-            Heard::Committed(_) | Heard::Undeclared(_) | Heard::MemoryEnded(_) => {}
+            Heard::Committed(_)
+            | Heard::Undeclared(_)
+            | Heard::MemoryEnded(_)
+            | Heard::PromptLate(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

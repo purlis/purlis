@@ -38,6 +38,7 @@ use crate::piececlaim;
 use crate::repocmd::Say;
 use crate::worktree::{self, Located};
 
+use super::super::clearing;
 use super::super::deleter::{Entry, NotDeleted};
 use super::super::reading::{Broker, Candidate, plain};
 use super::super::trash::{self, Landed, PutBack};
@@ -321,7 +322,7 @@ fn step_ten(r: &Removing<'_>, path: &Path) -> Result<Landed, FailWhy> {
 }
 
 /// **Why a move into the trash was refused**, as the window says it (R-197).
-fn refused_why(refused: &trash::Refused) -> FailWhy {
+pub(in crate::sweep) fn refused_why(refused: &trash::Refused) -> FailWhy {
     match refused {
         trash::Refused::Move { why, .. } => FailWhy::of_io(why),
         // The system's own error says what it was; a trash place that is not purlis's own is
@@ -961,7 +962,8 @@ pub enum Ended {
 ///   `freed_for` line;
 /// - an `in_place` mark with no `emptied`: its folder deleted where it stands, then `emptied`;
 /// - a `cleared` mark: each entry of its mark folder that a `clearing_entry` line names by its
-///   device and inode, with no comparison, since what is in it is disposable; then `deleted`.
+///   device and inode, with no comparison, since what is in it is disposable, and each one an
+///   `in_place` line names where it stands in its folder (R-637); then `deleted`.
 ///
 /// Anything else is left alone, nothing written: a mark set aside, released, already deleted,
 /// asked to be deleted by the person (**Delete it…** is its own path), not yet `removed`, or one
@@ -1127,7 +1129,11 @@ fn cleared_by_the_child(
     // Nothing of it is `deleted` while an entry could not be read or deleted: a full disk waits
     // for the next run; anything else is a `forward_failed`, and at `Limits::set_aside_after` of
     // them the mark is set aside as `CouldNotDelete` (R-145), so it is never retried for ever.
-    let failed = |at: PlaceRoot, what: String, why: io::Error| -> Ended {
+    let folder_of = |at: PlaceRoot| Place {
+        at,
+        path: format!("{}/{}", trash::DIR, mark.id),
+    };
+    let failed_at = |place: Place, what: String, why: io::Error| -> Ended {
         let fail = FailWhy::of_io(&why);
         let said = format!("{what}: {why}");
         if fail == FailWhy::DiskFull {
@@ -1145,10 +1151,6 @@ fn cleared_by_the_child(
         if failures(steps) + 1 < limits.set_aside_after {
             return Ended::Later(said);
         }
-        let place = Place {
-            at,
-            path: format!("{}/{}", trash::DIR, mark.id),
-        };
         aside_by_the_child(
             records,
             mark,
@@ -1157,6 +1159,7 @@ fn cleared_by_the_child(
             SetAsideWhy::CouldNotDelete(fail),
         )
     };
+    let failed = |at: PlaceRoot, what: String, why: io::Error| failed_at(folder_of(at), what, why);
     let named: Vec<(u64, u64)> = steps
         .iter()
         .filter_map(|step| match step {
@@ -1165,10 +1168,11 @@ fn cleared_by_the_child(
         })
         .collect();
     let mut bytes: u64 = 0;
-    let folder_of = |at: PlaceRoot| Place {
-        at,
-        path: format!("{}/{}", trash::DIR, mark.id),
+    let stood = match cleared_where_they_stand(records, limits, trash, mark, steps, now) {
+        Ok(stood) => stood,
+        Err((place, what, why)) => return failed_at(place, what, why),
     };
+    bytes = bytes.saturating_add(stood.bytes);
     // What each folder held that stays: the names it listed, less those it deleted.
     let mut stays: Vec<(PlaceRoot, Vec<String>)> = Vec::new();
     for at in [PlaceRoot::State, PlaceRoot::Project] {
@@ -1191,7 +1195,9 @@ fn cleared_by_the_child(
                 Ok(None) => continue,
                 Err(why) => return failed(at, format!("{name} could not be read"), why),
             };
-            match super::super::deleter::output_away(&held, name, id, depth) {
+            match clearing::mounted_in(trash.deleter, &held, name)
+                .and_then(|()| super::super::deleter::output_away(&held, name, id, depth))
+            {
                 Ok(freed) => {
                     bytes = bytes.saturating_add(freed);
                     went.push(name.clone());
@@ -1236,6 +1242,12 @@ fn cleared_by_the_child(
     ) {
         return Ended::Later(format!("its end could not be recorded: {why}"));
     }
+    // Its Removed line said what was to go: where some of it was left, what went.
+    if stood.left
+        && let Err(why) = records.freed(mark, bytes, now)
+    {
+        tracing::warn!("purlis: what a clearing freed was not recorded: {why}");
+    }
     // Each empty `trash/<mark>/` goes with them (R-169); one that still holds anything stays.
     for at in [PlaceRoot::State, PlaceRoot::Project] {
         let folder = Place {
@@ -1253,6 +1265,109 @@ fn cleared_by_the_child(
         }
     }
     Ended::Deleted(bytes)
+}
+
+/// What [`cleared_where_they_stand`] did.
+#[derive(Default)]
+struct Stood {
+    bytes: u64,
+    /// Whether an output was left, in use again.
+    left: bool,
+}
+
+/// **A `cleared` mark's outputs on another disk, deleted where they stand** (R-637): each its
+/// `in_place` line names, by its identity ([`clearing::away_in_place`]). One in use again since
+/// the clearing is left, and is a later clearing's. `Err` with the output's place, what failed
+/// and why.
+///
+/// **`deleting` is written before the first unlink.** Past it, an output that changed is one an
+/// earlier try stopped in, or one a chat has built in since, and which cannot be told: nothing
+/// more of it is deleted, and it counts as a failure, never as deleted.
+fn cleared_where_they_stand(
+    records: &dyn super::super::Records,
+    limits: &super::super::Limits,
+    trash: &TrashPath<'_>,
+    mark: &Mark,
+    steps: &[Step],
+    now: jiff::Timestamp,
+) -> Result<Stood, (Place, String, io::Error)> {
+    let plane = trash.places.plane;
+    let begun = steps.iter().any(|step| step.kind() == StepKind::Deleting);
+    let mut recorded = begun;
+    let mut stood = Stood::default();
+    let since = steps.iter().find_map(|step| match step {
+        Step::Clearing { ts, .. } => ts.parse::<jiff::Timestamp>().ok(),
+        _ => None,
+    });
+    let folder = &mark.folder;
+    for step in steps {
+        let Step::ClearingEntry {
+            path,
+            dev,
+            ino,
+            in_place: true,
+            ..
+        } = step
+        else {
+            continue;
+        };
+        let mut deleting = || {
+            if !recorded {
+                records.step(
+                    mark,
+                    Step::Deleting {
+                        ts: now.to_string(),
+                    },
+                )?;
+                recorded = true;
+            }
+            Ok(())
+        };
+        let gone = since
+            .ok_or_else(|| io::Error::other("its clearing says no time"))
+            .and_then(|since| {
+                let at = clearing::StandsAt {
+                    plane,
+                    folder,
+                    below: path,
+                    id: (*dev, *ino),
+                    since,
+                    now,
+                    limits,
+                    deleter: trash.deleter,
+                };
+                match clearing::away_in_place(&at, &mut deleting)? {
+                    clearing::InPlace::Used(why) if begun => Err(io::Error::other(format!(
+                        "its delete stopped, and it is not as it was: {why}"
+                    ))),
+                    went => Ok(went),
+                }
+            });
+        match gone {
+            Ok(clearing::InPlace::Deleted(freed)) => {
+                stood.bytes = stood.bytes.saturating_add(freed);
+            }
+            Ok(clearing::InPlace::Gone) => {
+                tracing::info!("purlis: {path} is gone, or another folder is there");
+                stood.left |= !begun;
+            }
+            Ok(clearing::InPlace::Used(why)) => {
+                tracing::info!("purlis: {path} was left: {why}");
+                stood.left = true;
+            }
+            Err(why) => {
+                let below = worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece)
+                    .ok()
+                    .and_then(|at| Some(at.strip_prefix(plane).ok()?.to_str()?.to_owned()));
+                let place = Place {
+                    at: PlaceRoot::Plane,
+                    path: below.map_or_else(|| path.clone(), |below| format!("{below}/{path}")),
+                };
+                return Err((place, format!("{path} could not be deleted"), why));
+            }
+        }
+    }
+    Ok(stood)
 }
 
 /// **The empty mark folder of the trash entry `place` taken away** (R-169): `trash/<mark>`,

@@ -13,7 +13,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { expect, screen, userEvent, waitFor, within } from "storybook/test";
 import { aCardIsUp } from "./chatCard";
 import { CARD_LEAVE_MS, ChatsSection, ON_MEMORY_SAID } from "./ChatsSection";
-import { ChatsHere, fixedChats, moved, nothingKnown } from "./chatState";
+import { ChatsHere, fixedChats, moved, nothingKnown, type ChatStates } from "./chatState";
 import { chatsTree, type ListedChat } from "./chatsTree";
 import type { ChatBrowser, ChatCard, ClosedChat, FinishedTask, PlaneId } from "./bindings";
 import {
@@ -202,6 +202,81 @@ export const RolledUpHand: Story = {
         "no card is up once the keyboard has left",
       ).toBeNull(),
     );
+  },
+};
+
+/** The two rows in a side panel as narrow as a busy window's, with the switch to every project's
+ *  chats and the view's More on its title's line, which leave its notes no room. */
+function GoInItsPanel() {
+  return (
+    <ChatsHere.Provider value={fixedChats(WAITING)}>
+      <div
+        {...panelRoot("side")}
+        aria-label="Navigation"
+        role="region"
+        style={{ display: "flex", flexDirection: "column", inlineSize: 200, blockSize: 220 }}
+      >
+        <ChatsSection
+          rows={chatsTree(ASKED)}
+          front={1}
+          heading="checkout-flow"
+          onAllChats={() => {}}
+          onOpen={() => {}}
+        />
+      </div>
+    </ChatsHere.Provider>
+  );
+}
+
+/**
+ * **Go, to a chat the filter hides that needs you** (#10926): beside the filter, whole however
+ * narrow the panel is, with its ring clear of every box that would cut it (WCAG 2.4.7). It is the
+ * next stop after the filter's box, and as it comes and goes neither the title's line nor the
+ * filter's changes height. The picture is the head at rest.
+ */
+export const GoToAChatTheFilterHides: Story = {
+  render: () => <GoInItsPanel />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const box = canvas.getByRole("searchbox", { name: /^Filter chats/ });
+    // By its whole name: the hand on a row also goes to the chat that needs you.
+    const go = () =>
+      canvas.queryByRole("button", {
+        name: "Go to live check of staging, which needs you and the filter hides",
+      });
+    const heights = () =>
+      [".chats-top", ".chats-filter"].map(
+        (line) => canvasElement.querySelector(line)?.getBoundingClientRect().height,
+      );
+    await expect(go()).toBeNull();
+    const before = heights();
+
+    await userEvent.type(box, "nothing");
+    await waitFor(() => expect(go()).not.toBeNull());
+    await expect(heights()).toEqual(before);
+    const button = go() as HTMLElement;
+    const at = button.getBoundingClientRect();
+    await expect(at.height).toBeGreaterThanOrEqual(24);
+    await expect(at.width).toBeGreaterThanOrEqual(24);
+
+    await userEvent.tab();
+    await untilFocused(go, "Tab goes from the filter to Go");
+    expectFocusInSight();
+    const ring = getComputedStyle(button);
+    await expect(ring.outlineStyle).toBe("solid");
+    const out = parseFloat(ring.outlineWidth) + parseFloat(ring.outlineOffset);
+    await expect(out).toBeGreaterThan(0);
+    for (let one = button.parentElement; one !== null; one = one.parentElement) {
+      if (getComputedStyle(one).overflow === "visible") continue;
+      const edge = one.getBoundingClientRect();
+      await expect(at.left - out, one.className).toBeGreaterThanOrEqual(edge.left);
+      await expect(at.top - out, one.className).toBeGreaterThanOrEqual(edge.top);
+      await expect(at.right + out, one.className).toBeLessThanOrEqual(edge.right);
+      await expect(at.bottom + out, one.className).toBeLessThanOrEqual(edge.bottom);
+      if (one === canvasElement) break;
+    }
+    (document.activeElement as HTMLElement | null)?.blur();
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   },
 };
 
@@ -737,6 +812,73 @@ export const WithATaskABrowserAndFinished: Story = {
     await untilFocused(named("Finished (2)"), "Finished (2) again");
     await userEvent.keyboard("{ArrowLeft}");
     await waitFor(() => expect(named("tidy up")()).toBeNull());
+    (document.activeElement as HTMLElement | null)?.blur();
+  },
+};
+
+/** A session and two of its tasks: one waits on its request, and one is at work (#10654). */
+const WAITS = chatsTree([
+  listed(1, { name: "steward 1" }),
+  listed(2, {
+    name: "build the form",
+    persona: "builder",
+    parent: 1,
+    mode: "task",
+    tab: false,
+    report: "sent",
+    request: 4123,
+    requestRepo: "app",
+  }),
+  listed(3, { name: "check staging", persona: "devops", parent: 1, mode: "task", tab: false }),
+]);
+
+/** Asleep, as a task that waits on its request is, and still said by what it waits on. */
+const WAITS_STATES: ChatStates = {
+  ...nothingKnown,
+  bySession: { 2: "waiting", 3: "running" },
+  hibernated: { 2: true },
+};
+
+/** The three rows, in the side panel. */
+function WaitingInItsPanel() {
+  return (
+    <ChatsHere.Provider value={fixedChats(WAITS_STATES)}>
+      <div
+        {...panelRoot("side")}
+        aria-label="Navigation"
+        role="region"
+        style={{ display: "flex", flexDirection: "column", inlineSize: 300, blockSize: 240 }}
+      >
+        <ChatsSection rows={WAITS} front={1} onOpen={() => {}} />
+      </div>
+    </ChatsHere.Provider>
+  );
+}
+
+/**
+ * **A task that waits on its request** (#10654): it keeps its row under the session that asked for
+ * it, in no "Finished" fold, with Waiting's hourglass on its mark. Its description says which
+ * request and what the wait means. The picture is the rows at rest.
+ */
+export const ATaskWaitingOnItsRequest: Story = {
+  render: () => <WaitingInItsPanel />,
+  play: async ({ canvasElement }) => {
+    const names = within(canvasElement)
+      .getAllByRole("row")
+      .map((one) => one.getAttribute("aria-label"));
+    await expect(names).toEqual(["steward 1", "build the form", "check staging"]);
+    await tabInto(() => rowOf(canvasElement, 1));
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => rowOf(canvasElement, 2), "the waiting task");
+    expectFocusInSight();
+    const task = rowOf(canvasElement, 2);
+    await expect(task?.querySelector('[data-scope="chat-mark"][data-part="root"]')).toHaveAttribute(
+      "data-variant",
+      "waiting",
+    );
+    await expect(task?.getAttribute("aria-description")).toContain(
+      "Waiting on request 4123 of `app`.",
+    );
     (document.activeElement as HTMLElement | null)?.blur();
   },
 };

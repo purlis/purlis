@@ -1964,15 +1964,9 @@ impl<'d> Context<'_, 'd> {
                     ),
                     _ => strings(&val),
                 };
-                if texts.iter().any(|text| commands::has_merge_command(text)) {
-                    return Err(Refusal::MergeCommand);
-                }
-                if self.kind == Kind::GitLab
-                    && strings(&val)
-                        .iter()
-                        .any(|text| commands::has_quick_action(text))
-                {
-                    return Err(Refusal::QuickAction);
+                let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                if let Some(refused) = commands::refused_on(self.kind, &texts) {
+                    return Err(refused);
                 }
                 // A pull request's head read from a fork reaches that fork's objects.
                 if field.name == "createPullRequest" {
