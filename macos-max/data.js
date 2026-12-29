@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798586427503,
+  "lastUpdate": 1798588255001,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -63260,6 +63260,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 127, 125, 121, 123, 127, 132, 147, 116, 130, 127 ms; worst 147 ms; commit 01545b19c14b56d3844245ec8a08e600905371d0, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0109468d4c3d01ac0b51f4d836c59eef57b9a043",
+          "message": "Fold's keyboard walks are shorter, and a row's tip has time to come (#10979) (#11019)\n\n* [DEBUG-10979] Loop the two stories a page stopped in, and take its stack\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* Fold's keyboard walks press keys at their edges, and a row's tip has time to come (#10979)\n\nA walk pressed about 175 keys a story, too many for a slow runner's 15 s. It now presses them within three rows of the list's ends and of each line that folds, 39 to 50 a story, and passes over the plain rows between. A walk that ends mid-list centres that row, so its picture no longer depends on timing.\n\nThe wait for a row's tip was 1 s, half of it the tip's own delay, so a page busy for the other half failed it with no tooltip. It is 3 s now.\n\nThe story that scrolls 250 rows says where it stopped and what it was told, instead of running out of time. The page that stops answering is not explained yet.\n\nTakes out the temporary probe of 884d68ddc2.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* A story page that stops answering prints its stack, and a cut-off story stops (#10979)\n\nA Chromium page whose thread is blocked runs no timer, so nothing in it could say where it was: the run went silent until the reporter ended it. Each page is now asked for an answer from outside, over its debugger, and one that gives none for 30 s has its stack printed five times with its story file and cell. One that answers but draws nothing is named as that.\n\nA Fold story that ran out of its time played on beside the next one, and slowed it. It stops once its list has left the page.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* The stories' guide says only what this change adds (#10979)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* The walk to the first row ends at the list's very top for its picture (#10979)\n\nIt ended scrolled by as much as the row needed, its first line stuck on half a pixel, whose words then came out a pixel apart from one run to the next (seen on #11008).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* Fold's three walks are pictured where they now end (#10979)\n\nDrawn by the pull request's own stories run: the two that end mid-list with their row centred, and the one that ends on the first row at the list's very top.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* The stack printer leaves this change, and a walk meets its edges where keys do (#10979)\n\nThe Chromium shards of the one run that had the printer took 152 minutes in all, against 108 to 115 on six runs of main, so it goes to a pull request of its own, off by default.\n\nThe rows a walk skips were scrolled to by the browser's own focus, which left the list elsewhere than a key does: 39 of the 86 rows pressed stood at another scroll than in a walk by keys alone. They are scrolled to by React Aria's scrollIntoViewport now, as a key is, and none does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T21:38:35Z",
+          "tree_id": "ec47989c6058428c2e6421b9cbaef7043d1bd01e",
+          "url": "https://github.com/purlis/purlis/commit/0109468d4c3d01ac0b51f4d836c59eef57b9a043"
+        },
+        "date": 1798588237283,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 44, 45, 43, 45, 44, 39, 43, 41, 41 ms; worst 49 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 46, 44, 48, 44, 44, 45, 44, 43, 44 ms; worst 70 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 50, 51, 44, 52, 51, 49, 47, 51, 47 ms; worst 55 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 53, 49, 51, 49, 48, 51, 50, 50, 51 ms; worst 53 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 40, 54, 44, 45, 33, 42, 43, 46, 39 ms; worst 54 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 96.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 103, 97, 90, 94, 97, 91, 99, 96, 91, 97 ms; worst 103 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 49, 40, 40, 45, 51, 49, 48, 41, 38 ms; worst 51 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 139, 122, 130, 115, 121, 127, 127, 125, 127, 125 ms; worst 139 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 42, 42, 39, 42, 40, 41, 40, 39 ms; worst 47 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 40, 38, 40, 39, 38, 37, 38, 44 ms; worst 44 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 42, 42, 41, 44, 41, 41, 39, 44 ms; worst 44 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 35, 42, 42, 44, 39, 44, 43, 45, 43 ms; worst 45 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 39, 46, 42, 43, 34, 48, 41, 52, 49 ms; worst 52 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 84,
+            "unit": "ms",
+            "extra": "median of 10 switches: 96, 82, 79, 87, 82, 79, 86, 84, 84, 85 ms; worst 96 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 40, 41, 40, 37, 50, 67, 49, 39, 42 ms; worst 67 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 123.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 119, 117, 135, 129, 117, 121, 125, 122, 126 ms; worst 135 ms; commit 0109468d4c3d01ac0b51f4d836c59eef57b9a043, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
