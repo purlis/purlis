@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::forge::createdbranches::{self, HeadToMerge, Via};
 use crate::forge::pr::HeadAt;
+use crate::forge::proxy::MergeHeldBy;
 use crate::forge::requestvouch::{self, Vouched};
 
 /// How long an ask waits on [`read`], which opens two files of this machine and nothing else: a
@@ -27,9 +28,9 @@ pub(super) const CLOSED: &str = "a chat that has closed";
 /// **What purlis says of one held merge**, beside the forge's facts, and as binding on a press.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Recorded {
-    /// The rule that held it, in the sentence its chat was told. `None` where no rule of the
-    /// lineage did: `guards.merge` itself holds it.
-    pub reason: Option<String>,
+    /// The rule that held it, as its chat was told. `None` where no rule of the lineage did:
+    /// `guards.merge` itself holds it.
+    pub reason: Option<MergeHeldBy>,
     /// The chat whose push through its route put the head where it is.
     pub owner: Option<String>,
     /// `None` until the record was read, and while a *ready* in it is not judged yet.
@@ -88,7 +89,8 @@ pub fn read(
         Vouched::Ready(_) if judged.is_none() => None,
         Vouched::Ready(chat) => Some(Vouch::Ready(chat)),
         Vouched::NotReady(chat) => Some(Vouch::NotReady(chat)),
-        Vouched::Nobody => Some(Vouch::Nobody),
+        // One for another commit, or into another base, is none for this merge.
+        Vouched::EarlierHead(_) | Vouched::BaseChanged | Vouched::Nobody => Some(Vouch::Nobody),
         Vouched::Unread(unread) => Some(Vouch::Unread {
             path: unread.path,
             line: unread.line,
@@ -124,6 +126,24 @@ pub fn in_time(
         .inspect_err(|why| tracing::warn!("purlis: a merge ask's records were not read: {why}"))
         .ok()?;
     heard.recv_timeout(within).ok()
+}
+
+impl super::Waits {
+    /// **The rule that held it, as the person's row says it first** (#10656), each chat by what
+    /// the person calls it. A head none above its chat can vouch for is said in words of its own
+    /// (#10661): what its chat was told is of what the chat can do next.
+    pub fn reason(&self) -> Option<String> {
+        Some(match self.recorded.reason.as_ref()? {
+            MergeHeldBy::NoneAbove { .. } => format!(
+                "No chat above {} can vouch for it, so the merge is yours to press.",
+                self.recorded
+                    .owner
+                    .as_deref()
+                    .map_or_else(|| "this chat".to_owned(), |id| self.named(id))
+            ),
+            why => why.said(),
+        })
+    }
 }
 
 impl Recorded {

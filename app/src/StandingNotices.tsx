@@ -174,8 +174,9 @@ export const StandingNotices = memo(function StandingNotices({
   savedNotice: { record: SavedRecord | null } | undefined;
   setSavedNotice: (to: undefined) => void;
   showView: (asked: ViewRef, named: string) => void;
-  keptOpen: readonly { session: number; name: string }[];
-  closeKeptOpen: (session: number) => void;
+  /** `refused` is why its End chat was refused, where it was (#10931). */
+  keptOpen: readonly { session: number; name: string; refused?: string }[];
+  closeKeptOpen: (session: number) => Promise<void>;
   forgetKeptOpen: (session: number) => void;
   dormantPins: readonly string[];
   forgetDormantPin: (name: string) => Promise<void>;
@@ -398,7 +399,7 @@ export const StandingNotices = memo(function StandingNotices({
           purlis did not see /purlis-smart-close typed in its pane, so it was not ended. Never a
           silent miss: one press ends it, as End… would (#4756: a close ends nothing, so the press
           says End). Only while its tab is there. */}
-      {keptOpen.map(({ session, name }) => (
+      {keptOpen.map(({ session, name, refused }) => (
         <Notice
           key={session}
           cause={`smart-close-kept-open:${session}`}
@@ -406,7 +407,7 @@ export const StandingNotices = memo(function StandingNotices({
           onDismiss={() => forgetKeptOpen(session)}
         >
           {name} saved its session record. purlis did not see <code>/purlis-smart-close</code> typed
-          in it, so it was not ended.
+          in it, so it was not ended.{refused !== undefined && ` ${refused}`}
         </Notice>
       ))}
 

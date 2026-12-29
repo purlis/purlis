@@ -30,6 +30,7 @@ fn chat_identity() -> purlis_core::reopen::Identity {
         run: Some("01K6E8ZK6V4Q9T0N3M2B1C5D7H".to_owned()),
         resumed_from: None,
         root: None,
+        copied_from: Vec::new(),
     }
 }
 

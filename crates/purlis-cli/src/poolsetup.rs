@@ -46,29 +46,40 @@ pub fn answered(name: Option<&str>, json: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// **`purlis pool doctor <name>`** (#6270, #6272, ADR 0123 §3 and §7): every check of pool
-/// `name`'s machine and engine, each finding in the window's words with its next step and that
-/// step's commands, on stdout, and the link's round trip where every check passed. Exits 1 where
-/// one failed. It reaches the machine as a run for the pool does, and changes nothing there but
-/// downloading the runner image where the machine lacks it.
+/// **`purlis pool doctor <name>`** (#6270, #6272, ADR 0123 §3 and §7): first, for a pool of any
+/// kind, why purlis signs nothing in there, where its runners are not trusted (#10845). Then every
+/// check of pool `name`'s machine and engine, each finding in the window's words with its next
+/// step and that step's commands, on stdout, and the link's round trip where every check passed.
+/// Exits 1 where a check failed or the runners are not trusted. It reaches the machine as a run
+/// for the pool does, and changes nothing there but downloading the runner image where the machine
+/// lacks it.
 pub fn doctor(name: &str) -> Result<u8, String> {
     let config = purlis_core::machine::config_root()
         .ok_or_else(|| "this machine has no home folder to read pools from".to_owned())?;
+    let names = purlis_core::runners::pool_names(&config).map_err(|why| why.to_string())?;
+    if !names.iter().any(|pool| pool == name) {
+        return Err(format!("there is no pool named {name} on this machine"));
+    }
+    let trusted = !purlis_core::runnertaint::pool_ran_unsandboxed(&config, name);
+    if !trusted {
+        let why = purlis_core::runnertaint::signs_nothing_in_on(&config, name);
+        println!("Pool {name}: {why}");
+    }
     let pools = purlis_core::runners::pools(&config).map_err(|why| why.to_string())?;
-    let pool = pools
-        .iter()
-        .find(|pool| pool.name() == name)
-        .ok_or_else(|| format!("there is no pool named {name} on this machine"))?;
+    let Some(pool) = pools.iter().find(|pool| pool.name() == name) else {
+        println!("Pool {name} has no Docker engine to check.");
+        return Ok(u8::from(!trusted));
+    };
     let Some(machine) = poolsetup::doctoring::machine_of(pool) else {
         println!("Pool {name} runs on this machine's Docker, so it has no other machine to check.");
-        return Ok(0);
+        return Ok(u8::from(!trusted));
     };
     let docker = poolsetup::docker_here()
         .ok_or_else(|| "purlis found no docker command on this machine.".to_owned())?;
     let found = poolsetup::doctoring::check(&docker, pool);
     let (said, code) = poolsetup::doctoring::said_for(name, &machine, &found);
     print!("{said}");
-    Ok(code)
+    Ok(code.max(u8::from(!trusted)))
 }
 
 /// The lines of a setup.

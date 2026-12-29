@@ -201,8 +201,14 @@ impl Recorded for ItsRecord {
     ) -> Option<OwnedTip> {
         self.record.own_tip(project, chat, host, repo_id, branch)
     }
-    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> AtMerge {
-        self.record.standing(project, chat, head)
+    fn standing(
+        &self,
+        project: &Path,
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        open: &[purlis_core::reopen::Chat],
+    ) -> AtMerge {
+        self.record.standing(project, chat, head, open)
     }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
         self.record.own_branches(project, chat, host, repo_id)
@@ -268,6 +274,11 @@ impl super::HeldSinks for LetsPushesBy {
         _: Arc<purlis_core::forge::proxy::ForgeProxy>,
     ) -> Option<Arc<dyn super::PushGate>> {
         Some(Arc::new(purlis_core::forge::proxy::listener::ForwardAll))
+    }
+
+    /// It holds no chats, so no vouch counts.
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        None
     }
 }
 

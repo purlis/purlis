@@ -12,7 +12,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use purlis_core::forge::createdbranches::{OwnedTip, Standing};
+use purlis_core::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use purlis_core::forge::proxy::listener::{
     ChatCa, Dial, Limits, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, Wiring,
     serve_plain, serve_terminated,
@@ -135,17 +135,19 @@ impl ObjectRepo for KeptHeads {
     }
 }
 
-/// A record that says the chat pushed every head itself, and left it at `head` once a test says it.
+/// A record that says the chat pushed every head itself, and left it at `head` once a test says it,
+/// and that a *ready* counts for it (#10660).
 fn own_push_at(
     head: Arc<OnceLock<String>>,
-) -> impl Fn(&purlis_core::forge::createdbranches::HeadToMerge<'_>) -> Standing + Send + Sync {
+) -> impl Fn(&purlis_core::forge::createdbranches::HeadToMerge<'_>) -> AtMerge + Send + Sync {
     move |_| {
-        head.get().map_or(Standing::Not(None), |tip| {
+        let standing = head.get().map_or(Standing::Not(None), |tip| {
             Standing::Own(OwnedTip {
                 tip: tip.clone(),
                 fast_forward_only: false,
             })
-        })
+        });
+        AtMerge::vouched_by(standing, "01JB0000000000000000000009")
     }
 }
 
@@ -416,8 +418,24 @@ impl World {
         stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
         head: Arc<OnceLock<String>>,
     ) -> Self {
+        Self::carrying_as(credentials, objects, stance, Arc::new(own_push_at(head)))
+    }
+
+    /// [`Self::carrying`], the chat standing to each head, and the vouches for it, as `standing`
+    /// says at the ask.
+    #[allow(dead_code)]
+    pub fn carrying_as(
+        credentials: Box<dyn CredentialSource>,
+        objects: Box<dyn ObjectRepo>,
+        stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        standing: purlis_core::forge::proxy::MergeStanding,
+    ) -> Self {
         Self::build_with(
-            ForgeProxy::new(credentials, objects).with_standing(Arc::new(own_push_at(head))),
+            ForgeProxy::new(credentials, objects)
+                .with_held(Box::new(
+                    purlis_core::forge::hostroute::desk::AsksOnTheDesktop,
+                ))
+                .with_standing(standing),
             Self::default_repos(),
             Arc::new(purlis_core::forge::pin::NoPin),
             Some(stance),
@@ -544,7 +562,7 @@ impl World {
             }));
             let (stands, stands_dispatches) = (config.clone(), dispatches.clone());
             proxy = proxy.with_standing(std::sync::Arc::new(move |head| {
-                purlis_core::forge::createdbranches::merge_standing(
+                let standing = purlis_core::forge::createdbranches::merge_standing(
                     &stands,
                     Some(PROJECT_ID),
                     "chat-listener",
@@ -560,7 +578,8 @@ impl World {
                             head.branch,
                         )
                     },
-                )
+                );
+                AtMerge::vouched_by(standing, "01JB0000000000000000000009")
             }));
             let tips = config.clone();
             proxy = proxy.with_tips(std::sync::Arc::new(move |host, repo_id, branch| {

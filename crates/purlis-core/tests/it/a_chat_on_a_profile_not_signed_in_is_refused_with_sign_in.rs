@@ -133,6 +133,12 @@ fn a_codex_chat_on_a_made_profile_codex_says_is_signed_out_is_refused_with_sign_
         .expect_err("a profile that is not signed in does not start");
 
     assert!(why.contains("'client' is not signed in"), "{why}");
+    // All that Usage data is told of it (#10710).
+    use purlis_core::usagedata::{Blocked, StartChatReason, blocked_on_this_thread};
+    assert_eq!(
+        blocked_on_this_thread(),
+        [Blocked::StartChat(StartChatReason::AgentNotSignedIn)]
+    );
     assert!(why.contains("Codex's own sign-in"), "{why}");
 }
 
