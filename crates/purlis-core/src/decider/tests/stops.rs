@@ -836,7 +836,7 @@ fn what_is_kept_of_a_stop_says_its_way_and_how_far_it_is() {
 
 #[test]
 fn a_window_from_before_has_nothing_stopped_and_drops_what_the_home_says_of_stops() {
-    /// What a window before 1.135 reads of the home's answer.
+    /// What a window before 1.136 reads of the home's answer.
     #[derive(serde::Deserialize)]
     struct HomeHoldsBefore {
         unattended: Vec<(u32, Option<String>)>,
@@ -859,7 +859,7 @@ fn a_window_from_before_has_nothing_stopped_and_drops_what_the_home_says_of_stop
 
 #[test]
 fn a_home_from_before_drops_a_press_and_says_nothing_of_stops() {
-    /// What a home before 1.135 reads of a telling.
+    /// What a home before 1.136 reads of a telling.
     #[derive(serde::Deserialize)]
     struct TellingBefore {
         #[serde(default)]

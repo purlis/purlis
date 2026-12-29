@@ -1015,7 +1015,7 @@ struct Subscriber {
     /// Whether its link knows a browser engine's download (1.37, #2207) and may start a
     /// browser ([`Power::Browser`]): only such a link is pushed one.
     downloads: bool,
-    /// Whether its link asks a project's home what it holds, and is told that it moved (1.135,
+    /// Whether its link asks a project's home what it holds, and is told that it moved (1.136,
     /// #2226): a window's.
     home_moved: bool,
     /// Whether its link is told that the paired phones changed (1.116, #9758).

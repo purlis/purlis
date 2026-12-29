@@ -32,7 +32,7 @@ on either side.
   all the home writes; and a cancel, which comes to the home in a step of its own.
 - **Whatever is pressed on a chat the home is stopping is the home's**, a cancel too, which it refuses.
   So the two sides never both act on one.
-- **A window or a home from before 1.135 changes nothing**: such a window tells no press, and such a
+- **A window or a home from before 1.136 changes nothing**: such a window tells no press, and such a
   home answers with no word of stops, so the window carries each stop out. Neither takes a chat as
   stopped for a field it does not know.
 - **The same press twice has one effect.** The home answers a press it has with how far it is: no

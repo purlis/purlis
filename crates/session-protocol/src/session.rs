@@ -917,20 +917,20 @@ use crate::view::{Limits, Views};
 /// a field more in a frame of 1.130: a window before 1.134 says none, so nothing is settled or
 /// written for it, and a host before it does neither.
 ///
-/// 1.135 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
+/// 1.136 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
 /// tells each press by an id (`presses` in [`Command::TellHome`]), and the home says what it makes
 /// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
-/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.135 says no `stops`, and the
+/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 135,
+    minor: 136,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
 pub const HOME_STOPS: Version = Version {
     major: 1,
-    minor: 135,
+    minor: 136,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -4531,7 +4531,7 @@ pub enum Pushed {
         project: String,
         workspace: String,
     },
-    /// **What the home of `project` holds moved** (1.135, #2226): the window asks for it with
+    /// **What the home of `project` holds moved** (1.136, #2226): the window asks for it with
     /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
     /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
     /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
