@@ -50,6 +50,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::harness::Harness;
+use crate::usagedata::{AgentReason, Blocked, step_was_blocked};
 
 /// The local project's directory name in purlis's data home.
 pub const LOCAL_PLANE: &str = "local-project";
@@ -458,16 +459,25 @@ pub fn only_ready(found: &[HarnessFound]) -> Option<Harness> {
     }
 }
 
-/// [`harnesses`] for this process: its environment, its home and its search path.
+/// [`harnesses`] for this process: its environment, its home and its search path. None installed
+/// is a setup step that is blocked, told to Usage data (#10710).
 pub fn harnesses_here() -> Vec<HarnessFound> {
     let env = crate::envvar::var;
     let home = crate::profiles::home();
     let dirs = crate::programs::search_dirs();
-    harnesses(&Looking {
+    let found = harnesses(&Looking {
         env: &env,
         home: home.as_deref(),
         dirs: &dirs,
-    })
+    });
+    tell_if_none(&found);
+    found
+}
+
+fn tell_if_none(found: &[HarnessFound]) {
+    if crate::noharness::none_installed(found) {
+        step_was_blocked(Blocked::Agent(AgentReason::NotInstalled));
+    }
 }
 
 /// Whether `harness` has a sign-in on this machine, by the places each one documents keeping
@@ -582,6 +592,22 @@ mod tests {
                 .iter()
                 .all(|one| one.program.is_none() && !one.signed_in)
         );
+    }
+
+    #[test]
+    fn a_machine_with_no_agent_is_told_as_blocked_and_one_with_any_is_not() {
+        let home = tempfile::tempdir().expect("a home");
+        let _ = crate::usagedata::blocked_on_this_thread();
+
+        tell_if_none(&found(home.path(), &no_env));
+        assert_eq!(
+            crate::usagedata::blocked_on_this_thread(),
+            [Blocked::Agent(AgentReason::NotInstalled)]
+        );
+
+        a_program(&home.path().join("bin"), "codex");
+        tell_if_none(&found(home.path(), &no_env));
+        assert_eq!(crate::usagedata::blocked_on_this_thread(), []);
     }
 
     #[test]

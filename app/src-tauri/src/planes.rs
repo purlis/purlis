@@ -33,6 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
+use purlis_core::usagedata::{Fact, Milestone};
 
 use crate::chats::Chats;
 use crate::hooks::{self, Hooks, Moved};
@@ -473,6 +474,8 @@ pub(crate) mod tests_pause {
 pub struct Held {
     id: PlaneId,
     root: PathBuf,
+    /// Told each fact of Usage data as it happens in this plane (#10710).
+    usage_data: purlis_core::usagedata::Teller,
     /// How putting its record back stands: what a Retry does next ([`Planes::retry_project`]).
     put_back: Mutex<PutBack>,
     hooks: Hooks,
@@ -871,6 +874,11 @@ impl Held {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// [`Planes::tell_usage_data`], of what happened in this plane.
+    pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
+        (self.usage_data)(Fact::milestone(milestone));
     }
 
     /// This machine's store, as the app resolved it at startup, or `None` on a machine that
@@ -5502,6 +5510,12 @@ impl Planes {
         self
     }
 
+    /// Usage data's `milestone` happened just now (#10710). Told each time: whether it was this
+    /// machine's first is the listener's to know.
+    pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
+        (self.usage_data)(Fact::milestone(milestone));
+    }
+
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many
     /// of its chats came back, or failed, with why none was put back.
     pub fn telling_project_ready(mut self, ready: crate::projectready::Teller) -> Self {
@@ -6655,6 +6669,7 @@ impl Planes {
             return id;
         }
         open.insert(id.clone(), Arc::clone(&held));
+        self.tell_usage_data(Milestone::FirstProjectOpened);
         // A project opened: its chats go on their clocks at the gate's next read (SC-4g, #7636).
         self.hibernate_gate.poke();
         id
@@ -7444,6 +7459,10 @@ impl Planes {
         }));
         chats.on_device(device);
         chats.keeping_pools_in(self.pools_in.clone());
+        chats.when_an_agent_has_started(Box::new({
+            let told = Arc::clone(&self.usage_data);
+            move || told(Fact::milestone(Milestone::FirstChatStarted))
+        }));
         // Each run a start begins goes into the host's event log, before the chat's program
         // can send its first hook line (ADR 0066, #834): a chat put back after a relaunch
         // carries on under its id, and its first event is `run.started {cause: reopen}`.
@@ -8174,6 +8193,7 @@ impl Planes {
         Held {
             id,
             root,
+            usage_data: Arc::clone(&self.usage_data),
             put_back: Mutex::new(PutBack::NotAsked),
             hooks,
             tell: Arc::clone(&tell),

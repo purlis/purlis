@@ -951,6 +951,9 @@ pub struct Chats {
     sessions: Arc<dyn SessionHost>,
     /// Told as each chat starts, before its program does.
     starting: Mutex<Option<Starting>>,
+    /// Told once a chat's own agent has started ([`Self::when_an_agent_has_started`]).
+    #[allow(clippy::type_complexity)]
+    agent_started: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
@@ -2094,6 +2097,7 @@ impl Chats {
             project,
             sessions: Arc::from(host),
             starting: Mutex::new(None),
+            agent_started: Mutex::new(None),
             reattached: Mutex::new(None),
             started_here: Mutex::new(HashMap::new()),
             beginning: Mutex::new(None),
@@ -2240,6 +2244,13 @@ impl Chats {
     /// needs in order to judge a report about it.
     pub fn when_one_starts(&self, tell: Starting) {
         *lock(&self.starting) = Some(tell);
+    }
+
+    /// Calls `tell` once each chat's own agent has started, its program running: not for a chat
+    /// that is reattached, whose agent never stopped, nor for the person's own shell, nor for a
+    /// grade's chat, which is purlis's (#10710).
+    pub fn when_an_agent_has_started(&self, tell: Box<dyn Fn() + Send + Sync>) {
+        *lock(&self.agent_started) = Some(tell);
     }
 
     /// Calls `tell` as each chat put back is reattached in the session host rather than
@@ -8002,6 +8013,15 @@ impl Chats {
         if self.ending.load(Ordering::SeqCst) {
             let _ = self.close(session);
             return Err(LETTING_GO.to_owned());
+        }
+        if !reattaching
+            && !failed
+            && !operator_shell
+            && !chat.graded
+            && (harness.is_some() || declared.is_some())
+            && let Some(tell) = lock(&self.agent_started).as_ref()
+        {
+            tell();
         }
         // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]

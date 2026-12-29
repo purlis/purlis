@@ -14,6 +14,9 @@
 //!   own projects, and errs towards "it had": a milestone wrongly passed is not sent. It is read
 //!   again as [`follow`] starts, for what happened under `DO_NOT_TRACK`.
 //! - **A chat that is really answered** is [`answered`]'s to tell, from its own harness's hook.
+//! - **A setup step that was blocked** (#10710) is told by the function that refused it
+//!   ([`step_was_blocked`]), with a reason of the fixed list and never the refusal's words. Only
+//!   the window's process hears of one ([`telling_of_blocked_steps`]).
 //!
 //! **No build has a recipient yet** ([`this_build`]): #10712 adds the one there will be. Until
 //! then no yes can be given, no thread starts and nothing is sent.
@@ -24,17 +27,18 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 #[cfg(feature = "test-support")]
 pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
-    About, Agreed, Answer, Build, Carried, Carrier, Channel, Deleted, Device, Event, Fact,
-    LOOK_EVERY, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends, Sent,
-    Standing, Terms, UsageData,
+    About, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
+    CreateProjectReason, Deleted, Device, Event, Fact, GetProjectReason, GitReason, LOOK_EVERY,
+    Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends, Sent, SignInReason,
+    Standing, StartChatReason, Terms, UsageData,
 };
 
 use crate::hookwire::Report;
@@ -155,9 +159,14 @@ pub fn answer(
 /// the cost is a milestone not told: of a person who said yes days after they installed purlis, or
 /// between starting a chat and its answer, or who said yes on the first day and reached their first
 /// answer only after opening purlis again on a later one ([`follow`]).
+///
+/// The other milestones are taken the same way (#10710): a project this machine remembers was
+/// opened, a chat that may have been answered was started, and a task's record says it was
+/// dispatched. **A phone needs no such guess**: the file its record is in is made with the first
+/// pairing and never taken away.
 pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
     let machine = crate::machine::read(config_root);
-    let had_a_chat = machine.unreadable.is_some()
+    let cannot_tell = machine.unreadable.is_some()
         // What it read and could not take: the whole store, or a project no one can then ask.
         || machine
             .dropped
@@ -171,17 +180,33 @@ pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
         || machine.store.device.as_ref().is_some_and(|device| {
             let age = i128::from(now.as_second()) - i128::from(device.created);
             age > i128::from(NEW_FOR.as_secs())
-        })
-        || machine
-            .store
-            .recents
-            .iter()
-            .any(|recent| may_have_had_a_chat(&recent.plane));
-    if had_a_chat {
-        vec![Milestone::FirstChatAnswered]
-    } else {
-        Vec::new()
-    }
+        });
+    let in_any = |may_have: fn(&Path) -> bool| {
+        cannot_tell
+            || machine
+                .store
+                .recents
+                .iter()
+                .any(|recent| may_have(&recent.plane))
+    };
+    let had_a_chat = in_any(may_have_had_a_chat);
+    let had_a_phone = crate::machine::dir(config_root)
+        .join(crate::machine::PHONES_FILE)
+        .symlink_metadata()
+        .is_ok();
+    [
+        (Milestone::FirstProjectOpened, in_any(|_| true)),
+        (Milestone::FirstChatStarted, had_a_chat),
+        (Milestone::FirstChatAnswered, had_a_chat),
+        (
+            Milestone::FirstTaskDispatched,
+            in_any(may_have_dispatched_a_task),
+        ),
+        (Milestone::PhonePaired, had_a_phone),
+    ]
+    .into_iter()
+    .filter_map(|(milestone, had)| had.then_some(milestone))
+    .collect()
 }
 
 /// Whether the project at `plane` ever dealt a chat its number, or cannot be asked.
@@ -191,6 +216,17 @@ fn may_have_had_a_chat(plane: &Path) -> bool {
         Ok(None) => !plane.is_dir(),
         Err(_) => true,
     }
+}
+
+/// Whether a chat of the project at `plane` ever gave another a task, or it cannot be asked. A
+/// task whose chat did not start is none.
+fn may_have_dispatched_a_task(plane: &Path) -> bool {
+    use crate::dispatchrecord::{Mode, list, unread};
+    !plane.is_dir()
+        || list(plane)
+            .iter()
+            .any(|one| one.mode == Mode::Task && !one.did_not_start)
+        || !unread(plane).is_empty()
 }
 
 /// **What `report` says happened, if a chat was answered**: its own harness ended a turn, under
@@ -254,6 +290,59 @@ pub type Teller = Arc<dyn Fn(Fact) + Send + Sync>;
 /// The teller of a build that sends nothing.
 pub fn to_no_one() -> Teller {
     Arc::new(|_| {})
+}
+
+/// Who hears of each setup step that was blocked.
+static TOLD_OF_BLOCKED: OnceLock<Teller> = OnceLock::new();
+
+/// **Tells `told` each setup step that is blocked in this process** (#10710). The window's to
+/// call, once: the `purlis` binary, a session host and a runner never do, so what is refused there
+/// is told to no one.
+pub fn telling_of_blocked_steps(told: Teller) {
+    let _ = TOLD_OF_BLOCKED.set(told);
+}
+
+/// **A step of setting up was blocked**, told by what refused it. Whether it is kept, once and
+/// only while the person sets up, is [`purlis_usage_data`]'s to say.
+pub(crate) fn step_was_blocked(blocked: Blocked) {
+    #[cfg(any(test, feature = "test-support"))]
+    BLOCKED_HERE.with(|here| here.borrow_mut().push(blocked));
+    if let Some(told) = TOLD_OF_BLOCKED.get() {
+        told(Fact::SetupBlocked(blocked));
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static BLOCKED_HERE: std::cell::RefCell<Vec<Blocked>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The steps blocked on this thread since this was last asked, for a test.
+#[cfg(any(test, feature = "test-support"))]
+pub fn blocked_on_this_thread() -> Vec<Blocked> {
+    BLOCKED_HERE.with(std::cell::RefCell::take)
+}
+
+/// A refusal on its way to the person: what it says, and the reason Usage data may give for it.
+/// One made of its words alone is a reason purlis does not recognise.
+#[derive(Debug)]
+pub(crate) struct Refusal<R> {
+    pub(crate) reason: R,
+    pub(crate) said: String,
+}
+
+impl From<String> for Refusal<StartChatReason> {
+    fn from(said: String) -> Self {
+        let reason = StartChatReason::Other;
+        Self { reason, said }
+    }
+}
+
+impl From<String> for Refusal<CreateProjectReason> {
+    fn from(said: String) -> Self {
+        let reason = CreateProjectReason::Other;
+        Self { reason, said }
+    }
 }
 
 /// **Keeps and sends on a thread of its own**, looking for a due send every `every`, for as long

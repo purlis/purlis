@@ -35,6 +35,7 @@ use super::loopback::{Clock, Listening, Stopped, take_the_redirect};
 use super::oauth::{Endpoint, Endpoints, Granted, said_safely};
 use super::registration::{Flow, REDIRECT_PATH, REDIRECT_PORTS, Registration, redirect_uri};
 use super::route::HostScope;
+use crate::usagedata::{Blocked, SignInReason, step_was_blocked};
 
 /// The longest code or `state` a redirect may carry. A forge's are tens of characters.
 const MOST_VALUE: usize = 512;
@@ -302,7 +303,35 @@ pub struct Ways<'a, G> {
 }
 
 /// Why a listener that stopped without a code did, as the person is told.
-fn stopped(why: Stopped, host: &str) -> String {
+fn stopped(why: Stopped, host: &str) -> NotSignedIn {
+    let reason = match why {
+        // The person's own change of mind blocks nothing.
+        Stopped::Cancelled => None,
+        Stopped::TimedOut => Some(SignInReason::Expired),
+        Stopped::Declined(Declined::ByThePerson) => Some(SignInReason::Declined),
+        Stopped::Declined(Declined::ByTheForge) | Stopped::Strangers | Stopped::Failed => {
+            Some(SignInReason::Other)
+        }
+    };
+    let said = stopped_said(why, host);
+    NotSignedIn { reason, said }
+}
+
+/// Why nobody was signed in: what the person is told, and the reason Usage data may give, where a
+/// step of setting up was blocked at all (#10710).
+struct NotSignedIn {
+    reason: Option<SignInReason>,
+    said: String,
+}
+
+impl From<String> for NotSignedIn {
+    fn from(said: String) -> Self {
+        let reason = Some(SignInReason::Other);
+        Self { reason, said }
+    }
+}
+
+fn stopped_said(why: Stopped, host: &str) -> String {
     const OR_A_TOKEN: &str = "Sign in again, or sign in with a token instead.";
     match why {
         Stopped::Cancelled => "The sign-in was cancelled.".to_string(),
@@ -342,8 +371,22 @@ pub fn sign_in<G>(
     cancelled: &AtomicBool,
     ways: &Ways<'_, G>,
 ) -> Result<G, String> {
+    signed_in(registration, cancelled, ways).map_err(|not| {
+        if let Some(reason) = not.reason {
+            step_was_blocked(Blocked::SignIn(reason));
+        }
+        not.said
+    })
+}
+
+/// [`sign_in`], with why nobody was signed in.
+fn signed_in<G>(
+    registration: &Registration,
+    cancelled: &AtomicBool,
+    ways: &Ways<'_, G>,
+) -> Result<G, NotSignedIn> {
     if registration.flow != Flow::Pkce {
-        return Err(format!("{} does not sign in this way.", registration.host));
+        return Err(format!("{} does not sign in this way.", registration.host).into());
     }
     let verifier = Verifier::random()?;
     let state = State::random()?;
@@ -356,7 +399,8 @@ pub fn sign_in<G>(
             "purlis could not open your browser to sign in to {}. Check that this machine has a \
              default browser and sign in again, or sign in with a token instead.",
             registration.host
-        ));
+        )
+        .into());
     }
     drop(page);
     let code = take_the_redirect(listening, &state, ALLOWED, cancelled, &ways.clock)
@@ -371,6 +415,7 @@ pub fn sign_in<G>(
         ("code_verifier", verifier.expose()),
         ("redirect_uri", &redirect),
     ])
+    .map_err(NotSignedIn::from)
 }
 
 /// The exchange of a sign-in, for [`Ways::exchange`]: the form posted through `endpoint` to
@@ -741,7 +786,7 @@ mod tests {
 
     #[test]
     fn a_refusal_says_what_happened_and_exchanges_nothing() {
-        let cases: [(&Browser, &str); 4] = [
+        let cases: [(&Browser, &str, SignInReason); 4] = [
             (
                 &|page, queue| {
                     queue.visit(&get(
@@ -754,6 +799,7 @@ mod tests {
                     Ok(())
                 },
                 "You declined on gitlab.com, so nothing was signed in.",
+                SignInReason::Declined,
             ),
             (
                 &|page, queue| {
@@ -768,23 +814,31 @@ mod tests {
                 },
                 "gitlab.com would not authorize purlis as it asked. Sign in again, or sign in \
                  with a token instead.",
+                SignInReason::Other,
             ),
             (
                 &|_, _| Ok(()),
                 "purlis waited five minutes and gitlab.com's answer did not come back from your \
                  browser. Sign in again, or sign in with a token instead.",
+                SignInReason::Expired,
             ),
             (
                 &|_, _| Err("no browser: said-by-the-opener".to_string()),
                 "purlis could not open your browser to sign in to gitlab.com. Check that this \
                  machine has a default browser and sign in again, or sign in with a token \
                  instead.",
+                SignInReason::Other,
             ),
         ];
-        for (browser, sentence) in cases {
+        for (browser, sentence, reason) in cases {
             let (got, seen) = run(47825, &AtomicBool::new(false), browser);
             assert_eq!(got.unwrap_err(), sentence);
             assert!(seen.posted.is_empty(), "{sentence}");
+            // All that Usage data is told of it (#10710).
+            assert_eq!(
+                crate::usagedata::blocked_on_this_thread(),
+                [Blocked::SignIn(reason)]
+            );
         }
     }
 
@@ -793,6 +847,8 @@ mod tests {
         let (got, seen) = run(47825, &AtomicBool::new(true), &approves);
         assert_eq!(got.unwrap_err(), "The sign-in was cancelled.");
         assert!(seen.posted.is_empty());
+        // A change of mind is no blocked step.
+        assert_eq!(crate::usagedata::blocked_on_this_thread(), []);
     }
 
     #[test]

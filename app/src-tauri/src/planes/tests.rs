@@ -8083,6 +8083,15 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
     });
     let session = a_codex_chat(&held, dir.path());
     let facts = || told.lock().expect("told").clone();
+    // Opening the project and starting the chat were told as they happened (#10710).
+    assert_eq!(
+        facts(),
+        [
+            Fact::milestone(Milestone::FirstProjectOpened),
+            Fact::milestone(Milestone::FirstChatStarted)
+        ]
+    );
+    told.lock().expect("told").clear();
 
     for event in [
         SessionStart,
@@ -8095,6 +8104,30 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
     }
     heard_from_its_harness(&held, session, Stop);
     assert_eq!(facts(), [Fact::milestone(Milestone::FirstChatAnswered)]);
+}
+
+/// #10710: neither a project that is open already nor the person's own shell is a first time.
+#[test]
+fn only_a_project_that_opens_and_an_agent_that_starts_are_told() {
+    use purlis_core::usagedata::{Fact, Milestone};
+    let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
+    let dir = tempfile::tempdir().expect("a directory");
+    let telling = Arc::clone(&told);
+    let (planes, _logs, held) = hibernating_on_with(&Pretend::default(), dir.path(), |planes| {
+        planes.telling_usage_data(Arc::new(move |fact| {
+            telling.lock().expect("told").push(fact);
+        }))
+    });
+    let opened = [Fact::milestone(Milestone::FirstProjectOpened)];
+    assert_eq!(*told.lock().expect("told"), opened);
+    planes.open(held.root());
+    assert_eq!(*told.lock().expect("told"), opened, "it was open already");
+
+    let shell = one_chat_on("/bin/sh").chats.remove(0);
+    held.chats()
+        .start_operator_shell(&shell, STARTING)
+        .expect("the shell starts");
+    assert_eq!(*told.lock().expect("told"), opened, "a shell is no chat");
 }
 
 /// [`a_chat_at_rest`], its harness heard without the plane's socket.

@@ -409,6 +409,11 @@ fn a_missing_project_says_so_and_leaves_no_folder_behind() {
 
     let refused = answer.unwrap_err();
     assert_eq!(refused.why, Why::Missing, "{}", refused.sentence);
+    // All that Usage data is told of it (#10710).
+    assert_eq!(
+        usagedata::blocked_on_this_thread(),
+        [Blocked::GetProject(GetProjectReason::NotFound)]
+    );
     assert!(!into.exists(), "the failed clone left its folder");
     // `home/Projects` was made for this clone, so it is gone too.
     assert!(
@@ -452,6 +457,10 @@ fn a_folder_that_holds_something_is_refused_and_left_as_it_was() {
     );
 
     assert_eq!(answer.unwrap_err().why, Why::FolderTaken);
+    assert_eq!(
+        usagedata::blocked_on_this_thread(),
+        [Blocked::GetProject(GetProjectReason::FolderNotUsable)]
+    );
     assert!(heard.is_empty(), "git ran into a folder in use");
     assert_eq!(
         std::fs::read_to_string(into.join("mine.txt")).unwrap(),
@@ -537,6 +546,7 @@ fn calling_off_a_clone_mid_way_removes_its_partial_folder() {
     caller.join().unwrap();
 
     assert_eq!(answer, Ok(Got::CalledOff));
+    assert_eq!(usagedata::blocked_on_this_thread(), []);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(30),
         "the clone was not stopped"
@@ -729,4 +739,15 @@ fn an_https_urls_server_keeps_its_port_and_an_ssh_urls_does_not() {
     assert_eq!(https.host(), "Git.Example.com");
     let ssh = ProjectUrl::parse("ssh://git@git.example.com:2222/acme/widget.git").unwrap();
     assert_eq!(ssh.server(), "git.example.com");
+}
+
+#[test]
+fn what_git_said_that_purlis_does_not_know_is_told_as_other() {
+    for (why, reason) in [
+        (Why::NoAccess, GetProjectReason::NoAccess),
+        (Why::Unreachable, GetProjectReason::Unreachable),
+        (Why::Git, GetProjectReason::Other),
+    ] {
+        assert_eq!(why.for_usage_data(), reason);
+    }
 }

@@ -193,8 +193,18 @@ fn developer_tools_installed(xcode_select: &Path) -> bool {
 static SEEN: AtomicBool = AtomicBool::new(false);
 
 /// Whether git is there on this machine: [`check_with`] on the real `xcode-select`, the
-/// runner's directories and this process's `PATH`. Remembered once present.
+/// runner's directories and this process's `PATH`. Remembered once present. A git that is missing
+/// is a setup step that is blocked, told to Usage data (#10710).
 pub fn check() -> Presence {
+    let presence = seen_or_looked_for();
+    if let Presence::Missing(_) = presence {
+        use crate::usagedata::{Blocked, GitReason, step_was_blocked};
+        step_was_blocked(Blocked::Git(GitReason::NotInstalled));
+    }
+    presence
+}
+
+fn seen_or_looked_for() -> Presence {
     #[cfg(test)]
     if let Some(forced) = forced::get() {
         return forced;
@@ -488,6 +498,12 @@ mod tests {
         let refused = super::super::run(dir.path(), &["--version"], super::super::READ)
             .expect_err("no git is started");
         assert_eq!(refused.missing(), Some(&Install::DeveloperTools));
+        // And Usage data is told that this step of setting up is blocked (#10710).
+        use crate::usagedata::{Blocked, GitReason};
+        assert_eq!(
+            crate::usagedata::blocked_on_this_thread(),
+            [Blocked::Git(GitReason::NotInstalled)]
+        );
         // git is installed where this runs, so a git started would have answered: the
         // refusal is the gate's, before any process.
         assert!(
@@ -503,5 +519,6 @@ mod tests {
         let run = super::super::run(dir.path(), &["--version"], super::super::READ)
             .expect("git is started");
         assert!(run.ok(), "{run:?}");
+        assert_eq!(crate::usagedata::blocked_on_this_thread(), []);
     }
 }
