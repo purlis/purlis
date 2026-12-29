@@ -534,25 +534,29 @@ fn a_home_that_writes_a_record_keeps_the_masks_it_was_given() {
     let home = HomeTold::default();
     home.tell_through(Arc::new({
         let sent = Arc::clone(&sent);
+        let words = std::sync::atomic::AtomicUsize::new(0);
         move |telling: Telling, part| {
-            let mut sent = sent.lock().unwrap();
-            sent.push((part.is_some(), telling.whole, telling.word.is_some()));
+            let word = telling.word.is_some();
+            let told = (part.is_some(), telling.whole, word);
+            sent.lock().unwrap().push(told);
+            // As it is told the first word alone.
+            let writing = word && words.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
             Ok(HomeHolds {
                 lines_ended: Some(0),
                 since: Some(0),
-                writing: telling.word.is_some()
-                    && sent.iter().filter(|(_, _, word)| *word).count() == 1,
+                writing,
                 ..HomeHolds::default()
             })
         }
     }));
     let (mut said, mut unknown) = (Said::default(), Unknown::new());
     assert!(!home.tell(&held, &mut said, &mut unknown));
+    assert!(sent.lock().unwrap().iter().any(|(part, _, _)| *part));
     sent.lock().unwrap().clear();
 
     assert!(home.tell(&held, &mut said, &mut unknown));
 
-    // Every chat and the word in one telling: a home that had lost its masks is told the chats first.
-    assert_eq!(sent.lock().unwrap().last(), Some(&(false, true, true)));
+    // No part of the masks again: every chat and the word, in one telling.
+    assert_eq!(*sent.lock().unwrap(), [(false, true, true)]);
     held.chats().end_all();
 }
