@@ -5,11 +5,18 @@
 //! interrupt before the first answer, during a tool call and part way through an answer, with and
 //! without a line sent or typed during the turn, a key at a question, and Ctrl+C at rest.
 //!
-//! A measurement, as the module above's are: each case prints, on `measured:` lines, in order and
-//! with the seconds since its first event, every hook, which typed words each request to the model
-//! held, and the end of the screen where a case looks at it. After a key a case types [`AFTER`]
-//! and Enter, so the next prompt the hook reports is what the key left, with that at its end. Each
-//! case is run twice, so one whose timing changes its answer is seen to.
+//! What was measured is in `docs/adr/0139/2026-12-29-what-the-harnesses-leave-in-their-prompts.md`.
+//! **CI holds the facts purlis's rule for the prompt rests on**
+//! ([`measures_that_codex_s_prompt_holds_after_a_key_what_it_did`]), so a version that behaves
+//! otherwise turns it red. After a key a case types [`AFTER`] and Enter, so the next prompt the
+//! hook reports is what the key left, with that at its end.
+//!
+//! **The rest is measured by hand**, as it takes minutes: run these ignored tests with
+//! `MEASURE_EVERY_KEY=1` and `PURLIS_CODEX` set, and `--run-ignored all --no-capture`. Each case
+//! prints, on `measured:` lines, in order and with the seconds since its first event, every hook,
+//! which typed words each request to the model held, and the end of the screen where a case looks
+//! at it, and fails on none of it. It is run twice, so one whose timing changes its answer is seen
+//! to.
 //!
 //! The model is a stand-in on a loopback port, so no model is called and no credential is used.
 //! The words typed are made up.
@@ -471,8 +478,16 @@ fn told(noted: &Value) -> Option<String> {
         .map(|asked| format!("a request the stand-in could not read: {asked}"))
 }
 
-/// Runs one case on a Codex of its own, and answers its `measured:` lines.
-fn measured(program: &Path, case: &Case, run: usize) -> String {
+/// What one case saw.
+struct Measured {
+    /// Its `measured:` lines.
+    lines: String,
+    /// The prompts its hooks reported, in order.
+    prompts: Vec<String>,
+}
+
+/// Runs one case on a Codex of its own.
+fn measured(program: &Path, case: &Case, run: usize) -> Measured {
     let name = &case.name;
     let scratch = tempfile::tempdir().expect("a folder");
     let at = scratch.path().canonicalize().expect("a real folder");
@@ -499,29 +514,65 @@ fn measured(program: &Path, case: &Case, run: usize) -> String {
         let after = noted["at"].as_u64()?.saturating_sub(began?);
         Some(format!("{after} s: {}", told(noted)?))
     });
-    reported
+    let lines = reported
         .chain(missed)
         .map(|line| format!("measured: Codex, {name}, run {run}: {line}\n"))
-        .collect()
+        .collect();
+    let prompts = events
+        .iter()
+        .filter_map(|noted| noted["hook"]["prompt"].as_str().map(str::to_owned))
+        .collect();
+    Measured { lines, prompts }
 }
 
-/// Measures `cases` twice, each time at once and each on its own Codex: they mostly wait.
+/// Runs `cases` at once, each on its own Codex: they mostly wait.
+fn at_once(program: &Path, cases: &[Case], run: usize) -> Vec<std::thread::Result<Measured>> {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = cases
+            .iter()
+            .map(|case| scope.spawn(move || measured(program, case, run)))
+            .collect();
+        running.into_iter().map(|case| case.join()).collect()
+    })
+}
+
+/// Holds that each of `cases` still has its hooks report the prompts beside it.
+fn holds(program: &Path, cases: Vec<(Case, &[&str])>) {
+    let (cases, prompts): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    let mut otherwise = Vec::new();
+    for ((case, prompts), said) in cases.iter().zip(prompts).zip(at_once(program, &cases, 1)) {
+        let Ok(said) = said else {
+            otherwise.push(format!("{}: could not be run, see above", case.name));
+            continue;
+        };
+        if said.prompts != prompts {
+            otherwise.push(format!(
+                "{}: its hooks reported {:?}, not {prompts:?}\n{}",
+                case.name, said.prompts, said.lines
+            ));
+        }
+    }
+    assert!(
+        otherwise.is_empty(),
+        "a key leaves something else in the prompt than was measured \
+         (docs/adr/0139/2026-12-29-what-the-harnesses-leave-in-their-prompts.md), which the rule \
+         in purlis_core::promptline rests on:\n{}",
+        otherwise.join("\n")
+    );
+}
+
+/// Measures `cases` twice and prints what they saw, where it is asked for.
 fn measure(cases: &[Case]) {
+    if std::env::var_os("MEASURE_EVERY_KEY").is_none() {
+        println!("not measured: MEASURE_EVERY_KEY=1 asks for it");
+        return;
+    }
     purlis_core::unsteered!();
     let program = codex();
     for run in 1..=2 {
-        let said: Vec<_> = std::thread::scope(|scope| {
-            let running: Vec<_> = cases
-                .iter()
-                .map(|case| {
-                    let program = &program;
-                    scope.spawn(move || measured(program, case, run))
-                })
-                .collect();
-            running.into_iter().map(|case| case.join()).collect()
-        });
+        let said = at_once(&program, cases, run);
         for said in said.iter().flatten() {
-            println!("{said}");
+            println!("{}", said.lines);
         }
         let missed = said.iter().filter(|said| said.is_err()).count();
         assert_eq!(missed, 0, "a case could not be run: see above");
@@ -634,4 +685,45 @@ fn measures_what_a_key_at_a_question_or_at_rest_leaves_in_codex_s_prompt() {
         ],
     ));
     measure(&cases);
+}
+
+#[test]
+#[ignore = "run by CI's `Codex, measured` step, with PURLIS_CODEX"]
+fn measures_that_codex_s_prompt_holds_after_a_key_what_it_did() {
+    purlis_core::unsteered!();
+    let sent_in_a_turn = |line, reached, key| {
+        [
+            Line(line),
+            reached,
+            Line("sent-in-turn"),
+            Keys(key),
+            Look,
+            Line(AFTER),
+        ]
+    };
+    let then = |steps: [Do; 6], last: Do| [steps.as_slice(), &[last]].concat();
+    let cases: Vec<(Case, &[&str])> = vec![
+        (
+            case(
+                "Ctrl+C before the first answer puts a line sent in the turn back, not reported",
+                &then(sent_in_a_turn(SLOW_ANSWER, Asked(1), CTRL_C), Asked(2)),
+            ),
+            &["slow-answer please", "sent-in-turn-after"],
+        ),
+        (
+            case(
+                "Ctrl+C during a tool call puts a line sent in the turn back, not reported",
+                &then(sent_in_a_turn(ONE_TOOL, Runs, CTRL_C), Asked(2)),
+            ),
+            &["one-tool please", "sent-in-turn-after"],
+        ),
+        (
+            case(
+                "Escape before the first answer has a line sent in the turn taken up",
+                &then(sent_in_a_turn(SLOW_ANSWER, Asked(1), ESCAPE), Asked(3)),
+            ),
+            &["slow-answer please", "sent-in-turn", "-after"],
+        ),
+    ];
+    holds(&codex(), cases);
 }

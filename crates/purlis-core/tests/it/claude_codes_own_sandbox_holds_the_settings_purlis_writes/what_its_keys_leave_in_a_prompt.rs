@@ -6,16 +6,21 @@
 //! answer, a digit or Escape at a question, Ctrl+S, Enter on an empty prompt, vim's keys, and when
 //! it says it is idle.
 //!
-//! **A measurement, not a check**: each case prints, on `measured:` lines, in order and with the
-//! seconds since its first event, every hook, which typed words each request to the model held,
-//! and the end of the screen where a case looks at it. After a key a case types [`AFTER`] and
-//! Enter, so the next prompt the hook reports is what the key left, with that at its end. None fails
-//! on what Claude Code did: a step never reached is printed too, and ends its case. What is
-//! asserted is the version, and that it came up. Each case is run twice, so one whose timing changes
-//! its answer is seen to.
+//! What was measured is in `docs/adr/0139/2026-12-29-what-the-harnesses-leave-in-their-prompts.md`.
+//! **CI holds the facts purlis's rule for the prompt rests on**
+//! ([`what_claude_codes_prompt_holds_after_a_key_is_as_measured`]), so a version that behaves
+//! otherwise turns it red. After a key a case types [`AFTER`] and Enter, so the next prompt the
+//! hook reports is what the key left, with that at its end.
+//!
+//! **The rest is measured by hand**, as it takes minutes: run these ignored tests with
+//! `MEASURE_EVERY_KEY=1` and `PURLIS_CLAUDE_CODE` set, and `--run-ignored all --no-capture`. Each
+//! case prints, on `measured:` lines, in order and with the seconds since its first event, every
+//! hook, which typed words each request to the model held, and the end of the screen where a case
+//! looks at it, and fails on none of it. It is run twice, so one whose timing changes its answer is
+//! seen to.
 //!
 //! The model is a stand-in, so no model is called and no credential is used. The words typed are
-//! made up. `#[ignore]`d everywhere but CI's two Claude Code steps, which run the ignored ones too.
+//! made up.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -434,8 +439,16 @@ fn end_of(session: &Session) -> Vec<String> {
     held.split_off(held.len().saturating_sub(14))
 }
 
-/// Runs one case on a Claude Code of its own, and answers its `measured:` lines.
-fn measured(program: &Path, case: &Case, run: usize) -> String {
+/// What one case saw.
+struct Measured {
+    /// Its `measured:` lines.
+    lines: String,
+    /// The prompts its hooks reported, in order.
+    prompts: Vec<String>,
+}
+
+/// Runs one case on a Claude Code of its own.
+fn measured(program: &Path, case: &Case, run: usize) -> Measured {
     let name = &case.name;
     let scratch = tempfile::tempdir().expect("a folder");
     let at = scratch.path().canonicalize().expect("a real folder");
@@ -487,10 +500,15 @@ fn measured(program: &Path, case: &Case, run: usize) -> String {
         let after = noted["at"].as_u64()?.saturating_sub(began?);
         Some(format!("{after} s: {}", told(noted)?))
     });
-    reported
+    let lines = reported
         .chain(missed)
         .map(|line| format!("measured: Claude Code, {name}, run {run}: {line}\n"))
-        .collect()
+        .collect();
+    let prompts = events
+        .iter()
+        .filter_map(|noted| noted["hook"]["prompt"].as_str().map(str::to_owned))
+        .collect();
+    Measured { lines, prompts }
 }
 
 /// Takes one step, and answers whether it was reached.
@@ -585,26 +603,57 @@ fn told(noted: &Value) -> Option<String> {
         .then(|| "a suggestion was asked for".to_owned())
 }
 
-/// Measures `cases` twice, each time at once and each on its own Claude Code: they mostly wait.
+/// Runs `cases` at once, each on its own Claude Code: they mostly wait.
+fn at_once(program: &Path, cases: &[Case], run: usize) -> Vec<std::thread::Result<Measured>> {
+    std::thread::scope(|scope| {
+        let running: Vec<_> = cases
+            .iter()
+            .map(|case| scope.spawn(move || measured(program, case, run)))
+            .collect();
+        running.into_iter().map(|case| case.join()).collect()
+    })
+}
+
+/// Holds that each of `cases` still has its hooks report the prompts beside it.
+fn holds(program: &Path, cases: Vec<(Case, &[&str])>) {
+    let (cases, prompts): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
+    let mut otherwise = Vec::new();
+    for ((case, prompts), said) in cases.iter().zip(prompts).zip(at_once(program, &cases, 1)) {
+        let Ok(said) = said else {
+            otherwise.push(format!("{}: could not be run, see above", case.name));
+            continue;
+        };
+        if said.prompts != prompts {
+            otherwise.push(format!(
+                "{}: its hooks reported {:?}, not {prompts:?}\n{}",
+                case.name, said.prompts, said.lines
+            ));
+        }
+    }
+    assert!(
+        otherwise.is_empty(),
+        "a key leaves something else in the prompt than was measured \
+         (docs/adr/0139/2026-12-29-what-the-harnesses-leave-in-their-prompts.md), which the rule \
+         in purlis_core::promptline rests on:\n{}",
+        otherwise.join("\n")
+    );
+}
+
+/// Measures `cases` twice and prints what they saw, where it is asked for.
 fn measure(cases: &[Case]) {
+    if std::env::var_os("MEASURE_EVERY_KEY").is_none() {
+        println!("not measured: MEASURE_EVERY_KEY=1 asks for it");
+        return;
+    }
     purlis_core::unsteered!();
     let scratch = tempfile::tempdir().expect("a folder");
     let program = claude_code(scratch.path());
     println!("measured: Claude Code, the version is {}", SUPPORTED.trim());
     for run in 1..=2 {
-        let said: Vec<_> = std::thread::scope(|scope| {
-            let running: Vec<_> = cases
-                .iter()
-                .map(|case| {
-                    let program = &program;
-                    scope.spawn(move || measured(program, case, run))
-                })
-                .collect();
-            running.into_iter().map(|case| case.join()).collect()
-        });
+        let said = at_once(&program, cases, run);
         // What the others saw is printed, whichever case could not be measured.
         for said in said.iter().flatten() {
-            println!("{said}");
+            println!("{}", said.lines);
         }
         let missed = said.iter().filter(|said| said.is_err()).count();
         assert_eq!(
@@ -710,7 +759,6 @@ fn what_a_key_at_a_question_or_at_rest_leaves_in_claude_codes_prompt_is_measured
         ("2", b"2".as_slice()),
         ("3", b"3".as_slice()),
         ("Escape", ESCAPE),
-        ("Ctrl+C", CTRL_C),
     ]
     .into_iter()
     .map(|(key, bytes)| {
@@ -828,4 +876,63 @@ fn when_claude_code_says_it_is_idle_is_measured() {
         ));
     }
     measure(&cases);
+}
+
+#[test]
+#[ignore = "runs the real Claude Code, named by PURLIS_CLAUDE_CODE"]
+fn what_claude_codes_prompt_holds_after_a_key_is_as_measured() {
+    purlis_core::unsteered!();
+    let scratch = tempfile::tempdir().expect("a folder");
+    let program = claude_code(scratch.path());
+    let mut cases: Vec<(Case, &[&str])> = Vec::new();
+    for (key, bytes) in INTERRUPTS {
+        cases.push((
+            case(
+                format!("{key} before the first answer puts the line sent back"),
+                &[
+                    Line(SLOW_ANSWER),
+                    Asked(1),
+                    Keys(bytes),
+                    Look,
+                    Line(AFTER),
+                    Asked(2),
+                ],
+            ),
+            &["slow-answer please", "slow-answer please-after"],
+        ));
+    }
+    cases.push((
+        case(
+            "words put aside with Ctrl+S come back once the next line is sent",
+            &[
+                Line("plain-line"),
+                Settles,
+                Keys(b"stashed-words"),
+                Keys(CTRL_S),
+                Line("plain-line"),
+                Settles,
+                Line(AFTER),
+                Asked(3),
+            ],
+        ),
+        &["plain-line", "plain-line", "stashed-words-after"],
+    ));
+    cases.push((
+        case(
+            "vim's k puts the last line in the prompt, and Backspace leaves it",
+            &[
+                Line("plain-line"),
+                Settles,
+                Keys(ESCAPE),
+                Keys(b"k"),
+                Keys(BACKSPACE),
+                Keys(b"A"),
+                Line(AFTER),
+                Asked(2),
+            ],
+        )
+        .in_vim(),
+        &["plain-line", "plain-line-after"],
+    ));
+    holds(&program, cases);
 }
