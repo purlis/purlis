@@ -88,6 +88,7 @@ import { RemoveProfile } from "../settings/profiles";
 import { StopKeepingTaskScreens } from "../settings/taskScreens";
 import { SpecimenDialog } from "../specimen/Specimen";
 import { LinkWorkItem } from "../LinkWorkItem";
+import { DialogEdge } from "../DialogEdges";
 import { LiveDialog } from "../LiveDialog";
 import { NewBranch } from "../NewBranch";
 import { NewPersona } from "../NewPersona";
@@ -2043,6 +2044,23 @@ const DIALOGS: Opened[] = [
     name: "the ask about a chat mid-turn",
     file: "QuitWarning.tsx",
     open: async () => render(<MidTurn chats={[ENDING]} onWait={nothing} onRestart={nothing} />),
+  },
+  {
+    name: "what stands in for a dialog that could not be drawn",
+    file: "DialogEdges.tsx",
+    open: async () => {
+      // React says the error it caught on the console, by design.
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const Broken = () => {
+        throw new Error("the dialog broke");
+      };
+      render(
+        <DialogEdge onClose={nothing}>
+          <Broken />
+        </DialogEdge>,
+      );
+      said.mockRestore();
+    },
   },
   {
     name: "the question a relaunch asks",
