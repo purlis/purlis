@@ -1,14 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { Ellipsis, ListFilter, Search } from "lucide-react";
 import { Select } from "../ui/select/Select";
 import { ViewNav, type ViewPage } from "../ui/panel/ViewNav";

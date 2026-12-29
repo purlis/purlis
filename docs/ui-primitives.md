@@ -339,8 +339,9 @@ keeps its state, and one the keyboard is on stays until the focus leaves it.
 
 **An opened message shows whole** (`data-whole`): the band grows, the terminal gives way down to
 three lines (`.pane-body`'s floor, with the foot in place), and only past that does the band scroll,
-as one, with the message's buttons pinned at its foot and no inner scroll box. At rest the rows take
-about seven controls' height. A task's question (`TaskQuiz`) is such a row, with Answer, which opens
+as one, with the message's buttons pinned at its foot and no inner scroll box. The folded band's one
+line never gives way: in a pane too short for both, the terminal goes under its three lines for it
+(#10933). At rest the rows take about seven controls' height. A task's question (`TaskQuiz`) is such a row, with Answer, which opens
 it in the Inbox, and its box to answer in pinned at its foot when opened; a prompt in the chat's
 own terminal (`TerminalPromptNotice`) is one with Go to prompt; the where-you-answer note is an
 information line with Change. Every change of the row's height refits the terminal, which resizes the
