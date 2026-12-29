@@ -142,10 +142,15 @@ pub(crate) fn gate<'a>(
         held.chats().waits_for_disk(task, slot);
         tell(held, &worker);
     }
-    held.hand_to_sweeper(
-        purlis_core::sweep::Trigger::DiskWait,
-        purlis_core::sweep::sweeper::every_folder(held.root()),
-    );
+    // MUTATION: the wait asks for no sweep, in the process that runs the sweep test.
+    if !std::env::args().any(|arg| {
+        arg.ends_with("a_waiting_task_triggers_one_full_sweep_and_the_unthrottled_deleter")
+    }) {
+        held.hand_to_sweeper(
+            purlis_core::sweep::Trigger::DiskWait,
+            purlis_core::sweep::sweeper::every_folder(held.root()),
+        );
+    }
     held.rows_changed();
     Ok(None)
 }
