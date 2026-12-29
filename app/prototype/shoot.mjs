@@ -132,7 +132,7 @@ async function main() {
       for (const scene of list(given.scene, "busy"))
         for (const theme of list(given.theme, "dark"))
           for (const settings of list(given.settings, "")) {
-            const query = { scene, theme, settings, look: given.look };
+            const query = { scene, theme, settings, look: given.look, v: given.v, ...Object.fromEntries(new URLSearchParams(given.with ?? "")) };
             if (page === undefined) page = await openWindow(browser, query, { width, height });
             else await show(page, query);
             const surface = SURFACES[given.surface] ?? given.surface;
@@ -142,7 +142,7 @@ async function main() {
               await page.mouse.move(1, height - 1);
               await page.waitForTimeout(500);
             }
-            const said = [scene, given.look, settings, given.surface, given.squint && "squint", given.press && "pressed", theme, name].filter(Boolean).join("-");
+            const said = [scene, given.v && `v-${given.v}`, given.look, settings, given.surface, given.squint && "squint", given.press && "pressed", theme, name].filter(Boolean).join("-");
             const file = join(out, `${said}.png`);
             // --squint: only what stands out is left, for the hierarchy check.
             if (given.squint) await page.addStyleTag({ content: "#root { filter: blur(6px) }" });

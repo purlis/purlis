@@ -65,9 +65,14 @@ if (scene.unfolded)
     JSON.stringify(Object.fromEntries(chatsOf(0, scene.size).map((one) => [one.chat.session, false]))),
   );
 invent(scene, look);
+// The whole window in versions A, B and C (#10905): a page of its own on the same invented world.
+if (asked.get("v")) await import("./whole/main");
+else await today();
+async function today() {
 setCalm(asked.get("look") === "calm", look);
 watchLines();
 bar([
+  { key: "v", says: "Version", options: [["", "Today"], ["a", "A Sheets"], ["b", "B Two floors"], ["c", "C Stage"]] },
   { key: "look", says: "Look", options: [["today", "today"], ["calm", "calm"]], live: (one) => setCalm(one === "calm", look) },
   LOOK_SWITCH,
   { key: "scene", says: "Scene", options: Object.keys(SCENES).map((name) => [name, name] as const) },
@@ -83,4 +88,5 @@ if (settings !== null) {
       ),
     1500,
   );
+}
 }

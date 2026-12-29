@@ -175,6 +175,9 @@ try {
     scene: given.scene ?? "busy",
     theme: given.theme,
     settings: given.settings,
+    look: given.look,
+    v: given.v,
+    ...Object.fromEntries(new URLSearchParams(given.with ?? "")),
   });
   let out;
   if (given.keys !== undefined) {

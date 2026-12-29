@@ -1,0 +1,376 @@
+// PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  Archive, ArrowLeft, Bell, FileText, FolderTree, GitBranch, Hand, History, KeyRound, ListTodo, MessageSquare,
+  Plus, Search, Sparkles, TriangleAlert, Users,
+} from "lucide-react";
+import { PERSONAS, vaults } from "../world";
+import { CalmTree, Mark, type Node } from "../calm/parts";
+import { Button } from "../../src/ui/button/Button";
+import { TextField } from "../../src/ui/field/Field";
+import { List, ListRow } from "../../src/ui/list/List";
+import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
+import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
+import { Checkbox } from "../../src/ui/choice/Checkbox";
+import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
+import { answer, asksOf, moveView, openChat, say, set, type Scope, type Side } from "./store";
+import { Chats } from "./Chats";
+import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
+
+export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
+const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
+export const VIEWS: View[] = [
+  { id: "chats", name: "Chats", side: "left", icon: i(MessageSquare) },
+  { id: "explorer", name: "Explorer", side: "left", icon: i(FolderTree) },
+  { id: "search", name: "Search", side: "left", icon: i(Search) },
+  { id: "repos", name: "Repos", side: "left", icon: i(GitBranch) },
+  { id: "skills", name: "Skills", side: "left", icon: i(Sparkles) },
+  { id: "asks", name: "Asks", side: "right", icon: i(Hand) },
+  { id: "updates", name: "Updates", side: "right", icon: i(Bell) },
+  { id: "notices", name: "Notices", side: "right", icon: i(TriangleAlert) },
+  { id: "memory", name: "Memory", side: "right", icon: i(Archive) },
+  { id: "todos", name: "Todos", side: "right", icon: i(ListTodo) },
+  { id: "personas", name: "Personas", side: "right", icon: i(Users) },
+  { id: "sessions", name: "Sessions", side: "right", icon: i(History), more: true },
+  { id: "vaults", name: "Vaults", side: "right", icon: i(KeyRound), more: true },
+];
+export const viewOf = (id: string) => VIEWS.find((one) => one.id === id)!;
+
+/** One view in a column, whole or in its lower third. */
+export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean }) {
+  const place: Group = {
+    rows: [
+      ...(id === "asks" ? [] : low
+        ? [{ id: "up", says: "Show on top", act: () => moveView(side, id, "top") }]
+        : [{ id: "down", says: "Show below", act: () => moveView(side, id, "low") }]),
+      { id: "gone", says: "Close this view", act: () => moveView(side, id, "gone") },
+    ],
+  };
+  const Drawn = DRAWN[id];
+  return (
+    <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
+      <Drawn groups={[place]} low={low} />
+    </section>
+  );
+}
+type Props = { groups: Group[]; low: boolean };
+function Head({ name, groups, count, children }: { name: string; groups: Group[]; count?: number; children?: ReactNode }) {
+  return (
+    <header className="w-head">
+      <h2>{name}{count !== undefined && <span>{count}</span>}</h2>
+      {children}
+      <More label={`More for ${name}`} groups={groups} />
+    </header>
+  );
+}
+const Two = ({ first, second }: { first: ReactNode; second: ReactNode }) => (
+  <RowLabel><span className="w-first">{first}</span><span className="w-second">{second}</span></RowLabel>
+);
+const notDrawn = (what: string) => say(`${what} would open in a tab. Not drawn here.`);
+
+// ---- Asks -------------------------------------------------------------------------------------
+const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
+function Asks({ groups }: Props) {
+  const s = useAll();
+  const { theme } = useLook();
+  const here = asksOf(s, s.scope);
+  const every = asksOf(s, "project");
+  const open = here.find((one) => one.id === s.openAsk) ?? here[0];
+  const rest = every.length - here.length;
+  return (
+    <>
+      <Head
+        name="Asks" count={every.length || undefined}
+        groups={[
+          { rows: [
+            { id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) },
+            { id: "snooze", says: "Snooze all for an hour", act: () => say("Snoozed for an hour") },
+          ] },
+          ...groups,
+        ]}
+      />
+      <div className="w-line w-scopes" role="group" aria-label="Whose asks">
+        {SCOPES.map(([scope, says]) => <Pick key={scope} on={s.scope === scope} says={says} act={() => set({ scope, openAsk: null })} />)}
+      </div>
+      {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
+      <div className="w-scroll w-cards">
+        {here.length === 0 && <div className="w-empty"><p>Nothing waits here.</p></div>}
+        {here.map((one) => one === open ? <AskCard key={one.id} ask={one} /> : (
+          <button type="button" className="w-row" key={one.id} onClick={() => set({ openAsk: one.id })}>
+            <Mark who={s.chats[one.chat].who} state="needs" theme={theme} />
+            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{s.chats[one.chat].name}</span></span>
+            <span className="w-fact">{one.age}</span>
+          </button>
+        ))}
+        {rest > 0 && (
+          <button type="button" className="w-rest" onClick={() => set({ scope: "project", openAsk: open?.id ?? null })}>
+            {rest} more in this project<span aria-hidden="true">›</span>
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+export function AskCard({ ask }: { ask: Ask }) {
+  const s = useAll();
+  const { theme } = useLook();
+  const chat = s.chats[ask.chat];
+  const [reply, setReply] = useState("");
+  const [sure, setSure] = useState(false);
+  return (
+    <article className="w-ask" aria-label={ask.asks}>
+      <div className="w-asker">
+        <button type="button" className="w-from" onClick={() => openChat(chat.id)}><Mark who={chat.who} theme={theme} /><span>{chat.name}</span></button>
+        <More
+          className="w-on-hover" label={`More for ${ask.asks}`}
+          groups={[{ rows: [
+            { id: "go", says: "Go to its chat", act: () => openChat(chat.id) },
+            { id: "snooze", says: "Snooze for an hour", act: () => say("Snoozed for an hour") },
+            { id: "stop", says: "Stop the chat", act: () => answer(ask, "Stopped") },
+          ] }]}
+        />
+        <span className="w-fact">{ask.age}</span>
+      </div>
+      <h3>{ask.asks}</h3>
+      {ask.more && <p>{ask.more}</p>}
+      {ask.exact && <code>{ask.exact}</code>}
+      {ask.kind === "permission" && (
+        <div className="w-answers">
+          <Button variant="grants" onPress={() => answer(ask, "Allowed once")}>Allow once</Button>
+          <Button onPress={() => answer(ask, "Denied")}>Deny</Button>
+          <MenuTrigger>
+            <Button>Other…</Button>
+            <Menu aria-label="Other answers" onAction={(key) => answer(ask, String(key))}>
+              <MenuItem id="Allowed for this chat">Allow for this chat</MenuItem>
+              <MenuItem id="Allowed in this project">Always allow in this project</MenuItem>
+            </Menu>
+          </MenuTrigger>
+        </div>
+      )}
+      {ask.kind === "delete" && (
+        <>
+          {sure && <p>They are gone for good: git holds no copy.</p>}
+          <div className="w-answers">
+            {sure ? <Button variant="danger" onPress={() => answer(ask, "Deleted 214 files")}>Delete 214 files</Button> : <Button variant="grants" onPress={() => setSure(true)}>Allow…</Button>}
+            <Button onPress={() => answer(ask, "Denied")}>Deny</Button>
+          </div>
+        </>
+      )}
+      {(ask.kind === "question" || ask.kind === "reply") && (
+        <form className="w-reply" onSubmit={(event) => { event.preventDefault(); if (reply.trim()) answer(ask, "Answered"); }}>
+          <TextField aria-label="Your answer" placeholder="Answer" value={reply} onChange={setReply} />
+          <Button type="submit" variant={reply.trim() === "" ? "secondary" : "primary"} unavailable={reply.trim() === ""}>Send</Button>
+        </form>
+      )}
+    </article>
+  );
+}
+
+// ---- The lists --------------------------------------------------------------------------------
+function Updates({ groups }: Props) {
+  const s = useAll();
+  const { theme } = useLook();
+  const [read, setRead] = useState<ReadonlySet<string>>(new Set());
+  const [gone, setGone] = useState(false);
+  const rows = useMemo(() => updatesIn(s.project, s.size), [s.project, s.size]);
+  return (
+    <>
+      <Head name="Updates" groups={[{ rows: [
+        { id: "read", says: "Mark all read", act: () => setRead(new Set(rows.map((one) => one.id))) },
+        { id: "gone", says: "Dismiss all", act: () => setGone(true) },
+      ] }, ...groups]} />
+      <div className="w-scroll">
+        {gone || rows.length === 0 ? <div className="w-empty"><p>Nothing new from your chats.</p></div> : (
+          <List aria-label="Updates" onAction={(id) => { setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)!.chat); }}>
+            {rows.map((one) => {
+              const news = !one.read && !read.has(one.id);
+              return (
+                <ListRow key={one.id} id={one.id} textValue={`${one.name}: ${one.says}`} data-two="" data-news={news || undefined} data-quiet={!news || undefined}>
+                  <RowLead><Mark who={s.chats[one.chat]?.who ?? "steward"} state={one.wrong ? "failed" : "ended"} theme={theme} /></RowLead>
+                  <Two first={one.name} second={one.says} />
+                  <RowTrail>{one.when}</RowTrail>
+                </ListRow>
+              );
+            })}
+          </List>
+        )}
+      </div>
+    </>
+  );
+}
+function Notices({ groups }: Props) {
+  const s = useAll();
+  const [gone, setGone] = useState<string[]>([]);
+  const [open, setOpen] = useState<string | null>("n1");
+  const rows = noticesIn(s.size).filter((one) => !gone.includes(one.id)).sort((a, b) => Number(b.wrong) - Number(a.wrong));
+  const away = (id: string) => {
+    setGone([...gone, id]);
+    setOpen(rows.find((one) => one.id !== id)?.id ?? null);
+  };
+  return (
+    <>
+      <Head name="Notices" groups={groups} />
+      <div className="w-scroll w-cards">
+        {rows.length === 0 && <div className="w-empty"><p>Your setup is in order.</p></div>}
+        {rows.map((one) => open === one.id ? (
+          <article className="w-ask" key={one.id}>
+            <h3>{one.subject}</h3>
+            <p>{one.detail}</p>
+            <div className="w-answers">
+              <Button onPress={() => { away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
+              <Button variant="ghost" onPress={() => away(one.id)}>Dismiss</Button>
+            </div>
+          </article>
+        ) : (
+          <button type="button" className="w-row" key={one.id} onClick={() => setOpen(one.id)}>
+            <span className="w-icon" data-wrong={one.wrong || undefined}><TriangleAlert aria-hidden="true" /></span>
+            <span className="w-two"><span className="w-first">{one.subject}</span><span className="w-second">{one.detail}</span></span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+type Line = { id: string; text: string; when?: string; who?: string; day?: string };
+function Plain({ name, groups, rows, act, find, add }: { name: string; groups: Group[]; rows: Line[]; act: (id: string) => void; find?: boolean; add?: () => void }) {
+  const { theme } = useLook();
+  const [asked, setAsked] = useState("");
+  const shown = rows.filter((one) => one.text.toLowerCase().includes(asked.toLowerCase()));
+  const list = (some: Line[], label: string) => (
+    <List aria-label={label} onAction={(id) => act(String(id))}>
+      {some.map((one) => (
+        <ListRow key={one.id} id={one.id} textValue={one.text}>
+          {one.who && <RowLead><Mark who={one.who} theme={theme} /></RowLead>}
+          <RowLabel>{one.text}</RowLabel>
+          {one.when && <RowTrail>{one.when}</RowTrail>}
+        </ListRow>
+      ))}
+    </List>
+  );
+  return (
+    <>
+      <Head name={name} groups={groups}>{add && <Icon aria-label={`Add to ${name}`} icon={<Plus aria-hidden="true" />} onPress={add} />}</Head>
+      {find && <div className="w-line"><TextField aria-label={`Search ${name}`} placeholder={`Search ${name.toLowerCase()}`} icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>}
+      <div className="w-scroll">
+        {shown.length === 0 && <div className="w-empty"><p>Nothing matches.</p></div>}
+        {rows.some((one) => one.day)
+          ? DAYS.map(([day]) => {
+              const some = shown.filter((one) => one.day === day);
+              return some.length > 0 && <div key={day}><h3 className="w-group">{day}</h3>{list(some, day)}</div>;
+            })
+          : shown.length > 0 && list(shown, name)}
+      </div>
+    </>
+  );
+}
+function Memory({ groups }: Props) {
+  const s = useAll();
+  return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={() => notDrawn("The note")} add={() => notDrawn("A new note")} />;
+}
+function Sessions({ groups }: Props) {
+  const s = useAll();
+  return <Plain name="Sessions" groups={groups} rows={sessionsIn(s.size)} find act={() => notDrawn("The record")} />;
+}
+const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={PERSONAS.map((one) => ({ id: one, text: one, who: one }))} act={() => notDrawn("The persona")} add={() => notDrawn("A new persona")} />;
+const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={SKILLS.map((one) => ({ id: one, text: one }))} act={() => notDrawn("The skill")} />;
+const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={vaults.map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => notDrawn("The vault")} />;
+function Todos({ groups }: Props) {
+  const s = useAll();
+  const [done, setDone] = useState<string[]>([]);
+  return (
+    <>
+      <Head name="Todos" groups={groups}><Icon aria-label="Add a todo" icon={<Plus aria-hidden="true" />} onPress={() => notDrawn("A new todo")} /></Head>
+      <div className="w-scroll w-todos">
+        {todosIn(s.size).map((one) => (
+          <Checkbox key={one.id} isSelected={done.includes(one.id)} onChange={(on) => setDone(on ? [...done, one.id] : done.filter((id) => id !== one.id))}>{one.text}</Checkbox>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// ---- Files and branches -----------------------------------------------------------------------
+const turned = (open: Set<string>, id: string) => new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]);
+function Explorer({ groups }: Props) {
+  const s = useAll();
+  const { theme } = useLook();
+  const [open, setOpen] = useState<Set<string>>(new Set(["src", "src/basket"]));
+  const [chosen, setChosen] = useState("src/basket/keep.ts");
+  const below = s.left.low === "repos";
+  const nodes = useMemo(() => {
+    const made = (some: File[], at: string): Node[] => some.flatMap((one): Node[] => {
+      const id = at + one.name;
+      const under = one.under && made(one.under, `${id}/`);
+      if (s.branch !== null && !one.changed && !under?.length) return [];
+      return [{ id, name: one.name, icon: under ? undefined : <FileText aria-hidden="true" />, fact: one.changed ? "changed" : undefined, under }];
+    });
+    return made(FILES, "");
+  }, [s.branch]);
+  return (
+    <>
+      <Head name="Explorer" groups={groups} />
+      {s.branch !== null && (
+        <button type="button" className="w-back" onClick={() => set(below ? { branch: null } : { branch: null, left: { ...s.left, top: "repos" } })}>
+          <ArrowLeft aria-hidden="true" /><span>{below ? "All files" : "Repos"}</span><b>{s.branch}</b>
+        </button>
+      )}
+      <div className="w-scroll">
+        <CalmTree
+          files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={chosen}
+          onOpen={(id) => {
+            if (!id.includes(".")) return setOpen(turned(open, id));
+            setChosen(id);
+            return notDrawn(id.split("/").at(-1)!);
+          }}
+        />
+      </div>
+    </>
+  );
+}
+function Repos({ groups, low }: Props) {
+  const { theme } = useLook();
+  const [open, setOpen] = useState<Set<string>>(new Set(["storefront"]));
+  const nodes = useMemo(() => Object.entries(BRANCHES).map(([repo, branches]): Node => ({
+    id: repo, name: repo,
+    under: branches.map((one) => ({ id: `${repo}/${one.name}`, name: one.name, fact: one.stale ? "stale" : one.changed ? `${one.changed} changed` : undefined })),
+  })), []);
+  return (
+    <>
+      <Head name="Repos" groups={groups} />
+      <div className="w-scroll">
+        <CalmTree
+          files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen}
+          onOpen={(id) => {
+            if (!id.includes("/")) return setOpen(turned(open, id));
+            return set((s) => ({ branch: id.split("/")[1], left: low ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));
+          }}
+        />
+      </div>
+    </>
+  );
+}
+const HITS = [
+  ["src/basket/keep.ts", "const kept = read(device);"], ["src/basket/keep.ts", "if (kept.version < VERSION)"],
+  ["src/basket/keep.test.ts", "keeps a basket kept on this device"], ["docs/basket.md", "A basket is kept for 30 days"],
+];
+function Find({ groups }: Props) {
+  const [asked, setAsked] = useState("kept");
+  const hits = asked.trim() === "" ? [] : HITS.filter((one) => one.join(" ").toLowerCase().includes(asked.toLowerCase()));
+  return (
+    <>
+      <Head name="Search" groups={groups} />
+      <div className="w-line"><TextField aria-label="Search files" placeholder="Search files" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>
+      <div className="w-scroll">
+        {hits.length === 0 ? <div className="w-empty"><p>{asked ? "Nothing matches." : "Type what to look for."}</p></div> : (
+          <List aria-label="Found" onAction={() => notDrawn("The file")}>
+            {hits.map(([file, line], at) => <ListRow key={at} id={String(at)} textValue={line} data-two=""><Two first={<span className="calm-mono">{line}</span>} second={file} /></ListRow>)}
+          </List>
+        )}
+      </div>
+    </>
+  );
+}
+const DRAWN: Record<string, (props: Props) => ReactNode> = {
+  chats: Chats, explorer: Explorer, search: Find, repos: Repos, skills: Skills, asks: Asks, updates: Updates, notices: Notices,
+  memory: Memory, todos: Todos, personas: Personas, sessions: Sessions, vaults: Vaults,
+};

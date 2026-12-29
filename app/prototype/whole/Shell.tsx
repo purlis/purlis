@@ -1,0 +1,255 @@
+// PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
+// sides and the status bar, with the keys that move between them.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { ChevronDown, CircleStop, Ellipsis, Hand, House, Plus, RotateCcw } from "lucide-react";
+import { COLOURS, PROJECTS, WORKSPACES } from "../world";
+import { Button } from "../../src/ui/button/Button";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
+import { tintVariables } from "../../src/theme/theme";
+import { asksOf, get, projectsOf, pressView, say, set, showAsks, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
+import { Palette } from "./Palette";
+import { ViewIn, viewOf, VIEWS } from "./views";
+import { Work } from "./Work";
+import { Handle, Icon, More, nine, useAll, useLook } from "./ui";
+
+/** Under this height a column shows one view at a time. */
+const LOW_FROM = 700;
+const FIRST: Record<Side, (choices: { rail: string }) => number> = {
+  left: ({ rail }) => (rail === "tiles" ? 201 : 240),
+  right: ({ rail }) => (rail === "tiles" ? 252 : 280),
+};
+
+export function Shell() {
+  const s = useAll();
+  const { choices, theme } = useLook();
+  const tall = useTall();
+  useKeys();
+  const joined = choices.rail === "joined";
+  const colour = COLOURS[WORKSPACES.indexOf(wsOf(s))];
+  const tint = choices.accent === "workspace" && s.project === 0
+    ? tintVariables(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
+  return (
+    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} style={tint as CSSProperties}>
+      <TitleBar />
+      <div className="w-body">
+        {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" /><hr /><Projects /></nav> : <><Rail /><nav className="w-bar" aria-label="Left views"><ViewIcons side="left" /></nav></>}
+        <SideColumn side="left" tall={tall} />
+        <Work />
+        <SideColumn side="right" tall={tall} />
+        <nav className="w-bar" aria-label="Right views"><ViewIcons side="right" /></nav>
+      </div>
+      <StatusBar />
+      {s.palette && <Palette />}
+    </div>
+  );
+}
+
+function useTall() {
+  const [tall, setTall] = useState(innerHeight - 72 >= LOW_FROM);
+  useEffect(() => {
+    const look = () => setTall(innerHeight - 72 >= LOW_FROM);
+    addEventListener("resize", look);
+    return () => removeEventListener("resize", look);
+  }, []);
+  return tall;
+}
+
+function useKeys() {
+  useEffect(() => {
+    const down = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+      if (key === "f6") {
+        event.preventDefault();
+        const all = [...document.querySelectorAll<HTMLElement>(".w-view, .w-pane[data-front]")];
+        const at = all.findIndex((one) => one.contains(document.activeElement));
+        const to = all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length];
+        to?.querySelector<HTMLElement>('[role="textbox"], [role="row"][tabindex="0"], [role="treegrid"] [tabindex="0"], .w-ask button, input, button')?.focus();
+      } else if (mod && key === "j") {
+        event.preventDefault();
+        toggleLow(document.activeElement?.closest('[aria-label="Attention"]') ? "right" : "left");
+      } else if (mod && event.shiftKey && key === "i") {
+        event.preventDefault();
+        showAsks();
+      } else if (mod && key === "k") {
+        event.preventDefault();
+        set({ palette: !get().palette });
+      }
+    };
+    addEventListener("keydown", down);
+    return () => removeEventListener("keydown", down);
+  }, []);
+}
+
+// ---- The title bar ----------------------------------------------------------------------------
+function TitleBar() {
+  const s = useAll();
+  const waiting = asksOf(s, "project");
+  const here = asksOf(s, "workspace").length;
+  const button = useRef<HTMLButtonElement>(null);
+  const was = useRef(waiting.length);
+  // Something new needs you: three small hops, never while Quiet.
+  useEffect(() => {
+    if (waiting.length > was.current && !s.quiet && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      button.current?.querySelector("svg")?.animate(
+        [{ transform: "none" }, { transform: "translateY(-4px)", offset: 0.17 }, { transform: "none", offset: 0.33 }, { transform: "translateY(-3px)", offset: 0.5 }, { transform: "none", offset: 0.67 }, { transform: "translateY(-1px)", offset: 0.83 }, { transform: "none" }],
+        { duration: 900, easing: "ease-in-out" },
+      );
+    was.current = waiting.length;
+  }, [waiting.length, s.quiet]);
+  const n = waiting.length;
+  const elsewhere = s.asks.length - n;
+  return (
+    <header className="title-bar w-title">
+      <Icon aria-label={`${PROJECTS[s.project]}: overview`} icon={<House aria-hidden="true" />} onPress={() => say("The project's overview is not drawn here")} />
+      <span className="w-project">{PROJECTS[s.project]}</span>
+      <Workspaces />
+      <span className="w-space" />
+      {s.saved
+        ? <span className="w-saved">Saved</span>
+        : <Button variant="ghost" size="md" tooltip="Two files of the project are not saved yet" onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>}
+      <Icon
+        aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Start again"}
+        icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
+      />
+      <Tooltip tip={n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
+        <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
+          <Hand aria-hidden="true" />{n > 0 && <span>{nine(n)}</span>}
+        </button>
+      </Tooltip>
+    </header>
+  );
+}
+
+/** The workspaces that fit, then the rest in a menu. The one in front always shows. */
+function Workspaces() {
+  const s = useAll();
+  const { theme } = useLook();
+  const all = workspacesOf(s);
+  const front = wsOf(s);
+  const box = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(all.length);
+  useLayoutEffect(() => {
+    const look = () => {
+      const room = box.current!.clientWidth - 84;
+      let used = 0;
+      let many = 0;
+      for (const one of all) {
+        used += Math.min(184, 34 + one.length * 7.1);
+        if (used > room) break;
+        many += 1;
+      }
+      setFits(Math.max(1, many));
+    };
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, [all.join()]);
+  const at = all.indexOf(front);
+  const shown = all.length <= fits || at < fits ? all.slice(0, fits) : [...all.slice(0, fits - 1), front];
+  const rest = all.filter((one) => !shown.includes(one));
+  const go = (one: string) => set((now) => ({ ws: { ...now.ws, [now.project]: one }, openAsk: null }));
+  return (
+    <div className="w-workspaces" ref={box} role="group" aria-label="Workspaces">
+      {shown.map((one) => (
+        <button key={one} type="button" className="w-ws" aria-current={one === front || undefined} onClick={() => go(one)} title={one.length > 20 ? one : undefined}>
+          <i style={tintVariables(theme, COLOURS[WORKSPACES.indexOf(one)] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[WORKSPACES.indexOf(one)] === null || undefined} />
+          <span>{one}</span>
+        </button>
+      ))}
+      {rest.length > 0 && (
+        <More label={`${rest.length} more workspaces`} className="w-rest-tabs" icon={<><span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: rest.map((one) => ({ id: one, says: `${one}`, act: () => go(one) })) }]} />
+      )}
+    </div>
+  );
+}
+
+// ---- The rail ---------------------------------------------------------------------------------
+function Rail() {
+  return <nav className="w-rail" aria-label="Projects"><div className="w-rail-in"><Projects /></div></nav>;
+}
+const initials = (name: string) => (name.includes("-") ? name.split("-").filter((one) => one !== "the").slice(0, 2).map((one) => one[0]).join("") : name[0]).toUpperCase();
+function Projects() {
+  const s = useAll();
+  const { choices } = useLook();
+  const slim = choices.rail === "slim";
+  return (
+    <>
+      {projectsOf(s).map((name, at) => {
+        const waits = s.asks.filter((one) => one.project === at).length;
+        const front = at === s.project;
+        const tile = (
+          <button key={name} type="button" className="w-project-tile" aria-current={front || undefined} aria-label={waits && !front ? `${name}, ${waits} need you` : name} onClick={() => set({ project: at, openAsk: null })}>
+            <span className="w-tile">{initials(name)}</span>
+            {waits > 0 && !front && <b>{nine(waits)}</b>}
+            {slim && <span className="w-tile-name">{name}</span>}
+          </button>
+        );
+        return slim ? tile : <Tooltip key={name} tip={waits && !front ? `${name}: ${waits} need you` : name}>{tile}</Tooltip>;
+      })}
+      {slim
+        ? <button type="button" className="w-project-tile" aria-label="Open a project" onClick={() => say("Opening a project is not drawn here")}><span className="w-tile w-add"><Plus aria-hidden="true" /></span><span className="w-tile-name">Open a project</span></button>
+        : <Icon aria-label="Open a project" icon={<Plus aria-hidden="true" />} onPress={() => say("Opening a project is not drawn here")} />}
+    </>
+  );
+}
+
+// ---- The sides --------------------------------------------------------------------------------
+function ViewIcons({ side }: { side: Side }) {
+  const s = useAll();
+  const shown = [s[side].top, s[side].low];
+  const mine = VIEWS.filter((one) => one.side === side);
+  const more = mine.filter((one) => one.more);
+  return (
+    <>
+      {mine.filter((one) => !one.more).map((one) => (
+        <span key={one.id} className="w-view-icon" data-on={shown.includes(one.id) || undefined}>
+          <Icon aria-label={one.name} aria-pressed={shown.includes(one.id)} icon={one.icon} onPress={() => pressView(side, one.id)} />
+          {/* Went wrong, and out of sight: a save the forge refused. */}
+          {one.id === "notices" && s.size.noise && !s.saved && !shown.includes("notices") && <b className="w-dot" />}
+        </span>
+      ))}
+      {more.length > 0 && (
+        <span className="w-view-icon" data-on={more.some((one) => shown.includes(one.id)) || undefined}>
+          <More label="More views" icon={<Ellipsis aria-hidden="true" />} groups={[{ rows: more.map((one) => ({ id: one.id, says: one.name, act: () => pressView(side, one.id) })) }]} />
+        </span>
+      )}
+    </>
+  );
+}
+function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
+  const s = useAll();
+  const { choices } = useLook();
+  const { top, low } = s[side];
+  if (top === null && low === null) return null;
+  const first = FIRST[side](choices);
+  const wide = s.wide[side] || first;
+  const both = tall && top !== null && low !== null;
+  const only = top ?? low!;
+  const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(480, Math.max(180, (now.wide[side] || first) + (side === "left" ? by : -by))) } }));
+  return (
+    <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} style={{ inlineSize: wide }}>
+      <ViewIn key={only} side={side} id={only} low={false} />
+      {both && (
+        <>
+          <Handle label={`Between ${viewOf(top).name} and ${viewOf(low).name}`} dir="column" at="low" now={s.low[side] * 100} onReset={() => set((now) => ({ low: { ...now.low, [side]: 0.34 } }))} onMove={(by, box) => set((now) => ({ low: { ...now.low, [side]: Math.min(0.7, Math.max(0.15, now.low[side] - by / box.height)) } }))} />
+          <div className="w-lower" style={{ flexBasis: `${s.low[side] * 100}%` }}><ViewIn key={low} side={side} id={low} low /></div>
+        </>
+      )}
+      <Handle label={`Width of the ${side} column`} dir="row" at={side} now={wide} onMove={resize} onReset={() => set((now) => ({ wide: { ...now.wide, [side]: 0 } }))} />
+    </div>
+  );
+}
+
+function StatusBar() {
+  const s = useAll();
+  const running = Object.values(s.chats).filter((one) => one.project === s.project && one.state === "working").length;
+  return (
+    <footer className="w-status" aria-label="Status">
+      <span>{s.stopped !== null ? "Everything is stopped" : running === 0 ? "No chat is running" : running === 1 ? "1 chat running" : `${running} chats running`}</span>
+      <span className="w-space" />
+      <button type="button" onClick={() => set((now) => ({ right: { ...now.right, top: "notices" } }))}>Notices</button>
+    </footer>
+  );
+}

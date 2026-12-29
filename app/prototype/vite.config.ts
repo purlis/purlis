@@ -30,7 +30,7 @@ export default defineConfig(async (env) => {
     // Its own, so a linked `node_modules` is never written to.
     cacheDir: "prototype/.vite",
     plugins: [swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
-    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html?scene=busy" },
+    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html?v=a" },
     build: {
       outDir: "prototype/dist",
       emptyOutDir: true,
