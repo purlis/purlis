@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use purlis_host::standin::StandIns;
 use purlis_host::{
-    Asking, Channel, Compose, Decide, Decided, Decider, HandOn, Hear, Hosting, ToCompose,
+    Asking, Channel, Compose, Decide, Decided, Decider, HandOn, Hands, Hear, Hosting, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, GivenMasks, Peer, Refusal, Reporting,
+    self, Answer, Client, Command, GivenMasks, Peer, ProgramKind, Refusal, Reporting, StartProgram,
 };
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
@@ -501,4 +501,125 @@ async fn a_hold_carried_out_after_its_link_ended_holds_nothing() {
         })
         .await
         .expect_err("nothing holds the project");
+}
+
+/// The hands each project's decider was given, by the project.
+#[derive(Clone, Default)]
+struct HandsOut(Arc<Mutex<std::collections::HashMap<String, Arc<dyn Hands>>>>);
+
+impl HandsOut {
+    fn of(&self, project: &str) -> Arc<dyn Hands> {
+        Arc::clone(&self.0.lock().unwrap()[project])
+    }
+}
+
+impl Decide for HandsOut {
+    fn open(&self, project: &str, _: &Path) -> Option<Arc<dyn Decider>> {
+        Some(Arc::new(HasHands(project.to_owned(), self.clone())))
+    }
+}
+
+struct HasHands(String, HandsOut);
+
+impl Decider for HasHands {
+    fn given_hands(&self, hands: Arc<dyn Hands>) {
+        self.1.0.lock().unwrap().insert(self.0.clone(), hands);
+    }
+    fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
+        Decided::NotMine
+    }
+    fn told(&self, _: u64, _: Value) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
+    fn held_by(&self, _: u64) {}
+    fn let_go_by(&self, _: u64) {}
+    fn heard(&self, _: u32, _: &Value) {}
+    fn moved(&self, _: u32) {}
+    fn ended(&self, _: u32) {}
+    fn closed(&self, _: u32) {}
+    fn no_window(&self) {}
+}
+
+const OTHER: &str = "01J9PRJCT00000000000000001";
+
+/// Starts chat `number` of `project`, and answers its program's id.
+async fn starts(window: &Client, project: &str, number: u32) -> String {
+    window
+        .start_program(StartProgram {
+            number: Some(number),
+            ..StartProgram::of(project, ProgramKind::Harness)
+        })
+        .await
+        .expect("it starts")
+}
+
+/// `acts`, off the test's runtime, as a decider calls the host.
+async fn off<T: Send + 'static>(acts: impl FnOnce() -> T + Send + 'static) -> T {
+    tokio::task::spawn_blocking(acts).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_decider_types_into_its_projects_chat_and_ends_it_with_no_window_there() {
+    let project = tempfile::tempdir().unwrap();
+    let (runs, out) = (StandIns::default(), HandsOut::default());
+    let hosting = Hosting::hearing_with(NothingRuns, runs.clone(), Hears::default())
+        .deciding_with(out.clone());
+    let window = linked(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    let program = starts(&window, PROJECT, 7).await;
+    let chat = runs.last();
+    drop(window);
+    let hands = out.of(PROJECT);
+    assert_eq!(hands.program_of(7), Some(program.clone()));
+    assert_eq!(hands.program_of(8), None);
+    let (typing, named) = (Arc::clone(&hands), program.clone());
+    off(move || typing.types(&named, b"report\r"))
+        .await
+        .unwrap();
+    assert_eq!(chat.seen().typed, b"report\r");
+    assert!(!chat.seen().stopped);
+    off(move || hands.ends(&program)).await.unwrap();
+    assert!(chat.seen().stopped);
+}
+
+#[tokio::test]
+async fn a_decider_reaches_no_chat_of_another_project_and_no_run_started_since() {
+    let (project, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (runs, out) = (StandIns::default(), HandsOut::default());
+    let hosting = Hosting::hearing_with(NothingRuns, runs.clone(), Hears::default())
+        .deciding_with(out.clone());
+    let window = linked(&hosting).await;
+    for (id, at) in [(PROJECT, &project), (OTHER, &other)] {
+        window
+            .hold_project(id, at.path().to_str().unwrap())
+            .await
+            .unwrap();
+    }
+    let another_s = starts(&window, OTHER, 7).await;
+    let its_chat = runs.last();
+    let first = starts(&window, PROJECT, 7).await;
+    window
+        .call(Command::Close {
+            program: first.clone(),
+        })
+        .await
+        .unwrap();
+    let second = starts(&window, PROJECT, 7).await;
+    let since = runs.last();
+    let hands = out.of(PROJECT);
+    assert_eq!(hands.program_of(7), Some(second));
+    off(move || {
+        for program in [another_s, first] {
+            assert!(hands.types(&program, b"x").is_err());
+            assert!(hands.ends(&program).is_err());
+        }
+    })
+    .await;
+    for chat in [its_chat, since] {
+        assert!(chat.seen().typed.is_empty());
+        assert!(!chat.seen().stopped);
+    }
 }

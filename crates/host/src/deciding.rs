@@ -62,8 +62,25 @@ pub trait ValueLine: Send {
     fn nobody_took_it(self: Box<Self>);
 }
 
+/// **What a decider may do to its own project's chats** (#2226), with a window there or none. Each call
+/// names a program, never a chat's number, so it never reaches one started since. A program of
+/// another project, and one that is no chat's, is not there.
+///
+/// Each may wait on the program and call back into the project's channel: with nothing held, and off the
+/// host's runtime.
+pub trait Hands: Send + Sync + 'static {
+    /// The program that chat `number` runs now; none where it runs none here.
+    fn program_of(&self, number: u32) -> Option<String>;
+    /// Types `bytes`, purlis's own, into `program`, or says why they did not reach it.
+    fn types(&self, program: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Ends `program`, as the person's own stop does, and returns once it has ended.
+    fn ends(&self, program: &str) -> Result<(), String>;
+}
+
 /// A held project's decider, while the host holds the project.
 pub trait Decider: Send + Sync + 'static {
+    /// What it may do to this project's chats. Given once, before it is asked anything.
+    fn given_hands(&self, _hands: Arc<dyn Hands>) {}
     /// What it makes of `ask`, a chat's question as the hook channel reads it.
     fn decide(&self, ask: &Value, asking: &dyn Asking) -> Decided;
     /// What the home holds of open chat `number` (#10619); none for one it was not told of.

@@ -53,6 +53,7 @@
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
 mod at_home;
+mod of_hands;
 mod of_home_asks;
 mod of_phone_feeds;
 mod of_phone_follows;
@@ -2924,6 +2925,7 @@ impl Hosting {
                         .get()
                         .and_then(|decide| decide.open(&at.project, &at.path))
                     {
+                        decider.given_hands(self.hands_on(at));
                         channel.decides_with(decider);
                     }
                 }

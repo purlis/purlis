@@ -632,3 +632,28 @@ fn a_window_that_comes_back_is_told_of_a_record_written_at_home_until_it_knows()
     knows(&*home, &wrote[0].settlement);
     assert_eq!(tell(&*home, every).wrote, []);
 }
+
+#[test]
+fn who_ended_a_task_and_how_is_kept_with_what_its_home_settles() {
+    use dispatchrecord::{EndedBy, EndedWay};
+    let project = tempfile::tempdir().expect("a folder");
+    let root = project.path();
+    let id = its_record(root);
+    let task = a_chat(TASK).as_recorded();
+    let record = dispatchrecord::latest_for(root, &task).expect("its record");
+    let stopped = dispatchrecord::Outcome::Stopped;
+    let settling = dispatchrecord::AtHome {
+        lands: crate::taskreport::Lands::AsItsEnd,
+        ending: dispatchrecord::ended_reporting(&record, stopped, "Closed.", None, None),
+        owes: Owed::Failed,
+        undelivered: None,
+        unread: false,
+        by: Some(EndedBy::Person),
+        way: Some(EndedWay::Closed),
+    };
+    let settled = dispatchrecord::settled_at_home(root, &id, settling, jiff::Timestamp::UNIX_EPOCH);
+    assert!(matches!(settled, Ok(true)), "{settled:?}");
+    let ended = dispatchrecord::latest_for(root, &task).expect("its record");
+    assert_eq!(ended.ended_by, Some(EndedBy::Person));
+    assert_eq!(ended.ended_way, Some(EndedWay::Closed));
+}

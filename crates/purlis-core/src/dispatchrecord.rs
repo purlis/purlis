@@ -721,6 +721,9 @@ pub struct AtHome {
     pub undelivered: Option<Option<String>>,
     /// See [`SettledAtHome::unread`]: a task the person started is owed to no workspace.
     pub unread: bool,
+    /// Who ended it and how, where that was not the task's own report alone.
+    pub by: Option<EndedBy>,
+    pub way: Option<EndedWay>,
 }
 
 /// Who ended a dispatch, where the app knows it was not the persona chat's own report alone.
@@ -1512,7 +1515,7 @@ pub fn settled_at_home(
             return false;
         }
         let landed = match settling.lands {
-            Lands::AsItsEnd => end(record, settling.ending, None, None, now),
+            Lands::AsItsEnd => end(record, settling.ending, settling.by, settling.way, now),
             Lands::OnceMore => once_more(record, settling.ending, now),
             Lands::WhileItWaits => while_it_waits(record, &settling.ending, now),
         };

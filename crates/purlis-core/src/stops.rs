@@ -11,6 +11,10 @@ use std::time::Duration;
 use crate::dispatched;
 use crate::state::State;
 
+pub mod carries;
+pub mod keyed;
+pub mod presses;
+
 /// How long a stopped chat has, from the moment its stop begins, to end its last turn. A turn
 /// that writes a few lines takes seconds; this is room for a slow machine and a turn that was
 /// already under way, and short enough that Stop still means stop.
@@ -115,7 +119,77 @@ pub struct Facts {
     pub cancelled: bool,
 }
 
+/// **What a side knows of an open chat, as a stop reads it** ([`Facts::of`]): the home and a window
+/// each fill it from their own record.
+#[derive(Debug, Clone, Copy)]
+pub struct Known<'a> {
+    pub state: State,
+    /// [`Facts::asking`].
+    pub asking: bool,
+    /// [`Facts::ask_open`].
+    pub ask_open: bool,
+    pub turns: u32,
+    /// [`Facts::shell`].
+    pub shell: bool,
+    pub harness: Option<crate::harness::Harness>,
+    /// The chat that asked for it; none for one the person opened.
+    pub from: Option<&'a crate::reopen::HandedFrom>,
+    /// A key of the person's may be in its pane.
+    pub keyed: bool,
+    /// The chat that asked is cancelling it.
+    pub cancelling: bool,
+}
+
 impl Facts {
+    /// The facts of the open chat `known`.
+    pub fn of(known: Known<'_>) -> Self {
+        let task = known
+            .from
+            .is_some_and(|from| from.mode == crate::dispatchdecision::Mode::Task);
+        // A task whose report is settled has nothing left to write: it sent it, or purlis
+        // said in its place that it went without one. **But a cancel of one that reported
+        // while its program still runs** (#3899) asks it for its one more report, which it
+        // may send (`Owed::Again`), so it is given the cancel's turn.
+        let ended = matches!(known.state, State::Done | State::Failed);
+        let settled = task
+            && known.from.is_some_and(|from| {
+                from.report != crate::reopen::Owed::Due
+                    && !(known.cancelling
+                        && dispatched::still_running_after_report(from.report, ended))
+            });
+        let measured = dispatched::told_by_a_line(known.harness);
+        Self {
+            state: known.state,
+            asking: known.asking,
+            ask_open: known.ask_open,
+            turns: known.turns,
+            shell: known.shell,
+            dispatched: known.from.is_some() && !settled,
+            task,
+            types: measured && !known.keyed,
+            measured,
+            interrupts: dispatched::interrupted_by_escape(known.harness),
+            cancelled: known.cancelling,
+        }
+    }
+
+    /// The facts of a chat that is not open: it reads as ended, which ends its stop.
+    pub fn gone(turns: u32) -> Self {
+        Self {
+            state: State::Done,
+            asking: false,
+            ask_open: false,
+            turns,
+            shell: false,
+            dispatched: false,
+            task: false,
+            types: false,
+            measured: false,
+            interrupts: false,
+            cancelled: false,
+        }
+    }
+
     /// **A prompt is in front of the person**, by the one rule the window's question and the
     /// asking chat's cancel read (`dispatched::Seen::prompt_showing`, #1525): an ask open in
     /// the window is one, and a prompt answered there is not. Nothing is typed into a chat
@@ -138,7 +212,7 @@ impl Facts {
 }
 
 /// Which of the two ways the person ends a chat (#1488).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Way {

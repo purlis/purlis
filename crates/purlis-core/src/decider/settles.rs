@@ -179,6 +179,8 @@ impl Home {
                 owes,
                 undelivered,
                 unread: says.goes != Goes::ToTheAsker,
+                by: lands.by,
+                way: lands.way,
             },
             jiff::Timestamp::now(),
         );
