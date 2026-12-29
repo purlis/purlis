@@ -1246,35 +1246,45 @@ fn a_task_of_one_project_waits_behind_another_project_s_on_the_same_disk() {
     until("then the later", || is_open(&two.2, second));
 }
 
+/// What let each waiting task through, oldest first.
+fn let_by(world: &World) -> Vec<purlis_core::diskwait::LetBy> {
+    world
+        .held
+        .chats()
+        .waiting_for_disk()
+        .iter()
+        .map(|task| task.let_by)
+        .collect()
+}
+
 #[test]
-fn a_task_a_chat_s_grant_let_through_starts_after_a_launch_unless_the_grant_was_taken_back() {
+fn a_task_a_chat_s_grant_let_through_starts_after_a_launch() {
     use purlis_core::diskwait::LetBy;
 
     let world = a_world(12 * GB, TB, true);
-    let kept = world.waits_once_allowed_for_this_chat("devops", "check the cluster");
-    let let_by = |world: &World| -> Vec<LetBy> {
-        world
-            .held
-            .chats()
-            .waiting_for_disk()
-            .iter()
-            .map(|task| task.let_by)
-            .collect()
-    };
+    let task = world.waits_once_allowed_for_this_chat("devops", "check the cluster");
     assert_eq!(let_by(&world), [LetBy::Chat]);
 
     // The launch forgets the chat's grant, which nobody took back.
     let world = world.relaunched(Choice::ReopenAll, |_| {});
     crate::diskwait::resume_one(&world.held, world.room(21 * GB));
-    until("it starts", || is_open(&world.held, kept));
 
-    // One taken back while its task waits is still taken back after a launch.
-    let lost = world.waits_once_allowed_for_this_chat("devops", "check it again");
+    until("it starts", || is_open(&world.held, task));
+}
+
+#[test]
+fn a_chat_s_grant_taken_back_while_its_task_waits_is_still_taken_back_after_a_launch() {
+    use purlis_core::diskwait::LetBy;
+
+    let world = a_world(12 * GB, TB, true);
+    let task = world.waits_once_allowed_for_this_chat("devops", "check the cluster");
     world.held.dispatch_grants().clear_grants();
     crate::diskwait::chat_grants_taken_back(&world.held);
+
     let world = world.relaunched(Choice::ReopenAll, |_| {});
     assert_eq!(let_by(&world), [LetBy::Standing]);
     crate::diskwait::resume_one(&world.held, world.room(21 * GB));
-    assert!(!is_open(&world.held, lost));
-    assert!(record_of(&world.held, lost).did_not_start);
+
+    assert!(!is_open(&world.held, task));
+    assert!(record_of(&world.held, task).did_not_start);
 }
