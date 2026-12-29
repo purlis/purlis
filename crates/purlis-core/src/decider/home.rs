@@ -13,10 +13,11 @@ use std::time::{Instant, SystemTime};
 use super::word::{Line as Going, Lines, Said, Word};
 use super::*;
 use crate::attendance::ClaudeCodeMode;
+use crate::brokered::Records;
 use crate::dispatchliveness::Did;
 use crate::dispatchrecord::{Drawing, Running};
-use crate::hookwire::Output;
 use crate::hookwire::relay::Heard as Line;
+use crate::hookwire::{Output, Tickets};
 use crate::secrets::seen::Teller;
 use crate::secrets::seen::given::{Given, Part, Taken};
 
@@ -40,6 +41,10 @@ pub struct Telling {
     /// acceptance is sealed with may be a new one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accepted: bool,
+    /// **What this window has taken over of what the home settled**, by the id each was told
+    /// under ([`Settled::settlement`], [`WroteRecord::settlement`]). The home tells each until then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knows: Vec<String>,
     /// The window's word that the home has all it masks (#10619): said again while it is there,
     /// with nothing else in the telling where nothing else changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,6 +57,16 @@ pub struct Telling {
 pub struct HomeHolds {
     #[serde(default)]
     pub unattended: Vec<(u32, Option<String>)>,
+    /// Each report the home settled that no window has said it knows ([`Telling::knows`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<Settled>,
+    /// Each session record the home wrote that no window has said it knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrote: Vec<WroteRecord>,
+    /// A session record is still being written here, begun before a window was there: this window
+    /// tells every chat again in a moment, and is told of it then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writing: bool,
     /// How many lines that may hand a chat a value have ended ([`Lines::ended`]), which the
     /// window's next word names; none from a home that takes no masks, which is given none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -68,8 +83,8 @@ pub struct HomeHolds {
 
 /// What a home holds of one project, in memory while the host holds the project.
 #[derive(Default)]
-struct Holds {
-    chats: BTreeMap<u32, ChatFacts>,
+pub(super) struct Holds {
+    pub(super) chats: BTreeMap<u32, ChatFacts>,
     project: ProjectFacts,
     /// When each chat last moved on the board, in seconds since 1970.
     moved: HashMap<u32, i64>,
@@ -86,7 +101,11 @@ struct Holds {
     /// fact is held to it (#10773).
     early: HashMap<u32, Vec<Lowers>>,
     /// Each link that holds the project now.
-    links: BTreeSet<u64>,
+    pub(super) links: BTreeSet<u64>,
+    /// The session records written here that no window has said it knows.
+    pub(super) wrote: Vec<WroteRecord>,
+    /// How many session records are being written here now.
+    pub(super) writing: usize,
     /// The link whose window told the facts in use.
     by: Option<u64>,
     /// Each chat, as it tells this process the values it reads.
@@ -122,10 +141,19 @@ struct Away {
 
 /// **One held project's decider in its home.**
 pub struct Home {
-    root: PathBuf,
-    holds: Mutex<Holds>,
+    pub(super) root: PathBuf,
+    pub(super) holds: Mutex<Holds>,
     running: Mutex<Running>,
     drawing: Mutex<Drawing>,
+    /// Held while a report is settled here or a session record is begun, and while a window takes
+    /// the project: so what is settled is settled by one of them.
+    pub(super) settling: Mutex<()>,
+    /// The tickets this home minted, which it alone takes.
+    pub(super) tickets: Tickets,
+    /// How many session records each chat asked for here.
+    pub(super) records: Records,
+    /// What of the settled reports the window there was told.
+    pub(super) told_settled: Mutex<ToldSettled>,
     /// None where this process is not purlis's app: it is given no masks, and shows no ask whole.
     relies: Option<Relies>,
 }
@@ -138,6 +166,10 @@ impl Home {
             holds: Mutex::default(),
             running: Mutex::default(),
             drawing: Mutex::default(),
+            settling: Mutex::default(),
+            tickets: Tickets::default(),
+            records: Records::default(),
+            told_settled: Mutex::default(),
             relies: None,
         }
     }
@@ -246,25 +278,24 @@ impl Home {
         if telling.accepted {
             crate::secrets::seal::read_the_key_again();
         }
+        lock(&self.holds).takes_from(link, &telling)?;
+        // Read and written on disk, so with nothing held that a question waits on.
+        let settled = self.settled_of(&telling.chats, telling.whole, &telling.knows);
         let mut holds = lock(&self.holds);
+        // Another window may have taken the project meanwhile.
+        holds.takes_from(link, &telling)?;
+        holds
+            .wrote
+            .retain(|one| !telling.knows.contains(&one.settlement));
         let mut lower = HomeHolds {
+            settled,
+            wrote: holds.wrote_of(&telling.chats),
+            writing: holds.writing > 0,
             lines_ended: self.relies.as_ref().map(|relies| relies.lines.ended()),
             since: self.relies.as_ref().map(|relies| relies.since),
             untaken: holds.untaken.iter().cloned().collect(),
             ..HomeHolds::default()
         };
-        // One on its way as its link ended comes with none there: its word is taken from no link
-        // that holds nothing.
-        let holds_it = holds.links.contains(&link);
-        if !holds_it && (!holds.links.is_empty() || telling.word.is_some()) {
-            return Err("this link holds the project no more".to_owned());
-        }
-        if !telling.whole && holds.by != Some(link) {
-            return Err(
-                "the home has not every chat of this window's, so it takes no change of one alone"
-                    .to_owned(),
-            );
-        }
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
         holds.by = Some(link);
         if let Some(relies) = &self.relies {
@@ -320,7 +351,10 @@ impl Home {
 
     /// **`link` holds the project now**: a window took it. Where the one that told the home its
     /// chats is gone, what it told is put aside until this one tells its own (#10773).
+    ///
+    /// It waits for a report being settled here, which that window then takes over.
     pub fn held_by(&self, link: u64) {
+        let _settling = lock(&self.settling);
         let mut holds = lock(&self.holds);
         holds.links.insert(link);
         if let Some(relies) = &self.relies {
@@ -429,6 +463,33 @@ impl Home {
 }
 
 impl Holds {
+    /// Whether `telling` is taken from `link`, or why it is not.
+    fn takes_from(&self, link: u64, telling: &Telling) -> Result<(), String> {
+        // One on its way as its link ended comes with none there: its word is taken from no link
+        // that holds nothing.
+        let holds_it = self.links.contains(&link);
+        if !holds_it && (!self.links.is_empty() || telling.word.is_some()) {
+            return Err("this link holds the project no more".to_owned());
+        }
+        if !telling.whole && self.by != Some(link) {
+            return Err(
+                "the home has not every chat of this window's, so it takes no change of one alone"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The session records written here for `chats`: each by its number and its lasting id.
+    fn wrote_of(&self, chats: &[ChatFacts]) -> Vec<WroteRecord> {
+        let its = |wrote: &WroteRecord| {
+            chats
+                .iter()
+                .any(|one| one.chat == wrote.chat && one.id == wrote.id)
+        };
+        self.wrote.iter().filter(|one| its(one)).cloned().collect()
+    }
+
     /// **Puts aside what a window told, where it holds the project no more and another does**: it
     /// may be out of date, and only the window that is there can say.
     fn left_behind(&mut self) {
@@ -445,7 +506,7 @@ impl Holds {
     }
 
     /// Chat `chat`'s facts, where they are answered from.
-    fn in_use(&self, chat: u32) -> Option<&ChatFacts> {
+    pub(super) fn in_use(&self, chat: u32) -> Option<&ChatFacts> {
         self.chats
             .get(&chat)
             .filter(|_| !self.aside.contains(&chat))
@@ -474,6 +535,9 @@ impl Holds {
             one.chat != chat || another
         });
         self.early.remove(&chat);
+        if let Some(id) = open {
+            self.wrote.retain(|one| one.chat != chat || one.id != id);
+        }
         // Known by its number alone, which the next chat may have. One with an id may be resumed.
         self.untaken.remove(&(chat, None));
         self.forget(chat);
@@ -673,6 +737,9 @@ impl purlis_host::Decider for Home {
             }
             board
         };
+        if let Some(answer) = self.settles(&ask, asking.connection(), &board) {
+            return serde_json::to_value(answer).map_or(Decided::NotMine, Decided::Answered);
+        }
         let Some(answer) = self.answer(&ask, &board, &|| asking.still_waits()) else {
             return Decided::NotMine;
         };
@@ -753,6 +820,16 @@ impl purlis_host::Decider for Home {
 
     fn ended(&self, number: u32) {
         Home::ended(self, number);
+    }
+
+    fn ended_with_no_window(&self, number: u32, board: serde_json::Value) {
+        self.tells_of_its_end(number, &|| {
+            let mut read = Board::default();
+            if let Ok(kept) = serde_json::from_value(board.clone()) {
+                read.keep(kept);
+            }
+            read
+        });
     }
 
     fn closed(&self, number: u32) {

@@ -1,0 +1,962 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A runner clears its chats' build outputs by itself** (#10748, ADR 0078, `docs/disk.md`),
+//! with no desktop linked: what `purlis serve` gives its session host
+//! ([`purlis_host::Hosting::clearing_with`]).
+//!
+//! **A look** ([`OnARunner::look`]) reads how much space is free, then which folders may go and in
+//! what order ([`super::order`]), and clears each through [`super::clear`], asking
+//! [`super::may_clear`] first. The first look of a host also settles the clearings the last one
+//! left half done. Every number is [`Limits`]', worked out for the runner's own disk.
+//!
+//! **Only the project copies purlis keeps here are read**: each is a real folder named by a
+//! project's id in the host's own projects folder ([`purlis_host::ChatsHere::projects`]). Nothing
+//! else of the machine is listed, measured or cleared, which on an SSH host is the person's.
+//!
+//! **Every doubt keeps the outputs**: a folder, a claim, a link or an event log that cannot be
+//! read, a chat with no folder known, a project another version's host still runs a chat in. Free
+//! space that cannot be read is not low.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use purlis_host::{ChatsHere, OpenHere};
+
+use super::clearing::{self, Clearing, Consent, OpenChat, OpenNow};
+use super::intent::{MarkFile, StateRecords, last_step};
+use super::order::{Candidate, Due, Room, order};
+use super::removed::Clocks;
+use super::{
+    CLEARED_KIND, Cleared, ClearedBecause, Folder, LastCommit, Limits, Step, Trigger, here,
+};
+use crate::background::Background;
+use crate::dispatchplace::OpenChats;
+use crate::eventlog::turns::Turns;
+use crate::eventlog::{self, Entry, Retention};
+use crate::finished;
+use crate::forge::budget::{SystemClock, Time};
+use crate::hookchannel::EventLog;
+use crate::measure::{self, Kind, Measure, Volume, sizes::Sizes};
+use crate::piececlaim::{self, Live};
+use crate::reposmodel::Pressure;
+use crate::worktree::{self, Located, git, standing};
+
+/// The real `du`, in the background class.
+struct Du;
+
+impl Measure for Du {
+    fn kb(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
+        measure::du::walk(&Background::here(), paths)
+    }
+}
+
+/// Where a project's app state is, made where it is not yet.
+pub type StateOf = dyn Fn(&Path) -> Result<PathBuf, String> + Send + Sync;
+
+/// **What a runner clears with** (see the module).
+pub struct OnARunner {
+    with: With,
+    limits: Limits,
+    seen: Mutex<Seen>,
+    /// Where the chats' turns stand, as the event log said it last.
+    turns: Mutex<Turns>,
+}
+
+/// What an [`OnARunner`] reads and writes through.
+pub struct With {
+    /// Where every version of the session host keeps its own folder.
+    pub config: PathBuf,
+    /// Each clearing is written here, and the chats' turns are read from here.
+    pub log: EventLog,
+    /// What [`super::may_clear`] is given: a runner's own yes.
+    pub consent: Option<Consent>,
+    pub time: Arc<dyn Time>,
+    pub volume: Box<dyn Volume>,
+    pub measure: Box<dyn Measure>,
+    pub state_of: Box<StateOf>,
+}
+
+/// What one look leaves the next.
+struct Seen {
+    pressure: Pressure,
+    /// The projects whose half done clearings this host settled, each with what it holds.
+    projects: HashMap<PathBuf, Project>,
+}
+
+struct Project {
+    state: PathBuf,
+    /// When this host first saw it.
+    since: Timestamp,
+    /// When its half done clearings were last settled.
+    settled: Timestamp,
+    /// Hands what was cleared to the deleting child; none deletes it here.
+    deleting: Option<here::Deleting>,
+    /// When a folder is worth reading again, and whether its chats had ended as that was said.
+    again: HashMap<Folder, (bool, Timestamp)>,
+    measured: HashMap<Folder, Measured>,
+}
+
+/// A folder's outputs as they were measured.
+struct Measured {
+    /// Which they were, and the last use of any of them.
+    of: (Vec<PathBuf>, Timestamp),
+    bytes: BTreeMap<String, u64>,
+}
+
+/// A folder with build outputs that may go, as a look read it.
+struct Read {
+    folder: Folder,
+    /// Those of its build outputs a clearing may take.
+    outputs: Vec<PathBuf>,
+    bytes: BTreeMap<String, u64>,
+    candidate: Candidate,
+}
+
+/// Where the links in each folder of a workspace point; `None` where one could not be read.
+type Links = Option<Vec<(Folder, Vec<PathBuf>)>>;
+
+/// A project as one look works in it.
+struct At<'a> {
+    host: &'a dyn ChatsHere,
+    plane: &'a Path,
+    now: Timestamp,
+}
+
+impl OnARunner {
+    /// This machine's: its clock, its disk and `du`, with its host's folders in `config`, each
+    /// clearing written to `log`. It needs nobody's yes (D-DISK-5).
+    pub fn here(config: PathBuf, log: EventLog) -> Self {
+        Self::with(With {
+            config,
+            log,
+            consent: Some(Consent::of_a_runner()),
+            time: Arc::new(SystemClock::new()),
+            volume: Box::new(measure::volume::ThisMachine),
+            measure: Box::new(Du),
+            state_of: Box::new(crate::appstate::made),
+        })
+    }
+
+    /// [`OnARunner::here`], through what a test gives it.
+    pub fn with(with: With) -> Self {
+        Self {
+            with,
+            limits: Limits::default(),
+            seen: Mutex::new(Seen {
+                pressure: Pressure::Off,
+                projects: HashMap::new(),
+            }),
+            turns: Mutex::default(),
+        }
+    }
+
+    fn now(&self) -> Option<Timestamp> {
+        i64::try_from(self.with.time.wall())
+            .ok()
+            .and_then(|ms| Timestamp::from_millisecond(ms).ok())
+    }
+
+    /// One look at every project copy in `root`.
+    fn look_in(&self, host: &dyn ChatsHere, root: &Path, now: Timestamp) {
+        let planes = project_copies(root);
+        if planes.is_empty() {
+            return;
+        }
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let Seen { pressure, projects } = &mut *seen;
+        projects.retain(|plane, _| planes.contains(plane));
+        for plane in &planes {
+            if !projects.contains_key(plane)
+                && let Some(project) = self.taken_up(plane, now)
+            {
+                projects.insert(plane.clone(), project);
+            }
+        }
+        // A deletion that failed is tried again, for its space has not come.
+        for (plane, project) in projects.iter_mut() {
+            if after(project.settled, self.limits.measure_closed_every) <= now
+                && coming(&records(plane, &project.state), Timestamp::MIN) > 0
+            {
+                self.settle(plane, project, now);
+            }
+        }
+        let free = self.with.volume.free(root);
+        let was = std::mem::replace(pressure, Pressure::Off);
+        match &free {
+            Ok((free, size)) => *pressure = Pressure::next(*free, *size, &was, &self.limits),
+            Err(why) => tracing::warn!("purlis: this runner's free space is not known: {why}"),
+        }
+        if *pressure != was {
+            for project in projects.values_mut() {
+                project.again.clear();
+            }
+        }
+
+        let mut each: Vec<(PathBuf, Read)> = Vec::new();
+        for (plane, project) in projects.iter_mut() {
+            if self.runs_elsewhere(plane) {
+                continue;
+            }
+            let at = At { host, plane, now };
+            for read in self.read(&at, project, pressure) {
+                each.push((plane.clone(), read));
+            }
+        }
+        // One order over every project here: they share the disk.
+        let candidates: Vec<Candidate> = each
+            .iter()
+            .map(|(plane, read)| Candidate {
+                folder: across(plane, &read.folder),
+                ..read.candidate.clone()
+            })
+            .collect();
+        let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
+        for due in order(&candidates, pressure, &self.limits, now) {
+            if due.only_while_short() && !self.is_short(root, projects, now) {
+                continue;
+            }
+            if !super::may_clear(self.with.consent.as_ref(), pressure, due.because) {
+                continue;
+            }
+            let Some((plane, read)) = each
+                .iter()
+                .find(|(plane, read)| across(plane, &read.folder) == due.folder)
+            else {
+                continue;
+            };
+            let Some(project) = projects.get_mut(plane) else {
+                continue;
+            };
+            let links = links
+                .entry((plane.clone(), read.folder.ws.clone()))
+                .or_insert_with(|| links_of(plane, &read.folder.ws));
+            let at = At { host, plane, now };
+            let cleared = self.clear(&at, project, read, &due, links);
+            // What stayed is tried again after a while, not at every look.
+            let wait = if cleared.refused.is_empty() {
+                self.limits.unused_after
+            } else {
+                self.limits.measure_closed_every
+            };
+            project.again.insert(
+                read.folder.clone(),
+                (read.candidate.ended, after(now, wait)),
+            );
+            project.measured.remove(&read.folder);
+        }
+    }
+
+    /// **Whether more must go**, asked before each clearing the disk alone asks for.
+    fn is_short(&self, root: &Path, projects: &HashMap<PathBuf, Project>, now: Timestamp) -> bool {
+        let Ok((free, size)) = self.with.volume.free(root) else {
+            return false;
+        };
+        let coming = projects
+            .iter()
+            .map(|(plane, project)| {
+                // What this host took up or cleared a while ago and is still there is not coming.
+                let lately = before(now, self.limits.measure_closed_every);
+                let from = if project.since > lately {
+                    Timestamp::MIN
+                } else {
+                    lately
+                };
+                coming(&records(plane, &project.state), from)
+            })
+            .sum();
+        Room { free, coming, size }.is_short(&self.limits)
+    }
+
+    /// **The project at `plane`, first seen by this host**: the clearings the last host left half
+    /// done are settled, and what they cleared is deleted. `None` where its app state cannot be
+    /// made, so nothing could be recorded: tried again at the next look.
+    fn taken_up(&self, plane: &Path, now: Timestamp) -> Option<Project> {
+        let state = match (self.with.state_of)(plane) {
+            Ok(state) => state,
+            Err(why) => {
+                tracing::warn!(
+                    "purlis: no build outputs are cleared in {}: {why}",
+                    plane.display()
+                );
+                return None;
+            }
+        };
+        let deleting = crate::appstate::data_home(plane)
+            .and_then(|data| here::Deleting::start(&data, &state, Arc::new(|| {})));
+        let mut project = Project {
+            state,
+            since: now,
+            settled: now,
+            deleting,
+            again: HashMap::new(),
+            measured: HashMap::new(),
+        };
+        self.settle(plane, &mut project, now);
+        Some(project)
+    }
+
+    /// Settles the clearings of a project that were left half done, and deletes what they cleared.
+    fn settle(&self, plane: &Path, project: &mut Project, now: Timestamp) {
+        project.settled = now;
+        let state = &project.state;
+        let records = records(plane, state);
+        let workspaces: Vec<String> = workspaces_of(plane);
+        let queue = later(&project.deleting);
+        here::with_trash_at(plane, state, queue, &*self.with.time, |trash| {
+            super::recover(
+                plane,
+                &workspaces,
+                &super::Recovering {
+                    records: &records,
+                    trash,
+                    limits: &self.limits,
+                    isolation: &git::Isolated::default(),
+                    // No Restore runs on a runner.
+                    restore: &|_, _| {},
+                    // Only clearings are this look's: a removal cut short is its own command's.
+                    rolls_forward: false,
+                },
+                now,
+            )
+        });
+    }
+
+    /// Whether a host of another version still runs a chat in the project at `plane`, or that
+    /// cannot be told: this host knows nothing of such a chat.
+    fn runs_elsewhere(&self, plane: &Path) -> bool {
+        crate::homeprojects::Homes::runs_elsewhere_in(
+            &self.with.config,
+            std::slice::from_ref(&plane.into()),
+        )
+        .unwrap_or_else(|why| {
+            tracing::warn!(
+                "purlis: no build outputs are cleared in {}: {why}",
+                plane.display()
+            );
+            true
+        })
+    }
+
+    /// **The folders of a project with build outputs that may go**: those whose chats ended, and,
+    /// while the disk is low, every other.
+    fn read(&self, at: &At<'_>, project: &mut Project, pressure: &Pressure) -> Vec<Read> {
+        let open = at.host.open(at.plane);
+        let ended = ended_folders(at, &open);
+        let mut folders = ended.clone();
+        if pressure.is_on() {
+            for ws in workspaces_of(at.plane) {
+                match finished::folders(at.plane, &ws) {
+                    Ok(listed) => {
+                        folders.extend(listed.folders.into_iter().filter(|(_, gone)| !gone).map(
+                            |(folder, _)| Folder {
+                                ws: ws.clone(),
+                                repo: folder.repo,
+                                piece: folder.piece,
+                            },
+                        ))
+                    }
+                    Err(why) => tracing::warn!("purlis: {ws}'s folders could not be read: {why}"),
+                }
+            }
+        }
+        project.again.retain(|folder, _| folders.contains(folder));
+        project
+            .measured
+            .retain(|folder, _| folders.contains(folder));
+        folders
+            .into_iter()
+            .filter_map(|folder| {
+                let ended = ended.contains(&folder);
+                if let Some((then, again)) = project.again.get(&folder)
+                    && *then == ended
+                    && *again > at.now
+                {
+                    return None;
+                }
+                match self.read_one(at, project, &folder, ended, &open, pressure) {
+                    Ok(read) => Some(read),
+                    Err(again) => {
+                        project.again.insert(folder, (ended, again));
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// One folder, or when it is worth reading again.
+    fn read_one(
+        &self,
+        at: &At<'_>,
+        project: &mut Project,
+        folder: &Folder,
+        ended: bool,
+        open: &[OpenHere],
+        pressure: &Pressure,
+    ) -> Result<Read, Timestamp> {
+        let later = after(at.now, self.limits.unused_after);
+        let isolation = git::Isolated::default();
+        let listed = clearing::listed(at.plane, folder, &isolation).map_err(|why| {
+            tracing::warn!(folder = %folder.piece, "purlis: its build outputs are kept: {why}");
+            later
+        })?;
+        // Only what the disk's need alone clears asks whether its commits reached their base.
+        let reached_base = !listed.is_empty() && pressure.is_on() && reached_base(at.plane, folder);
+        let because = if ended {
+            ClearedBecause::ChatEnded
+        } else {
+            ClearedBecause::Pressure
+        };
+        let outputs: Vec<(PathBuf, Kind)> = listed
+            .into_iter()
+            .filter(|(_, kind)| clearing::takes(because, reached_base, *kind))
+            .collect();
+        let root = worktree::path_for(at.plane, &folder.ws, &folder.repo, &folder.piece)
+            .map_err(|_| later)?;
+        // The latest use of any of them: one that cannot be read keeps them all.
+        let used = outputs
+            .iter()
+            .map(|(path, _)| clearing::last_used(at.plane, folder, &root, path).ok())
+            .collect::<Option<Vec<i128>>>()
+            .and_then(|each| each.into_iter().max())
+            .and_then(|used| Timestamp::from_nanosecond(used).ok())
+            .ok_or(later)?;
+        let unused_since = if ended {
+            used
+        } else {
+            // Its open chats must be idle too, and count from their last turn.
+            let unused = clearing::unused(
+                at.plane,
+                folder,
+                &self.open_now(open, at.now),
+                &|| self.events(),
+                Clocks::Agree,
+                &self.limits,
+                at.now,
+            )
+            .map_err(|_| after(at.now, self.limits.measure_closed_every))?;
+            unused.since.map_or(used, |since| since.max(used))
+        };
+        let mut candidate = Candidate {
+            folder: folder.clone(),
+            reached_base,
+            ended,
+            unused_since,
+            bytes: 0,
+        };
+        // Measured only where it may go now: a walk of a large `target/` is slow.
+        if order(
+            std::slice::from_ref(&candidate),
+            pressure,
+            &self.limits,
+            at.now,
+        )
+        .is_empty()
+        {
+            return Err(after(unused_since, self.limits.unused_after));
+        }
+        let paths: Vec<PathBuf> = outputs.iter().map(|(path, _)| path.clone()).collect();
+        let of = (paths.clone(), used);
+        let bytes = match project.measured.get(folder) {
+            Some(measured) if measured.of == of => measured.bytes.clone(),
+            _ => {
+                let bytes =
+                    measure::folder(&*self.with.measure, &root, &outputs).output_bytes(&root);
+                let measured = Measured {
+                    of,
+                    bytes: bytes.clone(),
+                };
+                project.measured.insert(folder.clone(), measured);
+                bytes
+            }
+        };
+        candidate.bytes = bytes.values().sum();
+        Ok(Read {
+            folder: folder.clone(),
+            outputs: paths,
+            bytes,
+            candidate,
+        })
+    }
+
+    /// Clears what `read` found, as `due` says, and writes what went in the event log.
+    fn clear(
+        &self,
+        at: &At<'_>,
+        project: &Project,
+        read: &Read,
+        due: &Due,
+        links: &Links,
+    ) -> Cleared {
+        let folder = &read.folder;
+        let kept = |why: &str| {
+            tracing::warn!(folder = %folder.piece, "purlis: its build outputs are kept: {why}");
+            Cleared {
+                refused: read
+                    .outputs
+                    .iter()
+                    .map(|path| (path.clone(), clearing::NotCleared::Unread(why.to_owned())))
+                    .collect(),
+                ..Cleared::default()
+            }
+        };
+        let Some(links) = links else {
+            return kept("another folder may link into them, and one could not be read");
+        };
+        let keep: Vec<PathBuf> = links
+            .iter()
+            .filter(|(from, _)| from != folder)
+            .flat_map(|(_, into)| into.iter().cloned())
+            .collect();
+        let Ok(root) = worktree::path_for(at.plane, &folder.ws, &folder.repo, &folder.piece) else {
+            return kept("its folder is not one purlis names");
+        };
+        // An ended chat's outputs do not wait the hour at the floor.
+        let limits = Limits {
+            unused_after: if due.early {
+                Duration::ZERO
+            } else {
+                self.limits.unused_after
+            },
+            ..self.limits.clone()
+        };
+        // No chat starts there from the moment who is open is asked until the outputs have moved.
+        let held: RefCell<Option<Box<dyn Send>>> = RefCell::new(None);
+        let who = || {
+            *held.borrow_mut() = at.host.hold(&root);
+            if held.borrow().is_none() || self.runs_elsewhere(at.plane) {
+                return not_known();
+            }
+            let open = at.host.open(at.plane);
+            let came_back = read.candidate.ended && stands_in(at.plane, &open, folder);
+            if came_back {
+                return not_known();
+            }
+            self.open_now(&open, at.now)
+        };
+        let let_go = |_: &Folder, _: u64| drop(held.borrow_mut().take());
+        let mut sizes = Sizes::none();
+        sizes.set_outputs(folder, read.bytes.clone());
+        let (branch, base, last_commit) = self.stood_at(at.plane, folder);
+        let records = records(at.plane, &project.state);
+        let mounts = super::mounts::on_this_machine();
+        let cleared = here::with_trash_at(
+            at.plane,
+            &project.state,
+            later(&project.deleting),
+            &*self.with.time,
+            |trash| {
+                let trash = trash?;
+                Some(super::clear(
+                    at.plane,
+                    &Clearing {
+                        folder,
+                        because: due.because,
+                        reached_base: read.candidate.reached_base,
+                        branch: &branch,
+                        base: &base,
+                        title: None,
+                        last_commit: &last_commit,
+                        trigger: match due.because {
+                            ClearedBecause::ChatEnded => Trigger::ChatClosed,
+                            _ => Trigger::Timer,
+                        },
+                        keep: &keep,
+                        who: &who,
+                        events: &|| self.events(),
+                        clocks: Clocks::Agree,
+                        mounts: &*mounts,
+                        records: &records,
+                        limits: &limits,
+                        trash,
+                        sizes: Some(&sizes),
+                        isolation: &git::Isolated::default(),
+                        heard: &let_go,
+                    },
+                    &read.outputs,
+                    at.now,
+                ))
+            },
+        );
+        drop(held.take());
+        let Some(cleared) = cleared else {
+            return kept("this machine has no trash for them");
+        };
+        for (path, why) in &cleared.refused {
+            tracing::info!(path = %path.display(), "purlis: a build output is kept: {why}");
+        }
+        if !cleared.entries.is_empty() {
+            self.written(at.plane, folder, due.because, cleared.bytes);
+        }
+        cleared
+    }
+
+    /// The clearing's line in this runner's event log.
+    fn written(&self, plane: &Path, folder: &Folder, because: ClearedBecause, bytes: u64) {
+        let written = self.with.log.write(Entry::Audited {
+            plane: plane.to_owned(),
+            number: None,
+            kind: CLEARED_KIND.to_owned(),
+            body: serde_json::json!({
+                "project": plane.file_name().and_then(|id| id.to_str()),
+                "folder": folder,
+                "why": because,
+                "bytes": bytes,
+            }),
+        });
+        if let Err(why) = written {
+            tracing::warn!("purlis: a clearing is not in the event log: {why}");
+        }
+    }
+
+    /// The folder's branch, the branch it was cut from and its last commit, each empty where it
+    /// is not known.
+    fn stood_at(&self, plane: &Path, folder: &Folder) -> (String, String, LastCommit) {
+        let mut last = LastCommit {
+            sha: String::new(),
+            subject: String::new(),
+            at: String::new(),
+        };
+        let Some(branch) = branch_of(plane, folder) else {
+            return (String::new(), String::new(), last);
+        };
+        let Ok(clone) = worktree::clone_folder(plane, &folder.ws, &folder.repo) else {
+            return (branch, String::new(), last);
+        };
+        let base = worktree::recorded_base(&clone, &branch).unwrap_or_default();
+        if let Some(commit) =
+            crate::glrefresh::last_commit_of(&clone, &branch, self.limits.last_commit_bytes)
+        {
+            last = LastCommit {
+                sha: commit.sha,
+                subject: commit.subject,
+                at: commit.at.to_string(),
+            };
+        }
+        (branch, base, last)
+    }
+
+    /// What says where each chat's turns stand, as the event log is now.
+    fn events(&self) -> io::Result<Vec<eventlog::Event>> {
+        let recorder = self
+            .with
+            .log
+            .recorder()
+            .ok_or_else(|| io::Error::other("this runner has no event log"))?;
+        let dir = recorder
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .log_written_in()
+            .to_owned();
+        self.turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .now(&dir)
+    }
+
+    /// Who is open, as [`clearing::unused`] asks it. A chat with no folder known may stand in
+    /// any; one open for less than the hour is given no id, so it holds the folder it stands in
+    /// whatever an earlier run of it did.
+    fn open_now(&self, open: &[OpenHere], at: Timestamp) -> OpenNow {
+        // The log holds every event of this long, so a chat open for longer with no finish there
+        // ended its last turn before.
+        let kept = Retention::DEFAULT.keep;
+        let mut now = OpenNow {
+            open: OpenChats::nobody(),
+            chats: Vec::new(),
+        };
+        let mut live = Vec::new();
+        for chat in open {
+            let Some(cwd) = &chat.cwd else {
+                return not_known();
+            };
+            match &chat.id {
+                Some(id) => live.push(Live {
+                    id: id.clone(),
+                    chat: Some(chat.number),
+                    back: true,
+                    title: None,
+                }),
+                None => now.open.unnamed = true,
+            }
+            now.open.stand_at.push(cwd.clone());
+            now.chats.push(OpenChat {
+                id: chat
+                    .id
+                    .clone()
+                    .filter(|_| chat.open_for >= self.limits.unused_after),
+                at: cwd.clone(),
+                builds: chat.builds,
+                idle_since: (chat.open_for >= kept).then(|| before(at, kept)),
+            });
+        }
+        now.open.live = Some(live);
+        now
+    }
+}
+
+impl purlis_host::Clears for OnARunner {
+    fn look(&self, host: &dyn ChatsHere) -> Duration {
+        let root = host
+            .projects()
+            .and_then(|root| std::fs::canonicalize(root).ok());
+        match (root, self.now()) {
+            (Some(root), Some(now)) => self.look_in(host, &root, now),
+            (None, _) => {}
+            (_, None) => tracing::warn!("purlis: this machine's clock reads no time"),
+        }
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.pressure.is_on() {
+            self.limits.measure_at_most_every
+        } else {
+            self.limits.free_space_every
+        }
+    }
+}
+
+/// **The project copies in `root`**: each real folder there named by a project's id, never a
+/// link.
+fn project_copies(root: &Path) -> BTreeSet<PathBuf> {
+    std::fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.parse::<ulid::Ulid>().is_ok())
+        })
+        .map(|entry| entry.path())
+        .collect()
+}
+
+fn workspaces_of(plane: &Path) -> Vec<String> {
+    super::sweeper::every_folder(plane)
+        .workspaces()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `folder` told apart from another project's of the same name, for one order over them all.
+fn across(plane: &Path, folder: &Folder) -> Folder {
+    Folder {
+        ws: format!("{}/{}", plane.display(), folder.ws),
+        ..folder.clone()
+    }
+}
+
+fn after(at: Timestamp, wait: Duration) -> Timestamp {
+    at.checked_add(wait).unwrap_or(Timestamp::MAX)
+}
+
+fn before(at: Timestamp, wait: Duration) -> Timestamp {
+    at.checked_sub(wait).unwrap_or(Timestamp::MIN)
+}
+
+fn later(deleting: &Option<here::Deleting>) -> Option<&dyn super::Later> {
+    deleting.as_ref().map(|queue| queue as &dyn super::Later)
+}
+
+fn records(plane: &Path, state: &Path) -> StateRecords {
+    StateRecords::at(state)
+        .with_project(&crate::names::state(plane))
+        .with_plane(plane)
+        .telling_no_one()
+}
+
+/// What was cleared since `from` and is not deleted yet, in bytes. Records that cannot be read
+/// count nothing.
+fn coming(records: &StateRecords, from: Timestamp) -> u64 {
+    let from = u64::try_from(from.as_millisecond()).unwrap_or(0);
+    records
+        .marks()
+        .unwrap_or_default()
+        .iter()
+        .filter(|(id, _)| id.timestamp_ms() >= from)
+        .filter_map(|(_, file)| match file {
+            MarkFile::Lines(lines) => Some(lines),
+            MarkFile::Unreadable(_) => None,
+        })
+        .filter(|lines| {
+            last_step(lines).is_some_and(|line| {
+                matches!(line.step, Step::Cleared { .. } | Step::Deleting { .. })
+            })
+        })
+        .flatten()
+        .filter_map(|line| match &line.step {
+            Step::Cleared { bytes, .. } => Some(*bytes),
+            _ => None,
+        })
+        .sum()
+}
+
+fn folder_at(plane: &Path, path: &Path) -> Option<Folder> {
+    let at = worktree::locate(plane, path)?;
+    Some(Folder {
+        ws: at.workspace,
+        repo: at.repo,
+        piece: at.piece,
+    })
+}
+
+fn stands_in(plane: &Path, open: &[OpenHere], folder: &Folder) -> bool {
+    open.iter()
+        .filter_map(|chat| chat.cwd.as_deref())
+        .any(|cwd| folder_at(plane, cwd).as_ref() == Some(folder))
+}
+
+/// **The folders whose chats ended**: at least one is known to have worked there, every one known
+/// ended, none is open there, and the claim on it, if there is one, is of a chat known ended.
+fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
+    // A chat whose folder is not known may stand in any.
+    if open.iter().any(|chat| chat.cwd.is_none()) {
+        return BTreeSet::new();
+    }
+    let known: Vec<_> = at
+        .host
+        .known()
+        .into_iter()
+        .filter(|chat| chat.project_path == at.plane)
+        .collect();
+    let mut folders: BTreeMap<Folder, bool> = BTreeMap::new();
+    for chat in &known {
+        if let Some(folder) = folder_at(at.plane, &chat.cwd) {
+            *folders.entry(folder).or_insert(true) &= chat.ended;
+        }
+    }
+    // Every chat that has not ended, one hibernated or left by the last host among them.
+    let not_ended = known
+        .iter()
+        .filter(|chat| !chat.ended)
+        .map(|chat| (chat.chat.clone(), None))
+        .chain(
+            open.iter()
+                .filter_map(|chat| Some((chat.id.clone()?, Some(chat.number)))),
+        );
+    let claims = OpenChats {
+        live: Some(
+            not_ended
+                .map(|(id, chat)| Live {
+                    id,
+                    back: chat.is_some(),
+                    chat,
+                    title: None,
+                })
+                .collect(),
+        ),
+        unnamed: open.iter().any(|chat| chat.id.is_none()),
+        ..OpenChats::nobody()
+    };
+    folders
+        .into_iter()
+        .filter(|(folder, ended)| {
+            let place = Located {
+                workspace: folder.ws.clone(),
+                repo: folder.repo.clone(),
+                piece: folder.piece.clone(),
+            };
+            // A claim of a chat this host knows nothing of: one an older version's host ran.
+            let claimed_by_another = piececlaim::holder_id(at.plane, &place)
+                .is_some_and(|id| !known.iter().any(|chat| chat.ended && chat.chat == id));
+            *ended
+                && !claimed_by_another
+                && !stands_in(at.plane, open, folder)
+                && finished::held::held(at.plane, &place, None, &claims, None).is_none()
+        })
+        .map(|(folder, _)| folder)
+        .collect()
+}
+
+fn not_known() -> OpenNow {
+    OpenNow {
+        open: OpenChats {
+            unknown: true,
+            ..OpenChats::nobody()
+        },
+        chats: Vec::new(),
+    }
+}
+
+fn branch_of(plane: &Path, folder: &Folder) -> Option<String> {
+    worktree::list(plane, &folder.ws, &folder.repo)
+        .ok()?
+        .into_iter()
+        .find(|piece| piece.piece == folder.piece)?
+        .branch
+}
+
+/// `then` over git in `folder`, once its clone and its pointer are checked.
+fn in_its_folder<T>(plane: &Path, folder: &Folder, then: impl FnOnce() -> T) -> Option<T> {
+    crate::gitbroker::in_a_checked_folder_for(
+        plane,
+        (&folder.ws, &folder.repo, &folder.piece),
+        &git::Isolated::default(),
+        crate::gitbroker::Reaches::Local,
+        then,
+    )
+    .ok()
+}
+
+/// **Whether the folder's commits reached its base.** A branch just cut is in its base too, but
+/// it has no commits yet, and its work is all uncommitted: it counts as not there.
+fn reached_base(plane: &Path, folder: &Folder) -> bool {
+    let Some(branch) = branch_of(plane, folder) else {
+        return false;
+    };
+    in_its_folder(plane, folder, || {
+        match standing::landed(plane, &folder.ws, &folder.repo, &folder.piece, &branch) {
+            standing::Landed::Yes { .. } => committed_on(plane, folder, &branch),
+            // Its own commits, which its base has as others.
+            standing::Landed::Carried { .. } => true,
+            standing::Landed::No | standing::Landed::Unknown => false,
+        }
+    })
+    .unwrap_or(false)
+}
+
+/// Whether a commit was made on `branch` here, as its reflog says. One git keeps no reflog of
+/// says none.
+fn committed_on(plane: &Path, folder: &Folder, branch: &str) -> bool {
+    let Ok(clone) = worktree::clone_folder(plane, &folder.ws, &folder.repo) else {
+        return false;
+    };
+    let named = format!("refs/heads/{branch}");
+    git::run(
+        &clone,
+        &["log", "--walk-reflogs", "--format=%gs", &named, "--"],
+        git::READ,
+    )
+    .is_ok_and(|said| said.out.lines().any(|line| line.starts_with("commit")))
+}
+
+/// Where the links in every folder of `ws` point, so no output another folder links into goes.
+fn links_of(plane: &Path, ws: &str) -> Links {
+    let listed = finished::folders(plane, ws).ok()?;
+    if !listed.unread.is_empty() {
+        return None;
+    }
+    listed
+        .folders
+        .into_iter()
+        .filter(|(_, gone)| !gone)
+        .map(|(folder, _)| {
+            let folder = Folder {
+                ws: ws.to_owned(),
+                repo: folder.repo,
+                piece: folder.piece,
+            };
+            let at = worktree::path_for(plane, ws, &folder.repo, &folder.piece).ok()?;
+            let into = in_its_folder(plane, &folder, || finished::link_targets(&at))??;
+            Some((folder, into))
+        })
+        .collect()
+}

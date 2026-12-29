@@ -651,7 +651,15 @@ fn a_vouch_whose_comment_cannot_be_posted_is_not_recorded() {
     };
     let mut world = World::with_a_task(vec![]);
     let in_the_project = format!("See {}/notes", world.project.display());
-    for summary in ["one\ntwo", "/merge", "lgtm", in_the_project.as_str()] {
+    for summary in [
+        "one\ntwo",
+        "/merge",
+        "/label ~bug",
+        "lgtm",
+        "lgtm.",
+        in_the_project.as_str(),
+        "See /opt/x",
+    ] {
         let why = world
             .vouched(STEWARD, &head, Verdict::Ready, summary)
             .expect_err("it can't be posted");
@@ -660,15 +668,18 @@ fn a_vouch_whose_comment_cannot_be_posted_is_not_recorded() {
             "{why}"
         );
     }
-    world.open[0].label = Some("one\ntwo".to_owned());
-    let why = world
-        .vouched(STEWARD, &head, Verdict::Ready, "Read it through.")
-        .expect_err("its title can't be posted");
-    assert!(
-        why.starts_with("Nothing was recorded: this chat's title has a line break."),
-        "{why}"
-    );
     assert_eq!(world.vouches(), []);
+    // Its own title is the person's to mend, so it is left out and the vouch stands.
+    world.open[0].label = Some("one\ntwo".to_owned());
+    let said = world
+        .vouched(STEWARD, &head, Verdict::Ready, "Read it through.")
+        .expect("it may vouch")
+        .comment;
+    assert!(
+        said.starts_with(&format!("purlis: the chat `{STEWARD}` said ")),
+        "{said}"
+    );
+    assert_eq!(world.vouches().len(), 1);
 }
 
 // ---- what the vouches come to at a merge (#10655) ----
@@ -1401,6 +1412,22 @@ fn a_head_the_forge_did_not_say_whole_records_nothing_and_says_to_vouch_again() 
         let routed = Routed::with(says);
         routed.refuses(3, REPO, &head_sha(), "Nothing was recorded. Vouch again.");
     }
+}
+
+/// Vouching again would say the same, so the chat is told what is missing.
+#[test]
+fn a_head_the_forge_names_no_base_for_is_refused_as_that() {
+    let routed = Routed::with(Says {
+        at: Some((head_sha(), String::new())),
+        ..Says::at_the_head()
+    });
+    routed.refuses(
+        3,
+        REPO,
+        &head_sha(),
+        "Nothing was recorded: the forge names no branch request 12 merges into, so no chat can \
+         vouch for it. The person can look at it on the forge.",
+    );
 }
 
 #[test]
