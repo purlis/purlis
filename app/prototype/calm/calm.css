@@ -147,9 +147,9 @@
 [data-calm] [data-scope][data-part="root"][data-two]:not([data-size="touch"]) { --row: 44px; }
 /* Hovered: the first step. Chosen: its wash and the caret. Pressed: the third step. */
 [data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-hovered]:not([data-disabled], [data-line], [data-variant="card"]) { background: var(--step-1); }
-[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-selected]:not([data-line], [data-disabled], [data-variant="card"]) { background: var(--list-selected); }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:is([data-selected], [aria-current="true"]):not([data-line], [data-disabled], [data-variant="card"]) { background: var(--list-selected); }
 [data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-pressed]:not([data-line], [data-disabled], [data-variant="card"]) { background: var(--step-3); }
-[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-selected]:not([data-variant="card"], [data-size="touch"]) > [role="gridcell"]::before {
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:is([data-selected], [aria-current="true"]):not([data-variant="card"], [data-size="touch"]) > [role="gridcell"]::before {
   content: "";
   position: absolute;
   inset-inline-start: 2px;
@@ -231,18 +231,23 @@
 [data-calm] [data-part="root"] { --more-at: 4px; }
 [data-calm] [data-part="root"][aria-expanded="true"] { --more-at: 24px; }
 [data-calm] [data-part="root"][aria-expanded="false"] { --more-at: 38px; }
+[data-calm] [data-part="root"][data-below] { --more-at: 58px; }
 [data-calm] [data-part="root"][data-state-end] { --more-at: 24px; }
 [data-calm] [data-part="root"][data-state-end][aria-expanded] { --more-at: 54px; }
+[data-calm] [data-part="root"][data-state-end][data-below] { --more-at: 74px; }
 [data-calm] .calm-more { position: absolute; inset-block: 2px; inset-inline-end: var(--more-at); display: flex; align-items: center; opacity: 0; transition: opacity 100ms ease-out; }
 [data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within) .calm-more,
 [data-calm] .calm-more:has([data-open]) { opacity: 1; }
-[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within):has(.calm-more) .calm-fact { opacity: 0; }
+[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) .calm-fact { opacity: 0; }
 /* The name's end under ⋯: `--under` is how much of the name's own box ⋯ covers. */
-[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within):has(.calm-more) [data-part="label"] {
+[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) [data-part="label"] {
   text-overflow: clip;
   mask-image: linear-gradient(to left, transparent var(--under, 20px), #000 calc(var(--under, 20px) + 18px));
 }
 [data-calm] [data-part="root"][aria-expanded="true"] { --under: 40px; }
+[data-calm] [data-part="root"][data-below] { --under: 32px; }
+/* A chevron always shown, and no fact beside it: the name stops before it. */
+[data-calm] [data-chevron="always"] [data-twist="trail"] [data-part="root"][aria-expanded]:not(:has([data-part="trail"])) [data-part="label"] { margin-inline-end: 18px; }
 
 /* ---- Buttons: main, plain, quiet, allow, danger ---------------------------------------------- */
 [data-calm] [data-scope="button"][data-part="root"]:not([data-inline]) { border-color: var(--calm-edge); background: var(--step-1); font-size: 13px; font-weight: 400; }

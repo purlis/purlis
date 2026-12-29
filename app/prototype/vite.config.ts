@@ -45,7 +45,7 @@ export default defineConfig(async (env) => {
       minify: false,
       reportCompressedSize: false,
       chunkSizeWarningLimit: 100_000,
-      rollupOptions: { input: { window: `${root}/window.html` } },
+      rollupOptions: { input: { window: `${root}/window.html`, rows: `${root}/rows.html` } },
     },
     test: undefined,
   };

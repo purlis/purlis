@@ -362,7 +362,7 @@ export const answers = (size: Size): Answers => ({
     not_in_force: [], unsealed: false, key_foreign: false, new_key: false, nevers_new_key: false, nevers_to_keep: null, nevers_unshowable: false, nevers_unvouched: false,
     nevers_to_seal: null, digest: "d", template: "standard", template_default: true, overrides: [{ family: "outside-writes", said: "log", runs: "log" }], locked: [],
   }),
-  policy_log: () => ({ count: 2, dropped: 0, lines: [{ at: iso(3), rule: "write-outside", family: "outside-writes", session: 9, host: null }, { at: iso(8), rule: "write-outside", family: "outside-writes", session: 21, host: null }] }),
+  policy_log: () => ({ count: 2, dropped: 0, lines: [{ at: iso(3), rule: "write-outside", family: "outside-writes", session: 9, host: null, carried: null }, { at: iso(8), rule: "write-outside", family: "outside-writes", session: 21, host: null, carried: null }] }),
   signing_state: () => ({ on: true, title: "Commits are signed", accounts: [{ kind: "github", login: "sample-person", host: "forge.example.com", forge: "forge.example.com", may_add: true, verified_as: "sample-person", verifies: true }] }),
   hibernate_after: () => "4h",
   update_channel: () => "stable",

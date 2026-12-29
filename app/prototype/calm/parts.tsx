@@ -13,7 +13,8 @@ import { isQuiet, SAID, Shape, type State } from "./Shape";
 import { lineStyle, linesOf } from "./lines";
 
 /** Colours a persona gets by itself: never red or orange, which mean something. */
-const OWN = ["purple", "blue", "teal", "green", "pink"];
+// Not pink: the engine holds an accent apart from danger, and in dark that leaves pink grey.
+const OWN = ["purple", "blue", "teal", "green"];
 const colourOf = (who: string) => OWN[[...who].reduce((sum, one) => sum + one.charCodeAt(0), 0) % OWN.length];
 
 /** A persona's mark, lit or outlined, with its chat's state in the cut corner. */
@@ -43,6 +44,8 @@ export type Node = {
   fact?: string;
   /** Stands in the mark's place: a file's icon. */
   icon?: ReactNode;
+  /** The icon while its rows are shown. */
+  iconOpen?: ReactNode;
   under?: Node[];
 };
 
@@ -117,17 +120,20 @@ export function CalmTree({
         data-turn={line && line.drawn > 0 ? "" : undefined}
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
+        data-below={below}
         data-state-end={(stateAt === "end" && node.state !== undefined) || undefined}
         content={
           <>
             {(node.who !== undefined || node.icon !== undefined) && (
               <RowLead>
-                {node.who === undefined ? node.icon : (
+                {node.who === undefined ? ((parent && !folded && node.iconOpen) || node.icon) : (
                   <Mark who={node.who} state={stateAt === "mark" ? node.state : undefined} theme={theme} />
                 )}
               </RowLead>
             )}
             <RowLabel>{node.name}</RowLabel>
+            {/* No column where there is nothing to say: the name takes it. */}
+            {((folded && !files) || node.fact !== undefined || (stateAt === "end" && node.state !== undefined)) && (
             <RowTrail>
               {folded && !files ? (
                 <>
@@ -139,6 +145,7 @@ export function CalmTree({
               )}
               {stateAt === "end" && node.state !== undefined && <Shape state={node.state} alone />}
             </RowTrail>
+            )}
             {acts !== undefined && (
               <span className="calm-more">
                 <MenuTrigger>
