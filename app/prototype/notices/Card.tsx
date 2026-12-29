@@ -41,18 +41,25 @@ function Answers({ ask, children, ...rest }: { ask: Ask; children: React.ReactNo
   const box = useRef<HTMLDivElement>(null);
   const far = useFar(ask);
   const on = far !== undefined && far.says !== "";
-  const [at, setAt] = useState({ x: 0, y: 0 });
+  const [at, setAt] = useState<React.CSSProperties[]>([{}, {}]);
   useLayoutEffect(() => {
     const button = on ? box.current!.querySelector<HTMLElement>("[data-work]") : null;
-    if (button) setAt({ x: button.offsetLeft + button.offsetWidth + 8, y: button.offsetTop });
+    if (!button) return;
+    const { offsetLeft: x, offsetTop: y, offsetWidth: w } = button, { clientWidth: wide, clientHeight: high } = box.current!;
+    const after = x + w + 8;
+    // Beside the button; else in the row that is off; else the words before it and Stop after it.
+    if (wide - after >= 156) setAt([{ insetInlineStart: after, insetBlockStart: y }, { insetInlineStart: after + 100, insetBlockStart: y }]);
+    else if (high > 40) setAt([{ insetInlineStart: 0, insetBlockStart: y > 10 ? 0 : 32 }, { insetInlineStart: 100, insetBlockStart: y > 10 ? 0 : 32 }]);
+    else setAt([{ insetInlineStart: 0, insetBlockStart: y }, { insetInlineStart: after, insetBlockStart: y }]);
   }, [on]);
   return (
     <div {...rest} ref={box} className="w-answers" data-far={on || undefined}>
       {children}
       {on && (
-        <span className="n-far" style={{ insetInlineStart: at.x, insetBlockStart: at.y }}>
-          <span role="status">{far.says}</span>{far.stop && <Button size="sm" onPress={far.stop}>Stop</Button>}
-        </span>
+        <>
+          <span className="n-far" role="status" style={at[0]}>{far.says}</span>
+          {far.stop && <span className="n-far" style={at[1]}><Button size="sm" onPress={far.stop}>Stop</Button></span>}
+        </>
       )}
     </div>
   );
@@ -95,8 +102,9 @@ export type CardProps = {
   from: "asks" | "pane";
   /** Its head is a row it closes by. */
   close?: () => void;
+  /** Its × closes the whole card. */ last?: boolean;
 };
-export function AskCard({ ask, from, close }: CardProps) {
+export function AskCard({ ask, from, close, last }: CardProps) {
   const s = useAll();
   const all = useQ();
   const [sure, setSure] = useState(false);
@@ -108,6 +116,8 @@ export function AskCard({ ask, from, close }: CardProps) {
   const opened = all.opened[ask.id];
   const small = isSmall(ask);
   const { yes, no } = ask;
+  // In its own pane nobody asks whose it is, so a plain fact stands beside Details.
+  const inPane = from === "pane" && !ask.where && ask.details ? ask.facts?.find((one) => !one.warn) : undefined;
   const files = ask.files ?? [];
   const missed = small ? [] : files.filter((one) => !(all.seen[ask.id] ?? []).includes(one.path));
   const waits = yes?.opens !== undefined && (opened === undefined || missed.length > 0);
@@ -132,18 +142,18 @@ export function AskCard({ ask, from, close }: CardProps) {
       <div className="n-q">
         <h3><Rich text={ask.q} /></h3>
         {ask.until !== undefined && <Left until={ask.until} />}
-        {close && <Icon size="sm" aria-label="Fold this ask" excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { if (!tooSoon()) close(); }} />}
+        {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { if (!tooSoon()) close(); }} />}
       </div>
-      <p className="n-by n-who">
+      {(from === "asks" || ask.where || ask.same || ask.details) && <p className="n-by n-who">
         {ask.where && <span>{ask.where}</span>}
-        {ask.same ? <span>{ask.same} chats ask the same</span> : chat
+        {ask.same ? <span>{ask.same} chats ask the same</span> : from === "pane" ? inPane && <span className="n-fact"><Rich text={inPane.says} /></span> : chat
           ? <Tooltip tip={`Asked by ${chat.name}. Open the chat`}><button type="button" className="n-chat" onClick={() => openChat(chat.id)}>{chat.name}</button></Tooltip>
           : !ask.where && <span>This project</span>}
         {ask.details && <button type="button" className="n-more" aria-expanded={details} onClick={() => setDetails(!details)}>Details<ChevronRight aria-hidden="true" /></button>}
-      </p>
+      </p>}
       {ask.words && <p>{ask.words}</p>}
-      {ask.facts?.map((one) => (opened && one.says.startsWith("You haven't") ? null : <p key={one.says} data-warn={one.warn || undefined}>{one.warn && <Shape state="stuck" alone />}<span><Rich text={one.says} /></span></p>))}
-      {ask.command && <code className="n-command">{ask.command}</code>}
+      {ask.facts?.filter((one) => one !== inPane).map((one) => (opened && one.says.startsWith("You haven't") ? null : <p key={one.says} data-warn={one.warn || undefined}>{one.warn && <Shape state="stuck" alone />}<span><Rich text={one.says} /></span></p>))}
+      {ask.command && <code className="n-command">{ask.command.split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
       {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
       {!small && files.length > 0 && <Files files={files} press={view} />}
       {small && files.map((one) => <div key={one.path} className="n-small"><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} /></div>)}
@@ -203,13 +213,15 @@ const Counts = ({ file }: { file: FileChange }) => <span className="n-counts"><s
 /** What it changes in when it runs, what it may do and which secrets it gets, under its name. */
 const Said = ({ file }: { file: FileChange }) => file.says.map((one) => <p key={one} className="n-said" data-warn=""><Shape state="stuck" alone /><span><Rich text={one} /></span></p>);
 const FileLine = ({ file, says, press }: { file: FileChange; says?: string; press?: () => void }) => <p className="n-file"><FileName path={file.path} says={says} press={press} /> <Counts file={file} /></p>;
+/** What changes a trigger, a permission or a secret comes first, in the card and in the changes. */
+const graveFirst = (files: readonly FileChange[]) => [...files].sort((a, b) => Number(b.says.length > 0) - Number(a.says.length > 0));
 /** Every file by name, those that change a trigger, a permission or a secret first. Files of one
  *  folder say it once, so each name is a row of its own. */
 function Files({ files, press }: { files: readonly FileChange[]; press: (path: string) => void }) {
   const by = new Map<string, FileChange[]>();
   for (const one of files) { const folder = one.path.match(/^(?:[^/]+\/){1,2}/)?.[0] ?? ""; by.set(folder, [...(by.get(folder) ?? []), one]); }
   return [...by].map(([folder, some]) => {
-    const list = [...some].sort((a, b) => Number(b.says.length > 0) - Number(a.says.length > 0));
+    const list = graveFirst(some);
     // One short path stands whole on its own row.
     const alone = list.length === 1 && list[0].path.length <= 30;
     return <div key={folder} className="n-folder" data-one={alone || undefined}>{!alone && folder && <p><code>{folder}</code></p>}{list.map((one) => <Fragment key={one.path}><FileLine file={one} says={alone ? one.path : one.path.slice(folder.length)} press={() => press(one.path)} /><Said file={one} /></Fragment>)}</div>;
@@ -285,7 +297,7 @@ export function Changes({ ask }: { ask: Ask }) {
       <div ref={scroll} className="n-view-scroll" tabIndex={0} role="region" aria-label="Changed files">
         <div className="n-view-in">
           {files.length > 0 && <h3>{files.length === 1 ? "The CI file" : `${files.length} CI files`}</h3>}
-          {files.map((one) => <div key={one.path} className="n-change" data-ci="" data-file={one.path} data-lines={one.lines.length}><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} /></div>)}
+          {graveFirst(files).map((one) => <div key={one.path} className="n-change" data-ci="" data-file={one.path} data-lines={one.lines.length}><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} /></div>)}
           {others.length > 0 && <h3>{files.length > 0 ? `${others.length} other files that differ from main` : `${others.length} files`}</h3>}
           {others.map((one) => (
             <div key={one.path} className="n-change" data-file={one.path} data-folded={!open.includes(one.path) || undefined}>
@@ -302,7 +314,7 @@ export function Changes({ ask }: { ask: Ask }) {
         {sure ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
           <>
             {straight && opened && (left.length > 0 ? (
-              <p className="n-again n-unseen">Push comes once you had every CI file in view. Not yet: {left.map((one, at) => <Fragment key={one.path}>{at > 0 && ", "}<button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button></Fragment>)}</p>
+              <p className="n-again n-unseen">Push comes once every CI file has been in view. Not yet: {left.map((one, at) => <span key={one.path} className="n-whole"><button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button>{at < left.length - 1 && ","} </span>)}</p>
             ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. There is no undo.</p>)}
             <Answers ask={ask}>
               {opened === undefined

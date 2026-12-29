@@ -112,6 +112,8 @@ const parts = {
     await only_([["ci2", "front"]]);
     await wait(300);
     const go = async () => {
+      const row = list().locator("button.w-row").first();
+      if (await row.count()) { await row.click(); await wait(500); }
       await list().getByRole("button", { name: "View changes" }).click();
       await wait(900);
       // To the end by the wheel, as a person reads.
@@ -143,7 +145,22 @@ const parts = {
     await wait(300);
     await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
     await wait(300);
-    said("3 the pane's line and its card read the same ask", (await page.locator(".n-over [data-ask]").count()) === 1);
+    await open("stop=line&program=diff");
+    await only_([["ci2", 0]]);
+    await wait(300);
+    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    await wait(600);
+    await page.locator(".n-over").getByRole("button", { name: "View changes" }).click();
+    await wait(900);
+    const view = await page.locator(".n-view-scroll").boundingBox();
+    await page.mouse.move(view.x + 200, view.y + 200);
+    for (let n = 0; n < 12; n++) { await page.mouse.wheel(0, 150); await wait(25); }
+    await page.locator(".n-view > footer").getByRole("button", { name: "Push", exact: true }).click();
+    await wait(60);
+    await page.keyboard.press("Escape");
+    await wait(150);
+    const line = (await page.locator(".n-over, .n-line").first().innerText().catch(() => "no line")).replaceAll("\n", " ");
+    said("3 with the changes left, the pane's card is back and shows it at work", /Pushing/.test(line), line);
   },
   async 4() {
     const covered = () => run(() => {
@@ -183,10 +200,11 @@ const parts = {
     await wait(150);
     await page.keyboard.press("Meta+Shift+I");
     await wait(400);
-    said("5 ⌘⇧I goes from the terminal to its own ask", await run(() => document.activeElement.closest("[data-ask]")?.dataset.ask === notices.q().asks.find((one) => one.id === document.activeElement.closest("[data-ask]")?.dataset.ask && one.chat === notices.frontOf(notices.get()))?.id && !document.activeElement.matches("[data-yes]")), await where());
+    said("5 ⌘⇧I goes from the terminal to its own ask", await run(() => document.activeElement.closest("[data-ask]") !== null && document.activeElement.closest("[data-ask]").dataset.ask === notices.q().asks.find((one) => one.id === document.activeElement.closest("[data-ask]")?.dataset.ask && one.chat === notices.frontOf(notices.get()))?.id && !document.activeElement.matches("[data-yes]")), await where());
+    const went = !(await inTerm());
     await page.keyboard.press("Meta+Shift+I");
     await wait(300);
-    said("5 ⌘⇧I again goes back", await inTerm(), await where());
+    said("5 ⌘⇧I again goes back", went && (await inTerm()), await where());
     await page.keyboard.press("Meta+Shift+I");
     await wait(600);
     for (let n = 0; n < 3; n++) {
@@ -262,7 +280,7 @@ const parts = {
       if ((await list().evaluate((one) => one.scrollTop)) > 60) moved += 1; else dead.push(over);
     }
     said("7 the wheel moves the list from every point of its first screen", moved === tried, `${moved} of ${tried} points ${[...new Set(dead)].join(", ")}`);
-    const rows = list().locator(".n-row");
+    const rows = list().locator("button.w-row");
     let went = 0;
     const some = Math.min(5, await rows.count());
     for (let n = 0; n < some; n++) {

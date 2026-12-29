@@ -38,7 +38,16 @@ body textarea { overscroll-behavior-y: none; }
 .w-window .n-name { flex: 1 1 0; min-inline-size: 0; color: var(--text-primary); font: 12px/18px var(--font-mono); }
 .n-name-in { display: block; overflow: hidden; white-space: nowrap; }
 .w-window button.n-name:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
-.n-said { font-size: 12px; }
+/* A command breaks at its spaces: "--" and "coverage" on two rows would read as another command. */
+.n-command > span { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; }
+.n-whole { white-space: nowrap; }
+.n-whole::after { content: " "; white-space: normal; }
+.n-said { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 18px; color: var(--text-primary); }
+.n-said > :first-child { flex: none; margin-block-start: 3px; }
+.n-view .n-said { margin-block: 2px 4px; }
+.n-ask .w-answers { gap: 4px !important; }
+.w-window .n-ask .w-answers > [data-scope="button"] { padding-inline: 7px !important; }
+.w-window .n-who > .n-fact { flex: 1 1 0; min-inline-size: 0; color: var(--text-secondary); font-size: 13px; }
 .n-ask .n-folder > .n-said { padding-inline-start: 12px; margin-block-end: 4px; }
 .n-ask .n-folder[data-one] > .n-said { padding-inline-start: 0; }
 .n-words-of { display: flex; align-items: baseline; gap: 6px; }
@@ -94,8 +103,7 @@ body textarea { overscroll-behavior-y: none; }
 /* How far a slow yes is, in the place of the answers that are off. */
 .w-window .w-answers { position: relative; }
 .w-answers[data-far] > :not([data-work], .n-far) { visibility: hidden; }
-.n-far { position: absolute; inset-inline-end: 0; display: flex; align-items: center; gap: 8px; min-block-size: 28px; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-.n-far > span { min-inline-size: 86px; }
+.n-far { position: absolute; display: flex; align-items: center; min-block-size: 28px; color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* ---- Every changed line, in the main area ------------------------------------------------------ */
 .n-lines { padding-block: 4px; border-radius: min(6px, var(--radius-md)); background: var(--terminal-background); color: var(--terminal-foreground); font: 12px/18px var(--font-mono); user-select: text; }

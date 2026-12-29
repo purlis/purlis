@@ -168,6 +168,8 @@ export function readAgain(ask: Ask): string | undefined {
 /** Opening the changes is the first press, and reads the forge again too: what moved is said there. */
 export const openView = (ask: Ask, from: "asks" | "pane") => act(ask, "view", "Reading", null, async () => {
   await wait(420);
+  // Its card was closed in the meantime: then nothing opens over the terminal.
+  if (from === "pane" && !document.querySelector(".n-over")) return;
   const other = state.forge.moved === "other";
   const moved = readAgain(ask);
   opened(ask.id);

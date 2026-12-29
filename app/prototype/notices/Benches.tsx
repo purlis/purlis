@@ -112,7 +112,7 @@ export function AskBench() {
         <div className="n-today-side">
           {kind.kind === "push" ? <Measured says="Today, real part:"><div style={{ inlineSize: w }}><Today ask={ask ?? { ...kind, id: "", project: 0, chat: null, since: 0 }} /></div></Measured>
             : ["permission", "question", "login", "merge"].includes(kind.kind) ? <Measured says="Today, real part:"><div style={{ inlineSize: w }}><TodayAsk key={switches.card} kind={kind.kind} says={kind.command ?? kind.words ?? kind.short} /></div></Measured>
-            : <Says>Today's card is drawn for a push, a command, a login, a question and a merge.</Says>}
+            : <Says>Today's card is drawn here for a push, a permission, a login, a question and a merge.</Says>}
         </div>
       )}
       <div>
@@ -179,7 +179,7 @@ export function Buttons() {
         <OneAtATime><Act variant="danger" says="Delete" working="Deleting" work={() => wait(1000)} counts={false} /></OneAtATime>
       </div>
       <Says>Two in one place: while one works, the other is off.</Says>
-      <OneAtATime><div className="w-answers"><Act variant="grants" says="Allow once" working="Allowing" work={() => wait(1000)} counts={false} /><Act says="Deny" work={() => wait(1000)} counts={false} /></div></OneAtATime>
+      <OneAtATime><div className="w-answers"><Act variant={switches.weight === "edge" ? "grants" : "secondary"} says="Allow once" working="Allowing" work={() => wait(1000)} counts={false} /><Act says="Deny" work={() => wait(1000)} counts={false} /></div></OneAtATime>
     </div>
   );
 }

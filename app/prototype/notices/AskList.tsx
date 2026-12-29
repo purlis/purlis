@@ -22,10 +22,11 @@ const ago = (since: number) => { const m = Math.round((Date.now() - since) / 60_
 type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number };
 const idOf = (one: Slot) => one.ask.id;
 
-export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, onRest, onEmpty }: {
+export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, onRest, onEmpty, shut }: {
   asks: readonly Ask[]; /** Those whose time ran out here. */ overs: readonly Ended[]; label?: string;
   from: "asks" | "pane"; /** So many stand open. */ few?: number; rest?: number; onRest?: () => void;
   /** Nothing is left in it, and nobody is in it. */ onEmpty?: () => void;
+  /** The first card's × closes the whole of it. */ shut?: () => void;
 }) {
   const s = useAll();
   const all = useQ();
@@ -145,8 +146,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
         {next.length === 0 && from === "asks" && <NoAsk every={rest} />}
-        {next.map((one) => one.gone ? <Over key={idOf(one)} slot={one} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
-          : isOpen(one) ? <AskCard key={idOf(one)} ask={one.ask} from={from} close={!one.open || folds(one.ask) || from === "pane" ? () => turn(idOf(one), false) : undefined} />
+        {next.map((one, at) => one.gone ? <Over key={idOf(one)} slot={one} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
+          : isOpen(one) ? <AskCard key={idOf(one)} ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
           : <Row key={idOf(one)} ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)]} here={from === "pane"} open={() => turn(idOf(one), true)} />)}
         {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{rest} more in this project<span aria-hidden="true">›</span></button>}
       </div>

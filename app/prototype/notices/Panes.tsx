@@ -55,7 +55,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   // By time left. What stands in sight in Asks is not said here again.
   const mine = inOrder(all.asks.filter((one) => one.chat === id));
   const told = mine.filter((one) => !all.inSight.includes(one.id));
-  const first = told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
+  // Under the pointer the line keeps its ask: another one may be longer, and would move Answer.
+  const [kept, setKept] = useState<{ id: string; more: number } | null>(null);
+  const first = told.find((one) => one.id === kept?.id) ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
   const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
   const lined = first !== undefined && opensLine(first, back) && !all.folded.includes(first.id);
   const shown = lined || (first === undefined && over !== undefined && !(s.right.top === "asks" || s.right.low === "asks"));
@@ -105,9 +107,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     return () => all_.forEach((one) => one.dispose());
   }, [id, program, covers]);
 
-  const show = (on: Element) => { hold(); setOpen(open ? null : on.getBoundingClientRect()); };
+  const show = (on: Element) => { hold(); setKept(null); setOpen(open ? null : on.getBoundingClientRect()); };
   // All of this pane's: × would otherwise bring the next one under the pointer.
-  const fold = () => { if (tooSoon()) return; hold(); if (!first && over) dismiss(over.ask.id); else put({ folded: [...all.folded, ...mine.map((one) => one.id)] }); };
+  const fold = () => { if (tooSoon()) return; hold(); setKept(null); if (!first && over) dismiss(over.ask.id); else put({ folded: [...all.folded, ...mine.map((one) => one.id)] }); };
   const shut = useCallback(() => { setOpen(null); if (document.activeElement === document.body || document.activeElement?.closest(".n-over")) goBack(); }, []);
   const card = open !== null && all.shows === null;
   const work = first && all.works[first.id];
@@ -138,11 +140,12 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       {mode === "float" && shown && (place === "high" || place === "low") && !card && (
         <div
           ref={line} className="n-line" data-at={place} data-over={!first || undefined} role="group" aria-label="Asked in this chat"
+          onPointerEnter={() => setKept(first ? { id: first.id, more: told.length - 1 } : null)} onPointerLeave={() => setKept(null)}
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); hold(); if (first) put({ folded: [...q().folded, ...mine.map((one) => one.id)] }); else if (over) dismiss(over.ask.id); goBack(); } }}
         >
           {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: {over!.ask.short}</span></span>}
           <span className="n-line-acts">
-            {first && <Count ask={first} work={work} more={told.length - 1} />}
+            {first && <Count ask={first} work={work} more={kept?.id === first.id ? kept.more : told.length - 1} />}
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target.closest(".n-line")!)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
@@ -150,7 +153,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       )}
       {card && (
         <Over from={open} close={shut}>
-          <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={shut} />
+          <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={shut} shut={shut} />
         </Over>
       )}
       <footer className="w-foot">

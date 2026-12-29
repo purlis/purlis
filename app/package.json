@@ -23,6 +23,7 @@
     "notices": "vite --config prototype/vite.config.ts --open \"/notices.html\"",
     "notices:built": "vite preview --config prototype/vite.config.ts --open \"/notices.html\"",
     "notices:shoot": "node prototype/notices/shoot.mjs",
+    "notices:rules": "node prototype/notices/rules.mjs",
     "window:shoot": "node prototype/shoot.mjs",
     "window:count": "node prototype/count.mjs",
     "storybook": "storybook dev --port 6006 --no-open",

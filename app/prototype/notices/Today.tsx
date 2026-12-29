@@ -24,7 +24,7 @@ const allowDeny = (yes = "Allow", no = "Deny") => [{ id: "allow", label: yes, al
 function shownOf(kind: string, says: string): Shown {
   const base = { session: 8, ask: `${kind}-8`, says, chain: ["checkout-flow"], since: Math.floor(Date.now() / 1000) - 240 };
   if (kind === "permission") return { ...base, says: `Run: ${says}`, source: "permission", options: allowDeny(), answer: { via: "hook" } } as Shown;
-  if (kind === "question") return { ...base, source: "question", options: [{ id: "1", label: "Half to even", allows: false }, { id: "2", label: "Half up", allows: false }], answer: { via: "in-its-pane" } } as unknown as Shown;
+  if (kind === "question") return { ...base, last_message: `${says} Which rounding is right?`, source: "question", options: [{ id: "1", label: "Half to even", allows: false }, { id: "2", label: "Half up", allows: false }], answer: { via: "in-its-pane" } } as unknown as Shown;
   if (kind === "login") return {
     ...base, says: "Log in to shop.example.com", source: "browser-login", options: [{ id: "allow-once", label: "Allow once", allows: true }, { id: "allow-always", label: "Always allow", allows: true }, { id: "keep", label: "Don't allow", allows: false }],
     answer: { via: "browser-login", shown: "one" },
