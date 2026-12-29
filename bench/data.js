@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798544473384,
+  "lastUpdate": 1798551737837,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91938,6 +91938,48 @@ window.BENCHMARK_DATA = {
             "value": 101.78005,
             "unit": "ms",
             "extra": "median of 5 runs: 100.770, 101.186, 101.780, 101.860, 103.105 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "79d9116f8898f69fe030cfa950669a285b6865b6",
+          "message": "A phone reads a chat only where this computer masks all it may show (#10975)\n\n* WIP: masks a window gives its project's home (#10619)\n\nNot built yet on this runner: the tests were written against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP for part 2b, to be taken out before 2a's pull request: a window's view of its home's asks (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a home relies on its window's masks while they are all it needs (#10619)\n\nPart 1's diff (#10825) is laid in here until main has it. The rule itself\n(decider/word.rs) is still a stub, so its tests are to be seen failing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a host test for an ask masked with no window, and the ADR names #10607 (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: 2b's view of the home's asks leaves this branch until 2b (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks while they are all it needs (#10619)\n\nThe rule itself, its tests seen failing against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An Allow refused as the home's trust ran out shows every client the mask (#10619)\n\nIts test was seen failing with the rule in and this left out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The part of what a window masks is a recorded frame of the session protocol (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks in one telling, for one project (#10619)\n\nThe masks go before the facts and the word that they are all, which go\ntogether. A window's word is taken from a link that holds the project,\nstands while it is the only one, and ends as more of the masks comes.\nWhat ends the trust for good ends it for that project alone. A window\nsays of no chat it cannot be sure of that its home knows it, and to a\nhost that takes no masks it says so of none. The protocol is 1.131.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A line's trust runs from its hand-over, and what is lost stays so for the host's life (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat that only waits as its window goes was handed nothing (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What one home alone kept is known to nobody once that home has gone (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone reads a chat only where this computer masks all it may show\n\nOf any other chat it says to open it on the computer. Such a chat's line and\nasks are a mask there. ADR 0138 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone keeps its sentence, and a refused read of an output gives nothing\n\nThe chat that asks is told of a task's words only once it may read them. The\nnew tests build.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The chats a phone does not read are kept in a file of their own\n\nOn every platform, and written before anything is given that rests on it.\nA phone is shown a mask for the name and the branch of such a chat too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test that closes a chat says that it closes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A marked task's name is a mask in the chat that started it, and the marks' file follows no link\n\nThe two docs say it in the tiers' own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T12:43:12Z",
+          "tree_id": "360554fa74bc6e8512b96dc46a71242d06fe82a4",
+          "url": "https://github.com/purlis/purlis/commit/79d9116f8898f69fe030cfa950669a285b6865b6"
+        },
+        "date": 1798551714558,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3731545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.372, 0.372, 0.373, 0.380, 0.397 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.496454,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.403, 16.476, 16.496, 16.528, 16.666 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7054145,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.911, 101.331, 101.705, 102.279, 102.450 ms"
           }
         ]
       }
