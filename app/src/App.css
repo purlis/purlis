@@ -1449,8 +1449,6 @@ body {
   justify-content: flex-end;
   min-width: 0;
   overflow: hidden;
-  /* A way's ring is drawn inside its box: the path cuts whatever is past its words. */
-  --focus-ring-offset: var(--focus-ring-inset);
 }
 
 /* **While the keyboard is on a way in it, that way is on screen** (#10941, WCAG 2.4.7): the path

@@ -679,6 +679,13 @@
   margin-inline-end: 0;
 }
 
+/* **A way in the path has its ring inside it** (#10941): the path cuts whatever is past its words
+   (`App.css`, `.crumb-path`), which would cut a ring drawn outside. Here, after the button family,
+   whose ring it is. */
+.pane-crumbs .crumb-path > .crumb[data-focus-visible] {
+  outline-offset: var(--focus-ring-inset);
+}
+
 /* **An item of the line set aside** (`wholeWays.ts`, #3144): in the narrowest pane, once both
    ways to end the task are, the gauge, the harness's name and Brief give up the room they were
    cut to, the last first, so the state word stays whole. It keeps its place on the line at no
