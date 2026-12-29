@@ -281,3 +281,53 @@ fn on_a_runner_no_chat_of_any_harness_starts_without_the_sandbox() {
         None
     );
 }
+
+/// A start that runs `harness`, as far as its first message goes.
+fn a_start_of(harness: Option<Harness>) -> Ready {
+    Ready {
+        program: "the-harness".into(),
+        command: Vec::new(),
+        args: vec!["--session-id".into(), "one".into()],
+        env: Vec::new(),
+        cwd: None,
+        harness,
+        declared: None,
+        session: None,
+        how: Reopened::Fresh(crate::reopen::Fresh::NoConversationRecorded),
+        plugins: Default::default(),
+        sandbox: None,
+        unsandboxed: None,
+        floorless: None,
+        notices: Vec::new(),
+        agents_md: Vec::new(),
+        sign_in: None,
+        first_message: None,
+        for_a_runner: false,
+    }
+}
+
+#[test]
+fn every_harness_purlis_starts_takes_its_first_message_on_its_command_line() {
+    // So a home, which types nothing blind, can hand one to each of them (#10618).
+    for harness in Harness::ALL {
+        let told = a_start_of(Some(harness))
+            .told("Look at the failing test")
+            .unwrap_or_else(|_| panic!("{} has no route for one", harness.name()));
+        assert_eq!(told.args[..2], ["--session-id", "one"]);
+        assert_eq!(
+            told.args.last().map(String::as_str),
+            Some("Look at the failing test"),
+            "last on its line"
+        );
+        assert_eq!(
+            told.first_message.as_deref(),
+            Some("Look at the failing test")
+        );
+    }
+}
+
+#[test]
+fn a_start_with_no_route_for_a_first_message_is_given_back_as_it_was() {
+    let start = a_start_of(None);
+    assert_eq!(start.clone().told("Look at it"), Err(start));
+}

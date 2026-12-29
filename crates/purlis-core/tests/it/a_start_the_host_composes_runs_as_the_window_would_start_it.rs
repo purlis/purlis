@@ -2398,3 +2398,236 @@ fn a_chat_on_a_native_host_with_no_mise_is_told_and_uses_the_hosts_own_tools() {
     let node = fs::read_to_string(on_its_path(&launch, "node").join("node")).unwrap();
     assert!(node.contains("no mise"), "{node}");
 }
+
+/// The value of the key the profile `work` hands its program at its project's home.
+const THE_KEY: &str = "the-homes-key-for-this-test";
+
+/// A host that is the home of the project (#10618), beside what [`Host`] does.
+#[derive(Default)]
+struct Home(Host);
+
+impl Beside for Home {
+    fn confine(&self, plan: &ConfinePlan) -> Result<Confined, String> {
+        self.0.confine(plan)
+    }
+    fn record(&self, entry: serde_json::Value) -> Result<(), String> {
+        self.0.record(entry)
+    }
+    fn is_its_home(&self) -> bool {
+        true
+    }
+}
+
+/// A sandboxed start on a profile that signs in with the key `keys/work`, which a vault on this
+/// machine holds for `steward`.
+fn a_start_on_a_key(project: &Project) -> purlis_core::start::Ready {
+    let ctx = purlis_core::secrets::Ctx::new(project.root(), purlis_core::secrets::Env::of(&[]));
+    let file = ctx.vaults_dir().join("keys.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, serde_json::json!({ "work": THE_KEY }).to_string()).unwrap();
+    fs::create_dir_all(ctx.local_registry().parent().unwrap()).unwrap();
+    fs::write(
+        ctx.local_registry(),
+        serde_json::json!({"vaults": {"keys": {
+            "provider": "plain-file",
+            "persona": "steward",
+            "config": {"file": file.to_string_lossy()},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    signing_in_with(a_sandboxed_opencode_start(project), "vault:keys/work")
+}
+
+fn signing_in_with(ready: purlis_core::start::Ready, reference: &str) -> purlis_core::start::Ready {
+    purlis_core::start::Ready {
+        sign_in: Some(purlis_core::profilesignin::AtStart {
+            kind: purlis_core::harness_declaration::SignInKind::ApiKey,
+            billed_to: "work".to_owned(),
+            credentials: vec![(
+                "OPENAI_API_KEY".to_owned(),
+                purlis_core::profilesignin::Reference::parse(reference).unwrap(),
+            )],
+        }),
+        ..ready
+    }
+}
+
+fn spec_on_a_key(
+    project: &Project,
+    start: &StartProgram,
+    ready: purlis_core::start::Ready,
+    kit: &Kit,
+    host: &dyn Beside,
+) -> Result<purlis_core::session::Spec, String> {
+    hoststart::spec_ready(
+        &Starting {
+            root: project.root(),
+            number: 3,
+            start,
+            reporting: None,
+            started_by: "remote-link",
+            prompt_key: None,
+        },
+        ready,
+        purlis_core::engine::Size::MIN,
+        kit,
+        host,
+    )
+}
+
+/// Every file under `folder`, but the vault's own, with what is in it.
+fn written_under(folder: &Path) -> String {
+    let mut all = String::new();
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            all.push_str(&written_under(&path));
+        } else if !path.ends_with("keys.json") {
+            all.push_str(&String::from_utf8_lossy(
+                &fs::read(&path).unwrap_or_default(),
+            ));
+            all.push('\n');
+        }
+    }
+    all
+}
+
+/// Whether purlis noted that it read a profile's key for a start in the project.
+fn a_key_was_read(project: &Project) -> bool {
+    written_under(project.root()).contains(purlis_core::profilesignin::PROFILE_SIGN_IN)
+}
+
+/// **#10618: a chat its project's home starts is handed its profile's key**, in its program's
+/// environment alone: nothing its start writes, tells its host or leaves to be kept holds the
+/// value, and a screen of it is masked from before its program exists.
+#[test]
+fn a_home_hands_a_chats_program_its_profiles_key_and_keeps_it_nowhere() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let home = Home::default();
+
+    let spec = spec_on_a_key(
+        &project,
+        &asking(|_| {}),
+        a_start_on_a_key(&project),
+        &project.kit(),
+        &home,
+    )
+    .expect("composed");
+
+    let its = |env: &[(std::ffi::OsString, std::ffi::OsString)]| {
+        env.iter().filter(|(_, value)| value == THE_KEY).count()
+    };
+    assert_eq!(its(&spec.env), 1, "its program has it");
+    assert_eq!(its(spec.env_to_keep()), 0, "what is kept of it has not");
+    assert!(!format!("{spec:?}").contains(THE_KEY), "nor what shows it");
+    let recorded = serde_json::to_string(&*home.0.recorded.borrow()).unwrap();
+    assert!(!recorded.is_empty() && !recorded.contains(THE_KEY));
+    for folder in [project.root(), project.bin.path()] {
+        assert!(!written_under(folder).contains(THE_KEY), "a file holds it");
+    }
+    assert_eq!(
+        purlis_core::secrets::handedto::masked_for(
+            project.root(),
+            3,
+            "01J9CHAT000000000000000000",
+            &format!("key {THE_KEY}")
+        )
+        .as_deref(),
+        Some("key ‹secret: work›"),
+    );
+}
+
+/// A host that is not the project's home reads no key for a start, as before (#2036), and says
+/// where it is read.
+#[test]
+fn a_host_that_is_not_the_home_starts_no_chat_on_a_key_and_reads_none() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host::default();
+
+    let refused = spec_on_a_key(
+        &project,
+        &asking(|_| {}),
+        a_start_on_a_key(&project),
+        &project.kit(),
+        &host,
+    )
+    .unwrap_err();
+
+    assert_eq!(refused, hoststart::NOT_HANDED);
+    assert!(!a_key_was_read(&project));
+    assert!(host.recorded.borrow().is_empty());
+}
+
+/// The key is read last: a start anything else refuses reads none.
+#[test]
+fn a_start_a_home_refuses_for_another_reason_reads_no_key() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let plugin = project.root().join("tools/plugin");
+    fs::create_dir_all(&plugin).unwrap();
+    let kit = Kit {
+        plugin: Some(plugin),
+        ..project.kit()
+    };
+
+    spec_on_a_key(
+        &project,
+        &asking(|_| {}),
+        a_start_on_a_key(&project),
+        &kit,
+        &Home::default(),
+    )
+    .unwrap_err();
+
+    assert!(!a_key_was_read(&project));
+}
+
+/// A key that cannot be read starts nothing, and the refusal names the profile and the key.
+#[test]
+fn a_home_that_cannot_read_a_profiles_key_starts_nothing_and_names_both() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let home = Home::default();
+    let ready = signing_in_with(a_start_on_a_key(&project), "vault:keys/elsewhere");
+
+    let refused =
+        spec_on_a_key(&project, &asking(|_| {}), ready, &project.kit(), &home).unwrap_err();
+
+    for named in ["'work'", "'elsewhere'", "'keys'"] {
+        assert!(refused.contains(named), "{named}: {refused}");
+    }
+    let recorded = serde_json::to_string(&*home.0.recorded.borrow()).unwrap();
+    assert!(
+        !recorded.contains("run.started"),
+        "no run began: {recorded}"
+    );
+}
+
+/// A start that fails once its key is read says and leaves nothing of the value: here a chat with
+/// no id, whose key could not be named to mask it.
+#[test]
+fn a_start_that_fails_after_its_key_is_read_leaves_nothing_of_it() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let home = Home::default();
+
+    let refused = spec_on_a_key(
+        &project,
+        &asking(|start| start.program = None),
+        a_start_on_a_key(&project),
+        &project.kit(),
+        &home,
+    )
+    .unwrap_err();
+
+    assert!(a_key_was_read(&project), "the premise: it was read");
+    assert!(!refused.contains(THE_KEY), "{refused}");
+    let recorded = serde_json::to_string(&*home.0.recorded.borrow()).unwrap();
+    assert!(!recorded.contains(THE_KEY), "{recorded}");
+    for folder in [project.root(), project.bin.path()] {
+        assert!(!written_under(folder).contains(THE_KEY), "a file holds it");
+    }
+}

@@ -380,6 +380,14 @@ impl purlis_host::Homes for Homes {
         Ok(said(&one, HomeStands::Open))
     }
 
+    fn dealt(&self, path: &Path) -> Result<u32, String> {
+        crate::homenumbers::dealt_at_home(path)
+    }
+
+    fn deals(&self, path: &Path, number: u32) -> Result<(), String> {
+        crate::homenumbers::keep(path, number)
+    }
+
     fn leave(&self, path: &Path) -> Left {
         // One whose folder is gone, or is a link now, is taken off by the path it was kept by.
         let by_its_folder = projectgate::project_at(path).ok();

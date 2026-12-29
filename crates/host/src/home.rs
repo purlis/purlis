@@ -40,6 +40,12 @@ pub trait Homes: Send + Sync + 'static {
     /// first is neither kept nor opened, and says what is asked; `approving` is that ask's
     /// digest, sent back as the person's yes.
     fn open(&self, path: &Path, approving: Option<&str>) -> Result<AtHome, String>;
+    /// The highest number ever dealt in the project at `path`, by a window or a home, or why it
+    /// cannot be told, and then no chat starts in it. Reads the project's folder, so it blocks.
+    fn dealt(&self, path: &Path) -> Result<u32, String>;
+    /// Keeps `number` as dealt in the project at `path`, before the program it is for starts, or
+    /// says why it could not, and then that one does not start. Writes a file, so it blocks.
+    fn deals(&self, path: &Path, number: u32) -> Result<(), String>;
     /// This host is the home of the project at `path`, or that `path` is in, no more.
     fn leave(&self, path: &Path) -> Left;
 }

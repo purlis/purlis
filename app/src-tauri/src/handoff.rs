@@ -4812,28 +4812,22 @@ pub(crate) fn profile_for_a_phones_chat(
 }
 
 /// `ready` with `message` as the chat's first message, **by the route the harness it runs
-/// takes one** (`purlis_core::handoff::first_message_argv`): the harness is the one `profile`
+/// takes one** ([`purlis_core::start::Ready::told`]): the harness is the one `profile`
 /// names, whatever the asking chat runs, so nothing here knows which harness asked.
 ///
 /// Last on the line: a positional prompt is what nothing may come after, and the app's own
 /// hook arguments go in FRONT of these (`Chats::open_it`).
 pub(crate) fn told_first(
-    mut ready: purlis_core::start::Ready,
+    ready: purlis_core::start::Ready,
     profile: &str,
     message: &str,
 ) -> Result<purlis_core::start::Ready, String> {
-    let Some(first) = ready
-        .harness
-        .and_then(|harness| purlis_core::handoff::first_message_argv(harness.name(), message))
-    else {
-        return Err(format!(
+    ready.told(message).map_err(|_| {
+        format!(
             "profile '{profile}' runs a harness purlis has not measured the first message of, \
              so it cannot be started on the brief."
-        ));
-    };
-    ready.args.extend(first);
-    ready.first_message = Some(message.to_owned());
-    Ok(ready)
+        )
+    })
 }
 
 /// What a worktree task's record before its cut says besides who and where (#1472).

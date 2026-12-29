@@ -370,6 +370,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`app/spend/<chat>.limit.json` — when a chat's usage limit resets](#appspendchatlimitjson--when-a-chats-usage-limit-resets)
   - [`app/arrived/<chat>.json` — what can run later and has appeared in a chat's folders](#apparrivedchatjson--what-can-run-later-and-has-appeared-in-a-chats-folders)
   - [`app/chat-records/closed.json` — every chat that closed, by its number](#appchat-recordsclosedjson--every-chat-that-closed-by-its-number)
+  - [`app/chat-records/dealt.json` — the highest number the project's home dealt](#appchat-recordsdealtjson--the-highest-number-the-projects-home-dealt)
   - [`app/chat-screens/<ULID>.screen` — a dispatched task's last screen](#appchat-screensulidscreen--a-dispatched-tasks-last-screen)
   - [`app/chat-screens/.lock`](#appchat-screenslock)
   - [`app/hibernated-screens/<ULID>.screen` — a hibernated chat's kept screen](#apphibernated-screensulidscreen--a-hibernated-chats-kept-screen)
@@ -8044,7 +8045,7 @@ unread.
 | `chats[].renamed_from` | str | default `""` (absent) | the workspace `purlis workspace rename` moved this chat away from, where the rename left it with no conversation its harness can find (charter#367, D10). Claude Code keeps a conversation under the folder it ran in, so the rename clears such a chat's `resume` and writes this instead; a Codex or opencode chat keeps its `resume`. The next start is a new conversation whose pane says why, and the chat is written without this key from then on. Held to the workspace-name rule on the way in; anything else reads as absent |
 | `chats[].runs_on` | str | default `""` (absent) | where the chat's start chose to run it (#4536, the person's ruling of 2026-11-01): `"this-machine"`, or `"pool:<name>"` for a pool this machine keeps, chosen in Start chat's Runs on row for that start alone or asked by a dispatch's `--pool` / `--this-machine`. It decides before the workspace's and the project's own (`machine::Store::chat_place`), and a relaunch or a restart starts the chat there again, since its conversation is where it ran; a pool that is gone, stopped or not reached starts nothing and is never replaced by this machine unasked. Written only for a chat whose start chose; it is never a setting, and nothing else reads it. A dispatch's choice that matches where the levels put it is not kept, and a move of the chat's workspace takes the chat's choice with it, so the chat runs where its workspace now does. A word that is neither, or a name a pool could not have, reads as absent, and the chat follows the levels |
 | `chats[].number` | int | default `0` (not known) | the chat's display number in this plane (purlis#90): what `$CHARTER_CHAT` and `$CHARTER_SESSION_ID` carry, and what `.charter/sessions/<n>.*` and `handbacks/chat-<n>/` are keyed on. `0` is a record written before the field, whose chats are dealt numbers in order at the next launch. Unique in this plane on this machine only, and so never what a committed file or an event names a chat by ([ADR 0066](adr/0066-a-chat-is-a-ulid-a-run-is-a-stretch-of-its-conversation-and-a-device-is-random.md)) |
-| `dealt` | int | default `0` | the highest number this plane has dealt, open or closed, so none is dealt twice. Held at or above every `number` the record names, both ways. "Start fresh" keeps it. **A launch also holds it at or above every number [`app/chat-records/closed.json`](#appchat-recordsclosedjson--every-chat-that-closed-by-its-number) names** (#6740), each entry's `number` and its `earlier`, so a number a closed chat still answers to is not dealt again where this record was lost, reset or could not be read |
+| `dealt` | int | default `0` | the highest number this plane has dealt, open or closed, so none is dealt twice. Held at or above every `number` the record names, both ways. "Start fresh" keeps it. **A launch also holds it at or above every number [`app/chat-records/closed.json`](#appchat-recordsclosedjson--every-chat-that-closed-by-its-number) names** (#6740), each entry's `number` and its `earlier`, so a number a closed chat still answers to is not dealt again where this record was lost, reset or could not be read, and at or above the one in [`app/chat-records/dealt.json`](#appchat-recordsdealtjson--the-highest-number-the-projects-home-dealt) (#10618), so none the project's home dealt is dealt again either |
 | `chats[].id` | str | default `""` (absent) | the chat's id, a ULID minted by the app once per clone and device (V43), when it first starts the chat in that clone, and never changed there ([ADR 0066](adr/0066-a-chat-is-a-ulid-a-run-is-a-stretch-of-its-conversation-and-a-device-is-random.md), #834). What an event names the chat by, and what a session record, the audit and OTel will. Absent in a record written before it, and then minted at the launch that reads it, as `number` was. A chat put back, or started again in the place of one whose harness could not bring its conversation back (`lostOnResume`), keeps it |
 | `chats[].device` | str | default `""` (absent) | the chat's origin device: the device id, from the machine store, of the machine that minted `id`. Never a hostname. Absent where that machine had none (ADR 0031), which reads as `unknown` |
 | `chats[].sandbox` | str | default `""` (absent) | `"off"` where the chat's last run started without the sandbox in a project that has it on: a person's opt-out, or a system with no sandbox backend (ADR 0067 §7). A fact about the run that was, **never read as an opt-out**: a relaunch or a resume starts the chat sandboxed — the host then writes `trust.sandbox.on` for it — or refuses it where the sandbox cannot be applied (a Codex chat in a sandboxed project, a program the sandbox will not bind). The chat's session record says `sandbox: off` from it. `"none"` where the run started with no sandbox and no opt-out: the floor could not be applied here, a harness no sandbox is compiled for, or a shell. Also a fact about the run that was: what a command below that chat's program reads to know it is not in a sandboxed chat. Any other word reads as absent |
@@ -8908,6 +8909,25 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   ends or allows anything by it.
 - **Git:** gitignored (under `/.charter/`).
 - **Written by:** `crates/purlis-core/src/chatrecords.rs`.
+
+### `app/chat-records/dealt.json` — the highest number the project's home dealt
+- **What:** the highest chat number a session host has dealt in this project as its home, with
+  no window (#10618, ADR 0134), so a home that starts again deals none of them twice. A file of
+  its own because [`app/reopen.json`](#appreopenjson) is written whole by the window alone.
+- **Format:** JSON on one line, mode 0600, replaced whole through a temp file under the lock on
+  the folder that `closed.json` is written under: `{"version": 1, "dealt": <int>}`. `dealt` only
+  rises. At most 4 KiB is read.
+- **Status:** **internal** — **purlis only**. Written by the home before the program a number is
+  for starts: a number that cannot be kept starts nothing. The home deals above the highest of
+  this, `dealt` in `app/reopen.json` and the numbers `closed.json` names, read again at each
+  start, and **where any of the three is there and cannot be read it starts no chat** and names
+  the file. A window reads it as it opens the project, and passes over one it cannot read, with
+  a line in its log. Denied a sandboxed chat's reading and writing under every harness, as the
+  rest of the folder is. A write killed before its rename leaves its temp file, which the sweep
+  of `closed.json` removes.
+- **Tier:** Clone state — lost, a home may deal again a number that no other record names.
+- **Git:** gitignored (under `/.charter/`).
+- **Written by:** `crates/purlis-core/src/homenumbers.rs`.
 
 ### `app/chat-screens/<ULID>.screen` — a dispatched task's last screen
 - **What:** what a dispatched task's chat showed as it closed (#6214, parent #5820; the

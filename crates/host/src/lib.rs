@@ -128,7 +128,7 @@ pub use home::{Homes, Left};
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
     HeldToForget, Hosting, Looked, Older, Poke, ReachOf, RouteAgain, RouteDoor, RouteOpenedAgain,
-    Run, Running, Save, SavesNothing, Saving, Terminals, ToCompose, ToSave, Working,
+    Run, Running, Save, SavesNothing, Saving, THE_HOME, Terminals, ToCompose, ToSave, Working,
 };
 #[cfg(target_os = "linux")]
 pub use hosting::{Restarting, ToTakeOver};

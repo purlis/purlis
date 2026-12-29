@@ -1772,23 +1772,14 @@ impl Settled {
 }
 
 /// `ready` with `told` as the chat's first message where there is one, **by the route its
-/// harness takes one** (`purlis_core::handoff::first_message_argv`): last on the line, as a
+/// harness takes one** ([`purlis_core::start::Ready::told`]): last on the line, as a
 /// handoff's brief is, since nothing may come after a positional prompt. A harness purlis has
 /// not measured the first message of is started without it.
-fn told_first(
-    mut ready: purlis_core::start::Ready,
-    told: Option<&str>,
-) -> purlis_core::start::Ready {
-    if let Some((told, first)) = told.and_then(|told| {
-        ready
-            .harness
-            .and_then(|harness| purlis_core::handoff::first_message_argv(harness.name(), told))
-            .map(|first| (told, first))
-    }) {
-        ready.args.extend(first);
-        ready.first_message = Some(told.to_owned());
+fn told_first(ready: purlis_core::start::Ready, told: Option<&str>) -> purlis_core::start::Ready {
+    match told {
+        Some(told) => ready.told(told).unwrap_or_else(|without| without),
+        None => ready,
     }
-    ready
 }
 
 /// Why chat `session`, ended, cannot be resumed: it has no conversation (#5019).
@@ -6764,13 +6755,8 @@ impl Chats {
             });
         let handed =
             match sign_in.filter(|s| !reattaching && !on_the_runner && !s.credentials.is_empty()) {
-                Some(sign_in) => purlis_core::profilesignin::read(
-                    &purlis_core::secrets::Ctx::new(
-                        &self.project,
-                        purlis_core::secrets::Env::from_process(),
-                    )
-                    // The read is for the chat being started, though the environment is the app's.
-                    .for_a_chat(),
+                Some(sign_in) => purlis_core::profilesignin::read_for_a_start(
+                    &self.project,
                     runs_as.as_deref(),
                     &sign_in.credentials,
                     missing.as_ref(),

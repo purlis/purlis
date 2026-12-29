@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal};
 
-use super::{Held, HeldAt, Hosting, Saving, State};
+use super::{
+    Held, HeldAt, Hosting, Peer, Saving, State, held_at, link_of, no_such_project, not_started,
+};
 
 impl Held {
     /// Whether anything holds it: a link, or this host as its home. One held by neither is kept
@@ -344,6 +346,54 @@ impl Hosting {
         ended
     }
 
+    /// **What was dealt before in `project`, where this host is its home** (#10618): asked of the
+    /// project's own files before each number is dealt in it, as a window may have dealt some
+    /// since, and counted from here on. Answers the place, or `None` where only a window holds
+    /// it, which knows its numbers itself. Where they cannot be told, none is dealt.
+    pub(super) async fn knows_its_numbers(
+        &self,
+        project: &str,
+        asked: Option<&Peer>,
+    ) -> Result<Option<HeldAt>, Refusal> {
+        let at = {
+            let state = self.state();
+            let at = place_for(&state, project, asked)?;
+            if !is_home_at(&state, &at) {
+                return Ok(None);
+            }
+            at
+        };
+        let path = at.path.clone();
+        let dealt = self.of_its_numbers(move |homes| homes.dealt(&path)).await?;
+        let mut state = self.state();
+        let known = state.dealt.entry(at.clone()).or_default();
+        *known = (*known).max(dealt);
+        drop(state);
+        Ok(Some(at))
+    }
+
+    /// Keeps `number` as dealt at `home`, a place this host is the home of, or refuses what it
+    /// was dealt for.
+    pub(super) async fn keeps_its_number(&self, home: &HeldAt, number: u32) -> Result<(), Refusal> {
+        let path = home.path.clone();
+        self.of_its_numbers(move |homes| homes.deals(&path, number))
+            .await
+    }
+
+    async fn of_its_numbers<T: Send + 'static>(
+        &self,
+        asks: impl FnOnce(&dyn crate::Homes) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
+            return Err(not_started(
+                "this session host is the home of no project".into(),
+            ));
+        };
+        off_the_runtime(move || asks(homes.as_ref()))
+            .await
+            .map_err(|refused| not_started(refused.why))
+    }
+
     /// The projects this host is the home of, each as it stands: open where it is held here now.
     pub(super) async fn home_projects(&self) -> Result<Answer, Refusal> {
         let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
@@ -394,6 +444,47 @@ impl Hosting {
         }
         off_the_runtime(move || asks(homes.as_ref(), &path)).await
     }
+}
+
+pub(super) fn is_home_at(state: &State, at: &HeldAt) -> bool {
+    state.projects.get(at).is_some_and(|held| held.home)
+}
+
+/// Where `project` is for a start `asked` for over a link, or, with none, for this host as its
+/// home: only where it is that.
+pub(super) fn place_for(
+    state: &State,
+    project: &str,
+    asked: Option<&Peer>,
+) -> Result<HeldAt, Refusal> {
+    if let Some(peer) = asked {
+        return held_at(state, project, link_of(peer));
+    }
+    let mut homes = state
+        .projects
+        .iter()
+        .filter(|(at, held)| at.project == project && held.home);
+    match (homes.next(), homes.next()) {
+        (Some((at, _)), None) => Ok(at.clone()),
+        // At two folders it is not guessed at, as for a link that holds neither.
+        _ => Err(no_such_project(project)),
+    }
+}
+
+/// Whether the numbers at `at` may be dealt from: this host is not its home, or read what was
+/// dealt there before, as `known` says. It may have become its home since it looked.
+pub(super) fn still_knows_its_numbers(
+    state: &State,
+    at: &HeldAt,
+    known: Option<&HeldAt>,
+) -> Result<(), Refusal> {
+    if !is_home_at(state, at) || known == Some(at) {
+        return Ok(());
+    }
+    Err(not_started(format!(
+        "this session host became the home of project {} as this was asked: ask again",
+        at.project
+    )))
 }
 
 fn refused(why: String) -> Refusal {

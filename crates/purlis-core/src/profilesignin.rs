@@ -257,6 +257,18 @@ impl std::fmt::Debug for Handed {
     }
 }
 
+/// [`read`] as a chat starts in the project at `root`: for that chat, though the environment is
+/// that of the process starting it.
+pub fn read_for_a_start(
+    root: &std::path::Path,
+    persona: Option<&str>,
+    credentials: &[(String, Reference)],
+    missing: Option<&crate::secrets::brokered::Missing<'_>>,
+) -> Result<Handed, String> {
+    let ctx = crate::secrets::Ctx::new(root, crate::secrets::Env::from_process()).for_a_chat();
+    read(&ctx, persona, credentials, missing)
+}
+
 /// **Reads each credential a chat's profile names**, from the vaults of the project `ctx` is
 /// for, as the chat starts. A vault opens only as it opens to the chat's `persona` today
 /// ([`crate::secrets::brokered::authorise`]: tagged for it, or allowed for it on this machine),

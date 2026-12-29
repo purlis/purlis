@@ -451,6 +451,33 @@ pub fn every_strictly(root: &Path) -> Option<Vec<ChatRecord>> {
     }
 }
 
+/// [`highest_number`], or why it cannot be told: the file is there and is not one this purlis
+/// writes, or holds an entry whose numbers do not read. An entry left out of [`every`] for
+/// anything else counts all the same: its number was dealt.
+pub fn highest_number_or_refusal(root: &Path) -> std::io::Result<u32> {
+    let unread = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned());
+    #[derive(serde::Deserialize)]
+    struct Numbers {
+        number: u32,
+        #[serde(default)]
+        earlier: Vec<u32>,
+    }
+    let entries = match read_values(root) {
+        Read::Foreign => return Err(unread("it is not a file this build of purlis wrote")),
+        read => read.entries(),
+    };
+    let mut highest = 0;
+    for entry in entries {
+        let one: Numbers = serde_json::from_value(entry)
+            .map_err(|_| unread("a chat in it has no number that can be read"))?;
+        highest = one
+            .earlier
+            .into_iter()
+            .fold(highest.max(one.number), u32::max);
+    }
+    Ok(highest)
+}
+
 /// **The highest number a closed chat in the project at `root` answers to** (#6740): the one it
 /// closed under or one it had before a restart, or 0 where none closed. A launch holds the
 /// counter of numbers dealt (`reopen::Record::dealt`) at or above it, so a number a closed
@@ -508,7 +535,7 @@ fn write_all(root: &Path, chats: impl Iterator<Item = serde_json::Value>) -> std
 }
 
 /// The folder made, the person's alone, and locked while the caller changes the file.
-fn locked(root: &Path) -> std::io::Result<crate::rewrite::Lock> {
+pub(crate) fn locked(root: &Path) -> std::io::Result<crate::rewrite::Lock> {
     let dir = dir(root);
     crate::rewrite::create_dir_all(&dir)?;
     #[cfg(unix)]
@@ -626,7 +653,8 @@ pub fn sweep(root: &Path, now: SystemTime) -> usize {
     }
 }
 
-/// Removes what a write of [`FILE_NAME`] killed before its rename left in the folder: the temp
+/// Removes what a write of [`FILE_NAME`], or of the home's numbers beside it
+/// ([`crate::homenumbers`]), killed before its rename left in the folder: the temp
 /// file [`crate::rewrite::replace`] writes, `.purlis-generated.closed.json.<pid>.<tag>.tmp` (or
 /// an older build's prefix), which holds chats' titles and nothing else ever removes. Called
 /// under the folder's lock, which every write holds; as that lock may not have been taken, only
@@ -656,9 +684,13 @@ fn remove_left_behind(root: &Path) {
     }
 }
 
-/// Whether `name` is a temp file a write of [`FILE_NAME`] leaves when it is cut short.
+/// Whether `name` is a temp file a write of [`FILE_NAME`], or of the home's numbers, leaves when
+/// it is cut short.
 fn left_behind(name: &str) -> bool {
-    crate::rewrite::temp_of(name).and_then(|temp| temp.of) == Some(FILE_NAME)
+    matches!(
+        crate::rewrite::temp_of(name).and_then(|temp| temp.of),
+        Some(FILE_NAME | crate::homenumbers::FILE_NAME)
+    )
 }
 
 /// Whether `chat` is [`crate::retention::KEEP_FOR`] or more old at `now`, or ended after `now`.

@@ -1641,13 +1641,14 @@ impl purlis_host::Compose for Composes {
                 start: starting.start,
                 reporting: starting.reporting,
                 prompt_key: starting.prompt_key,
-                started_by: starting.started_by.word(),
+                started_by: starting.started_by,
             },
             starting.size,
             &self.kit,
             &ToTheHost {
                 host: beside,
                 native: self.native,
+                at_home: starting.at_home,
                 // A chat's router extension, asked at its start with this program's own
                 // executor (SK-15b).
                 router: std::sync::Arc::new(
@@ -1719,6 +1720,7 @@ struct ToTheHost<'a> {
     host: &'a dyn purlis_host::Beside,
     router: std::sync::Arc<dyn purlis_core::skills::router::AskRouter>,
     native: bool,
+    at_home: bool,
 }
 
 #[cfg(unix)]
@@ -1763,6 +1765,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// This machine, whose mise installs what a chat's project declares (#10270).
     fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
         self.native.then(purlis_core::sandbox::Machine::this)
+    }
+
+    /// Whether `purlis serve` is the home of the chat's project (#10618).
+    fn is_its_home(&self) -> bool {
+        self.at_home
     }
 
     /// Its doors, held with its confinement (#8734).

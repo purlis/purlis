@@ -135,6 +135,10 @@ struct Echo {
     ended: Arc<Mutex<Vec<u32>>>,
 }
 
+/// The run of a chat this host composes on a profile's key, and the key's value.
+const ON_A_KEY: &str = "run-on-a-key";
+const THE_KEY: &str = "the-key-of-this-test";
+
 /// The run of a chat this host composes with a confinement, and with something held beside it, as
 /// a chat's forge route is.
 const HOLDING: &str = "run-holding";
@@ -150,7 +154,15 @@ impl Compose for Echo {
                 ..a_plan()
             })?;
         }
-        Ok(Spec::new("/bin/echo", starting.size))
+        let mut spec = Spec::new("/bin/echo", starting.size);
+        if starting.start.run.as_deref() == Some(ON_A_KEY) {
+            let its_own = ("ITS_ROUTE".into(), "its-route".into());
+            spec.cwd = Some(starting.project_path.to_owned());
+            spec.env_kept = Some(vec![its_own]);
+            spec.env = spec.env_to_keep().to_vec();
+            spec.env.push(("ITS_KEY".into(), THE_KEY.into()));
+        }
+        Ok(spec)
     }
 
     fn opens_its_route_again(&self, again: RouteAgain<'_>) -> RouteOpenedAgain {
@@ -265,6 +277,10 @@ impl Channel for Hooks {
 
     fn bind(&self, _number: u32, _pid: u32) {}
     fn ended(&self, _number: u32, _pid: u32) {}
+
+    fn commits_in(&self, chat: &purlis_host::InABranchFolder<'_>) {
+        self.say(format!("{} commits with {:?}", chat.number, chat.env));
+    }
 
     fn forget(&self, number: u32) {
         self.say(format!("{number} is forgotten"));
@@ -1244,4 +1260,43 @@ async fn what_was_kept_of_a_program_no_record_names_is_let_go_of() {
 
     assert_eq!(service.store.names(), [""; 0]);
     assert!(next.runs.taken_over().is_empty());
+}
+
+/// #10618: the value of a key its profile hands a chat is its program's alone. What is kept for
+/// the next host, and what the project's hooks are told, have the rest of its environment.
+#[tokio::test]
+async fn a_key_a_chat_was_started_with_is_not_kept_for_the_next_host() {
+    let service = Service::new();
+    let host = service.host();
+    let window = service.window(&host).await;
+    window
+        .start_program(StartProgram {
+            branch_folder: Some(session::BranchFolder {
+                repo: "repo".into(),
+                piece: "piece".into(),
+                branch: "a-branch".into(),
+                name: None,
+                email: None,
+                origin: None,
+                base: None,
+            }),
+            workspace: Some("alpha".into()),
+            ..a_chat(ON_A_KEY)
+        })
+        .await
+        .expect("started");
+
+    let mut kept = String::new();
+    for one in service.store.0.lock().unwrap().values() {
+        let mut file = std::fs::File::from(one.try_clone().unwrap());
+        let mut whole = Vec::new();
+        if file.rewind().is_ok() && file.read_to_end(&mut whole).is_ok() {
+            kept.push_str(&String::from_utf8_lossy(&whole));
+        }
+    }
+    let said = host.hooks.said().join("\n");
+    for held in [&kept, &said] {
+        assert!(held.contains("its-route"), "the premise: {held}");
+        assert!(!held.contains(THE_KEY), "it holds the key: {held}");
+    }
 }
