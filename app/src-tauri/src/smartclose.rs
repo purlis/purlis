@@ -1070,7 +1070,8 @@ pub fn saved(held: &Held, saved: &SessionSaved) {
 
 /// Closes chat `session`, whose pass has been let go of, on its record, and tells the window.
 fn close_on_its_record(held: &Held, session: u32, record: Option<SavedRecord>) {
-    if let Err(why) = held.close_chat(session) {
+    // The person's close, so the chat above a task that waits on its request is told of it.
+    if let Err(why) = held.close_chat_by_the_person(session) {
         tracing::warn!(
             "purlis: chat {session} wrote its session record and did not close cleanly ({why})"
         );
