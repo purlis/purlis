@@ -186,3 +186,86 @@ async fn the_desktops_own_host_is_given_the_decider() {
     let holds: HomeHolds = serde_json::from_value(holds).expect("this host decides");
     assert_eq!(holds, HomeHolds::default());
 }
+
+/// What the home settled is the window's once it was taken over here, and the home is told so by
+/// its id: never of a chat that has the number alone.
+#[cfg(unix)]
+#[test]
+fn the_home_is_told_which_of_what_it_settled_this_window_took_over() {
+    use purlis_core::decider::{Settled, WroteRecord};
+
+    let (_dir, _planes, held, session) = a_held_chat();
+    let its = held.chats().id_of(session);
+    let another = Some("another chat".to_owned());
+    let wrote = |settlement: &str, id: &Option<String>| WroteRecord {
+        settlement: settlement.to_owned(),
+        chat: session,
+        id: id.clone(),
+        path: "workspaces/none/record.md".to_owned(),
+        smart_closing: false,
+    };
+    let settled = |settlement: &str, id: &Option<String>| Settled {
+        chat: session,
+        id: id.clone(),
+        settlement: settlement.to_owned(),
+        owes: purlis_core::reopen::Owed::Sent,
+    };
+    let holds = HomeHolds {
+        wrote: vec![wrote("wrote-its", &its), wrote("wrote-another", &another)],
+        settled: vec![settled("its", &its), settled("another", &another)],
+        ..HomeHolds::default()
+    };
+    let tellings = Arc::new(Mutex::new(Vec::<Telling>::new()));
+    let home = HomeTold::default();
+    home.tell_through(Arc::new({
+        let tellings = Arc::clone(&tellings);
+        move |telling| {
+            let mut tellings = tellings.lock().unwrap();
+            tellings.push(telling);
+            // The second is lost: the window says it again.
+            match tellings.len() {
+                1 => Ok(holds.clone()),
+                2 => Err("its link ended".to_owned()),
+                _ => Ok(HomeHolds::default()),
+            }
+        }
+    }));
+    let mut said = Said::default();
+    assert!(home.tell(&held, &mut said));
+    assert!(!home.tell(&held, &mut said));
+    assert!(home.tell(&held, &mut said));
+    home.tell(&held, &mut said);
+
+    let tellings = tellings.lock().unwrap();
+    assert!(tellings[0].knows.is_empty());
+    assert_eq!(tellings[1].knows, ["its", "wrote-its"]);
+    assert_eq!(tellings[2].knows, ["its", "wrote-its"]);
+    assert!(tellings.iter().skip(3).all(|one| one.knows.is_empty()));
+    held.chats().end_all();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_window_told_that_a_record_is_being_written_tells_every_chat_again() {
+    let (_dir, _planes, held, _session) = a_held_chat();
+    let whole = Arc::new(Mutex::new(Vec::new()));
+    let home = HomeTold::default();
+    home.tell_through(Arc::new({
+        let whole = Arc::clone(&whole);
+        move |telling: Telling| {
+            let mut whole = whole.lock().unwrap();
+            whole.push(telling.whole);
+            Ok(HomeHolds {
+                writing: whole.len() == 1,
+                ..HomeHolds::default()
+            })
+        }
+    }));
+    let mut said = Said::default();
+
+    assert!(!home.tell(&held, &mut said), "it is told again in a moment");
+    assert!(home.tell(&held, &mut said));
+
+    assert_eq!(*whole.lock().unwrap(), [true, true]);
+    held.chats().end_all();
+}

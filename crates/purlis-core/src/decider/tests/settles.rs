@@ -29,6 +29,7 @@ fn a_task(report: Owed) -> ChatFacts {
             policy: None,
         }),
         settles_here: true,
+        records_here: true,
         ..a_chat(TASK)
     }
 }
@@ -270,14 +271,192 @@ fn a_window_that_comes_back_is_told_what_was_settled_until_it_knows() {
         (TASK, Owed::Sent)
     );
 
-    let known = Telling {
-        chats: vec![a_task(Owed::Sent)],
-        ..Telling::default()
-    };
-    assert_eq!(tell(&*home, known).settled, []);
+    // A window that says the task owes what it owes since has not said that it knows why.
+    let after = whole(vec![a_chat(ASKER), a_task(Owed::Sent)]);
+    assert_eq!(tell(&*home, after.clone()).settled, holds.settled);
+
+    knows(&*home, &holds.settled[0].settlement);
     // The person took it up again: what was settled before says nothing of that.
+    assert_eq!(tell(&*home, after).settled, []);
     let again = tell(&*home, whole(vec![a_chat(ASKER), a_task(Owed::Again)]));
     assert_eq!(again.settled, []);
+}
+
+/// The window says that it knows what was settled as `settlement`.
+fn knows(home: &dyn purlis_host::Decider, settlement: &str) {
+    let telling = Telling {
+        knows: vec![settlement.to_owned()],
+        ..Telling::default()
+    };
+    assert_eq!(tell(home, telling), HomeHolds::default());
+}
+
+#[test]
+fn a_report_that_leaves_a_task_owing_what_it_owed_is_told_of_as_any_other() {
+    use crate::dispatchrecord::waiting_fixture::WAITING;
+
+    // Blocked before, and blocked again with no window there.
+    let blocked = plane(OPEN);
+    its_record(blocked.path());
+    let home = a_home(blocked.path(), vec![a_chat(ASKER), a_task(Owed::Due)]);
+    reports(&*home, Outcome::Blocked);
+    let every = whole(vec![a_chat(ASKER), a_task(Owed::Again)]);
+    let first = tell(&*home, every.clone()).settled;
+    knows(&*home, &first[0].settlement);
+    assert!(!refused(reports(&*home, Outcome::Blocked)));
+
+    let second = tell(&*home, every).settled;
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0].settlement, first[0].settlement);
+
+    // A task that waits on its request goes on waiting, whatever it reports.
+    let waiting = plane(OPEN);
+    its_record(waiting.path());
+    let every = whole(vec![a_chat(ASKER), a_task(WAITING)]);
+    let home = a_home(waiting.path(), every.chats.clone());
+    assert!(!refused(reports(&*home, Outcome::Done)));
+
+    let settled = tell(&*home, every).settled;
+    assert_eq!(settled.len(), 1);
+    assert_eq!(settled[0].owes, WAITING);
+}
+
+#[test]
+fn what_was_settled_of_a_chat_is_told_of_no_other_chat_with_its_number() {
+    let plane = plane(OPEN);
+    std::fs::create_dir_all(plane.path().join("workspaces/site")).expect("the workspace");
+    its_record(plane.path());
+    let home = a_home(plane.path(), vec![a_chat(ASKER), a_task(Owed::Due)]);
+    on(&*home, 1, &recording()).expect("a record");
+    reports(&*home, Outcome::Done);
+
+    let another = ChatFacts {
+        id: Some("20261226-999999-ffff".to_owned()),
+        ..a_task(Owed::Due)
+    };
+    let holds = tell(&*home, whole(vec![a_chat(ASKER), another]));
+    assert_eq!((holds.settled, holds.wrote), (Vec::new(), Vec::new()));
+
+    let holds = tell(&*home, whole(vec![a_chat(ASKER), a_task(Owed::Due)]));
+    assert_eq!((holds.settled.len(), holds.wrote.len()), (1, 1));
+}
+
+#[test]
+fn a_window_that_arrives_while_a_report_is_settled_waits_and_is_told_of_it() {
+    let plane = plane(OPEN);
+    its_record(plane.path());
+    let home = Arc::new(Home::of(plane.path()));
+    let chats = vec![a_chat(ASKER), a_task(Owed::Due)];
+    home.keep(1, whole(chats.clone())).expect("kept");
+    let Some(Answer::Ticket { ticket }) =
+        home.settles(&Ask::Ticket { chat: TASK }, 1, &Board::default)
+    else {
+        panic!("no ticket");
+    };
+    let (took, taken) = std::sync::mpsc::channel();
+    let arrives = std::cell::Cell::new(Some(took));
+    // The board is read in the middle of it: whether the chat that asked still runs.
+    let board = || {
+        if let Some(took) = arrives.take() {
+            let home = Arc::clone(&home);
+            std::thread::spawn(move || {
+                home.held_by(2);
+                let _ = took.send(());
+            });
+            let meanwhile = taken.recv_timeout(std::time::Duration::from_millis(100));
+            assert!(meanwhile.is_err(), "the window took it in the middle");
+        }
+        Board::default()
+    };
+
+    let answer = home.settles(&reporting(&ticket, Outcome::Done), 1, &board);
+
+    assert!(
+        matches!(answer, Some(Answer::Reported { .. })),
+        "{answer:?}"
+    );
+    taken
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the window has the project");
+    let again = reporting(&ticket, Outcome::Done);
+    assert_eq!(
+        home.settles(&again, 1, &Board::default),
+        None,
+        "the window's"
+    );
+    assert_eq!(home.keep(2, whole(chats)).expect("kept").settled.len(), 1);
+}
+
+#[test]
+fn a_window_takes_the_project_while_a_record_is_written_and_is_told_to_ask_again() {
+    let plane = plane(OPEN);
+    let home = Home::of(plane.path());
+    let chats = vec![a_task(Owed::Due)];
+    home.keep(1, whole(chats.clone())).expect("kept");
+    lock(&home.holds).writing = 1;
+
+    // It waits for no git.
+    home.held_by(2);
+
+    assert!(home.keep(2, whole(chats.clone())).expect("kept").writing);
+    lock(&home.holds).writing = 0;
+    assert!(!home.keep(2, whole(chats)).expect("kept").writing);
+}
+
+#[test]
+fn a_chats_question_is_answered_while_the_records_of_what_was_settled_are_read() {
+    let plane = plane(OPEN);
+    let home = Arc::new(Home::of(plane.path()));
+    home.keep(1, whole(vec![a_chat(ASKER)])).expect("kept");
+    // Held where those records are read.
+    let reading = lock(&home.told_settled);
+    let telling = std::thread::spawn({
+        let home = Arc::clone(&home);
+        move || home.keep(1, whole(vec![a_chat(ASKER)]))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let (say, said) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let home = Arc::clone(&home);
+        move || say.send(home.held(ASKER).is_some())
+    });
+
+    let known = said.recv_timeout(std::time::Duration::from_secs(10));
+
+    drop(reading);
+    assert_eq!(known, Ok(true));
+    telling.join().expect("told").expect("kept");
+}
+
+#[test]
+fn a_report_settled_at_home_says_the_person_typed_in_the_tasks_pane() {
+    let plane = plane(OPEN);
+    its_record(plane.path());
+    let stepped_in = ChatFacts {
+        stepped_in: true,
+        ..a_task(Owed::Due)
+    };
+    let home = a_home(plane.path(), vec![a_chat(ASKER), stepped_in]);
+
+    reports(&*home, Outcome::Done);
+
+    let read = handback::take(plane.path(), For::Chat(ASKER));
+    assert!(read[0].task.as_ref().is_some_and(|task| task.stepped_in));
+}
+
+#[test]
+fn a_record_is_written_at_home_only_for_a_window_that_takes_it_over() {
+    let plane = plane(OPEN);
+    std::fs::create_dir_all(plane.path().join("workspaces/site")).expect("the workspace");
+    // As a window of 1.130 tells of it.
+    let not_here = ChatFacts {
+        records_here: false,
+        smart_closing: true,
+        ..a_task(Owed::Due)
+    };
+    let home = a_home(plane.path(), vec![a_chat(ASKER), not_here]);
+
+    assert_eq!(on(&*home, 1, &recording()), None);
 }
 
 #[test]
@@ -429,7 +608,7 @@ fn a_task_that_says_the_same_twice_is_read_twice() {
 }
 
 #[test]
-fn a_window_that_comes_back_is_told_once_of_a_record_written_at_home() {
+fn a_window_that_comes_back_is_told_of_a_record_written_at_home_until_it_knows() {
     let plane = plane(OPEN);
     std::fs::create_dir_all(plane.path().join("workspaces/site")).expect("the workspace");
     let closing = ChatFacts {
@@ -447,5 +626,9 @@ fn a_window_that_comes_back_is_told_once_of_a_record_written_at_home() {
     assert_eq!(wrote.len(), 1);
     assert_eq!((wrote[0].chat, &wrote[0].path), (TASK, &record));
     assert!(wrote[0].smart_closing);
+    // The answer may not have reached it: its link ended, and it takes the project again.
+    assert_eq!(tell(&*home, every.clone()).wrote, wrote);
+
+    knows(&*home, &wrote[0].settlement);
     assert_eq!(tell(&*home, every).wrote, []);
 }

@@ -38,6 +38,10 @@ pub struct Telling {
     /// acceptance is sealed with may be a new one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accepted: bool,
+    /// **What this window has taken over of what the home settled**, by the id each was told
+    /// under ([`Settled::settlement`], [`WroteRecord::settlement`]). The home tells each until then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knows: Vec<String>,
 }
 
 /// **What the home holds that the window should too**: each chat it was told is attended that it
@@ -46,12 +50,16 @@ pub struct Telling {
 pub struct HomeHolds {
     #[serde(default)]
     pub unattended: Vec<(u32, Option<String>)>,
-    /// Each report the home settled that the window says is still owed.
+    /// Each report the home settled that no window has said it knows ([`Telling::knows`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settled: Vec<Settled>,
-    /// Each session record the home wrote since a window last told it every chat.
+    /// Each session record the home wrote that no window has said it knows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wrote: Vec<WroteRecord>,
+    /// A session record is still being written here, begun before a window was there: this window
+    /// tells every chat again in a moment, and is told of it then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writing: bool,
 }
 
 /// What a home holds of one project, in memory while the host holds the project.
@@ -75,8 +83,10 @@ pub(super) struct Holds {
     early: HashMap<u32, Vec<Lowers>>,
     /// Each link that holds the project now.
     pub(super) links: BTreeSet<u64>,
-    /// The session records written here since a window last told every chat.
+    /// The session records written here that no window has said it knows.
     pub(super) wrote: Vec<WroteRecord>,
+    /// How many session records are being written here now.
+    pub(super) writing: usize,
     /// The link whose window told the facts in use.
     by: Option<u64>,
 }
@@ -99,15 +109,15 @@ pub struct Home {
     pub(super) holds: Mutex<Holds>,
     running: Mutex<Running>,
     drawing: Mutex<Drawing>,
-    /// Held while a report or a session record is settled here, and while a window takes the
-    /// project: so what is settled is settled by one of them.
+    /// Held while a report is settled here or a session record is begun, and while a window takes
+    /// the project: so what is settled is settled by one of them.
     pub(super) settling: Mutex<()>,
     /// The tickets this home minted, which it alone takes.
     pub(super) tickets: Tickets,
     /// How many session records each chat asked for here.
     pub(super) records: Records,
-    /// The chats whose settled report the window was told of, and has not said it knows.
-    pub(super) unknown: Mutex<BTreeSet<u32>>,
+    /// What of the settled reports the window there was told.
+    pub(super) told_settled: Mutex<ToldSettled>,
 }
 
 impl Home {
@@ -121,7 +131,7 @@ impl Home {
             settling: Mutex::default(),
             tickets: Tickets::default(),
             records: Records::default(),
-            unknown: Mutex::default(),
+            told_settled: Mutex::default(),
         }
     }
 
@@ -140,21 +150,21 @@ impl Home {
         if telling.accepted {
             crate::secrets::seal::read_the_key_again();
         }
+        lock(&self.holds).takes_from(link, telling.whole)?;
+        // Read and written on disk, so with nothing held that a question waits on.
+        let settled = self.settled_of(&telling.chats, telling.whole, &telling.knows);
         let mut holds = lock(&self.holds);
-        let mut lower = HomeHolds::default();
-        if !holds.links.is_empty() && !holds.links.contains(&link) {
-            return Err("this link holds the project no more".to_owned());
-        }
-        if !telling.whole && holds.by != Some(link) {
-            return Err(
-                "the home has not every chat of this window's, so it takes no change of one alone"
-                    .to_owned(),
-            );
-        }
-        lower.settled = self.settled_of(&telling.chats, telling.whole);
-        if telling.whole {
-            lower.wrote = std::mem::take(&mut holds.wrote);
-        }
+        // Another window may have taken the project meanwhile.
+        holds.takes_from(link, telling.whole)?;
+        holds
+            .wrote
+            .retain(|one| !telling.knows.contains(&one.settlement));
+        let mut lower = HomeHolds {
+            settled,
+            wrote: holds.wrote_of(&telling.chats),
+            writing: holds.writing > 0,
+            ..HomeHolds::default()
+        };
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
         holds.by = Some(link);
         if telling.whole {
@@ -308,6 +318,30 @@ impl Home {
 }
 
 impl Holds {
+    /// Whether a telling of `link`'s is taken, of every chat where `whole`, or why it is not.
+    fn takes_from(&self, link: u64, whole: bool) -> Result<(), String> {
+        if !self.links.is_empty() && !self.links.contains(&link) {
+            return Err("this link holds the project no more".to_owned());
+        }
+        if !whole && self.by != Some(link) {
+            return Err(
+                "the home has not every chat of this window's, so it takes no change of one alone"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// The session records written here for `chats`: each by its number and its lasting id.
+    fn wrote_of(&self, chats: &[ChatFacts]) -> Vec<WroteRecord> {
+        let its = |wrote: &WroteRecord| {
+            chats
+                .iter()
+                .any(|one| one.chat == wrote.chat && one.id == wrote.id)
+        };
+        self.wrote.iter().filter(|one| its(one)).cloned().collect()
+    }
+
     /// **Puts aside what a window told, where it holds the project no more and another does**: it
     /// may be out of date, and only the window that is there can say.
     fn left_behind(&mut self) {
@@ -353,6 +387,9 @@ impl Holds {
             one.chat != chat || another
         });
         self.early.remove(&chat);
+        if let Some(id) = open {
+            self.wrote.retain(|one| one.chat != chat || one.id != id);
+        }
         self.forget(chat);
     }
 

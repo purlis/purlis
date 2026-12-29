@@ -3189,7 +3189,11 @@ fn settled_at_its_home(
         held.root(),
         &record.id,
         dispatchrecord::AtHome {
-            lands: purlis_core::taskreport::Lands::AsItsEnd,
+            lands: if owes.request().is_some() {
+                purlis_core::taskreport::Lands::WhileItWaits
+            } else {
+                purlis_core::taskreport::Lands::AsItsEnd
+            },
             ending: dispatchrecord::ended_reporting(
                 &record,
                 outcome,
@@ -3241,6 +3245,94 @@ fn a_blocked_report_its_home_handed_to_the_chat_that_asked_asks_nothing_of_the_p
 
     assert!(held.hooks().board().needs_of(task).is_empty());
     assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
+/// #2226: the fix it was told is reported on, so its next turn's end asks it for nothing, and
+/// makes no second report of its last message. The chat that asked is told as of any report.
+#[test]
+fn a_waiting_task_that_reported_a_fix_to_its_home_is_asked_for_no_other_report_of_it() {
+    use purlis_core::dispatchrecord::{Outcome, waiting_fixture::WAITING};
+
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    asks(&held, &id, asking, tell(task, "The build is red."));
+    held.tasks().ledger().turn_began(task);
+    let from = held.chats().handed_from(task).expect("a task");
+    assert!(held.tasks().ledger().owes_for_a_fix(task, &from, true));
+
+    settled_at_its_home(&held, task, Outcome::Blocked, WAITING, false);
+
+    assert!(!held.tasks().ledger().owes_for_a_fix(task, &from, true));
+    assert!(record_of(&held, task).running(), "it goes on waiting");
+    let failed = held.hooks().board().failed_tasks(asking);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+}
+
+#[test]
+fn a_task_the_person_started_that_its_home_handed_over_is_flagged_and_asks_nothing_of_them() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let theirs = ask_from_the_tab(&held, &id, steward, "devops", "check prod")
+        .expect("the person's ask starts")
+        .session;
+
+    settled_at_its_home(
+        &held,
+        theirs,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        false,
+    );
+
+    let failed = held.hooks().board().failed_tasks(steward);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(held.hooks().board().needs_of(theirs).is_empty());
+}
+
+/// The home settles nothing of a chat being stopped or cancelled, so it hears of each press.
+#[test]
+fn the_home_is_told_as_a_task_is_stopped_and_as_one_is_cancelled() {
+    for stopped in [true, false] {
+        let (_plane, _planes, id, held, asking, task) = a_dispatched_task();
+        let here = Arc::new(Mutex::new(None));
+        held.hooks().home().tell_through(Arc::new({
+            let here = Arc::clone(&here);
+            move |telling: purlis_core::decider::Telling| {
+                if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
+                    *here.lock().unwrap() = Some(one.settles_here);
+                }
+                Ok(purlis_core::decider::HomeHolds::default())
+            }
+        }));
+        let comes_to = |wanted: bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while *here.lock().unwrap() != Some(wanted) {
+                assert!(std::time::Instant::now() < until, "stopped: {stopped}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        comes_to(true);
+
+        if stopped {
+            // Recorded, and nothing of it carried out yet.
+            crate::stopping::record_in_a_test(
+                &held,
+                task,
+                crate::stopping::Way::Report,
+                false,
+                || (),
+            )
+            .expect("a stop");
+        } else {
+            asks(&held, &id, asking, What::Cancel { of: task });
+        }
+
+        comes_to(false);
+    }
 }
 
 // ----- stopped by the person (#1448) -----

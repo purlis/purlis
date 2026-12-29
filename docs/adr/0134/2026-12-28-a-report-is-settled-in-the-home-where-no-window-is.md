@@ -11,8 +11,11 @@
 - **Whose task a chat is comes from what a window told the home**, never from a file. A home that
   was told of no chat, as one started again with no window is, takes neither.
 - **A window says for each chat whether the home may settle it** (`ChatFacts::settles_here`): not
-  one it is stopping or has cancelled. A window from before this never says so, and its chats'
-  reports wait for a window, as before.
+  one it is stopping or has cancelled, which the home is told as the press is recorded and before
+  any of it is carried out. A telling takes a moment, so a window that goes within it leaves the
+  report to be settled as if there had been no press. **Whether the home may write its session
+  record is a word of its own** (`ChatFacts::records_here`). A window from before this says neither,
+  and its chats' reports and records wait for a window, as before.
 - **A ticket is good once, on its own connection, and only with the side that minted it.**
 - **It is the home's to settle or the window's, never both.** A window that takes the project waits
   for a report being settled. The dispatch's record keeps that its home settled it
@@ -22,9 +25,17 @@
   that asked, where that chat reads. Otherwise it stays owed on its record, as before.
 - **The home ends no program for a report, and closes no tab for a session record.** A window that
   is back does, as it does for a report it took itself.
+- **What the home settled is told until a window says it knows it**, by that settlement's id
+  (`Telling::knows`), and so is a session record it wrote. What a window says a task owes is no
+  such word: a blocked task owes the same after its next blocked report, and so does one that waits
+  on its request.
+- **A window that takes the project waits for a report being settled, and for no session record**,
+  which asks git. One still being written then is said to be (`HomeHolds::writing`), and the window
+  tells the home again in a moment, up to five times over half a minute, and then as anything changes.
 - **A report sent again because its home stopped before recording it is read once.** The file it is
   left in is named by which settlement it is, and the same words of the same settlement, still
-  unread, are replaced. Where the chat that asked had read the first already, it reads it twice.
+  unread, are replaced. Where the chat that asked had read the first already, it reads it twice,
+  and where the task says it in other words the second time, both are left.
 - **A Smart close whose session record the home wrote is finished by the window that asked for it**,
   as it comes back. A window that does not know of it, since purlis started again meanwhile, keeps
   the tab and tells the person so, with the way to close it.

@@ -14,6 +14,7 @@
 //! so a report is the home's to settle or the window's, never both. The dispatch's record keeps
 //! that the home settled it, so the word stands over a restart of the home too.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use super::*;
@@ -38,7 +39,7 @@ impl Home {
         ) {
             return None;
         }
-        let _settling = lock(&self.settling);
+        let settling = lock(&self.settling);
         let me = self.alone_with(ask.chat())?;
         let answer = match ask {
             // Only a report is settled here, so only a task's ticket is worth one.
@@ -50,7 +51,13 @@ impl Home {
                 .tickets
                 .spend(back.chat, connection, &back.ticket, Instant::now())
                 .and_then(|()| self.reported(&me, back, board)),
-            Ask::SessionRecord(ask) => self.recorded(&me, ask),
+            // Begun under the hold and written without it: git is asked of the chat's folder, and
+            // a window that takes the project does not wait for that.
+            Ask::SessionRecord(ask) if me.records_here => {
+                let _writing = Writing::begun(self);
+                drop(settling);
+                self.recorded(&me, ask)
+            }
             _ => return None,
         };
         Some(answer.unwrap_or_else(|why| Answer::No { why }))
@@ -240,6 +247,7 @@ impl Home {
         let recorded = crate::sessionrecord::brokered(&self.root, &asker, ask, now)?;
         dispatchrecord::session_recorded(&self.root, &me.as_recorded(), &recorded.shown);
         lock(&self.holds).wrote.push(WroteRecord {
+            settlement: dispatchrecord::mint(),
             chat: me.chat,
             id: me.id.clone(),
             path: recorded.shown.clone(),
@@ -252,35 +260,44 @@ impl Home {
         })
     }
 
-    /// **What the home settled of `chats` that the window telling of them does not know**: each
-    /// task it says owes what its record says was settled at home, with what it owes since. Read
-    /// from the records, so it stands over a restart of the home. **Once the window says the same,
-    /// the record says it no more**, so that a task the person takes up again later is not held to
-    /// it.
+    /// **What the home settled of `chats` that no window has said it knows**: each report its
+    /// record says was settled at home, with what the task owes since. Read from the records, so it
+    /// stands over a restart of the home.
     ///
-    /// Every chat of a `whole` telling is looked at, and after that only those still to be known.
-    pub(super) fn settled_of(&self, chats: &[ChatFacts], whole: bool) -> Vec<Settled> {
-        let mut unknown = lock(&self.unknown);
+    /// **Only the window's word that it knows a settlement, in `knows`, ends it**: what a window
+    /// says a task owes does not, since a task may owe the same before and after a report. A
+    /// window that takes one over says so on the record too.
+    ///
+    /// Each chat is looked at as it is first told since a `whole` telling: nothing is settled here
+    /// while a window is there.
+    pub(super) fn settled_of(
+        &self,
+        chats: &[ChatFacts],
+        whole: bool,
+        knows: &[String],
+    ) -> Vec<Settled> {
+        let mut told = lock(&self.told_settled);
+        for known in knows {
+            if let Some(record) = told.records.remove(known)
+                && let Err(why) = dispatchrecord::settlement_known(&self.root, &record, known)
+            {
+                tracing::warn!("purlis: a report settled at home still says so ({why})");
+            }
+        }
         if whole {
-            unknown.clear();
+            told.looked.clear();
         }
         let mut settled_here = Vec::new();
         for one in chats.iter().filter(|one| one.settles_here) {
-            if !whole && !unknown.contains(&one.chat) {
+            if !told.looked.insert(one.chat) {
                 continue;
             }
-            unknown.remove(&one.chat);
-            let Some(from) = &one.from else { continue };
             let record = dispatchrecord::latest_for(&self.root, &one.as_recorded());
             let Some((id, settled)) = record.and_then(|one| Some((one.id, one.settled_at_home?)))
             else {
                 continue;
             };
-            if settled.owes == from.report {
-                let _ = dispatchrecord::settlement_known(&self.root, &id, &settled.id);
-                continue;
-            }
-            unknown.insert(one.chat);
+            told.records.insert(settled.id.clone(), id);
             settled_here.push(Settled {
                 chat: one.chat,
                 id: one.id.clone(),
@@ -289,6 +306,31 @@ impl Home {
             });
         }
         settled_here
+    }
+}
+
+/// What of the settled reports a window was told ([`Home::settled_of`]).
+#[derive(Default)]
+pub(super) struct ToldSettled {
+    /// The chats looked at since a window last told every chat.
+    looked: BTreeSet<u32>,
+    /// The dispatch record of each settlement told and not yet known, by the settlement.
+    records: BTreeMap<String, String>,
+}
+
+/// A session record being written here, counted while it is.
+struct Writing<'a>(&'a Home);
+
+impl<'a> Writing<'a> {
+    fn begun(home: &'a Home) -> Self {
+        lock(&home.holds).writing += 1;
+        Self(home)
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.holds).writing -= 1;
     }
 }
 
@@ -305,6 +347,8 @@ fn branch_of(record: &Dispatched) -> Option<handback::Branch> {
 /// A session record the home wrote while no window was there, as it tells one that is back.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WroteRecord {
+    /// What a window says it knows it by ([`Telling::knows`]).
+    pub settlement: String,
     pub chat: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,

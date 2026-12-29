@@ -1155,17 +1155,21 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
     let me = crate::dispatches::chat_ref(held, chat)?;
     let record = dispatchrecord::latest_for(held.root(), &me)?;
     let settled = record.settled_at_home.as_ref()?;
-    let reached = record.undelivered.is_none() && !from.by_person;
-    // One the chat that asked was handed since, as it came back, needs nobody.
-    let unread = settled.unread && (record.undelivered.is_some() || from.by_person);
+    // Read as it was settled, or handed since to the chat that asked, as that one came back: one
+    // the person started is kept for no workspace, so nothing hands it over later.
+    let reached = !settled.unread || (record.undelivered.is_none() && !from.by_person);
     held.chats().owes(chat, settled.owes);
     if let Err(why) = dispatchrecord::settlement_known(held.root(), &record.id, &settled.id) {
         tracing::warn!("purlis: a report settled at home still says so ({why})");
     }
     // A waiting task goes on waiting, and its report was no end of it.
-    if settled.owes.request().is_none()
-        && let Some(report) = purlis_core::dispatchrestart::report_of(held.root(), &record)
-    {
+    let waits = settled.owes.request().is_some();
+    let report = if waits {
+        purlis_core::dispatchrestart::last_while_waiting(held.root(), &record)
+    } else {
+        purlis_core::dispatchrestart::report_of(held.root(), &record)
+    };
+    if let Some(report) = report {
         if reached {
             held.reported_back(from.chat, &report.from);
             if let Some(flag) = report
@@ -1177,10 +1181,14 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
             }
         }
         // It was left for its asker already, so there is no file here for a wait to take back.
-        crate::dispatched::reported_with_its_asker_gone(held, chat, from.chat, report);
+        if waits {
+            crate::dispatched::reported_while_waiting(held, chat, from.chat, report, None);
+        } else {
+            crate::dispatched::reported_with_its_asker_gone(held, chat, from.chat, report);
+        }
     }
     // As one taken here: a report no chat reads is the person's to read, unless its task ends.
-    let shown = if unread && !held.tasks().ledger().ending(chat) {
+    let shown = if !reached && !held.tasks().ledger().ending(chat) {
         Shown::NeedsThePerson
     } else {
         Shown::Reported

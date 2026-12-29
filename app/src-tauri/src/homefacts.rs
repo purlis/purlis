@@ -38,6 +38,7 @@ pub(crate) fn every(held: &Held) -> Vec<ChatFacts> {
             && !held.stopping().is_stopping(one.chat)
             && !held.stopping().is_cancelling(one.chat)
             && !crate::dispatched::was_cancelled(held, one.chat);
+        one.records_here = true;
         one.stepped_in = crate::dispatched::stepped_in(held, one.chat);
         one.smart_closing = held.closing().waits_on_a_record(one.chat);
     }
@@ -208,6 +209,8 @@ struct Tells {
     next: u64,
     /// The person pressed Accept since the home was last told.
     accepted: bool,
+    /// What this window took over of what the home settled, and the home was not told so yet.
+    knows: std::collections::BTreeSet<String>,
     /// Wakes the thread that tells it.
     wake: Option<mpsc::SyncSender<()>>,
 }
@@ -328,36 +331,58 @@ impl HomeTold {
     /// Tells the home what it was not told, and lowers what it knows better. Whether it holds it
     /// all now, or there is no home to tell.
     fn tell(&self, held: &Held, said: &mut Said) -> bool {
-        let (teller, accepted) = {
+        let (teller, accepted, knows) = {
             let mut state = self.state();
             let Some(teller) = state.teller.clone() else {
                 return true;
             };
-            (teller, std::mem::take(&mut state.accepted))
+            let knows: Vec<String> = state.knows.iter().cloned().collect();
+            (teller, std::mem::take(&mut state.accepted), knows)
         };
         let (of, tell) = teller;
         // The starting chats first: one that opens between the two reads is in both, never in
         // neither.
         let project = project(held);
         let chats = every(held);
-        let Some(telling) = said.unsaid(of, &chats, &project, accepted) else {
+        let telling = said
+            .unsaid(of, &chats, &project, accepted)
+            .or_else(|| (!knows.is_empty()).then(Telling::default));
+        let Some(telling) = telling else {
             return true;
+        };
+        let telling = Telling {
+            knows: knows.clone(),
+            ..telling
         };
         match tell(telling) {
             Ok(holds) => {
                 said.told(of, chats, project);
+                self.state().knows.retain(|one| !knows.contains(one));
+                let mut taken = Vec::new();
                 for (chat, id) in holds.unattended {
                     held.chats().unattended_at_home(chat, id.as_deref());
                 }
                 for wrote in holds.wrote {
                     if held.chats().id_of(wrote.chat) == wrote.id {
                         crate::smartclose::written_at_home(held, &wrote);
+                        taken.push(wrote.settlement);
                     }
                 }
                 for settled in holds.settled {
                     if held.chats().id_of(settled.chat) == settled.id {
                         crate::handoff::settled_at_home(held, settled.chat);
+                        taken.push(settled.settlement);
                     }
+                }
+                if !taken.is_empty() {
+                    // The home tells each again until it hears that this window has it.
+                    self.state().knows.extend(taken);
+                    self.changed();
+                }
+                if holds.writing {
+                    // Told every chat again in a moment, it says which record that was.
+                    *said = Said::default();
+                    return false;
                 }
                 true
             }

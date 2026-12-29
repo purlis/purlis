@@ -47,6 +47,7 @@ use crate::state::{Board, State};
 mod home;
 mod settles;
 pub use home::{Decides, Home, HomeHolds, Telling};
+use settles::ToldSettled;
 pub use settles::{Settled, WroteRecord};
 
 /// **One open chat, as the window holds it**: what a question is answered from that no board and
@@ -106,6 +107,11 @@ pub struct ChatFacts {
     /// that does not take over never says so, and nothing of its chats is settled at home.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settles_here: bool,
+    /// **Whether the home may write its session record while no window is there** (#2226): its
+    /// window takes over a record written so, and its Smart close with it. One that does not never
+    /// says so, and the chat's record waits for a window, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub records_here: bool,
     /// Whether it is being smart-closed and its prompt has reached it: its tab closes on its record.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smart_closing: bool,

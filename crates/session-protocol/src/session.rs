@@ -896,11 +896,13 @@ use crate::view::{Limits, Views};
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
 ///
 /// 1.131 has the home settle what its chats say at their end while no window holds the project
-/// (#2226, ADR 0134): the window tells which chats it may settle, whose tab waits on a session
-/// record and what the person stepped into (`settles_here`, `smart_closing` and `stepped_in` of a
-/// chat in [`Command::TellHome`]), and the home says what it settled and which records it wrote
-/// (`settled` and `wrote` in [`Answer::HomeHolds`]). Each is a field more in a frame of 1.130: a
-/// window before 1.131 says none, so nothing is settled for it, and a host before it settles none.
+/// (#2226, ADR 0134): the window tells which chats' reports and session records are the home's to
+/// take, whose tab waits on a record and what the person stepped into (`settles_here`,
+/// `records_here`, `smart_closing` and `stepped_in` of a chat in [`Command::TellHome`]). The home
+/// says what it settled, which records it wrote and whether it writes one still (`settled`, `wrote`
+/// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
+/// a field more in a frame of 1.130: a window before 1.131 says none, so nothing is settled or
+/// written for it, and a host before it does neither.
 pub const VERSION: Version = Version {
     major: 1,
     minor: 131,

@@ -6273,6 +6273,7 @@ fn written_at_home(
         panic!("{answer:?}");
     };
     purlis_core::decider::WroteRecord {
+        settlement: "a-record".to_owned(),
         chat: session,
         id: held.chats().id_of(session),
         path: record,

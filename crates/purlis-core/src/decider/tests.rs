@@ -87,6 +87,7 @@ fn a_chat(chat: u32) -> ChatFacts {
         notice_in_turn: None,
         masks_know: false,
         settles_here: false,
+        records_here: false,
         smart_closing: false,
         stepped_in: false,
         hibernated: false,
