@@ -253,7 +253,7 @@ function rowWithMenu({ set = true }: { set?: boolean } = {}) {
         label="Mode"
         help="How far a save goes."
         modified={set}
-        reset={{ label: "Reset", disabled: !set, onReset }}
+        reset={{ label: "Reset", nothing: !set, onReset }}
         moves={
           <MenuItem id="local" onAction={onMove}>
             Move to charter.local.toml
