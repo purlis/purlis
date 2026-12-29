@@ -109,7 +109,7 @@ fn only_claude_code_and_codex_report_the_digest_of_the_whole_prompt() {
     assert!(whole.is_some());
     for (harness, said) in [("claude-code", whole), ("codex", whole), ("opencode", None)] {
         let report = sent(&env_of(harness));
-        assert_eq!(report.detail.whole_prompt, said, "{harness}");
+        assert_eq!(report.detail.whole_prompt, said.map(Box::new), "{harness}");
     }
     let env = env_of("codex");
     let no_key = |want: &str| (want != PROMPT_KEY_ENV).then(|| env(want)).flatten();

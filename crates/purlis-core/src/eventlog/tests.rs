@@ -3575,7 +3575,7 @@ fn a_prompts_digest_is_in_no_file_of_the_log() {
     let whole = crate::promptline::WholePrompt::of("go on", &salt_of_3()).unwrap();
     let digest = serde_json::to_string(&whole).unwrap();
     let mut sent = report(3, crate::state::Event::UserPromptSubmit);
-    sent.detail.whole_prompt = Some(whole);
+    sent.detail.whole_prompt = Some(Box::new(whole));
     host.report(plane.path(), &sent, Followed::No).unwrap();
 
     let events = read(dir.path()).unwrap();

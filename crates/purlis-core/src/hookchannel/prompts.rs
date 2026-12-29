@@ -605,7 +605,7 @@ mod tests {
             unreachable!("a report")
         };
         taken.detail.whole_prompt =
-            crate::promptline::WholePrompt::reported(words, &env_on(harness));
+            crate::promptline::WholePrompt::reported(words, &env_on(harness)).map(Box::new);
         Heard::Report(taken)
     }
 

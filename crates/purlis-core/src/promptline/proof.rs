@@ -71,9 +71,9 @@ impl WholePrompt {
     /// of the report still counts.
     pub(crate) fn lenient<'de, D: serde::Deserializer<'de>>(
         from: D,
-    ) -> Result<Option<Self>, D::Error> {
+    ) -> Result<Option<Box<Self>>, D::Error> {
         let said = <Option<String> as serde::Deserialize>::deserialize(from)?;
-        Ok(said.as_deref().and_then(Self::of_hex))
+        Ok(said.as_deref().and_then(Self::of_hex).map(Box::new))
     }
 }
 
@@ -522,7 +522,7 @@ mod tests {
 
         let sent = serde_json::to_string(&digest).expect("it is sent");
         let read = WholePrompt::lenient(&mut serde_json::Deserializer::from_str(&sent));
-        assert_eq!(read.expect("it is read"), Some(digest));
+        assert_eq!(read.expect("it is read"), Some(Box::new(digest)));
         for bad in ["\"5f\"", "\"zz\"", "null"] {
             let read = WholePrompt::lenient(&mut serde_json::Deserializer::from_str(bad));
             assert_eq!(read.expect("the report is still read"), None, "{bad}");

@@ -234,7 +234,7 @@ fn a_spooled_report_holds_no_digest_of_its_prompt() {
         pid: None,
         agent: None,
         detail: crate::state::Detail {
-            whole_prompt: Some(whole),
+            whole_prompt: Some(Box::new(whole)),
             ..crate::state::Detail::default()
         },
     };
