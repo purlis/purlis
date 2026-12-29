@@ -1776,6 +1776,8 @@ fn what_the_operator_edited() -> Option<String> {
 pub struct Reports {
     /// What the turn is told.
     pub handed: Vec<purlis_core::handback::Handback>,
+    /// The app said that they are not this chat's to read, so they wait.
+    pub are_refused: bool,
     folder: String,
     names: Vec<String>,
 }
@@ -1881,28 +1883,34 @@ fn handbacks_the_app_says(
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
     let what = asks(folder.clone(), names.clone());
-    let by_the_app = crate::hookwait::asked(move || {
+    let (by_the_app, are_refused) = crate::hookwait::asked(move || {
         let (mut asking, chat) = the_app()?;
         let asked = Ask::Task(Box::new(Asked { chat, what }));
         match asking.ask(&asked, A_HOOK_WAITS) {
             Ok(Answer::Task(answered)) => match *answered {
-                Answered::Took { taken } => Some(taken),
+                Answered::Took { taken } => Some((Some(taken), false)),
                 _ => None,
             },
+            Ok(Answer::No { why }) => Some((None, !purlis_core::hookwire::turned_away(&why))),
             _ => None,
         }
     })
     .answer()
-    .flatten();
+    .flatten()
+    .unwrap_or_default();
     let judged = match by_the_app {
         Some(judged) => judged,
         None if purlis_core::sandbox::writes_are_sandboxed() || waits_for_the_app(whose) => {
-            return Reports::default();
+            return Reports {
+                are_refused,
+                ..Reports::default()
+            };
         }
         None => purlis_core::handback::own_waiting(root, &folder, &names),
     };
     Reports {
         handed: judged.handed(&waiting),
+        are_refused: false,
         folder,
         names: judged.taken,
     }

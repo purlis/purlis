@@ -605,6 +605,9 @@ fn from_others(
     if let Some(reports) = purlis_core::handback::context(&kept.handed, true) {
         parts.push(reports);
     }
+    if kept.are_refused {
+        parts.push(purlis_core::handback::not_handed(&place));
+    }
     // Where this chat is working (#1450): who asked for it, its sibling tasks and the other
     // chats running as its persona, as the app that started it has them recorded.
     if let Some(working) = crate::whereworking::briefing(hook.now) {

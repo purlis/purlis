@@ -831,15 +831,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         | What::LateHandbacks { folder, names }
         | What::TookHandbacks { folder, names } => {
             let take = matches!(asked.what, What::TookHandbacks { .. });
-            // Its harness may ask before the chat is listed as open.
-            let at = held.chats().chat_at_or_starting(asker);
-            let id = at.as_ref().and_then(|at| at.id.clone());
-            let place = at.and_then(|at| at.cwd).map(|cwd| {
-                match purlis_core::active::workspace_of_tree(held.root(), &cwd) {
-                    Some(ws) => purlis_core::active::Place::Workspace(ws),
-                    None => purlis_core::active::Place::PlaneRoot,
-                }
-            });
+            let (id, place) = where_it_is(held, asker);
             let its_own = [
                 purlis_core::handback::folder_of(purlis_core::handback::For::Chat(asker)),
                 place.as_ref().and_then(|place| {
@@ -903,6 +895,26 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             task(Answered::TookMessages { taken })
         }
     }
+}
+
+/// The lasting id of chat `chat` and the place it is at, as this app recorded both at its start: no place
+/// for one that was started outside the project. Its harness may ask before the chat is listed as open.
+fn where_it_is(held: &Held, chat: u32) -> (Option<String>, Option<purlis_core::active::Place>) {
+    use purlis_core::active::{Place, inside_plane, workspace_of_tree};
+    let chats = held.chats();
+    let Some(at) = chats.chat_at_or_starting(chat) else {
+        return (None, None);
+    };
+    let place = at.cwd.and_then(|cwd| {
+        let workspace = chats
+            .workspace_of(chat)
+            .unwrap_or_else(|| workspace_of_tree(held.root(), &cwd));
+        match workspace {
+            Some(workspace) => Some(Place::Workspace(workspace)),
+            None => inside_plane(held.root(), &cwd).then_some(Place::PlaneRoot),
+        }
+    });
+    (at.id, place)
 }
 
 /// Of the reports named `names`, kept for the place of chat `chat`, those that waited there as it began

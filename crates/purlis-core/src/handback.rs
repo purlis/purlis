@@ -1701,6 +1701,16 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
 pub const STEPPED_IN: &str = "\nThe person stepped in: they typed in that chat while it worked, \
     so this is not the result of your brief alone. What they typed is not part of this report.";
 
+/// What a chat is told as it starts where reports are kept for `place`, which its hook takes it to be at,
+/// and the app that started it has it at no such place, so that it is handed none of them.
+pub fn not_handed(place: &Place) -> String {
+    format!(
+        "⬢ Reports are kept for {}, and purlis's app did not start this chat there, so it is handed \
+         none of them. They wait for the next chat started there.",
+        place.said()
+    )
+}
+
 /// The one line a hook prints to hand `text` to the harness as context on `event`.
 pub fn emitted(event: &str, text: &str) -> String {
     serde_json::json!({

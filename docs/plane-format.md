@@ -5362,7 +5362,10 @@ before it is stored.
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)).
   Where the app did not answer that chat's start in time, its `userpromptsubmit` hook asks again at
   each later turn (`LateHandbacks`), and is handed those that waited there as the chat began. One left
-  since, and one in a chat that was resumed, waits for the next chat to start there.
+  since, and one in a chat that was resumed, waits for the next chat to start there. The place is the
+  one the app recorded as it started the chat, and none for a chat started outside the project: where
+  the hook takes the chat to be at another, the reports kept there wait, and the chat is told so as it
+  starts.
   The same `userpromptsubmit` hook reads `said-<n>/`
   (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
   `dispatchtalk::took`). Where none waits there it asks the app for them (`Messages`, #9718),

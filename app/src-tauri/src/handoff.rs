@@ -1142,22 +1142,43 @@ pub(crate) fn handed_over_at_home(held: &Held) {
     let mut left: Vec<_> = purlis_core::dispatchrecord::list(held.root())
         .into_iter()
         .filter(|record| record.settled_at_home.is_some())
-        .map(|record| {
+        .filter_map(|record| {
+            let asker = its_asker(held, &record)?;
             let whose = record.worker.chat.id.map_or(Whose::NotKnown, Whose::Chat);
-            (whose, record.asker.chat)
+            Some((whose, asker))
         })
         .collect();
     // A chat that had one task's words may have reported in turn, whichever record comes first.
     loop {
         let before = left.len();
-        left.retain(|(whose, asker)| {
+        left.retain(|(whose, (asker, id))| {
             let chats = held.chats();
-            !chats.is_handed_a_kept_report(whose, asker.chat, asker.id.as_deref())
+            !chats.is_handed_a_kept_report(whose, *asker, id.as_deref())
         });
         if left.len() == before {
             return;
         }
     }
+}
+
+/// The chat that asked for `record`'s task, by its number and its lasting id. Where the record has no id
+/// of it, its number alone does not say which it is, as another chat may have that number now: then the
+/// open task's own word on who asked, of a chat that is open, and none otherwise.
+fn its_asker(
+    held: &Held,
+    record: &purlis_core::dispatchrecord::Record,
+) -> Option<(u32, Option<String>)> {
+    let asker = &record.asker.chat;
+    if asker.id.is_some() {
+        return Some((asker.chat, asker.id.clone()));
+    }
+    let chats = held.chats();
+    let task = chats.session_of_id(record.worker.chat.id.as_deref()?)?;
+    let from = chats.handed_from(task)?;
+    chats
+        .workspace_of(from.chat)
+        .is_some()
+        .then_some((from.chat, from.id))
 }
 
 /// **Takes over what task `chat`'s home settled while no window was there** (#2226), if it did:
