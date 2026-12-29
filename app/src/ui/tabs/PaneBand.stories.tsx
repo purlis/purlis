@@ -33,6 +33,7 @@ import { TabCell, TabCloser, tabPart, tabsPart } from "./Tabs";
 import {
   expectDrawnWhole,
   expectFocusInSight,
+  pictureNow,
   untilFocused,
   untilSettled,
 } from "../../stories.testkit";
@@ -568,6 +569,7 @@ export const Minimised: Story = {
  * **The shortest pane a split allows, with a decision waiting** (#10933): the folded line keeps its
  * whole height, as in a tall pane, under the header and clear of the foot, and the terminal takes
  * what is left. Opened, the band gives way and scrolls, and the terminal keeps its lines (#5215).
+ * Pictured folded, before it is opened.
  */
 export const MinimisedInTheShortestPane: Story = {
   args: { shown: "minimised", warnings: ["vault-refused"], shortest: true, height: 200 },
@@ -587,6 +589,9 @@ export const MinimisedInTheShortestPane: Story = {
     expect(boxOf(band).bottom).toBeLessThanOrEqual(boxOf(terminal).top + 1);
     expect(boxOf(terminal).height).toBeGreaterThan(0);
     expect(boxOf(foot).bottom).toBeLessThanOrEqual(boxOf(frame).bottom + 1);
+    // Before it is opened: once a band this short has been opened and folded, WebKit gave no two
+    // pictures alike (stories run 52439910403), with nothing in the page moving.
+    await pictureNow();
 
     line.focus();
     await userEvent.keyboard("{Enter}");
