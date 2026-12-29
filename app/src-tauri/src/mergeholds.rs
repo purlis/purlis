@@ -65,7 +65,7 @@ use purlis_core::askoutcome::{Answer as Told, PutAwayBy};
 use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
-use purlis_core::forge::proxy::MergeWaits;
+use purlis_core::forge::proxy::{MergeHeldBy, MergeWaits};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
@@ -1078,13 +1078,19 @@ impl Project for Held {
             .0
             .to_ascii_lowercase();
         let at = at.clone();
+        // As a merge judges it, by the chats the window has open and not their record on disk,
+        // which is written behind it (#10660).
+        let open = match judging {
+            Judging::AHookMayWait => Vec::new(),
+            Judging::OffTheHook => self.chats().record().chats,
+        };
         mergehold::recorded::in_time(
             move || {
                 let project = purlis_core::scaffold::planefile::id_to_hold_by(&root).ok();
                 let project = project.as_deref();
                 let judge = crate::forgeroute::prod::ConfirmedRecorded::new(config_root.clone());
                 let judged = |head: &purlis_core::forge::createdbranches::HeadToMerge<'_>| {
-                    judge.vouched_now(&root, project, head)
+                    judge.vouched_now(&root, &open, project, head)
                 };
                 let judged: Option<Judge<'_>> = match judging {
                     Judging::AHookMayWait => None,
@@ -1268,9 +1274,9 @@ pub fn asked(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
 /// **The forge route held a merge** and hands its request over, as [`asked`] does for a hook.
 /// No hook waits on it (the chat's own request does), so the forge is read for as long as a
 /// cold read takes ([`mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`], #9317). `why` is the
-/// rule that held it, where one did, in the sentence the chat is told (#10656): **the route's to
-/// say, never the ask's**, whose line a chat's own hook may write.
-pub fn handed(held: &Weak<Held>, ask: &MergeAsk, why: Option<&str>) -> Answer {
+/// rule that held it, where one did (#10656): **the route's to say, never the ask's**, whose line a
+/// chat's own hook may write.
+pub fn handed(held: &Weak<Held>, ask: &MergeAsk, why: Option<&MergeHeldBy>) -> Answer {
     asked_within(
         held,
         ask,
@@ -1315,7 +1321,7 @@ fn asked_within(
     held: &Weak<Held>,
     ask: &MergeAsk,
     within: std::time::Duration,
-    why: Option<&str>,
+    why: Option<&MergeHeldBy>,
 ) -> Answer {
     let answered = match held.upgrade() {
         Some(project) => answer_within(project.as_ref(), ask, within, why),
@@ -1706,7 +1712,7 @@ pub(crate) fn answer_within(
     project: &dyn Project,
     ask: &MergeAsk,
     within: std::time::Duration,
-    why: Option<&str>,
+    why: Option<&MergeHeldBy>,
 ) -> Answer {
     match raise(project, ask, within, why) {
         Ok(said) => Answer::MergeHeld { said },
@@ -1726,7 +1732,7 @@ fn raise(
     project: &dyn Project,
     ask: &MergeAsk,
     within: std::time::Duration,
-    why: Option<&str>,
+    why: Option<&MergeHeldBy>,
 ) -> Result<String, String> {
     let chat = ask.chat;
     if !project.is_open(chat) {
@@ -1822,7 +1828,7 @@ fn raise(
         chat,
         &key,
         Recorded {
-            reason: why.map(str::to_owned),
+            reason: why.cloned(),
             ..said
         },
     );

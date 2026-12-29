@@ -6041,6 +6041,7 @@ impl Chats {
                 run: None,
                 resumed_from: None,
                 root: None,
+                copied_from: Vec::new(),
             },
             ..chat.clone()
         };

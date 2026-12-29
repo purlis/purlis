@@ -541,6 +541,11 @@ pub struct Identity {
     /// anything a chat sent. `None` for every other chat, and for one started so before this was
     /// kept, which has no root either ([`Chat::lineage_root`]).
     pub root: Option<CarriedRoot>,
+    /// **The ids this chat had in the projects this one was copied from** (#10660), oldest first:
+    /// a copy's launch gives its open chats new ids ([`arrive`]), and the record of a chat that
+    /// closed before the copy was made keeps the old one. Written there alone, so that such a
+    /// record is known for this same chat's. Empty for every chat of a project that is no copy.
+    pub copied_from: Vec<String>,
 }
 
 /// The lineage root of the chat a **Resume** or a **Reopen** started this one from (#10640).
@@ -2139,6 +2144,10 @@ struct ChatOnDisk {
     /// [`Identity::root`]. Any other word reads as `"unknown"`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     lineage_root: String,
+    /// The ids the chat had before the project was copied, each a ULID — see
+    /// [`Identity::copied_from`]. Anything else in the list is dropped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copied_from: Vec<String>,
     /// The process the chat's program runs as, or absent — see [`Chat::pid`]. Zero, the
     /// whole process group to `kill(2)`, is never one and reads as absent.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -2544,6 +2553,7 @@ impl From<&Chat> for ChatOnDisk {
                 .as_ref()
                 .map(|root| root.word().to_owned())
                 .unwrap_or_default(),
+            copied_from: chat.identity.copied_from.clone(),
             pid: chat.pid.unwrap_or_default(),
             model: chat.model.clone().unwrap_or_default(),
             plane_skills: chat.plane_skills,
@@ -2636,6 +2646,11 @@ impl From<ChatOnDisk> for Chat {
                 run: a_ulid(&chat.run),
                 resumed_from: a_ulid(&chat.resumed_from),
                 root: CarriedRoot::of_word(&chat.lineage_root),
+                copied_from: chat
+                    .copied_from
+                    .iter()
+                    .filter_map(|id| a_ulid(id))
+                    .collect(),
             },
             pid: (chat.pid > 0).then_some(chat.pid),
             model: crate::state::Model::new(&chat.model).map(|model| model.as_str().to_owned()),
