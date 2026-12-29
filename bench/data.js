@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798504273809,
+  "lastUpdate": 1798504338522,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91182,6 +91182,48 @@ window.BENCHMARK_DATA = {
             "value": 101.293338,
             "unit": "ms",
             "extra": "median of 5 runs: 100.438, 101.235, 101.293, 101.298, 101.390 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3db9b50c96f2cf7678bf528556ce6f8cb6bc32b1",
+          "message": "B-04: each recorded vouch is posted on its request as one screened comment (#10880)\n\n* B-04: tests for the vouch's comment, with its behaviour stubbed\n\nThe seams and the tests are here. The comment is not screened, a repeated vouch is written\nagain, and a failed comment is sent once, so the new tests fail. The next commit is the\nbehaviour.\n\nRefs #10648\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXZ3RPNPK1K1WNSJNKWAZ18\nPurlis-Persona: steward\n\n* B-04: an older test reads what recording a vouch now answers\n\nRefs #10648\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXZ3RPNPK1K1WNSJNKWAZ18\nPurlis-Persona: steward\n\n* B-04: each recorded vouch is posted on its request as one screened comment\n\nOne function composes the comment and refuses, on both forges, what the chat's own route\nrefuses, and a line break, a backtick, a secret or a private path. A failed comment is sent at\nmost three times within a limit; an unanswered one is not sent again. The same vouch given again\nwrites no line and posts the comment again.\n\nCloses #10648\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXZ3RPNPK1K1WNSJNKWAZ18\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T23:41:24Z",
+          "tree_id": "59e4cebfbd424bac30faf7ae98a89734b14e6320",
+          "url": "https://github.com/purlis/purlis/commit/3db9b50c96f2cf7678bf528556ce6f8cb6bc32b1"
+        },
+        "date": 1798504317955,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5732765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.569, 0.573, 0.580, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2566715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.205, 16.257, 16.276, 16.326 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.64483949999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.627, 101.636, 101.645, 101.942, 102.845 ms"
           }
         ]
       }
