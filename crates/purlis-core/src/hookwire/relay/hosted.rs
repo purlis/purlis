@@ -46,7 +46,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use super::{A_HANDED_LINE_WAITS_AT_MOST, Heard, Lines, Relaying, Replied, waits_at_most_said};
+use super::{
+    A_HANDED_LINE_WAITS_AT_MOST, Heard, Lines, Relaying, Replied, ValueLine, waits_at_most_said,
+};
 use crate::secrets::brokered::{self, Asker};
 
 mod paced;
@@ -299,13 +301,15 @@ impl Relaying {
         Arc::new(relaying)
     }
 
-    /// **Chat `asker`'s `secret exec` `ask`, the chat composed here** (module docs).
+    /// **Chat `asker`'s `secret exec` `ask`, the chat composed here** (module docs), which `value`
+    /// is of.
     pub(super) fn secret_exec_composed_here(
         self: &Arc<Self>,
         asker: Asker,
         mut ask: brokered::Ask,
         reader: Box<dyn BufRead + Send>,
         mut writer: Box<dyn Write + Send>,
+        value: Option<&dyn ValueLine>,
     ) {
         let tool = match brokered::armed_as(&asker, &ask.secret_exec) {
             Ok(tool) => tool,
@@ -400,9 +404,9 @@ impl Relaying {
             }
             None => {}
         }
-        let exchanged = match self.exchange(&Heard::SecretExec(ask.clone())) {
+        let exchanged = match self.exchange_a_value(value, &Heard::SecretExec(ask.clone())) {
             Some(exchanged) => exchanged,
-            None => match self.waits_for_a_window(&mut ask, &tool, &input, &mut writer) {
+            None => match self.waits_for_a_window(&mut ask, &tool, &input, &mut writer, value) {
                 Ok(exchanged) => exchanged,
                 Err(Some(why)) => return brokered::refused(writer, why),
                 Err(None) => return,
@@ -578,6 +582,7 @@ impl Relaying {
         tool: &str,
         input: &Input,
         writer: &mut Box<dyn Write + Send>,
+        value: Option<&dyn ValueLine>,
     ) -> Result<(u64, mpsc::Receiver<Replied>), Option<String>> {
         let chat = ask.chat;
         if !self.admit(chat) {
@@ -609,7 +614,8 @@ impl Relaying {
             if since.elapsed() > A_HANDED_LINE_WAITS_AT_MOST {
                 return Err(Some(waited_too_long_said(tool)));
             }
-            if let Some(exchanged) = self.exchange(&Heard::SecretExec(ask.clone())) {
+            let heard = Heard::SecretExec(ask.clone());
+            if let Some(exchanged) = self.exchange_a_value(value, &heard) {
                 return Ok(exchanged);
             }
         }

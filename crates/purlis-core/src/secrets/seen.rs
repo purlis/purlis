@@ -11,9 +11,10 @@
 //! remembered here for the life of the process, and [`holds`] says whether a text carries one.
 //!
 //! **Never the value itself.** Each is kept as a keyed digest with its length: HMAC-SHA256 under
-//! a key of 32 random bytes made once for the process and kept nowhere else. A text is asked by
+//! a key of 32 random bytes made once for the process and never written. A text is asked by
 //! digesting each run of its bytes as long as a remembered value, so nothing here can give a
-//! value back, and nothing outside the process can test a guess against it.
+//! value back. Outside the process nothing can test a guess against it but the project's home, the
+//! app's other process on this machine, which is given the key with the digests ([`given`]).
 //!
 //! **It fails closed.** Where no key could be made, a value read cannot be remembered, so from
 //! then on every text is said to hold one ([`holds`]). A lock some thread poisoned is still
@@ -48,6 +49,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use hmac::{Hmac, KeyInit as _, Mac};
 use sha2::Sha256;
 
+pub mod given;
 mod kept;
 
 pub use kept::{
@@ -333,12 +335,22 @@ fn seen() -> Arc<Seen> {
 
 /// The process's keyed digest, made once; `None` where no random key could be made.
 pub(super) fn keyed() -> Option<&'static Hmac<Sha256>> {
-    static KEYED: OnceLock<Option<Hmac<Sha256>>> = OnceLock::new();
+    made().map(|(keyed, _)| keyed)
+}
+
+/// The bytes of that key, which leave this process only with what is digested under it, for the
+/// project's home ([`given`]).
+fn raw_key() -> Option<given::RawKey> {
+    made().map(|(_, raw)| Arc::clone(raw))
+}
+
+fn made() -> Option<&'static (Hmac<Sha256>, given::RawKey)> {
+    static KEYED: OnceLock<Option<(Hmac<Sha256>, given::RawKey)>> = OnceLock::new();
     KEYED
         .get_or_init(|| {
-            let mut key = zeroize::Zeroizing::new([0u8; 32]);
-            getrandom::fill(key.as_mut()).ok()?;
-            Hmac::<Sha256>::new_from_slice(key.as_ref()).ok()
+            let mut key = zeroize::Zeroizing::new(vec![0u8; 32]);
+            getrandom::fill(key.as_mut_slice()).ok()?;
+            Some((Hmac::new_from_slice(&key).ok()?, Arc::new(key)))
         })
         .as_ref()
 }
@@ -541,7 +553,17 @@ pub(crate) fn remember_with_no_key(value: &str) {
 /// any value once one could not be remembered.
 pub fn knows(value: &str) -> bool {
     seen().knows(keyed(), value)
-        || kept::searched().is_some_and(|(kept, key)| kept.knows(Some(&key), value))
+        || others()
+            .iter()
+            .any(|(seen, key)| seen.knows(Some(key), value))
+}
+
+/// What is searched beside what this process learned, each under its own key: what is kept across a
+/// restart ([`kept`]), and what another process of the app gave this one ([`given`]).
+fn others() -> Vec<(Arc<Seen>, Hmac<Sha256>)> {
+    let mut others = given::searched();
+    others.extend(kept::searched());
+    others
 }
 
 /// **One chat, as it tells this process the values its commands read from a vault**
@@ -562,11 +584,17 @@ impl Teller {
     /// **Takes `value`**: from now on [`found_for_a_phone`] finds it, trimmed, and any
     /// [`A_TOLD_PART`] bytes together of it. Otherwise why it is not kept.
     pub fn tell(&self, value: &str) -> Result<(), NotKept> {
-        let own = keyed().ok_or(NotKept::NoKey)?;
-        if knows(value) {
+        if keyed().is_some() && knows(value) {
             kept::settles();
             return Ok(());
         }
+        self.tell_as_its_own(value)
+    }
+
+    /// [`Self::tell`], with `value` kept as told by this one also where the process has it already:
+    /// it is then looked for as long as [`keeps_all_of`] says that this one's are.
+    pub fn tell_as_its_own(&self, value: &str) -> Result<(), NotKept> {
+        let own = keyed().ok_or(NotKept::NoKey)?;
         let changed = if let Some((_, key)) = kept::searched() {
             let telling = Telling::of(&key, value);
             let _one_at_a_time = changing();
@@ -590,6 +618,21 @@ impl Teller {
         }
         Ok(())
     }
+}
+
+impl Teller {
+    /// Its number among all, by which it is asked after once it is gone ([`keeps_all_of`]).
+    pub fn number(&self) -> u64 {
+        self.0
+    }
+}
+
+/// **Whether all that each [`Teller`] of `numbers` told is still looked for**, one that closed among
+/// them: what one told is let go of for room, and nothing else says so.
+pub fn keeps_all_of(numbers: &BTreeSet<u64>) -> bool {
+    let (own, kept) = (seen(), told_kept());
+    let keeps = |one| own.told.chats.contains_key(one) || kept.chats.contains_key(one);
+    numbers.iter().all(keeps)
 }
 
 impl Drop for Teller {
@@ -639,14 +682,18 @@ pub fn found_for_a_phone(text: &str) -> Vec<Range<usize>> {
 /// A search of a text, under a key.
 type Find = fn(&Seen, Option<&Hmac<Sha256>>, &str) -> Vec<Range<usize>>;
 
-/// Where `find` finds something in `text`, in what this process learned and in what is kept.
+/// Where `find` finds something in `text`, in what this process learned and in what else is searched
+/// ([`others`]).
 fn found_by(text: &str, find: Find) -> Vec<Range<usize>> {
     let mut found = find(&seen(), keyed(), text);
-    if let Some((kept, key)) = kept::searched() {
-        found.extend(find(&kept, Some(&key), text));
-        found = joined(found, text);
+    let others = others();
+    if others.is_empty() {
+        return found;
     }
-    found
+    for (seen, key) in &others {
+        found.extend(find(seen, Some(key), text));
+    }
+    joined(found, text)
 }
 
 /// What is told each time what [`remember`] holds changes ([`when_remembered`]).
@@ -682,14 +729,19 @@ fn told_remembered() {
 /// for every text once a value could not be remembered.
 pub fn holds(text: &str) -> bool {
     seen().holds(keyed(), text)
-        || kept::searched().is_some_and(|(kept, key)| kept.holds(Some(&key), text))
+        || others()
+            .iter()
+            .any(|(seen, key)| seen.holds(Some(key), text))
 }
 
 /// **How many times what [`remember`] holds has changed**: a caller that keeps what it worked
 /// out from [`holds`] or [`found_in`] keeps it only while this stays the same.
 pub fn generation() -> u64 {
     let kept = kept::searched().map_or(0, |(kept, _)| kept.generation);
-    seen().generation.wrapping_add(kept)
+    seen()
+        .generation
+        .wrapping_add(kept)
+        .wrapping_add(given::generation())
 }
 
 /// **The length in bytes of the longest value [`remember`] holds**, or of what is looked for of one
@@ -700,8 +752,8 @@ pub fn longest() -> Option<usize> {
     if seen.blind {
         return Some(usize::MAX);
     }
-    let kept = kept::searched().and_then(|(kept, _)| kept.longest());
-    seen.longest().max(kept)
+    let others = others().iter().filter_map(|(seen, _)| seen.longest()).max();
+    seen.longest().max(others)
 }
 
 /// **Where in `text` a value [`remember`] was given stands**: each stretch of its bytes, in

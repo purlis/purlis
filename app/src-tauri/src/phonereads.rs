@@ -569,6 +569,15 @@ pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat
     unknown_before().is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
 }
 
+/// **When chat `chat` began, where the masks know every value it may have drawn**: `None` where they may
+/// not, also where the person lets phones be shown it all the same (#10585).
+pub(crate) fn began_with_all_known(chats: &crate::chats::Chats, chat: u32) -> Option<u64> {
+    let began = chats.began_unsaid(chat)?;
+    unknown_before()
+        .is_none_or(|unknown| began >= unknown)
+        .then_some(began)
+}
+
 /// **Whether a phone is shown the conversation of chat `chat` only**, as
 /// [`may_have_drawn_what_is_not_known`] says: `None` where it is shown it whole, and else whether the
 /// person's press in Settings can change that ([`as_listed`]).
@@ -1998,6 +2007,7 @@ mod tests {
             let told = VaultValueReadAsk {
                 chat,
                 value: value.to_owned(),
+                kept_at_home: None,
             };
             crate::vaults::value_read_in_chat(&held, &told)
         };

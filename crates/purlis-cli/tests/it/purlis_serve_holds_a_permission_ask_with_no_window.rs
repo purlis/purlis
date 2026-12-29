@@ -6,6 +6,10 @@
 //! of it and goes. The chat's own permission hook then asks, and what the hook prints is what the
 //! client chose.
 //!
+//! This host is not purlis's app, so it takes no masks and shows no ask whole, whatever a window
+//! says its masks know: a client denies one there. An Allow with no window is
+//! `purlis_core`'s own test, of the home the app's host has (`a_clients_allow_reaches_the_chat_with_no_window`).
+//!
 //! It binds sockets and runs a program in a terminal, which a sandboxed agent cannot: it first
 //! runs on CI. Linux only, as `purlis_serve_is_this_users_one_session_host` is.
 
@@ -183,6 +187,7 @@ async fn tells(window: &Client, number: u32, masks_know: bool) {
         .call(Command::TellHome {
             project: PROJECT.into(),
             facts: serde_json::to_value(telling).unwrap(),
+            masks: None,
         })
         .await
         .expect("the host takes it");
@@ -269,7 +274,7 @@ async fn a_chats_ask_waits_with_no_window_and_the_answer_reaches_its_hook() {
     let asked = an_ask(&client, &mut heard).await;
     let shown = &asked.asks[0].shown;
     assert_eq!(shown.chat, number);
-    assert_eq!(shown.says, "Run a command: npm test");
+    assert_eq!(shown.says, purlis_core::secrets::forphone::MASK);
 
     // A window that opens and closes meanwhile leaves it waiting, and what it tells next holds.
     a_window_comes_and_goes(dir.path(), &project, async |window| {
@@ -279,10 +284,12 @@ async fn a_chats_ask_waits_with_no_window_and_the_answer_reaches_its_hook() {
     let still = an_ask(&client, &mut heard).await;
     assert_eq!(still.asks, asked.asks);
 
-    let answered = answers(&client, &still, "allow", 1).await;
+    let allowed = answers(&client, &still, "allow", 1).await;
+    assert_ne!(allowed.class, OutcomeClass::Done, "{allowed:?}");
+    let answered = answers(&client, &still, "deny", 4).await;
     assert_eq!(answered.class, OutcomeClass::Done, "{answered:?}");
     let said = printed(&papers, "plain").await;
-    assert!(said.contains(r#""behavior":"allow""#), "{said}");
+    assert!(said.contains(r#""behavior":"deny""#), "{said}");
 
     // One that may repeat a value the host does not know shows no word of itself.
     a_window_comes_and_goes(dir.path(), &project, async |window| {

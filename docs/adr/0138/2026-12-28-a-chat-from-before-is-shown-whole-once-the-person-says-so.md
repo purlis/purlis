@@ -28,6 +28,8 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
 - **The chat is then as any other:** its screen, history, report, changes and asks. All of it is masked
   by what the masks know now, and by the shape of a credential, as before. The masking check itself is
   as it was.
+- **It says nothing of what the masks know.** The window never tells the project's home that its masks
+  know all such a chat may repeat (ADR 0134 as amended 2026-12-28), pressed or not.
 - **It covers what the chat goes on from**, as the chat may draw that again, and so each chat a
   **Resume** starts from it later. The chat it was resumed from, and another resumed from that one, are
   held back as they were.
@@ -41,7 +43,7 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
 ## What the phone is told
 
 `open_on_your_computer` has one more field, `from_before`, on a read and on a watched screen: client
-protocol 1.11 and session protocol 1.133. It is left out where it is false. An older phone, home or
+protocol 1.11 and session protocol 1.134. It is left out where it is false. An older phone, home or
 window passes over it, and that phone says what it said before.
 
 - It is said only where there is a press to make. A chat Settings cannot list, as it has no id, is on

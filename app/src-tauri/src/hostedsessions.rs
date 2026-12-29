@@ -63,8 +63,8 @@ use purlis_core::engine::Size;
 use purlis_core::runners::{Roster, Whereabouts};
 use purlis_session_protocol::link::{Acceptor, Link};
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, Events, Exit, HeldProgram, Launch, ProgramKind, Pushed,
-    StartProgram, Told, ViewKind,
+    self, Answer, Client, Command, Events, Exit, GivenMasks, HeldProgram, Launch, ProgramKind,
+    Pushed, StartProgram, Told, ViewKind,
 };
 use purlis_session_protocol::view::{Chunk, Opened, Reader, Viewer};
 
@@ -7648,20 +7648,41 @@ impl crate::hostedasks::Host for AsksHost {
 /// (#10617). It waits for the answer, so it is called on a thread of its own.
 fn home_teller(link: &Arc<HostLink>, project: &str) -> crate::homefacts::Teller {
     let (link, project) = (Arc::downgrade(link), project.to_owned());
-    Arc::new(move |telling| {
+    Arc::new(move |telling, part| {
         let link = link.upgrade().ok_or("its link ended")?;
         let facts = serde_json::to_value(telling).map_err(|why| why.to_string())?;
+        let takes_masks = may_be_given_masks(link.version(), link.pool.is_some());
+        if part.is_some() && !takes_masks {
+            return Err("this host is given nothing of what this window masks".to_owned());
+        }
+        let masks = part
+            .map(|part| serde_json::to_string(part).map(GivenMasks::new))
+            .transpose()
+            .map_err(|_| "what this window masks could not be sent".to_owned())?;
         let told = Command::TellHome {
             project: project.clone(),
             facts,
+            masks,
         };
         match link.call_within(told, ANSWER_WITHIN)? {
             Answer::HomeHolds(holds) => {
-                serde_json::from_value(holds).map_err(|why| why.to_string())
+                let mut holds: purlis_core::decider::HomeHolds =
+                    serde_json::from_value(holds).map_err(|why| why.to_string())?;
+                if !takes_masks {
+                    // So it is given none, and told of no chat that its masks know all of it.
+                    (holds.lines_ended, holds.since) = (None, None);
+                }
+                Ok(holds)
             }
             _ => Err("it answered something else".to_owned()),
         }
     })
+}
+
+/// **Whether a host that speaks `version` may be given what this window masks** (#10619): this
+/// machine's own alone, and never a runner's (`on_a_pool`), whatever it says it takes.
+fn may_be_given_masks(version: purlis_session_protocol::version::Version, on_a_pool: bool) -> bool {
+    !on_a_pool && version >= session::KNOWS_MASKS
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.

@@ -903,15 +903,55 @@ use crate::view::{Limits, Views};
 /// #10601), so the host can follow what the chat's prompt is known to hold. Bytes that do not say
 /// are typed all the same, and leave that not known; a host before 1.132 ignores the word.
 ///
-/// 1.133 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// 1.133 has the window give its own machine's home what it masks (#10619, ADR 0134), in parts
+/// ([`GivenMasks`], [`KNOWS_MASKS`]): digests and the keys they are made under, never a value. The
+/// home says in its answer whether it takes any. A host before it is given none, so on it a window
+/// alone allows a permission ask, as before.
+///
+/// 1.134 has a window say that a chat's screen, or a read of it, is on the computer because the chat
 /// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
 /// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
-/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.133 passes over it, and its phone
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.134 passes over it, and its phone
 /// is told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
+    minor: 134,
+};
+
+/// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
+/// is given none.
+pub const KNOWS_MASKS: Version = Version {
+    major: 1,
     minor: 133,
 };
+
+/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
+/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GivenMasks(String);
+
+impl GivenMasks {
+    pub fn new(part: String) -> Self {
+        Self(part)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GivenMasks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GivenMasks(..)")
+    }
+}
+
+impl Drop for GivenMasks {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
 /// host before.
@@ -1882,6 +1922,9 @@ pub enum Command {
     TellHome {
         project: String,
         facts: serde_json::Value,
+        /// One part of what the window masks ([`KNOWS_MASKS`]), taken after `facts`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        masks: Option<GivenMasks>,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },

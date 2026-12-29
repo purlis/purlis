@@ -4130,6 +4130,13 @@ impl Chats {
         self.beginning_of(session)?.0
     }
 
+    /// [`Self::began_at`], going by no word of the person's: `None` too where they let phones be shown
+    /// it whole, as that says nothing of what is known.
+    pub(crate) fn began_unsaid(&self, session: u32) -> Option<u64> {
+        let (began, shown) = self.beginning_of(session)?;
+        began.filter(|_| shown.is_none())
+    }
+
     /// **The chat for which the person lets phones be shown chat `session` whole**, by its id: itself,
     /// or the nearest it goes on from that they said so of. `None` where there is none.
     pub fn shown_whole_by(&self, session: u32) -> Option<String> {
@@ -4174,6 +4181,13 @@ impl Chats {
             origin
         });
         Some((origin.began.map(|began| began.min(own)), origin.shown))
+    }
+
+    /// The id of the chat that chat `session` goes on from, where it resumed one.
+    pub(crate) fn goes_on_from(&self, session: u32) -> Option<String> {
+        lock(&self.open)
+            .get(&session)
+            .and_then(|one| one.chat.identity.resumed_from.clone())
     }
 
     /// **The person lets phones be shown chat `session` whole** (#10585), and each chat resumed from it,

@@ -477,7 +477,8 @@
 {"reply":{"re":304,"ok":"done"}}
 {"call":{"id":305,"command":"write","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","whose":"person_as_it_woke"}}
 {"reply":{"re":305,"ok":"done"}}
-{"call":{"id":306,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{"from_before":true}}}}
-{"reply":{"re":306,"ok":"done"}}
-{"call":{"id":307,"command":"phone_read","question":14,"read":{"open_on_your_computer":{"from_before":true}}}}
+{"call":{"id":306,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{},"masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}
+{"call":{"id":307,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{"from_before":true}}}}
 {"reply":{"re":307,"ok":"done"}}
+{"call":{"id":308,"command":"phone_read","question":14,"read":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":308,"ok":"done"}}
