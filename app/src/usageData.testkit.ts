@@ -67,6 +67,8 @@ export type Core = {
   fails?: string;
   /** What it says of a sent list a no could not delete, while it cannot. */
   sentListLeft?: string;
+  /** Why it cannot say what it holds once it was given an answer, while it cannot. */
+  unreadAfter?: string;
   /** Why it makes no samples of reports, while it does not. */
   noReportSamples?: string;
 };
@@ -91,7 +93,10 @@ export function standIn(held: Partial<Core> = {}): Core {
       core.reports = (args as { consent: ReportConsent }).consent;
       return null;
     }
-    if (cmd === "usage_data") return core.usage;
+    if (cmd === "usage_data") {
+      if (core.unreadAfter !== undefined && core.answers.length > 0) throw core.unreadAfter;
+      return core.usage;
+    }
     if (cmd === "answer_usage_data") {
       // A command's own refusal arrives as its words (`typedError`).
       if (core.fails !== undefined) throw core.fails;

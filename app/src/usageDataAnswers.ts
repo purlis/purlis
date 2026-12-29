@@ -53,8 +53,10 @@ async function readUsageData(): Promise<void> {
   const before = answers;
   const said = await commands.usageData().catch(() => undefined);
   if (answers !== before) return;
-  // What was never read is not asked about; what was stays as it was where a later reading fails.
-  const standing = said?.status === "ok" ? (said.data ?? undefined) : held.standing;
+  // Where a reading fails, what was read before it stands: what was never read is not asked about,
+  // and what was answered since is not asked again.
+  if (said?.status !== "ok") return become({ ...held, known: true });
+  const standing = said.data ?? undefined;
   become({ ...held, standing, known: true, asks: standing?.question?.asks === true });
 }
 

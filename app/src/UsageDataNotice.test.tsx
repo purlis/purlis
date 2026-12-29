@@ -81,7 +81,7 @@ describe("the Notice about Usage data", () => {
       USAGE_SAMPLE,
     ]);
     await userEvent.keyboard("{Escape}");
-    await userEvent.click(await screen.findByRole("button", { name: "Privacy notice…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Read the privacy notice…" }));
     await screen.findByRole("dialog", { name: "Privacy notice" });
   });
 
@@ -147,6 +147,24 @@ describe("the Notice about Usage data", () => {
 
     expect(notice()).toBeInTheDocument();
   });
+
+  for (const [said, answer] of [
+    ["yes", "Send"],
+    ["no", "Don't send"],
+  ] as const)
+    it(`is not asked again after a kept ${said} that cannot be read back`, async () => {
+      const core = await launch({ usage: standing("other_terms"), unreadAfter: "it is locked" });
+      const asked = await open();
+      await userEvent.click(within(asked).getByRole("radio", { name: answer }));
+      await userEvent.click(within(asked).getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(core.answers).toEqual([said === "yes"]));
+      await settle();
+      expect(screen.queryByRole("button", { name: "Choose…" })).not.toBeInTheDocument();
+      const off = screen.queryByRole("status", { name: "Usage data is off" });
+      if (said === "yes") expect(off).not.toBeInTheDocument();
+      else expect(off).toBeInTheDocument();
+    });
 
   describe("after a no to a device that had said yes", () => {
     const off = () => screen.queryByRole("status", { name: "Usage data is off" });

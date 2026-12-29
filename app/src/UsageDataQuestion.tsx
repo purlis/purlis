@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ReportSamples, UsageDataQuestion, UsageDataTerms } from "./bindings";
-import { PRIVACY_NOTICE, PrivacyNotice } from "./PrivacyNotice";
+import { PRIVACY_NOTICE, PrivacyNotice, READ_PRIVACY_NOTICE } from "./PrivacyNotice";
 import { NEVER_SENT } from "./ReportConsent";
 import { Choice, SettingRow, type RowIds } from "./settings/components";
 import { Button, ButtonRow } from "./ui/button/Button";
@@ -117,7 +117,7 @@ function ReadMore({ last, onOpen }: { last?: Reads; onOpen: (what: Reads) => voi
           See exactly what's sent…
         </Button>
         <Button ref={last === "privacy" ? back : undefined} onPress={() => onOpen("privacy")}>
-          {PRIVACY_NOTICE}…
+          {READ_PRIVACY_NOTICE}
         </Button>
       </ButtonRow>
     </div>

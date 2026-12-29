@@ -149,14 +149,14 @@ describe("the question with Usage data as a third choice", () => {
     await launch();
     await dialog();
 
-    await userEvent.click(screen.getByRole("button", { name: "Privacy notice…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Read the privacy notice…" }));
 
     const reading = await screen.findByRole("dialog", { name: "Privacy notice" });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(within(reading).getByText(/This is a draft/)).toBeInTheDocument();
     await userEvent.click(within(reading).getByRole("button", { name: "Back to your choices" }));
     await dialog();
-    expect(screen.getByRole("button", { name: "Privacy notice…" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Read the privacy notice…" })).toHaveFocus();
   });
 });
 
@@ -170,6 +170,22 @@ it("goes once another window was answered, so Esc here never undoes that yes", a
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(core.answers).toEqual([]);
   expect(core.reports).toEqual(UNANSWERED);
+});
+
+it("goes back once while Esc is held, and answers nothing", async () => {
+  const core = await launch();
+  await dialog();
+  await userEvent.click(screen.getByRole("button", { name: "Read the privacy notice…" }));
+  await screen.findByRole("dialog", { name: "Privacy notice" });
+
+  await userEvent.keyboard("{Escape}");
+  const back = await dialog();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape", repeat: true });
+
+  expect(back).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("dialog", { name: TITLE })).toBeInTheDocument());
+  expect(core.answers).toEqual([]);
+  expect(core.reports.asked).toBe(false);
 });
 
 it("shows Usage data's sample where the report samples cannot be made, and says why", async () => {

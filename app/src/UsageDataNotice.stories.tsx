@@ -151,6 +151,23 @@ export const OffAfterAYes: Story = {
   },
 };
 
+/** **Off, and the list of what was sent is still here**: it says where, for the person to delete. */
+export const SentListLeft: Story = {
+  parameters: {
+    held: {
+      usage: standing("other_terms"),
+      sentListLeft:
+        "purlis could not delete the list of what this machine sent: it is locked. Delete /config/purlis/usage-data/sent.jsonl yourself.",
+    },
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    await notice(canvasElement);
+    await userEvent.click(within(canvasElement).getByRole("button", { name: "Dismiss" }));
+    const off = await within(canvasElement).findByRole("status", { name: "Usage data is off" });
+    await expect(off).toHaveTextContent("sent.jsonl yourself");
+  },
+};
+
 /** **Not kept**: it stands again, with why. */
 export const NotKept: Story = {
   parameters: {

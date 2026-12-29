@@ -44,7 +44,7 @@ it("opens the notice, whatever was answered", async () => {
   await rows(standing("said_no"));
   expect(listed()).toBe(true);
 
-  await userEvent.click(screen.getByRole("button", { name: "Privacy notice…" }));
+  await userEvent.click(screen.getByRole("button", { name: "Read the privacy notice…" }));
 
   const read = await screen.findByRole("dialog", { name: "Privacy notice" });
   expect(within(read).getByText(/This is a draft/)).toBeInTheDocument();
@@ -55,5 +55,7 @@ it("is not listed in a build with no recipient", async () => {
   expect(listed()).toBe(false);
 
   expect(screen.getByText("Sent from this machine")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Privacy notice…" })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Read the privacy notice…" }),
+  ).not.toBeInTheDocument();
 });

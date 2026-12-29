@@ -59,7 +59,7 @@ export const Unanswered: Story = {
     }
     await userEvent.keyboard("{Enter}");
     await expect(core.answers).toEqual([]);
-    for (const name of ["See exactly what's sent…", "Privacy notice…"]) {
+    for (const name of ["See exactly what's sent…", "Read the privacy notice…"]) {
       await userEvent.tab();
       await untilFocused(
         () => within(question).getByRole("button", { name }),
@@ -135,11 +135,29 @@ export const WhatIsSent: Story = {
   },
 };
 
+/** **No report samples**: Usage data's is still shown, with why the others are not. */
+export const ReportSamplesNotMade: Story = {
+  parameters: { held: { noReportSamples: "the version could not be read" } },
+  play: async ({ userEvent }) => {
+    const question = await asked();
+    await userEvent.click(
+      within(question).getByRole("button", { name: "See exactly what's sent…" }),
+    );
+    const reading = await dialog("What purlis sends");
+    await within(reading).findByText(/The report samples could not be made/);
+    await within(reading).findByText(/first_chat_answered/);
+    await untilFocused(
+      () => within(reading).getByRole("group", { name: "What purlis sends" }),
+      "what is read takes the keyboard",
+    );
+  },
+};
+
 /** **The privacy notice**, a draft, read in the same dialog. */
 export const ReadingThePrivacyNotice: Story = {
   play: async ({ userEvent }) => {
     const question = await asked();
-    within(question).getByRole("button", { name: "Privacy notice…" }).focus();
+    within(question).getByRole("button", { name: "Read the privacy notice…" }).focus();
     await userEvent.keyboard("{Enter}");
     const reading = await dialog("Privacy notice");
     await within(reading).findByText(/This is a draft/);
@@ -163,13 +181,13 @@ export const BackFromReading: Story = {
   play: async ({ userEvent }) => {
     const question = await asked();
     await userEvent.click(choice(question, "Usage data", "Send"));
-    within(question).getByRole("button", { name: "Privacy notice…" }).focus();
+    within(question).getByRole("button", { name: "Read the privacy notice…" }).focus();
     await userEvent.keyboard("{Enter}");
     await dialog("Privacy notice");
     await userEvent.keyboard("{Escape}");
     const back = await asked();
     await untilFocused(
-      () => within(back).getByRole("button", { name: "Privacy notice…" }),
+      () => within(back).getByRole("button", { name: "Read the privacy notice…" }),
       "the button that opened it takes the keyboard back",
     );
     expectFocusInSight();

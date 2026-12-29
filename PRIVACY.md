@@ -3,7 +3,8 @@ purlis's privacy notice: the one text both apps ship and show, from their own bu
 The app draws everything below the title. What it says about the data, the company or the
 recipient is what a person says yes to (ADR 0083, amended 2026-12-27). Whoever changes any of
 those here raises the notice's version in the recipient's terms (`Terms::notice`) in the same
-change: that number is what asks everyone again, and nothing raises it by itself. #10716 completes it, and each gap left for it is marked.
+change: that number is what asks everyone again, and nothing raises it by itself. #10716 completes it: each "To be completed" below is a gap left for it.
+Only this comment, above the title, is not drawn.
 -->
 
 # Privacy notice
@@ -23,8 +24,6 @@ nothing for the other.
 
 EasyDMARC, Inc. is the company responsible. Usage data goes to PostHog, in the EU. Crash reports go
 to Sentry, in the EU.
-
-<!-- gap for #10716 -->
 
 To be completed: how to reach the company.
 
@@ -67,11 +66,9 @@ it is not used to find where you are.
 
 ## What a Crash report is
 
-When purlis crashes, a Crash report says where it crashed, the error, and your purlis and OS
-versions. Your code, your chats, file paths, project and workspace names, and secrets are never in
-it.
-
-<!-- gap for #10716 -->
+When purlis crashes, or its window meets an error it did not expect, a Crash report says where that
+happened, the error, and your purlis and OS versions. Before it leaves, purlis takes file paths out
+of the error, and the project and workspace names and the secrets it can identify.
 
 To be completed: the rest of what Crash reports need said here.
 
@@ -79,23 +76,20 @@ To be completed: the rest of what Crash reports need said here.
 
 Usage data is kept for up to 14 months.
 
-<!-- gap for #10716 -->
-
 To be completed: how long Crash reports are kept.
 
 ## Seeing it, stopping it and having it deleted
 
-You can read every send of Usage data on the device it left, exactly as it was sent.
+While you send Usage data, you can read what was sent on the device it left, exactly as it was sent.
 
-You can say no at any time. purlis then stops sending, and deletes the ID and everything waiting
-from your device. If `DO_NOT_TRACK` is set where purlis starts, no Usage data is sent, whatever you
+You can say no at any time. purlis then stops sending, and deletes from your device every ID,
+everything waiting and the list of what was sent. It keeps your no, which first times are done with
+and when it last sent, so that nothing is told twice. If `DO_NOT_TRACK` is set where purlis starts, no Usage data is sent, whatever you
 answered.
 
 To have what was already sent deleted, write to us with your device's ID, and the ID it had before
-if it was replaced. The IDs are the only thing that finds it. Copy them before you say no, since
-saying no deletes them.
-
-<!-- gap for #10716 -->
+if it was replaced. The IDs are the only thing that finds it. Saying no deletes them from your
+device, and purlis offers them to you once more then, until its window closes.
 
 To be completed: the address to write to.
 

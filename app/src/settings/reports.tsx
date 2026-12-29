@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { PRIVACY_NOTICE, PrivacyNoticeDialog } from "../PrivacyNotice";
+import { PRIVACY_NOTICE, PrivacyNoticeDialog, READ_PRIVACY_NOTICE } from "../PrivacyNotice";
 import { Button } from "../ui/button/Button";
 import { hasARecipient, useUsageData } from "../usageDataAnswers";
 import {
@@ -164,7 +164,7 @@ function ReadPrivacyNotice({ ids }: { ids: RowIds }) {
   const [open, setOpen] = useState(false);
   return (
     <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
-      <Button onPress={() => setOpen(true)}>{PRIVACY_NOTICE}…</Button>
+      <Button onPress={() => setOpen(true)}>{READ_PRIVACY_NOTICE}</Button>
       {open && <PrivacyNoticeDialog onClose={() => setOpen(false)} />}
     </div>
   );

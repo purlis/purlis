@@ -8,8 +8,13 @@ import { Dialog } from "./ui/dialog/Dialog";
 /** What the notice is called wherever it is opened, and the title of the dialog it is read in. */
 export const PRIVACY_NOTICE = "Privacy notice";
 
-/** The file's words, without the comment for whoever edits it and the title its place draws. */
-const TEXT = PRIVACY.replace(/<!--[\s\S]*?-->/g, "").replace(/^# .+$/m, "");
+/** The button that opens it. */
+export const READ_PRIVACY_NOTICE = "Read the privacy notice…";
+
+/** What follows the file's title, which its place draws: before it is a comment for its editors. */
+const TEXT = PRIVACY.split(/^# .+$/m)
+  .slice(1)
+  .join("");
 
 /**
  * **The privacy notice** (#10707, spec #10702): `PRIVACY.md`, the repository's one text of it,
