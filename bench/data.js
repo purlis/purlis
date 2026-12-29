@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798524690555,
+  "lastUpdate": 1798525277734,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91476,6 +91476,48 @@ window.BENCHMARK_DATA = {
             "value": 101.683944,
             "unit": "ms",
             "extra": "median of 5 runs: 101.049, 101.260, 101.684, 101.720, 102.517 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4b452e9b705e55f9fd44947641630664219b2769",
+          "message": "A leftover REBASE_HEAD no longer makes a stopped merge read as a rebase (#10850) (#10947)\n\n* A stopped merge beside a leftover REBASE_HEAD: the tests that fail (#10850)\n\ngit leaves REBASE_HEAD behind when a stopped rebase is finished with\n--continue. purlis then reads the next stopped merge as a rebase, and\nneither --continue nor --abort finishes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVCYF95FMT4J606E0844P3\nPurlis-Persona: steward\n\n* What git has stopped is read from git's own markers, never from a leftover REBASE_HEAD (#10850)\n\nREBASE_HEAD was in the one list of markers, ahead of MERGE_HEAD. git\nleaves it behind when a stopped rebase is finished with --continue, so\nthe next stopped merge read as a rebase: update --merge said nothing was\nmoved and dropped its note, and --continue and --abort then refused the\nmerge as not one purlis started.\n\nA stop that is neither a merge nor a rebase is now named by --continue\nand --abort, and by an update that will not start over it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVCYF95FMT4J606E0844P3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T05:17:22Z",
+          "tree_id": "1c2e8c15ec8db2d39617d8c246a4e00a386cd85b",
+          "url": "https://github.com/purlis/purlis/commit/4b452e9b705e55f9fd44947641630664219b2769"
+        },
+        "date": 1798525256731,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.372606,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.355, 0.364, 0.373, 0.381, 0.385 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4410255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.376, 16.413, 16.441, 16.484, 16.825 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.765612,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.376, 101.634, 101.766, 101.952, 102.415 ms"
           }
         ]
       }
