@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798504338522,
+  "lastUpdate": 1798510923852,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91224,6 +91224,48 @@ window.BENCHMARK_DATA = {
             "value": 101.64483949999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.627, 101.636, 101.645, 101.942, 102.845 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3e5be5946523369a520beb572b63761963077467",
+          "message": "Coming back to a tab of several panes starts none of its terminals (part of #8820) (#10922)\n\n* Coming back to a tab of several panes starts none of its terminals (part of #8820)\n\nEach pane marked its chat as shown by itself, and the last three chats kept\ntheir terminals, so on the way back to a tab of three panes each pane let go\nof the next one's terminal and all three started again.\n\nChats that leave the screen together are now kept, and let go of, together,\nand what is let go of is settled once the whole switch is over. The bound is\nthe tab just left, and the last three chats where that is more.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A closed or zoomed pane no longer costs the tab before its terminals (part of #8820)\n\nFrom the review of #10922. A closed pane's chat is let go of at once, unless\nanother pane shows it. Panes that leave while their tab stays, as when one is\nzoomed, no longer take the place of the last whole tab. The bound is stated as\nit is: in tabs, not terminals, beside the front tabs of the projects kept\ndrawn. L12 and its bench say they hold with one chat to a tab.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T01:16:31Z",
+          "tree_id": "5675a3f2621181a773ea6b0a1e7510d43212f52c",
+          "url": "https://github.com/purlis/purlis/commit/3e5be5946523369a520beb572b63761963077467"
+        },
+        "date": 1798510902502,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.375777,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.356, 0.373, 0.376, 0.378, 0.380 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.330015500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.264, 16.271, 16.330, 16.462, 16.539 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.783076,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.735, 101.745, 101.783, 101.801, 101.962 ms"
           }
         ]
       }
