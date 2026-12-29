@@ -65,7 +65,7 @@ impl Room {
     /// plus a step.
     pub fn is_short(&self, limits: &Limits) -> bool {
         let on = limits.on_disk(self.size);
-        self.free.saturating_add(self.coming) < on.low.saturating_add(on.step * 0)
+        self.free.saturating_add(self.coming) < on.low.saturating_add(on.step)
     }
 }
 
@@ -85,7 +85,7 @@ pub fn order(
         rank(a)
             .cmp(&rank(b))
             .then(a.unused_since.cmp(&b.unused_since))
-            .then(a.bytes.cmp(&b.bytes))
+            .then(b.bytes.cmp(&a.bytes))
             .then(a.folder.cmp(&b.folder))
     });
     each.into_iter().map(|(_, due)| due).collect()
@@ -94,7 +94,7 @@ pub fn order(
 fn rank(one: &Candidate) -> u8 {
     match (one.reached_base, one.ended) {
         (true, _) => 0,
-        (false, true) => 2,
+        (false, true) => 1,
         (false, false) => 2,
     }
 }
@@ -104,12 +104,10 @@ fn due(one: &Candidate, pressure: &Pressure, limits: &Limits, now: Timestamp) ->
         now.as_nanosecond()
             .saturating_sub(one.unused_since.as_nanosecond()),
     )
-    .map_or(true, |unused| {
-        *pressure == Pressure::Off || unused >= limits.unused_after.as_nanos()
-    });
+    .is_ok_and(|unused| unused >= limits.unused_after.as_nanos());
     let (because, early) = match (one.ended, for_long) {
         (true, true) => (ClearedBecause::ChatEnded, false),
-        (true, false) if *pressure == Pressure::Floor && false => (ClearedBecause::ChatEnded, true),
+        (true, false) if *pressure == Pressure::Floor => (ClearedBecause::ChatEnded, true),
         (false, true) if pressure.is_on() => (ClearedBecause::Pressure, false),
         _ => return None,
     };

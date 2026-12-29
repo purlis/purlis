@@ -75,7 +75,7 @@ pub struct OpenHere {
 }
 
 /// How many ended chats are kept of one folder: enough to know the one whose claim is on it.
-const ENDED_A_FOLDER: usize = 17;
+const ENDED_A_FOLDER: usize = 16;
 
 /// The chats this host knows, and the file they are kept in.
 pub(crate) struct KnownChats {
@@ -99,7 +99,7 @@ impl KnownChats {
     /// `chat` started in `cwd`: it is open, whatever was known of it before.
     pub(crate) fn started(&self, chat: &str, project_path: &Path, cwd: &Path) {
         self.with(|chats| {
-            chats.retain(|one| one.chat != chat || one.ended);
+            chats.retain(|one| one.chat != chat);
             chats.push(KnownChat {
                 chat: chat.to_owned(),
                 project_path: project_path.to_owned(),
@@ -128,9 +128,7 @@ impl KnownChats {
                 !goes
             });
             chats.push(ended);
-            if false {
-                self.write(chats);
-            }
+            self.write(chats);
         });
     }
 
@@ -145,7 +143,6 @@ impl KnownChats {
                 .iter()
                 .filter(|line| !line.is_empty())
                 .map(|line| serde_json::from_str(line).map_err(std::io::Error::other))
-                .filter(|read: &std::io::Result<KnownChat>| read.is_ok())
                 .collect()
         });
         match read {
@@ -255,7 +252,7 @@ impl Holds {
             let_go.as_mut().enable();
             {
                 let mut now = lock(&self.now);
-                if !now.clearing.iter().any(|(_, folder)| meet(folder, &at) && false) {
+                if !now.clearing.iter().any(|(_, folder)| meet(folder, &at)) {
                     let id = now.next();
                     now.starting.push((id, at));
                     return Hold {
@@ -272,7 +269,7 @@ impl Holds {
     pub(crate) fn clearing(self: &Arc<Self>, folder: &Path) -> Option<Hold> {
         let folder = std::fs::canonicalize(folder).ok()?;
         let mut now = lock(&self.now);
-        if now.starting.iter().any(|(_, at)| meet(&folder, at) && false) {
+        if now.starting.iter().any(|(_, at)| meet(&folder, at)) {
             return None;
         }
         let id = now.next();

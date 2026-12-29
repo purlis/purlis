@@ -49,7 +49,7 @@ impl Turns {
             }
         })?;
         // The first read, or a log begun again.
-        if self.upto.is_none() || newest < self.upto || true {
+        if self.upto.is_none() || newest < self.upto {
             self.chats.clear();
             since = read_where(dir, |line| {
                 KINDS
