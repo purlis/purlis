@@ -2061,18 +2061,20 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
 }
 
 /// Usage data is the person's to answer and to see (#10706): a chat reads neither the answer, the
-/// ID nor what was sent, and changes none of it, under each name the config home has.
+/// ID nor what was sent, and changes none of it, under each name the config home has. The whole
+/// folder is denied, so a copy being written is too (#10806). So is the network log, which says
+/// when this machine sent, and so that the person said yes.
 #[test]
-fn a_chat_can_neither_read_nor_write_usage_data() {
+fn a_chat_can_neither_read_nor_write_usage_data_or_the_network_log() {
     for os in [Os::Linux, Os::MacOs] {
         let (_plane, denied) = denied_with(None, os);
         let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
         for config in ["purlis", "charter"] {
-            for file in ["usage-data.json", "usage-data-sent.json", "usage-data.lock"] {
-                let file = std::path::PathBuf::from(format!(
-                    "/nonexistent-home/op/.config/{config}/{file}"
+            for folder in ["usage-data", "network-log"] {
+                let folder = std::path::PathBuf::from(format!(
+                    "/nonexistent-home/op/.config/{config}/{folder}"
                 ));
-                assert!(held.contains(&file), "{os:?}: {}", file.display());
+                assert!(held.contains(&folder), "{os:?}: {}", folder.display());
             }
         }
     }
@@ -2179,10 +2181,9 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // purlis's own copies of the TLS files read from Docker contexts (#6268).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-etags"),
-            // Usage data (#10706).
-            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/usage-data.json"),
-            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/usage-data-sent.json"),
-            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/usage-data.lock"),
+            // Usage data (#10706), and the network log, which says when it was sent (#10806).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/usage-data"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/network-log"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-writes.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/purlisd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
@@ -2207,10 +2208,9 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-etags"),
-            // Usage data (#10706).
-            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/usage-data.json"),
-            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/usage-data-sent.json"),
-            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/usage-data.lock"),
+            // Usage data (#10706), and the network log, which says when it was sent (#10806).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/usage-data"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/network-log"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-writes.jsonl"),
             // This machine's profiles' folders (#2034).
             Homes::charter_data(&machine(Os::Linux))

@@ -20898,6 +20898,14 @@ export type UsageDataAnswer = {
 	terms: UsageDataTerms | null,
 };
 
+/**  What a no deleted. A yes deletes nothing: an empty list, and no error. */
+export type UsageDataDeleted = {
+	/**  Every ID, oldest first. Kept nowhere, so this is the one time they are told. */
+	ids: string[],
+	/**  Why the list of what was sent is still on the disk, or none where it is gone too. */
+	sent_list_left: string | null,
+};
+
 /**  What came of a send. */
 export type UsageDataOutcome = "taken" | 
 /**  The service did not take it, and it is not sent again. */
