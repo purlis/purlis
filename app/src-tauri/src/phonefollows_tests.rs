@@ -59,6 +59,34 @@ impl Conversation for Fake {
     fn began_here(&self) -> bool {
         true
     }
+
+    fn task_named(&self, task: u32, name: String) -> String {
+        format!("{name}, as {task} is named now")
+    }
+}
+
+#[test]
+fn a_task_is_named_as_it_is_when_its_entry_is_sent() {
+    let chat = Fake::default();
+    let kind = Kind::Task {
+        chat: 7,
+        name: "steward 7".to_owned(),
+        ended: None,
+    };
+    chat.ledger()
+        .keep_turns(|turns| turns.keep(CHAT, RUN, 1000, Masked::of(kind)));
+    let phone = Phone::follows(chat);
+
+    let (shown, _) = phone.next();
+
+    let PhoneConversation::Start { entries, .. } = shown else {
+        panic!("no start: {shown:?}");
+    };
+    let named = entries.into_iter().map(|one| match one.kind {
+        PhoneEntryKind::Task { name, .. } => name,
+        other => panic!("a task, not {other:?}"),
+    });
+    assert_eq!(named.collect::<Vec<_>>(), ["steward 7, as 7 is named now"]);
 }
 
 type Answers = Box<dyn FnOnce(Took) + Send>;

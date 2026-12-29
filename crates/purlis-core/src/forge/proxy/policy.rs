@@ -959,6 +959,23 @@ pub struct ChatPolicy {
     /// Where a merge that may delete its head, and nothing else, asks how the chat stands to it
     /// (#10639).
     standing: Option<MergeStanding>,
+    pusher: Option<HeadPusher>,
+}
+
+/// **Who last pushed the head of a merge**, by the lasting id the app's record holds: asked of a
+/// merge that is carried, to tell the person (#10662). Nothing is decided by it.
+pub type HeadPusher = Arc<dyn Fn(&HeadToMerge<'_>) -> Option<String> + Send + Sync>;
+
+/// `head` as the app's records are asked of it, where the forge's id of `repo` is known.
+fn head_to_merge<'a>(repo: &'a AllowedRepo, head: &'a PullHead) -> Option<HeadToMerge<'a>> {
+    Some(HeadToMerge {
+        host: &repo.host,
+        repo_id: repo.project_id?,
+        branch: &head.branch,
+        sha: &head.oid,
+        request: head.number,
+        base_ref: head.base_ref.as_deref(),
+    })
 }
 
 /// **How the chat stands to the head of one merge** ([`Standing`], #10639): asked once at every
@@ -1090,6 +1107,7 @@ impl ChatPolicy {
             waiting: None,
             forge_rules: None,
             standing: None,
+            pusher: None,
         }
     }
 
@@ -1098,6 +1116,13 @@ impl ChatPolicy {
     #[must_use]
     pub fn with_standing(mut self, standing: MergeStanding) -> Self {
         self.standing = Some(standing);
+        self
+    }
+
+    /// Ask `pusher` who pushed the head of a merge that is carried ([`HeadPusher`]).
+    #[must_use]
+    pub fn with_pusher(mut self, pusher: HeadPusher) -> Self {
+        self.pusher = Some(pusher);
         self
     }
 
@@ -1535,6 +1560,11 @@ impl ChatPolicy {
             request,
             head: pin.to_ascii_lowercase(),
             voucher: None,
+            pushed_by: self
+                .pusher
+                .as_ref()
+                .zip(head_to_merge(repo, &head))
+                .and_then(|(pusher, head)| pusher(&head)),
         }
     }
 
@@ -1578,15 +1608,8 @@ impl ChatPolicy {
     /// How the chat stands to `head`, asked once ([`MergeStanding`]). Where no source is wired,
     /// only the tip a push reads ([`Self::tip_in`]) is its own.
     fn standing_on(&self, repo: &AllowedRepo, head: &PullHead) -> Standing {
-        match (&self.standing, repo.project_id) {
-            (Some(standing), Some(repo_id)) => standing(&HeadToMerge {
-                host: &repo.host,
-                repo_id,
-                branch: &head.branch,
-                sha: &head.oid,
-                request: head.number,
-                base_ref: head.base_ref.as_deref(),
-            }),
+        match (&self.standing, head_to_merge(repo, head)) {
+            (Some(standing), Some(head)) => standing(&head),
             (Some(_), None) => Standing::Not(None),
             (None, _) => {
                 let own = self

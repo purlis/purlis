@@ -406,6 +406,27 @@ impl World {
         )
     }
 
+    /// [`Self::new`]'s repos, merges carried as `stance` says, with the person's credential from
+    /// `credentials` and the forge's objects from `objects`. The chat pushed every head itself, and
+    /// left it at `head`.
+    #[allow(dead_code)]
+    pub fn carrying(
+        credentials: Box<dyn CredentialSource>,
+        objects: Box<dyn ObjectRepo>,
+        stance: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
+        head: Arc<OnceLock<String>>,
+    ) -> Self {
+        Self::build_with(
+            ForgeProxy::new(credentials, objects).with_standing(Arc::new(own_push_at(head))),
+            Self::default_repos(),
+            Arc::new(purlis_core::forge::pin::NoPin),
+            Some(stance),
+            None,
+            None,
+            None,
+        )
+    }
+
     /// `repos` in place of [`Self::new`]'s, the proxy asking `named` which CI storage host the
     /// project names for a GitLab instance (G9b-I), as the app reads `[gitlab_ci_storage]`.
     #[allow(dead_code)]

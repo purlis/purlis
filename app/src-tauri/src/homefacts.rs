@@ -494,6 +494,7 @@ impl HomeTold {
                     held.chats().unattended_at_home(chat, id.as_deref());
                 }
                 for one in holds.untaken {
+                    held.chats().handed_one_not_masked(one.0, one.1.as_deref());
                     // Told of these chats what this changes, at once.
                     again |= unknown.insert(one);
                 }
