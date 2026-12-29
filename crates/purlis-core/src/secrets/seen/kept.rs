@@ -217,6 +217,8 @@ fn an_epoch() -> io::Result<String> {
 struct Keys {
     /// What a value is digested under.
     values: Hmac<Sha256>,
+    /// The bytes of that key ([`searched_with_its_raw_key`]).
+    raw: super::given::RawKey,
     /// What the file is sealed under.
     file: Hmac<Sha256>,
 }
@@ -225,6 +227,7 @@ impl Keys {
     fn of(values: &[u8], file: &[u8]) -> Option<Self> {
         Some(Self {
             values: Hmac::new_from_slice(values).ok()?,
+            raw: Arc::new(zeroize::Zeroizing::new(values.to_vec())),
             file: Hmac::new_from_slice(file).ok()?,
         })
     }
@@ -928,7 +931,10 @@ pub fn keep_across_restarts() {
         return;
     }
     let data = crate::datahome::root().filter(|data| crate::datahome::refusal(data).is_none());
-    let Some((dir, started)) = begins(OWNERS_MATTER, data.map(|data| data.join(DIR))) else {
+    let dir = data.map(|data| data.join(DIR));
+    // On every platform: it holds no value, and no digest of one.
+    super::marked::starts(dir.clone());
+    let Some((dir, started)) = begins(OWNERS_MATTER, dir) else {
         return;
     };
     let kept = std::thread::Builder::new()
@@ -1102,6 +1108,7 @@ pub fn unknown_before() -> Option<u64> {
 /// **Chat `id` begins in this process**: the app sees it begin, so it is no chat from before what is
 /// unknown now, in this run or a later one.
 pub fn began_here(id: &str) {
+    super::marked::begins(id);
     let mut held = state();
     if let Some(kept) = held.kept.as_mut() {
         kept.begins(id.to_owned());
@@ -1172,6 +1179,14 @@ pub(super) fn searched() -> Option<(Arc<Seen>, Hmac<Sha256>)> {
     let held = state();
     let kept = held.kept.as_ref()?;
     Some((Arc::clone(&kept.seen), kept.keys.values.clone()))
+}
+
+/// What is kept, and the bytes of the key it is digested under, to be given to the project's home
+/// ([`super::given`]).
+pub(super) fn searched_with_its_raw_key() -> Option<(Arc<Seen>, super::given::RawKey)> {
+    let held = state();
+    let kept = held.kept.as_ref()?;
+    Some((Arc::clone(&kept.seen), Arc::clone(&kept.keys.raw)))
 }
 
 /// What chats told is `next` from now on, in what is kept, with a value more in it where one was

@@ -1,7 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CircleAlert, CircleCheck, CircleDot, LoaderCircle, Save } from "lucide-react";
 import {
   commands,
@@ -42,7 +49,6 @@ import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
 import { Button, IconButton } from "./ui/button/Button";
-import { usePressed } from "./ui/button/pressed";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import { clockNow } from "./rowClock";
@@ -158,8 +164,8 @@ export function SavingView({
   const asked = useRef<() => void>(() => undefined);
   useEffect(() => {
     asked.current = () => {
-      if (!takeUpdateAsk(plane) || busy) return;
-      void update();
+      const follow = takeUpdateAsk(plane);
+      if (follow !== undefined && !busy) follow(update());
     };
   });
   useEffect(() => {
@@ -445,9 +451,8 @@ export function SavingView({
               size="sm"
               onPress={() => void save()}
               pending={doing?.act === "save"}
-              unavailable={busy}
-              // eslint-disable-next-line purlis/button-at-work -- `saving` is how the project's save stands, not an act under way
-              isDisabled={!planeSavable(saving)}
+              // Nothing left to save is what its own press comes to: off, with the keyboard kept.
+              unavailable={busy || !planeSavable(saving)}
               tooltip={readOnly}
               icon={<Save className="node-icon" aria-hidden="true" />}
               className="panel-view"
@@ -464,9 +469,7 @@ export function SavingView({
                   })
                 }
                 pending={doing?.act === "save-all"}
-                unavailable={busy}
-                // eslint-disable-next-line purlis/button-at-work -- `saving` is how the project's save stands, not an act under way
-                isDisabled={!anyToSave(saving)}
+                unavailable={busy || !anyToSave(saving)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
               >
@@ -770,7 +773,10 @@ export type SaveShown = {
    *  stage across them and the plane. Its save is the project's only — a repo is saved from
    *  the Saving tab, where it says where the save goes (ADR 0051, amended 2026-09-25). */
   repos?: readonly RepoSaving[];
+  /** A save of the project's is under way. */
   busy: boolean;
+  /** An update the bar asked for is under way: the Saving view runs it, so the owner says so. */
+  updating?: boolean;
   onOpen: () => void;
   onSave: () => void;
   /** Update from remote (qw348): what pressing `↓N` does. With it, the count is a button of
@@ -782,19 +788,47 @@ export type SaveShown = {
 };
 
 /**
+ * **The keyboard, when Save or Update goes** (#10977): a save that worked leaves nothing to save,
+ * and an update nothing to bring in, so the button just pressed goes. Focus on an element that
+ * goes is focus on the page, where the next key does nothing: it goes to the stage's button,
+ * which always stays and says what the press came to. `held` is the button the keyboard was last
+ * on here, kept while nothing else took the keyboard.
+ */
+function useKeyboardKept(stage: RefObject<HTMLButtonElement | null>) {
+  const held = useRef<Element | null>(null);
+  // After every draw: a button goes in any of them.
+  useLayoutEffect(() => {
+    if (held.current === null || held.current.isConnected) return;
+    held.current = null;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost) stage.current?.focus();
+  });
+  return {
+    onFocus: (event: FocusEvent) => {
+      held.current = event.target;
+    },
+    onBlur: (event: FocusEvent) => {
+      if (event.relatedTarget !== null) held.current = null;
+    },
+  };
+}
+
+/**
  * **The title bar's save indicator** (charter-app#294): the stage of the project in front, as
  * a button that opens its Saving tab, and — while there is anything to take — a save button
  * beside it. Both are `<button tabIndex={0}>`: the tag is what the drag handler stops at, and
  * the tab index is what WebKit's sequence needs (`TitleBar.tsx`).
  */
 export function SaveIndicator(props: SaveShown | SaveStillReading) {
-  const [pressed, press] = usePressed<"update" | "save">("busy" in props && props.busy);
+  const where = useRef<HTMLButtonElement>(null);
+  const keyboard = useKeyboardKept(where);
   // **One button from reading to read** (#5325): the stage's button is the same element while
   // the standing is still coming, as its own mark, so the keyboard on it stays on it as it lands.
   if ("reading" in props)
     return (
-      <span className="save-indicator" data-stage="reading">
+      <span className="save-indicator" data-stage="reading" {...keyboard}>
         <StatusItem
+          ref={where}
           variant="pill"
           aria-label="Saving: reading the project"
           tooltip="Reading the project"
@@ -806,7 +840,7 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
         </StatusItem>
       </span>
     );
-  const { saving, repos, busy, onOpen, onSave, onUpdate, off } = props;
+  const { saving, repos, busy, updating = false, onOpen, onSave, onUpdate, off } = props;
 
   const back = furthestBack(saving, repos ?? []);
   const { stage, incoming, red } = back;
@@ -822,8 +856,14 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // Words stay the pill's; only the mark takes the stage's colour.
   const tone = stage === "blocked" || red ? "failed" : stage === "saved" ? "success" : "waiting";
   return (
-    <span className="save-indicator" data-stage={stage} data-checks={red ? "failed" : undefined}>
+    <span
+      className="save-indicator"
+      data-stage={stage}
+      data-checks={red ? "failed" : undefined}
+      {...keyboard}
+    >
       <StatusItem
+        ref={where}
         variant="pill"
         tone={tone}
         aria-label={`Saving: ${said}`}
@@ -853,12 +893,9 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label={updateSaid(incoming)}
           tooltip={updateSaid(incoming)}
-          pending={pressed === "update"}
+          pending={updating}
           unavailable={busy}
-          onPress={() => {
-            press("update");
-            onUpdate();
-          }}
+          onPress={onUpdate}
           className="save-indicator-incoming"
         >
           ↓{incoming}
@@ -869,14 +906,10 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label="Save the project"
           tooltip={off ?? "Save the project"}
-          // A save of the project's started elsewhere turns here too, as it always has.
-          pending={busy && pressed !== "update"}
-          unavailable={busy}
+          pending={busy}
+          unavailable={updating}
           isDisabled={off !== undefined}
-          onPress={() => {
-            press("save");
-            onSave();
-          }}
+          onPress={onSave}
           data-testid="save-indicator-save"
           icon={<Save aria-hidden="true" />}
         />
@@ -954,6 +987,7 @@ const ONLY_GIT_FINISHES = new Set([
   "am",
   "cherry-pick",
   "revert",
+  "sequence",
   "bisect",
   // A resolve folder's (#5824 F7): its own Notice offers the chat, for its folder.
   "resolve",

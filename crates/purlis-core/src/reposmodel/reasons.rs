@@ -455,7 +455,7 @@ fn restored(facts: &Facts, now: &Now) -> Reason {
 }
 
 /// **Why a finished folder is proposed and not removed** (design §3.8, D14.2, D17.4, C72, UI.8).
-fn proposed(because: &Because) -> Reason {
+pub(super) fn proposed(because: &Because) -> Reason {
     let said = match because {
         Because::TurnedOff { .. } => "Finished. Remove finished folders is off.".to_owned(),
         Because::NotChosenYet => "Finished. purlis is waiting for your answer above.".to_owned(),

@@ -112,6 +112,10 @@ pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
         .chats()
         .recorded_chat(started)
         .is_some_and(|chat| chat.from_a_phone);
+    // A task was dispatched, for Usage data (#10710): a handoff moves work, and gives none.
+    if opening.mode == dispatchrecord::Mode::Task {
+        held.tell_usage_data(purlis_core::usagedata::Milestone::FirstTaskDispatched);
+    }
     let id = id.unwrap_or_else(dispatchrecord::mint);
     let written = dispatchrecord::open_on(held.root(), id, opening, Some(&on), from_a_phone, now);
     match written {
@@ -267,17 +271,32 @@ impl<'a> Outcomes<'a> {
     /// report: its own, or the one the app wrote in its place. The app's record, which a
     /// restart of the app keeps.
     pub(crate) fn of_task(&mut self, session: u32) -> Option<&'static str> {
+        // **A task the person ended says which way** (#1488), by the app's own fact and never
+        // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
+        // record's outcome word, as it was.
+        dispatchrecord::outcome_word(&self.newest(session)?)
+    }
+
+    /// What the record of task `session`, which waits on its request, says of that wait (#10654).
+    pub(crate) fn waiting_of(&mut self, session: u32) -> Option<crate::WaitingNote> {
+        let record = self.newest(session)?;
+        Some(crate::WaitingNote {
+            repo: record.place.worktree.map(|tree| tree.repo),
+            // Each report it sends while it waits is kept there (`reported_while_waiting`).
+            reported: record.earlier.last().map(|one| one.at.clone()),
+            id: record.id,
+        })
+    }
+
+    /// The newest dispatch of task `session`, from the one reading of the store.
+    fn newest(&mut self, session: u32) -> Option<dispatchrecord::Record> {
         let me = chat_ref(self.held, session)?;
         let root = self.held.root();
         let listed = self
             .listed
             .get_or_insert_with(|| dispatchrecord::ledger(root));
         // A task no chat ever was is nobody's by its number (#1497).
-        let newest = &listed.latest_for(root, &me)?;
-        // **A task the person ended says which way** (#1488), by the app's own fact and never
-        // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
-        // record's outcome word, as it was.
-        dispatchrecord::outcome_word(newest)
+        listed.latest_for(root, &me)
     }
 }
 
@@ -540,15 +559,17 @@ pub(crate) fn wait_over(held: &Held, session: u32, otherwise: &str) {
     let Some(record) = running_for(held, session) else {
         return;
     };
-    end_its_wait(held, session, &record, otherwise);
+    end_its_wait(held, session, &record, otherwise, true);
     held.rows_changed();
 }
 
-/// Ends `record`, of waiting task chat `session`, as [`wait_over`] says.
-fn end_its_wait(held: &Held, session: u32, record: &Record, otherwise: &str) {
+/// Ends `record`, of waiting task chat `session`, as [`wait_over`] says: `request_ended` where that
+/// is why, and otherwise with its request open.
+fn end_its_wait(held: &Held, session: u32, record: &Record, otherwise: &str, request_ended: bool) {
     let (usage, now) = (spent(held, session), jiff::Timestamp::now());
     match dispatchrecord::wait_over(held.root(), &record.id, otherwise, usage, now) {
         Ok(true) => {
+            crate::waitback::wait_ended(held, record, request_ended);
             crate::activity::ended(held, &record.id);
             forget_where_its_asker_is_gone(held, record);
         }
@@ -609,6 +630,7 @@ fn close_with_report(
     };
     let ending = ending_of(held, session, &record, outcome, text, changed);
     close(held, &record, ending, by, way);
+    crate::waitback::wait_ended(held, &record, false);
     ended_in(held, session, &record);
 }
 
@@ -689,7 +711,7 @@ pub(crate) fn ended(held: &Held, session: u32) {
         let otherwise =
             kept.unwrap_or_else(|| purlis_core::waitingwords::reported_and_waited_on(request));
         answer_never_handed(held, &record);
-        end_its_wait(held, session, &record, &otherwise);
+        end_its_wait(held, session, &record, &otherwise, false);
         return;
     }
     let ending = dispatchrecord::ended_unreported(&record, spent(held, session));

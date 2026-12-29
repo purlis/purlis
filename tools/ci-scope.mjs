@@ -257,6 +257,7 @@ export const RUST_READERS = [
   "src/artifactPage.test.ts",
   "src/askLabels.guard.test.ts",
   "src/copy.rust.test.ts",
+  "src/keptUpdates.rust.test.ts",
   "src/layoutProjects.test.ts",
   "src/phone/home.test.ts",
   "src/settings/linkedGroups.test.ts",

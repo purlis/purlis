@@ -521,9 +521,12 @@ fn a_slow_first_answer_is_written_with_its_phases_and_a_quick_one_is_not() {
         ms: 1_200,
     }];
 
-    assert_eq!(crate::first_answer_slow(999, 7, 36, phases.clone()), None);
     assert_eq!(
-        crate::first_answer_slow(1_300, 7, 36, phases.clone()),
+        crate::slow_by_phase("startOptionsFirst", 999, 7, 36, phases.clone()),
+        None
+    );
+    assert_eq!(
+        crate::slow_by_phase("startOptionsFirst", 1_300, 7, 36, phases.clone()),
         Some(purlis_core::slowlog::Slow::Answer {
             command: "startOptionsFirst".to_owned(),
             ms: 1_300,

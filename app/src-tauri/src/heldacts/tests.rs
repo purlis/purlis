@@ -406,7 +406,7 @@ fn recorded_ask(dir: &std::path::Path) -> (HeldActState, Arc<AtomicU64>) {
     ask_for_a_tag(&state);
     state.keep_record();
     assert!(
-        crate::heldlost::path_of(dir).exists(),
+        crate::heldlost::path_of(dir, crate::heldlost::FILE).exists(),
         "the ask is recorded"
     );
     (state, now)
@@ -419,7 +419,7 @@ fn an_ask_that_expires_as_the_asks_are_listed_leaves_the_record_so_no_restart_te
     now.fetch_add(purlis_core::heldact::MOST_WAIT, Ordering::Relaxed);
     assert!(state.waiting().is_empty(), "it expired");
     assert!(
-        crate::heldlost::take(dir.path()).is_empty(),
+        crate::heldlost::take(dir.path(), crate::heldlost::FILE).is_empty(),
         "its chat was told nobody answered, so a restart tells it nothing more"
     );
 }
@@ -431,5 +431,5 @@ fn an_ask_that_expires_at_a_press_leaves_the_record_though_the_press_goes_no_fur
     let digest = state.waiting()[0].digest.clone();
     now.fetch_add(purlis_core::heldact::MOST_WAIT, Ordering::Relaxed);
     assert!(state.press(1, &digest, None).is_err(), "nothing waits");
-    assert!(crate::heldlost::take(dir.path()).is_empty());
+    assert!(crate::heldlost::take(dir.path(), crate::heldlost::FILE).is_empty());
 }

@@ -58,6 +58,42 @@ describe("the close question's answer about the chats still at work", () => {
   });
 });
 
+describe("the tasks waiting on their requests that a close ends (#10654)", () => {
+  const offer = { id: "chat.end:4", title: "End chat steward 4…" } as unknown as Offer;
+  const drawn = (counts: { waiting?: number; waitingIfStopped?: number }, running?: string[]) =>
+    render(
+      <EndingChat
+        offer={offer}
+        running={running}
+        {...counts}
+        onEnd={() => undefined}
+        onSmartClose={() => undefined}
+        onCancel={() => undefined}
+      />,
+    );
+  const asking = () => screen.getByRole("alertdialog");
+
+  it("says how many, on a line of its own", () => {
+    drawn({ waiting: 2 });
+    expect(screen.getByText("2 tasks waiting on their requests close.")).toBeInTheDocument();
+    cleanup();
+    drawn({ waiting: 1 });
+    expect(screen.getByText("1 task waiting on its request closes.")).toBeInTheDocument();
+  });
+
+  it("says nothing where none closes", () => {
+    drawn({});
+    expect(asking()).not.toHaveTextContent("waiting on");
+  });
+
+  it("counts for the answer picked about the chats at work", async () => {
+    drawn({ waiting: 0, waitingIfStopped: 3 }, ["helper"]);
+    expect(asking()).not.toHaveTextContent("waiting on");
+    await userEvent.click(screen.getByRole("radio", { name: "Stop them" }));
+    expect(screen.getByText("3 tasks waiting on their requests close.")).toBeInTheDocument();
+  });
+});
+
 /**
  * **End… on a shell asks only Cancel or End** (#4761, ADR 0062 as amended 2026-11-02): a shell
  * runs no harness, so there is no Smart close and nothing it asked for to ask about.

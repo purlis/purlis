@@ -9,6 +9,7 @@
 //! machine ([`purlis_core::enforcement::press`]). A chat can never accept it.
 
 use purlis_core::enforcement;
+use purlis_core::forge::mergeending::MergeEnding;
 pub use purlis_core::prerequisites::told::PolicyState;
 use purlis_core::prerequisites::told::state_of_standing;
 use tauri::Manager;
@@ -35,6 +36,50 @@ pub struct PolicyLogLine {
     pub session: Option<u32>,
     /// The host it was about, where the rule is about one.
     pub host: Option<String>,
+    /// The merge it was, where the forge route carried one without the person.
+    pub carried: Option<CarriedMerge>,
+}
+
+/// A merge the forge route carried without the person, as its line of the log names it (#10657).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct CarriedMerge {
+    /// Its repo's path on its forge, `owner/repo`.
+    pub repo: String,
+    /// The request's number.
+    pub request: u32,
+    /// The commit it was pinned to, as it is shown: its first 12 characters.
+    pub head: String,
+    /// Whether it was carried on a chat's vouch.
+    pub vouched: bool,
+    /// The number of the chat that vouched, while it is open here.
+    pub voucher: Option<u32>,
+    /// What became of it; `null` until the forge's answer is recorded.
+    pub ending: Option<CarriedEnding>,
+}
+
+/// What became of a merge carried without the person (#10662).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum CarriedEnding {
+    /// The forge merged it.
+    Merged,
+    /// The forge put it in its merge queue.
+    Queued,
+    /// The forge refused it, for this reason: its own words, as data.
+    Refused { reason: String },
+    /// The forge did not answer. It may have merged.
+    NoAnswer,
+}
+
+impl From<MergeEnding> for CarriedEnding {
+    fn from(ending: MergeEnding) -> Self {
+        match ending {
+            MergeEnding::Merged => Self::Merged,
+            MergeEnding::Queued => Self::Queued,
+            MergeEnding::Refused(reason) => Self::Refused { reason },
+            MergeEnding::NoAnswer => Self::NoAnswer,
+        }
+    }
 }
 
 /// The most lines the window is handed, newest first: the count says them all.
@@ -68,14 +113,17 @@ fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
             continue;
         };
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        // A chat's log is appended to, so its own lines are newest last: reversed, they keep
-        // their order through the sort below wherever two share a second.
-        for line in text.lines().rev() {
+        let mut written = Vec::new();
+        for line in text.lines() {
             match serde_json::from_str::<enforcement::Logged>(line) {
-                Ok(logged) if as_purlis_writes(&logged, &chat) => lines.push(logged),
+                Ok(logged) if as_purlis_writes(&logged, &chat) => written.push(logged),
                 _ => dropped += 1,
             }
         }
+        // What became of a merge is no line of its own: it is on the merge's. A chat's log is
+        // appended to, so its own lines are newest last: reversed, they keep their order through
+        // the sort below wherever two share a second.
+        lines.extend(enforcement::with_endings(written).into_iter().rev());
     }
     // RFC 3339 at one precision, UTC (checked above): the text sorts as the time does. Stable,
     // so lines of one second keep the order above.
@@ -86,7 +134,7 @@ fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
 /// **Whether `line`, read from chat `chat`'s log, is one the app could have written**: the same
 /// checks as a line a chat's process hands over ([`purlis_core::decider`]), so a process
 /// that writes the file itself puts nothing on the page but a known rule, a family, a
-/// `host:port` and a time.
+/// `host:port` and a time, and, of a merge, its repo and [what it merged](carried_as_purlis_writes).
 fn as_purlis_writes(line: &enforcement::Logged, chat: &str) -> bool {
     let Some(family) = enforcement::Family::of_key(&line.family) else {
         return false;
@@ -95,11 +143,79 @@ fn as_purlis_writes(line: &enforcement::Logged, chat: &str) -> bool {
     line.chat == chat
         && short(&line.rule)
         && enforcement::known_rule(family, &line.rule)
-        && line
-            .host
-            .as_deref()
-            .is_none_or(|host| short(host) && enforcement::is_host_and_port(host))
+        && line.host.as_deref().is_none_or(|host| {
+            (short(host) && enforcement::is_host_and_port(host))
+                || (line.rule == enforcement::RULE_MERGE_HOLD && is_host_and_repo(host))
+        })
+        && carried_as_purlis_writes(line)
         && jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%SZ", &line.at).is_ok()
+}
+
+/// How many characters of a commit the window shows.
+const SHOWN_OF_A_COMMIT: usize = 12;
+
+/// The longest `host/owner/repo` a merge's line names, in bytes.
+const MOST_OF_A_REPO: usize = 1024;
+
+/// Whether `named` is a repo as the forge route names one: `host/owner/repo`, GitLab's groups
+/// among its owners.
+fn is_host_and_repo(named: &str) -> bool {
+    let plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    };
+    named.len() <= MOST_OF_A_REPO && named.split('/').count() >= 3 && named.split('/').all(plain)
+}
+
+/// **Whether what `line` says of a carried merge is as the app writes it** (#10657): all of a
+/// merge or none of it, on the merge hold's own rule. A chat's id, a commit and a number are the
+/// only things it adds to the page.
+fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    match (line.request, line.head.as_deref()) {
+        (None, None) => line.voucher.is_none() && line.ending.is_none(),
+        (Some(request), Some(head)) => {
+            line.rule == enforcement::RULE_MERGE_HOLD
+                && u32::try_from(request).is_ok()
+                && purlis_core::forge::pr::whole_commit(head).is_some()
+                && line.host.as_deref().is_some_and(is_host_and_repo)
+                && line
+                    .voucher
+                    .as_deref()
+                    .is_none_or(|chat| purlis_core::contain::mintable(chat).is_ok())
+                && line
+                    .ending
+                    .as_deref()
+                    .is_none_or(|ending| MergeEnding::of_log(ending).is_some())
+        }
+        _ => false,
+    }
+}
+
+/// The merge `line` says was carried, as the window shows it.
+fn carried_of(
+    line: &enforcement::Logged,
+    session_of: impl Fn(&str) -> Option<u32>,
+) -> Option<CarriedMerge> {
+    let (_, repo) = line.host.as_deref()?.split_once('/')?;
+    Some(CarriedMerge {
+        repo: repo.to_owned(),
+        request: u32::try_from(line.request?).ok()?,
+        head: line
+            .head
+            .as_deref()?
+            .chars()
+            .take(SHOWN_OF_A_COMMIT)
+            .collect(),
+        vouched: line.voucher.is_some(),
+        voucher: line.voucher.as_deref().and_then(session_of),
+        ending: line
+            .ending
+            .as_deref()
+            .and_then(MergeEnding::of_log)
+            .map(CarriedEnding::from),
+    })
 }
 
 /// The log as the window is handed it: the count of every line, the newest [`MOST_LINES`], each
@@ -113,6 +229,7 @@ fn log_of(
         .into_iter()
         .take(MOST_LINES)
         .map(|line| PolicyLogLine {
+            carried: carried_of(&line, &session_of),
             session: session_of(&line.chat),
             at: line.at,
             rule: line.rule,
@@ -836,6 +953,143 @@ mod tests {
         assert_eq!(dropped, bad.len());
     }
 
+    /// A merge's line in chat [`ONE`] about `host`, with `more` after it.
+    fn carried(host: &str, more: &str) -> String {
+        let (at, rule) = ("2026-12-29T09:00:00Z", enforcement::RULE_MERGE_HOLD);
+        let plain = line(at, "guards.merge", rule, ONE, Some(host));
+        plain.replace("}\n", &format!("{more}}}\n"))
+    }
+
+    #[test]
+    fn a_carried_merge_is_counted_once_and_handed_to_the_window_with_what_it_merged() {
+        // #10657: it names its repo where another line names a `host:port`.
+        let head = "a".repeat(40);
+        let of = |more: &str| {
+            let whole = format!(",\"request\":7,\"head\":\"{head}\"{more}");
+            carried("github.com/acme/app", &whole)
+        };
+        let vouched = of(&format!(",\"voucher\":\"{TWO}\""));
+        let dir = logged(&[(ONE, of("") + &vouched + &of(",\"ending\":\"merged\""))]);
+        let log = log_of(logged_at(dir.path()), |chat| match chat {
+            ONE => Some(12),
+            TWO => Some(9),
+            _ => None,
+        });
+        assert_eq!((log.count, log.dropped), (2, 0));
+        let lines = serde_json::to_value(&log.lines).expect("JSON");
+        let merge = |vouched: bool, voucher: Option<u32>, ending: serde_json::Value| {
+            serde_json::json!({
+                "repo": "acme/app", "request": 7, "head": "aaaaaaaaaaaa",
+                "vouched": vouched, "voucher": voucher, "ending": ending,
+            })
+        };
+        let open = serde_json::Value::Null;
+        assert_eq!(lines[0]["carried"], merge(true, Some(9), open), "{lines}");
+        let merged = serde_json::json!({"is": "merged"});
+        assert_eq!(lines[1]["carried"], merge(false, None, merged), "{lines}");
+        assert_eq!(lines[1]["session"], 12, "{lines}");
+    }
+
+    /// #10662: an ending closes the oldest line of its request and commit that has none, and is on
+    /// that line's row.
+    #[test]
+    fn what_became_of_a_carried_merge_is_on_its_own_row() {
+        let whole = format!(",\"request\":7,\"head\":\"{}\"", "a".repeat(40));
+        let of = |more: &str| carried("github.com/acme/app", &format!("{whole}{more}"));
+        let log = |text: String| {
+            let dir = logged(&[(ONE, text)]);
+            let log = log_of(logged_at(dir.path()), |_| None);
+            let lines = serde_json::to_value(&log.lines).expect("JSON");
+            let endings: Vec<serde_json::Value> = lines
+                .as_array()
+                .expect("lines")
+                .iter()
+                .map(|line| line["carried"]["ending"].clone())
+                .collect();
+            (log.count, log.dropped, endings)
+        };
+        let refused = of(",\"ending\":\"refused Not mergeable\"");
+        let reason = serde_json::json!({"is": "refused", "reason": "Not mergeable"});
+        let open = serde_json::Value::Null;
+        // Newest first: the second try is open.
+        assert_eq!(
+            log(of("") + &refused + &of("")),
+            (2, 0, vec![open.clone(), reason.clone()])
+        );
+        assert_eq!(
+            log(of("") + &of("") + &refused),
+            (2, 0, vec![open.clone(), reason])
+        );
+        for (written, is) in [
+            ("merged", "merged"),
+            ("queued", "queued"),
+            ("no answer", "no-answer"),
+        ] {
+            let ended = of(&format!(",\"ending\":\"{written}\""));
+            let is = serde_json::json!({ "is": is });
+            assert_eq!(log(of("") + &ended), (1, 0, vec![is]), "{written}");
+        }
+        // Not as purlis writes one: left out, counted, and the merge's own line stays open.
+        for bad in ["done", "refused ", "refused a\\nb", "refused `rm`"] {
+            let ended = of(&format!(",\"ending\":\"{bad}\""));
+            assert_eq!(log(of("") + &ended), (1, 1, vec![open.clone()]), "{bad}");
+        }
+    }
+
+    /// What the app writes of a carried merge is what this page reads, the chat that vouched
+    /// included.
+    #[test]
+    fn a_carried_merge_as_the_app_writes_it_is_on_the_page() {
+        let head = "a".repeat(64);
+        for (repo, request) in [
+            ("github.com/acme/app", 7),
+            ("gitlab.example.com/a/b.c/d_e/f-g", u64::from(u32::MAX)),
+        ] {
+            let dir = tempfile::tempdir().expect("a project");
+            let merge = enforcement::CarriedMerge {
+                repo,
+                request,
+                head: &head,
+                voucher: Some(TWO),
+            };
+            enforcement::write_carried(dir.path(), ONE, &merge).expect("its line");
+            let log = log_of(logged_at(dir.path()), |chat| (chat == TWO).then_some(9));
+            assert_eq!((log.count, log.dropped), (1, 0), "{repo}");
+            let carried = log.lines[0].carried.as_ref().expect("a merge");
+            assert_eq!(u64::from(carried.request), request);
+            assert_eq!((carried.vouched, carried.voucher), (true, Some(9)));
+        }
+    }
+
+    #[test]
+    fn a_carried_merges_line_the_app_would_not_write_is_left_out_and_counted() {
+        let head = "a".repeat(40);
+        let whole = format!(",\"request\":7,\"head\":\"{head}\"");
+        let repo = "github.com/acme/app";
+        let bad = [
+            carried(repo, ",\"request\":7"),
+            carried(repo, &format!(",\"head\":\"{head}\"")),
+            carried(repo, ",\"request\":7,\"head\":\"rm -rf /home/someone\""),
+            carried(repo, &format!("{whole},\"voucher\":\"../../someone\"")),
+            carried(repo, ",\"ending\":\"merged\""),
+            carried("github.com/acme/app?token=x", &whole),
+            carried("github.com/../app", &whole),
+            carried("github.com", &whole),
+            carried("example.com:443", &whole),
+            // Only a merge names a repo.
+            line(
+                "2026-12-29T09:00:00Z",
+                "asks",
+                enforcement::RULE_HOST_ASK,
+                ONE,
+                Some(repo),
+            ),
+        ];
+        let dir = logged(&[(ONE, bad.concat() + &carried(repo, &whole))]);
+        let (lines, dropped) = logged_at(dir.path());
+        assert_eq!((lines.len(), dropped), (1, bad.len()));
+    }
+
     #[test]
     fn the_count_says_every_line_and_the_window_is_handed_the_newest_500() {
         let lines: Vec<enforcement::Logged> = (0..=MOST_LINES)
@@ -844,7 +1098,7 @@ mod tests {
                 rule: enforcement::RULE_HOST_ASK.to_owned(),
                 family: "asks".to_owned(),
                 chat: ONE.to_owned(),
-                host: None,
+                ..enforcement::Logged::default()
             })
             .rev()
             .collect();
@@ -862,7 +1116,7 @@ mod tests {
             rule: enforcement::RULE_HOST_ASK.to_owned(),
             family: "asks".to_owned(),
             chat: chat.to_owned(),
-            host: None,
+            ..enforcement::Logged::default()
         };
         let log = log_of((vec![of(ONE), of(TWO)], 0), |chat| {
             (chat == ONE).then_some(12)

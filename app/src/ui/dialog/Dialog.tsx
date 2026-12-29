@@ -80,6 +80,7 @@ import {
 import { Form } from "../field/Field";
 import { submits as chordSends } from "../field/submitKey";
 import { hearLayers, layersUp, useLayerUp } from "../layers";
+import { OnPage } from "../onPage";
 import { Reserved } from "./Reserved";
 import { entryOf, nextStop, stopsIn } from "./tabOrder";
 
@@ -519,7 +520,8 @@ function DialogModal({
         closing={closing}
       />
       <AnswersSize.Provider value={size === "sheet" ? "touch" : "md"}>
-        {children}
+        {/* On no page, whichever it was opened from: the page's styles stop at the page (#10937). */}
+        <OnPage.Provider value={false}>{children}</OnPage.Provider>
       </AnswersSize.Provider>
     </AriaDialog>
   );

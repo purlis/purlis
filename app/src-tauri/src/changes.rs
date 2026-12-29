@@ -33,7 +33,9 @@ use purlis_core::change::land::{self, How, Through, Verified};
 use purlis_core::change::push::{self, Closing, Destination};
 use purlis_core::forge::pr::Repo;
 use purlis_core::forge::{ForgeBackend, Kind};
+use purlis_core::pressing::{On, waits, watched};
 use purlis_core::repocmd::Say;
+use tauri::ipc::Channel;
 
 use crate::planes::{PlaneId, Planes};
 
@@ -366,13 +368,46 @@ fn closes(root: &Path, ws: &str, d: &Destination, closing: &[Closing]) -> Option
 
 /// **The closings the window's Push hands**, for the chats `held` has open (W15,
 /// `workstart::closings`): the question names them, and the push writes them.
-fn closings_of(root: &Path, held: &crate::planes::Held, reach: &Reach) -> Vec<Closing> {
-    crate::workstart::closings(
+fn closings_of(
+    root: &Path,
+    ws: &str,
+    slug: &str,
+    held: &crate::planes::Held,
+    reach: &Reach,
+) -> Vec<Closing> {
+    closings_for(
         root,
+        ws,
+        slug,
         &purlis_core::work::log::fold(root),
-        &crate::workmodel::open_chats(held),
-        reach.backend_of,
+        crate::workmodel::open_chats(held),
+        reach,
     )
+}
+
+/// [`closings_of`], of `chats` and the work link log's `links`. **Only of the chats on a branch
+/// `slug` pushes** (#10977): each other one would start a git to hand a closing no request takes.
+/// A change that cannot be read hands none, and the push says why it is refused.
+fn closings_for(
+    root: &Path,
+    ws: &str,
+    slug: &str,
+    links: &purlis_core::work::log::Fold,
+    mut chats: Vec<crate::workmodel::OpenChat>,
+    reach: &Reach,
+) -> Vec<Closing> {
+    let Ok(change) = purlis_core::change::store::read(root, ws, slug) else {
+        return Vec::new();
+    };
+    chats.retain(|chat| {
+        change
+            .members
+            .iter()
+            .any(|member| chat.branch.as_deref() == Some(member.branch.as_str()))
+    });
+    waits(On::Git, "reading what it closes", || {
+        crate::workstart::closings(root, links, &chats, reach.backend_of)
+    })
 }
 
 /// A refused question's words: the core's, as `workspaces::ran` hands any refusal back.
@@ -574,14 +609,27 @@ pub(crate) async fn change_push_question(
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
-    tauri::async_runtime::spawn_blocking(move || {
-        real(config.as_deref(), |reach| {
-            let closing = closings_of(&root, &held, reach);
-            push_question_in(&root, &workspace, &change, &closing, reach)
-        })
-    })
+    let by_phase = crate::ByPhase::of("changePushQuestion", &held);
+    crate::answer(
+        "change_push_question",
+        "reading where the push goes",
+        move || {
+            by_phase.time(|| {
+                real(config.as_deref(), |reach| {
+                    let closing = closings_of(&root, &workspace, &change, &held, reach);
+                    push_question_in(&root, &workspace, &change, &closing, reach)
+                })
+            })
+        },
+    )
     .await
-    .map_err(|err| format!("reading where the push goes did not finish: {err}"))?
+}
+
+/// What a running press waits for now (#10977), as the window says it: "Waiting for git…".
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+pub(crate) struct PressWaits {
+    /// `git`, or the forge by its name.
+    pub on: String,
 }
 
 /// Push `change` as the operator confirmed it: `charter change push`, refused when what it would
@@ -591,7 +639,9 @@ pub(crate) async fn change_push_question(
 /// to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
 /// request from that branch says `Closes #12` in its block, once.
 ///
-/// On a blocking thread: it pushes, and opens or updates each member's request.
+/// On a blocking thread: it pushes, and opens or updates each member's request. `waiting` is told
+/// what each step waits for (#10977): on a busy machine or a slow network one can take minutes.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn change_push(
@@ -602,6 +652,7 @@ pub(crate) async fn change_push(
     workspace: String,
     change: String,
     confirmed: Vec<PushDestination>,
+    waiting: Channel<PressWaits>,
 ) -> Result<Vec<String>, String> {
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
@@ -609,12 +660,23 @@ pub(crate) async fn change_push(
     let running = busy.claim(&root, &workspace, &change)?;
     let requests = watches.cache(&root);
     let watches = Arc::clone(&watches);
-    tauri::async_runtime::spawn_blocking(move || {
+    let by_phase = crate::ByPhase::of("changePush", &held);
+    // A window that has gone has nobody to tell; the push goes on.
+    let tell = move |on: On| {
+        let _ = waiting.send(PressWaits {
+            on: on.name().to_owned(),
+        });
+    };
+    crate::answer("change_push", "the push", move || {
         let _running = running;
         let pushed = confirmed.clone();
-        let answer = real(config.as_deref(), |reach| {
-            let closing = closings_of(&root, &held, reach);
-            push_in(&root, &workspace, &change, confirmed, &closing, reach)
+        let answer = by_phase.time(|| {
+            watched(tell, || {
+                real(config.as_deref(), |reach| {
+                    let closing = closings_of(&root, &workspace, &change, &held, reach);
+                    push_in(&root, &workspace, &change, confirmed, &closing, reach)
+                })
+            })
         });
         read_after_push(
             &requests,
@@ -628,7 +690,6 @@ pub(crate) async fn change_push(
         answer
     })
     .await
-    .map_err(|err| format!("the push did not finish: {err}"))?
 }
 
 /// What Land would do to `repo` of `change`: every gate taken, and the request, the head its

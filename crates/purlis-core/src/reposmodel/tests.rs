@@ -2022,6 +2022,7 @@ fn the_fixture_model() -> ReposModel {
                 title: "Probe the cache".to_owned(),
             }],
             hysteresis: 5.0 * GB,
+            cleared: None,
         }],
         proposal: Some(Proposal {
             because: Because::NotChosenYet,

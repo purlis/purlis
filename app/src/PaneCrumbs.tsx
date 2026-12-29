@@ -102,6 +102,7 @@ export function PaneCrumbs({
             shell={shown.shell}
             report={shown.report}
             outcome={shown.outcome}
+            request={shown.request}
             harness={shown.harness}
           />
         )}

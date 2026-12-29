@@ -7,9 +7,11 @@
 //!
 //! No file here sleeps or reads the real clock (R-606).
 
+use purlis_core::reposmodel::changed::{self, LowDisks};
 use purlis_core::reposmodel::{
-    self, CloneState, Facts, FirstReadings, FolderRow, FolderState, MergeWatchState, Now,
-    ReadState, Reading, Reason, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
+    self, CloneState, ConfirmAction, ConfirmList, Facts, Failures, FirstReadings, FolderRow,
+    FolderState, MergeWatchState, Now, Proposal, ReadState, Reading, Reason, RepoFolders,
+    ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
 };
 use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
@@ -65,7 +67,13 @@ pub(crate) fn assembled(seen: Option<&Seen>) -> ReposModel {
 /// knows and who is mid-turn ([`Measured`]). What `repos_model` answers and each
 /// Repos view event carries.
 pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
-    let measured = Measured {
+    assembled_with(held.sweeper_seen().as_ref(), &measured_of(held))
+}
+
+/// **What `held`'s measure worker knows now**, with who is mid-turn and the clock: what a model
+/// over any `Seen` of its sweeper is assembled with.
+pub(crate) fn measured_of(held: &crate::planes::Held) -> Measured {
+    Measured {
         sizes: held.measure_sizes(),
         mid_turn: held.mid_turn_folders(),
         disks: held.measure_disks(),
@@ -76,8 +84,7 @@ pub(crate) fn of_held(held: &crate::planes::Held) -> ReposModel {
                 .ok()
                 .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
         }),
-    };
-    assembled_with(held.sweeper_seen().as_ref(), &measured)
+    }
 }
 
 /// **What the measure worker knows**, beside what the sweeper has seen (D2).
@@ -139,9 +146,10 @@ pub(crate) fn assembled_with(seen: Option<&Seen>, measured: &Measured) -> ReposM
             .collect()
     });
     let model = ReposModel {
+        // Why purlis only proposes here, and what (F2.2, R-190).
+        proposal: seen.and_then(|seen| Proposal::of(&workspaces, seen)),
         workspaces,
         disks: measured.disks.disks.clone(),
-        proposal: None,
         merge_watch: MergeWatchState::NotYet,
         generation: 0,
         view_is_mounted: purlis_core::sweep::view_is_mounted(),
@@ -260,7 +268,13 @@ fn row(seen: &Seen, listed: &ListedFolder, measured: &Measured, say: &Saying) ->
         // Its open removal mark, as the intent record last said (#8803, R-033): Removing, or
         // set aside, until it ends.
         mark: seen.marks.get(folder).cloned(),
-        // The grace, the trash places and failed removals have their movers in phase 3.
+        // A removal the person asked for that failed: Failed at once, never Retrying (R-195).
+        failures: seen
+            .failures
+            .get(folder)
+            .cloned()
+            .map(Failures::of_your_act),
+        // The grace and the trash places have their movers in phase 3.
         ..Facts::default()
     };
     let mut row = FolderRow {
@@ -493,6 +507,25 @@ pub fn repos_view_closed(
     view_closed(&planes, &viewers, window.label(), &plane);
 }
 
+/// **The project's low disks, as last read** (#10747, R-258): what the title bar's notice is
+/// drawn from as a window opens the project, before anything moves. The window does not hold the
+/// Repos view by asking, so its sweeper does nothing for it (R-281).
+#[tauri::command]
+#[specta::specta]
+pub fn low_disks(planes: tauri::State<'_, Planes>, plane: PlaneId) -> Result<LowDisks, String> {
+    Ok(low_disks_of(&planes.held(&plane)?.measure_disks()))
+}
+
+/// What [`low_disks`] answers of what the measure worker has `seen`: what the glance would say.
+pub(crate) fn low_disks_of(seen: &purlis_core::measure::disks::Seen) -> LowDisks {
+    changed::low_disks(
+        &seen.disks,
+        seen.notices
+            .iter()
+            .map(|(ws, notices)| (ws.as_str(), notices.as_slice())),
+    )
+}
+
 /// **The window labelled `window` closed `plane`'s view** (V3; M5, R-281): where no window holds
 /// it now, the project's sweeper asks the StateCache nothing. Answered at once: it swaps a flag
 /// and wakes the sweeper's thread.
@@ -568,6 +601,56 @@ pub(crate) fn why_kept(
             });
         }
         Ok(row.reasons.clone())
+    })
+}
+
+/// What the two previews' doors say they are doing.
+pub(crate) const LISTING: &str = "listing what goes and what stays";
+
+/// **What `action` over the rows `ids` of workspace `ws` takes and leaves** (F2.2, R-311; class
+/// `Model`), for the person to say yes to: from the readings held, so it starts no process. The
+/// same list is handed to `folders_apply`, which judges every folder again.
+#[tauri::command]
+#[specta::specta]
+pub async fn folders_preview(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    ws: String,
+    action: ConfirmAction,
+    ids: Vec<String>,
+) -> Result<ConfirmList, String> {
+    let read = listed(&planes, &plane, move |model, seen| {
+        ConfirmList::preview(model, seen, &ws, action, &ids)
+    })?;
+    crate::answer("folders_preview", LISTING, read).await
+}
+
+/// **The first proposal's list** (F2.2, R-186, R-313; class `Model`): every finished folder of
+/// every workspace of the project, from the readings held.
+#[tauri::command]
+#[specta::specta]
+pub async fn proposal_preview(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<ConfirmList, String> {
+    let read = listed(&planes, &plane, |model, seen| {
+        Ok(ConfirmList::first(model, seen))
+    })?;
+    crate::answer("proposal_preview", LISTING, read).await
+}
+
+/// `list`, made off the window's thread from one reading of what the project's sweeper has
+/// seen: the model and the branches' fates are never of two.
+pub(crate) fn listed(
+    planes: &Planes,
+    plane: &PlaneId,
+    list: impl FnOnce(&ReposModel, &Seen) -> Result<ConfirmList, String> + Send + 'static,
+) -> Result<impl FnOnce() -> Result<ConfirmList, String> + Send + 'static, String> {
+    let held = planes.held(plane)?;
+    Ok(move || {
+        let seen = held.sweeper_seen().unwrap_or_default();
+        let model = assembled_with(Some(&seen), &measured_of(&held));
+        list(&model, &seen)
     })
 }
 

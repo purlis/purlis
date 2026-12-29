@@ -444,6 +444,23 @@ export const commands = {
 	 */
 	folderWhyKept: (plane: PlaneId, ws: string, id: string) => typedError<Reason[], string>(__TAURI_INVOKE("folder_why_kept", { plane, ws, id })),
 	/**
+	 *  **What `action` over the rows `ids` of workspace `ws` takes and leaves** (F2.2, R-311; class
+	 *  `Model`), for the person to say yes to: from the readings held, so it starts no process. The
+	 *  same list is handed to `folders_apply`, which judges every folder again.
+	 */
+	foldersPreview: (plane: PlaneId, ws: string, action: ConfirmAction, ids: string[]) => typedError<ConfirmList, string>(__TAURI_INVOKE("folders_preview", { plane, ws, action, ids })),
+	/**
+	 *  **The first proposal's list** (F2.2, R-186, R-313; class `Model`): every finished folder of
+	 *  every workspace of the project, from the readings held.
+	 */
+	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
+	/**
+	 *  **Carries out `list`, as it was shown** (F2.2, R-191): answered at once. Every folder is
+	 *  judged again first: one that changed is kept with its reason, and where something would go
+	 *  that `list` did not show going, nothing is removed and the new list comes back.
+	 */
+	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
+	/**
 	 *  **`merge_watch_focus`** (R-228, a `Model` command of R-315's): the window says what it
 	 *  shows, and every merge watch takes it at once.
 	 */
@@ -456,6 +473,12 @@ export const commands = {
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
 	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
+	/**
+	 *  **The project's low disks, as last read** (#10747, R-258): what the title bar's notice is
+	 *  drawn from as a window opens the project, before anything moves. The window does not hold the
+	 *  Repos view by asking, so its sweeper does nothing for it (R-281).
+	 */
+	lowDisks: (plane: PlaneId) => typedError<LowDisks, string>(__TAURI_INVOKE("low_disks", { plane })),
 	folderReveal: (plane: PlaneId, ws: string, mark: string) => typedError<null, string>(__TAURI_INVOKE("folder_reveal", { plane, ws, mark })),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
@@ -6529,9 +6552,10 @@ export const commands = {
 	 *  to an issue hands its closing for the branch its folder is on (`workstart::closings`), so the
 	 *  request from that branch says `Closes #12` in its block, once.
 	 * 
-	 *  On a blocking thread: it pushes, and opens or updates each member's request.
+	 *  On a blocking thread: it pushes, and opens or updates each member's request. `waiting` is told
+	 *  what each step waits for (#10977): on a busy machine or a slow network one can take minutes.
 	 */
-	changePush: (plane: PlaneId, workspace: string, change: string, confirmed: PushDestination[]) => typedError<string[], string>(__TAURI_INVOKE("change_push", { plane, workspace, change, confirmed })),
+	changePush: (plane: PlaneId, workspace: string, change: string, confirmed: PushDestination[], waiting: Channel<PressWaits>) => typedError<string[], string>(__TAURI_INVOKE("change_push", { plane, workspace, change, confirmed, waiting })),
 	/**
 	 *  What Land would do to `repo` of `change`: every gate taken, and the request, the head its
 	 *  checks passed at and how it lands named, or the gate's refusal. Merges nothing.
@@ -7034,6 +7058,14 @@ export type About = {
 	 *  only when there is no such section to show.
 	 */
 	notes: Notes | null,
+};
+
+/**
+ *  **An act taken up** (design §7.2, C95): what it came to follows in the Repos view's event, by
+ *  this id, to the window that asked alone.
+ */
+export type Accepted = {
+	id: string,
 };
 
 /**  **What a button or menu item does** (design §7.1, *Where each act is carried*). */
@@ -7566,10 +7598,10 @@ export type AnswerSpread = {
  *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
  */
 export type Applied = {
-	removed: string[],
-	kept: ([string, Reason])[],
-	lines: string[],
-	failed: ([string, FailWhy])[],
+	removed: InWorkspace[],
+	kept: ([InWorkspace, Reason])[],
+	lines: InWorkspace[],
+	failed: ([InWorkspace, FailWhy])[],
 };
 
 /**
@@ -8900,6 +8932,33 @@ export type ByHand = {
 	cwd: string | null,
 };
 
+/**  What became of a merge carried without the person (#10662). */
+export type CarriedEnding = 
+/**  The forge merged it. */
+{ is: "merged" } | 
+/**  The forge put it in its merge queue. */
+{ is: "queued" } | 
+/**  The forge refused it, for this reason: its own words, as data. */
+{ is: "refused"; reason: string } | 
+/**  The forge did not answer. It may have merged. */
+{ is: "no-answer" };
+
+/**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
+export type CarriedMerge = {
+	/**  Its repo's path on its forge, `owner/repo`. */
+	repo: string,
+	/**  The request's number. */
+	request: number,
+	/**  The commit it was pinned to, as it is shown: its first 12 characters. */
+	head: string,
+	/**  Whether it was carried on a chat's vouch. */
+	vouched: boolean,
+	/**  The number of the chat that vouched, while it is open here. */
+	voucher: number | null,
+	/**  What became of it; `null` until the forge's answer is recorded. */
+	ending: CarriedEnding | null,
+};
+
 /**
  *  **Whether a chat here has the system's certificate check, and why not** (the operator's
  *  ruling R1 of 2026-10-13, amending ADR 0093): what a chat's next start compiles in
@@ -9899,6 +9958,31 @@ export type ClashOutcome =
  */
 "either-one";
 
+/**
+ *  **Why a folder's build outputs were cleared** (design §5.1, D14.5), as its Removed line and its
+ *  mark write it.
+ */
+export type ClearedBecause = 
+/**  Its disk was low. */
+"pressure" | 
+/**  Its commits reached its base, and something keeps the folder. */
+"reached_base" | 
+/**  Every chat known to have worked in the folder ended (#10748). */
+"chat_ended" | 
+/**  The person's **Clear build outputs**. */
+"you";
+
+/**
+ *  **What one clearing under pressure cleared on a disk** (R-241, D14.5): the sum of its Removed
+ *  lines there, one a folder.
+ */
+export type ClearedSum = {
+	folders: number,
+	/**  The cleared outputs' sizes as last measured, never a change in free space (C56). */
+	bytes: number | null,
+	at: string,
+};
+
 /**  How far a repo's clone has got, as the window shows it (#4079). */
 export type CloneProgress = {
 	/**  The stage, in the person's words ("Downloading"). */
@@ -9994,6 +10078,13 @@ export type ClosingChat = {
 	 *  any, the close asks once: keep them running, or stop them.
 	 */
 	running: string[],
+	/**
+	 *  How many tasks that wait on their requests end with it (#10654): those no chat is left
+	 *  above to send a fix. One a chat further up can still wake waits on, and is not counted.
+	 */
+	waiting: number,
+	/**  The same, where the chats of `running` are stopped with it. */
+	waiting_if_stopped: number,
 };
 
 /**  The contexts of a kubeconfig, as the Add a pool dialog offers them. */
@@ -10067,6 +10158,26 @@ export type Commit = {
 	sha: string,
 	subject: string,
 	at: string,
+};
+
+/**
+ *  **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
+ *  until its own ticket.
+ */
+export type ConfirmAction = 
+/**  Finished folders alone. */
+"remove" | "put_away" | "clear_build_outputs" | "mark_done" | "can_go";
+
+/**  **What goes, what stays, and what comes back** (R-312, design §7.3). */
+export type ConfirmList = {
+	/**  By workspace, in the model's order; in each, the largest first and unknown sizes last. */
+	goes: Going[],
+	/**  By workspace, in the order they were asked. */
+	stays: Staying[],
+	/**  What the measured rows of `goes` add up to. */
+	bytes: number | null,
+	/**  How many rows of `goes` have no figure. */
+	unmeasured: number,
 };
 
 /**  What a recording found, for the window to say. */
@@ -10365,6 +10476,11 @@ export type Disk = {
 	 *  further step. The window reads it here and never holds the number.
 	 */
 	hysteresis: number | null,
+	/**
+	 *  What the last clearing under this disk's pressure cleared (R-241), until its pressure
+	 *  turns off.
+	 */
+	cleared: ClearedSum | null,
 };
 
 /**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
@@ -10389,10 +10505,22 @@ export type DiskNotice = {
 	mount: string,
 };
 
-/**  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone. */
+/**
+ *  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone, and
+ *  the title bar's low-disk notice its words (#10747).
+ */
 export type DiskPressure = {
 	mount: string,
 	pressure: Pressure,
+	/**  What the notice says is free. */
+	free_bytes: number | null,
+	/**
+	 *  [`Disk::hysteresis`]: a dismissed notice comes back once free space falls this much
+	 *  further.
+	 */
+	hysteresis: number | null,
+	/**  Whether the notice names the disk: only where more than one holds folders. */
+	named: boolean,
 };
 
 /**  Why a grant the person accepted before waits for a yes again. */
@@ -12430,6 +12558,22 @@ export type GitlabShown = {
 	rows: GitlabRow[],
 };
 
+/**  **A row that goes.** */
+export type Going = {
+	/**  [`FolderRow::id`], unique in its workspace. */
+	id: string,
+	/**  Built as [`super::RowWords::name`]. */
+	name: string,
+	repo: string,
+	workspace: string,
+	/**  `None` where it is not measured. */
+	bytes: number | null,
+	/**  What becomes of its branch: `Deleted` only where that is known. */
+	branch: BranchFate,
+	/**  It changed since the list the person was shown. */
+	changed: boolean,
+};
+
 /**
  *  A remembered project that is no longer a project where it was (NO-5, #1237): what the
  *  window offers **Locate…** and **Forget** for. Never acted on by charter itself, because a
@@ -12869,6 +13013,11 @@ export type HandedFromNote = {
 	 *  open (`Owed::Waiting`). Absent for every other chat.
 	 */
 	request?: number | null,
+	/**
+	 *  What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+	 *  chat that waits on no request.
+	 */
+	waiting?: WaitingNote | null,
 };
 
 /**
@@ -13145,6 +13294,15 @@ export type InTurn =
 { kind: "not-this-file" } | 
 /**  The file, compared across the turn. */
 { kind: "changed"; shown: WhatChanged };
+
+/**
+ *  **An id, and the workspace it is of**: a row's id is unique only in its workspace, and an act
+ *  may span several (R-186).
+ */
+export type InWorkspace = {
+	workspace: string,
+	id: string,
+};
 
 /**  **The first-open baseline** (#5648, ADR 0119), as the window reads it. */
 export type InboxBaseline = {
@@ -14030,6 +14188,18 @@ export type LostChat = {
 	ended: string | null,
 };
 
+/**
+ *  **The disks under pressure, and whose folders are on them** (#10747): what the title bar's
+ *  low-disk notice is drawn from. A window asks for it once as it opens a project, and follows
+ *  it by the glance, or by the head where it holds the Repos view.
+ */
+export type LowDisks = {
+	/**  Each disk under pressure, by mount; none while every disk has room. */
+	pressure: DiskPressure[],
+	/**  Each workspace with a disk notice, and its notices. */
+	notices: WorkspaceNotices[],
+};
+
 /**  A profile made or imported into, and what its import did. */
 export type MachineProfileImported = {
 	profile: MachineProfileRow,
@@ -14405,6 +14575,18 @@ export type MergeShown = {
 	 *  them through here.
 	 */
 	unaccepted: boolean,
+	/**
+	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
+	 *  first. None where `guards.merge` alone holds it.
+	 */
+	reason: string | null,
+	/**
+	 *  **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
+	 *  sentence names it.
+	 */
+	owner: string | null,
+	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
+	vouch: VouchShown | null,
 };
 
 /**  **How the merge watch stands** (design §4.3). */
@@ -15266,6 +15448,11 @@ export type OpenChat = {
 	beside?: number | null,
 	/**  The conversation it was resumed by, where it was. The UI says which happened. */
 	resumed: string | null,
+	/**
+	 *  The requests its tasks opened that are still open as far as purlis knows, where it was
+	 *  resumed or came back at a launch (#10653). `null` where there is none.
+	 */
+	requests_open?: RequestOpen[] | null,
 	/**  Why it is a new chat rather than the one it was, where it is. */
 	fresh: string | null,
 	/**
@@ -16609,7 +16796,8 @@ export type PlaneSaving = {
 	toResolve?: string | null,
 	/**
 	 *  What git is stopped part-way in, by kind: `merge`, `rebase`, `am`, `cherry-pick`,
-	 *  `revert`, `bisect`, or `conflicts` for unmerged files alone; `null` when it is not.
+	 *  `revert`, `sequence` (a cherry-pick or a revert, not known which), `bisect`, or
+	 *  `conflicts` for unmerged files alone; `null` when it is not.
 	 */
 	stoppedBy?: string | null,
 	/**
@@ -16694,6 +16882,8 @@ export type PolicyLogLine = {
 	session: number | null,
 	/**  The host it was about, where the rule is about one. */
 	host: string | null,
+	/**  The merge it was, where the forge route carried one without the person. */
+	carried: CarriedMerge | null,
 };
 
 /**  One family the project's `[policy]` sets apart from its template. */
@@ -18087,6 +18277,12 @@ export type PresetsChanged = {
 /**  A press on a login's notice. */
 export type Press = "once" | "chat" | "always" | "keep";
 
+/**  What a running press waits for now (#10977), as the window says it: "Waiting for git…". */
+export type PressWaits = {
+	/**  `git`, or the forge by its name. */
+	on: string,
+};
+
 /**  What a press answered. */
 export type Pressed = 
 /**  The answer stands: the sentence it leaves. */
@@ -18881,7 +19077,12 @@ export type Reason = {
  */
 export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed" | 
 /**  Its last commit is not shown, and why (#9112, D41). */
-"no_commit";
+"no_commit" | 
+/**
+ *  The person's list was refused whole: something they did not see going would go. It
+ *  carries the list as it is now, each row that changed marked (R-191, R-314).
+ */
+{ list_changed: ConfirmList };
 
 /**  The prefix rebuilds this conversation has paid for (`↻N 696k`). */
 export type Rebuilds = {
@@ -19143,7 +19344,9 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 { kind: "none" };
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
-export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" };
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
+{ kind: "build_outputs_cleared"; because: ClearedBecause };
 
 /**
  *  What opening a repo on the first run came to: opened, or a question about the forge.
@@ -19562,6 +19765,16 @@ export type ReposModelChanged = {
 	 *  event carries them, and every other window's is empty.
 	 */
 	acts: ActResult[],
+};
+
+/**
+ *  A request a task of a chat opened, still open as far as purlis knows: what the window says of
+ *  a chat that came back.
+ */
+export type RequestOpen = {
+	/**  The repo it is of, by its folder in the workspace, where the dispatch says one. */
+	repo: string | null,
+	request: number,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
@@ -23609,6 +23822,17 @@ export type StatsRow = {
 	misses: number,
 };
 
+/**  **A row that stays**, and why. */
+export type Staying = {
+	id: string,
+	name: string,
+	repo: string,
+	workspace: string,
+	reason: Reason,
+	/**  It changed since the list the person was shown. */
+	changed: boolean,
+};
+
 /**
  *  **How far a project's put back still going has got** (#8409): what its row says to a Retry
  *  that joined it, as "Still restoring: 3 of 12 chats back".
@@ -24245,6 +24469,8 @@ export type TaskEnding = {
 	 *  on no request.
 	 */
 	any_can_merge: boolean | null,
+	/**  The number of that request (#10654). Absent where it waits on none. */
+	request?: number | null,
 };
 
 /**  One file a task changed. */
@@ -24840,7 +25066,9 @@ export type UpdateKind =
  *  A merge the person pressed went into another base than the ask's, or its base could not
  *  be read after (#9463).
  */
-"merge-to-check";
+"merge-to-check" | 
+/**  A merge a chat made without the person's press, and what the forge answered (#10662). */
+"merge-carried";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {
@@ -25288,6 +25516,30 @@ export type ViewTab = {
 	 *  moved.
 	 */
 	split?: number | null,
+};
+
+/**  **What the chats said of a held merge's head** (#10656), as its row says it. */
+export type VouchShown = 
+/**  `chat` vouched, as a sentence names it, and none said not ready. */
+{ said: "ready"; chat: string } | 
+/**  `chat` said not ready, as a sentence names it. */
+{ said: "not-ready"; chat: string } | 
+/**  No chat vouched for this head. */
+{ said: "nobody" } | 
+/**  The record can't be read, from `line` on, or at all. */
+{ said: "unread"; path: string; line: number | null };
+
+/**
+ *  What a waiting task's dispatch record says of its wait, as its row and its Update say it
+ *  (#10654).
+ */
+export type WaitingNote = {
+	/**  The dispatch record's id: what its finished row is keyed by once it ends. */
+	id: string,
+	/**  The repo its request is in, or `null` where the record says none. */
+	repo: string | null,
+	/**  When it last reported, UTC, or `null` where the record keeps no report of it. */
+	reported: string | null,
 };
 
 /**  One project's share of the question: which, and how much of it would come back. */

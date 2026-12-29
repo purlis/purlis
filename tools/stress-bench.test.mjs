@@ -177,8 +177,8 @@ test("a run with no row writes no file, so the job skips the tool", () => {
   assert.deepEqual(
     entries.map((e) => e.name),
     [
-      "M2 web content at fifty hot chats (resident)",
-      "M3 native side with no chats (window + session host, resident)",
+      "M2 web content at fifty hot chats, fresh app (resident)",
+      "M3 native side with no chats, fresh app (window + session host, resident)",
     ],
   );
 });

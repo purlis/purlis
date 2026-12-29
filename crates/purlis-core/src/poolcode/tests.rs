@@ -806,7 +806,7 @@ fn the_in_force_view_on_defaults_is_every_default() {
         [
             a_setting(&KEYS[0], "3", "the default"),
             a_setting(&KEYS[1], "link", "the default"),
-            a_limit(LimitId::CodeSize, 1024, "the default"),
+            a_limit(LimitId::CodeSize, 2048, "the default"),
             a_limit(LimitId::CodeSendTime, 10, "the default"),
         ]
     );

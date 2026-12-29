@@ -55,14 +55,20 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
 - What counts as low goes by the disk's size (D-DISK-7, `sweep::Limits::on_disk`).
 - Sizes, free space and low disk are measured (`measure.rs`, `measure/disks.rs`,
-  `measure/volume.rs`). **The window does not draw the low-disk notice yet.**
+  `measure/volume.rs`), and the title bar says when the disk is low, on the chip of each workspace
+  with a folder there and in the Notices centre (`LowDiskNotices.tsx`).
 - A task's asking chat is told by purlis, once a fall, when the disk the task works on is under the
   floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
-- **Nothing clears build outputs.** `sweep::clear` is designed in #8206 and not built.
+- One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
+  `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
+  using, a build in progress, and anything outside the folder. A runner calls it (below); the Mac
+  does not yet (#8207).
+- Which folders' build outputs may go, and in what order, is one pure function (`sweep/order.rs`),
+  for the runner now and the Mac later (#10749).
 
 **On a runner**
 
@@ -74,10 +80,16 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).
-- **Nothing removes an ended chat's folder or its build outputs.**
+- A runner's session host clears its chats' build outputs by itself, with no desktop linked
+  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's once they are unused
+  for an hour, and while the disk is low the longest unused first. It looks as it starts and then
+  every minute, or every two while the disk is low. Only the project copies in purlis's data home
+  are read. After an update, chats that ended under the older version's host count as open and idle,
+  so their outputs go only while the disk is low.
+- **Nothing removes an ended chat's folder** (#10328).
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
-nothing looks for it.
+nothing looked for it.
 
 ## Decisions
 

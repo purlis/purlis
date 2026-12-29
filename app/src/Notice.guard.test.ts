@@ -264,6 +264,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 2,
     why: ACTION,
   },
+  "DrawingBoundary.tsx": {
+    count: 1,
+    why:
+      "what stands in the place of a pane, a split or the window that could not be drawn " +
+      "(#10944): it is the whole of that part, not a line over it, and Show it again is its way out",
+  },
   "Doctor.tsx": {
     count: 2,
     why:

@@ -1866,3 +1866,39 @@ fn a_routed_push_never_asks_a_credential_helper_the_clones_own_config_names() {
         "the clone's own helper was asked by the push: {said}"
     );
 }
+
+/// #10977: a push says what it waits for, and each step is timed by name, so one that takes
+/// minutes on a busy machine names the step.
+#[test]
+fn a_push_says_whether_it_waits_for_git_or_its_forge_and_times_each_step() {
+    use crate::pressing::{self, On};
+    let world = World::new("schema = 1\n");
+    world.clone("widget");
+    world.change(&[("widget", &[])]);
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let tell = {
+        let told = std::rc::Rc::clone(&told);
+        move |on| told.borrow_mut().push(on)
+    };
+
+    let timed = crate::opening::timed(|| pressing::watched(tell, || lone_member(&world)));
+
+    let (code, said, _) = timed.out;
+    assert_eq!(code, 0, "{said}");
+    let mut told = told.take();
+    told.dedup();
+    assert_eq!(told, [On::Git, On::Forge(crate::forge::Kind::GitHub)]);
+    let steps: Vec<&str> = timed.phases.iter().map(|step| step.name.as_str()).collect();
+    assert_eq!(
+        steps,
+        [
+            "reading where it goes",
+            "sending its LFS files",
+            "pushing the branch",
+            "asking for its request",
+            "opening its request",
+            "reading its description",
+            "writing its description",
+        ]
+    );
+}

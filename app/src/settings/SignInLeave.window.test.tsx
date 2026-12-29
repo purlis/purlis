@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
-import type { PoolProfileRow, PoolRow } from "../bindings";
+import type { PlaneSaving, PoolProfileRow, PoolRow } from "../bindings";
 import { aWindow, rootOf, settled, type Answers } from "../projectSwitch.testkit";
 import { forgetRailMode } from "../railMode";
 import { keepUnsaved, unsavedNow } from "../unsavedWork";
@@ -99,6 +99,27 @@ function answers(sent: string[]): Answers {
     },
   };
 }
+
+/** A project with one file unsaved and two commits to bring in. */
+const BEHIND: PlaneSaving = {
+  stage: "changed",
+  changed: ["a.md"],
+  ahead: 0,
+  pr: null,
+  request: "pull request",
+  blocked: null,
+  branch: "main",
+  pushes: true,
+  behind: 2,
+  pushFailed: null,
+  live: [],
+  conflicts: [],
+  conflictKeys: {},
+  notice: null,
+  mode: "push",
+  modeFrom: "charter.toml",
+  journal: [],
+};
 
 const SHAPE = { projects: 1, chats: 1, workspaces: 1 };
 
@@ -234,6 +255,47 @@ describe("Back to the chat while a pool's sign-in runs", () => {
 
     expect(cover()).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  }, 60_000);
+});
+
+describe("the title bar's Update while a pool's sign-in runs (#10789)", () => {
+  it("asks for nothing where the question is answered Keep editing, then or later", async () => {
+    let ran = 0;
+    const { asked } = await aWindow(SHAPE, {
+      ...answers([]),
+      plane_saving: () => BEHIND,
+      update_project: () => {
+        ran += 1;
+        return new Promise(() => undefined);
+      },
+    });
+    await signingIn(asked);
+    const bar = within(screen.getByTestId("title-bar"));
+    const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
+
+    await userEvent.click(update);
+    await userEvent.click(within(await question()).getByRole("button", { name: "Keep editing" }));
+    await settled(asked);
+    expect(cover()).not.toBeNull();
+    expect(update).not.toHaveAttribute("aria-busy");
+    expect(bar.getByRole("button", { name: "Save the project" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+
+    // Saving opened later, for itself: the Update that was turned down does not run then.
+    await userEvent.click(bar.getByRole("button", { name: /^Saving: / }));
+    await userEvent.click(
+      within(await question()).getByRole("button", { name: "Discard and leave" }),
+    );
+    await settled(asked);
+    expect(cover()).toBeNull();
+    await screen.findByRole("button", { name: "Save, then update" });
+    expect(ran).toBe(0);
+
+    // Pressed there, it runs, and the bar says so.
+    await userEvent.click(update);
+    await waitFor(() => expect(ran).toBe(1));
+    expect(update).toHaveAttribute("aria-busy", "true");
   }, 60_000);
 });
 

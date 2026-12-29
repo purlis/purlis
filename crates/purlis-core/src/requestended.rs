@@ -41,6 +41,9 @@ impl How {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Word {
     pub chat: u32,
+    /// The id of the task's chat, which is what finds the task across launches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub task: String,
     pub request: u64,
     pub repo: String,
@@ -85,6 +88,7 @@ mod tests {
     fn the_asking_chat_is_told_which_request_ended_how_and_which_task_ends_with_it() {
         let word = |how| Word {
             chat: 7,
+            id: None,
             task: "build `the` form".to_owned(),
             request: 4_123,
             repo: "acme/app".to_owned(),

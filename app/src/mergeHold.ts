@@ -32,14 +32,14 @@ export function performingOf(ask: Shown): string | undefined {
 }
 
 /** What Merge says while the request is read again, before it asks once more: nothing is merged
- *  yet (#10789). */
-export const CHECKING = "Checking…";
+ *  yet (#10789). It names what the wait is for, which on a slow network can be long (#10977). */
+export const CHECKING = "Checking with the forge…";
 
 /** **What the Merge that acts says while it is at the forge**, as the core says it lands: into the
  *  merge queue, or merged. Nothing for any other ask. */
 export function mergingSaid({ answer }: Shown): string | undefined {
   if (answer.via !== "merge-hold") return undefined;
-  return answer.queues ? "Enqueueing…" : "Merging…";
+  return answer.queues ? "Enqueueing on the forge…" : "Merging on the forge…";
 }
 
 /**
