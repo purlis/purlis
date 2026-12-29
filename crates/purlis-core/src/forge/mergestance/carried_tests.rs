@@ -135,6 +135,35 @@ fn a_merge_whose_log_has_no_room_for_its_line_and_its_ending_is_held() {
     }
 }
 
+/// #10662: the room for a merge's ending is kept from every other line, before a restart of the app
+/// and after it.
+#[test]
+fn no_other_line_takes_the_room_of_an_ending_that_has_not_come() {
+    use crate::enforcement::MOST_LINES;
+    let (root, _home) = accepted("log");
+    a_log_of(root.path(), MOST_LINES - 3);
+    let (out, _) = merged(root.path());
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    let other = |root: &Path| {
+        enforcement::write_line(root, "chat-1", Family::Asks, "host-ask", None);
+        on_disk(root).lines().count()
+    };
+    assert_eq!(other(root.path()), MOST_LINES - 1, "there is room for one");
+    assert_eq!(
+        other(root.path()),
+        MOST_LINES - 1,
+        "the last is the ending's"
+    );
+    // A copy is a log this run of the app has not counted.
+    let (again, _home) = accepted("log");
+    let copy = enforcement::log_file(again.path(), "chat-1").expect("a log file");
+    std::fs::create_dir_all(copy.parent().expect("its folder")).expect("its folder");
+    std::fs::write(&copy, on_disk(root.path())).expect("the log");
+    assert_eq!(other(again.path()), MOST_LINES - 1);
+    // Nor does another merge, whose line and ending need two.
+    assert!(held(again.path()).contains("enforcement log is full"));
+}
+
 /// Taking a request out of the queue merges nothing, so a log that takes no line holds none of
 /// it, and `off` writes nothing of it.
 #[test]

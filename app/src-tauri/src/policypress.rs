@@ -953,6 +953,77 @@ mod tests {
         assert_eq!(lines[1]["session"], 12, "{lines}");
     }
 
+    /// #10662: an ending closes the oldest line of its request and commit that has none, and is on
+    /// that line's row.
+    #[test]
+    fn what_became_of_a_carried_merge_is_on_its_own_row() {
+        let whole = format!(",\"request\":7,\"head\":\"{}\"", "a".repeat(40));
+        let of = |more: &str| carried("github.com/acme/app", &format!("{whole}{more}"));
+        let log = |text: String| {
+            let dir = logged(&[(ONE, text)]);
+            let log = log_of(logged_at(dir.path()), |_| None);
+            let lines = serde_json::to_value(&log.lines).expect("JSON");
+            let endings: Vec<serde_json::Value> = lines
+                .as_array()
+                .expect("lines")
+                .iter()
+                .map(|line| line["carried"]["ending"].clone())
+                .collect();
+            (log.count, log.dropped, endings)
+        };
+        let refused = of(",\"ending\":\"refused Not mergeable\"");
+        let reason = serde_json::json!({"is": "refused", "reason": "Not mergeable"});
+        let open = serde_json::Value::Null;
+        // Newest first: the second try is open.
+        assert_eq!(
+            log(of("") + &refused + &of("")),
+            (2, 0, vec![open.clone(), reason.clone()])
+        );
+        assert_eq!(
+            log(of("") + &of("") + &refused),
+            (2, 0, vec![open.clone(), reason])
+        );
+        for (written, is) in [
+            ("merged", "merged"),
+            ("queued", "queued"),
+            ("no answer", "no-answer"),
+        ] {
+            let ended = of(&format!(",\"ending\":\"{written}\""));
+            let is = serde_json::json!({ "is": is });
+            assert_eq!(log(of("") + &ended), (1, 0, vec![is]), "{written}");
+        }
+        // Not as purlis writes one: left out, counted, and the merge's own line stays open.
+        for bad in ["done", "refused ", "refused a\\nb", "refused `rm`"] {
+            let ended = of(&format!(",\"ending\":\"{bad}\""));
+            assert_eq!(log(of("") + &ended), (1, 1, vec![open.clone()]), "{bad}");
+        }
+    }
+
+    /// What the app writes of a carried merge is what this page reads, the chat that vouched
+    /// included.
+    #[test]
+    fn a_carried_merge_as_the_app_writes_it_is_on_the_page() {
+        let head = "a".repeat(64);
+        for (repo, request) in [
+            ("github.com/acme/app", 7),
+            ("gitlab.example.com/a/b.c/d_e/f-g", u64::from(u32::MAX)),
+        ] {
+            let dir = tempfile::tempdir().expect("a project");
+            let merge = enforcement::CarriedMerge {
+                repo,
+                request,
+                head: &head,
+                voucher: Some(TWO),
+            };
+            enforcement::write_carried(dir.path(), ONE, &merge).expect("its line");
+            let log = log_of(logged_at(dir.path()), |chat| (chat == TWO).then_some(9));
+            assert_eq!((log.count, log.dropped), (1, 0), "{repo}");
+            let carried = log.lines[0].carried.as_ref().expect("a merge");
+            assert_eq!(u64::from(carried.request), request);
+            assert_eq!((carried.vouched, carried.voucher), (true, Some(9)));
+        }
+    }
+
     #[test]
     fn a_carried_merges_line_the_app_would_not_write_is_left_out_and_counted() {
         let head = "a".repeat(40);
