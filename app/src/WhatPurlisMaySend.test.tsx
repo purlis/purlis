@@ -62,7 +62,7 @@ describe("the question with Usage data as a third choice", () => {
     expect(screen.queryByText(/\banonymous/i)).not.toBeInTheDocument();
   });
 
-  it("holds Save until all three are answered, and Return answers none", async () => {
+  it("holds Save until all three are answered, and Return never saves", async () => {
     const core = await launch();
     await dialog();
 

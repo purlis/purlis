@@ -109,7 +109,7 @@ function ReadMore({ last, onOpen }: { last?: Reads; onOpen: (what: Reads) => voi
 
 /**
  * **A dialog that asks about Usage data**, alone or beside other choices (`children`). Save waits
- * for every answer and Return gives none, as in the question about reports: accepting weighs
+ * for every answer and Return never saves, as in the question about reports: accepting weighs
  * what declining does. Not now and Esc are the caller's no.
  */
 export function AskingDialog({

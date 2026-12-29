@@ -38,7 +38,7 @@ const choice = (inside: HTMLElement, stream: string, answer: string) =>
   });
 
 /** **Unanswered**: nothing chosen, Save held. Tab walks the three choices to the two ways to
- *  read more; Return answers none. */
+ *  read more, and picks none on the way. */
 export const Unanswered: Story = {
   play: async ({ userEvent }) => {
     const question = await asked();
@@ -57,8 +57,6 @@ export const Unanswered: Story = {
       await untilFocused(() => choice(question, stream, first), `Tab reaches ${stream}`);
       expectFocusInSight();
     }
-    await userEvent.keyboard("{Enter}");
-    await expect(core.answers).toEqual([]);
     for (const name of ["See exactly what's sent…", "Read the privacy notice…"]) {
       await userEvent.tab();
       await untilFocused(
@@ -67,6 +65,9 @@ export const Unanswered: Story = {
       );
       expectFocusInSight();
     }
+    for (const radio of within(question).getAllByRole("radio"))
+      await expect(radio).not.toBeChecked();
+    await expect(core.answers).toEqual([]);
   },
 };
 
