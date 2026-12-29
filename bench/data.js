@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798534656577,
+  "lastUpdate": 1798535803288,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91686,6 +91686,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6260525,
             "unit": "ms",
             "extra": "median of 5 runs: 100.446, 102.386, 102.626, 102.729, 103.091 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "44adb36a11219dd0690aeb5893108776fee8a302",
+          "message": "Three broken drawings: Settings' dialogs, a short pane's waiting line, Go in Chats (#10937, #10933, #10926) (#10949)\n\n* A dialog opened from Settings is drawn as from anywhere (#10937)\n\nReact hands a dialog the contexts of where it was opened, so its rows read\nthat they stand on a settings page and took the page's columns, while the\npage's styles stop at the page. The two places that draw every dialog,\npopover and menu now say that what is in them stands on no page.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* A short pane keeps its folded waiting line whole (#10933)\n\nThe pane's top and its band could both shrink to nothing while the terminal\nkept three lines, so in the shortest pane a split allows the line had 8px of\nits 24. The folded line now never gives way, and the terminal does. An open\nband still gives way and scrolls (#5215).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* Go in Chats stands beside the filter, where it is seen (#10926)\n\nThe button stood in the notes on the title's line, a box one line high that\nhides what runs over: its ring was always cut away, and in a panel of a\ncommon width the box is 0px wide, so the button itself was never seen. It\nnow stands on the filter's line, whose box gives way to it, so no line\nchanges height as it comes and goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* Say in the docs that the folded line never gives way (#10933)\n\nAnd the import list of settings/components.tsx as Prettier writes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* Go's story names the button by its whole name (#10926)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* The shortest pane's story is pictured before its band opens (#10933)\n\nOnce a band that short had been opened and folded, WebKit gave no two\npictures alike in the Purlis themes, so no baseline could be drawn.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* The pictures of the two new stories, as CI drew them (#10933, #10926)\n\nTaken from stories run 52443879535: 24 of Go beside the filter, 24 of the\nshortest pane with its line folded. No existing picture changed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T08:01:29Z",
+          "tree_id": "3283983c0321f0c62bb5072be8a78518e88158b5",
+          "url": "https://github.com/purlis/purlis/commit/44adb36a11219dd0690aeb5893108776fee8a302"
+        },
+        "date": 1798535781284,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.704615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.693, 0.700, 0.705, 0.718, 0.721 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.590335500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.368, 16.406, 16.590, 16.726, 16.952 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.09993449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.087, 101.092, 101.100, 101.786, 102.129 ms"
           }
         ]
       }
