@@ -212,6 +212,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`.charter/harness-declarations-approved.json`](#charterharness-declarations-approvedjson)
   - [`.charter/unattended-logins.json`](#charterunattended-loginsjson)
   - [`.charter/held-acts-waiting.json`](#charterheld-acts-waitingjson)
+  - [`.charter/merges-waiting.json`](#chartermerges-waitingjson)
   - [`.charter/dispatches-waiting.json`](#charterdispatches-waitingjson)
   - [`.gitignore` (plane root)](#gitignore-plane-root)
   - [`.gitattributes` (plane root)](#gitattributes-plane-root)
@@ -1215,6 +1216,25 @@ key refuses.
   asked or pushed from it. A file that does not read, or is larger than 1 MiB, names nobody; at
   most 200 entries are written, and no more are read back. An `act` other than the four words is
   told to its chat only in a code span, never as purlis's own words.
+- **Tier:** Clone state, transient — what this clone's app held when it stopped; a lost file
+  only means a chat is not told.
+- **Written by:** the app (`app/src-tauri/src/heldlost.rs`). Chats are denied it.
+- **Git:** gitignored (inside `/.charter/`).
+
+---
+
+### `.charter/merges-waiting.json`
+
+- **Format:** written since #10656. JSON in the shape of `held-acts-waiting.json` above, one entry
+  per held merge that waits on the person's press: the chat's lasting id (ADR 0066) in `chat`, the
+  request's number in `ask`, the word `merge` in `act`, the repo, and the head it was asked at in
+  `named`. Written whole each time what waits changes, 0600, and removed when none waits.
+  **No fact a press reads and no secret**: the merge asks themselves stay in the app's memory.
+- **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
+  are put back, each chat it names that is open again is told, as an Ask's answer, that its ask
+  was lost and that asking again asks the person again; the file is then removed. Nothing is asked
+  or merged from it. A file that does not read, or is larger than 1 MiB, names nobody; at most 200
+  entries are written, and no more are read back.
 - **Tier:** Clone state, transient — what this clone's app held when it stopped; a lost file
   only means a chat is not told.
 - **Written by:** the app (`app/src-tauri/src/heldlost.rs`). Chats are denied it.
@@ -8245,6 +8265,13 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     of theirs in its pane, or a Smart close of it beginning. purlis does not end such a chat,
     then, at a later report it sends (#1768), or at the next launch. A blocked task the person
     types into says it too.
+  - `settled_at_home` — `{"id", "owes", "unread"?}`, set where the project's session host settled the task's
+    report while no window held the project (#2226): `id` is that settlement's, a ULID, and `owes`
+    is what the task's chat owes since, in `app/reopen.json`'s words for it. `unread` is `true`
+    where the report reached no chat, and absent where it did. Written in the same
+    write as the report. **It is for the window that comes back**, which takes it over for a chat
+    it holds as a task itself, and whose task that is is never read from here. Removed once a
+    window knows it. Absent for every other report.
   - `undelivered` — `{"kept"?}`, set where a task's report reached no chat because the chat
     that asked had gone (#1513, V100-64): the report was kept for that chat's workspace, or it
     waited for that chat's next turn and the chat closed first. `kept` names the file it is
