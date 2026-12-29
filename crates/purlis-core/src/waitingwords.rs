@@ -56,6 +56,12 @@ pub enum Became {
     EndedWith { ended: String },
     /// The person closed the task.
     ClosedByThePerson { merges: StillMerges },
+    /// The task ended as purlis restarted: it could not be brought back, or its wait ended as
+    /// the app went.
+    EndedAtARestart,
+    /// The chat that is told was resumed, and the task was asked for before that: it still
+    /// `waits`, or it ended with its request open.
+    LeftOpen { waits: bool },
 }
 
 /// purlis's note to a chat of what became of a waiting task below it: the app's number for the
@@ -89,6 +95,21 @@ pub fn wait_said(word: &WaitWord) -> String {
         Became::ClosedByThePerson { merges } => format!(
             "the person closed {task} (chat {chat}), which had reported. {}",
             still_open(word.request, repo, merges)
+        ),
+        Became::EndedAtARestart => format!(
+            "{task} (chat {chat}) waited on {}, and ended as purlis restarted. Read the request \
+             to see whether it is still open; the person can merge it in the Review tab.",
+            request_of(word.request, repo)
+        ),
+        Became::LeftOpen { waits: true } => format!(
+            "{task}, asked for before this chat was resumed, still waits on {}. The person can \
+             merge it in the Review tab.",
+            request_of(word.request, repo)
+        ),
+        Became::LeftOpen { waits: false } => format!(
+            "{task}, asked for before this chat was resumed, ended while {} was still open. The \
+             person can merge it in the Review tab.",
+            request_of(word.request, repo)
         ),
     };
     format!("⬢ purlis: {said} This line is purlis's own.")
@@ -229,6 +250,32 @@ mod tests {
                 format!(
                     "⬢ purlis: the person closed `build the form` (chat 7), which had reported. \
                      Request 12 is still open; {who}. This line is purlis's own."
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_that_ended_at_a_restart_is_said_with_its_request_and_the_way_out() {
+        assert_eq!(
+            wait_said(&word(Some("app"), Became::EndedAtARestart)),
+            "⬢ purlis: `build the form` (chat 7) waited on request 12 of `app`, and ended as \
+             purlis restarted. Read the request to see whether it is still open; the person can \
+             merge it in the Review tab. This line is purlis's own."
+        );
+    }
+
+    #[test]
+    fn a_resumed_chat_is_told_which_requests_its_tasks_left_open_and_the_way_out() {
+        for (waits, how) in [
+            (true, "still waits on request 12 of `app`."),
+            (false, "ended while request 12 of `app` was still open."),
+        ] {
+            assert_eq!(
+                wait_said(&word(Some("app"), Became::LeftOpen { waits })),
+                format!(
+                    "⬢ purlis: `build the form`, asked for before this chat was resumed, {how} \
+                     The person can merge it in the Review tab. This line is purlis's own."
                 )
             );
         }

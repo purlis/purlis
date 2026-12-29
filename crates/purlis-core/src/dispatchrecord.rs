@@ -386,6 +386,27 @@ pub struct Earlier {
     pub rest: Unknown,
 }
 
+/// **The request a task waits on** (#10653), from when its wait starts ([`starts_waiting`]) and
+/// past its end: what says a task waits, whether or not a report of its could be written here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waits {
+    pub request: u64,
+    /// It was sent a message since its last report, so a restart that cuts it off tells it to
+    /// carry on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_owed: bool,
+    /// Its wait is over and that was said, to a chat above it or to the person. A record that
+    /// ended without this ended as the app went, and the next launch says it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end_told: bool,
+    /// Its request merged or closed, so nothing of it is left to merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub request_ended: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
+}
+
 /// What the persona chat's harness said the work cost ([`crate::usage::Spent`]). Every part is
 /// absent where the harness did not say it, and the whole is absent for a harness that reports
 /// none: never a zero.
@@ -560,6 +581,10 @@ pub struct Record {
     /// is every record written before the key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<Earlier>,
+    /// The request the task waits on, or waited on (#10653): see [`Waits`]. Absent for a task
+    /// that never waited, which is every record written before the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<Waits>,
     /// The newest session record the asking chat wrote since this dispatch, by its
     /// project-relative path (#1513): what a Resume of any of its records is matched by, where
     /// [`Asker::session_record`] keeps the first, which lists the dispatch. Absent until it
@@ -857,6 +882,7 @@ pub fn open_on(
         limit: None,
         undelivered: None,
         earlier: Vec::new(),
+        waits: None,
         asker_last_record: None,
         from_a_phone,
         rest: Default::default(),
@@ -1120,6 +1146,12 @@ pub fn said_by(
         record.messages = record.messages.saturating_add(1);
         if kind == crate::dispatchtalk::Kind::Note {
             record.last_note = Some(crate::dispatch::stamp(now));
+        }
+        use crate::dispatchtalk::Kind;
+        if matches!(kind, Kind::FollowUp | Kind::FromAbove)
+            && let Some(waits) = record.waits.as_mut()
+        {
+            waits.fix_owed = true;
         }
         // Read whole, before any cut: a credential the cut would split is still one.
         let left_out = holds_a_secret(text);
@@ -1408,6 +1440,48 @@ pub fn reported_again(
     })
 }
 
+/// **Task `id` waits on request `request` from now on** (#10653): its record says so before
+/// anything else of the wait is written. `false` for a record that is not there, has ended, is
+/// not a task's, or says it already.
+pub fn starts_waiting(root: &Path, id: &str, request: u64) -> io::Result<bool> {
+    change(root, id, |record| {
+        let says_it = record
+            .waits
+            .as_ref()
+            .is_some_and(|waits| waits.request == request);
+        if record.mode != Mode::Task || !record.running() || says_it {
+            return false;
+        }
+        record.waits = Some(Waits {
+            request,
+            fix_owed: false,
+            end_told: false,
+            request_ended: false,
+            rest: Default::default(),
+        });
+        true
+    })
+}
+
+/// **That the wait of task `id` is over has been said** (#10653), so no later launch says it;
+/// `request_ended` where its request merged or closed. `false` for a record that is not there,
+/// still runs, never waited, or says it already.
+pub fn wait_end_told(root: &Path, id: &str, request_ended: bool) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.running() {
+            return false;
+        }
+        match record.waits.as_mut() {
+            Some(waits) if !waits.end_told => {
+                waits.end_told = true;
+                waits.request_ended |= request_ended;
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
 /// **Task `id` reported while it waits on its request** (#10641): its record stays open, since
 /// only the end of its wait ends it, and keeps the report in [`Record::earlier`], with when it
 /// was sent. `false` for a record that is not there, has ended or is not a task's, and for an
@@ -1434,6 +1508,9 @@ pub fn reported_while_waiting(
                 rest: Default::default(),
             },
         );
+        if let Some(waits) = record.waits.as_mut() {
+            waits.fix_owed = false;
+        }
         true
     })
 }
@@ -2577,6 +2654,7 @@ fn capped(record: &Record) -> Record {
                 rest: earlier.rest.clone(),
             })
             .collect(),
+        waits: record.waits.clone(),
         asker_last_record: record.asker_last_record.as_deref().map(path),
         from_a_phone: record.from_a_phone,
         rest: record.rest.clone(),
@@ -3040,10 +3118,9 @@ pub fn listed_on(root: &Path, path: &str) -> Vec<Record> {
     made
 }
 
-/// Whether `record`'s task reported and waits on its request: only such a one keeps a report
-/// while it is still open ([`reported_while_waiting`]).
+/// Whether `record`'s task reported and waits on its request ([`Waits`]).
 fn waits_on_its_request(record: &Record) -> bool {
-    record.mode == Mode::Task && record.running() && !record.earlier.is_empty()
+    record.mode == Mode::Task && record.running() && record.waits.is_some()
 }
 
 /// Ends every running dispatch whose persona chat `still_open` does not answer for, at `now`:
@@ -3084,7 +3161,15 @@ pub fn settle_asked(
             // Ended and owed in one write (#2272): no reader finds it ended and owed to nobody.
             let ended = change(root, &record.id, |held| {
                 if waits_on_its_request(held) {
-                    let report = held.earlier.pop().map(|last| last.report);
+                    let request = held.waits.as_ref().map_or(0, |waits| waits.request);
+                    let report = held.earlier.pop().map(|last| last.report).or_else(|| {
+                        Some(Report {
+                            outcome: Outcome::Done,
+                            text: crate::waitingwords::reported_and_waited_on(request),
+                            changed: Changed::default(),
+                            rest: Default::default(),
+                        })
+                    });
                     return end(
                         held,
                         Ending {

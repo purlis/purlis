@@ -3274,6 +3274,7 @@ fn a_task_that_reported_and_waits(root: &Path) -> Record {
         }),
         usage: None,
     };
+    assert!(starts_waiting(root, &task.id, 12).unwrap());
     assert!(reported_while_waiting(root, &task.id, ending, at("2026-10-07T13:00:00Z")).unwrap());
     task
 }

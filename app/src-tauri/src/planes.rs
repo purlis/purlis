@@ -428,6 +428,19 @@ pub(crate) mod tests_pause {
         hold(&LOOKING, root)
     }
 
+    /// The gates before the lock a look closes one waiting task under.
+    static CLOSING: Gates = Mutex::new(Vec::new());
+
+    /// The next look at waiting tasks in the project at `root` waits, all of it decided and its
+    /// first close not made yet, until the answer is opened (#10653).
+    pub(crate) fn hold_a_look_before_it_closes(root: &Path) -> Arc<Gate> {
+        hold(&CLOSING, root)
+    }
+
+    pub(crate) fn before_a_look_closes(root: &Path) {
+        wait_once(&CLOSING, root);
+    }
+
     pub(crate) fn before_a_close_decides(root: &Path) {
         wait_once(&DECIDING, root);
     }

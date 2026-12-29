@@ -208,6 +208,26 @@ export function taskUpdates(
   return out;
 }
 
+/** The requests the tasks of a chat that came back left open, and where they are merged (#10653). */
+function leftOpen(requests: NonNullable<OpenChat["requests_open"]>): string {
+  const byRepo = new Map<string | null, number[]>();
+  for (const { repo, request } of requests) {
+    byRepo.set(repo, [...(byRepo.get(repo) ?? []), request]);
+  }
+  const named = [...byRepo].map(([repo, numbers]) => {
+    const sorted = [...numbers].sort((one, other) => one - other);
+    const of = repo === null ? "" : ` of ${repo}`;
+    return `${sorted.length === 1 ? "request" : "requests"} ${inWords(sorted.map(String))}${of}`;
+  });
+  const them = requests.length === 1 ? "it" : "them";
+  return `Its tasks opened ${inWords(named)}: merge ${them} in the Review tab`;
+}
+
+/** `parts` as a sentence lists them: "12", "12 and 15", "12, 15 and 18". */
+function inWords(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+}
+
 /**
  * **A chat that came back** (#1693): resumed on its conversation, or started fresh in its
  * place and why. Only the chats the core said either of; a chat that simply started is none.
@@ -216,16 +236,16 @@ export function resumeUpdates(chats: Iterable<OpenChat>, now: number): UpdateNot
   const out: UpdateNoted[] = [];
   for (const chat of chats) {
     if (chat.resumed === null && chat.fresh === null) continue;
+    const came =
+      chat.resumed !== null ? "Resumed its conversation" : `Came back as a new chat: ${chat.fresh}`;
+    const requests = chat.requests_open ?? [];
     out.push({
       key: `resumed:${chat.session}:${chat.resumed ?? `fresh:${chat.fresh}`}`,
       kind: "resumed",
       at: secondsOf(now),
       session: chat.session,
       chain: [chat.name],
-      says:
-        chat.resumed !== null
-          ? "Resumed its conversation"
-          : `Came back as a new chat: ${chat.fresh}`,
+      says: requests.length === 0 ? came : `${came}. ${leftOpen(requests)}`,
     });
   }
   return out;

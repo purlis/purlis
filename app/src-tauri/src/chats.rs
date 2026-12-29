@@ -8792,9 +8792,11 @@ impl Chats {
     /// a test of what is read of a task, without a dispatch.
     #[cfg(test)]
     pub fn handed_from_for_tests(&self, session: u32, from: purlis_core::reopen::HandedFrom) {
+        let owed = from.report;
         if let Some(open) = lock(&self.open).get_mut(&session) {
             open.chat.from = Some(from);
         }
+        self.says_it_waits(session, owed);
     }
 
     /// Chat `session` as though a harness ran in it: for a test of what a phone reads, whose
@@ -8983,7 +8985,29 @@ impl Chats {
         }
         from.report = owed;
         drop(open);
+        self.says_it_waits(session, owed);
         self.write_it_down();
+    }
+
+    /// **The dispatch record of task `session` says it waits**, where `owed` says so (#10653):
+    /// here, so nothing that starts a wait can leave it out. Written before the app's own record,
+    /// so one that says a task waits has a dispatch that says so too.
+    fn says_it_waits(&self, session: u32, owed: purlis_core::reopen::Owed) {
+        use purlis_core::dispatchrecord::{self, ChatRef};
+        let (Some(request), Some(id)) = (owed.request(), self.id_of(session)) else {
+            return;
+        };
+        let me = ChatRef {
+            chat: session,
+            id: Some(id),
+            ..ChatRef::default()
+        };
+        let Some(record) = dispatchrecord::latest_for(&self.project, &me) else {
+            return;
+        };
+        if let Err(why) = dispatchrecord::starts_waiting(&self.project, &record.id, request) {
+            tracing::warn!("purlis: that a task waits on its request was not written ({why})");
+        }
     }
 
     /// **Every open chat, as this record has it**, by number (#10617): what its questions are
@@ -11632,6 +11656,35 @@ impl Chats {
             approval: taken.approval,
             told: taken.told,
         })
+    }
+
+    /// **The waiting task `id`, which a launch could not start, waits asleep** (#10653): open under
+    /// its number with no program, so a tell tries its start again. `None`, and it stays a chat
+    /// that did not start, where a hibernated chat would not come back asleep either
+    /// ([`Self::comes_back_asleep`]).
+    pub(crate) fn refused_waits_asleep(&self, id: &str) -> Option<u32> {
+        let mut chat = self.waiting_chat(id)?;
+        chat.hibernated = Some(crate::hibernation::mark_of(
+            crate::hibernation::By::HostCrash,
+        ));
+        let number = chat.number?;
+        if !self.comes_back_asleep(&chat) {
+            return None;
+        }
+        let workspace = workspace_at_start(Some(&self.project), chat.cwd.as_deref());
+        // Open before it leaves the list: a record written in between holds it once.
+        self.put_back_asleep(Coming {
+            chat,
+            number,
+            why: Why::Relaunch,
+            told: None,
+            runner_gone: false,
+            starting: false,
+            workspace,
+        });
+        lock(&self.would_not_start).retain(|one| one.chat.identity.id.as_deref() != Some(id));
+        self.write_it_down();
+        Some(number)
     }
 
     /// Holds `waiting` as a chat a launch could not start, as [`Self::put_back`] holds one:

@@ -2054,3 +2054,71 @@ fn a_tell_said_to_be_sent_is_queued_after_all_where_its_task_fell_asleep_first()
     assert_eq!(states(&asker), [Sent, Queued, Sent], "the last one alone");
     assert_eq!(states(&key(77)), [Sent], "and only its own sender's");
 }
+
+// ---- purlis's words of a waiting task are kept (#10653) --------------------------------------------
+
+fn a_wait_word(request: u64) -> crate::waitingwords::WaitWord {
+    crate::waitingwords::WaitWord {
+        chat: 9,
+        task: "check prod".to_owned(),
+        request,
+        repo: Some("app".to_owned()),
+        became: crate::waitingwords::Became::EndedAtARestart,
+    }
+}
+
+#[test]
+fn a_word_of_a_waiting_task_outlives_a_restart_until_its_chat_has_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("records.json");
+    let run = || {
+        let mut talk = Talk::default();
+        talk.keep_at(&path);
+        talk
+    };
+    let mut before = run();
+    before.wait_word(3, a_wait_word(12));
+    before.keep_words(3, "the-steward");
+
+    let mut after = run();
+    // Its chat's tab has another number now.
+    let back = after.words_restored(5, "the-steward");
+    assert_eq!(back.len(), 1);
+    assert_eq!(after.from_person(5).len(), 1);
+    assert!(after.says_wait_over(5, 9, "another name", 12));
+    assert!(after.says_wait_over(5, 40, "check prod", 12), "woken since");
+    assert!(!after.says_wait_over(5, 9, "check prod", 13));
+    assert!(after.words_restored(5, "the-steward").is_empty(), "once");
+
+    let numbers: Vec<u32> = after
+        .from_person(5)
+        .iter()
+        .map(PersonSaid::number)
+        .collect();
+    after.handed_from_person(5, &numbers);
+    assert!(run().words_restored(5, "the-steward").is_empty(), "read");
+}
+
+#[test]
+fn a_word_kept_for_a_chat_not_back_yet_stays_kept_until_a_launch_says_it_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("records.json");
+    let run = || {
+        let mut talk = Talk::default();
+        talk.keep_at(&path);
+        talk
+    };
+    let mut before = run();
+    before.wait_word(3, a_wait_word(12));
+    before.keep_words(3, "the-steward");
+
+    let mut other = run();
+    other.wait_word(4, a_wait_word(15));
+    other.keep_words(4, "another");
+    assert_eq!(run().words_restored(3, "the-steward").len(), 1);
+
+    run().only_these_came_back(&["another".to_owned()]);
+    let mut last = run();
+    assert!(last.words_restored(3, "the-steward").is_empty());
+    assert_eq!(last.words_restored(4, "another").len(), 1);
+}

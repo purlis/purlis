@@ -8291,6 +8291,16 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     task that reported once, which is every record written
     before the key.
 
+  - `waits` — `{"request": <n>, "fix_owed"?, "end_told"?, "request_ended"?}`, the request the task
+    waits on, or waited on (#10653): written as its wait starts, before the app's record of open
+    chats says it waits, and kept once it is over. `fix_owed` is `true` from a follow-up it is sent
+    until it reports again, so a launch that cut it off tells it to carry on. `end_told` is `true`
+    once the end of its wait was said to a chat above it, or to the person where no chat is left:
+    **a record that ended with `waits` and without `end_told` ended as the app went**, and the next
+    launch says it, once. `request_ended` is `true` where its request merged or closed, so a chat
+    that resumes the one that asked is not told of it. Absent for a task that never waited, which
+    is every record written before the key.
+
   **A finished task's row** is every record with `mode: "task"` and a `report`, not `cleared`,
   whose `asker.id` is the id of a chat the app has open and whose `worker.id` is not, oldest
   first. **By id and never by number**: a number is dealt again in another launch, so a
@@ -9374,7 +9384,7 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Tier:** Machine, device-bound — beside the queues in `app/spool/messages/<n>/` and under
   their denial, so a chat reads none of it.
 - **Format:** JSON, `{"v": 2, "records": {...}, "instructions": {...}, "recorded": {...},
-  "questions": {...}, "asked": <n>}`, written whole with mode 0600 by
+  "questions": {...}, "asked": <n>, "words": {...}}`, written whole with mode 0600 by
   `purlis_core::dispatchtalk::Talk`. Keyed by each chat's id, which a restart keeps: what became
   of the messages a chat sent lately, its instruction numbers, and (#4553, ADR 0107) **each task's
   open question**.
@@ -9394,6 +9404,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     rule. **The person's answer is never here**: a restart before the task has it leaves the
     question open.
   - `asked` is how many questions the project has asked, so a number is never used twice.
+  - An entry of `words` (#10653) is purlis's own words of the chat's waiting tasks that no turn of
+    it has had, oldest first, each as `purlis_core::dispatchtalk::PersonSaid` writes it: that one's
+    program stopped, that its request ended, that a tell went out, or what became of it as a chat
+    above it ended, the person closed it, purlis restarted, or the chat that asked was resumed.
+    Taken out as a turn has it, as its chat closes, and at a launch its chat did not come back at.
+    Absent where there is none, and an entry that does not read is dropped alone.
   - **Version 1** has no `questions`: it reads, and a task brought back whose dispatch record
     shows a question with no answer after it is told to ask again. A file that does not read is
     started afresh and tells them the same; an entry that does not read tells that task alone.

@@ -13,6 +13,10 @@
 //!   says the request is open leave the task waiting, and the confirmation is made again at the
 //!   repo's next read. A request that left its merge queue is on no closed list, and one put in
 //!   it is not either.
+//! - **One named once is asked of until no task waits on it** (#10653): a confirmation may be older
+//!   than the list, and a later list, of a page alone, may name the request no more. **At a launch
+//!   each request a task already waited on is asked of once**, whatever the list says: it may have
+//!   ended while the app was off.
 //! - **The list is kept by number between reads**, so a task that starts to wait just after the
 //!   read that named its request, whose next is `304`, is not left waiting.
 //! - **The end** ([`ended`]): the task's record ends with its last report, its program is not
@@ -52,6 +56,12 @@ pub(crate) trait Waiting: Send + Sync {
 
     /// The request of the repo at `path` that `one` waited on ended as `how`.
     fn ended(&self, one: &Waits, path: &str, how: How);
+
+    /// Whether `one` waited before the app started, so its request may have ended meanwhile and
+    /// be named by no list any more (#10653).
+    fn waited_before(&self, _one: &Waits) -> bool {
+        false
+    }
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -80,6 +90,12 @@ struct Listed {
     /// The ones a list named that are not settled: read again though a later list, of a page
     /// alone, names them no more.
     unsettled: BTreeSet<u64>,
+    /// The ones a list named, or that waited before the app started, that a confirmation said are
+    /// open: asked of again while a task waits on them, since a later list may name them no more
+    /// (#10653). Not counted as left: the repo's next read is soon enough.
+    open: BTreeSet<u64>,
+    /// The ones that waited before the app started and have been asked of.
+    asked_since: BTreeSet<u64>,
 }
 
 impl Reader {
@@ -101,13 +117,19 @@ impl Reader {
             }
             waiting
                 .iter()
-                .map(|(_, one)| one.request)
-                .filter(|number| {
-                    listed.closed.contains(number) || listed.unsettled.contains(number)
+                .filter(|(project, one)| {
+                    let number = &one.request;
+                    listed.closed.contains(number)
+                        || listed.unsettled.contains(number)
+                        || listed.open.contains(number)
+                        || (!listed.asked_since.contains(number) && project.waited_before(one))
                 })
+                .map(|(_, one)| one.request)
                 .collect()
         };
         let mut unsettled = BTreeSet::new();
+        let mut open = BTreeSet::new();
+        let asked = named.clone();
         for number in named {
             // Asked outside the lock: it reaches the forge.
             let how = match confirm(number) {
@@ -125,15 +147,20 @@ impl Reader {
             };
             let Some(how) = how else {
                 // Opened again since the list was read, or an answer older than the list.
+                open.insert(number);
                 continue;
             };
             for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
                 project.ended(one, &key.path, how);
             }
+            // One in a stop does not end now: kept until no task waits on it.
+            open.insert(number);
         }
         let left = u32::try_from(unsettled.len()).unwrap_or(u32::MAX);
         if let Some(listed) = lock(&self.repos).get_mut(key) {
+            listed.asked_since.extend(asked.difference(&unsettled));
             listed.unsettled = unsettled;
+            listed.open = open;
         }
         left
     }
@@ -161,6 +188,14 @@ impl Waiting for OfAProject {
         if let Some(held) = self.0.upgrade() {
             ended(&held, one, path, how);
         }
+    }
+
+    fn waited_before(&self, one: &Waits) -> bool {
+        self.0.upgrade().is_some_and(|held| {
+            held.chats()
+                .id_of(one.task)
+                .is_some_and(|id| held.tasks().has_waited_before(&id))
+        })
     }
 }
 
@@ -260,8 +295,22 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         let in_a_turn = crate::dispatched::wait_over(held, one.task);
         let otherwise = requestended::in_place_of_a_report(request, path, how);
         crate::dispatches::wait_over(held, one.task, &otherwise);
+        let word = requestended::Word {
+            chat: one.task,
+            task: held
+                .chats()
+                .shown_name(one.task)
+                .unwrap_or_else(|| format!("chat {}", one.task)),
+            request,
+            repo: path.to_owned(),
+            how,
+        };
+        crate::dispatched::request_ended_word(held, &from, word);
         let owed = if in_a_turn { Owed::Again } else { Owed::Sent };
         held.chats().owes(one.task, owed);
+        if let Some(me) = crate::dispatches::chat_ref(held, one.task) {
+            crate::waitback::end_told_of(held, &me, true);
+        }
         (from, in_a_turn)
     };
     tracing::info!(
@@ -270,21 +319,8 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         purlis_core::shown::one_line(path, 120),
         one.task
     );
-    crate::dispatched::request_ended(
-        held,
-        &from,
-        requestended::Word {
-            chat: one.task,
-            task: held
-                .chats()
-                .shown_name(one.task)
-                .unwrap_or_else(|| format!("chat {}", one.task)),
-            request: one.request,
-            repo: path.to_owned(),
-            how,
-        },
-        in_a_turn,
-    );
+    held.tasks().open_no_more(&one.repo, one.request);
+    crate::dispatched::request_ended(held, &from, one.task, in_a_turn);
     told_later(held);
 }
 

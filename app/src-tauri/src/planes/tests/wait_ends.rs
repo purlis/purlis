@@ -858,3 +858,40 @@ fn a_waiting_task_with_no_dispatch_record_waits_on_past_its_asking_chat_and_the_
     assert!(!looks().contains(&says), "once for each task");
     assert!(is_open(&held, task));
 }
+
+/// Each close a look makes takes the lock of its own (#10653): a stop pressed once all is decided
+/// is not waited out by the closes, and what ends with one chat is still said in one Update.
+#[test]
+fn a_stop_that_begins_as_a_look_closes_its_tasks_leaves_one_update_naming_every_request() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let [task, beside] =
+        [12, 15].map(|request| a_task_waiting_on(&host, &held, dir.path(), asker, request, |_| {}));
+    let gate = crate::planes::tests_pause::hold_a_look_before_it_closes(held.root());
+
+    let closing = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || closes(&held, asker))
+    };
+    gate.reached();
+    let acts = a_stop_begins(&held, task);
+    gate.open();
+    closing.join().expect("the close ends");
+    crate::dispatched::woke_later::settled();
+    assert!(is_open(&held, task), "its stop ends it, or leaves it");
+
+    crate::stopping::carry_out_in_a_test(&held, acts);
+    crate::dispatched::woke_later::settled();
+    for one in [task, beside] {
+        assert!(!is_open(&held, one), "no chat is left to wake it");
+    }
+    let kept = kept(&updates);
+    let last = kept.last().expect("an Update");
+    assert!(kept.iter().all(|one| one.key == last.key), "one: {kept:?}");
+    assert!(
+        last.says.contains("requests 12 and 15 of `app`"),
+        "{kept:?}"
+    );
+}
