@@ -50,12 +50,26 @@
 /* **Nothing in the window rubber-bands** — the operator: *"our charter app scroll now bouncing -
    lets disable scroll bouncing"*. macOS's WebView overscrolls the page and every scroll
    container with an elastic bounce, which in an app shell pulls the whole window's chrome down
-   and off its edges. `none` on every element stops the bounce and stops a scroll chaining out
-   of a panel into the page, which a desktop app wants too: a region scrolls, the window never
-   does. */
+   and off its edges. `none` on the window and on what scrolls stops the bounce and stops a
+   scroll chaining out of a panel into the page, which a desktop app wants too: a region scrolls,
+   the window never does.
+
+   **Never on every element** (#10940): `none` also keeps the wheel where it is, so a name cut by
+   `overflow: hidden`, or a code box that only scrolls sideways, kept a wheel it could not use and
+   the list under it stood still. The build adds `none` to each rule that makes a box scroll, on
+   the axes it scrolls (`overscroll.ts`); here are the window and what no rule of ours says
+   scrolls. */
 * {
   box-sizing: border-box;
+}
+
+:root,
+body {
   overscroll-behavior: none;
+}
+
+textarea {
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -5801,9 +5815,19 @@ nav.piece-files-head {
   height: 100%;
 }
 
-/* The merge view grows to its two documents; its box scrolls them together. */
+/* CodeMirror makes this box scroll, in a stylesheet of its own (`overscroll.ts`). */
+.light-editor .cm-scroller {
+  overscroll-behavior: none;
+}
+
+/* The merge view grows to its two documents; its box scrolls them together, so each side leaves
+   it the wheel up and down. */
 .light-editor.merge {
   overflow-y: auto;
+}
+
+.light-editor.merge .cm-scroller {
+  overscroll-behavior-y: auto;
 }
 
 /* The merge view's differences from the keyboard (#1862): a button each, under the view. */
