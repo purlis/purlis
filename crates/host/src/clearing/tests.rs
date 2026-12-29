@@ -54,14 +54,22 @@ fn a_chat_started_again_is_open_again() {
 }
 
 #[test]
-fn the_file_holds_one_ended_chat_a_folder_and_none_of_a_folder_that_is_gone() {
+fn the_file_holds_a_folders_latest_ended_chats_and_none_of_a_folder_that_is_gone() {
     let (_dir, host, project) = places(&["one", "two"]);
     let known = KnownChats::in_folder(&host);
-    for chat in ["a", "b", "c"] {
-        known.started(chat, &project, &project.join("one"));
-        known.closed(chat);
+    for chat in 0..20 {
+        known.started(&chat.to_string(), &project, &project.join("one"));
+        known.closed(&chat.to_string());
     }
-    assert_eq!(said(&known.all()), [("c", true)]);
+    let latest: Vec<String> = (4..20).map(|chat| chat.to_string()).collect();
+    let all = known.all();
+    assert_eq!(
+        said(&all),
+        latest
+            .iter()
+            .map(|chat| (chat.as_str(), true))
+            .collect::<Vec<_>>()
+    );
     std::fs::remove_dir(project.join("one")).unwrap();
     known.started("d", &project, &project.join("two"));
     assert_eq!(said(&known.all()), [("d", false)]);

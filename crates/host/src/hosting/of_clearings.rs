@@ -109,7 +109,9 @@ impl ChatsHere for Hosting {
             .programs
             .iter()
             .filter(|(_, hosted)| {
+                // One that exited works no more, though it is listed until its desktop closes it.
                 hosted.at.path == real
+                    && !hosted.ended
                     && hosted.kind != ProgramKind::Browser
                     && !is_a_probe(hosted.kind)
             })

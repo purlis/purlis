@@ -37,12 +37,13 @@ use super::{
 };
 use crate::background::Background;
 use crate::dispatchplace::OpenChats;
-use crate::eventlog::{self, Entry};
+use crate::eventlog::turns::Turns;
+use crate::eventlog::{self, Entry, Retention};
 use crate::finished;
 use crate::forge::budget::{SystemClock, Time};
 use crate::hookchannel::EventLog;
 use crate::measure::{self, Kind, Measure, Volume, sizes::Sizes};
-use crate::piececlaim::Live;
+use crate::piececlaim::{self, Live};
 use crate::reposmodel::Pressure;
 use crate::worktree::{self, Located, git, standing};
 
@@ -63,6 +64,8 @@ pub struct OnARunner {
     with: With,
     limits: Limits,
     seen: Mutex<Seen>,
+    /// Where the chats' turns stand, as the event log said it last.
+    turns: Mutex<Turns>,
 }
 
 /// What an [`OnARunner`] reads and writes through.
@@ -88,12 +91,22 @@ struct Seen {
 
 struct Project {
     state: PathBuf,
+    /// When this host first saw it.
+    since: Timestamp,
+    /// When its half done clearings were last settled.
+    settled: Timestamp,
     /// Hands what was cleared to the deleting child; none deletes it here.
     deleting: Option<here::Deleting>,
     /// When a folder is worth reading again, and whether its chats had ended as that was said.
     again: HashMap<Folder, (bool, Timestamp)>,
-    /// Each folder's outputs as measured, and the last use they were measured after.
-    measured: HashMap<Folder, (Timestamp, BTreeMap<String, u64>)>,
+    measured: HashMap<Folder, Measured>,
+}
+
+/// A folder's outputs as they were measured.
+struct Measured {
+    /// Which they were, and the last use of any of them.
+    of: (Vec<PathBuf>, Timestamp),
+    bytes: BTreeMap<String, u64>,
 }
 
 /// A folder with build outputs that may go, as a look read it.
@@ -139,6 +152,7 @@ impl OnARunner {
                 pressure: Pressure::Off,
                 projects: HashMap::new(),
             }),
+            turns: Mutex::default(),
         }
     }
 
@@ -162,6 +176,14 @@ impl OnARunner {
                 && let Some(project) = self.taken_up(plane, now)
             {
                 projects.insert(plane.clone(), project);
+            }
+        }
+        // A deletion that failed is tried again, for its space has not come.
+        for (plane, project) in projects.iter_mut() {
+            if after(project.settled, self.limits.measure_closed_every) <= now
+                && coming(&records(plane, &project.state), Timestamp::MIN) > 0
+            {
+                self.settle(plane, project, now);
             }
         }
         let free = self.with.volume.free(root);
@@ -196,7 +218,7 @@ impl OnARunner {
             .collect();
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
         for due in order(&candidates, pressure, &self.limits, now) {
-            if due.only_while_short() && !self.is_short(root, projects) {
+            if due.only_while_short() && !self.is_short(root, projects, now) {
                 continue;
             }
             if !super::may_clear(self.with.consent.as_ref(), pressure, due.because) {
@@ -231,13 +253,22 @@ impl OnARunner {
     }
 
     /// **Whether more must go**, asked before each clearing the disk alone asks for.
-    fn is_short(&self, root: &Path, projects: &HashMap<PathBuf, Project>) -> bool {
+    fn is_short(&self, root: &Path, projects: &HashMap<PathBuf, Project>, now: Timestamp) -> bool {
         let Ok((free, size)) = self.with.volume.free(root) else {
             return false;
         };
         let coming = projects
             .iter()
-            .map(|(plane, project)| coming(&records(plane, &project.state)))
+            .map(|(plane, project)| {
+                // What this host took up or cleared a while ago and is still there is not coming.
+                let lately = before(now, self.limits.measure_closed_every);
+                let from = if project.since > lately {
+                    Timestamp::MIN
+                } else {
+                    lately
+                };
+                coming(&records(plane, &project.state), from)
+            })
             .sum();
         Room { free, coming, size }.is_short(&self.limits)
     }
@@ -258,9 +289,26 @@ impl OnARunner {
         };
         let deleting = crate::appstate::data_home(plane)
             .and_then(|data| here::Deleting::start(&data, &state, Arc::new(|| {})));
-        let records = records(plane, &state);
+        let mut project = Project {
+            state,
+            since: now,
+            settled: now,
+            deleting,
+            again: HashMap::new(),
+            measured: HashMap::new(),
+        };
+        self.settle(plane, &mut project, now);
+        Some(project)
+    }
+
+    /// Settles the clearings of a project that were left half done, and deletes what they cleared.
+    fn settle(&self, plane: &Path, project: &mut Project, now: Timestamp) {
+        project.settled = now;
+        let state = &project.state;
+        let records = records(plane, state);
         let workspaces: Vec<String> = workspaces_of(plane);
-        here::with_trash_at(plane, &state, later(&deleting), &*self.with.time, |trash| {
+        let queue = later(&project.deleting);
+        here::with_trash_at(plane, state, queue, &*self.with.time, |trash| {
             super::recover(
                 plane,
                 &workspaces,
@@ -277,12 +325,6 @@ impl OnARunner {
                 now,
             )
         });
-        Some(Project {
-            state,
-            deleting,
-            again: HashMap::new(),
-            measured: HashMap::new(),
-        })
     }
 
     /// Whether a host of another version still runs a chat in the project at `plane`, or that
@@ -392,7 +434,7 @@ impl OnARunner {
             let unused = clearing::unused(
                 at.plane,
                 folder,
-                &self.open_now(open),
+                &self.open_now(open, at.now),
                 &|| self.events(),
                 Clocks::Agree,
                 &self.limits,
@@ -419,21 +461,25 @@ impl OnARunner {
         {
             return Err(after(unused_since, self.limits.unused_after));
         }
+        let paths: Vec<PathBuf> = outputs.iter().map(|(path, _)| path.clone()).collect();
+        let of = (paths.clone(), used);
         let bytes = match project.measured.get(folder) {
-            Some((of, bytes)) if *of == used => bytes.clone(),
+            Some(measured) if measured.of == of => measured.bytes.clone(),
             _ => {
                 let bytes =
                     measure::folder(&*self.with.measure, &root, &outputs).output_bytes(&root);
-                project
-                    .measured
-                    .insert(folder.clone(), (used, bytes.clone()));
+                let measured = Measured {
+                    of,
+                    bytes: bytes.clone(),
+                };
+                project.measured.insert(folder.clone(), measured);
                 bytes
             }
         };
         candidate.bytes = bytes.values().sum();
         Ok(Read {
             folder: folder.clone(),
-            outputs: outputs.into_iter().map(|(path, _)| path).collect(),
+            outputs: paths,
             bytes,
             candidate,
         })
@@ -492,7 +538,7 @@ impl OnARunner {
             if came_back {
                 return not_known();
             }
-            self.open_now(&open)
+            self.open_now(&open, at.now)
         };
         let let_go = |_: &Folder, _: u64| drop(held.borrow_mut().take());
         let mut sizes = Sizes::none();
@@ -596,6 +642,7 @@ impl OnARunner {
         (branch, base, last)
     }
 
+    /// What says where each chat's turns stand, as the event log is now.
     fn events(&self) -> io::Result<Vec<eventlog::Event>> {
         let recorder = self
             .with
@@ -607,13 +654,19 @@ impl OnARunner {
             .unwrap_or_else(PoisonError::into_inner)
             .log_written_in()
             .to_owned();
-        eventlog::read(&dir)
+        self.turns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .now(&dir)
     }
 
     /// Who is open, as [`clearing::unused`] asks it. A chat with no folder known may stand in
     /// any; one open for less than the hour is given no id, so it holds the folder it stands in
     /// whatever an earlier run of it did.
-    fn open_now(&self, open: &[OpenHere]) -> OpenNow {
+    fn open_now(&self, open: &[OpenHere], at: Timestamp) -> OpenNow {
+        // The log holds every event of this long, so a chat open for longer with no finish there
+        // ended its last turn before.
+        let kept = Retention::DEFAULT.keep;
         let mut now = OpenNow {
             open: OpenChats::nobody(),
             chats: Vec::new(),
@@ -640,6 +693,7 @@ impl OnARunner {
                     .filter(|_| chat.open_for >= self.limits.unused_after),
                 at: cwd.clone(),
                 builds: chat.builds,
+                idle_since: (chat.open_for >= kept).then(|| before(at, kept)),
             });
         }
         now.open.live = Some(live);
@@ -704,6 +758,10 @@ fn after(at: Timestamp, wait: Duration) -> Timestamp {
     at.checked_add(wait).unwrap_or(Timestamp::MAX)
 }
 
+fn before(at: Timestamp, wait: Duration) -> Timestamp {
+    at.checked_sub(wait).unwrap_or(Timestamp::MIN)
+}
+
 fn later(deleting: &Option<here::Deleting>) -> Option<&dyn super::Later> {
     deleting.as_ref().map(|queue| queue as &dyn super::Later)
 }
@@ -715,12 +773,15 @@ fn records(plane: &Path, state: &Path) -> StateRecords {
         .telling_no_one()
 }
 
-/// What was cleared and is not deleted yet, in bytes. Records that cannot be read count nothing.
-fn coming(records: &StateRecords) -> u64 {
+/// What was cleared since `from` and is not deleted yet, in bytes. Records that cannot be read
+/// count nothing.
+fn coming(records: &StateRecords, from: Timestamp) -> u64 {
+    let from = u64::try_from(from.as_millisecond()).unwrap_or(0);
     records
         .marks()
         .unwrap_or_default()
         .iter()
+        .filter(|(id, _)| id.timestamp_ms() >= from)
         .filter_map(|(_, file)| match file {
             MarkFile::Lines(lines) => Some(lines),
             MarkFile::Unreadable(_) => None,
@@ -754,7 +815,7 @@ fn stands_in(plane: &Path, open: &[OpenHere], folder: &Folder) -> bool {
 }
 
 /// **The folders whose chats ended**: at least one is known to have worked there, every one known
-/// ended, none is open there, and no chat that has not ended holds it by its claim.
+/// ended, none is open there, and the claim on it, if there is one, is of a chat known ended.
 fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
     // A chat whose folder is not known may stand in any.
     if open.iter().any(|chat| chat.cwd.is_none()) {
@@ -803,7 +864,11 @@ fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
                 repo: folder.repo.clone(),
                 piece: folder.piece.clone(),
             };
+            // A claim of a chat this host knows nothing of: one an older version's host ran.
+            let claimed_by_another = piececlaim::holder_id(at.plane, &place)
+                .is_some_and(|id| !known.iter().any(|chat| chat.ended && chat.chat == id));
             *ended
+                && !claimed_by_another
                 && !stands_in(at.plane, open, folder)
                 && finished::held::held(at.plane, &place, None, &claims, None).is_none()
         })

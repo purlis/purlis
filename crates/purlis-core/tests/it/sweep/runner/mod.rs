@@ -28,9 +28,12 @@ use purlis_host::{ChatsHere, Clears, KnownChat, OpenHere};
 use super::cut;
 use crate::support::git;
 
+mod a_chat_idle_for_longer_than_the_event_log_is_kept_counts_as_idle;
 mod a_chat_that_did_not_end_keeps_its_build_outputs_while_there_is_room;
 mod a_chat_that_starts_as_its_folder_is_cleared_keeps_its_build_outputs;
+mod a_clearing_says_the_size_of_all_that_went;
 mod a_clearing_the_last_host_left_half_done_is_settled_at_the_first_look;
+mod a_folder_claimed_by_a_chat_this_host_never_knew_keeps_its_build_outputs;
 mod a_low_disk_clears_the_longest_unused_first_and_stops_one_step_past_the_threshold;
 mod a_runner_still_building_in_the_background_keeps_the_outputs;
 mod an_ended_chats_build_outputs_go_an_hour_after_their_last_use;

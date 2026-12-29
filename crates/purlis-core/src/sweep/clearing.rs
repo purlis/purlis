@@ -57,6 +57,9 @@ pub struct OpenChat {
     pub at: PathBuf,
     /// Whether it holds a build slot, or waits for one.
     pub builds: bool,
+    /// **Since when it is idle at the least**, where it has been open for longer than the event log
+    /// is kept: what says so where the log holds no finish of it any more.
+    pub idle_since: Option<Timestamp>,
 }
 
 /// Who is open now: the host's answer.
@@ -277,7 +280,12 @@ pub fn unused(
         for chat in there {
             let ended = match finishes::turn_now(&events, chat) {
                 TurnNow::Running => return Err(InUse::InTurn),
-                TurnNow::NoFinish => return Err(InUse::NoTurnYet),
+                TurnNow::NoFinish => who
+                    .chats
+                    .iter()
+                    .find(|open| open.id.as_deref() == Some(chat))
+                    .and_then(|open| open.idle_since)
+                    .ok_or(InUse::NoTurnYet)?,
                 TurnNow::Ended(at) => at
                     .and_then(|ms| i64::try_from(ms).ok())
                     .and_then(|ms| Timestamp::from_millisecond(ms).ok())

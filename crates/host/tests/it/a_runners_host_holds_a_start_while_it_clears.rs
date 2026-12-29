@@ -19,7 +19,7 @@ use purlis_host::{
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
-use purlis_session_protocol::session::{self, Client, ProgramKind, StartProgram};
+use purlis_session_protocol::session::{self, Client, Exit, ProgramKind, StartProgram};
 use purlis_terminal::session::Spec;
 use tokio::io::duplex;
 
@@ -69,10 +69,14 @@ impl Runner {
     }
 
     fn started(&self, cwd: &Path) -> Hosting {
+        self.running(cwd, StandIns::default())
+    }
+
+    fn running(&self, cwd: &Path, programs: StandIns) -> Hosting {
         Hosting::kept(
             &self.host,
             In(cwd.to_owned()),
-            StandIns::default(),
+            programs,
             HearsNothing,
             ConfinesNothing,
         )
@@ -148,6 +152,26 @@ async fn a_chat_its_desktop_closed_is_known_as_ended_and_a_hibernated_one_is_not
     let window = a_window(&next, &runner.plane()).await;
     let _ = window.close("hibernated").await;
     assert!(known(&next).contains(&("hibernated".to_owned(), true)));
+}
+
+#[tokio::test]
+async fn a_chat_whose_program_exited_is_not_open_and_has_not_ended() {
+    let runner = Runner::new();
+    let programs = StandIns::default();
+    let hosting = runner.running(&runner.folder, programs.clone());
+    let window = a_window(&hosting, &runner.plane()).await;
+    window.start_program(a_chat(CHAT)).await.expect("it starts");
+    assert_eq!(ChatsHere::open(&hosting, &runner.plane()).len(), 1);
+
+    programs.last().ends(Exit::Code(0));
+
+    let gone = tokio::time::timeout(PATIENCE, async {
+        while !ChatsHere::open(&hosting, &runner.plane()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    });
+    gone.await.expect("it works no more");
+    assert_eq!(known(&hosting), [(CHAT.to_owned(), false)]);
 }
 
 #[tokio::test]

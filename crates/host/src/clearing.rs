@@ -74,6 +74,9 @@ pub struct OpenHere {
     pub open_for: Duration,
 }
 
+/// How many ended chats are kept of one folder: enough to know the one whose claim is on it.
+const ENDED_A_FOLDER: usize = 16;
+
 /// The chats this host knows, and the file they are kept in.
 pub(crate) struct KnownChats {
     path: PathBuf,
@@ -115,7 +118,15 @@ impl KnownChats {
             };
             let mut ended = chats.remove(at);
             ended.ended = true;
-            chats.retain(|one| !one.ended || one.cwd != ended.cwd);
+            // The latest of a folder, so the chat that claimed it is among them.
+            let there = |one: &KnownChat| one.ended && one.cwd == ended.cwd;
+            let mut over =
+                (chats.iter().filter(|one| there(one)).count() + 1).saturating_sub(ENDED_A_FOLDER);
+            chats.retain(|one| {
+                let goes = over > 0 && there(one);
+                over -= usize::from(goes);
+                !goes
+            });
             chats.push(ended);
             self.write(chats);
         });
