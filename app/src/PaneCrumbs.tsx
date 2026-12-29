@@ -1,7 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { Fragment, type ComponentProps, type ReactNode } from "react";
+import {
+  Fragment,
+  useLayoutEffect,
+  useState,
+  type ComponentProps,
+  type FocusEvent,
+  type ReactNode,
+} from "react";
 import { ChatShownState } from "./ChatRows";
 import { ASKED_BY_YOU } from "./chatsTree";
 import type { Crumbs } from "./tabChats";
@@ -9,15 +16,32 @@ import { Button } from "./ui/button/Button";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
 /**
- * A name the path had cut away is scrolled into it as the keyboard reaches it (#10941). On the next
- * frame, once the button has said the focus is the keyboard's and `App.css` has made the room; a
- * press says no such thing, and moves nothing.
+ * **The way in the path the keyboard is on** (#10941), and what the path's element is handed to know
+ * it. A name the path had cut away is scrolled into it once `App.css` has made the room.
+ *
+ * The button says whether the focus is the keyboard's, a frame after it takes it, or after a key: a
+ * press alone opens nothing. **Once open it stays open until the focus leaves the path**: the button
+ * takes its word back as a pointer goes down on it, and a name that went back then would go from
+ * under the press.
  */
-function keepInSight(way: HTMLElement): void {
-  requestAnimationFrame(() => {
-    if (way.matches("[data-focus-visible]"))
-      way.scrollIntoView({ block: "nearest", inline: "nearest" });
-  });
+function useWayInSight() {
+  const [at, setAt] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // Returns nothing: a newer engine's call answers a promise, which is no effect's clean-up.
+    at?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [at]);
+  const look = ({ target }: { target: EventTarget }) =>
+    requestAnimationFrame(() => {
+      if (target instanceof HTMLElement && target.matches("[data-focus-visible]")) setAt(target);
+    });
+  return {
+    "data-keyboard": at === null ? undefined : "",
+    onFocus: look,
+    onKeyDown: look,
+    onBlur: ({ currentTarget, relatedTarget }: FocusEvent<HTMLElement>) => {
+      if (!currentTarget.contains(relatedTarget)) setAt(null);
+    },
+  };
 }
 
 /**
@@ -70,6 +94,7 @@ export function PaneCrumbs({
   /** The chats of the path that are not open any more: each is a name and no way. */
   gone?: (session: number) => boolean;
 } & Omit<ComponentProps<"nav">, "children" | "className" | "title" | "aria-label">) {
+  const inSight = useWayInSight();
   const last = crumbs.path.length - 1;
   const shown = crumbs.path[last];
   const path = crumbs.path.map((chat) => chat.name).join(" › ");
@@ -77,7 +102,7 @@ export function PaneCrumbs({
   return (
     <Tooltip tip={crumbs.elsewhere === null ? said : `${said} in ${crumbs.elsewhere}`}>
       <nav {...rest} className="pane-crumbs ui-text-meta" aria-label="Chat path">
-        <span className="crumb-path" onFocus={(event) => keepInSight(event.target)}>
+        <span className="crumb-path" {...inSight}>
           {crumbs.path.map((chat, at) => (
             <Fragment key={chat.session}>
               {at === last ? (

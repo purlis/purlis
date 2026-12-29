@@ -8,7 +8,7 @@
  * window `pane-crumbs.e2e.ts`'s. No picture: what is held is where each stop is, measured here.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, waitFor } from "storybook/test";
+import { expect, fn, waitFor } from "storybook/test";
 import type { ListedChat } from "./chatsTree";
 import { PaneCrumbs } from "./PaneCrumbs";
 import { pressWithTheEnginesPointer, untilFocused } from "./stories.testkit";
@@ -40,13 +40,21 @@ const PATH = [
 
 /** The line of a pane `width` px wide, with the longest state a task has; `byYou` where the person
  *  asked for the task on screen. */
-function Line({ width, byYou = false }: { width: number; byYou?: boolean }) {
+function Line({
+  width,
+  byYou = false,
+  onShow = () => undefined,
+}: {
+  width: number;
+  byYou?: boolean;
+  onShow?: (session: number) => void;
+}) {
   const path = byYou ? [...PATH.slice(0, -1), { ...PATH[2], byYou }] : PATH;
   return (
     <div className="pane-chips" style={{ inlineSize: width }}>
       <PaneCrumbs
         crumbs={{ path, elsewhere: null }}
-        onShow={() => undefined}
+        onShow={onShow}
         state={
           <span className="shown-state">
             <span className="word">ended without a report</span>
@@ -166,30 +174,64 @@ export const WhoAskedNarrowest: Story = {
 };
 
 /**
- * **A press moves no name from under the pointer**: only the keyboard brings a cut one in. The name
- * pressed is whole: the test's pointer scrolls one that is cut into sight before it presses.
+ * Presses `name` with the engine's own pointer, and says where its left edge was as the pointer went
+ * down and where it is after; nothing in Storybook's own page, which has no such pointer. **From the
+ * pointer going down**, since the test's pointer scrolls a half-cut name into sight on its way.
  */
-export const PressedNarrow: Story = {
-  args: { width: 230 },
-  play: async ({ canvas, canvasElement }) => {
+async function pressed(name: HTMLElement): Promise<{ down: number; after: number } | undefined> {
+  let down = Number.NaN;
+  const note = () => (down = name.getBoundingClientRect().left);
+  name.addEventListener("pointerdown", note, { capture: true, once: true });
+  if (!(await pressWithTheEnginesPointer(name))) return undefined;
+  await untilFocused(() => name, "the press puts the focus on the name");
+  // Past the frame a name the keyboard reached would be scrolled in on.
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  return { down, after: name.getBoundingClientRect().left };
+}
+
+/** Makes the line as narrow as leaves `name` with `cut` px of it cut, in any font and density. */
+function cutBy(line: HTMLElement, name: HTMLElement, cut: number): void {
+  for (let width = 180; width < 400; width += 1) {
+    line.style.inlineSize = `${width}px`;
+    if (name.getBoundingClientRect().left >= clipOf(name).left - cut) return;
+  }
+  throw new Error("no width of the line leaves the name that much of itself");
+}
+
+/** **A press moves no name from under the pointer**: only the keyboard brings a cut one in. */
+const pressedAt =
+  (cut: number): Story["play"] =>
+  async ({ canvas, canvasElement, args }) => {
     const own = canvas.getByRole("button", { name: "release steward" });
     const between = canvas.getByRole("button", { name: "fix the login page" });
-    // As narrow as leaves the name pressed whole, whatever the theme's font and density.
-    const line = canvasElement.querySelector<HTMLElement>(".pane-chips");
-    const isWhole = () => between.getBoundingClientRect().left >= clipOf(between).left;
-    for (let width = 180; line !== null && width < 400; width += 2) {
-      line.style.inlineSize = `${width}px`;
-      if (isWhole()) break;
-    }
-    // The premise: the name pressed is whole, and the one before it is cut away.
-    await expect(isWhole()).toBe(true);
+    cutBy(canvasElement.querySelector(".pane-chips") as HTMLElement, between, cut);
+    // The premise: the name before the one pressed is cut, so the keyboard would move them both.
     await expect(own.getBoundingClientRect().left).toBeLessThan(clipOf(own).left - 1);
-    const before = between.getBoundingClientRect().left;
 
-    if (!(await pressWithTheEnginesPointer(between))) return;
-    await untilFocused(() => between, "the press puts the focus on the name");
-    // Past the frame a name the keyboard reached would be scrolled in on.
-    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-    await expect(between.getBoundingClientRect().left).toBeCloseTo(before, 0);
+    const at = await pressed(between);
+    if (at === undefined) return;
+    await expect(at.after).toBeCloseTo(at.down, 0);
+    await expect(args.onShow).toHaveBeenCalledTimes(1);
+    await expect(args.onShow).toHaveBeenCalledWith(9);
+  };
+
+export const PressedWhole: Story = { args: { width: 230, onShow: fn() }, play: pressedAt(0) };
+export const PressedHalfCut: Story = { args: { width: 230, onShow: fn() }, play: pressedAt(6) };
+
+/** **A name the keyboard brought in stays under a press on it**, and the press is heard. */
+export const TabbedThenPressed: Story = {
+  args: { width: 170, onShow: fn() },
+  play: async ({ canvas, userEvent, args }) => {
+    const own = canvas.getByRole("button", { name: "release steward" });
+    await expect(widthShown(own)).toBeLessThan(1);
+    await userEvent.tab();
+    await untilFocused(() => own, "Tab reaches the session's own chat");
+    await waitFor(() => expectRingShown(own));
+
+    const at = await pressed(own);
+    if (at === undefined) return;
+    await expect(at.after).toBeCloseTo(at.down, 0);
+    await expect(args.onShow).toHaveBeenCalledTimes(1);
+    await expect(args.onShow).toHaveBeenCalledWith(4);
   },
 };

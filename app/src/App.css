@@ -1454,9 +1454,9 @@ body {
 /* **While the keyboard is on a way in it, that way is on screen** (#10941, WCAG 2.4.7): the path
    keeps room for one name at its least, taken from the end of the state, and starts at its start,
    so what is past its edge can be scrolled to (`PaneCrumbs.tsx`); cut from its start, it cannot.
-   Only from the keyboard, as the button says it (`data-focus-visible`): WebKit's own
-   `:focus-visible` may match after a press, which must not move a name from under the pointer. */
-.pane-crumbs .crumb-path:has([data-focus-visible]) {
+   Only once the keyboard put it there, never for a press, which must not move a name from under the
+   pointer: the component says so, since WebKit's own `:focus-visible` may match after one. */
+.pane-crumbs .crumb-path[data-keyboard] {
   justify-content: flex-start;
   min-width: 1.5em;
 }
