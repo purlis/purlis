@@ -112,6 +112,8 @@ fn a_panicked_run_s_mark_is_settled_at_the_next_run() {
         deleting: None,
         arrival_followed: Arc::clone(&followed),
         time: Arc::new(VirtualClock::new(1_764_000_000_000, 0)),
+        #[cfg(unix)]
+        clearing: None,
     };
     let limiter = Limiter::new(Limits::default().readers);
     let pending = Pending::new(
@@ -214,6 +216,8 @@ fn the_open_sweep_rolls_nothing_forward_before_the_arrival() {
         deleting: None,
         arrival_followed: Arc::clone(&followed),
         time: Arc::new(VirtualClock::new(1_764_000_000_000, 0)),
+        #[cfg(unix)]
+        clearing: None,
     };
     let limiter = Limiter::new(Limits::default().readers);
     let pending = Pending::new(

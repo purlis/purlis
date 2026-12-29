@@ -15,10 +15,14 @@
 //!   in its own counted scope. The thread is handed its count scope where it is built
 //!   ([`Sweeper::start_counted`]) and never takes [`counting::carried`] from the thread that
 //!   builds it, so the opening thread counts none of its work (D25.3).
-//! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, on one
+//! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, the clearing, on one
 //!   [`Limiter`] of [`Limits::readers`]. `recover` is empty until phase 2's A4; the measure pass
 //!   hands the project's measure worker the sweep's readings (D2), and the worker's `du` takes
 //!   its places from the same limiter.
+//! - **Build outputs are cleared after each run** (D4.2, #8207, [`Steps::clear`]), and while a
+//!   disk is low the folders on it are read again for it ([`Pressing`]): at once as it comes to a
+//!   level that clears, then every [`Limits::timer`]. Nothing goes until this computer's clock has
+//!   been steady for a while ([`super::clocks`]).
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
@@ -34,12 +38,15 @@ use crate::dispatchplace::{HostUnknown, OpenChats};
 use crate::filelock;
 use crate::forge::budget::Time;
 use crate::forklock::counting::{self, Carried};
+use crate::measure::disks::Pressed;
 use crate::pieces::Who;
+use crate::reposmodel::Pressure;
 use crate::worktree::git;
 
+use super::clocks::Steady;
 use super::{
-    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mode, Pending,
-    Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
+    Asked, Asker, Because, BranchPolicy, Folder, Freshness, Heard, Kept, Limits, ListedFolder,
+    Mode, Pending, Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
 };
 #[cfg(not(unix))]
 use super::{Mark, RemovedLine, Step};
@@ -599,6 +606,39 @@ pub trait Steps: Send + Sync {
     fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
         let _ = (pending, swept, limiter);
     }
+    /// **The clearing of build outputs** (D4.2, #8207), after each run, of the folders it read.
+    /// `clocks_agree` is whether an age can be told now ([`super::clocks`]); nothing goes where it
+    /// cannot. None by default.
+    fn clear(
+        &self,
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        let _ = (pending, swept, clocks_agree, stopped);
+    }
+    /// **Whether a disk under `pressure` has its folders read again to clear them**: whether
+    /// [`Steps::clear`] may take anything there. Never, by default.
+    fn clears_under(&self, pressure: &Pressure) -> bool {
+        let _ = pressure;
+        false
+    }
+}
+
+/// **What the sweeper clears build outputs with** (D4.2, #8207): what only the app knows.
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct Clearer {
+    /// Who is open now, and which chat stands where.
+    pub who: Arc<dyn Fn() -> super::clearing::OpenNow + Send + Sync>,
+    /// The event log's events, which say when a chat's last turn ended.
+    pub events: Arc<dyn Fn() -> io::Result<Vec<crate::eventlog::Event>> + Send + Sync>,
+    /// This machine's id, which the person's yes must name.
+    pub device: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    /// Told of a folder cleared for low disk with a chat standing in it, which it tells the chat
+    /// at its next turn (R-242).
+    pub told: Arc<dyn Fn(&crate::outputscleared::OutputsCleared) + Send + Sync>,
 }
 
 /// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
@@ -628,6 +668,10 @@ pub struct Real {
     pub arrival_followed: Arc<AtomicBool>,
     /// **Its clock**, the app's: recovery's time and the trash path's (R-606).
     pub time: Arc<dyn Time>,
+    /// What it clears build outputs with; none clears none. It needs [`Real::measure`] too, whose
+    /// disk and sizes it reads.
+    #[cfg(unix)]
+    pub clearing: Option<Clearer>,
 }
 
 impl Steps for Real {
@@ -709,6 +753,114 @@ impl Steps for Real {
             };
             worker.swept(&swept.ignored, &whole);
         }
+    }
+
+    #[cfg(unix)]
+    fn clear(
+        &self,
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        // As a removal: nothing goes through the trash before the app state has followed the
+        // project's arrival (R-147).
+        if let (Some(with), Some(worker)) = (&self.clearing, &self.measure)
+            && self.arrival_followed.load(Ordering::SeqCst)
+        {
+            self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
+        }
+    }
+
+    #[cfg(unix)]
+    fn clears_under(&self, pressure: &Pressure) -> bool {
+        let Some(with) = &self.clearing else {
+            return false;
+        };
+        let consent = self.consent(with);
+        super::may_clear(consent.as_ref(), pressure, super::ClearedBecause::Pressure)
+    }
+}
+
+#[cfg(unix)]
+impl Real {
+    /// The person's yes, where they gave it on this machine.
+    fn consent(&self, with: &Clearer) -> Option<super::clearing::Consent> {
+        super::clearing::Consent::read(&self.state, (with.device)().as_deref())
+    }
+
+    /// [`super::clearing::run::run`] over the folders `swept` read, through this machine's trash.
+    fn clear_outputs(
+        &self,
+        with: &Clearer,
+        worker: &crate::measure::worker::Worker,
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        use super::clearing::run::{Clears, run, standing_in};
+        let now = wall(&*self.time);
+        let every = every_folder(&self.plane);
+        let workspaces: Vec<String> = every.workspaces().into_iter().map(str::to_owned).collect();
+        let consent = self.consent(with);
+        let limits = Limits::default();
+        let records = self.records();
+        let mounts = super::mounts::on_this_machine();
+        let sizes = worker.kept_sizes();
+        let data = crate::appstate::data_home(&self.plane);
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
+        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+            let Some(trash) = trash else {
+                return;
+            };
+            run(
+                &Clears {
+                    plane: &self.plane,
+                    folders: &swept.clearable,
+                    ignored: &swept.ignored,
+                    workspaces: &workspaces,
+                    consent: consent.as_ref(),
+                    was: &|device| worker.pressure_on(device),
+                    volume: worker.volume(),
+                    trigger: pending.trigger,
+                    who: &*with.who,
+                    events: &*with.events,
+                    clocks: if clocks_agree {
+                        super::removed::Clocks::Agree
+                    } else {
+                        super::removed::Clocks::Disagree
+                    },
+                    mounts: &*mounts,
+                    records: &records,
+                    limits: &limits,
+                    trash,
+                    stuck: &|mark| super::child::refuses(data.as_deref(), mark).is_some(),
+                    sizes: &sizes,
+                    isolation: &self.isolation,
+                    stopped: &stopped,
+                    heard: &|folder, because, bytes| {
+                        worker.cleared(folder.clone(), because, bytes, now);
+                    },
+                    told: &|folder, open, bytes| {
+                        let chat_ids = standing_in(&self.plane, folder, open);
+                        if !chat_ids.is_empty() {
+                            (with.told)(&crate::outputscleared::OutputsCleared {
+                                ws: folder.ws.clone(),
+                                repo: folder.repo.clone(),
+                                piece: folder.piece.clone(),
+                                bytes,
+                                chat_ids,
+                            });
+                        }
+                    },
+                },
+                now,
+            );
+        });
     }
 }
 
@@ -1380,6 +1532,66 @@ pub fn passes_over(pending: &Pending, standing: &Standing) -> bool {
     pending.timer_only() || *standing != Standing::Sweeps
 }
 
+/// **When a disk under pressure has its folders read again to be cleared** (D4.2, #8207, R-258):
+/// at once as it comes to a level that clears, or falls to the floor, then every
+/// [`Limits::timer`] while it lasts, since what is in use now is unused later; never once its
+/// pressure is off. A disk is its device.
+#[derive(Debug, Default)]
+pub struct Pressing {
+    /// Each such disk's last read for it, and the level it had.
+    read: BTreeMap<u64, (Pressure, Timestamp)>,
+}
+
+impl Pressing {
+    /// **When the first of `disks` is due**, and which workspaces are due at `now`. `clears` says
+    /// whether a level clears anything; none is due before `from`, when the clocks are known.
+    pub fn due(
+        &mut self,
+        disks: &[Pressed],
+        clears: &dyn Fn(&Pressure) -> bool,
+        from: Timestamp,
+        limits: &Limits,
+        now: Timestamp,
+    ) -> (Option<Timestamp>, Vec<String>) {
+        let clearing: Vec<&Pressed> = disks
+            .iter()
+            .filter(|one| !one.workspaces.is_empty() && clears(&one.pressure))
+            .collect();
+        self.read
+            .retain(|device, _| clearing.iter().any(|one| one.device == *device));
+        let mut first: Option<Timestamp> = None;
+        let mut workspaces = std::collections::BTreeSet::new();
+        for one in clearing {
+            let at = match self.read.get(&one.device) {
+                Some((level, at))
+                    if *level == Pressure::Floor || one.pressure != Pressure::Floor =>
+                {
+                    at.after(limits.timer)
+                }
+                _ => now,
+            }
+            .max(from);
+            if at <= now {
+                workspaces.extend(one.workspaces.iter().cloned());
+            }
+            first = Some(first.map_or(at, |first| first.min(at)));
+        }
+        (first, workspaces.into_iter().collect())
+    }
+
+    /// Each of `disks` whose every workspace is in `scope` was read at `now`.
+    pub fn ran(&mut self, disks: &[Pressed], scope: &Scope, now: Timestamp) {
+        let Scope::Every { ws } = scope else {
+            return;
+        };
+        for one in disks {
+            if one.workspaces.iter().all(|each| ws.contains(each)) {
+                self.read.insert(one.device, (one.pressure.clone(), now));
+            }
+        }
+    }
+}
+
 /// **When the model asks the StateCache** (R-281, D28.21): once as the view opens, then after
 /// each run while it is open; never while it is closed. Where no watch vouches for the cache
 /// (Linux), at most one round per [`Limits::working_tree_reread`], never one per run.
@@ -1564,7 +1776,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let mut state = (built.state)();
     *lock(&shared.state) = state.as_ref().ok().cloned();
     let mut held = Lock::try_in(state.as_deref().map_err(String::as_str));
-    let mut steps = None;
+    let mut steps: Option<Box<dyn Steps>> = None;
     let limiter = built.measure.as_ref().map_or_else(
         || Limiter::new(built.limits.readers),
         |worker| worker.limiter().clone(),
@@ -1579,6 +1791,12 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         lock(&shared.seen).kept(readings);
     }
     let mut asking = ViewAsking::default();
+    // The clearing of build outputs (D4.2, #8207): when an age can be told, and which disks are
+    // low.
+    let mut steady = Steady::begun(time, &built.limits);
+    let mut pressing = Pressing::default();
+    let measure = built.measure.as_deref();
+    let moves = || measure.map_or(0, crate::measure::worker::Worker::pressure_moves);
     // What was last written to the kept readings: an unchanged run writes nothing.
     let mut kept = None;
     let mut schedule = Schedule::new(
@@ -1610,6 +1828,10 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         // The Repos view's StateCache asks (R-281): only while a window holds it open, on
         // this thread, in its count scope.
         asking.viewed(shared);
+        // Before the disks are read: a move between the two wakes the wait below.
+        let moved = moves();
+        let clocks_agree = steady.agree(time, &built.limits);
+        let pressed = measure.map_or_else(Vec::new, crate::measure::worker::Worker::pressed);
         if let Some(status) = &built.status
             && asking
                 .ask_by(&**status, &built.limits, now)
@@ -1620,12 +1842,34 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking.asked(began);
             continue;
         }
-        if let Some(pending) = schedule.due(now) {
+        // Only once it sweeps: its first run is the project's open, whatever the disk.
+        let (pressing_due, low) = match &steps {
+            Some(steps) if held.standing() == Standing::Sweeps => {
+                let steps: &dyn Steps = &**steps;
+                let clears = |pressure: &Pressure| steps.clears_under(pressure);
+                pressing.due(&pressed, &clears, steady.at(), &built.limits, now)
+            }
+            _ => (None, Vec::new()),
+        };
+        let scheduled = schedule.due(now);
+        // The low disks' run is no due of the schedule's, and moves none of its dues: it asks no
+        // forge, and reads only the workspaces with a folder there.
+        let of_the_schedule = scheduled.is_some();
+        let pending = scheduled.or_else(|| {
+            (!low.is_empty()).then(|| {
+                Pending::new(
+                    Scope::Every { ws: low },
+                    Trigger::Timer,
+                    Freshness::CacheOnly,
+                )
+            })
+        });
+        if let Some(pending) = pending {
             // A run takes every waiting folder it covers: an ask from now on is a pass of its own.
             lock(&shared.waiting).retain(|folder| !covers(&pending.scope, folder));
             // Until B5 a due the timer alone caused runs nothing (R-624, D25.2); an app without
             // the lock runs nothing.
-            if passes_over(&pending, &held.standing()) {
+            if of_the_schedule && passes_over(&pending, &held.standing()) {
                 schedule.ran(&Swept::default(), Timestamp::read(time));
                 continue;
             }
@@ -1660,9 +1904,16 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 read_marks(shared, time, &wss);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
                 steps.measure(&pending, &swept, &limiter);
+                steps.clear(&pending, &swept, clocks_agree, &stopped);
                 swept
             });
-            schedule.ran(&swept, Timestamp::read(time));
+            let ended = Timestamp::read(time);
+            if of_the_schedule {
+                schedule.ran(&swept, ended);
+            }
+            if clocks_agree {
+                pressing.ran(&pressed, &pending.scope, ended);
+            }
             let needs = built
                 .status
                 .as_ref()
@@ -1682,15 +1933,17 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             continue;
         }
         let handed = || !lock(&shared.handed).is_empty();
-        let woken = || stopped() || handed() || shared.viewed.load(Ordering::SeqCst);
+        // The pressure is read as a number, under no lock: the clock asks this under its own.
+        let woken =
+            || stopped() || handed() || shared.viewed.load(Ordering::SeqCst) || moves() != moved;
         let asking_due = built
             .status
             .as_ref()
             .and_then(|status| asking.ask_by(&**status, &built.limits, now));
-        let due = match (schedule.next_due(now), asking_due) {
-            (Some(one), Some(other)) => Some(one.min(other)),
-            (one, other) => one.or(other),
-        };
+        let due = [schedule.next_due(now), asking_due, pressing_due]
+            .into_iter()
+            .flatten()
+            .min();
         let came = match due {
             Some(due) => due.wait_on_or(time, &woken),
             // Nothing is due until it is told: only a stop, a trigger or the view wakes it.

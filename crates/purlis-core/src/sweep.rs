@@ -349,6 +349,23 @@ pub struct Swept {
     /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
     /// there and that git answered for is in it.
     pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
+    /// **Each folder whose build outputs may be judged for clearing** (D4.2, #8207): one the run
+    /// judged and left, whose commits were read, in a workspace whose links were. A folder with
+    /// git's own lock is kept from every cleanup, and is not in it.
+    pub clearable: Vec<Clearable>,
+}
+
+/// **A folder whose build outputs may be judged for clearing**, as a run read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clearable {
+    pub folder: Folder,
+    /// Whether its commits reached its base (R-234): `OnBase`, `Carried` or `InMergedRequest`.
+    pub reached_base: bool,
+    /// The branch it is on, and the commit that was at, where they were read.
+    pub branch: Option<String>,
+    pub tip: Option<String>,
+    /// Where the links of the workspace's other folders point in it, resolved (R-239).
+    pub linked_into: Vec<std::path::PathBuf>,
 }
 
 impl Swept {
@@ -2271,6 +2288,9 @@ pub struct Limits {
     pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
+    /// How far the wall and the monotonic clock may part before the clock is said to have moved
+    /// (design §3.6, R-529).
+    pub clocks_apart: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
     /// Under pressure the measure queue measures a folder at most this often (design §5.2).
@@ -2443,6 +2463,7 @@ impl Default for Limits {
             mergeability_retry: MINUTE,
             mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
+            clocks_apart: MINUTE,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
             measure_closed_every: MINUTE.saturating_mul(10),
@@ -2481,6 +2502,7 @@ pub const TRASH: &str = "trash";
 pub mod child;
 #[cfg(unix)]
 pub mod clearing;
+mod clocks;
 #[cfg(unix)]
 pub mod deleter;
 pub mod here;

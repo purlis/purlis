@@ -65,8 +65,13 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
   `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
-  using, a build in progress, and anything outside the folder. **Nothing calls it yet**: the Mac's
-  clearing is #8207, a runner's #10748.
+  using, a build in progress, and anything outside the folder.
+- **The sweeper clears build outputs by itself** (#8207, `sweep/clearing/run.rs`): under the floor
+  now, and when the disk is low or the folder's commits reached their base once the person has said
+  yes (#8194, not built). One disk and one folder at a time, in the order of `sweep/clearing/order.rs`:
+  commits on their base, then the longest unused, then the largest. It waits until this computer's
+  clock has been steady for half an hour. A chat standing in a folder cleared for low disk is told at
+  its next turn. A runner's clearing is #10748.
 
 **On a runner**
 

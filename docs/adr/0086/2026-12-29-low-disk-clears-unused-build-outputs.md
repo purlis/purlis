@@ -1,0 +1,11 @@
+# ADR 0086, amended: low disk clears unused build outputs (2026-12-29)
+
+**Decided in** the Repos view map (#7990: D3.6 to D3.12, D17.5) and [`docs/disk.md`](../../disk.md). Built by #8207, on the limits of [the amendment of 2026-12-27](2026-12-27-the-disk-guard-scales-with-the-disk.md).
+
+**What changes.** GL-15 no longer only warns. In full:
+
+GL-15's warning under 20 GB and refusal under 5 GB come too late when one lane's `target/` is 30-46 GB. **Disk pressure** starts below the low limit of the disk's own size (100 GB on a disk of 1 TB, 25 GB on one of 100 GB), on any filesystem that holds branch folders. It turns on the clearing of unused build outputs (`target/` of a folder whose commits have not reached its base, after an hour no chat has worked in it; never an active chat's build), once the person has said yes to removing finished folders or when free space is under the floor (15 GB on 1 TB, 10 GB on 100 GB), and an amber notice on the workspace chip. Below the floor no new task folder is cut (#8208 builds this). The task waits as "Waiting for disk", it is never refused, and the person's **Start anyway** starts it; waiting tasks resume one at a time. The person's own new folders are never held. A folder whose commits reached its base loses its build outputs once they are unused, after the person's yes, or before it when free space is under the floor, first in the clearing order. Sizes are measured by one `du -kx -d <depth>` per folder at background priority (a `read_dir` walk on Windows), and re-measured on purlis's events. The `du` figure is an upper bound once copy-on-write seeding ships. Still a guard, not a budget.
+
+**Where clearing stops.** Free space is counted with what already waits in that disk's trash. After the yes, clearing stops one step above low (105 GB on 1 TB, 30 GB on 100 GB). Before it, it stops where a waiting task resumes, one step above the floor (20 GB and 15 GB). One folder is cleared at a time, and free space is read again after each.
+
+**When it may begin.** Only once this computer's clock has been steady for half an hour after the app opens, and for an hour after it jumped or the computer slept: an output's age is a time on the disk. The yes is #8194's to ask for; until it is built, only the floor clears.

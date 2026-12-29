@@ -47,6 +47,10 @@ use super::{
     Records, RemovedLine, RemovedWhy, Step, StepKind, TrashPath, Trigger, said, trash,
 };
 
+pub mod disk;
+pub mod order;
+pub mod run;
+
 /// **An open chat, as a clearing asks who works in a folder** (R-237): which chat stands where,
 /// which [`OpenChats::stand_at`] does not say.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,11 +70,40 @@ pub struct OpenNow {
     pub chats: Vec<OpenChat>,
 }
 
-/// **The person's yes to purlis removing by itself**, as B1.2 (#8194) will write it. Nothing
-/// makes one yet, so [`may_clear`] is given none.
+/// **The person's yes to purlis removing by itself**, as B1.2 (#8194) will write it in
+/// `sweep-consent.json`. Nothing writes one yet, so [`may_clear`] is given none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Consent {}
+
+impl Consent {
+    /// **The yes kept in the app state `state`, given on this machine** (R-189): a mark of version
+    /// 1 that says when it was answered and names `device`, this machine's id. Anything else is
+    /// no yes: none there, one that cannot be read, a newer version's, or another device's.
+    pub fn read(state: &Path, device: Option<&str>) -> Option<Self> {
+        #[derive(serde::Deserialize)]
+        struct Mark {
+            v: u64,
+            answered: String,
+            device: String,
+        }
+        let mark: Option<Mark> = super::small::read(state, super::small::Small::SweepConsent);
+        mark.filter(|mark| {
+            mark.v == 1
+                && mark.answered.parse::<Timestamp>().is_ok()
+                && Some(mark.device.as_str()) == device
+        })
+        .map(|_| Self {})
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Consent {
+    /// The yes, for a test that gives none on the disk.
+    pub fn of_a_test() -> Self {
+        Self {}
+    }
+}
 
 /// **What a clearing is asked with.**
 pub struct Clearing<'a> {
