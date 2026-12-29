@@ -12,6 +12,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type CSSProperties } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { Sparkle } from "lucide-react";
+import { scrollIntoViewport } from "react-aria/private/utils/scrollIntoView";
 import {
   atTwiceTheText,
   expectDrawnWhole,
@@ -1106,6 +1107,14 @@ function scrollPast(scroller: HTMLElement, element: Element, past: number) {
   scroller.scrollTop += boxOf(element).top - boxOf(scroller).top + past;
 }
 
+/**
+ * **Stops a story whose list has gone.** One that ran out of its time plays on, and the next story
+ * starts beside it: it would ask for frames and press keys in that one's page (#10979).
+ */
+function stillHere(scroller: HTMLElement): void {
+  if (!scroller.isConnected) throw new Error("This story is over: its list is gone from the page");
+}
+
 /** Waits for the scroll just made to be drawn. */
 const drawn = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -1180,11 +1189,20 @@ export const above_250_rows_the_list_tells_which_group_is_open: Story = {
     await expect(within(list).getAllByRole("row").length).toBeLessThan(100);
     // Drawn at its top, it tells of its first group.
     await waitFor(() => expect(status).toHaveTextContent(/^Told: needs$/));
-    // Down a quarter of a screen at a time, as a wheel would, until the top is in Finished.
-    for (let step = 0; step < 400 && !/finished/.test(status.textContent ?? ""); step++) {
+    // Down a quarter of a screen at a time, as a wheel would, until the top is in Finished: 55 or
+    // so steps. One that has not got there in twice as many says where it stood, rather than
+    // run out of the story's time saying nothing (#10979).
+    const stood: string[] = [];
+    for (let step = 0; !/finished/.test(status.textContent ?? ""); step++) {
+      stillHere(scroller);
+      if (step === 110)
+        throw new Error(
+          `Not in Finished after ${step} steps. ${status.textContent}. Last at: ${stood.slice(-6).join(", ")}`,
+        );
       scroller.scrollTop += scroller.clientHeight / 4;
       await drawn();
       await drawn();
+      stood.push(`${Math.round(scroller.scrollTop)} of ${scroller.scrollHeight}`);
     }
     await waitFor(() => expect(status).toHaveTextContent(/^Told: needs, working, finished$/));
     // On inside Finished: told nothing more.
@@ -1231,11 +1249,32 @@ function rowsAndMiddle(grid: HTMLElement): { rows: HTMLElement[]; middle: number
   return { rows, middle };
 }
 
+/** How many rows either side of a line that folds a walk presses its keys on. */
+const AROUND_A_LINE = 3;
+
 /**
- * **Walks the keyboard from row `from` to row `to`**, one ↓ or ↑ at a time, the keyboard brought
- * to `from` by Home, by End or by focusing it; after each key, the row it is on lies clear of
- * the pinned block, of every group's line and of the bar (R-392, WCAG 2.4.11). A walk of half
- * the list, so each stays inside a story's time.
+ * **The rows a walk from `from` to `to` presses its keys on**: those at its two ends and those
+ * around each line that folds, the only places where a row can come under something else than the
+ * row before it did (#10979).
+ */
+function pressedIn(
+  rows: readonly HTMLElement[],
+  from: number,
+  to: number,
+): (at: number) => boolean {
+  const lines = rows.flatMap((row, at) => (row.hasAttribute("data-fold") ? [at] : []));
+  const edges = [from, to, ...lines];
+  return (at) => edges.some((edge) => Math.abs(edge - at) <= AROUND_A_LINE);
+}
+
+/**
+ * **Walks the keyboard from row `from` to row `to`**, the keyboard brought to `from` by Home, by
+ * End or by focusing it: one ↓ or ↑ at a time around each edge (`pressedIn`), where the row each
+ * key comes to lies clear of the pinned block, of every group's line and of the bar (R-392, WCAG
+ * 2.4.11). Over the plain rows between two edges the keyboard is moved row by row with no key and
+ * no wait, and scrolled to by React Aria's own `scrollIntoViewport`, which is what a key ends in:
+ * the browser's scroll on focus leaves the list elsewhere. So each edge is met where a walk by keys
+ * alone meets it, for under half its work.
  */
 async function walk(
   scroller: HTMLElement,
@@ -1251,6 +1290,8 @@ async function walk(
     went.push(row?.textContent?.slice(0, 40) ?? "not a row");
   };
   document.addEventListener("focusin", heard);
+  const pressed = pressedIn(rows, from, to);
+  const grid = rows[0].closest<HTMLElement>('[role="grid"]') ?? undefined;
   let why: unknown;
   try {
     await userEvent.tab();
@@ -1262,6 +1303,12 @@ async function walk(
     await untilFocused(() => rows[from], `Focus: on row ${from + 1}`);
     const step = to > from ? 1 : -1;
     for (let at = from + step; at !== to + step; at += step) {
+      stillHere(scroller);
+      if (!pressed(at)) {
+        rows[at].focus({ preventScroll: true });
+        scrollIntoViewport(rows[at], { containingElement: grid });
+        continue;
+      }
       went.push(step > 0 ? "↓" : "↑");
       await userEvent.keyboard(step > 0 ? "{ArrowDown}" : "{ArrowUp}");
       await untilOnAndClear(scroller, rows[at], `Focus: ${step > 0 ? "↓" : "↑"} to row ${at + 1}`);
@@ -1278,16 +1325,36 @@ async function walk(
 }
 
 /**
+ * **Stands the list with `row` at its middle**, for the picture of a walk that ends there: where a
+ * walk leaves the list depends on which of its scrolls the page had drawn as each key came.
+ */
+async function pictureTheMiddle(row: HTMLElement): Promise<void> {
+  row.scrollIntoView({ block: "center" });
+  await drawn();
+}
+
+/**
+ * **Stands the list at its very top**, for the picture of the walk that ends on its first row: ↑
+ * leaves it scrolled by as much as the row needed, its first line stuck on half a pixel, and the
+ * line's words then came out a pixel apart from one run to the next (#10979).
+ */
+async function pictureTheTop(scroller: HTMLElement): Promise<void> {
+  scroller.scrollTop = 0;
+  await drawn();
+}
+
+/**
  * **The focused row is never under the sticky line or the bar** (R-392, WCAG 2.4.11): 168
  * folders under a pinned block, the selection bar up. ↓ from the first row to the middle of the
- * list; the walk goes on in the three stories after it, to the last row and ↑ back. Its picture
- * is the list at its middle.
+ * list, key by key at both ends and around each line that folds; the walk goes on in the three
+ * stories after it, to the last row and ↑ back. Its picture is the list at its middle.
  */
 export const the_focused_row_is_never_under_the_sticky_line_or_the_bar: Story = {
   render: () => <FoldersUnderAPinnedBlock count={168} />,
   play: async ({ canvas, userEvent }) => {
     const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
     await walk(canvas.getByTestId("scroller"), rows, 0, middle, userEvent);
+    await pictureTheMiddle(rows[middle]);
   },
 };
 
@@ -1306,6 +1373,7 @@ export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_up_from_t
   play: async ({ canvas, userEvent }) => {
     const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
     await walk(canvas.getByTestId("scroller"), rows, rows.length - 1, middle, userEvent);
+    await pictureTheMiddle(rows[middle]);
   },
 };
 
@@ -1315,6 +1383,7 @@ export const the_focused_row_is_never_under_the_sticky_line_or_the_bar_up_to_the
   play: async ({ canvas, userEvent }) => {
     const { rows, middle } = rowsAndMiddle(canvas.getByRole("grid", { name: "Folders" }));
     await walk(canvas.getByTestId("scroller"), rows, middle, 0, userEvent);
+    await pictureTheTop(canvas.getByTestId("scroller"));
   },
 };
 

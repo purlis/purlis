@@ -8220,6 +8220,34 @@ impl SessionHost for HostedSessions {
     }
 
     /// Asked over the link the project is held on now, and never waiting on a hold, as
+    /// [`Self::build_slot_place`] is. A host too old to say keeps no slots.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        if self.kept_on_the_runner {
+            return Ok(Vec::new());
+        }
+        let (on, project) = {
+            let held = match self.held.try_lock() {
+                Ok(held) => held,
+                Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    return Err("the project is being held on its session host".to_owned());
+                }
+            };
+            held.as_ref()
+                .map(|on| (on.on, on.project.clone()))
+                .ok_or("the project is not held on a session host yet")?
+        };
+        let link = self
+            .link_open_now()
+            .filter(|link| link.id == on)
+            .ok_or("the link to the session host is lost")?;
+        Ok(link
+            .build_slots()?
+            .map(|slots| purlis_core::buildslots::building(&slots, &project))
+            .unwrap_or_default())
+    }
+
+    /// Asked over the link the project is held on now, and never waiting on a hold, as
     /// [`SessionHost::ask_who_is_open`] is. A runner that keeps the project in its own checkout
     /// builds there, in no slot of this machine's.
     fn build_slot_place(&self, number: u32) -> Option<(u32, u32)> {

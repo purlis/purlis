@@ -213,6 +213,7 @@ pub mod onboarding;
 pub mod opencode;
 pub mod openfiles;
 pub mod opening;
+pub mod outputscleared;
 pub mod ownwork;
 pub mod panel;
 pub mod panelinks;

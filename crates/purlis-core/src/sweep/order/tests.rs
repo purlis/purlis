@@ -45,10 +45,16 @@ const LOW: Pressure = Pressure::On {
 };
 
 fn names(candidates: &[Candidate], pressure: &Pressure) -> Vec<String> {
-    order(candidates, pressure, &Limits::default(), now())
-        .into_iter()
-        .map(|due| due.folder.piece)
-        .collect()
+    order(
+        candidates,
+        Whose::Runner,
+        pressure,
+        &Limits::default(),
+        now(),
+    )
+    .into_iter()
+    .map(|due| due.folder.piece)
+    .collect()
 }
 
 #[test]
@@ -60,7 +66,13 @@ fn with_room_on_the_disk_only_an_ended_chats_outputs_go_and_only_after_the_hour(
         ended("ended", 60, 1),
     ];
     assert_eq!(names(&each, &Pressure::Off), ["ended"]);
-    let due = &order(&each, &Pressure::Off, &Limits::default(), now())[0];
+    let due = &order(
+        &each,
+        Whose::Runner,
+        &Pressure::Off,
+        &Limits::default(),
+        now(),
+    )[0];
     assert_eq!(due.because, ClearedBecause::ChatEnded);
     assert!(!due.only_while_short());
 }
@@ -99,7 +111,13 @@ fn at_the_floor_only_an_ended_chats_outputs_do_not_wait_the_hour() {
         one("open", 59, 1),
         reached("merged", 59, 1),
     ];
-    let due = order(&each, &Pressure::Floor, &Limits::default(), now());
+    let due = order(
+        &each,
+        Whose::Runner,
+        &Pressure::Floor,
+        &Limits::default(),
+        now(),
+    );
     assert_eq!(due.len(), 1, "{due:?}");
     assert_eq!(due[0].folder.piece, "ended");
     assert_eq!(due[0].because, ClearedBecause::ChatEnded);
@@ -121,7 +139,7 @@ fn clearing_stops_one_step_past_the_threshold_on_a_small_disk_and_a_large_one() 
             coming: coming * GB,
             size: size * GB,
         }
-        .is_short(&limits)
+        .is_short(Whose::Runner, &limits)
     };
     // 20 GB: low 5, step 1.
     assert!(short(5, 0, 20));
@@ -130,4 +148,63 @@ fn clearing_stops_one_step_past_the_threshold_on_a_small_disk_and_a_large_one() 
     // 500 GB: low 50, step 5.
     assert!(short(54, 0, 500));
     assert!(!short(55, 0, 500));
+}
+
+const COMPUTER: Whose = Whose::Computer { yes: true };
+
+#[test]
+fn on_a_computer_merged_work_goes_with_room_on_the_disk_too_after_the_hour() {
+    let each = [
+        one("open", 9000, 40),
+        reached("merged", 60, 1),
+        reached("merged-lately", 59, 90),
+    ];
+    let due = order(&each, COMPUTER, &Pressure::Off, &Limits::default(), now());
+    assert_eq!(due.len(), 1, "{due:?}");
+    assert_eq!(due[0].folder.piece, "merged");
+    assert_eq!(due[0].because, ClearedBecause::ReachedBase);
+}
+
+#[test]
+fn once_the_disk_has_room_again_only_a_computers_merged_work_still_goes() {
+    let each = [reached("merged", 90, 1), one("open", 80, 1)];
+    let reasons = |whose, short: bool| -> Vec<_> {
+        order(&each, whose, &LOW, &Limits::default(), now())
+            .iter()
+            .map(|due| due.reason(|| short))
+            .collect()
+    };
+    let low = Some(ClearedBecause::Pressure);
+    for whose in [Whose::Runner, COMPUTER, Whose::Computer { yes: false }] {
+        assert_eq!(reasons(whose, true), [low, low]);
+    }
+    assert_eq!(reasons(Whose::Runner, false), [None, None]);
+    assert_eq!(
+        reasons(COMPUTER, false),
+        [Some(ClearedBecause::ReachedBase), None]
+    );
+}
+
+#[test]
+fn only_a_computer_with_no_yes_stops_sooner_and_a_runner_needs_none() {
+    let limits = Limits::default();
+    // 20 GB: floor 2, low 5, step 1. 1 TB: 15, 100 and 5.
+    for (size, before, after) in [(20, 3, 6), (1_000, 20, 105)] {
+        for (whose, stop) in [
+            (Whose::Runner, after),
+            (COMPUTER, after),
+            (Whose::Computer { yes: false }, before),
+        ] {
+            let short = |free: u64| {
+                Room {
+                    free: free * GB,
+                    coming: 0,
+                    size: size * GB,
+                }
+                .is_short(whose, &limits)
+            };
+            assert!(short(stop - 1), "{whose:?}, {size} GB");
+            assert!(!short(stop), "{whose:?}, {size} GB");
+        }
+    }
 }

@@ -11078,7 +11078,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `0600`, in a folder of this user's alone, so a reader never sees half of one.
   `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
 - **Status:** **internal**, decided, not yet written: the reader and the writer are built
-  (R1.1 #8139); nothing calls them yet.
+  (R1.1 #8139). The sweeper reads `sweep-consent.json` before it clears build outputs (#8207):
+  `v` 1, `answered` a time, and `device` this machine's id, or it is no yes. Nothing writes any
+  of the three yet.
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them. A move of the
   project carries `folders-seen.json` alone, where the new clone key has none; never
   `sweep-consent.json`, which the person gives again, nor `clock.json`. A copy carries none.
@@ -11223,8 +11225,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   A chat's sandbox reads app state and never writes it. Unix only (D27.2).
 - **Status:** **internal**. Written by `purlis worktree prune` and `purlis worktree remove`, at
   the person's terminal and brokered by the app, which runs recovery's first jobs before it
-  removes (A2.1), and by the person's Remove. The sweeper reads it and writes no mark before
-  phase 3. A2.2 writes steps 1 to 6 and 12 to 15: `marked` under the workspace's claims lock,
+  removes (A2.1), and by the person's Remove. The sweeper reads it and writes only
+  `clearing` marks before phase 3. A2.2 writes steps 1 to 6 and 12 to 15: `marked` under the workspace's claims lock,
   `released` where step 6 finds a holder, a task or a link, `git_removing` before git acts, then
   `branch` and `removed`. The steps between (`moved` and the trash) and recovery's full table
   are A3b's to A4.2's: A3b.2 writes `moved`, `in_place`, `deleting`, `emptied`, `deleted`,
@@ -11234,7 +11236,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   folder, `set_aside` and `forward_failed`, each under the mark's lock. For a `clearing` mark it
   deletes only the entries of `trash/<mark>/` whose `dev` and `ino` a `clearing_entry` line
   names, and each output an `in_place` line names, writes `deleted`, and removes each empty
-  `trash/<mark>/`. Nothing calls `sweep::clear` before D4.2 (#8207).
+  `trash/<mark>/`. The sweeper calls `sweep::clear` (#8207), and a runner's
+  session host does (#10748).
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them. A
   move of the project carries it to the new clone key, so a removal under way is settled there
