@@ -1796,7 +1796,7 @@ mod tests {
         let again = two_chats_in(&held);
         held.chats().followed(lead, again);
         assert!(held.chats().may_repeat_one_not_masked(again));
-        held.chats().close(lead);
+        held.chats().close(lead).expect("it closes");
         assert!(held.chats().may_repeat_one_not_masked(lead));
     }
 
