@@ -1684,7 +1684,7 @@ fn listen(app: &tauri::AppHandle, heard: &mpsc::Receiver<Poke>) {
             .map_or_else(Sources::default, Sources::of_layout);
         let sound = document.as_ref().is_some_and(expiring_sound_of_layout);
         scheduling = hours.is_some();
-        let quiet = quiet_now(app, hours);
+        let quiet = quiet_by(app, hours);
         let is_looking = |(plane, session): &Chat| {
             app.try_state::<Planes>()
                 .and_then(|planes| planes.held(plane).ok())
@@ -1747,7 +1747,7 @@ pub fn quiet_and_away() -> (bool, Option<u64>) {
 
 /// Whether it is Quiet now, where the person's quiet hours are `hours`: by them, by "Quiet now",
 /// or by their typing ([`QuietSources`]). By the hours alone where no notifier runs.
-fn quiet_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hours: Option<QuietHours>) -> bool {
+fn quiet_by<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hours: Option<QuietHours>) -> bool {
     let scheduled = hours.is_some_and(covers_now);
     app.try_state::<Notifier>().map_or(scheduled, |notifier| {
         notifier.sources().is_quiet(scheduled, Instant::now())
@@ -1758,7 +1758,7 @@ fn quiet_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hours: Option<QuietHo
 /// and while the person is at purlis, by the notifier's own two questions. One about a chat is
 /// the notifier's to hold ([`Rules`]).
 pub fn holds_back<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
-    quiet_now(app, scheduled()) || !away(app)
+    quiet_by(app, scheduled()) || !away(app)
 }
 
 /// Whether the person is away from every window of the app: none has the keyboard.
