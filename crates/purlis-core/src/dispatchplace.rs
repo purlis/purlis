@@ -1911,6 +1911,7 @@ fn removed_by_the_steps(
             trigger: sweep::Trigger::You,
             sizes: None,
             mounts: None,
+            agreed: None,
             trash,
         },
         asked.now,

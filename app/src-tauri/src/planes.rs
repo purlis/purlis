@@ -4037,6 +4037,36 @@ impl Held {
         mid_turn
     }
 
+    /// What `hand` answers of its sweeper, asked under its lock, so `hand` only hands over
+    /// (F2.2, `folders_apply`); `None` where it has none.
+    pub(crate) fn with_sweeper<T>(
+        &self,
+        hand: impl FnOnce(&purlis_core::sweep::sweeper::Sweeper) -> T,
+    ) -> Option<T> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(hand)
+    }
+
+    /// **An act `window` asked has come to `result`** (R-303): the next Repos view event carries
+    /// it to that window. Said in the log where nothing follows the view.
+    pub(crate) fn repos_acted(
+        &self,
+        window: &str,
+        result: purlis_core::reposmodel::changed::ActResult,
+    ) {
+        match self.repos_events() {
+            Some(events) => events.acted(window, result),
+            None => tracing::warn!(
+                window,
+                act = result.id.as_str(),
+                "an act's result was told with no Repos view events to carry it"
+            ),
+        }
+    }
+
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
     /// has none. A merge the watch saw hands it its `PrMergeSeen` (C3.1).
     pub fn hand_to_sweeper(
