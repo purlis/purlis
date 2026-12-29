@@ -1269,7 +1269,8 @@ export function SkillStudioTab({
       <Button
         size="sm"
         icon={<Plus aria-hidden="true" />}
-        isDisabled={studio === undefined || doing?.what === "new"}
+        isDisabled={studio === undefined}
+        unavailable={doing?.what === "new"}
         onPress={() => edits.leave(() => setDoing({ what: "new" }))}
       >
         {NEW_SKILL_MENU}

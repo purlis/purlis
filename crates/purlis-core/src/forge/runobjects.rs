@@ -100,7 +100,7 @@ pub const MOST_CACHED: usize = 256;
 const MOST_ID_LEN: usize = 128;
 
 /// How long the forge has to answer. A request waits on it, so it is short.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
     ... on PullRequest { repository { nameWithOwner } } \
@@ -227,6 +227,20 @@ pub trait NodeRepos: Send + Sync {
     /// into. `Err` when it could not be asked. The default cannot ask.
     fn head_at(&self, _request: &CredentialRequest, _number: u64) -> Result<HeadAt, String> {
         Err("this lookup does not read where a request stands".to_owned())
+    }
+
+    /// **Posts `body` as a new comment on request `number` of `request`'s repo** (#10648), by the
+    /// forge seam's own write ([`crate::forge::backend::Requests::comment`]). The default sends
+    /// nothing.
+    fn comment(
+        &self,
+        _request: &CredentialRequest,
+        _number: u64,
+        _body: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::new(
+            "this lookup does not post a comment".to_owned(),
+        ))
     }
 
     /// `Ok(Some(oid))` for a branch of `request`'s repo the forge knows, `Ok(None)` for one it
@@ -497,6 +511,29 @@ impl NodeRepos for ForgeLookup {
                 },
             )
             .map_err(|e| e.to_string())
+    }
+
+    fn comment(
+        &self,
+        request: &CredentialRequest,
+        number: u64,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        let (forge, transport) = self
+            .reached(request)
+            .map_err(|why| ForgeError::transport(why).before_any_write())?;
+        forge
+            .backend_over(transport)
+            .comment(
+                &crate::forge::Caller::mcp(request.chat.as_str()),
+                &request.repo,
+                &Pr {
+                    number,
+                    url: String::new(),
+                },
+                body,
+            )
+            .map(|_| ())
     }
 
     fn branch_tip(
@@ -973,7 +1010,8 @@ impl RunObjects {
     }
 }
 
-fn request_for(chat: &ChatId, repo: &AllowedRepo) -> CredentialRequest {
+/// The credential's terms for `repo`, as run `chat`.
+pub(crate) fn request_for(chat: &ChatId, repo: &AllowedRepo) -> CredentialRequest {
     CredentialRequest {
         kind: repo.kind(),
         host: repo.host().to_owned(),

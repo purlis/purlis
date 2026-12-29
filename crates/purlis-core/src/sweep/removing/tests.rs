@@ -417,6 +417,7 @@ fn each_branch_outcome_is_recorded_and_a_restore_ends_a_pending_delete() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     settle_owned(
@@ -520,6 +521,7 @@ fn a_sweep_leaves_a_pending_delete_whose_mark_another_process_holds() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     let elsewhere = records.lock_mark(&mark).unwrap().expect("its lock");
@@ -678,6 +680,7 @@ fn a_mark_another_process_left_after_its_branch_line_is_finished() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     settle_owned(
@@ -749,6 +752,7 @@ fn a_chat_s_removal_claims_its_folder_and_lets_it_go() {
         trigger: Trigger::You,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     let swept = crate::sweep::run(&plane, &asked, at(), &mut |_| {});
@@ -796,6 +800,7 @@ fn auto<'a>(
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     }
 }
@@ -1035,6 +1040,20 @@ fn an_open_mark_whose_branch_cannot_be_read_holds_every_branch() {
             Ok(Some(vec![Step::Marked(Box::new(marked("done", "b", "t")))]))
         ),
         Ok(Some(("api".to_owned(), "b".to_owned())))
+    );
+    // A clearing (#8206) keeps its folder and its branch: prune waits for neither.
+    assert_eq!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::Clearing {
+                ts: at().to_string(),
+                ws: "alpha".to_owned(),
+                repo: "api".to_owned(),
+                piece: "done".to_owned(),
+                line: None,
+            }]))
+        ),
+        Ok(None)
     );
     // Listed as open, but with no steps to read.
     assert!(super::branch_a_mark_holds(&mark, Ok(None)).is_err());

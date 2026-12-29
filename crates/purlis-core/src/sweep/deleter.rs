@@ -73,6 +73,12 @@ pub trait Deleter: sealed::Sealed + Sync {
         deleting: &mut dyn FnMut() -> io::Result<()>,
     ) -> Result<u64, NotDeleted>;
 
+    /// The first mount point at `folder` or below it, as this deleter's mount table says: what a
+    /// build output's delete asks before it empties one. None where it was given no table.
+    fn mounted(&self, _folder: &Path) -> io::Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
+
     /// **A cleared mark's folder was listed** (test support): the point where another process
     /// may change an entry between the listing and its read.
     #[cfg(any(test, feature = "test-support"))]
@@ -406,6 +412,10 @@ impl Deleter for HeldWalk<'_> {
         gone.map(|()| bytes)
     }
 
+    fn mounted(&self, folder: &Path) -> io::Result<Option<std::path::PathBuf>> {
+        self.mounts.map_or(Ok(None), |mounts| mounts.below(folder))
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     fn listed(&self) {
         self.run_midway();
@@ -416,6 +426,31 @@ impl Deleter for HeldWalk<'_> {
 /// held `above`, which must be the directory `(dev, ino)`, emptied as [`HeldWalk`] empties an
 /// entry, with no comparison, then removed. The bytes of the files it unlinked.
 pub(crate) fn output_away(
+    above: &HeldDirectory,
+    name: &str,
+    (dev, ino): (u64, u64),
+    depth: usize,
+) -> io::Result<u64> {
+    let bytes = output_emptied(above, name, (dev, ino), depth)?;
+    writable_once(above, &mut None, || above.remove_dir(name))?;
+    Ok(bytes)
+}
+
+/// **[`output_away`] of an output where it stands**, in the branch folder (D4.1, R-637): the
+/// folder that holds it is the project's, never the mark's, so it is never made writable.
+pub(crate) fn output_away_in_place(
+    above: &HeldDirectory,
+    name: &str,
+    id: (u64, u64),
+    depth: usize,
+) -> io::Result<u64> {
+    let bytes = output_emptied(above, name, id, depth)?;
+    above.remove_dir(name)?;
+    Ok(bytes)
+}
+
+/// The output `name` in `above`, checked to be the folder `(dev, ino)` and emptied.
+fn output_emptied(
     above: &HeldDirectory,
     name: &str,
     (dev, ino): (u64, u64),
@@ -433,9 +468,7 @@ pub(crate) fn output_away(
             "{name} is not the output that was cleared"
         )));
     }
-    let (bytes, _) = empty(top, dev, depth, None)?;
-    writable_once(above, &mut None, || above.remove_dir(name))?;
-    Ok(bytes)
+    empty(top, dev, depth, None).map(|(bytes, _)| bytes)
 }
 
 /// A folder being emptied: its handle, its name in the one above, its names, and the next.

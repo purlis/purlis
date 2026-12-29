@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { ArrowDownToLine, LoaderCircle } from "lucide-react";
+import { ArrowDownToLine } from "lucide-react";
 import type { ProjectUpdate } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { SettingActions } from "./settings/components";
@@ -32,6 +32,7 @@ export function updateSaid(incoming: number): string {
  */
 export function UpdateFromRemote({
   incoming,
+  updating,
   busy,
   saveFirst,
   onUpdate,
@@ -39,6 +40,8 @@ export function UpdateFromRemote({
 }: {
   /** Commits the last fetch found on the remote that are not here. */
   incoming: number;
+  /** Whether an update is under way, from here or the title bar, and whether anything is. */
+  updating: boolean;
   busy: boolean;
   /** Whether the project has unsaved work a save could take first. */
   saveFirst: boolean;
@@ -55,15 +58,12 @@ export function UpdateFromRemote({
             ? `Save what changed here, then bring in ${incomingSaid(incoming)} from the remote`
             : updateSaid(incoming)
         }
-        isDisabled={busy}
+        pending={updating}
+        unavailable={busy}
+        icon={<ArrowDownToLine className="node-icon" aria-hidden="true" />}
         onPress={saveFirst ? onSaveThenUpdate : onUpdate}
         className="panel-view"
       >
-        {busy ? (
-          <LoaderCircle className="node-icon spinning" aria-hidden="true" />
-        ) : (
-          <ArrowDownToLine className="node-icon" aria-hidden="true" />
-        )}
         {saveFirst ? "Save, then update" : "Update"}
       </Button>
     </SettingActions>

@@ -1,0 +1,507 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! The comment a vouch posts, word for word, and what keeps one from being composed (#10648).
+
+use std::path::Path;
+
+use super::*;
+use crate::forge::requestvouch::Verdict;
+
+const CHAT: &str = "01J9ZQ3V5N8X4T2K7M6P0R1S2A";
+const OWNER: &str = "01J9ZQ3V5N8X4T2K7M6P0R1S2B";
+const SHA: &str = "abcdef0123456789abcdef0123456789abcdef01";
+const PROJECT: &str = "/srv/work/a-project";
+
+fn comment() -> Comment<'static> {
+    Comment {
+        chat: CHAT,
+        title: Some("Parser steward"),
+        owner: Some("add the parser"),
+        owner_id: OWNER,
+        verdict: Verdict::Ready,
+        sha: SHA,
+        summary: "Read it through and ran its tests.",
+        project: Path::new(PROJECT),
+    }
+}
+
+fn of_summary(summary: &str) -> Result<String, NotPostable> {
+    vouch_comment(&Comment {
+        summary,
+        ..comment()
+    })
+}
+
+fn of_title(title: &str) -> Result<String, NotPostable> {
+    vouch_comment(&Comment {
+        title: Some(title),
+        ..comment()
+    })
+}
+
+/// `text` is refused in the summary, for `fault`, and is in no comment as the title of either chat.
+fn never_posted(text: &str, fault: Fault) {
+    assert_eq!(
+        of_summary(text),
+        Err(NotPostable::Summary(fault)),
+        "{text:?}"
+    );
+    named_by_its_id(text);
+}
+
+/// `title` gives way to the lasting id of the chat it is of, the vouching one and the head owner.
+fn named_by_its_id(title: &str) {
+    let nameless = Comment {
+        title: None,
+        ..comment()
+    };
+    assert_eq!(of_title(title), vouch_comment(&nameless), "{title:?}");
+    let ownerless = Comment {
+        owner: None,
+        ..comment()
+    };
+    let owned = Comment {
+        owner: Some(title),
+        ..comment()
+    };
+    assert_eq!(
+        vouch_comment(&owned),
+        vouch_comment(&ownerless),
+        "{title:?}"
+    );
+}
+
+/// The sentence the chat is told where `summary` is refused.
+fn why_not(summary: &str) -> String {
+    of_summary(summary)
+        .expect_err(&format!("{summary:?} is refused"))
+        .to_string()
+}
+
+/// R-074.
+#[test]
+fn the_two_drafts_are_these_word_for_word() {
+    assert_eq!(
+        vouch_comment(&comment()).as_deref(),
+        Ok(
+            "purlis: the chat `Parser steward` (`01J9ZQ3V5N8X4T2K7M6P0R1S2A`) said this request \
+             is ready at `abcdef012345`. The chat that pushed it: `add the parser`. `Read it \
+             through and ran its tests`. The account's owner has not reviewed it. This mirrors \
+             purlis's record; purlis's own record decides, not this comment."
+        )
+    );
+    assert_eq!(
+        vouch_comment(&Comment {
+            verdict: Verdict::NotReady,
+            summary: "The lexer test fails",
+            ..comment()
+        })
+        .as_deref(),
+        Ok(
+            "purlis: the chat `Parser steward` (`01J9ZQ3V5N8X4T2K7M6P0R1S2A`) said this request \
+             is not ready at `abcdef012345`. The chat that pushed it: `add the parser`. `The \
+             lexer test fails`. The account's owner has not reviewed it. This mirrors purlis's \
+             record; purlis's own record decides, not this comment."
+        )
+    );
+}
+
+#[test]
+fn a_chat_with_no_title_is_named_by_its_lasting_id_alone() {
+    let said = vouch_comment(&Comment {
+        title: None,
+        owner: None,
+        ..comment()
+    })
+    .expect("composed");
+    assert!(
+        said.starts_with(&format!("purlis: the chat `{CHAT}` said this request")),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!("The chat that pushed it: `{OWNER}`. ")),
+        "{said}"
+    );
+}
+
+/// No chat can mend a title, its own included: the person names chats.
+#[test]
+fn a_title_that_cannot_be_posted_gives_way_to_its_chats_lasting_id() {
+    for title in ["one\ntwo", "a ` b", "/merge", "see ~/notes", " "] {
+        named_by_its_id(title);
+    }
+}
+
+/// R-068.
+#[test]
+fn a_line_break_is_refused_before_the_length_in_the_summary_and_in_the_title() {
+    for end in LINE_BREAKS {
+        never_posted(&format!("one{end}two"), Fault::LineBreak);
+        let long = format!("{}{end}", "a".repeat(MOST_SUMMARY + 1));
+        assert_eq!(
+            of_summary(&long),
+            Err(NotPostable::Summary(Fault::LineBreak))
+        );
+    }
+}
+
+#[test]
+fn a_summary_is_at_most_500_characters() {
+    // Characters, not bytes.
+    assert!(of_summary(&"é".repeat(500)).is_ok());
+    assert_eq!(
+        of_summary(&"é".repeat(501)),
+        Err(NotPostable::Summary(Fault::TooLong(501)))
+    );
+    assert_eq!(of_summary("  "), Err(NotPostable::Summary(Fault::Empty)));
+}
+
+/// R-069: whichever forge the request is on, what either would act on is refused.
+#[test]
+fn a_quick_action_or_a_bots_command_is_refused_whichever_forge_it_is_for() {
+    for text in [
+        "/merge",
+        "/close",
+        "/milestone %next",
+        "- /assign @alice",
+        "bors r+",
+        "@mergifyio queue",
+        "@dependabot merge",
+        // A label a bot merges on, as the whole of it.
+        "lgtm",
+        "Ready to merge",
+        "automerge",
+    ] {
+        never_posted(text, Fault::Command);
+    }
+    // A sentence about merging is not one.
+    assert!(of_summary("Safe to merge once the queue is clear").is_ok());
+}
+
+/// A comment has no use for a quick action, so one the route carries is refused here too.
+#[test]
+fn a_text_that_opens_with_a_slash_word_is_refused_whatever_the_word() {
+    for text in [
+        "/label ~bug",
+        "/unlabel ~x",
+        "/assign_reviewer @alice",
+        "/reviewer @alice",
+        "/estimate 1d",
+        "/Label ~bug",
+        "/anything at all",
+        "/x",
+        "  /label ~bug",
+        "- /label ~bug",
+        "> 1. /estimate 1d",
+        "/label~bug",
+    ] {
+        never_posted(text, Fault::Command);
+    }
+}
+
+/// The draft ends the summary's sentence itself, so what is posted is not quite what was given.
+#[test]
+fn a_summary_is_read_as_it_is_posted_without_its_full_stop() {
+    for text in [
+        "lgtm.",
+        "automerge.",
+        "Approved.",
+        "Ready to merge.",
+        "bors merge.",
+        "bors r+.",
+        "/merge.",
+    ] {
+        never_posted(text, Fault::Command);
+    }
+    let state = crate::names::STATE_DIR
+        .spellings()
+        .next()
+        .expect("its name");
+    assert_eq!(
+        of_summary(&format!("Look in {state}.")),
+        Err(NotPostable::Summary(Fault::PrivatePath))
+    );
+}
+
+#[test]
+fn a_bots_word_is_refused_with_any_punctuation_round_it() {
+    for text in [
+        "lgtm!",
+        "lgtm..",
+        "LGTM \u{2026}",
+        "(approved)",
+        "- automerge",
+        "bors merge!",
+    ] {
+        never_posted(text, Fault::Command);
+    }
+    // One in a sentence is a word like any other.
+    assert!(of_summary("The queue is approved to run again.").is_ok());
+}
+
+/// The proxy and the composer read a text by one function, so neither can drift from the other.
+#[test]
+fn a_text_is_refused_on_each_forge_as_the_route_refuses_it() {
+    assert_eq!(
+        refused_on(Kind::GitHub, &["fine", "bors r+"]),
+        Some(Refusal::MergeCommand)
+    );
+    assert_eq!(
+        refused_on(Kind::GitLab, &["/close", "bors r+"]),
+        Some(Refusal::MergeCommand)
+    );
+    assert_eq!(
+        refused_on(Kind::GitLab, &["fine", "/close"]),
+        Some(Refusal::QuickAction)
+    );
+    assert_eq!(refused_on(Kind::GitHub, &["/close"]), None);
+    assert_eq!(refused_on(Kind::GitLab, &["fine"]), None);
+}
+
+/// A backtick would end the code span that keeps `@alice` from being told of the comment.
+#[test]
+fn a_backtick_is_refused_and_a_name_is_kept_in_its_code_span() {
+    never_posted("fine` @alice", Fault::Backtick);
+    let said = of_summary("As @alice asked in #12").expect("composed");
+    assert!(said.contains("`As @alice asked in #12`"), "{said}");
+}
+
+#[test]
+fn a_character_that_cannot_be_seen_is_refused() {
+    for unseen in ['\u{202e}', '\u{200b}', '\u{7}'] {
+        never_posted(&format!("fine{unseen}ready"), Fault::Unseen);
+    }
+}
+
+/// The comment may be on a public request.
+#[test]
+fn a_secret_is_never_in_a_comment_nor_in_why_there_is_none() {
+    // Each built from parts, so this file holds none.
+    let token = ["gh", "p_", "Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"].concat();
+    let key = ["AK", "IA", "IOSFODNN7EXAMPLE"].concat();
+    let from_a_vault = "plain-looking vault value 4417";
+    crate::secrets::seen::remember(from_a_vault);
+    for secret in [token.as_str(), key.as_str(), from_a_vault] {
+        let text = format!("Ran it with {secret} set");
+        never_posted(&text, Fault::Secret);
+        let why = of_summary(&text).expect_err("refused").to_string();
+        assert!(!why.contains(secret), "{why}");
+        // A head owner's title that holds one is not posted either.
+        let said = vouch_comment(&Comment {
+            owner: Some(&text),
+            ..comment()
+        })
+        .expect("composed");
+        assert!(!said.contains(secret), "{said}");
+    }
+}
+
+#[test]
+fn a_private_path_is_never_in_a_comment() {
+    let state = crate::names::STATE_DIR
+        .spellings()
+        .next()
+        .expect("its name");
+    for path in [
+        format!("{PROJECT}/workspaces/alpha"),
+        "/Users/someone/work".to_owned(),
+        "/home/someone/work".to_owned(),
+        "~/work/notes.md".to_owned(),
+        format!("{state}/vaults/db.json"),
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+    // A path in the repo is the request's own.
+    assert!(of_summary("crates/parser/src/lib.rs reads well").is_ok());
+}
+
+/// A disk may take two cases of a name for one.
+#[test]
+fn a_private_path_is_refused_in_any_case() {
+    for path in [
+        "/users/someone/projects/x",
+        "/USERS/Someone/work",
+        "/Home/someone/work",
+        "c:\\users\\someone",
+        "-users-someone-projects-x",
+        "/SRV/Work/A-Project/notes",
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+}
+
+/// A path from the project's folder that is in a workspace says what the workspace is called.
+#[test]
+fn a_path_that_names_a_workspace_is_refused() {
+    for path in [
+        "workspaces/alpha/memory/notes.md",
+        "./workspaces/alpha",
+        "../a-project/Workspaces/alpha/todos",
+        "workspaces\\alpha",
+        "(workspaces/alpha)",
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+    for fine in [
+        "Every workspace opens",
+        "Both workspaces/ and personas/ are read",
+        "src/myworkspaces/list.rs reads well",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// Which absolute paths are private can't be told from their text, so none is posted.
+#[test]
+fn an_absolute_path_is_refused_wherever_it_stands() {
+    for path in [
+        "/private/tmp/x",
+        "/var/folders/ab/x",
+        "/root/x",
+        "/Volumes/Work/x",
+        "/tmp",
+        "(/opt/x)",
+        "--out=/opt/x",
+        "file:///opt/x",
+        "https:///opt/x",
+        "host:/opt/x",
+        "//server/share",
+        "${HOME}/x",
+        "D:\\work\\x",
+        "\\\\server\\share",
+    ] {
+        let text = format!("See {path} for it");
+        assert_eq!(
+            why_not(&text),
+            "Nothing was recorded: the summary has what may be an absolute path. purlis posts it \
+             on the request. Vouch again with one line that can be posted.",
+            "{path}"
+        );
+        named_by_its_id(&text);
+    }
+    for home in ["~someone/x", "$HOME/x", "~\\x"] {
+        never_posted(&format!("See {home} for it"), Fault::PrivatePath);
+    }
+}
+
+#[test]
+fn a_path_in_the_repo_a_link_and_a_slash_between_words_are_posted() {
+    for fine in [
+        "crates/parser/src/lib.rs and ./app/src/x-y/*/z_1.ts read well",
+        "Read and/or ran it, 3/4 of the time",
+        "Read https://github.com/acme/widgets/pull/7 and HTTP://example.com",
+        "One / two",
+        "It costs $5 and ~3 minutes",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// Each stands in a code span of its own, so one of another shape is a fault in purlis.
+#[test]
+fn an_id_or_a_commit_of_another_shape_is_in_no_comment() {
+    let refused = |comment: Comment<'_>, field: &str| {
+        let why = vouch_comment(&comment).expect_err("refused").to_string();
+        assert_eq!(
+            why,
+            format!(
+                "Nothing was recorded: the vouch has no usable {field}. That is a fault in \
+                 purlis; tell the person, who can report it."
+            )
+        );
+    };
+    let lower = CHAT.to_lowercase();
+    for id in [
+        "",
+        "31",
+        "a` @alice",
+        lower.as_str(),
+        "01J9ZQ3V5N8X4T2K7M6P0R1S2A\n",
+    ] {
+        refused(
+            Comment {
+                chat: id,
+                ..comment()
+            },
+            "chat",
+        );
+        // Whether or not its title is what is posted.
+        refused(
+            Comment {
+                owner_id: id,
+                ..comment()
+            },
+            "head owner",
+        );
+    }
+    for sha in ["", "abcdef012345", "` @alice", &"g".repeat(40)] {
+        refused(Comment { sha, ..comment() }, "commit");
+    }
+    assert!(
+        vouch_comment(&Comment {
+            sha: &"AB".repeat(32),
+            ..comment()
+        })
+        .is_ok()
+    );
+}
+
+/// No part holds it, so no part is blamed for it.
+#[test]
+fn a_fault_only_the_whole_comment_has_is_said_of_the_comment() {
+    crate::secrets::seen::remember("Quayside lantern 4417` (`01J9");
+    let why = of_title("Quayside lantern 4417").expect_err("refused");
+    assert_eq!(
+        why.to_string(),
+        "Nothing was recorded: the comment as a whole reads as if it holds a secret. purlis posts \
+         it on the request. Vouch again with other words."
+    );
+}
+
+/// The project may be opened through a link: its folder as the disk spells it is as private.
+#[cfg(unix)]
+#[test]
+fn a_projects_path_is_refused_through_a_link_and_as_the_disk_spells_it() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let real = std::fs::canonicalize(dir.path())
+        .expect("its path")
+        .join("real");
+    std::fs::create_dir(&real).expect("a project");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("a link");
+    for path in [&real, &link] {
+        let summary = format!("See {}/notes", path.display());
+        let said = vouch_comment(&Comment {
+            summary: &summary,
+            project: &link,
+            ..comment()
+        });
+        assert_eq!(said, Err(NotPostable::Summary(Fault::PrivatePath)));
+    }
+}
+
+#[test]
+fn each_refusal_says_what_is_wrong_and_who_can_mend_it() {
+    let summary = |what: &str| {
+        format!(
+            "Nothing was recorded: the summary {what}. purlis posts it on the request. Vouch \
+             again with one line that can be posted."
+        )
+    };
+    for (fault, what) in [
+        (Fault::Empty, "is empty"),
+        (Fault::LineBreak, "has a line break"),
+        (
+            Fault::TooLong(612),
+            "is 612 characters long, and 500 is the most",
+        ),
+        (Fault::Backtick, "has a backtick"),
+        (Fault::Unseen, "has a character that can't be seen"),
+        (Fault::Command, "has a command or a label a bot may act on"),
+        (Fault::Secret, "reads as if it holds a secret"),
+        (Fault::PrivatePath, "names a private path on this computer"),
+    ] {
+        assert_eq!(NotPostable::Summary(fault).to_string(), summary(what));
+    }
+}

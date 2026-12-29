@@ -136,6 +136,9 @@ enum Told {
     Swept(BTreeMap<Folder, Vec<String>>, Vec<String>),
     Dirtied(Folder),
     ViewOpen(bool),
+    /// A clearing took build outputs out of this folder (#8206): its bytes and its run's time
+    /// where low disk space caused it.
+    Cleared(Folder, Option<(u64, jiff::Timestamp)>),
     /// The filesystem holding this path was read, for a trash deletion.
     Read(PathBuf, io::Result<(u64, u64)>),
 }
@@ -229,6 +232,19 @@ impl Worker {
     pub fn dirtied(&self, folder: Folder, cause: Cause) {
         tracing::trace!(?folder, ?cause, "a folder to measure again");
         self.tell(Told::Dirtied(folder));
+    }
+
+    /// **`folder`'s build outputs were cleared**, `bytes` of them, by the run at `at` (#8206,
+    /// R-241): it is measured again, and a clearing `because` of pressure is counted on its disk.
+    pub fn cleared(
+        &self,
+        folder: Folder,
+        because: crate::sweep::ClearedBecause,
+        bytes: u64,
+        at: jiff::Timestamp,
+    ) {
+        let pressure = because == crate::sweep::ClearedBecause::Pressure;
+        self.tell(Told::Cleared(folder, pressure.then_some((bytes, at))));
     }
 
     /// Whether the Repos view is open: the pace's 10 min limit is off while it is.
@@ -397,6 +413,14 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     free_due = reread(&built, shared, &mut queue, &mut telling, now);
                 }
                 Told::Dirtied(folder) => queue.dirtied(folder, now),
+                Told::Cleared(folder, under_pressure) => {
+                    if let Some((bytes, at)) = under_pressure
+                        && lock(&shared.kept).disks.cleared(&folder, bytes, at)
+                    {
+                        telling.owed = true;
+                    }
+                    queue.dirtied(folder, now);
+                }
                 Told::ViewOpen(open) => queue.set_view_open(open),
                 Told::Read(at, answer) => {
                     // Kept where it is a disk that holds folders; the 60 s read keeps its time.
@@ -444,6 +468,14 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     }
                 };
                 if let Some(sizes) = &mut kept.sizes {
+                    if let Ok(path) = crate::worktree::path_for(
+                        &built.plane,
+                        &folder.ws,
+                        &folder.repo,
+                        &folder.piece,
+                    ) {
+                        sizes.set_outputs(&folder, measured.output_bytes(&path));
+                    }
                     sizes.set(folder.clone(), measured.sizes(wall));
                 }
                 kept.fresh.insert(folder);

@@ -65,7 +65,7 @@ fn closed(said: Answer) -> (u32, String) {
     let Answer::Task(answered) = said else {
         panic!("closed, not {said:?}");
     };
-    let Answered::Closed { of, name } = *answered else {
+    let Answered::Closed { of, name, .. } = *answered else {
         panic!("closed, not {answered:?}");
     };
     (of, name)

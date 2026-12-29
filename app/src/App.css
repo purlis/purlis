@@ -3538,10 +3538,11 @@ body {
   unicode-bidi: isolate;
 }
 
-/* The filter over the list: the box, then its two chips. The box gives way first. */
+/* The filter over the list: the box, then the button that goes to a hidden chat that needs you
+   (#10926), on one line whatever the width, so its coming moves no row. The box gives way first,
+   and the button is never cut. */
 .chats-filter {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -3566,8 +3567,8 @@ body {
    they take no line of their own; both stay in the accessibility tree while they are empty, so
    what they come to say is announced. They take what the title and the scope switch leave and
    never push the switch to a line of its own; cut short where that is narrow, with the whole
-   of it as its tooltip; the button that goes to a hidden chat that needs you is first and is
-   never cut. */
+   of it as its tooltip. No control stands in them: a line that cuts its words would cut it and
+   its ring too (#10926). */
 /* One line high whether it says something or nothing, so its words coming or going never moves
    the title's line, or a row under it. */
 .chats-notes {

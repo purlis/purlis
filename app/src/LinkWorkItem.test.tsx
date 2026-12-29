@@ -71,7 +71,10 @@ describe("Link to work item's words (#630)", () => {
     expect(screen.getByRole("button", { name: "Link work item" })).toBeEnabled();
     cleanup();
     dialog(true);
-    expect(screen.getByRole("button", { name: "Linking…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Linking…" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("says where the link goes without naming the store underneath", () => {

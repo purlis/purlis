@@ -41,6 +41,9 @@
 //!   OB-17, ADR 0083 as amended for it). It is the updater's state, as the channel is, and it
 //!   is here for the channel's reasons. It is not an identifier: every machine that checked in
 //!   a week holds the same value, and it never leaves the device.
+//! - **the version a system notification last told the person is available**
+//!   ([`Store::update_told`], #10935), the updater's state too: one version is told of once,
+//!   across restarts. It never leaves the device.
 //! - **the browser limits the person set on this machine** ([`Store::browsers`], #2023): the most
 //!   browsers a project's chats hold, the most this device runs, and how long a chat's browser
 //!   may go unused. The person ruled these keys and their home on 2026-10-18: the device's budget
@@ -1341,6 +1344,9 @@ pub struct Store {
     /// The ISO week this machine last fetched the weekly manifest in
     /// ([`crate::updates::weekly_due`], OB-17). Never sent anywhere.
     pub weekly: Option<crate::updates::IsoWeek>,
+    /// The version a system notification last told the person is available (#10935), so the next
+    /// check that finds it tells nothing. Never sent anywhere.
+    pub update_told: Option<String>,
     /// The browser limits set on this machine (#2023, ruled 2026-10-18): each absent one is
     /// purlis's default ([`crate::browserlimits`]).
     pub browsers: BrowserLimits,
@@ -2974,15 +2980,22 @@ pub(crate) fn private_dir(config_root: &Path) -> io::Result<PathBuf> {
     // re-mode a directory that is not its own. `0700` starts at charter's own level.
     std::fs::create_dir_all(config_root)?;
     let dir = dir(config_root);
+    tightened(&dir)?;
+    Ok(dir)
+}
+
+/// Makes `dir`, a folder of purlis's own whose parent is there, private to the operator, and
+/// tightens it as [`private_dir`] says where it is there already.
+pub(crate) fn tightened(dir: &Path) -> io::Result<()> {
     // Refuses a symlink at the directory and creates it at 0700, which is exactly what is
     // wanted here — one implementation, because two drift.
-    crate::profiletrust::private_dir(&dir)?;
+    crate::profiletrust::private_dir(dir)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
-    Ok(dir)
+    Ok(())
 }
 
 /// Whether a remembered path still names a plane, or why it should be dropped.
@@ -3186,6 +3199,10 @@ fn load(doc: &serde_json::Value, dropped: &mut Vec<Dropped>) -> Store {
             .get("weekly")
             .and_then(serde_json::Value::as_str)
             .and_then(crate::updates::IsoWeek::named),
+        update_told: doc
+            .get("updateTold")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
         browsers: browsers_of(doc.get("browsers")),
         flags: flags_of(doc.get("flags")),
         browsers_rest: Unknown::of(
@@ -3490,7 +3507,7 @@ fn words(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
 }
 
 /// The names [`OnDisk`] writes, and so the keys of the file this build knows.
-const STORE_KEYS: [&str; 10] = [
+const STORE_KEYS: [&str; 11] = [
     "version",
     "at",
     "recents",
@@ -3498,6 +3515,7 @@ const STORE_KEYS: [&str; 10] = [
     "channel",
     "device",
     "weekly",
+    "updateTold",
     "browsers",
     "flags",
     "tabWindows",
@@ -3544,6 +3562,9 @@ struct OnDisk {
     /// Left out until the first weekly count, for the same reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     weekly: Option<String>,
+    /// Left out until an update is told of, for the same reason (#10935).
+    #[serde(rename = "updateTold", skip_serializing_if = "Option::is_none")]
+    update_told: Option<String>,
     /// Left out until a browser limit is set, for the same reason (#2023).
     #[serde(skip_serializing_if = "BrowsersOnDisk::is_unset")]
     browsers: BrowsersOnDisk,
@@ -3689,6 +3710,7 @@ impl From<&Store> for OnDisk {
                 rest: device.rest.clone(),
             }),
             weekly: store.weekly.map(|week| week.to_string()),
+            update_told: store.update_told.clone(),
             browsers: BrowsersOnDisk {
                 per_project: store.browsers.per_project,
                 on_this_device: store.browsers.on_this_device,

@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type WindowErrorSeen } from "./bindings";
-import { watchWindowErrors } from "./windowErrors";
+import { reportCaughtError, watchWindowErrors } from "./windowErrors";
 
 /**
  * **An error the window did not catch is handed to the core** (`windowErrors.ts`, #5690): what
@@ -108,5 +108,45 @@ describe("an error the window did not catch", () => {
     throwInTheWindow(new TypeError("after the watch"));
 
     expect(handed).toEqual([]);
+  });
+});
+
+describe("an error a drawing boundary caught (#10944)", () => {
+  const caught = (message: string, stack: string) =>
+    Object.assign(new TypeError(message), { stack });
+
+  it.each([
+    [
+      "WebKit",
+      "LayoutPanes@tauri://localhost/assets/index-3f2a9c.js:12:3456\nrenderWithHooks@tauri://localhost/assets/index-3f2a9c.js:1:99",
+    ],
+    [
+      "Chromium",
+      "TypeError: no layout\n    at LayoutPanes (tauri://localhost/assets/index-3f2a9c.js:12:3456)\n    at renderWithHooks (tauri://localhost/assets/index-3f2a9c.js:1:99)",
+    ],
+  ])("is handed to the core once, with where %s says it was thrown", (engine, stack) => {
+    reportCaughtError(caught(`no layout in ${engine}`, stack));
+    reportCaughtError(caught(`no layout in ${engine}`, stack));
+
+    expect(handed).toEqual([
+      {
+        name: "TypeError",
+        message: `no layout in ${engine}`,
+        source: "tauri://localhost/assets/index-3f2a9c.js",
+        line: 12,
+        column: 3456,
+        rejection: false,
+      },
+    ]);
+  });
+
+  it("with no stack, or that is no error, is handed in without a place", () => {
+    reportCaughtError(caught("nowhere", ""));
+    reportCaughtError("a thrown word");
+
+    expect(handed.map(({ name, message, source }) => [name, message, source])).toEqual([
+      ["TypeError", "nowhere", null],
+      ["Error", "a thrown word", null],
+    ]);
   });
 });

@@ -135,7 +135,7 @@ describe("the form that answers a task's question", () => {
     await waitFor(() => expect(asked).toHaveLength(1));
 
     // A second press before the core answers sends nothing more.
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
     expect(box).toBeDisabled();
     taken?.();
 

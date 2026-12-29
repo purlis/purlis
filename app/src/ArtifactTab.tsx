@@ -375,7 +375,7 @@ function Remedies({
     setBusy(true);
     setRefused(null);
     const ask = verb === "repin" ? commands.artifactRepin : commands.artifactUnpin;
-    ask(plane, workspace, folder).then(
+    return ask(plane, workspace, folder).then(
       (answer) => {
         setBusy(false);
         if (answer.status === "error") setRefused({ verb, why: answer.error });
@@ -390,10 +390,10 @@ function Remedies({
   };
   return (
     <>
-      <Button variant="primary" isDisabled={busy} onPress={() => act("repin")}>
+      <Button variant="primary" unavailable={busy} onPress={() => act("repin")}>
         Repin
       </Button>
-      <Button isDisabled={busy} onPress={() => act("unpin")}>
+      <Button unavailable={busy} onPress={() => act("unpin")}>
         Unpin
       </Button>
       {refused !== null && (

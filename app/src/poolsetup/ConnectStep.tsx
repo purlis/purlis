@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { whyOf } from "../commandAnswer";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { KeyRound } from "lucide-react";
 import {
@@ -62,7 +63,7 @@ import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
  */
 
 /** What the person may be doing on the page, beside what the core read. */
-type Pressing = "connecting" | "trusting" | "checking" | undefined;
+type Pressing = "connecting" | "trusting" | "checking" | "keeping" | undefined;
 
 /** How purlis reaches the machine (ADR 0123 §2). */
 export type Over = "ssh" | "tls";
@@ -894,60 +895,82 @@ export function ConnectStep({
       live = false;
     };
   }, []);
+  /** A call that failed before the core could answer: why, where a refusal is said. */
+  const notDone = (why: unknown) => setTrouble(whyOf(why));
   const host = step.machine?.host ?? "the machine";
   // The route chosen: a kept tcp:// machine is reached over TLS, until the person picks another.
   const [chosenOver, setOver] = useState<Over>();
   const over = chosenOver ?? overOf(step.machine);
   const pick = (route: string | null, identity: string | null = null) => {
-    void commands.poolSetupMachine(route, identity).then((answer) => {
-      if (answer.status === "error") setTrouble(answer.error);
-      else changed();
-    });
+    return commands
+      .poolSetupMachine(route, identity)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else changed();
+      })
+      .catch(notDone);
   };
   const pickContext = (name: string) => {
-    void commands.poolSetupDockerContext(name).then((answer) => {
-      if (answer.status === "error") setTrouble(answer.error);
-      else changed();
-    });
+    void commands
+      .poolSetupDockerContext(name)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else changed();
+      })
+      .catch(notDone);
   };
   /** Keep the pool as it is (#6268): it stays on its route, and forgets its context's name. */
   const keepAsItIs = () => {
     if (shown.pool === null) return;
+    setPressing("keeping");
     setTrouble(undefined);
-    void commands.poolSetupKeepPoolAsItIs(shown.pool).then((answer) => {
-      if (answer.status === "error") setTrouble(answer.error);
-      else changed();
-    });
+    return commands
+      .poolSetupKeepPoolAsItIs(shown.pool)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else changed();
+      })
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   const connect = () => {
     setPressing("connecting");
     setTrouble(undefined);
-    void commands.poolSetupConnect(plane).then((answer) => {
-      setPressing(undefined);
-      if (answer.status === "error") setTrouble(answer.error);
-      else onShown(answer.data);
-    });
+    return commands
+      .poolSetupConnect(plane)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else onShown(answer.data);
+      })
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   /** A made pool's machine looked at again now, whatever wait a failing forward was in. */
   const checkAgain = () => {
     setPressing("checking");
     setTrouble(undefined);
-    void commands.poolSetupCheckAgain(plane).then((answer) => {
-      setPressing(undefined);
-      if (answer.status === "error") setTrouble(answer.error);
-      else onShown(answer.data);
-    });
+    return commands
+      .poolSetupCheckAgain(plane)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else onShown(answer.data);
+      })
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   /** **Check and trust again** (#6270): a made pool's machine met again, without its pin, for the
    *  person to check what it shows now. */
   const checkAndTrustAgain = (pool: string) => {
     setPressing("connecting");
     setTrouble(undefined);
-    void commands.poolSetupCheckAndTrustAgain(plane, pool).then((answer) => {
-      setPressing(undefined);
-      if (answer.status === "error") setTrouble(answer.error);
-      else onShown(answer.data);
-    });
+    return commands
+      .poolSetupCheckAndTrustAgain(plane, pool)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else onShown(answer.data);
+      })
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   const [owned, setOwned] = useState(false);
   const [offered, setOffered] = useState<ReleaseImage>();
@@ -988,23 +1011,26 @@ export function ConnectStep({
     }
     setPressing("trusting");
     setTrouble(undefined);
-    return commands.poolSetupTrustAndCreate(plane, fingerprint, owned, wanted).then((answer) => {
-      setPressing(undefined);
-      if (answer.status === "error") return setTrouble(answer.error);
-      // The rest of the window lists the new pool too, a refused one that was kept included.
-      void rereadPools();
-      onShown(answer.data.shown);
-      if (answer.data.breaks.length > 0) {
-        adding.set({ making: false, breaks: answer.data.breaks });
-        return setTrouble(
-          `The image breaks what a runner needs: ${answer.data.breaks.join(" ")} Nothing was made.`,
-        );
-      }
-      // A refused add keeps the pool, Refused, with its reason: the status bar says it.
-      if (answer.data.refused) return setTrouble(answer.data.refused);
-      adding.set({ making: false });
-      changed();
-    });
+    return commands
+      .poolSetupTrustAndCreate(plane, fingerprint, owned, wanted)
+      .then((answer) => {
+        if (answer.status === "error") return setTrouble(answer.error);
+        // The rest of the window lists the new pool too, a refused one that was kept included.
+        void rereadPools();
+        onShown(answer.data.shown);
+        if (answer.data.breaks.length > 0) {
+          adding.set({ making: false, breaks: answer.data.breaks });
+          return setTrouble(
+            `The image breaks what a runner needs: ${answer.data.breaks.join(" ")} Nothing was made.`,
+          );
+        }
+        // A refused add keeps the pool, Refused, with its reason: the status bar says it.
+        if (answer.data.refused) return setTrouble(answer.data.refused);
+        adding.set({ making: false });
+        changed();
+      })
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   const merged: Merged | undefined = newPool
     ? {
@@ -1025,11 +1051,13 @@ export function ConnectStep({
       made === null
         ? commands.poolSetupTrust(plane, fingerprint)
         : commands.poolSetupTrustAgain(plane, made, fingerprint)
-    ).then((answer) => {
-      setPressing(undefined);
-      if (answer.status === "error") setTrouble(answer.error);
-      else onShown(answer.data);
-    });
+    )
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else onShown(answer.data);
+      })
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   const keepFiles = (files: TlsTyped | null) => {
     void commands
@@ -1044,7 +1072,8 @@ export function ConnectStep({
       .then((answer) => {
         if (answer.status === "error") setTrouble(answer.error);
         else onShown(answer.data);
-      });
+      })
+      .catch(notDone);
   };
   const madePool = shown.pool !== null;
   /** Who can sign in there (#6271): kept for the pool to be made, or a made pool's own mark. */
@@ -1057,10 +1086,12 @@ export function ConnectStep({
       made === null
         ? commands.poolSetupChooseOwned(owned, pin)
         : commands.setRemotePoolOwned(made, owned, pin)
-    ).then((kept) => {
-      if (kept.status === "error") setTrouble(kept.error);
-      else changed();
-    });
+    )
+      .then((kept) => {
+        if (kept.status === "error") setTrouble(kept.error);
+        else changed();
+      })
+      .catch(notDone);
   };
   // A made pool's machine is never forgotten: This isn't it reads it again as it stands.
   const notIt = () => (madePool ? checkAgain() : pick(null));
@@ -1242,11 +1273,17 @@ export function ConnectStep({
               <>
                 <Button
                   variant="primary"
+                  unavailable={pressing === "keeping"}
                   onPress={() => step.prefill && onConnectAgain?.(step.prefill)}
                 >
                   {step.next?.label ?? "Connect again"}
                 </Button>
-                <Button variant="secondary" onPress={keepAsItIs}>
+                <Button
+                  variant="secondary"
+                  pending={pressing === "keeping"}
+                  unavailable={pressing !== undefined}
+                  onPress={keepAsItIs}
+                >
                   {step.other?.label ?? "Keep the pool as it is"}
                 </Button>
               </>
@@ -1261,16 +1298,25 @@ export function ConnectStep({
                   </Button>
                 ) : againPool !== null ? (
                   <>
-                    <Button variant="primary" onPress={() => checkAndTrustAgain(againPool)}>
+                    <Button
+                      variant="primary"
+                      unavailable={pressing !== undefined}
+                      onPress={() => checkAndTrustAgain(againPool)}
+                    >
                       {step.next?.label ?? "Check and trust again"}
                     </Button>
-                    <Button variant="secondary" onPress={checkAgain}>
+                    <Button
+                      variant="secondary"
+                      unavailable={pressing !== undefined}
+                      onPress={checkAgain}
+                    >
                       Check again
                     </Button>
                   </>
                 ) : (
                   <Button
                     variant="primary"
+                    unavailable={pressing !== undefined}
                     onPress={
                       step.next?.id === "change-machine" ? notIt : madePool ? checkAgain : connect
                     }
@@ -1279,7 +1325,7 @@ export function ConnectStep({
                   </Button>
                 )}
                 {!madePool && !anotherImage && step.next?.id !== "change-machine" && (
-                  <Button variant="secondary" onPress={notIt}>
+                  <Button variant="secondary" unavailable={pressing !== undefined} onPress={notIt}>
                     Change the machine
                   </Button>
                 )}

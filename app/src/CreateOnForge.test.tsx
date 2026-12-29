@@ -163,7 +163,10 @@ describe("create a project on a forge (#1819)", () => {
       "step",
     );
     expect(screen.getByText("Making the first commit")).toHaveClass("done");
-    expect(screen.getByRole("button", { name: "Create project" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create project" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     await person.click(screen.getByRole("button", { name: "Cancel" }));
     expect(creation.asked.some((one) => one.cmd === "cancel_create_project")).toBe(true);

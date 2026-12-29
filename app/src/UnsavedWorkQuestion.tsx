@@ -73,7 +73,7 @@ export function LeaveQuestion({
                 ? "You changed its text and haven't saved it. If you leave now, the changes are lost."
                 : "You changed their text and haven't saved it. If you leave now, the changes are lost."
       }
-      cancel={{ children: "Keep editing", isDisabled: busy }}
+      cancel={{ children: "Keep editing", unavailable: busy }}
       alternative={{
         children: "Discard and leave",
         working: "Leaving…",
@@ -94,6 +94,7 @@ export function LeaveQuestion({
           : {
               children: "Save and leave",
               working: "Leaving…",
+              // eslint-disable-next-line purlis/button-at-work -- the view's check is still to run: what the save lacks
               isDisabled: blocked || checking,
               "aria-disabled": busy || undefined,
               "aria-busy": busy && pressed === "save",

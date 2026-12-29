@@ -924,6 +924,11 @@ impl Requests for GitHub {
             conflicts: record["state"] != "closed"
                 && (record["mergeable_state"] == "dirty"
                     || record["mergeable"] == Value::Bool(false)),
+            from: super::pr::HeadBranch::of(
+                repo["id"].as_u64(),
+                record["head"]["repo"]["id"].as_u64(),
+                record["head"]["ref"].as_str(),
+            ),
         })
     }
 
@@ -1858,11 +1863,13 @@ impl Requests for GitHub {
                     .about(caller, &RepoRecord::addressed_by(path, Kind::GitHub))?
                     .visibility)
             })?;
-        let record = self.0.ask(caller, &call, &doing)?;
+        let record = self.0.ask_write(caller, &call, &doing)?;
         record["html_url"]
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| ForgeError::new(format!("{doing}: the answer named no html_url")))
+            .ok_or_else(|| {
+                ForgeError::unconfirmed(format!("{doing}: the answer named no html_url"))
+            })
     }
 }
 

@@ -1080,6 +1080,30 @@ async fn a_message_is_handed_to_the_window_as_the_phones_once() {
     );
 }
 
+/// Only a window hands a phone's words to a chat, so nothing a phone sends reaches one that a home
+/// settles for, and no Smart close of a window that comes back finds words typed behind it (#2226).
+#[tokio::test]
+async fn a_message_to_a_chat_whose_project_no_window_holds_is_refused() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(2))).await;
+    a_chat_runs(&home).await;
+    // A client that is no window takes the place of the one there was, which goes.
+    let (other, told) = linked_to(&home.host, Scope::Terminal).await;
+    home.window = Arc::new(other);
+    home.told = told;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_message(&snapshot, "Carry on."))))
+        .await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("no purlis window"), "{why}");
+}
+
 #[tokio::test]
 async fn a_message_written_before_the_chats_last_turn_is_changed_and_not_handed_over() {
     let turns = Arc::new(AtomicU64::new(2));

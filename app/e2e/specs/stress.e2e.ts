@@ -14,6 +14,7 @@ import {
   appProcesses,
   harnessesRunning,
   logLine,
+  runnerNow,
   sample,
   webAndHarnessMemory,
 } from "../processes.js";
@@ -276,6 +277,9 @@ function look({ pid, host }: TheApp, round: number, step: string, began: number)
     // The web content process and the harnesses (SC-1): see `WebAndHarnessMemory` for the
     // ADR 0086 row each field feeds.
     ...web,
+    // The machine's free memory and swap: a runner that dies uploads no `logs/`, so the line
+    // printed below is what says whether it was running out (#10589).
+    runner: runnerNow(),
   };
   logLine("stress.jsonl", record);
   console.log(`charter-stress ${JSON.stringify(record)}`);
@@ -334,8 +338,10 @@ describe("fifty tabs over and over, then two hundred at once", function () {
   });
 
   it("opens fifty tabs with no pause, closes them all, three times, alive and usable throughout", async () => {
-    const started = theApp();
+    // First, so the window is up and the session host it starts beside itself is running when
+    // both are recorded: this spec is the first thing the app does (#5615).
     await closeEveryTab();
+    const started = theApp();
     const began = Date.now();
     reportMemoryLeft("nothing open", look(started, 0, "nothing open", began));
 

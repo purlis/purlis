@@ -311,8 +311,10 @@ fn tell_lost(held: &Held, control: &Control, name: Option<String>, asker: Option
         return;
     }
     held.tell_question_update(purlis_core::inboxupdates::Update {
-        key: format!("doctor:push-ask-lost:{chat}:{host}:{repo_id}:{branch}"),
-        kind: purlis_core::inboxupdates::Kind::Doctor,
+        key: format!("push-ask-lost:{chat}:{host}:{repo_id}:{branch}"),
+        // Not `Doctor`: the window draws doctor findings live and leaves kept ones out of Updates
+        // (#5645), so this one was never seen (#10936).
+        kind: purlis_core::inboxupdates::Kind::QuestionClosed,
         at: crate::sandboxing::now_secs(),
         session: None,
         chain: name.into_iter().collect(),

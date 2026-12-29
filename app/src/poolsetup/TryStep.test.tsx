@@ -82,6 +82,14 @@ afterEach(() => {
   clearMocks();
 });
 
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
 describe("TryStep", () => {
   it("starts a real chat only on its own button", async () => {
     const calls = core({
@@ -473,5 +481,25 @@ describe("TryStep's measure of this workspace's code (#9925)", () => {
     expect(await screen.findByText("purlis is over dev-box's code limit")).toBeTruthy();
     expect(screen.getByText(/more than this limit can be/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Raise the limit/ })).toBeNull();
+  });
+});
+
+describe("Raise the limit (#10789)", () => {
+  it("keeps the keyboard while it works, and shows it", async () => {
+    core({
+      pool_setup_code_size: () => ({
+        workspace: "web",
+        clone: "web",
+        mib: 300,
+        limit_mib: 256,
+        over: { key: "code_mib", raise_to: 512, said: "" },
+      }),
+      pool_limit_set: () => new Promise(() => {}),
+    });
+    draw(READY, "web");
+    const raise = await screen.findByRole("button", { name: "Raise the limit to 512 MiB" });
+    await userEvent.click(raise);
+    await atWork("Raise the limit to 512 MiB");
+    expect(raise).toHaveFocus();
   });
 });

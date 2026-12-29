@@ -1205,6 +1205,27 @@ describe("a skill's History", () => {
     );
   });
 
+  it("shows Revert at work until the core answers, then takes the question away (#10789)", async () => {
+    let answer: (done: unknown) => void = () => {};
+    core([DEPLOY], {
+      skill_revert_widens: () => null,
+      skill_revert: () => new Promise((done) => (answer = done)),
+    });
+    const user = userEvent.setup();
+    renderStudioAt(at(DEPLOY, AT_THE_ROOT, { tab: "history" }));
+    await user.click(await screen.findByRole("button", { name: "Revert to this" }));
+    await user.click(await screen.findByRole("button", { name: "Revert" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /^Revert(?! to)/ }).querySelector(".spinning"),
+      ).not.toBeNull(),
+    );
+    answer({ notes: [] });
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Revert(?! to)/ })).toBeNull(),
+    );
+  });
+
   it("says where a version from before a rename or a move comes back (#4017)", () => {
     expect(revertSaid("deploy", null)).toBe(
       "Put the skill back as this version had it? The revert is saved as a new version.",

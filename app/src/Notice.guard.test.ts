@@ -264,6 +264,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 2,
     why: ACTION,
   },
+  "DrawingBoundary.tsx": {
+    count: 1,
+    why:
+      "what stands in the place of a pane, a split or the window that could not be drawn " +
+      "(#10944): it is the whole of that part, not a line over it, and Show it again is its way out",
+  },
   "Doctor.tsx": {
     count: 2,
     why:
@@ -377,6 +383,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "loading mark is its description, which a screen reader hears only on reaching it, and " +
       "there is nothing to fix or dismiss while a project loads",
   },
+  "ProposedChangeTab.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "PublishProject.tsx": {
     count: 3,
     why:
@@ -417,6 +427,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why:
       ACTION +
       ". An ask's answer, or a reply, the source refused: said in that ask's own row, which stays (#1692); a task's answer given in its row that the core refused, said under its box with what was typed kept (#5651); an approved dispatch's start, step by step, in its own row until the runner answers, which then says what it started or why not (#9606)",
+  },
+  "RunnerWriteTab.tsx": {
+    count: 1,
+    why: ACTION,
   },
   "SameAskRow.tsx": {
     count: 1,
@@ -625,6 +639,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   "ui/code/CodeBlock.tsx": {
     count: 1,
     why: "the code family's Copy saying it copied or couldn't (#4481), heard once and never seen twice",
+  },
+  "SandboxChoose.tsx": {
+    count: 1,
+    why: ACTION,
   },
   "SavingView.tsx": {
     count: 3,

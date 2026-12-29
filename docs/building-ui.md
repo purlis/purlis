@@ -58,7 +58,8 @@ set; `docs/ui-primitives.md#every-control-is-a-familys` says which control is wh
   of a family still to move, said by its role or class in `OTHER_FAMILIES`.
 - A button whose press is at work is `pending`, and the ones off beside it are `unavailable`:
   `purlis/button-at-work` refuses `aria-busy`, `aria-disabled` and a busy `isDisabled` set by hand
-  (`docs/ui-primitives.md#the-button-family`).
+  (`docs/ui-primitives.md#the-button-family`). A one-word button takes no `pendingSays`, so it is
+  no wider at rest than its word.
 - Something no family draws yet is that family's ticket: build it in `app/src/ui`, under the
   family definition of done (step 5), rather than inline in a screen.
 

@@ -677,6 +677,7 @@ impl Hosting {
         });
         let stopping: Arc<Mutex<Option<Stopped>>> = Arc::default();
         let end_kept = Arc::new(AtomicBool::new(false));
+        self.note_open(program, left.kind, &at, left.cwd.as_deref());
         {
             let mut state = self.state();
             if let Some((confinement, confining)) = confined {
@@ -717,9 +718,11 @@ impl Hosting {
                     number: started.number,
                     run: started.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process: Some(process),
                     cwd: left.cwd,
+                    since: Instant::now(),
                     named: left.named,
                     ended: false,
                     exit: None,
