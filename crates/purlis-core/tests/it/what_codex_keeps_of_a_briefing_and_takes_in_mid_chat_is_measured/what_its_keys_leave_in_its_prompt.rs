@@ -42,6 +42,8 @@ const SIZE: Size = Size {
 
 /// How long one step may take to be reached, on a busy runner.
 const PATIENCE: Duration = Duration::from_secs(40);
+/// How long typed words are waited for in the prompt: where a question is open they go elsewhere.
+const DRAWN: Duration = Duration::from_secs(5);
 /// How long nothing new is reported before a turn is taken to be over.
 const STILL: Duration = Duration::from_secs(5);
 /// How long the model takes over a slow answer.
@@ -50,6 +52,8 @@ const A_SLOW_ANSWER: Duration = Duration::from_secs(8);
 /// Lines whose turn is one the stand-in shapes.
 const SLOW_ANSWER: &str = "slow-answer please";
 const PART_ANSWER: &str = "part-answer please";
+/// Never answered, so only a key ends its turn.
+const HELD_ANSWER: &str = "held-answer please";
 const ONE_TOOL: &str = "one-tool please";
 /// Typed after a key, to see by the next prompt what the key left before it.
 const AFTER: &str = "-after";
@@ -61,7 +65,7 @@ const INTERRUPTS: [(&str, &[u8]); 2] = [("Escape", ESCAPE), ("Ctrl+C", CTRL_C)];
 /// One step of a case.
 #[derive(Clone, Copy)]
 enum Do {
-    /// Types the words, then Enter as a key of its own, as a person does.
+    /// Types the words, then Enter as a key of its own once they are drawn, as a person does.
     Line(&'static str),
     /// Writes the bytes as they are, in one write.
     Keys(&'static [u8]),
@@ -73,12 +77,14 @@ enum Do {
     Asked(usize),
     /// Waits until the screen shows these words.
     Shows(&'static str),
+    /// Waits until its prompt is drawn with these words in it.
+    Holds(&'static str),
     /// Notes the end of the screen, once it has had time to be drawn.
     Look,
     /// Waits until a turn has ended and nothing more is reported.
     Settles,
 }
-use Do::{Asked, Keys, Line, Look, Release, Runs, Settles, Shows};
+use Do::{Asked, Holds, Keys, Line, Look, Release, Runs, Settles, Shows};
 
 struct Case {
     name: String,
@@ -150,6 +156,7 @@ fn typed_in(texts: &[String]) -> Vec<&String> {
     let typed = [
         SLOW_ANSWER,
         PART_ANSWER,
+        HELD_ANSWER,
         ONE_TOOL,
         AFTER,
         "sent-in-turn",
@@ -226,7 +233,7 @@ fn shell_call(body: &Value) -> Value {
 }
 
 /// The stand-in model: a turn is shaped by the line that began it. It answers one request a
-/// connection, and [`PART_ANSWER`]'s first turn only in part.
+/// connection, [`PART_ANSWER`]'s first turn only in part and [`HELD_ANSWER`]'s not at all.
 fn model(log: PathBuf) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let here = listener.local_addr().expect("its address");
@@ -293,6 +300,11 @@ fn served(client: TcpStream, log: &Path, parted: &AtomicBool) -> std::io::Result
         to.write_all(part.concat().as_bytes())?;
         to.flush()?;
         // Held open until Codex lets go of it.
+        std::io::copy(&mut from, &mut std::io::sink())?;
+        return Ok(());
+    }
+    if began_by(HELD_ANSWER) && !parted.swap(true, Ordering::SeqCst) {
+        to.flush()?;
         std::io::copy(&mut from, &mut std::io::sink())?;
         return Ok(());
     }
@@ -380,7 +392,12 @@ fn on_a_terminal(program: &Path, at: &Path, model: SocketAddr, asks: bool) -> Se
 
 /// Whether `there` answers yes within [`PATIENCE`].
 fn reached(there: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + PATIENCE;
+    reached_within(PATIENCE, there)
+}
+
+/// Whether `there` answers yes within `patience`.
+fn reached_within(patience: Duration, there: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + patience;
     while !there() {
         if Instant::now() > deadline {
             return false;
@@ -393,6 +410,15 @@ fn reached(there: impl Fn() -> bool) -> bool {
 fn shows(session: &Session, words: &str) -> bool {
     let lines = session.screen().lines;
     lines.iter().any(|line| line.contains(words))
+}
+
+/// Whether the prompt is drawn with `words` in it: from its mark on, the last one drawn.
+fn holds_in_its_prompt(session: &Session, words: &str) -> bool {
+    let lines = session.screen().lines;
+    let prompt = lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with('›'));
+    prompt.is_some_and(|at| lines[at..].iter().any(|line| line.contains(words)))
 }
 
 /// The lines at the end of the screen that hold anything.
@@ -414,7 +440,14 @@ fn done(step: Do, session: &Session, at: &Path) -> bool {
         written
     };
     match step {
-        Line(words) => keys(words.as_bytes()) && keys(b"\r"),
+        Line(words) => {
+            let written = session.write(words.as_bytes()).is_ok();
+            reached_within(DRAWN, || holds_in_its_prompt(session, words));
+            // Drawn, and then apart from the Enter.
+            std::thread::sleep(Duration::from_millis(400));
+            written && keys(b"\r")
+        }
+        Holds(words) => reached(|| holds_in_its_prompt(session, words)),
         Keys(bytes) => keys(bytes),
         Runs => reached(|| at.join("work/runs").exists()),
         Release => fs::write(at.join("work/go"), "").is_ok(),
@@ -484,6 +517,8 @@ struct Measured {
     lines: String,
     /// The prompts its hooks reported, in order.
     prompts: Vec<String>,
+    /// The step it never reached, where there is one.
+    missed: Option<String>,
 }
 
 /// Runs one case on a Codex of its own.
@@ -515,14 +550,18 @@ fn measured(program: &Path, case: &Case, run: usize) -> Measured {
         Some(format!("{after} s: {}", told(noted)?))
     });
     let lines = reported
-        .chain(missed)
+        .chain(missed.clone())
         .map(|line| format!("measured: Codex, {name}, run {run}: {line}\n"))
         .collect();
     let prompts = events
         .iter()
         .filter_map(|noted| noted["hook"]["prompt"].as_str().map(str::to_owned))
         .collect();
-    Measured { lines, prompts }
+    Measured {
+        lines,
+        prompts,
+        missed,
+    }
 }
 
 /// Runs `cases` at once, each on its own Codex: they mostly wait.
@@ -545,10 +584,13 @@ fn holds(program: &Path, cases: Vec<(Case, &[&str])>) {
             otherwise.push(format!("{}: could not be run, see above", case.name));
             continue;
         };
-        if said.prompts != prompts {
+        if said.missed.is_some() || said.prompts != prompts {
             otherwise.push(format!(
-                "{}: its hooks reported {:?}, not {prompts:?}\n{}",
-                case.name, said.prompts, said.lines
+                "{}: its hooks reported {:?}, and {prompts:?} was measured; {}\n{}",
+                case.name,
+                said.prompts,
+                said.missed.as_deref().unwrap_or("every step was reached"),
+                said.lines
             ));
         }
     }
@@ -563,7 +605,7 @@ fn holds(program: &Path, cases: Vec<(Case, &[&str])>) {
 
 /// Measures `cases` twice and prints what they saw, where it is asked for.
 fn measure(cases: &[Case]) {
-    if std::env::var_os("MEASURE_EVERY_KEY").is_none() {
+    if std::env::var_os("MEASURE_EVERY_KEY").is_none_or(|asked| asked != "1") {
         println!("not measured: MEASURE_EVERY_KEY=1 asks for it");
         return;
     }
@@ -691,38 +733,47 @@ fn measures_what_a_key_at_a_question_or_at_rest_leaves_in_codex_s_prompt() {
 #[ignore = "run by CI's `Codex, measured` step, with PURLIS_CODEX"]
 fn measures_that_codex_s_prompt_holds_after_a_key_what_it_did() {
     purlis_core::unsteered!();
-    let sent_in_a_turn = |line, reached, key| {
+    let put_back = |line, reached| {
         [
             Line(line),
             reached,
             Line("sent-in-turn"),
-            Keys(key),
-            Look,
+            Keys(CTRL_C),
+            Holds("sent-in-turn"),
             Line(AFTER),
+            Asked(2),
         ]
     };
-    let then = |steps: [Do; 6], last: Do| [steps.as_slice(), &[last]].concat();
     let cases: Vec<(Case, &[&str])> = vec![
         (
             case(
                 "Ctrl+C before the first answer puts a line sent in the turn back, not reported",
-                &then(sent_in_a_turn(SLOW_ANSWER, Asked(1), CTRL_C), Asked(2)),
+                &put_back(HELD_ANSWER, Asked(1)),
             ),
-            &["slow-answer please", "sent-in-turn-after"],
+            &["held-answer please", "sent-in-turn-after"],
         ),
         (
             case(
                 "Ctrl+C during a tool call puts a line sent in the turn back, not reported",
-                &then(sent_in_a_turn(ONE_TOOL, Runs, CTRL_C), Asked(2)),
+                &put_back(ONE_TOOL, Runs),
             ),
             &["one-tool please", "sent-in-turn-after"],
         ),
         (
             case(
                 "Escape before the first answer has a line sent in the turn taken up",
-                &then(sent_in_a_turn(SLOW_ANSWER, Asked(1), ESCAPE), Asked(3)),
+                &[
+                    Line(HELD_ANSWER),
+                    Asked(1),
+                    Line("sent-in-turn"),
+                    Keys(ESCAPE),
+                    // The answer it waits for never comes, so nothing but the key has it asked.
+                    Asked(2),
+                    Line(AFTER),
+                    Asked(3),
+                ],
             ),
-            &["slow-answer please", "sent-in-turn", "-after"],
+            &["held-answer please", "sent-in-turn", "-after"],
         ),
     ];
     holds(&codex(), cases);

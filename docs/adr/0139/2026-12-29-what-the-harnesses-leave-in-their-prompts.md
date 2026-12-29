@@ -21,12 +21,14 @@ left before it.
 | After some of the answer's text | Escape or Ctrl+C | nothing | empty |
 | A second line sent during the turn, before the first answer or during a tool call | Escape or Ctrl+C | the second line, as it was sent | empty; the second line's turn runs |
 | Words typed during the turn and not sent, before the first answer | Escape or Ctrl+C | nothing | **the words** |
-| At a question about a tool call | 2 or 3 | the tool's end, then `Stop` | empty |
+| At a question about a tool call | 2, "Yes, and always allow access" to the folder | the tool's end, then `Stop` | empty |
+| At a question about a tool call | 3, "Yes, and switch to auto mode" | the tool's end, then `Stop` | empty |
 | At a question about a tool call | Escape | nothing | empty |
-| Words typed at rest | Ctrl+S | nothing | empty; **the words come back once the next line is sent** |
+| At a question about a tool call | Ctrl+C | nothing | not shown, so not known: the question stays open |
+| Words typed at rest | Ctrl+S | nothing | empty; **the words were back once the next line's turn had ended** |
 | Empty, at rest | Enter | nothing | empty |
-| Empty, at rest, vim's normal mode | `k` | nothing | **the last line sent**, and Backspace leaves it |
-| Words deleted with `dd`, vim's normal mode | `p` | nothing | **the words**, and Backspace leaves them |
+| Empty, at rest, vim's normal mode | `k` | nothing | **the last line sent**, still there after one Backspace |
+| Words deleted with `dd`, vim's normal mode | `p` | nothing | **the words**, still there after one Backspace |
 
 - The idle notice comes 60 seconds after `Stop`. None came within 100 seconds of an interrupt, before
   the first answer or during a tool call.
@@ -46,8 +48,9 @@ left before it.
 | Words typed during the turn and not sent, before the first answer | Escape | nothing | **the words** |
 | Words typed during the turn and not sent, before the first answer | Ctrl+C | nothing | empty; the turn goes on |
 | Words typed at rest | Ctrl+C | nothing | empty |
-| At a question about a tool call | 2 | the tool's end, then `Stop` | empty |
-| At a question about a tool call | 3, Escape or Ctrl+C | nothing | empty |
+| At a question about a tool call | 2, "Yes, and don't ask again" for such commands | the tool's end, then `Stop` | empty |
+| At a question about a tool call | 3, "No, and tell Codex what to do differently" | nothing | empty |
+| At a question about a tool call | Escape or Ctrl+C | nothing | empty |
 
 - **A line sent during a turn is reported when Codex takes it up**, not when it is sent.
 
@@ -57,12 +60,13 @@ left before it.
 - **A `Stop` that is lost**: nothing was made to lose one.
 - **Enter on a suggested prompt**: Claude Code drew no suggestion, so whether Enter sends one is not
   proven.
+- **The other options of a question**: 1 and 4 ("No") in Claude Code, 1 in Codex.
 - Any other harness, and either of these on macOS or Windows.
 
 ## What holds it
 
-CI runs these on the versions purlis supports, so a version that behaves otherwise turns it red. For
-Claude Code: an interrupt before the first answer, Ctrl+S, and vim's `k`. For Codex: Ctrl+C with a
+CI runs these on Linux, on the versions purlis supports, so a version that behaves otherwise turns it
+red. For Claude Code: an interrupt before the first answer, Ctrl+S, and vim's `k`. For Codex: Ctrl+C with a
 second line sent during the turn, and Escape with one before the first answer. The rest is measured
 by hand:
 `what_its_keys_leave_in_a_prompt.rs` and `what_its_keys_leave_in_its_prompt.rs`, under

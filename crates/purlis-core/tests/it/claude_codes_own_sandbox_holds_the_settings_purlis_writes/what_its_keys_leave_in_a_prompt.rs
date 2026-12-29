@@ -3,8 +3,8 @@
 
 //! **What Claude Code leaves in its prompt after a key, and which hooks say so, measured**
 //! (#10601): an interrupt before the first answer, during a tool call and part way through an
-//! answer, a digit or Escape at a question, Ctrl+S, Enter on an empty prompt, vim's keys, and when
-//! it says it is idle.
+//! answer, a digit, Escape or Ctrl+C at a question, Ctrl+S, Enter on an empty prompt, vim's keys,
+//! and when it says it is idle.
 //!
 //! What was measured is in `docs/adr/0139/2026-12-29-what-the-harnesses-leave-in-their-prompts.md`.
 //! **CI holds the facts purlis's rule for the prompt rests on**
@@ -46,6 +46,8 @@ const SIZE: Size = Size {
 
 /// How long one step may take to be reached, on a busy runner.
 const PATIENCE: Duration = Duration::from_secs(40);
+/// How long typed words are waited for in the prompt: where a question is open they go elsewhere.
+const DRAWN: Duration = Duration::from_secs(5);
 /// How long nothing new is reported before a turn is taken to be over.
 const STILL: Duration = Duration::from_secs(5);
 /// How long the model takes over a slow answer.
@@ -72,7 +74,7 @@ const BACKSPACE: &[u8] = b"\x7f";
 /// One step of a case.
 #[derive(Clone, Copy)]
 enum Do {
-    /// Types the words, then Enter as a key of its own, as a person does.
+    /// Types the words, then Enter as a key of its own once they are drawn, as a person does.
     Line(&'static str),
     /// Writes the bytes as they are, in one write.
     Keys(&'static [u8]),
@@ -84,6 +86,8 @@ enum Do {
     Asked(usize),
     /// Waits until the screen shows these words.
     Shows(&'static str),
+    /// Waits until its prompt is drawn with these words in it.
+    Holds(&'static str),
     /// Notes the end of the screen, once it has had time to be drawn.
     Look,
     /// Waits until a turn has ended and nothing more is reported.
@@ -91,7 +95,7 @@ enum Do {
     /// Waits until Claude Code says it is idle.
     Idles,
 }
-use Do::{Asked, Idles, Keys, Line, Look, Release, Runs, Settles, Shows};
+use Do::{Asked, Holds, Idles, Keys, Line, Look, Release, Runs, Settles, Shows};
 
 struct Case {
     name: String,
@@ -428,6 +432,15 @@ fn reached(patience: Duration, there: impl Fn() -> bool) -> bool {
     true
 }
 
+/// Whether the prompt is drawn with `words` in it: from its mark on, the last one drawn.
+fn holds_in_its_prompt(session: &Session, words: &str) -> bool {
+    let lines = session.screen().lines;
+    let prompt = lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with('❯'));
+    prompt.is_some_and(|at| lines[at..].iter().any(|line| line.contains(words)))
+}
+
 /// The lines at the end of the screen that hold anything.
 fn end_of(session: &Session) -> Vec<String> {
     let lines = session.screen().lines;
@@ -445,6 +458,8 @@ struct Measured {
     lines: String,
     /// The prompts its hooks reported, in order.
     prompts: Vec<String>,
+    /// The step it never reached, where there is one.
+    missed: Option<String>,
 }
 
 /// Runs one case on a Claude Code of its own.
@@ -501,14 +516,18 @@ fn measured(program: &Path, case: &Case, run: usize) -> Measured {
         Some(format!("{after} s: {}", told(noted)?))
     });
     let lines = reported
-        .chain(missed)
+        .chain(missed.clone())
         .map(|line| format!("measured: Claude Code, {name}, run {run}: {line}\n"))
         .collect();
     let prompts = events
         .iter()
         .filter_map(|noted| noted["hook"]["prompt"].as_str().map(str::to_owned))
         .collect();
-    Measured { lines, prompts }
+    Measured {
+        lines,
+        prompts,
+        missed,
+    }
 }
 
 /// Takes one step, and answers whether it was reached.
@@ -522,7 +541,14 @@ fn done(step: Do, session: &Session, at: &Path) -> bool {
         true
     };
     match step {
-        Line(words) => keys(words.as_bytes()) && keys(ENTER),
+        Line(words) => {
+            session.write(words.as_bytes()).expect("typed");
+            reached(DRAWN, || holds_in_its_prompt(session, words));
+            // Drawn, and then apart from the Enter.
+            std::thread::sleep(Duration::from_millis(400));
+            keys(ENTER)
+        }
+        Holds(words) => reached(PATIENCE, || holds_in_its_prompt(session, words)),
         Keys(bytes) => keys(bytes),
         Runs => reached(PATIENCE, || at.join("project/runs").exists()),
         Release => fs::write(at.join("project/go"), "").is_ok(),
@@ -623,10 +649,13 @@ fn holds(program: &Path, cases: Vec<(Case, &[&str])>) {
             otherwise.push(format!("{}: could not be run, see above", case.name));
             continue;
         };
-        if said.prompts != prompts {
+        if said.missed.is_some() || said.prompts != prompts {
             otherwise.push(format!(
-                "{}: its hooks reported {:?}, not {prompts:?}\n{}",
-                case.name, said.prompts, said.lines
+                "{}: its hooks reported {:?}, and {prompts:?} was measured; {}\n{}",
+                case.name,
+                said.prompts,
+                said.missed.as_deref().unwrap_or("every step was reached"),
+                said.lines
             ));
         }
     }
@@ -641,7 +670,7 @@ fn holds(program: &Path, cases: Vec<(Case, &[&str])>) {
 
 /// Measures `cases` twice and prints what they saw, where it is asked for.
 fn measure(cases: &[Case]) {
-    if std::env::var_os("MEASURE_EVERY_KEY").is_none() {
+    if std::env::var_os("MEASURE_EVERY_KEY").is_none_or(|asked| asked != "1") {
         println!("not measured: MEASURE_EVERY_KEY=1 asks for it");
         return;
     }
@@ -759,6 +788,7 @@ fn what_a_key_at_a_question_or_at_rest_leaves_in_claude_codes_prompt_is_measured
         ("2", b"2".as_slice()),
         ("3", b"3".as_slice()),
         ("Escape", ESCAPE),
+        ("Ctrl+C", CTRL_C),
     ]
     .into_iter()
     .map(|(key, bytes)| {
@@ -881,6 +911,10 @@ fn when_claude_code_says_it_is_idle_is_measured() {
 #[test]
 #[ignore = "runs the real Claude Code, named by PURLIS_CLAUDE_CODE"]
 fn what_claude_codes_prompt_holds_after_a_key_is_as_measured() {
+    if !cfg!(target_os = "linux") {
+        println!("not held here: it was measured on Linux alone");
+        return;
+    }
     purlis_core::unsteered!();
     let scratch = tempfile::tempdir().expect("a folder");
     let program = claude_code(scratch.path());
@@ -893,7 +927,7 @@ fn what_claude_codes_prompt_holds_after_a_key_is_as_measured() {
                     Line(SLOW_ANSWER),
                     Asked(1),
                     Keys(bytes),
-                    Look,
+                    Holds(SLOW_ANSWER),
                     Line(AFTER),
                     Asked(2),
                 ],
@@ -903,14 +937,17 @@ fn what_claude_codes_prompt_holds_after_a_key_is_as_measured() {
     }
     cases.push((
         case(
-            "words put aside with Ctrl+S come back once the next line is sent",
+            "words put aside with Ctrl+S are back once the next line's turn has ended",
             &[
                 Line("plain-line"),
                 Settles,
                 Keys(b"stashed-words"),
+                Holds("stashed-words"),
                 Keys(CTRL_S),
+                Shows("draft stashed"),
                 Line("plain-line"),
                 Settles,
+                Holds("stashed-words"),
                 Line(AFTER),
                 Asked(3),
             ],
@@ -919,12 +956,13 @@ fn what_claude_codes_prompt_holds_after_a_key_is_as_measured() {
     ));
     cases.push((
         case(
-            "vim's k puts the last line in the prompt, and Backspace leaves it",
+            "vim's k puts the last line in the prompt, and one Backspace leaves it",
             &[
                 Line("plain-line"),
                 Settles,
                 Keys(ESCAPE),
                 Keys(b"k"),
+                Holds("plain-line"),
                 Keys(BACKSPACE),
                 Keys(b"A"),
                 Line(AFTER),

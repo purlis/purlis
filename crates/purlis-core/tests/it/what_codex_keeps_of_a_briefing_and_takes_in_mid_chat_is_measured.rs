@@ -4,10 +4,12 @@
 //! **What the real Codex keeps of what it is told, and what it takes in mid-chat, measured**
 //! (#5841, #3002; ADR 0102 and ADR 0099, both amended 2026-11-09).
 //!
-//! These are measurements, not checks: each prints what it saw on lines that start with
-//! `measured:`, and none fails on what Codex did. The only thing asserted is that the Codex run
-//! is the version `tests/fixtures/harness-versions/codex.txt` names, since a measurement of
-//! another version would be recorded under the wrong one.
+//! Those in this file are measurements, not checks: each prints what it saw on lines that start
+//! with `measured:`, and none fails on what Codex did. The only thing asserted is that the Codex
+//! run is the version `tests/fixtures/harness-versions/codex.txt` names, since a measurement of
+//! another version would be recorded under the wrong one. **One in
+//! `what_its_keys_leave_in_its_prompt` does fail on what Codex did**: it holds what purlis's rule
+//! for the prompt rests on (#10601).
 //!
 //! **No model and no credential.** Codex is pointed at a model provider on a loopback port that
 //! refuses the connection, so a turn fails at its first request. Everything measured is decided
