@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798558530093,
+  "lastUpdate": 1798561131682,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92274,6 +92274,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3090875,
             "unit": "ms",
             "extra": "median of 5 runs: 101.036, 101.280, 101.309, 101.380, 101.619 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "aa25e384e04d052a155b8fb5976a34b526aaf064",
+          "message": "An Allow given at the end of a command's wait is heard, and Allow once is not spent on nobody (#10691) (#10984)\n\n* An Allow given at the end of a command's wait is heard, and Allow once is not spent on nobody (#10691)\n\nsecret exec stops waiting a second past the app's hold, counted from the last frame. The app sent no frame between the person's answer and the run's start, so an answer at the hold's end spent Allow once and ran the command after its asker had stopped listening. The answer is now a frame of its own, and Allow once is kept when the asker has gone.\n\nThe secret-run spec's cleanup also left the vault's rotation record behind, which made its second attempt fail whatever the first one failed on.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0QBGR7NGBBS4H0G079CEQ6\nPurlis-Persona: steward\n\n* Probe, reverted next: both halves of the fix off, so CI shows the new tests red (#10691)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0QBGR7NGBBS4H0G079CEQ6\nPurlis-Persona: steward\n\n* The probe is reverted: both halves of the fix are back (#10691)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0QBGR7NGBBS4H0G079CEQ6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T15:13:40Z",
+          "tree_id": "484e926e4cfb4c001ffafb656e57ff082cb5d695",
+          "url": "https://github.com/purlis/purlis/commit/aa25e384e04d052a155b8fb5976a34b526aaf064"
+        },
+        "date": 1798561107274,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.524083,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.498, 0.516, 0.524, 0.525, 0.534 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.386393499999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.355, 16.386, 16.406, 16.516 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.88473400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.992, 101.382, 102.885, 103.186, 104.627 ms"
           }
         ]
       }
