@@ -319,9 +319,6 @@ pub struct Forwarded {
     /// Which forge's rules the request was decided under; `None` for a fetch the listener makes
     /// for itself (an LFS object). A redirect is followed by the rules of this one.
     pub kind: Option<Kind>,
-    /// What it came to as a merge: [`Merging::Carried`] for one that goes without the person,
-    /// whose answer is its ending ([`ForgeProxy::merge_answered`], #10662).
-    merging: Merging,
 }
 
 /// The credential a request was given, and what it was given for.
@@ -331,6 +328,9 @@ struct Given {
     /// The credential as it was put in: what a retry after a `401` is compared with
     /// ([`Forwarded::same_credential`]). Memory only, zeroed with the request.
     sent: zeroize::Zeroizing<Vec<u8>>,
+    /// What the request came to as a merge: [`Merging::Carried`] for one that goes without the
+    /// person, whose answer is its ending ([`ForgeProxy::merge_answered`], #10662).
+    merging: Merging,
 }
 
 impl Forwarded {
@@ -351,7 +351,6 @@ impl Forwarded {
             repo: String::new(),
             kind: None,
             given: None,
-            merging: Merging::NotAMerge,
         }
     }
 
@@ -376,7 +375,6 @@ impl Forwarded {
             repo: String::new(),
             kind: self.kind,
             given: None,
-            merging: Merging::NotAMerge,
         }
     }
 
@@ -405,7 +403,14 @@ impl Forwarded {
 
     /// Whether it is a merge that goes without the person.
     pub(crate) fn is_carried_merge(&self) -> bool {
-        matches!(self.merging, Merging::Carried { .. })
+        matches!(self.merging(), Merging::Carried { .. })
+    }
+
+    /// What it came to as a merge. No merge goes without a credential.
+    fn merging(&self) -> &Merging {
+        self.given
+            .as_deref()
+            .map_or(&Merging::NotAMerge, |given| &given.merging)
     }
 
     /// **What the forge's answer says became of this merge** (#10662): its `status`, and its
@@ -430,7 +435,7 @@ impl Forwarded {
 
     /// What the chat is told where the forge did not answer this merge.
     pub(crate) fn no_answer_said(&self) -> Option<String> {
-        let Merging::Carried { request, head, .. } = &self.merging else {
+        let Merging::Carried { request, head, .. } = self.merging() else {
             return None;
         };
         Some(mergeending::no_answer_said(&self.repo, *request, head))
@@ -1144,14 +1149,19 @@ impl ForgeProxy {
         inbound: &Inbound<'_>,
         refused: &Forwarded,
     ) -> (Outcome, Option<String>) {
-        self.told(chat, inbound, Some(&refused.merging))
+        self.told(chat, inbound, Some(refused.merging()))
     }
 
     /// **The forge answered the carried merge `sent`** (#10662), or did not: `ending` is told to
     /// the person and written to the chat's log ([`MergeStance::answered`]).
     pub(crate) fn merge_answered(&self, chat: &ChatId, sent: &Forwarded, ending: &MergeEnding) {
-        self.merges
-            .answered(chat.as_str(), &sent.host, &sent.repo, &sent.merging, ending);
+        self.merges.answered(
+            chat.as_str(),
+            &sent.host,
+            &sent.repo,
+            sent.merging(),
+            ending,
+        );
     }
 
     fn told(
@@ -1284,7 +1294,6 @@ impl ForgeProxy {
                 repo: allowed.repo,
                 kind: Some(allowed.kind),
                 given: None,
-                merging: Merging::NotAMerge,
             });
         }
         let request = |repo_id: Option<u64>, repo: &str| CredentialRequest {
@@ -1386,8 +1395,8 @@ impl ForgeProxy {
             given: Some(Box::new(Given {
                 asked: credential_asked,
                 sent,
+                merging,
             })),
-            merging,
         })
     }
 
