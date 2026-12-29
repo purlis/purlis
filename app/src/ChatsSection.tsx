@@ -1472,8 +1472,14 @@ function sameNodes(was: ReactNode, now: ReactNode): boolean {
   );
 }
 
+/** What waiting on its request means for a task (#10654), after the state that says it does. */
+export function onRequestSaid(request: number, repo: string | null): string {
+  const where = repo === null ? "" : ` of \`${repo}\``;
+  return `Waiting on request ${request}${where}. Its asking chat can still send it fixes. It ends when the request merges or closes.`;
+}
+
 /** What a row says (#3886), each by its kind: what its card keys its lines by. */
-type Said = { kind: "needs" | "limit" | "memory" | "restart"; line: string };
+type Said = { kind: "request" | "needs" | "limit" | "memory" | "restart"; line: string };
 
 /**
  * One chat's row, **a row of the tree family** (#3198), with the rows under it as its children.
@@ -1661,6 +1667,7 @@ function ChatRowDrawn({
   // the row's description, after its persona and state, and drawn in its card, which describes
   // the row in its place while it is up.
   const sayings: (Said | null)[] = [
+    request === null ? null : { kind: "request", line: onRequestSaid(request, requestRepo) },
     needs !== null && needs !== session
       ? { kind: "needs", line: `${needsName ?? "A chat"} below it needs you` }
       : null,

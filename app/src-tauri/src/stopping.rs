@@ -2218,13 +2218,14 @@ pub(crate) fn task_ending_of(held: &Held, session: u32) -> Result<TaskEnding, St
     };
     let keyed = held.tasks().ledger().keyed(session);
     let settled = from.report != purlis_core::reopen::Owed::Due;
-    let waits = from.report.request().is_some();
+    let request = from.report.request();
+    let waits = request.is_some();
     let can_merge = waits
         .then(|| held.chats().id_of(session))
         .flatten()
         .and_then(|id| crate::waitends::can_merge(held, &id));
     Ok(TaskEnding {
-        request: None,
+        request,
         any_can_merge: waits.then_some(can_merge.is_some()),
         can_merge: can_merge.map(|chat| chat.name),
         working: !settled && !seen.ended && (seen.running || seen.asking),

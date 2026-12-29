@@ -1180,6 +1180,9 @@ fn with_task_standing(
         && (from.reported || from.unreported)
     {
         from.outcome = outcomes.of_task(session).map(str::to_owned);
+        if from.request.is_some() {
+            from.waiting = outcomes.waiting_of(session);
+        }
     }
     drawn
 }

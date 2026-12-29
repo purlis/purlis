@@ -5416,11 +5416,28 @@ pub async fn persona_chats_of(
 
 /// [`ClosingChat`] for chat `session` of `held`.
 pub(crate) fn closing_chat_of(held: &Held, session: u32) -> ClosingChat {
+    let tasks = persona_chats(held, session);
+    // Its reported tasks that close with it are gone for one that waits below them too.
+    let mut gone = vec![session];
+    gone.extend(
+        tasks
+            .iter()
+            .filter(|task| task.closes_with_its_asker)
+            .map(|task| task.session),
+    );
+    let waiting = crate::waitends::ending_with(held, &gone);
+    let at_work = at_work_below(held, session);
+    let waiting_if_stopped = if at_work.is_empty() {
+        waiting
+    } else {
+        gone.extend(at_work);
+        crate::waitends::ending_with(held, &gone)
+    };
     ClosingChat {
-        tasks: persona_chats(held, session),
         running: running_below(held, session),
-        waiting: 0,
-        waiting_if_stopped: 0,
+        waiting,
+        waiting_if_stopped,
+        tasks,
     }
 }
 
