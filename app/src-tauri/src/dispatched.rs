@@ -2713,11 +2713,7 @@ fn tell_numbered(
 /// Not once the person's stop is recorded on a task owed one more, which takes no report
 /// then either (`handoff::report_under`). Its later report ends this, as its first would have.
 fn talks(held: &Held, task: u32, from: &HandedFrom) -> bool {
-    match from.report {
-        Owed::Due => true,
-        Owed::Again | Owed::Waiting { .. } => !held.stopping().is_stopping(task),
-        Owed::Nothing | Owed::Sent | Owed::Failed => false,
-    }
+    purlis_core::taskreport::may_still_report(from.report, held.stopping().is_stopping(task))
 }
 
 /// A progress note or a question from task `sender` to the chat that dispatched it. The
@@ -4327,13 +4323,9 @@ fn now_secs(at: SystemTime) -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// The outcome `task`'s report is delivered with, given the one its chat said.
-pub fn outcome_for(
-    held: &Held,
-    task: u32,
-    said: purlis_core::handback::Outcome,
-) -> Result<purlis_core::handback::Outcome, String> {
-    held.tasks().ledger().outcome_for(task, said)
+/// Whether the chat that asked cancelled `task`.
+pub fn was_cancelled(held: &Held, task: u32) -> bool {
+    held.tasks().ledger().cancelled(task)
 }
 
 /// Task `task`'s report was delivered for the chat `asker`: left in `file` for its next turn
