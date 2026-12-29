@@ -349,6 +349,7 @@ mod vaultroute;
 mod vaults;
 mod vaultswaiting;
 mod views;
+mod waitback;
 mod waitends;
 mod watchset;
 mod windowevents;
@@ -946,6 +947,10 @@ struct OpenChat {
     beside: Option<u32>,
     /// The conversation it was resumed by, where it was. The UI says which happened.
     resumed: Option<String>,
+    /// The requests its tasks opened that are still open as far as purlis knows, where it was
+    /// resumed or came back at a launch (#10653). `null` where there is none.
+    #[specta(optional)]
+    requests_open: Option<Vec<waitback::RequestOpen>>,
     /// Why it is a new chat rather than the one it was, where it is.
     fresh: Option<String>,
     /// What a Resume from a session record had to guess because the record could not say it —
@@ -1147,6 +1152,7 @@ fn drawn_of(held: &planes::Held, open: chats::Open) -> OpenChat {
         hibernates,
         hibernate_greyed,
         unresumable: held.chats().unresumable(open.session),
+        requests_open: held.tasks().requests_open(open.session),
         ..OpenChat::from(open)
     }
 }
@@ -1604,6 +1610,7 @@ async fn reopen_closed_chat(
 fn reopened_closed(held: &planes::Held, chat: &str, size: Size) -> Result<OpenChat, String> {
     prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
     let reopened = chatcard::reopen_closed(held, chat, size)?;
+    waitback::resumed(held, reopened.now, chat);
     drawn(held, reopened.now).map_err(|_| chatcard::ended_as_it_started(reopened))
 }
 
@@ -1631,6 +1638,9 @@ async fn resume_ended_chat(
 fn resumed_ended(held: &planes::Held, session: u32, size: Size) -> Result<OpenChat, String> {
     prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
     let started = held.chats().resume_ended(session, size)?;
+    if let Some(id) = held.chats().id_of(started) {
+        waitback::resumed(held, started, &id);
+    }
     held.chats()
         .open_now()
         .into_iter()
@@ -3826,6 +3836,7 @@ impl From<chats::Open> for OpenChat {
             hibernates: None,
             hibernate_greyed: None,
             unresumable: None,
+            requests_open: None,
             workspace: open.workspace,
             persona: open.persona,
             in_front: open.in_front,
