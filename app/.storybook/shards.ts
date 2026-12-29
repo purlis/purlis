@@ -27,12 +27,6 @@ export class StoriesSequencer extends BaseSequencer {
     const inOrder = files
       .map((spec) => ({ spec, path: relative(root, spec.moduleId), cell: spec.project.name }))
       .sort((a, b) => before(a.path, b.path) || before(a.cell, b.cell));
-    // [DEBUG-10979] Only the loop, in three Chromium cells a shard, a different three in each.
-    const loop = inOrder.filter(
-      ({ path, cell }) => path.endsWith("FoldLoop.stories.tsx") && cell.includes("(chromium)"),
-    );
-    if (loop.length > 0)
-      return [0, 1, 2].map((at) => loop[(shard.index - 1 + at * 4) % loop.length].spec);
     // Part `index` of `count`, from 1: each part ends where the next begins, whatever the rest.
     const cut = (part: number) => Math.floor((part * files.length) / shard.count);
     return inOrder.slice(cut(shard.index - 1), cut(shard.index)).map(({ spec }) => spec);

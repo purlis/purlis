@@ -28,7 +28,6 @@ import { playwright } from "@vitest/browser-playwright";
 import type { TestProjectInlineConfiguration } from "vitest/config";
 import type { BrowserCommand } from "vitest/node";
 import { cellsOf, type BuiltInThemes, type Cell } from "./matrix.ts";
-import { arm } from "./debug10979.ts";
 import { imageMonospace } from "./monospace.ts";
 import { PICTURE_COMPARISON } from "./pictures.ts";
 
@@ -78,7 +77,6 @@ export function stories(): TestProjectInlineConfiguration[] {
       provide: { storyCell: cell, storyMonospace: monospace },
       setupFiles: [
         here("cell.setup.ts"),
-        here("debug10979.setup.ts"),
         here("at-rest.setup.ts"),
         here("faded.setup.ts"),
         here("parts.setup.ts"),
@@ -89,7 +87,7 @@ export function stories(): TestProjectInlineConfiguration[] {
         enabled: true,
         headless: true,
         provider: playwright({}),
-        commands: { pictureBox, arm },
+        commands: { pictureBox },
         // What a picture is compared with its baseline by (`pictures.ts`, #3178).
         expect: { toMatchScreenshot: PICTURE_COMPARISON },
         // The engine purlis ships in on macOS and Linux (WKWebView, WebKitGTK), and the one
