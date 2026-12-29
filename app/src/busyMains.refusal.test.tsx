@@ -98,6 +98,8 @@ const asked = (busy: boolean, trouble: string | undefined): TaskEndAsked => ({
   below: [],
   stopping: false,
   reported: false,
+  can_merge: null,
+  any_can_merge: null,
   belowToo: false,
   busy,
   trouble,

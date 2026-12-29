@@ -765,23 +765,26 @@ fn remote_or_why(clone: &Path, repo: &str, branch: &str, none: String) -> Result
     }
 }
 
-/// What git has stopped in the folder, as [`gitstate::stopped`] reads it, less a rebase git
-/// no longer has under way: one is in progress only while its own folder is there
-/// (`rebase-merge` or `rebase-apply`), whatever other marker it left.
-fn stopped_in(here: &Here) -> Option<gitstate::Stopped> {
-    let stopped = gitstate::stopped(&here.folder)?;
-    let rebasing = ["rebase-merge", "rebase-apply"]
-        .iter()
-        .any(|dir| here.git_dir.join(dir).is_dir());
-    let gone =
-        stopped.operation == Some(Operation::Rebase) && !rebasing && stopped.unmerged.is_empty();
-    (!gone).then_some(stopped)
+/// Why `--continue` and `--abort` have nothing in the folder to act on, where git has neither a
+/// rebase nor a merge stopped there: what it has instead, or a `REBASE_HEAD` an earlier rebase
+/// left, is named.
+fn neither_stopped(here: &Here, stopped: Option<&gitstate::Stopped>) -> String {
+    let none = format!("no rebase is stopped in {}, and no merge", here.label);
+    if let Some(stopped) = stopped {
+        return format!("{none}: {}", stopped.why());
+    }
+    let left = here.git_dir.join("REBASE_HEAD").symlink_metadata().is_ok();
+    if left {
+        format!("{none}: the `REBASE_HEAD` there is left over from an earlier rebase")
+    } else {
+        none
+    }
 }
 
 /// What a rebase that git stopped says, and its status.
 fn stopped_said(here: &Here, git_said: &str, say: &mut dyn FnMut(Say)) -> u8 {
     let label = &here.label;
-    match stopped_in(here) {
+    match gitstate::stopped(&here.folder) {
         Some(stopped) if stopped.operation == Some(Operation::Rebase) => {
             let files = if stopped.unmerged.is_empty() {
                 String::new()
@@ -1224,12 +1227,16 @@ fn on_remote(clone: &Path, branch: &str, remote: &str) -> String {
 /// changes: an update never moves the person's or the chat's own work out of the way.
 fn unstopped_and_clean(here: &Here) -> Result<(), String> {
     let label = &here.label;
-    if let Some(stopped) = stopped_in(here) {
-        let what = stopped.operation.map_or("merge", Operation::word);
-        return Err(format!(
-            "a {what} is stopped in {label}: `purlis worktree update --continue` once its \
-             files are resolved, or `purlis worktree update --abort`"
-        ));
+    if let Some(stopped) = gitstate::stopped(&here.folder) {
+        return Err(match stopped.operation {
+            Some(what @ (Operation::Merge | Operation::Rebase)) => format!(
+                "a {} is stopped in {label}: `purlis worktree update --continue` once its \
+                 files are resolved, or `purlis worktree update --abort`",
+                what.word()
+            ),
+            // Nothing an update starts, so its `--continue` and `--abort` would refuse it.
+            _ => format!("nothing was moved in {label}: {}", stopped.why()),
+        });
     }
     let changed = ran(
         &here.folder,
@@ -1518,10 +1525,14 @@ fn going_on(here: &Here, message: Option<&str>, say: &mut dyn FnMut(Say)) -> Res
     if merge::is_stopped(here) {
         return merge::go_on(here, message, say);
     }
-    if !stopped_in(here).is_some_and(|stopped| stopped.operation == Some(Operation::Rebase)) {
-        return Err(format!(
-            "no rebase is stopped in {label}: `purlis worktree update` starts one"
-        ));
+    let stopped = gitstate::stopped(&here.folder);
+    if stopped.as_ref().and_then(|stopped| stopped.operation) != Some(Operation::Rebase) {
+        let neither = neither_stopped(here, stopped.as_ref());
+        return Err(if stopped.is_some() {
+            neither
+        } else {
+            format!("{neither}. `purlis worktree update` starts an update")
+        });
     }
     let record = Record::of_the_stopped_rebase(here).ok_or_else(|| {
         format!(
@@ -2171,8 +2182,9 @@ fn abort(
     if merge::is_stopped(here) {
         return merge::abort(here, sandboxed, say);
     }
-    if !stopped_in(here).is_some_and(|stopped| stopped.operation == Some(Operation::Rebase)) {
-        return Err(format!("no rebase is stopped in {label}"));
+    let stopped = gitstate::stopped(&here.folder);
+    if stopped.as_ref().and_then(|stopped| stopped.operation) != Some(Operation::Rebase) {
+        return Err(neither_stopped(here, stopped.as_ref()));
     }
     // Only a rebase purlis started for an update, as `--continue` holds it: one the person
     // started is theirs to finish or abort.
@@ -2692,7 +2704,7 @@ fn pushed(
 ) -> Result<u8, String> {
     let (repo, label) = (piece.repo, &here.label);
     let branch = &here.branch;
-    if stopped_in(here).is_some() {
+    if gitstate::stopped(&here.folder).is_some() {
         return Err(format!(
             "an operation is stopped in {label}: finish it (`purlis worktree update \
              --continue`) or abort it before pushing"

@@ -193,6 +193,7 @@ async fn told(window: &Client, chats: Vec<ChatFacts>) -> HomeHolds {
         .call(Command::TellHome {
             project: PROJECT.into(),
             facts: serde_json::to_value(telling).unwrap(),
+            masks: None,
         })
         .await
         .expect("the host takes it");

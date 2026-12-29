@@ -58,6 +58,15 @@ pub struct UsageDataTerms {
     pub notice: u32,
 }
 
+/// What a no deleted. A yes deletes nothing: an empty list, and no error.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct UsageDataDeleted {
+    /// Every ID, oldest first. Kept nowhere, so this is the one time they are told.
+    pub ids: Vec<String>,
+    /// Why the list of what was sent is still on the disk, or none where it is gone too.
+    pub sent_list_left: Option<String>,
+}
+
 /// What came of a send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -163,17 +172,33 @@ pub async fn usage_data() -> Result<UsageDataStanding, String> {
     .await
 }
 
-/// Keeps the person's answer about Usage data. A no deletes the ID and everything waiting; a yes
-/// is refused by a build that has nobody to send it to. The window's alone.
+/// Keeps the person's answer about Usage data. A yes is refused by a build that has nobody to send
+/// it to. A no deletes everything of Usage data but what stops a repeat, and answers every ID it
+/// deleted: kept nowhere, so this is the one time the window can offer them for Delete my data. It
+/// answers them also where the sent list would not go, and says so. The window's alone.
 #[tauri::command]
 #[specta::specta]
-pub async fn answer_usage_data(yes: bool) -> Result<(), String> {
+pub async fn answer_usage_data(yes: bool) -> Result<UsageDataDeleted, String> {
     crate::answer(
         "answer_usage_data",
         "keeping your answer about Usage data",
         move || {
             let (root, data) = here()?;
             usagedata::answer(&data, &root, yes, jiff::Timestamp::now())
+                .map(|deleted| UsageDataDeleted {
+                    ids: deleted.ids.iter().map(ToString::to_string).collect(),
+                    sent_list_left: deleted.sent_list_left.map(|err| {
+                        let list = purlis_core::machine::dir(&root)
+                            .join(usagedata::DIR)
+                            .join(usagedata::SENT_FILE);
+                        // Not that purlis tries again: a build with no recipient never looks.
+                        format!(
+                            "purlis could not delete the list of what this machine sent: {err}. \
+                             Delete {} yourself.",
+                            list.display()
+                        )
+                    }),
+                })
                 .map_err(|err| format!("purlis could not keep your answer about Usage data: {err}"))
         },
     )
@@ -191,7 +216,7 @@ pub fn teller() -> Teller {
     };
     let do_not_track = purlis_core::updates::opted_out_here();
     match usagedata::open(&root, Some(sending.build), do_not_track) {
-        Ok(data) => usagedata::follow(data, sending.carrier, usagedata::LOOK_EVERY),
+        Ok(data) => usagedata::follow(data, &root, sending.carrier, usagedata::LOOK_EVERY),
         Err(why) => {
             tracing::warn!("purlis: Usage data is not kept or sent: {why}");
             usagedata::to_no_one()

@@ -40,6 +40,7 @@ pub(super) fn asked_of(decider: TheDecider, board: KeptBoard) -> Decides {
             purlis_host::Decided::WithNoWindow(answer) => serde_json::from_value(answer)
                 .ok()
                 .map(Decision::WithNoWindow),
+            purlis_host::Decided::KeptHere(since) => Some(Decision::KeptHere(since)),
             purlis_host::Decided::NotMine => None,
         }
     })

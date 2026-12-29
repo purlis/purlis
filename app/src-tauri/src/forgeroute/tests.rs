@@ -3502,7 +3502,7 @@ fn a_put_back_chats_route_not_kept_says_why_in_the_log() {
 }
 
 /// What `f` logs on this thread, as the log's formatter writes it.
-fn logged(f: impl FnOnce()) -> String {
+pub(super) fn logged(f: impl FnOnce()) -> String {
     #[derive(Clone, Default)]
     struct Kept(Arc<Mutex<Vec<u8>>>);
     impl io::Write for Kept {

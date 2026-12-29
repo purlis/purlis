@@ -117,7 +117,7 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing};
+pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing, ValueLine};
 #[cfg(unix)]
 pub use hearing::{
     AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,

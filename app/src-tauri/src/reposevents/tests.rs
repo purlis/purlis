@@ -470,6 +470,7 @@ fn on_one_disk(mut model: ReposModel, free: f64, pressure: Pressure) -> ReposMod
         pressure,
         waiting_for_disk: vec![],
         hysteresis: 5e9,
+        cleared: None,
     }];
     model.workspaces[0].notices = if on {
         vec![DiskNotice {
@@ -484,9 +485,10 @@ fn on_one_disk(mut model: ReposModel, free: f64, pressure: Pressure) -> ReposMod
 #[test]
 fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
     // R-258, R-305: the tab window does not hold the view, so it gets no rows and no head; it
-    // gets the pressure state and the disk notice when they change, and nothing when only the
-    // free figure moves. When pressure ends, both go. The window holding the view reads them
-    // from the head.
+    // gets the pressure state and the disk notice when they change, and what is free with them,
+    // which the notice says (#10747). While every disk has room, a free figure that moves is
+    // nothing to say. When pressure ends, both go. The window holding the view reads them from
+    // the head.
     let ours = plane("ours");
     let tab = "tab-1";
     let (app, counts) = windows_hearing(&[MAIN, tab]);
@@ -545,7 +547,13 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
         glanced(1),
         [serde_json::json!({
             "plane": "/projects/ours",
-            "pressure": [{ "mount": "/", "pressure": { "kind": "on", "threshold": 50e9 } }],
+            "pressure": [{
+                "mount": "/",
+                "pressure": { "kind": "on", "threshold": 50e9 },
+                "free_bytes": 49e9,
+                "hysteresis": 5e9,
+                "named": false,
+            }],
             "notices": [{ "workspace": "alpha", "notices": [{ "mount": "/" }] }],
             "badge": 0,
         })],
@@ -559,7 +567,8 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
     assert_eq!(heard(&counts)[1], 0, "the tab is sent no rows and no head");
 
     then(on_one_disk(a_model(10, None), 47.0, on));
-    assert_eq!(glanced(1).len(), 1, "only the free figure moved");
+    assert_eq!(glanced(1).len(), 2, "the free figure the notice says moved");
+    assert_eq!(glanced(1)[1]["pressure"][0]["free_bytes"], 47e9);
 
     then(on_one_disk(a_model(10, None), 56.0, Pressure::Off));
     assert_eq!(
@@ -572,7 +581,7 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
         })),
         "pressure off withdraws both"
     );
-    assert_eq!(glanced(1).len(), 2);
+    assert_eq!(glanced(1).len(), 3);
 
     // The badge is the model's own count (M2, R-293): when it moves, the tab is told it, in
     // the same coalesced event, and nothing else is sent.
@@ -590,7 +599,7 @@ fn pressure_on_emits_the_chip_notice_and_the_icon_state() {
         })),
         "the badge moved"
     );
-    assert_eq!(glanced(1).len(), 3);
+    assert_eq!(glanced(1).len(), 4);
     assert_eq!(
         heard(&counts)[1],
         0,

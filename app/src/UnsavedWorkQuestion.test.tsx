@@ -93,7 +93,10 @@ describe("the question about unsaved work", () => {
     const { asked, question } = ask([deploy]);
 
     await userEvent.click(within(question()).getByRole("button", { name: "Save and leave" }));
-    expect(within(question()).getByRole("button", { name: "Keep editing" })).toBeDisabled();
+    expect(within(question()).getByRole("button", { name: "Keep editing" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.keyboard("{Escape}");
     expect(asked.kept).not.toHaveBeenCalled();
 

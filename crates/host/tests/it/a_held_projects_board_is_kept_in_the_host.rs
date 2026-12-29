@@ -16,12 +16,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use purlis_host::standin::StandIns;
+use purlis_host::standin::{Latch, StandIns};
 use purlis_host::{Channel, Compose, HandOn, Hear, Hosting, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link::{self, Acceptor};
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, Events, Exit, ProgramKind, Reporting, StartProgram,
+    self, Answer, Client, Command, Events, Exit, ProgramKind, Reporting, StartProgram, Whose,
 };
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
@@ -93,6 +93,15 @@ impl Channel for KeepingChannel {
     fn ended(&self, _number: u32, _pid: u32) {}
 
     fn forget(&self, _number: u32) {}
+
+    fn typed(&self, number: u32, whose: Option<Whose>, bytes: &[u8]) {
+        let bytes = String::from_utf8_lossy(bytes);
+        self.0.say(format!("{number} typed {bytes} by {whose:?}"));
+    }
+
+    fn not_typed(&self, number: u32) {
+        self.0.say(format!("{number} was not typed"));
+    }
 
     fn replied(&self, _id: u64, _reply: Value) {}
 
@@ -271,6 +280,94 @@ async fn each_move_the_window_makes_is_made_on_the_hosts_board_in_order() {
             {"chat": 1, "moved": {"move": "ignored"}},
         ]})
     );
+}
+
+/// The host follows a chat's prompt by it (#10601): whose the bytes are, where the window said,
+/// and that they never arrived, where they did not. A terminal's own report that did not arrive
+/// changes nothing of the prompt, so nothing is said of it.
+#[tokio::test]
+async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
+    let host = a_host();
+    let window = host.holding().await;
+    let chat = window.starts().await;
+    let types = |whose, bytes: &'static [u8]| {
+        window.client.call(Command::Write {
+            chat: chat.clone(),
+            bytes: bytes.to_vec(),
+            whose,
+        })
+    };
+
+    types(Some(Whose::Person), b"one").await.expect("typed");
+    types(None, b"two").await.expect("typed");
+    host.runs.last().seen().takes_no_keys = Some("its terminal went away".to_owned());
+    types(Some(Whose::Purlis), b"three")
+        .await
+        .expect_err("it takes nothing");
+    types(Some(Whose::Terminal), b"four")
+        .await
+        .expect_err("it takes nothing");
+    types(None, b"five").await.expect_err("it takes nothing");
+
+    assert_eq!(host.runs.last().seen().typed, b"onetwo");
+    assert_eq!(
+        host.kept.said()[1..],
+        [
+            "1 typed one by Some(Person)",
+            "1 typed two by None",
+            "1 typed three by Some(Purlis)",
+            "1 was not typed",
+            "1 typed four by Some(Terminal)",
+            "1 typed five by None",
+            "1 was not typed",
+        ]
+    );
+}
+
+/// Bytes over one link wait for those another link is typing, so what the channel follows is what
+/// the program reads, in its order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_two_links_type_into_a_chat_is_told_in_the_order_it_is_typed() {
+    let host = a_host();
+    let window = host.holding().await;
+    let other = host.window().await;
+    let chat = window.starts().await;
+    let types = |bytes: &[u8]| Command::Write {
+        chat: chat.clone(),
+        bytes: bytes.to_vec(),
+        whose: Some(Whose::Person),
+    };
+    let one_is_told = || async {
+        let deadline = Instant::now() + PATIENCE;
+        while host.kept.said().len() < 2 {
+            assert!(Instant::now() < deadline, "nothing was told");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let gate = Latch::default();
+    host.runs.last().seen().keys_wait = Some(gate.clone());
+
+    let (one, two, told) = tokio::join!(
+        window.client.call(types(b"one")),
+        async {
+            one_is_told().await;
+            other.client.call(types(b"two")).await
+        },
+        async {
+            one_is_told().await;
+            // Long enough for the second to be told too, if nothing held it.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let told = host.kept.said()[1..].to_vec();
+            gate.open();
+            told
+        }
+    );
+    one.expect("typed");
+    two.expect("typed");
+
+    assert_eq!(told, ["1 typed one by Some(Person)"]);
+    assert_eq!(host.runs.last().seen().typed, b"onetwo");
+    assert_eq!(host.kept.said()[2..], ["1 typed two by Some(Person)"]);
 }
 
 #[tokio::test]

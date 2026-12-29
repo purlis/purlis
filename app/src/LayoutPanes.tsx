@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -22,7 +23,7 @@ import { chatNumberSaid } from "./chatNumber";
 import { Badge, Count } from "./ui/badge/Badge";
 import { inForce, tintVariables, type Token } from "./theme/theme";
 import { followTheme } from "./PersonaMark";
-import { Group, Panel, useParentGroup } from "react-resizable-panels";
+import { Group, Panel, useGroupRef, useParentGroup } from "react-resizable-panels";
 import { Separator } from "./ui/panel/Separator";
 // The line between two groups, named apart from the panel's resize handle above.
 import { Separator as Divider } from "./ui/separator/Separator";
@@ -233,6 +234,7 @@ export function PaneTasksWord({
       shell={chat.shell}
       report={chat.report}
       outcome={chat.outcome}
+      request={chat.request}
       harness={chat.harness}
       heardOnly={!said}
     />
@@ -508,6 +510,7 @@ export function PaneFrame({
                     shell={head.chat.shell}
                     report={head.chat.report}
                     outcome={head.chat.outcome}
+                    request={head.chat.request}
                     harness={head.chat.harness}
                   />
                 </span>
@@ -1952,11 +1955,13 @@ export function LayoutPanes({
     );
   }
   return (
-    <Group
+    <SharedGroup
       // **A tab's sizes are its own** (#4755): the library reads a side's size once, as it
       // mounts, so a split drawn in this place for another tab is a new one, not that tab's
       // sizes carried over.
       key={`tab-${tab}`}
+      sides={[`pane-${sideOf(0)}`, `pane-${sideOf(1)}`]}
+      share={share}
       orientation={layout.direction === "row" ? "horizontal" : "vertical"}
       onLayoutChanged={settled}
     >
@@ -1981,7 +1986,6 @@ export function LayoutPanes({
           {side === 1 && (
             <EvenedSeparator
               sides={[`pane-${sideOf(0)}`, `pane-${sideOf(1)}`]}
-              share={share}
               onEven={() => split.shared?.(path, EVEN)}
             />
           )}
@@ -1997,8 +2001,42 @@ export function LayoutPanes({
           </Panel>
         </Fragment>
       ))}
-    </Group>
+    </SharedGroup>
   );
+}
+
+/**
+ * **A split draws the share its tree holds** (#5291). The library reads a side's size once, as it
+ * mounts, and a drop that leaves other panes on the same two sides keeps its group, so the window
+ * would draw the old sizes where the preview promised the tree's. A separator's own drag says back
+ * what the library already draws.
+ *
+ * **Told from the group's parent, never from inside the group** (#10932). Tile all, its Undo, a
+ * drop or a close can turn a live split and change its share at once. The library takes a group
+ * out of its registry and puts it back, in a layout effect, when its orientation changes, and
+ * React runs a child's layout effects before its parent's: an effect inside the group asked for a
+ * group that was not there, which threw and blanked the window. A parent's effect runs after the
+ * group is back.
+ */
+function SharedGroup({
+  sides: [a, b],
+  share,
+  ...group
+}: {
+  sides: [string, string];
+  /** What the tree holds as the first side's share, of `WHOLE`. */
+  share: number;
+} & Omit<ComponentProps<typeof Group>, "groupRef">) {
+  const handle = useGroupRef();
+  const shareDrawn = useRef(share);
+  useLayoutEffect(() => {
+    if (handle.current === null || shareDrawn.current === share) return;
+    shareDrawn.current = share;
+    const first = share / 10;
+    if (Math.abs((handle.current.getLayout()[a] ?? first) - first) > 0.1)
+      handle.current.setLayout({ [a]: first, [b]: (WHOLE - share) / 10 });
+  }, [handle, share, a, b]);
+  return <Group {...group} groupRef={handle} />;
 }
 
 /**
@@ -2008,27 +2046,12 @@ export function LayoutPanes({
  */
 export function EvenedSeparator({
   sides,
-  share,
   onEven,
 }: {
   sides: [string, string];
-  /** What the tree holds as the first side's share: a drop can change it under a live group. */
-  share?: number;
   onEven: () => void;
 }) {
   const group = useParentGroup();
-  // **A split draws the share its tree holds** (#5291): the library reads a side's size once, as
-  // it mounts, and a drop that leaves other panes on the same two sides keeps its group, so the
-  // window would draw the old sizes where the preview promised the tree's. A separator's own drag
-  // says back what the library already draws.
-  const shareDrawn = useRef(share);
-  useLayoutEffect(() => {
-    if (share === undefined || shareDrawn.current === share) return;
-    shareDrawn.current = share;
-    const first = share / 10;
-    if (group !== null && Math.abs((group.getLayout()[sides[0]] ?? first) - first) > 0.1)
-      group.setLayout({ [sides[0]]: first, [sides[1]]: (WHOLE - share) / 10 });
-  }, [group, share, sides]);
   const even = () => {
     group?.setLayout({ [sides[0]]: EVEN / 10, [sides[1]]: (WHOLE - EVEN) / 10 });
     onEven();

@@ -48,9 +48,8 @@ on:
     paths:
       # The job itself.
       - .github/workflows/stress.yml
-      # The spec, the helpers it drives the window with, and every other scenario spec:
-      # STRESS=1 adds it to the WHOLE scenario run, in the same app process, after whatever
-      # the others left open. The benchmark, the state run, the Finder run, the layout run, the
+      # The spec and the helpers it drives the window with. STRESS=1 runs it alone, in a fresh
+      # app (#5615). The benchmark, the state run, the Finder run, the layout run, the
       # picked-theme run, the rail run, the upgrade run, Pool setup's run on Docker and the
       # nightly scale run (`scale.yml`) are other configurations this job never starts.
       - app/e2e/**

@@ -339,8 +339,9 @@ keeps its state, and one the keyboard is on stays until the focus leaves it.
 
 **An opened message shows whole** (`data-whole`): the band grows, the terminal gives way down to
 three lines (`.pane-body`'s floor, with the foot in place), and only past that does the band scroll,
-as one, with the message's buttons pinned at its foot and no inner scroll box. At rest the rows take
-about seven controls' height. A task's question (`TaskQuiz`) is such a row, with Answer, which opens
+as one, with the message's buttons pinned at its foot and no inner scroll box. The folded band's one
+line never gives way: in a pane too short for both, the terminal goes under its three lines for it
+(#10933). At rest the rows take about seven controls' height. A task's question (`TaskQuiz`) is such a row, with Answer, which opens
 it in the Inbox, and its box to answer in pinned at its foot when opened; a prompt in the chat's
 own terminal (`TerminalPromptNotice`) is one with Go to prompt; the where-you-answer note is an
 information line with Change. Every change of the row's height refits the terminal, which resizes the
@@ -476,8 +477,11 @@ no list of roles or classes to let one through.
   which would make Save twice as wide, so its mark turns over its label at the width it has and a
   screen reader hears "Working…". Where an owner has one busy flag for several buttons, the handler
   returns its promise, or `usePressed` (`app/src/ui/button/pressed.ts`) says which was pressed.
-  `purlis/button-at-work` refuses `aria-busy`, `aria-disabled` and a busy `isDisabled` by hand in
-  every file, and a busy `isDisabled` in a dialog's `main` or `alternative` (#9835).
+  A status item takes `pending` and `unavailable` too, and a card button `unavailable`.
+  `purlis/button-at-work` refuses `aria-busy`, `aria-disabled` and a busy `isDisabled` by hand on
+  all of them in every file, a busy `isDisabled` in a dialog's `main`, `alternative` or `cancel`
+  (#9835; a `cancel` says `unavailable`), a component's own `disabled` handed on to `isDisabled`,
+  and a one-word button's `pendingSays`.
 - **Stories hold it** (`Button.stories.tsx`, `docs/component-stories.md`): each variant, size and
   state, Allow beside Keep blocked, a row of one size, the icon buttons and a toggle, each walked
   by the keyboard and checked by axe in Chromium and WebKit.
@@ -1185,6 +1189,16 @@ item families (`purlis/tooltip-family`, an error). A frame's `title` is its name
   dialog, menu, palette or terminal, and the next Esc is theirs. The pointer can move onto a tooltip it
   opened and it stays (hoverable), a menu row's note included; it stays until the pointer or the
   focus leaves, or Esc (persistent). `Tooltip.test.tsx` and the stories hold all three.
+- **A menu opened by key raises none on its first row** (#10928): the menu put the keyboard there,
+  not the person, and the tooltip would take the Esc meant for the menu. The arrows raise it. Until
+  then its words are the row's `aria-description`, so a reader still hears why a row can't run.
+- **A press and a scroll take it down too** (#10927), whoever draws it: a press on its target, and a
+  scroll that moves it. A row's, a cell's, a menu row's and a pane link's hear Esc, the press and the
+  scroll in one place, `AnchoredTooltip`, which tells its drawer (`onDismiss`); none listens for its
+  own. It comes back once the pointer rests there again. A press before it is up keeps it from
+  coming (#10826, `onTooltipRest`): it would stand over the menu the press opened. Enter, Space,
+  Shift+F10 and the menu key are presses too, but not one typed in a field,
+  nor Enter or Space on what can't run, whose tooltip says why; the arrows only move.
 - **A tooltip the keyboard opened takes no pointer** (`data-pointer` is the pointer's), so it never
   stands between the pointer and what is under it. One the pointer opened takes it, in the title
   bar too, where it is a drag region of its own: a press on it moves the window as the bar does.
@@ -1569,6 +1583,10 @@ by hand (#3198).
   controls of its own (a chat's hand and ⋯), into those, as the APG treegrid's → does, ↓ going on
   to the child (#3198); ← closes an open row and moves from a closed one to its parent; typing finds a row; Enter runs it; Shift+F10 or the menu
   key opens its menu. In a tree that never folds, ← on an open row moves to its parent.
+- **A row with an action of its own runs only that** (`onAction` on a `TreeRow`, #10885), on a
+  press and on Enter: a chat with chats under it opens, and its twist and the arrows alone fold
+  it. A row with rows under it and no action folds on a press ("Finished (n)"), and a row whose
+  action is to fold does that (a folder in the Explorer).
 - **A row is the list's row** (`ui/list/list.css` draws its slots in every collection's scope):
   the pill under the pointer, the wash and edge when chosen, the ring inside it, the secondary
   tier at rest. **Each level is a step in** (R129, `space.5` + `space.1`, 14 px at the default

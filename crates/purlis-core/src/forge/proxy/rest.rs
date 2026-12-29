@@ -1337,27 +1337,27 @@ fn check_body(
         .then(|| merge_method_word(body))
         .flatten();
     let mut set_aside = method_word.is_some();
-    let mut texts = body.strings.iter().filter(|text| {
-        let skip = set_aside && Some(text.as_str()) == method_word.as_deref();
-        set_aside &= !skip;
-        !skip
-    });
-    if texts.any(|text| commands::has_merge_command(text))
-        || body
-            .labels
-            .iter()
-            .any(|label| commands::is_merge_label(label) || commands::label_has_control(label))
+    let texts: Vec<&str> = body
+        .strings
+        .iter()
+        .map(String::as_str)
+        .filter(|text| {
+            let skip = set_aside && Some(*text) == method_word.as_deref();
+            set_aside &= !skip;
+            !skip
+        })
+        .collect();
+    if body
+        .labels
+        .iter()
+        .any(|label| commands::is_merge_label(label) || commands::label_has_control(label))
     {
         return Err(Refusal::MergeCommand);
     }
+    if let Some(refused) = commands::refused_on(kind, &texts) {
+        return Err(refused);
+    }
     if kind == Kind::GitLab {
-        if body
-            .strings
-            .iter()
-            .any(|text| commands::has_quick_action(text))
-        {
-            return Err(Refusal::QuickAction);
-        }
         // An issue moved under an epic or a parent lives in a group the chat did not record.
         if body_keys(body).any(|k| GITLAB_PARENT_KEYS.contains(&k.to_ascii_lowercase().as_str())) {
             return Err(Refusal::OtherRepo);

@@ -76,6 +76,8 @@ export function EndingChat({
   smart,
   running = [],
   closing = [],
+  waiting = 0,
+  waitingIfStopped = waiting,
   ownTabs = 0,
   drafts = [],
   fromALink = false,
@@ -99,6 +101,10 @@ export function EndingChat({
   running?: readonly string[];
   /** Its persona chats that have reported and close with it, by name. */
   closing?: readonly string[];
+  /** How many tasks that wait on their requests end with it (#10654), and how many do where the
+   *  chats at work below it are stopped too. */
+  waiting?: number;
+  waitingIfStopped?: number;
   /** How many tasks below the closing session have a tab of their own (#1489): the dialog
    *  says so, since those tabs go with the answer about the tasks. */
   ownTabs?: number;
@@ -119,6 +125,7 @@ export function EndingChat({
 }) {
   // Keep is where it starts: the answer that ends nothing more than was asked for.
   const [stop, setStop] = useState(false);
+  const waitingEnds = stop ? waitingIfStopped : waiting;
   // No answer about the drafts until the person gives one.
   const [drafted, setDrafted] = useState<"" | typeof KEEP_DRAFTS | typeof REVERT_DRAFTS>("");
   const unanswered = drafts.length > 0 && drafted === "";
@@ -194,6 +201,7 @@ export function EndingChat({
       {ownTabs > 0 && <p className="honest">{OWN_TABS_SAYS(ownTabs)}</p>}
       {/* What else this close closes, said before it is answered. */}
       {closing.length > 0 && <p className="honest">{CLOSING_SAYS(closing)}</p>}
+      {waitingEnds > 0 && <p className="honest">{WAITING_SAYS(waitingEnds)}</p>}
       {/* **Asked once, here, with both answers** (`RUNNING_SAYS`): the chats this one asked for
           are not ended by its close unless the person says so. */}
       {running.length > 0 && (
@@ -312,6 +320,13 @@ export function CLOSING_SAYS(closing: readonly string[]): string {
   const count =
     closing.length === 1 ? "1 reported task closes" : `${closing.length} reported tasks close`;
   return `${count} with it, each once its session record is written: ${closing.join(", ")}.`;
+}
+
+/** What a close says of the tasks waiting on their requests that end with it (#10654). */
+export function WAITING_SAYS(waiting: number): string {
+  return waiting === 1
+    ? "1 task waiting on its request closes."
+    : `${waiting} tasks waiting on their requests close.`;
 }
 
 /** What **Smart close** does, said beside Close's cost when it is offered. */
