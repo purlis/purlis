@@ -1,0 +1,126 @@
+// PROTOTYPE (#10909), throwaway: never merged. The page's one bar: the open questions and nothing else,
+// what is decided with the way to each, things to try, and which build this is.
+import { useEffect, useRef, useState } from "react";
+import type { Look } from "../calm/themes";
+import { SCENES } from "../scenes";
+import type { Size } from "../world";
+import { frontOf, get, panesOf, set, tabOf, wsOf } from "../whole/store";
+import { CHOICES, type Choices } from "../whole/versions";
+import { add, make } from "../notices/queue";
+import { put as putSettings, useSettings, type Speed } from "../settings/state";
+import { DECIDED } from "./decided";
+
+declare const __ONE_BUILD__: { n: number; at: string };
+
+/** Asked of the maintainer, with what there is to look at. An answer has a letter; the first is the one I
+ *  recommend. Until its versions come from the chat that draws them, a question says so. */
+const QUESTIONS: { key: string; asks: string }[] = [
+  { key: "work", asks: "Which sign says a chat is working?" },
+  { key: "join", asks: "How does a tab join its content?" },
+  { key: "shape", asks: "Which shape has the ask card?" },
+];
+const answersTo = (key: string): [string, string][] => {
+  const known = (CHOICES as Record<string, { options: Record<string, string> }>)[key];
+  return known ? Object.entries(known.options).filter(([, says]) => /^[ABC] /.test(says)) : [];
+};
+
+type Props = {
+  look: Look; onLook: (to: Look) => void; choices: Choices; onChoice: (key: keyof Choices, to: string) => void; onScene: (size: Size) => void;
+};
+export function Bar(props: Props) {
+  const [open, setOpen] = useState<"decided" | "try" | null>(null);
+  const [small, setSmall] = useState<[number, number] | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open === null) return undefined;
+    const press = (event: PointerEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(null); };
+    addEventListener("pointerdown", press, true);
+    return () => removeEventListener("pointerdown", press, true);
+  }, [open]);
+  const turn = (one: "decided" | "try") => setOpen(open === one ? null : one);
+  return (
+    <aside ref={box} className="one-bar" aria-label="Prototype: not part of purlis" onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); box.current?.querySelector<HTMLElement>("[aria-expanded=true]")?.focus(); setOpen(null); } }}>
+      <Questions {...props} />
+      <span className="one-gap" />
+      <button type="button" aria-expanded={open === "decided"} onClick={() => turn("decided")}>What is decided</button>
+      <button type="button" aria-expanded={open === "try"} onClick={() => turn("try")}>Try</button>
+      <span className="one-build">Build {__ONE_BUILD__.n}, {__ONE_BUILD__.at}</span>
+      {open === "decided" && (
+        <div className="one-panel one-decided" role="region" aria-label="What is decided" tabIndex={0}>
+          <p>Nothing here is a switch any more. Where the page differs from a line, the line is right.</p>
+          {DECIDED.map((group) => (
+            <section key={group.title}>
+              <h2>{group.title}</h2>
+              <ul>{group.lines.map((one) => <li key={one.says}><span>{one.says}</span>{one.show && <button type="button" aria-label={`Show me: ${one.says}`} onClick={() => { setOpen(null); one.show!(); }}>Show me</button>}</li>)}</ul>
+            </section>
+          ))}
+        </div>
+      )}
+      {open === "try" && <Try {...props} done={() => setOpen(null)} onSmall={setSmall} />}
+      {small && (
+        <div className="one-small" role="dialog" aria-label="A small window">
+          <div><button type="button" autoFocus onClick={() => setSmall(null)}>Close the small window</button></div>
+          <iframe title="The same page in a small window" width={small[0]} height={small[1]} src={`${location.href.split("?")[0]}?bar=off&theme=${props.look}`} />
+        </div>
+      )}
+    </aside>
+  );
+}
+function Questions({ choices, onChoice }: Props) {
+  const [at, setAt] = useState(0);
+  const { key, asks } = QUESTIONS[at];
+  const answers = answersTo(key);
+  return (
+    <>
+      <button type="button" title="The next question" onClick={() => setAt((at + 1) % QUESTIONS.length)}>Question {at + 1} of {QUESTIONS.length} ›</button>
+      <span><b>{asks}</b></span>
+      {answers.length === 0 ? <span>Its three versions are being drawn.</span> : answers.map(([value, says]) => (
+        <button key={value} type="button" aria-pressed={choices[key as keyof Choices] === value} onClick={() => onChoice(key as keyof Choices, value)}>{says}</button>
+      ))}
+    </>
+  );
+}
+
+const LOOKS: [Look, string][] = [["dark", "Dark"], ["light", "Light"], ["dark-high-contrast", "Dark, high contrast"], ["light-high-contrast", "Light, high contrast"], ["custom", "A theme of one's own"]];
+const SPEEDS: [Speed, string][] = [["now", "at once"], ["slow", "in 1.5 s"], ["long", "in 14 s"], ["refused", "the next one is refused"]];
+/** A chat that is not in view, so what it asks is seen in Asks and in the hand alone. */
+const hidden = () => Object.values(get().chats).find((one) => one.project === get().project && one.ws !== wsOf(get()))?.id ?? frontOf(get())!;
+function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => void; onSmall: (to: [number, number]) => void }) {
+  const { speed } = useSettings();
+  // The menu goes first, so what comes is seen.
+  const after = (act: () => void) => () => { done(); setTimeout(act, 250); };
+  const come = (card: string, to?: string) => after(() => { const id = to ?? frontOf(get()); if (id) add(make(card, id)); });
+  const fails = after(() => {
+    const tab = tabOf(get());
+    if (!tab) return;
+    const id = panesOf(tab.tree).at(-1)!;
+    add(make("stopped", id));
+    set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "failed", doing: "Its session host went away" } } }));
+  });
+  return (
+    <div className="one-panel one-try" role="group" aria-label="Try">
+      <h2>Something happens</h2>
+      <button type="button" onClick={come("question")}>An ask arrives, in the pane in front</button>
+      <button type="button" onClick={after(() => add(make("reach", hidden())))}>An ask arrives elsewhere, with 60 seconds</button>
+      <button type="button" onClick={come("ci6")}>A push of six CI files</button>
+      <button type="button" onClick={come("slow")}>A slow push, 20 seconds</button>
+      <button type="button" onClick={after(() => { const ids = [frontOf(get())!, hidden()]; for (let at = 0; at < 10; at++) add(make(["question", "reach", "permission", "login", "question"][at % 5], ids[at % 2])); })}>Ten asks at once</button>
+      <button type="button" onClick={fails}>A chat fails</button>
+      <h2>How much there is</h2>
+      <div>
+        <button type="button" onClick={after(() => onScene({ ...SCENES.busy.size, roots: 12, projects: 15 }))}>Many chats</button>
+        <button type="button" onClick={after(() => onScene(SCENES.busy.size))}>As at first</button>
+        <button type="button" onClick={after(() => onScene(SCENES.calm.size))}>A few</button>
+        <button type="button" onClick={after(() => onScene(SCENES.empty.size))}>None</button>
+      </div>
+      <h2>The window</h2>
+      <div>
+        <button type="button" onClick={() => { done(); onSmall([1024, 640]); }}>Small, 1024 × 640</button>
+        <button type="button" onClick={() => { done(); onSmall([760, 560]); }}>Very small, 760 × 560</button>
+      </div>
+      <div>{LOOKS.map(([one, says]) => <button key={one} type="button" aria-pressed={look === one} onClick={() => onLook(one)}>{says}</button>)}</div>
+      <h2>A save in Settings is done</h2>
+      <div>{SPEEDS.map(([one, says]) => <button key={one} type="button" aria-pressed={speed === one} onClick={() => putSettings({ speed: one })}>{says}</button>)}</div>
+    </div>
+  );
+}

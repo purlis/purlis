@@ -82,10 +82,13 @@ export async function save(one: Save): Promise<boolean> {
   const live = () => tokens[id] === mine;
   put((s) => ({ ...partOf(next, s), work: { ...s.work, [id]: { at: Date.now(), shown: false, long: false } }, refused: without(s.refused, id), again: without(s.again, id), undo: s.undo?.id === id ? null : s.undo }));
   const speed = state.speed;
+  const from = Date.now();
   const mark = setTimeout(() => live() && put((s) => ({ work: { ...s.work, [id]: { ...s.work[id], shown: true } }, said: "Saving" })), 150);
   const long = setTimeout(() => live() && put((s) => ({ work: { ...s.work, [id]: { ...s.work[id], long: true } }, said: "Still saving" })), 10_000);
-  // A mark that showed stays 300 ms, so it is never a flash.
   await new Promise((done) => setTimeout(done, speed === "refused" ? 500 : WAIT[speed]));
+  // A sign that was shown stays at least a second (decided).
+  const shown = Date.now() - from - 150;
+  if (shown > 0 && shown < 1000) await new Promise((done) => setTimeout(done, 1000 - shown));
   clearTimeout(mark);
   clearTimeout(long);
   if (!live()) return false;

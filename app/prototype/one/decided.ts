@@ -1,0 +1,75 @@
+// PROTOTYPE (#10909), throwaway: never merged. What the maintainer has decided, in plain words, each with
+// the way to it. The list is `work/world-class-ui/decided.md`'s; where the two differ, that file is right.
+import { frontOf, get, set, showEnd } from "../whole/store";
+import { openAsks } from "../notices/Hand";
+import { add, make, put, q } from "../notices/queue";
+import { put as putSettings } from "../settings/state";
+import { openSettings } from "./joint";
+
+/** A frame round the first of these that is in sight, once it is there. */
+export function point(...css: string[]) {
+  let tries = 0;
+  const go = () => {
+    const found = css.map((one) => [...document.querySelectorAll<HTMLElement>(one)].find((el) => el.getBoundingClientRect().width > 0)).find(Boolean);
+    if (!found) { if (++tries < 20) setTimeout(go, 100); return; }
+    found.scrollIntoView({ block: "nearest" });
+    const at = found.getBoundingClientRect();
+    const frame = document.createElement("div");
+    frame.className = "one-point";
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = `left:${at.left - 5}px;top:${at.top - 5}px;width:${at.width + 4}px;height:${at.height + 4}px`;
+    document.querySelectorAll(".one-point").forEach((one) => one.remove());
+    document.body.append(frame);
+    setTimeout(() => frame.remove(), 3300);
+  };
+  setTimeout(go, 250);
+}
+const work = () => putSettings({ open: false });
+const at = (...css: string[]) => () => { work(); point(...css); };
+const view = (side: "left" | "right", id: string, ...css: string[]) => () => { work(); showEnd(side, id); point(...css); };
+const inSettings = (page: string, ...css: string[]) => () => { openSettings(page); point(...css); };
+/** Brings one of the kind into the pane in front, unless it is there. */
+const ask = (card: string, ...css: string[]) => () => {
+  work();
+  const id = frontOf(get());
+  put({ folded: [] });
+  if (id && !q().asks.some((one) => one.chat === id && one.id.startsWith(card))) add(make(card, id));
+  point(...css);
+};
+
+export type Line = { says: string; show?: () => void };
+export const DECIDED: { title: string; lines: Line[] }[] = [
+  { title: "The window", lines: [
+    { says: "One frame round the work, and one line between two panes.", show: at(".w-panes") },
+    { says: "One bar for projects and views.", show: at(".w-joined") },
+    { says: "The head of Chats is one line. Find comes when it is pressed.", show: view("left", "chats", '[data-view="chats"] .w-head') },
+    { says: "A side column has two parts. The second takes the lower third, and folds to its title when there is no room.", show: view("left", "repos", ".w-side .w-shelf") },
+    { says: "Icons stand at the end of the bar where their view opens. One line runs over the lower part and its icons.", show: at('.w-joined .w-end[data-part="low"]') },
+    { says: "A pane's head says the chat's name and what it does. Its buttons are in the pane in front, and on hover in the others.", show: at(".w-pane[data-front] .w-pane-head") },
+    { says: "The accent is the workspace's colour.", show: at(".w-ws[aria-current]") },
+    { says: "What is selected is a piece of the pane. Rows are 36 px, persona squares 16 px.", show: view("left", "chats", '[data-view="chats"] [aria-current="true"]', '[data-view="chats"] [role="row"]') },
+    { says: "Nothing opens by hover. A cut name is shown whole on its own row after a rest.", show: view("left", "chats", '[data-view="chats"] [role="row"]') },
+    { says: "A chat's state stands beside its letters, never over them.", show: view("left", "chats", '[data-view="chats"] .calm-mark') },
+  ] },
+  { title: "Icons", lines: [
+    { says: "The hand is Asks, and it says 9+ at most.", show: at(".w-hand") },
+    { says: "The bell is Notices, and nothing else.", show: view("right", "notices", '[data-view-icon="notices"]') },
+    { says: "The clock running back is the Log. It was called Updates.", show: view("right", "updates", '[data-view-icon="updates"]') },
+  ] },
+  { title: "Asks and notices", lines: [
+    { says: "The hand hops three times when something new needs you, then is still and lit.", show: () => { work(); add(make("question", frontOf(get()) ?? null)); put({ hops: q().hops + 1 }); point(".w-hand"); } },
+    { says: "Three views: Asks, Log and Notices.", show: () => { work(); openAsks("project"); point('[aria-label="Right views"] .w-end') } },
+    { says: "An ask floats over its own pane as one line.", show: ask("question", ".n-line") },
+    { says: "A push takes two presses: see the changes, then push.", show: ask("ci6", ".n-line") },
+    { says: "What is urgent and the first three asks are open. The rest are rows.", show: () => { work(); openAsks("project"); point('[data-view="asks"] .n-asks') } },
+    { says: "A busy sign that was shown stays at least a second." },
+  ] },
+  { title: "Settings", lines: [
+    { says: "The whole look of version C.", show: inSettings("project.general", ".sf-page .sf-group") },
+    { says: "You, Project and Workspace come first, and the filter is inside the search field.", show: inSettings("project.general", ".sf-side") },
+  ] },
+  { title: "Themes", lines: [
+    { says: "A theme made on Purlis Classic keeps what it names, and takes the new shapes." },
+  ] },
+];
+void set;

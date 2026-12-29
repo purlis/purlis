@@ -8,6 +8,8 @@ import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { switches } from "./switches";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
 
+/** The least a busy sign stays, once it has been shown. */
+export const LEAST = 1000;
 export const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 let made = 0;
 export function make(card: string, chat: string | null, project = 0, since = Date.now()): Ask {
@@ -65,7 +67,7 @@ onWindow(() => {
   if (state.asks.some((one) => !left.has(one.id))) put((was) => ({ asks: was.asks.filter((one) => left.has(one.id)) }));
 });
 export const clear = () => put({ ...NONE, asks: [] });
-const listen = (one: () => void) => (heard.add(one), () => void heard.delete(one));
+export const listen = (one: () => void) => (heard.add(one), () => void heard.delete(one));
 export const useQ = () => useSyncExternalStore(listen, q);
 
 /** Under five minutes: it stands on top, whatever scope is open. */
@@ -111,6 +113,7 @@ export function fill(n: number) {
 let heldUntil = 0;
 export const hold = () => { heldUntil = performance.now() + 400; };
 export const tooSoon = () => performance.now() < heldUntil;
+/** For a page that starts again: nothing waits, and nothing is told. */
 const without = <T,>(all: Record<string, T>, id: string) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
 
 /** One press of one ask. `job` resolves with why it was refused, or nothing. */
@@ -120,9 +123,9 @@ export async function act(ask: Ask, name: string, working: string, done: string 
   put((was) => ({ presses: was.presses + 1, works: { ...was.works, [ask.id]: { act: name, working, since, ...more } }, troubles: without(was.troubles, ask.id) }));
   let why: string | void;
   try { why = await job(); } catch (error) { why = String(error); }
-  // A mark that came stays 300 ms; a yes that went through is never held back.
+  // A sign that was shown stays at least a second (decided), whatever the answer.
   const shown = performance.now() - since - Number(switches.after);
-  if (why && shown > 0 && shown < 300) await wait(300 - shown);
+  if (shown > 0 && shown < LEAST) await wait(LEAST - shown);
   if (why) {
     const says = why;
     return put((was) => ({ works: without(was.works, ask.id), troubles: { ...was.troubles, [ask.id]: says }, said: `${ask.short}: ${says.replaceAll("`", "")}` }));

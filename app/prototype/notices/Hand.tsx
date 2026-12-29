@@ -2,8 +2,8 @@
 import { useEffect, useRef, type ComponentPropsWithRef } from "react";
 import { Hand } from "lucide-react";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
-import { get, set, wsOf } from "../whole/store";
-import { useAll } from "../whole/ui";
+import { ends, get, set, showEnd, wsOf } from "../whole/store";
+import { useAll, useLook } from "../whole/ui";
 import { reduced } from "./Act";
 import { firstOf, goBack, keyTo } from "./place";
 import { hold, inOrder, inScope, narrowest, put, q, urgent, useQ } from "./queue";
@@ -46,7 +46,8 @@ export function HandButton({ n, mode, beat, quiet, nine, ref, ...rest }: Compone
 export function openAsks(scope = narrowest(), own?: string) {
   hold();
   const s = get();
-  if (s.right.low !== "asks") set({ right: { ...s.right, top: "asks" } });
+  if (ends.on) showEnd("right", "asks");
+  else if (s.right.low !== "asks") set({ right: { ...s.right, top: "asks" } });
   put({ scope });
   keyTo(() => {
     const column = document.querySelector('[aria-label="Attention"] .n-asks');
@@ -70,6 +71,7 @@ addEventListener("keydown", (event) => {
 }, true);
 export function TheHand() {
   const s = useAll();
+  const { choices } = useLook();
   const all = useQ();
   const mine = inScope(all.asks, s, "project");
   const far = all.asks.length - mine.length;
@@ -78,7 +80,8 @@ export function TheHand() {
   const list = [...by].sort(([a, n], [b, m]) => Number(b === wsOf(s)) - Number(a === wsOf(s)) || m - n);
   const n = mine.length;
   const soon = mine.find((one) => urgent(one));
-  const tip = n === 0 ? (far > 0 ? `Nothing here. ${far} in other projects` : "Nothing needs you") : (
+  // Nothing opens by hover (#10903): the hand's tooltip is its name and its key.
+  const tip = choices.card === "ask" ? "Asks, ⌘⇧I" : n === 0 ? (far > 0 ? `Nothing here. ${far} in other projects` : "Nothing needs you") : (
     <span className="w-hand-tip">
       {list.map(([ws, many]) => <span key={ws}><span>{ws}</span><span>{many}</span></span>)}
       {soon && <span><span>{soon.short}</span><Left until={soon.until!} /></span>}
@@ -89,7 +92,7 @@ export function TheHand() {
   const says = n === 0 ? `Nothing needs you here${far > 0 ? `, ${far} in other projects` : ""}, open Asks` : `${n} need you, open Asks${s.quiet ? ". Quiet is on" : ""}`;
   return (
     <Tooltip tip={tip}>
-      <HandButton n={n} mode={switches.hand} beat={q().hops} quiet={s.quiet} aria-label={says} onClick={() => openAsks()} nine={switches.count === "nine"} />
+      <HandButton n={n} mode={switches.hand} beat={q().hops} quiet={s.quiet} aria-label={says} onClick={() => openAsks()} nine={choices.count === "nine" || switches.count === "nine"} />
     </Tooltip>
   );
 }

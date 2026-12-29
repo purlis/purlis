@@ -29,6 +29,7 @@ export function useViewKeys(on: boolean) {
 /** What the icon says of its part: open, put away (a press brings it back), or another view. */
 const litOf = (side: Side, part: Part, id: string, tall: boolean) => {
   const s = get();
+  if (s.covered) return undefined;
   if (part === "up" ? s[side].top !== id : s[side].low !== id) return undefined;
   if (s.shut[side]) return "away";
   return part === "up" || lowOpen(s, side, tall) ? "open" : "away";
@@ -82,7 +83,7 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
   const may = part === "low" || mine.length > 1;
   const moving = more.find((one) => litOf(side, part, one.id, tall));
   return (
-    <div className="w-end" data-part={part} data-open={(part === "low" && !s.shut[side] && s[side].low !== null && (lowOpen(s, side, tall) ? "full" : "line")) || undefined} role="group" aria-label={part === "up" ? "Upper part" : "Lower part"}>
+    <div className="w-end" data-part={part} data-open={(part === "low" && !s.covered && !s.shut[side] && s[side].low !== null && (lowOpen(s, side, tall) ? "full" : "line")) || undefined} role="group" aria-label={part === "up" ? "Upper part" : "Lower part"} style={part === "low" ? { "--low": s.low[side] } as CSSProperties : undefined}>
       {mine.filter((one) => !one.more).map((one) => {
         const lit = litOf(side, part, one.id, tall);
         const key = KEYS[one.id]?.[0];

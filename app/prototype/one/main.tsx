@@ -1,0 +1,138 @@
+// PROTOTYPE (#10909), throwaway: never merged. The one page: the window's mix (#10905), the asks, notices
+// and busy buttons (#10907) and Settings C (#10906), as one window. README.md says what was double.
+// `one.html?theme=light&scene=busy&settings=project.sandbox&bar=off`.
+import "../../.storybook/handed";
+import "../../src/styles.css";
+import "../calm/calm.css";
+import "../whole/whole.css";
+import "../whole/two.css";
+import "../whole/pick.css";
+import "../notices/notices.css";
+import "../settings/settings.css";
+import "../settings/places.css";
+import "../settings/two/two.css";
+import "./one.css";
+import { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import faces from "virtual:purlis-faces";
+import { Settings as Gear } from "lucide-react";
+import { drawIn, drawPerson, facesLoaded, fetchFacesWith, NO_PERSON } from "../../src/theme/theme";
+import { Button } from "../../src/ui/button/Button";
+import { lookOf, setCalm, themeOf, type Look as Drawn } from "../calm/themes";
+import { SCENES } from "../scenes";
+import { get, set, say } from "../whole/store";
+import { bridgeTips } from "../whole/tips";
+import { Shell } from "../whole/Shell";
+import { Work } from "../whole/Work";
+import { Icon, Look, Slot, useAll } from "../whole/ui";
+import { choicesOf, type Choices } from "../whole/versions";
+import { TheHand, openAsks, turnAsks } from "../notices/Hand";
+import { Announcer, Asks } from "../notices/Inbox";
+import { Pane } from "../notices/Panes";
+import { Changes } from "../notices/Card";
+import { goBack, keyTo } from "../notices/place";
+import { add, make, put, q, useQ } from "../notices/queue";
+import { switches } from "../notices/switches";
+import { terms, type Program } from "../notices/Term";
+import { Drawn as DrawnAs } from "../settings/parts";
+import { Round } from "../settings/two/Round";
+import { now, put as putSettings, useSettings } from "../settings/state";
+import { choicesOf as settingsChoices } from "../settings/versions";
+import { joined, openSettings, start, turnSettings } from "./joint";
+import { Bar } from "./Bar";
+
+fetchFacesWith(async (asset) => {
+  const text = (faces as Record<string, string | undefined>)[asset];
+  return text === undefined ? undefined : Uint8Array.from(atob(text), (one) => one.charCodeAt(0)).buffer;
+});
+const asked = new URLSearchParams(location.search);
+Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
+Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted", round: "two", press: switches.press });
+Object.assign(globalThis, { purlisTipClose: 16 });
+switches.count = "nine";
+switches.card = "ci6";
+bridgeTips();
+start(SCENES[asked.get("scene") ?? "busy"]?.size);
+joined();
+if (asked.has("settings")) openSettings(asked.get("settings")!);
+
+function lay(look: Drawn) {
+  delete document.documentElement.dataset.contrast;
+  drawIn(themeOf(look));
+  setCalm(true, look);
+  drawPerson({ ...NO_PERSON, density: "comfortable" });
+}
+lay(lookOf(asked.get("theme")));
+
+/** Not saved is an ask, so the hand counts it: these words are its way there. */
+function Saved() {
+  const s = useAll();
+  const stuck = useQ().asks.find((one) => one.kind === "save" && one.project === s.project);
+  if (stuck) {
+    const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
+    return <Button variant="ghost" onPress={go}><span className="w-unsaved" data-quiet="">Not saved</span></Button>;
+  }
+  return <span className="w-saved">Saved</span>;
+}
+const GearButton = () => { const { open } = useSettings(); return <Icon aria-label="Settings" tooltip="⌘," aria-pressed={open} icon={<Gear aria-hidden="true" />} onPress={turnSettings} />; };
+
+/** Each pane keeps the program it opened with. */
+const opened = new Map<string, Program>();
+const PROGRAMS: Program[] = ["talk", "talk", "talk", "shell"];
+const paneIn = (id: string) => {
+  if (!opened.has(id)) opened.set(id, id.includes("new") ? "fresh" : q().asks.some((one) => one.chat === id && one.inTerminal) ? "prompt" : PROGRAMS[Number(id.split(":")[1]) % 4]);
+  return <Pane key={id} id={id} program={opened.get(id)!} />;
+};
+/** The work, and over it the changes of a push. The terminals stay where they are under them. */
+function Main() {
+  const all = useQ();
+  const { open } = useSettings();
+  const showing = all.shows && all.asks.find((one) => one.id === all.shows!.ask);
+  const shown = showing != null;
+  useEffect(() => {
+    if (!shown) return undefined;
+    return () => { setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      const next = document.querySelector<HTMLElement>('[data-view="asks"] .n-asks [data-ask]');
+      if (next) keyTo(() => next.matches("button") ? next : next.querySelector<HTMLElement>("[data-no], [data-choices] button, .w-answers button:not([data-yes])")); else goBack();
+    }, 60); };
+  }, [shown]);
+  // The window under Settings takes no press and no key; its title bar and rail go on.
+  useEffect(() => {
+    const under = [...document.querySelectorAll<HTMLElement>(".w-body > :not(.w-joined)")];
+    for (const one of under) one.inert = open;
+  });
+  return (
+    <div className="n-stage">
+      <div className="n-under" inert={shown}><Work /></div>
+      {showing && <div className="n-over-work"><Changes key={showing.id} ask={showing} /></div>}
+    </div>
+  );
+}
+const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchParams()) };
+const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
+
+function App() {
+  const [look, setLook] = useState<Drawn>(() => lookOf(asked.get("theme")));
+  const [choices, setChoices] = useState<Choices>(() => choicesOf("m"));
+  const [run, setRun] = useState(0);
+  return (
+    <Look.Provider value={{ theme: themeOf(look), choices, two: true }}>
+      <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: turnAsks }}>
+        <Shell key={run} />
+        <Announcer />
+      </Slot.Provider>
+      {asked.get("bar") !== "off" && (
+        <Bar
+          look={look} onLook={(next) => { lay(next); setLook(next); }}
+          choices={choices} onChoice={(key, value) => setChoices({ ...choices, [key]: value } as Choices)}
+          onScene={(size) => { opened.clear(); start(size); setRun(run + 1); }}
+        />
+      )}
+    </Look.Provider>
+  );
+}
+await facesLoaded().catch(() => undefined);
+createRoot(document.getElementById("root")!).render(<App />);
+/** For the page's own scripts. */
+Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, terms, say }, settings: { now, put: putSettings }, one: { start, openSettings } });

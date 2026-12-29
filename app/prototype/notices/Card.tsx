@@ -193,6 +193,7 @@ export function AskCard({ ask, from, close, last }: CardProps) {
                 ? <Button data-yes="" variant={weight(yes.variant)} onPress={() => { if (tooSoon()) return; hold(); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                 : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
+              {ask.go && <Button variant="ghost" onPress={ask.go.act}>{ask.go.says}</Button>}
               {ask.more && (
                 <MenuTrigger>
                   <Button>Other…</Button>

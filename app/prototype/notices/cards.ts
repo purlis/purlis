@@ -59,6 +59,8 @@ export type Ask = {
   long?: boolean;
   /** The terminal shows it already: no floating line, by the decision. */
   inTerminal?: boolean;
+  /** Where else it stands, and the way there. */
+  go?: { says: string; act: () => void };
   /** Its button leads to a row of Settings. */
   settings?: boolean;
 };

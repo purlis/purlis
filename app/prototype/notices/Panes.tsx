@@ -3,13 +3,15 @@
 // changes for it, what it asks is whole, and it gives way to the cursor.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, Clock, Hand, ShieldOff, X } from "lucide-react";
+import { Clock, Hand, ShieldOff, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
+import { focusPane, frontOf, say, set, tabOf, toTerminal, wsOf } from "../whole/store";
 import { PaneButtons, RefusedSplit } from "../whole/Work";
-import { NoSandbox } from "../whole/two";
+import { Held, HeldLines, NoSandbox } from "../whole/two";
+import { details } from "../whole/quiet";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase } from "./Act";
 import { AskList } from "./AskList";
@@ -40,7 +42,8 @@ function typedRows(id: string, body: HTMLElement) {
 
 export function Pane({ id, program }: { id: string; program: Program }) {
   const s = useAll();
-  const { theme } = useLook();
+  const { theme, choices } = useLook();
+  const [holding, setHolding] = useState(false);
   const all = useQ();
   const chat = s.chats[id];
   const front = frontOf(s) === id;
@@ -70,7 +73,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     if (!typed || at === "bell") return false;
     const high = (line.current?.offsetHeight ?? 32) + 4;
     const pane = body.current!.parentElement!.getBoundingClientRect();
-    const top = at === "high" ? pane.top + 37 : pane.bottom - (pane.width < 460 ? 26 : 2) - high;
+    const top = at === "high" ? body.current!.getBoundingClientRect().top + 1 : pane.bottom - (pane.width < 460 ? 26 : 2) - high;
     return typed.top < top + high && typed.bottom > top;
   }, [id]);
   /** The end the switch asks for, unless the cursor is there. Read back or selecting: the bell. */
@@ -120,22 +123,26 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   return (
     <section className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
       <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
-        <Mark who={chat.who} state={chat.state} theme={theme} />
+        {choices.card === "ask"
+          ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip>
+          : <Mark who={chat.who} state={chat.state} theme={theme} />}
         {head ? (
           <span className="n-asked-head" role="group" aria-label={`Asked in ${chat.name}`}>
             <LineSays ask={first!} work={work} trouble={trouble} />
             <Count ask={first!} work={work} more={told.length - 1} />
             <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>Answer</Button>
           </span>
-        ) : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span></span>}
+        ) : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>}
+        {!head && front && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
-          <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Bell aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
+          <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Hand aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
         )}
         {tabOf(s) && <PaneButtons id={id} always={front} />}
       </header>
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
       <div ref={body} className="n-term-box"><Term id={id} name={chat.name} program={program} theme={theme} front={front} /></div>
+      {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {mode === "float" && shown && (place === "high" || place === "low") && !card && (
         <div
@@ -158,7 +165,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       )}
       <footer className="w-foot">
         {chat.open && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
+        {choices.card === "ask" && chat.ws !== wsOf(s) && <span>{chat.ws}</span>}
         {result && <Result />}
+        {choices.card === "ask" && <><span className="w-space" />{chat.context >= 75 && <span>Context {chat.context}% full</span>}</>}
       </footer>
     </section>
   );

@@ -128,13 +128,17 @@
 .w-window .w-who:active .calm-who { filter: brightness(0.85); }
 
 /* ---- A column in two parts (`ends.tsx`) ----------------------------------------------------------------
-   The lower part is a shelf: one ground under it and under its icons, out to the window's edge. */
-.w-window { --shelf: color-mix(in srgb, var(--text-primary) 5%, var(--desk)); --shelf-edge: var(--border-subtle); }
-[data-contrast="more"] .w-window { --shelf: color-mix(in srgb, var(--text-primary) 11%, var(--desk)); --shelf-edge: var(--edge-front); }
+   One ground. One line stands above the lower part and runs on through the rail at the same height,
+   and the lower icons begin right under it. Too little room under it: they keep theirs, and the line
+   in the rail alone stands higher. The 6 px are the rail's own padding, which its share leaves out. */
+.w-window { --shelf: transparent; --shelf-edge: var(--border-subtle); }
+[data-contrast="more"] .w-window { --shelf-edge: var(--edge-front); }
 .w-bar:has(> .w-end) { padding-block: 6px 0; min-block-size: 0; }
 .w-end { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; align-self: stretch; box-sizing: border-box; }
 .w-end[data-part="low"] { padding-block: 6px 8px; border-block-start: 1px solid transparent; }
-.w-end[data-part="low"][data-open] { background: var(--shelf); border-color: var(--shelf-edge); }
+.w-end[data-part="low"][data-open] { border-color: var(--shelf-edge); }
+.w-bar > .w-end[data-part="low"][data-open="full"] { flex: 0 1 calc((100% + 6px) * var(--low)); min-block-size: max-content; }
+.w-bar > .w-end[data-part="low"][data-open="line"] { min-block-size: 37px; }
 .w-end[data-part="low"]:empty { padding: 0; }
 .w-shelf { flex: none; position: relative; display: flex; flex-direction: column; min-block-size: 0; box-sizing: border-box; background: var(--shelf); border-block-start: 1px solid var(--shelf-edge); }
 .w-shelf[data-open] > .w-view { background: transparent; border-radius: 0; }

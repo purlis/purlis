@@ -60,6 +60,7 @@ export function Shell() {
         <SideColumn side="right" tall={tall} />
         <nav className="w-bar" aria-label="Right views"><ViewIcons side="right" tall={tall} /></nav>
       </div>
+      {slot.over}
       <StatusBar />
       {s.palette && <Palette />}
       {two && (choices.card === "hover" ? <ChatCards /> : <Details />)}
@@ -163,6 +164,7 @@ function TitleBar() {
           <Hand aria-hidden="true" />{n > 0 && <span>{choices.count === "true" ? upTo99(n) : nine(n)}</span>}
         </button>
       </Tooltip>}
+      {slot.gear}
     </header>
   );
 }

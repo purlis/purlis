@@ -313,11 +313,13 @@ export const toggleEnd = (side: Side) => {
 /** A view in its own part, open. */
 export function showEnd(side: Side, id: string) {
   const low = state.lows[side].includes(id);
-  set({ [side]: { ...state[side], [low ? "low" : "top"]: id }, shut: { ...state.shut, [side]: false }, ...(low ? setHand(side, true) : {}), ...(side === "left" && id !== "explorer" && !low ? { branch: null } : {}) } as Partial<S>);
+  set({ covered: false, [side]: { ...state[side], [low ? "low" : "top"]: id }, shut: { ...state.shut, [side]: false }, ...(low ? setHand(side, true) : {}), ...(side === "left" && id !== "explorer" && !low ? { branch: null } : {}) } as Partial<S>);
 }
 /** A press on an icon: its part shows it. On the lit one: the lower part folds, the upper takes the column away. */
 export function pressEnd(side: Side, id: string) {
   const low = state.lows[side].includes(id);
+  // Under a page that covers the work a press brings the view back, and never puts it away.
+  if (state.covered) return showEnd(side, id);
   if (!state.shut[side] && !low && state[side].top === id) return set({ shut: { ...state.shut, [side]: true } });
   if (!state.shut[side] && low && state[side].low === id && lowOpen(state, side)) return set(setHand(side, false));
   showEnd(side, id);

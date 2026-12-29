@@ -7,6 +7,8 @@ import "@xterm/xterm/css/xterm.css";
 import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme/theme";
 import { ours } from "./place";
 import { typed } from "./queue";
+import { screenFor } from "../whole/data";
+import { get } from "../whole/store";
 
 /** Each pane's terminal by its chat, for what the floating line has to know of it. */
 export const terms = new Map<string, Terminal>();
@@ -34,7 +36,7 @@ const TALK = [
 ];
 const ruled = (cols: number) => dim("─".repeat(cols));
 
-export type Program = "editor" | "diff" | "prompt" | "fresh" | "shell";
+export type Program = "editor" | "diff" | "prompt" | "fresh" | "shell" | "talk";
 /** The whole screen for this size, and where the cursor is left. */
 function page(program: Program, cols: number, rows: number): string {
   const cut = (text: string) => (text.length > cols ? `${text.slice(0, cols - 1)}…` : text);
@@ -94,7 +96,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (now === drawn) return;
       drawn = now;
       // In the stream, not `reset()`: a page still being read would be drawn after that.
-      pane.write(`\x1bc${page(program, pane.cols, pane.rows)}`);
+      pane.write(`\x1bc${program === "talk" ? screenFor(get().chats[id]) : page(program, pane.cols, pane.rows)}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();

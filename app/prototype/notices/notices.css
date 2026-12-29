@@ -165,7 +165,8 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-term { flex: 1 1 0; min-inline-size: 0; overflow: hidden; }
 .n-term .xterm { cursor: text; }
 .n-term .xterm-viewport { background: transparent !important; }
-.n-line { position: absolute; z-index: 2; inset: 37px 8px auto auto; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; inline-size: max-content; max-inline-size: min(320px, calc(100% - 16px)); min-block-size: 32px; padding: 4px 4px 4px 10px; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-drop 150ms ease-out; }
+.w-window[data-says="doing"] .w-pane { --head-high: 45px; }
+.n-line { position: absolute; z-index: 2; inset: var(--head-high, 37px) 8px auto auto; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; inline-size: max-content; max-inline-size: min(320px, calc(100% - 16px)); min-block-size: 32px; padding: 4px 4px 4px 10px; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-drop 150ms ease-out; }
 /* Low, over the pane's foot, where a wide pane has nothing; a narrow one says "No sandbox" there. */
 .n-line[data-at="low"] { inset-block: auto 4px; animation-name: w-rise; }
 @container (width < 460px) { .n-line[data-at="low"] { inset-block-end: 26px; } }

@@ -3,12 +3,10 @@
 // one cell, and the mark stands in the room before them.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "../../src/ui/button/Button";
-import { act, put, useQ, wait, type Ask } from "./queue";
+import { act, LEAST, put, useQ, wait, type Ask } from "./queue";
 export { wait };
 import { switches } from "./switches";
 
-/** A mark that came stays at least this long. The answer itself is never held back. */
-const LEAST = 300;
 /** One card, dialog or foot: while one of its buttons works, the others are off. */
 const Together = createContext<{ busy: boolean; set: (on: boolean) => void }>({ busy: false, set: () => undefined });
 export function OneAtATime({ children }: { children: ReactNode }) {
