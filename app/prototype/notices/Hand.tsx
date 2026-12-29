@@ -1,0 +1,70 @@
+// PROTOTYPE (#10907), throwaway: never merged. The one signal: a hand in the title bar.
+import { useEffect, useRef } from "react";
+import { Hand } from "lucide-react";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
+import { set, wsOf } from "../whole/store";
+import { useAll } from "../whole/ui";
+import { reduced } from "./Act";
+import { inScope, narrowest, put, q, useQ } from "./queue";
+import { switches } from "./switches";
+
+/** Three small hops, 900 ms: the hand moves, its ground and number stay. */
+const HOPS: Keyframe[] = [
+  { transform: "none" }, { transform: "translateY(-4px)", offset: 0.17 }, { transform: "none", offset: 0.33 }, { transform: "translateY(-3px)", offset: 0.5 },
+  { transform: "none", offset: 0.67 }, { transform: "translateY(-1px)", offset: 0.83 }, { transform: "none" },
+];
+/** The maintainer's first words: it blinks. Five seconds and no more, since what blinks longer has
+ *  to have a way to stop it (WCAG 2.2.2), and once a second is far under what can cause harm. */
+const BLINK: Keyframe[] = [{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0.2, offset: 0.55 }, { opacity: 0.2, offset: 0.9 }, { opacity: 1 }];
+
+export function HandButton({ n, mode, beat, quiet, says, onPress, nine }: {
+  n: number; mode: string; /** Moves once each time it goes up. */ beat: number; quiet?: boolean; says: string; onPress?: () => void; nine?: boolean;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const was = useRef(beat);
+  useEffect(() => {
+    if (was.current === beat) return;
+    was.current = beat;
+    if (quiet || reduced() || document.hidden) return;
+    if (mode === "hop") button.current!.querySelector("svg")!.animate(HOPS, { duration: 900, easing: "ease-in-out" });
+    if (mode === "blink") button.current!.animate(BLINK, { duration: 1000, iterations: 5 });
+  }, [beat, mode, quiet]);
+  return (
+    <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={quiet || undefined} aria-label={says} onClick={onPress}>
+      <Hand aria-hidden="true" />{n > 0 && <span>{nine && n > 9 ? "9+" : n > 99 ? "99+" : n}</span>}
+    </button>
+  );
+}
+
+/** Asks opens at the narrowest scope that has a row, with the keyboard on its first answer. */
+export function openAsks(scope = narrowest()) {
+  set((s) => ({ right: { ...s.right, top: "asks" } }));
+  put({ scope });
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const column = document.querySelector('[aria-label="Attention"] .n-asks');
+    (column?.querySelector<HTMLElement>("[data-no], .w-answers button, .w-row") ?? document.querySelector<HTMLElement>('[aria-label="Attention"] button'))?.focus();
+  }));
+}
+export function TheHand() {
+  const s = useAll();
+  const all = useQ();
+  const mine = inScope(all, s, "project");
+  const far = all.asks.length - mine.length;
+  const by = new Map<string, number>();
+  for (const one of mine) { const ws = one.chat === null ? "This project's setup" : s.chats[one.chat]?.ws ?? ""; by.set(ws, (by.get(ws) ?? 0) + 1); }
+  const list = [...by].sort(([a, n], [b, m]) => Number(b === wsOf(s)) - Number(a === wsOf(s)) || m - n);
+  const n = mine.length;
+  const tip = n === 0 ? (far > 0 ? `Nothing here. ${far} in other projects` : "Nothing needs you") : (
+    <span className="w-hand-tip">
+      {list.map(([ws, many]) => <span key={ws}><span>{ws}</span><span>{many}</span></span>)}
+      {far > 0 && <span className="w-hand-rest"><span>In other projects</span><span>{far}</span></span>}
+      {s.quiet && <span className="w-hand-rest"><span>Quiet is on</span></span>}
+    </span>
+  );
+  const says = n === 0 ? `Nothing needs you here${far > 0 ? `, ${far} in other projects` : ""}, open Asks` : `${n} need you, open Asks${s.quiet ? ". Quiet is on" : ""}`;
+  return (
+    <Tooltip tip={tip}>
+      <HandButton n={n} mode={switches.hand} beat={q().hops} quiet={s.quiet} says={says} onPress={() => openAsks()} nine={switches.count === "nine"} />
+    </Tooltip>
+  );
+}
