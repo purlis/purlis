@@ -349,6 +349,43 @@ pub struct MergeShown {
     /// the committed policy lets the chat's merges through, and the row says Accept is what lets
     /// them through here.
     pub unaccepted: bool,
+    /// **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
+    /// first. None where `guards.merge` alone holds it.
+    pub reason: Option<String>,
+    /// **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
+    /// sentence names it.
+    pub owner: Option<String>,
+    /// **What the chats said of the head** (#10656). None until purlis's record of it was read.
+    pub vouch: Option<VouchShown>,
+}
+
+/// **What the chats said of a held merge's head** (#10656), as its row says it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "kebab-case", tag = "said")]
+pub enum VouchShown {
+    /// `chat` vouched, as a sentence names it, and none said not ready.
+    Ready { chat: String },
+    /// `chat` said not ready, as a sentence names it.
+    NotReady { chat: String },
+    /// No chat vouched for this head.
+    Nobody,
+    /// The record can't be read, from `line` on, or at all.
+    Unread { path: String, line: Option<u32> },
+}
+
+impl VouchShown {
+    fn of(vouch: &purlis_core::mergehold::Vouch, named: impl Fn(&str) -> String) -> Self {
+        use purlis_core::mergehold::Vouch;
+        match vouch {
+            Vouch::Ready(chat) => Self::Ready { chat: named(chat) },
+            Vouch::NotReady(chat) => Self::NotReady { chat: named(chat) },
+            Vouch::Nobody => Self::Nobody,
+            Vouch::Unread { path, line } => Self::Unread {
+                path: path.display().to_string(),
+                line: line.map(|line| u32::try_from(line).unwrap_or(u32::MAX)),
+            },
+        }
+    }
 }
 
 /// **What the person has seen of a merge's head** (T1-41, R-122), as its row says it.
@@ -451,6 +488,9 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+            reason: None,
+            owner: None,
+            vouch: None,
         }
     }
 
@@ -461,6 +501,14 @@ impl MergeShown {
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
+            reason: waits.recorded.reason.as_deref().map(said_in_full),
+            owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
+            vouch: waits
+                .recorded
+                .vouch
+                .as_ref()
+                .map(|vouch| VouchShown::of(vouch, |id| waits.named(id))),
+            digest: waits.digest(),
             ..Self::of(
                 &waits.facts,
                 waits.key.base.as_str(),
@@ -5341,6 +5389,8 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             (waits, holds)
         })
         .collect();
+    // Whatever took an ask away since: a relaunch tells its chat of one that still waits (#10656).
+    held.merge_holds().keep_record();
     // Read as each row says it now: an ask held by an unaccepted policy is asked again (#9845).
     let merges = crate::mergeholds::waiting_now(held);
     for one in &merges {

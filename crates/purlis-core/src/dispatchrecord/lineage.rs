@@ -200,6 +200,13 @@ impl Lineage {
         asker
     }
 
+    /// What the dispatch that gave the chat this was loaded for its task calls it, where one did.
+    pub fn name(&self) -> Option<String> {
+        super::worked_in(&self.records, &self.chat)
+            .last()
+            .map(|record| record.worker.chat.name.clone())
+    }
+
     /// **The plain asking-chat chain** (#10649): the chat that asked for this one, the chat that
     /// asked for that one, and so on, nearest first, whatever kind of dispatch each was. It finds
     /// whom to tell, and says nothing of who may do anything ([`Self::above`] does).

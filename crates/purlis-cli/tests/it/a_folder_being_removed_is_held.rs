@@ -523,6 +523,7 @@ fn a_prune_elsewhere_between_the_move_and_step_12_skips_a_marked_folder() {
             trigger: sweep::Trigger::You,
             sizes: None,
             mounts: None,
+            agreed: None,
             trash: Some(&trash),
         },
         now,

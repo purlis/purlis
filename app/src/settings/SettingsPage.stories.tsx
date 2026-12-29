@@ -88,7 +88,7 @@ function Page({
               label="Default workspace"
               help="A chat that names no workspace opens here."
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="default.workspace"
               control={(ids) => (
                 <Choice
@@ -107,7 +107,7 @@ function Page({
               label="Default persona"
               help="Who a new chat is, unless it names someone."
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="default.persona"
               control={(ids) => (
                 <>
@@ -138,7 +138,7 @@ function Page({
                 says: "From purlis.local.toml, at the Project level: this machine only.",
               }}
               origin="From purlis.local.toml, at the Project level: this machine only."
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               moves={
                 <MenuItem id="move-shared" onAction={() => {}}>
                   Move to purlis.toml
@@ -158,7 +158,7 @@ function Page({
             <SettingRow
               label="Version lock"
               help="Hold everyone on this project to one purlis version."
-              reset={{ label: "Reset", disabled: true, onReset }}
+              reset={{ label: "Reset", nothing: true, onReset }}
               copyKey="version.lock"
               control={(ids) => (
                 <Field
@@ -174,7 +174,7 @@ function Page({
               label="Auto-save"
               help="Save on its own after a quiet spell."
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="plane.auto-save"
               control={(ids) => (
                 <Choice kind="switch" ids={ids} checked={autoSave} onCheckedChange={setAutoSave} />
@@ -187,7 +187,7 @@ function Page({
               help="Replaced by memory scopes; kept until every machine has moved."
               deprecated
               modified
-              reset={{ label: "Reset", disabled: false, onReset }}
+              reset={{ label: "Reset", nothing: false, onReset }}
               copyKey="memory.share"
               control={(ids) => (
                 <Choice
@@ -393,7 +393,7 @@ function LongPaths() {
           <SettingRow
             label="Port"
             help="Where a phone reaches this computer."
-            reset={{ label: "Reset to 7431", disabled: true, onReset: () => undefined }}
+            reset={{ label: "Reset to 7431", nothing: true, onReset: () => undefined }}
             control={(ids) => (
               <Field
                 kind="text"
