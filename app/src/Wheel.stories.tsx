@@ -85,20 +85,30 @@ export const OverACodeBox: Story = {
   },
 };
 
-/** **At a list's end the wheel stops there**: the page around it, the window, does not move. */
+/**
+ * **At a list's end the wheel stops there**: the page around it, the window, does not move. The
+ * page is turned first, to show that it can: turned last, WebKit left it where it was.
+ */
 export const AtAListsEnd: Story = {
   play: async ({ canvas }) => {
     const list = canvas.getByTestId("scroller");
+    if (!(await turnTheEnginesWheel(canvas.getByTestId("page"), { y: 40 }))) return;
+    await waitFor(() =>
+      expect(
+        window.scrollY,
+        `the wheel moves the page, ${document.documentElement.scrollHeight} px in a window of ${window.innerHeight}`,
+      ).toBeGreaterThan(0),
+    );
+    await expect(list.scrollTop).toBe(0);
+    // Long enough for that turn to be over, so the next is one of its own.
+    await new Promise((done) => setTimeout(done, HAVING_SCROLLED_MS));
+    window.scrollTo(0, 0);
     list.scrollTop = list.scrollHeight;
     const end = list.scrollTop;
     await expect(end).toBeGreaterThan(0);
-    if (!(await turnTheEnginesWheel(canvas.getByText(LAST), { y: 40 }))) return;
+    await turnTheEnginesWheel(canvas.getByText(LAST), { y: 40 });
     await new Promise((done) => setTimeout(done, HAVING_SCROLLED_MS));
     await expect(window.scrollY).toBe(0);
     await expect(list.scrollTop).toBe(end);
-    // The page could have moved: the same wheel over it does move it.
-    await turnTheEnginesWheel(canvas.getByTestId("page"), { y: 40 });
-    await waitFor(() => expect(window.scrollY).toBeGreaterThan(0));
-    window.scrollTo(0, 0);
   },
 };
