@@ -2,7 +2,8 @@
 
 For [#10900](https://github.com/purlis/purlis/issues/10900), part of the map
 [#10887](https://github.com/purlis/purlis/issues/10887). Written 2026-12-29 against `e19e37b86`.
-**First version**, before a second session argues against it. Nothing is built until the maintainer
+**First version**, with the hover and pressed grounds #10903 asked for, before a second session argues
+against it. Nothing is built until the maintainer
 has seen a prototype. It fits what may be visible (#10899) and the layout (#10902).
 
 ## The rules
@@ -15,7 +16,7 @@ has seen a prototype. It fits what may be visible (#10899) and the layout (#1090
 | **4** | **Four sizes, two weights.** Mono only for what a machine said or will run | 18, 15, 13, 12; 400 and 600 | Type guard |
 | **5** | **Words first.** A number waits for you, a dot went wrong, a badge is a rare word | 1 badge a row | Reviewer; a scene count |
 | **6** | **Three grounds.** A shadow only on what floats, a line only between panes and down a tree | 3 grounds, 1 shadow | Lint on `box-shadow` and borders |
-| **7** | **Three levels of button and two special ones.** One main button a surface. Off loses its fill | 28 high; off 3.3 : 1; pressed in the next frame | Lint on variants; contrast test |
+| **7** | **Three levels of button and two special ones.** One main button a surface. Off loses its fill | 28 high; off 3.3 : 1; hover 1.16 from rest, pressed at least 1.27 from hover | Lint on variants; contrast test |
 | **8** | **One icon size and weight.** An icon stands alone only if it is on a short list | 16, drawn 1.5 thick; 12 for a chevron | Lint on size and the list |
 | **9** | **Lavender means: the main answer, where you are, on.** A workspace's colour stays on its own chip | 3 uses | Token lint; the theme's tint list |
 | **10** | **Three things are purlis's own:** the persona's mark with its cut corner, the block cursor, the line from chat to chat | | Reviewer: is each on this surface, where it applies? |
@@ -32,18 +33,16 @@ Names show 11 to 22 characters, 16 on average over twelve rows (measured), again
 
 ## 1. Spacing and states
 
-- **The scale loses 6.** Nobody can say which of 4, 6 and 8 a gap should be. The audit counted 8 gap
-  sizes in the window.
+- **The scale loses 6.** Nobody can say which of 4, 6 and 8 a gap should be.
 - **Two edges.** A chosen row, a field and a card are boxes: they start at 8. Titles, names and marks
-  are words: they start at 16, which is where a row's own padding of 8 puts them. The audit found 84 stray
-  left edges.
+  start at 16. The audit found 84 stray left edges.
 - **A card has 12 on all four sides**, a dialog 24.
 
 | State | How it is drawn |
 | --- | --- |
 | Rest | No ground |
-| Hover | `surface.hover` |
-| Pressed | One step past hover, in the next frame |
+| Hover | `surface.hover`, 1.18 : 1 from the sheet, as today |
+| Pressed | One ground for every row and button, [below](#hover-and-pressed). A chosen row keeps its caret |
 | Chosen, in a list | `list.selected`, and a **caret**: a straight bar, 3 x 14, at the row's start, in the accent |
 | Chosen, a tile or a picture | A 2 px outline, 2 px outside it, which takes no room |
 | Keyboard | The focus ring: inside a row, outside a button |
@@ -52,9 +51,8 @@ Names show 11 to 22 characters, 16 on average over twelve rows (measured), again
 so the edge alone tells them apart. Today it follows the round corner and looks like an open bracket.
 Settings already draws a straight bar. It is at least 5.7 : 1 on its row.
 
-**The other way:** an outline on every chosen row. It is the strongest thing in a list for the least
-news. The maintainer asked for an outline on the project, and there it is right: a tile has room
-around it.
+**The other way:** an outline on every chosen row. It is too strong for so little news. On a project,
+where the maintainer asked for it, there is room around the tile.
 
 ## 2. The row
 
@@ -71,9 +69,8 @@ around it.
 
 - **On hover or focus**, ⋯ and at most one more action lie over the end of the *name*, on the row's own
   ground with a short fade. They stand before the fact and the chevron, so neither is covered.
-- **The chevron moves to the end.** At the start it takes 16 px, and stands between a parent and its
-  line. At the end all marks share one edge and the line runs from mark to mark. The tree family can do
-  this already (`data-twist="trail"`).
+- **The chevron moves to the end.** At the start it stands between a parent and its line. At the
+  end the line runs from mark to mark. The tree family can do it (`data-twist="trail"`).
 - **The line** starts under the parent's mark, turns with a 6 px round corner into each child and ends
   at the last. It is the phone's drawing in `ui/list/list.css`; the window's own goes. It is drawn for
   at most three steps, then the level is only said.
@@ -90,7 +87,7 @@ around it.
 So the open ask is a card, and every update and notice is a row, with its padding the same at rest as
 on hover: ![Updates as rows, drawn by hand](world-class-ui-visual-language/updates-after.png)
 
-A settings row has no hover ground, because it is not pressed: 8 above and below, no line between.
+A settings row is not pressed, so it has no hover ground: 8 above and below, no line between.
 
 ## 3. The persona's mark and its state
 
@@ -114,16 +111,16 @@ to clear the bite. It is 20 px everywhere: in tabs and pane heads too, where tod
 
 - **Why shapes must carry it.** "Needs you" and "failed" are the same colour to the eye: `#f0aaa5` and
   `#f0aaa2`, 0.004 apart in OKLab, where 0.02 is the least a person can see. The values stay.
-- **Loud is told by mass, not only by colour:** larger and filled. The last line of the picture has no
-  colour, and the three still stand out.
+- **Loud is told by mass, not only by colour:** larger and filled. The picture's last line has no colour.
 - **Why a cursor.** A terminal draws a solid cursor where it is live and a hollow one where it is not.
   Working and Idle are that pair. It is also not a circle, Linear's shape for a state, from memory.
-- **A ninth state.** `CONTEXT.md` lists Hibernated, and the ticket says eight. It gets its shape now.
+- **The quiet ones without colour, on a screen that is not Retina** (one pixel per pixel, enlarged). All
+  six differ in outline. Solid and hollow are the closest pair:
+  ![Quiet shapes](world-class-ui-visual-language/quiet-1x.png)
+- **A ninth state.** `CONTEXT.md` lists Hibernated, and the ticket says eight.
 - **High contrast** needs no other drawing: grey becomes `text.secondary`. In forced colours the shape
   takes the system's text colour and the mark an edge.
-- **The other way,** drawn too: fill the whole mark with the loud colour. It carries further, but hides
-  which persona it is, and seven in one list shout.
-- **Nothing moves here** except the hand, which knocks when it arrives, as today.
+- **The other way,** drawn too: fill the whole mark. It hides which persona it is, and seven shout.
 
 **A count on a project** (rail) uses the same bite, so it can't run into the next project.
 
@@ -143,8 +140,7 @@ to clear the bite. It is 20 px everywhere: in tabs and pane heads too, where tod
 - **No capitals.** "TODAY" and "SIGNED IN WITH" become "Today" and "Signed in with", in the quiet tier.
 - **11 px stays only inside a mark**: initials, a count, a key.
 - **Mono** is for commands, output, paths, hosts, keys and values to copy. A row's name is never mono,
-  whatever it names: 26 branches in mono are a wall. The command in an ask stands on the terminal's own
-  ground, so what you allow looks as it will when it runs.
+  whatever it names. The command in an ask stands on the terminal's own ground.
 
 ## 5. Badge, dot, count or words
 
@@ -157,8 +153,7 @@ Ask in order:
    out". One word or two, a grey ground, no edge, never the accent.
 5. **Otherwise:** plain words. "2 changed" is plain words.
 
-**The test for 4:** if more than half of a list's rows wear the badge, it is a column or a word. Unread
-is weight 600, not a dot, a word and an edge.
+If more than half of a list's rows wear a badge, it is a word. Unread is weight 600 and nothing else.
 
 ## 6. Depth
 
@@ -171,8 +166,7 @@ is weight 600, not a dot, a word and an edge.
 - **A corner inside a corner** is the smaller one: 12 a sheet, 10 what floats, 8 a row or a button, 7 a
   mark.
 
-Doubtful: a menu over a sheet in dark, with no edge and a shadow on near black. The prototype has to
-show it; if it sinks, it gets a line.
+Doubtful: a menu over a sheet in dark, with no edge. If it sinks in the prototype, it gets a line.
 
 ## 7. Buttons
 
@@ -193,10 +187,36 @@ show it; if it sinks, it gets a line.
 - **Goes:** `soft-accent`, `warning-soft`, `link` and `quiet-link`. A link is words in a sentence.
 - Buttons stand 8 apart. Accounts has two main ones today.
 
+### Hover and pressed
+
+#10903 asks for a pressed ground at least 1.25 : 1 from hover, with words at 4.5 : 1.
+
+| | Rest | Hover | Pressed | From rest to hover, hover to pressed | Words on pressed |
+| --- | --- | --- | --- | --- | --- |
+| Main, everywhere | `#6d58bb` | `#7764c0` | `#5f4ca6` | 1.16, 1.42 | White 6.8 (hover 4.8) |
+| Plain, Quiet, Allow, Danger: dark | `#24242a` | `#2f2f36` | `#3f3f48` | 1.16, 1.28 | 8.3; danger 5.4 |
+| the same: light | `#e4e4ec` | `#d4d4e1` | `#bcbcd0` | 1.16, 1.27 | 8.3; danger 5.6 |
+| Row, dark | None | `#2a2a31` | `#3f3f48` | 1.18, 1.37 | 8.3; second words 6.2 |
+| Row, light | None | `#dbdce5` | `#bcbcd0` | 1.18, 1.37 | 8.3; second words 6.1 |
+| Link | Link colour | Underlined | The primary words, underlined | Words change 1.7 dark, 2.0 light | As the words |
+
+![Rest, hover and pressed in four appearances](world-class-ui-visual-language/pressed.png)
+
+- **High contrast has the same grounds;** its words are a tier stronger, 10.0 : 1 or more. In light its
+  plain edge would be 2.89 : 1 on the pressed ground, so while pressed it takes `text.muted`.
+- **Quiet and muted words become secondary while pressed.** They would be 3.3 to 4.0 : 1.
+- **On a hovered button words are primary, never quiet** (4.2 : 1). The theme check holds quiet words
+  on `control.hover` today, so that pair goes, after a look at who draws it.
+- **Danger loses its red hover.** Its words say it, and it then answers like its neighbours.
+- **Tokens:** `control.pressed` and `accent.fill-pressed`; new values for `control.hover` and
+  `accent.fill-hover`.
+- **A custom theme** keeps the hover it names. A pressed ground it does not name is worked out from
+  that hover: same hue, moved 1.27 : 1 further from rest, or the other way where the words would fall
+  under 4.5. A named one under 1.25 gets a warning and is still drawn.
+
 ## 8. Icons
 
 - **16 px, 1.5 thick,** Lucide's outline. The default draws 1.33 at this size.
-- **Aligned by eye:** its middle on the middle of the words' small letters.
 - **Alone, without words, only these:** × + ⋯ search, back, a chevron, copy, stop, split, and the side
   bars' own. Each has its name in a tooltip. Anything else has words or is only words.
 - **One thing, one icon.** The hand is only "waits for you". A state's shape is never a button.
@@ -207,8 +227,7 @@ show it; if it sinks, it gets a line.
 - **Lavender has three uses:** the main button and Allow's edge; where you are (caret, chosen, outline,
   ring); and on (switch, tick). Never a badge, a "new" dot, a card's edge or a state.
 - **A workspace's colour stays on its chip** in the strip and in the switcher. Today it turns the accent
-  of the whole window, so in the busy scene purlis is blue: a blue ring, blue icons, a blue main button.
-  Settings, opened over the same window, is lavender.
+  of the whole window, so in the busy scene purlis is blue, ring, icons and main button alike.
 - **Initials** keep their persona's colour, on a wash of it (20%), so the mark also shows on a chosen
   row. Automatic picks come from green, teal, blue, purple and pink only. Red and orange are drawn
   almost grey today (`#b1a4a2`, `#b1a59b`), since they are held apart from the alarm colours, and
@@ -226,8 +245,7 @@ Cover the logo. These three have to be enough:
    sub-chat.
 
 **What we avoid, so that it does not read as Linear:** circles and pies for a state; grey without a hue;
-hairlines around everything; a glow or a gradient; shortcuts printed on every button; one flat list of
-issues as the shape for everything.
+hairlines around everything; a glow or a gradient; shortcuts printed on every button.
 
 **It would be wrong if** someone who sees the Chats column and one pane, without the name, says "Linear"
 or "VS Code", or can't say which chats work.
@@ -245,7 +263,7 @@ window (#10898).
 | 4 | The table under "Text roles"; "The section label, one spelling"; `xl` is only for marks (#6390); three weights | Its own sizes count. A theme that made `font-size.xl` large for marks gets large titles |
 | 5 | "Counts are one pill" | None |
 | 6 | "Separators stay inside surfaces" (#2877) | A theme with lines keeps them: `panel.border-width`, `border.control` |
-| 7 | The ten variants. #3177's filled main button stays | Two new tokens for pressed. Their default is derived from the theme's own hover, so no foreign colour appears. **#10898 says a new token starts as the value that drew its part before; that would draw no press.** The two have to agree |
+| 7 | The ten variants; #3177's hover on the main button, whose fill stays | Two new tokens, worked out from its own hover. **#10898 says a new token starts as the value that drew its part before; that would draw no press.** The two have to agree |
 | 8 | Lucide's default thickness | A theme's own icon set is drawn as it is |
 | 9 | A workspace's colour turns the accent (ADR 0048, and the maintainer's own request, charter-app#281) | Only Purlis's own tint list changes. A theme with its own list keeps it; one that extends Purlis gets the short one |
 
@@ -260,13 +278,9 @@ window (#10898).
 
 ## What the prototypes have to show
 
-- **Chats** at 201 and 260 px: nine states, four levels, a long name, hover with ⋯, folded with "3 ›".
-- **One list each** of 24, 28 and 44, side by side, at rest, hovered, pressed, chosen and with the ring.
-- **An open ask** as a card over rows, its command on the terminal's ground.
-- **General and Accounts** with four sizes, one main button and no lines.
-- **A menu and a dialog** in dark, for the edge.
-- The same in light, high contrast and one custom theme with square corners and lines.
-- The window with a blue and an orange workspace, both ways.
+Chats with nine states, hover and folds at 201 and 260 px; one list of each row height in every state;
+an open ask over rows; General and Accounts; a menu and a dialog in dark. Each also in light, high
+contrast and one custom theme, and the window with a blue and an orange workspace, both ways.
 
 ## What was tried, and what was not
 
