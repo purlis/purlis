@@ -54,6 +54,7 @@ const FACTS: MergeShown = {
   app_unchecked: false,
   waiting: [],
   failed: [],
+  unknown: [],
   other_red: [],
   changed: null,
   question: 1,
@@ -452,7 +453,7 @@ describe("a held merge on its chat's pane", () => {
   it("names a required check whose state purlis can't tell, and says it asks again (#10798)", () => {
     core();
     const unknown: Shown = {
-      ...showing({ checks: "UNKNOWN", unknown: ["gate"] } as Partial<MergeShown>),
+      ...showing({ checks: "UNKNOWN", unknown: ["gate"] }),
       options: hold.options.filter((one) => one.id === "dont-merge"),
     };
     render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[unknown]} />);

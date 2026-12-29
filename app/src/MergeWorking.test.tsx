@@ -1,8 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Inbox } from "./Inbox";
@@ -51,6 +51,7 @@ const HOLD: Shown = {
       app_unchecked: false,
       waiting: [],
       failed: [],
+      unknown: [],
       other_red: [],
       changed: null,
       question: 1,
@@ -128,6 +129,36 @@ describe("a held merge's buttons while a press runs (#10789)", () => {
     act(() => core.refuse("the forge did not answer"));
     await waitFor(() => expect(notice()).toHaveTextContent("the forge did not answer"));
     expect(busyButtons()).toEqual([]);
+  });
+});
+
+describe("a held merge's press on a slow forge (#10801)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    [
+      "Merge",
+      "reread_held_merge",
+      "Still reading the request from the forge, for 12 s. It gives up after 30 s.",
+    ],
+    ["Don't merge", "dont_merge_held_request", "Working for 12 s."],
+  ])("%s, past the time of the first read", async (name, cmd, said) => {
+    const core = slowCore(cmd);
+    render(<MergeHoldNotice plane={PLANE} session={3} asks={[HOLD]} />);
+    vi.useFakeTimers();
+    fireEvent.click(within(notice()).getByRole("button", { name }));
+    act(() => {
+      vi.advanceTimersByTime(9_000);
+    });
+    expect(core.calls()).toBe(1);
+    expect(notice()).toHaveTextContent("Working for 9 s.");
+
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(notice()).toHaveTextContent(said);
   });
 });
 

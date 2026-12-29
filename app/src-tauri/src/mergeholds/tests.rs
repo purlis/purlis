@@ -14,6 +14,7 @@ use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
 use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::forge::proxy::MergeWaits;
+use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen, TheLock};
 
@@ -3716,6 +3717,26 @@ fn a_merge_whose_records_are_late_is_raised_and_the_next_read_fills_them() {
     assert_eq!(row(&project).changed, None, "it is no change of the merge");
 }
 
+/// A transport that counts the calls sent through it: a client that is made sends none.
+struct Sent {
+    over: Arc<dyn Transport>,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Transport for Sent {
+    fn send(&self, forge: &purlis_core::forge::Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.over.send(forge, call)
+    }
+
+    fn check_auth(
+        &self,
+        forge: &purlis_core::forge::Forge,
+    ) -> Result<(), purlis_core::forge::ForgeError> {
+        self.over.check_auth(forge)
+    }
+}
+
 /// The second press of the one ask, as the row shows it now, and how often it reached the forge
 /// for a merge.
 fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>, usize) {
@@ -3725,10 +3746,12 @@ fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>,
 
 /// [`pressed_as_shown`], of a row that showed `digest`.
 fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise>, String>, usize) {
-    let reached = Mutex::new(0);
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let backend_of = |on: &OnForge| {
-        *reached.lock().unwrap() += 1;
-        on.forge.backend_over(recorded(Vec::new()))
+        on.forge.backend_over(std::sync::Arc::new(Sent {
+            over: recorded(Vec::new()),
+            calls: calls.clone(),
+        }))
     };
     let pressed = super::pressed_in(
         project,
@@ -3740,8 +3763,7 @@ fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise
         digest,
         &backend_of,
     );
-    let reached = *reached.lock().unwrap();
-    (pressed, reached)
+    (pressed, calls.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 /// #10656: a press is refused where purlis's records do not read again, as where the forge does
@@ -3848,7 +3870,8 @@ fn a_read_slower_than_the_upper_limit_performs_nothing_and_keeps_the_yes() {
 
         let (pressed, reached) = pressed_as_shown(&project);
 
-        assert!(pressed.is_err(), "{late:?}");
+        let said = pressed.expect_err("a fact not read is never taken as read");
+        assert!(said.contains("could not read"), "{late:?}: {said}");
         assert_eq!(reached, 0, "{late:?}: the forge was asked for no merge");
         assert_eq!(project.waited.lock().unwrap().len(), 2, "{late:?}");
         assert!(project.holds.every()[0].asked, "{late:?}: the yes stands");

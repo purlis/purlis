@@ -1041,6 +1041,32 @@ pub(in crate::forge) fn applies_to(ruleset: &Ruleset, branch: &str, default_bran
         && !ruleset.exclude.iter().any(|p| matches(p).unwrap_or(false))
 }
 
+/// [`applies_to`], or `None` where a pattern purlis does not read could change the answer.
+pub(in crate::forge) fn known_to_apply(
+    ruleset: &Ruleset,
+    branch: &str,
+    default_branch: &str,
+) -> Option<bool> {
+    if ruleset.target != Target::Branch || ruleset.enforcement != Enforcement::Active {
+        return Some(false);
+    }
+    let one_matches = |patterns: &[String]| {
+        let read: Vec<Option<bool>> = patterns
+            .iter()
+            .map(|pattern| branch_matches(pattern, branch, default_branch))
+            .collect();
+        if read.contains(&Some(true)) {
+            return Some(true);
+        }
+        (!read.contains(&None)).then_some(false)
+    };
+    match (one_matches(&ruleset.include), one_matches(&ruleset.exclude)) {
+        (Some(false), _) | (_, Some(true)) => Some(false),
+        (Some(true), Some(false)) => Some(true),
+        _ => None,
+    }
+}
+
 /// Whether an include pattern of a tag ruleset targets every tag, at any depth: `refs/tags/*` and
 /// `refs/tags/**` stop at the first `/`, so they miss `refs/tags/a/b`.
 fn covers_every_tag(pattern: &str) -> bool {

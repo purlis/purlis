@@ -288,9 +288,18 @@ fn a_decision_fact_that_changed_is_asked_of_again_in_one_line_that_says_which() 
                 !holds.shows(4, &key(), &before.facts.digest(LandAs::Merge)),
                 "{said}: the row drawn before is stale"
             );
+            // A required check that failed offers no press at all (#10798).
+            let refused = if said == "gate failed" {
+                NotMerged::ChecksFailed {
+                    checks: "gate".to_owned(),
+                    act: LandAs::Merge,
+                }
+            } else {
+                NotMerged::NotAsked
+            };
             assert_eq!(
                 press(&holds, after.facts.ruleset.seen()),
-                (Err(NotMerged::NotAsked), 0),
+                (Err(refused), 0),
                 "{said}"
             );
         }
