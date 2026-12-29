@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798551737837,
+  "lastUpdate": 1798552253402,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91980,6 +91980,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7054145,
             "unit": "ms",
             "extra": "median of 5 runs: 100.911, 101.331, 101.705, 102.279, 102.450 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1ce81dfa66deb97b59735c805a0063f180f2b563",
+          "message": "The vouch's comment refuses slash words, private and absolute paths, and reads its summary as posted (#10872) (#10981)\n\n* Tests for a tighter screen of the vouch's comment\n\nSlash words, private and absolute paths, the summary as it is posted, a title that can't be\nposted, the shape of the ids and the commit, and a fault only the whole comment has. The next\ncommit is the behaviour, so these fail.\n\nRefs #10872\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0N03BGM547GPGSQBC725QR\nPurlis-Persona: steward\n\n* The vouch's comment refuses slash words and paths, and reads its summary as posted\n\nA summary that opens with a slash word, a private path in any case, a path through workspaces/ and\nany absolute path are refused, and so is a bot's word with punctuation round it. The summary is\nscreened as given and as posted. The ids and the commit are held to their shape, a title that\ncan't be posted gives way to its chat's lasting id, and a fault only the whole comment has is said\nof the comment.\n\nCloses #10872\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0N03BGM547GPGSQBC725QR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T12:51:00Z",
+          "tree_id": "48650ee58acaaa7920517b42692285642e473553",
+          "url": "https://github.com/purlis/purlis/commit/1ce81dfa66deb97b59735c805a0063f180f2b563"
+        },
+        "date": 1798552235323,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.475503,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.469, 0.471, 0.476, 0.495, 0.505 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4693295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.265, 16.436, 16.469, 16.559, 16.639 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.80609100000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.163, 101.318, 101.806, 102.373, 102.410 ms"
           }
         ]
       }
