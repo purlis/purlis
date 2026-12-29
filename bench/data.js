@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798584030823,
+  "lastUpdate": 1798586446629,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92736,6 +92736,48 @@ window.BENCHMARK_DATA = {
             "value": 101.93256149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.909, 101.335, 101.933, 102.226, 102.600 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5ec5ab063ff8d9ae36bf1c11f519b1b10c62ddd2",
+          "message": "A vouch's comment names no merge bot and no system path, and its refusals say what to reword (#10991) (#11018)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1AP8F6WE4BPC10M9R71PR6\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T21:05:30Z",
+          "tree_id": "881aaeb20c75843d8da8a21fb85bbe12358edcc6",
+          "url": "https://github.com/purlis/purlis/commit/5ec5ab063ff8d9ae36bf1c11f519b1b10c62ddd2"
+        },
+        "date": 1798586420584,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.692719,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.687, 0.693, 0.698, 0.699 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.450123,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.277, 16.391, 16.450, 16.538, 16.566 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3100965,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.691, 100.949, 101.310, 101.613, 102.785 ms"
           }
         ]
       }
