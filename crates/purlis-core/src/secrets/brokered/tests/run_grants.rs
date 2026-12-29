@@ -216,6 +216,72 @@ fn allow_once_given_after_the_wait_ran_out_runs_the_retry_and_nudges_the_chat() 
 }
 
 #[test]
+fn the_asker_hears_of_the_answer_before_its_run_is_made_ready() {
+    // #10691: the asker stops waiting a second past the hold, counted from the last frame. An
+    // answer at the hold's end is followed by the run's making ready, which can take longer than
+    // that, so the answer is a frame of its own and the asker's clock counts again from it.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let want = || printenv(project.path(), &["X"]);
+    let frames = answered(project.path(), want(), &asks, RunAnswer::Once);
+    let started = frames
+        .iter()
+        .position(|frame| *frame == Frame::Started)
+        .expect("it ran");
+    let answered_at = frames
+        .iter()
+        .position(|frame| matches!(frame, Frame::Note(note) if *note == answered_said("printenv")))
+        .unwrap_or_else(|| panic!("the answer is told: {frames:?}"));
+    assert!(answered_at < started, "{frames:?}");
+
+    // One the person did not allow is told that alone.
+    let refused = answered(project.path(), want(), &asks, RunAnswer::Refuse);
+    assert!(
+        !refused.contains(&Frame::Note(answered_said("printenv"))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_allow_once_whose_asker_hung_up_is_kept_for_its_retry() {
+    // #10691: the command that asked has ended (its harness stopped it, or it stopped waiting),
+    // and the answer still reached the run held for it. Nothing runs for nobody, and Allow once
+    // is not spent on it.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let chat = the_chat(project.path());
+    let want = || printenv(project.path(), &["X"]);
+    let (app, asker) = std::os::unix::net::UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            crate::sandbox::tools::SEARCH_HERE
+                .with(|dirs| *dirs.borrow_mut() = Some(vec!["/usr/bin".into(), "/bin".into()]));
+            serve_asking(
+                &chat,
+                want(),
+                Box::new(std::io::BufReader::new(app.try_clone().unwrap())),
+                Box::new(app),
+                Wrap::Unwrapped,
+                Missing {
+                    asks: &asks,
+                    within: Duration::from_secs(60),
+                    moved: &|| {},
+                    run_gate: None,
+                },
+            );
+        });
+        let open = open_ask(&asks, || run.is_finished());
+        drop(asker);
+        asks.answer_run(open.id, RunAnswer::Once, window()).unwrap();
+        run.join().unwrap();
+    });
+    assert_eq!(asks.given_runs().len(), 1, "Allow once is still there");
+    let retried = run_with(&chat, want(), &asks, Duration::ZERO);
+    assert_eq!(retried.last(), Some(&Frame::Exit(0)), "{retried:?}");
+    assert!(asks.given_runs().is_empty(), "and goes with the retry");
+}
+
+#[test]
 fn dont_allow_tells_the_chat_and_it_is_not_asked_again_about_that_program_and_vault() {
     let project = project();
     let asks = Asks::new(project.path());

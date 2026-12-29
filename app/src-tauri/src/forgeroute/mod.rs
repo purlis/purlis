@@ -1434,7 +1434,7 @@ impl ForgeRoutes {
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
             .with_merge_stance((self.seams.merges)(project, floors))
-            .with_refusals(refusals_counted_in(project.to_owned()))
+            .with_refusals(refusals_counted_in(project.to_owned(), chat.to_owned()))
             .with_forge_rules({
                 let protection = protection.clone();
                 Arc::new(move |host, path, branch| protection.protects(host, path, branch))
@@ -2877,6 +2877,7 @@ fn owning_by_the_record(
 ) -> ForgeProxy {
     let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
     let (stands, project, chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
+    let pushed = recorded.clone();
     proxy
         // A branch is this chat's to move only from the tip it last put there, read from the
         // app's record at each update: a push of another chat through the route moves it, so
@@ -2887,6 +2888,9 @@ fn owning_by_the_record(
         .with_standing(Arc::new(move |head| {
             stands.standing(&project, &chat, head).standing
         }))
+        .with_pusher(Arc::new(move |head| {
+            pushed.branch_owner(head.host, head.repo_id, head.branch)
+        }))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each
@@ -2894,12 +2898,12 @@ fn owning_by_the_record(
 /// "Would have blocked": its kind and act, and the `host:port`, never a path, a body or a number.
 /// The proxy tells it a refusal once a minute for each chat, rule and `host:port`. This is the
 /// app, so the line is written here ([`purlis_core::enforcement::write_line`], what `record` does
-/// in the app).
-fn refusals_counted_in(project: PathBuf) -> purlis_core::forge::proxy::RefusalSink {
-    Box::new(move |chat, refused| {
+/// in the app), under `chat`, the chat's lasting id: the proxy knows it by its run's.
+fn refusals_counted_in(project: PathBuf, chat: String) -> purlis_core::forge::proxy::RefusalSink {
+    Box::new(move |_, refused| {
         purlis_core::enforcement::write_line(
             &project,
-            chat.as_str(),
+            &chat,
             purlis_core::enforcement::Family::GuardsForge,
             refused.rule,
             Some(&refused.host),

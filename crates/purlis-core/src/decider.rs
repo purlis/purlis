@@ -44,8 +44,13 @@ use crate::prerequisites::{self, Reason};
 use crate::reopen::{HandedFrom, Mode, Owed};
 use crate::state::{Board, State};
 
+pub mod gives;
 mod home;
+mod settles;
+pub mod word;
 pub use home::{Decides, Home, HomeHolds, Telling};
+use settles::ToldSettled;
+pub use settles::{Settled, WroteRecord};
 
 /// **One open chat, as the window holds it**: what a question is answered from that no board and
 /// no file says. Names, places and times, never a word a chat wrote or its arguments.
@@ -94,11 +99,27 @@ pub struct ChatFacts {
     /// The turn a sandbox block's Notice went up in, while the person's ask over it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_in_turn: Option<u32>,
-    /// **Whether the home's masks know every value it may repeat** (#10619). A window says so only
-    /// once it has given the home every value it knows, which none does yet: until then the
-    /// chat's asks are shown as a mask, and only a window allows one.
+    /// **Whether the home's masks know every value it may repeat** (#10619), as its window judges
+    /// it. The home relies on it only while that window's word stands ([`word::Word::stands`]):
+    /// else the chat's asks are shown as a mask, and only a window allows one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub masks_know: bool,
+    /// **Whether the home may settle its report while no window is there** (#2226): its window
+    /// takes over what a home settled, and is neither stopping it nor has it cancelled. A window
+    /// that does not take over never says so, and nothing of its chats is settled at home.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settles_here: bool,
+    /// **Whether the home may write its session record while no window is there** (#2226): its
+    /// window takes over a record written so, and its Smart close with it. One that does not never
+    /// says so, and the chat's record waits for a window, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub records_here: bool,
+    /// Whether it is being smart-closed and its prompt has reached it: its tab closes on its record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smart_closing: bool,
+    /// Whether the person typed in its pane (#1442), which its report says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stepped_in: bool,
     /// Whether it is hibernated: its program rests, and it has not ended.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hibernated: bool,

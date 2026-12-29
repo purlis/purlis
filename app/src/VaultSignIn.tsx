@@ -473,7 +473,7 @@ export function VaultSignIn({
           sign-in (`docs/ui-copy.md`, #630). Both stay in their places from the first step, so
           nothing moves as the set-up goes on: each is offered once it can be taken. */}
       <DialogAnswers
-        cancel={{ isDisabled: busy, onPress: onCancel }}
+        cancel={{ unavailable: busy, onPress: onCancel }}
         alternative={{
           children: tested === undefined ? "Test sign-in" : "Test sign-in again",
           reserve: ["Test sign-in", "Test sign-in again"],

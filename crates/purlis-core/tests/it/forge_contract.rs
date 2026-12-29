@@ -5188,6 +5188,10 @@ mod the_live_scene {
                 author: "ana".into(),
                 squash: false,
                 conflicts: false,
+                from: Some(purlis_core::forge::pr::HeadBranch {
+                    repo_id: 101,
+                    branch: "charter/save".into(),
+                }),
             }
         );
         assert_eq!(

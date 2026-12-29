@@ -946,6 +946,8 @@ export type LinkHands = {
   from: () => LinkFrom;
   /** The pointer is on a link, or has left it (`null`). */
   hovered: (link: HoveredLink | null) => void;
+  /** The link the pointer was on has scrolled from where it was hovered (#10927). */
+  scrolled: () => void;
   /** What the open command answered for the link ⌘-clicked, drawn at `place`: a chat's card
    *  stands beside it, and an ask answered there opens it from there again. */
   answered: (answer: LinkOpened, candidate: ShownCandidate, place: LinkPlace) => void;
@@ -980,6 +982,7 @@ export function relayed(to: () => LinkHands | undefined): LinkHands {
     },
     from: () => to()?.from() ?? { plane: null, session: null },
     hovered: (link) => to()?.hovered(link),
+    scrolled: () => to()?.scrolled(),
     answered: (answer, candidate, place) => to()?.answered(answer, candidate, place),
     // Drawn only over a link a pane resolved, so a pane shows it and says its colour.
     colour: () => to()?.colour() ?? "",
@@ -1469,6 +1472,14 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
   let on: string | undefined;
   /** The link the pointer is on, as the terminal's menu reads it. */
   let current: ScreenLink | undefined;
+  /** The row that link is on, held as the buffer moves, and the row of the screen it was on. */
+  let stood: { marker: IMarker; at: number } | undefined;
+  /** **A scroll that moves the link takes its tooltip down** (#10927): xterm scrolls with no
+   *  `scroll` event of the window's. Output that leaves the link where it stands does not. */
+  const scrolling = pane.onScroll(() => {
+    if (stood === undefined) return;
+    if (stood.marker.line - pane.buffer.active.viewportY !== stood.at) hands.scrolled();
+  });
   /**
    * **A leave is let happen a moment later.** Drawing the colour redraws the link's row, and
    * xterm lets go of a link on a row it redraws and finds it again at once: a leave and a hover
@@ -1481,6 +1492,8 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
     leaving = undefined;
     on = undefined;
     current = undefined;
+    stood?.marker.dispose();
+    stood = undefined;
     undraw();
     hands.hovered(null);
   };
@@ -1529,6 +1542,10 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
     on = here;
     const place = placeOf(pane, top.x, top.y, top.width);
     current = { candidate, seen: link.seen, place };
+    const { baseY, cursorY, viewportY } = pane.buffer.active;
+    const marker = pane.registerMarker(top.y - baseY - cursorY);
+    stood?.marker.dispose();
+    stood = marker && { marker, at: top.y - viewportY };
     if (link.seen.does.does !== "refused") draw(rows);
     hands.hovered({ ...link, place });
   };
@@ -1720,6 +1737,8 @@ export function linkPane(pane: Terminal, hands: LinkHands): LinkedPane {
     folder: () => folder,
     dispose() {
       clearTimeout(leaving);
+      scrolling.dispose();
+      stood?.marker.dispose();
       undraw();
       provider.dispose();
       markings.dispose();

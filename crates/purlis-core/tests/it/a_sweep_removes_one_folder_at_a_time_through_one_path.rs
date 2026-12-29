@@ -196,6 +196,7 @@ fn swept_through(
             trigger,
             sizes: None,
             mounts: None,
+            agreed: None,
             trash,
         },
         at(),

@@ -2679,6 +2679,7 @@ fn tell_numbered(
         text,
         instruction: number,
     };
+    held.chats().hands_words_to(asker, to, None);
     let file = dispatchtalk::leave(held.root(), to, &message).map_err(kept)?;
     held.tasks().ledger().landed(to, Landed::FollowUp);
     // One more message on the task's dispatch record (#1452), now that it is kept.
@@ -2713,11 +2714,7 @@ fn tell_numbered(
 /// Not once the person's stop is recorded on a task owed one more, which takes no report
 /// then either (`handoff::report_under`). Its later report ends this, as its first would have.
 fn talks(held: &Held, task: u32, from: &HandedFrom) -> bool {
-    match from.report {
-        Owed::Due => true,
-        Owed::Again | Owed::Waiting { .. } => !held.stopping().is_stopping(task),
-        Owed::Nothing | Owed::Sent | Owed::Failed => false,
-    }
+    purlis_core::taskreport::may_still_report(from.report, held.stopping().is_stopping(task))
 }
 
 /// A progress note or a question from task `sender` to the chat that dispatched it. The
@@ -2750,6 +2747,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
     };
     let limits = limits_between(held, asker, sender);
     let sender_key = key(held, sender);
+    let words = held.chats().words_of(sender, asker, from.id.as_deref());
     {
         // One hold from "has it a question open" to "this is its question", so of two
         // questions sent at once one is asked and the other refused with nothing left behind.
@@ -2769,6 +2767,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
             );
         } else {
             ledger.talk.count(asker, sender, &limits, Instant::now())?;
+            held.chats().is_handed_words(&words);
             let file = dispatchtalk::leave(held.root(), asker, &message).map_err(kept)?;
             if kind == Kind::Question {
                 ledger.talk.known_as(sender, &sender_key, asker);
@@ -2857,6 +2856,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
     let limits = limits_between(held, asker, to);
     // A reply to a command on a runner goes over its link: with that down, none reaches it.
     let link_down = held.chats().sessions().reconnecting().contains(&to);
+    let words = held.chats().words_of(asker, to, None);
     let (number, waits_in) = {
         // The hold the person's own answer is taken under ([`person_answers`]): of the two,
         // one is the answer and the other is told who gave it.
@@ -2864,6 +2864,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         // Asked again under the hold, before anything is counted or left.
         ledger.talk.may_answer(to, asker, &name)?;
         ledger.talk.count(asker, to, &limits, Instant::now())?;
+        held.chats().is_handed_words(&words);
         let file = dispatchtalk::leave(held.root(), to, &message).map_err(kept)?;
         // Under the hold the wait looks under: one parked now finds this answer.
         let waited_for = !link_down && held.tasks().awaits_an_answer(to);
@@ -3222,32 +3223,47 @@ fn noted(held: &Held, key: String, kind: purlis_core::inboxupdates::Kind, task: 
 /// an Inbox open in any of them reads it. It carries the project.
 pub const UPDATE_KEPT: &str = "inbox-update-kept";
 
-/// Told each Update a task's question (#4556, #4557) or a pressed merge (#9463) makes, with its
-/// project's root: the app keeps it ([`keep_update`]).
+/// Told each Update a task's question (#4556, #4557) or a merge (#9463, #10662) makes, with its
+/// project's root: the app keeps it ([`keep_update`]), and says whether it did.
 pub type UpdateTeller =
-    Arc<dyn Fn(&std::path::Path, purlis_core::inboxupdates::Update) + Send + Sync>;
+    Arc<dyn Fn(&std::path::Path, purlis_core::inboxupdates::Update) -> bool + Send + Sync>;
+
+/// Whether an Update of the project at a root can be kept now ([`can_keep_update`]).
+pub type UpdateProbe = Arc<dyn Fn(&std::path::Path) -> bool + Send + Sync>;
 
 /// **What tells the app's windows of each Update** (#9491): `keep` keeps it, then every window of
 /// its project is sent [`UPDATE_KEPT`], so an Inbox open in any of them reads it.
 pub fn telling_windows<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
-    keep: fn(&std::path::Path, purlis_core::inboxupdates::Update),
+    keep: fn(&std::path::Path, purlis_core::inboxupdates::Update) -> bool,
 ) -> UpdateTeller {
     Arc::new(move |root, update| {
-        keep(root, update);
+        let kept = keep(root, update);
         let plane = crate::planes::PlaneId::of(root);
         crate::windows::emit_for_plane(&app, &plane, UPDATE_KEPT, &plane);
+        kept
     })
 }
 
-/// Keeps `update` for the project at `root`, in this machine's Inbox.
-pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Update) {
+/// Keeps `update` for the project at `root`, in this machine's Inbox: whether it is there.
+pub fn keep_update(root: &std::path::Path, update: purlis_core::inboxupdates::Update) -> bool {
     let now = update.at;
-    if let Some(store) = purlis_core::inboxupdates::Store::here()
-        && let Err(why) = store.note(root, vec![update], now)
-    {
-        tracing::warn!("purlis: an Inbox update was not kept ({why})");
+    let Some(store) = purlis_core::inboxupdates::Store::here() else {
+        return false;
+    };
+    match store.note(root, vec![update], now) {
+        Ok(_) => true,
+        Err(why) => {
+            tracing::warn!("purlis: an Inbox update was not kept ({why})");
+            false
+        }
     }
+}
+
+/// Whether this machine's Inbox takes an Update of the project at `root` now.
+pub fn can_keep_update(root: &std::path::Path) -> bool {
+    purlis_core::inboxupdates::Store::here()
+        .is_some_and(|store| store.can_note(root, now_secs(SystemTime::now())).is_ok())
 }
 
 /// **Every task question waiting on the person**, oldest first (ADR 0107): each one the task
@@ -4327,13 +4343,9 @@ fn now_secs(at: SystemTime) -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// The outcome `task`'s report is delivered with, given the one its chat said.
-pub fn outcome_for(
-    held: &Held,
-    task: u32,
-    said: purlis_core::handback::Outcome,
-) -> Result<purlis_core::handback::Outcome, String> {
-    held.tasks().ledger().outcome_for(task, said)
+/// Whether the chat that asked cancelled `task`.
+pub fn was_cancelled(held: &Held, task: u32) -> bool {
+    held.tasks().ledger().cancelled(task)
 }
 
 /// Task `task`'s report was delivered for the chat `asker`: left in `file` for its next turn
@@ -4643,6 +4655,11 @@ fn refused_by_its_prompt(not_empty: NotEmpty) -> String {
         NotEmpty::BeingTypedIn => {
             return "this chat is being typed in on your computer, so nothing was sent. Send it \
                     again in a moment"
+                .to_owned();
+        }
+        NotEmpty::NotAsked => {
+            return "this chat is still taking what was sent to it before, so nothing was sent. \
+                    Send it again in a moment"
                 .to_owned();
         }
     };
@@ -5012,7 +5029,18 @@ fn heard_now(held: &Held, report: &Report) {
         let now = std::time::Instant::now();
         match report.event {
             Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),
-            Event::Stop | Event::StopFailure => held.closing().own_turn_ended(report.chat, now),
+            Event::Stop | Event::StopFailure => {
+                if report.detail.work_is_out() {
+                    held.closing().work_is_out(report.chat);
+                }
+                if report.detail.went_on {
+                    held.closing().next_end_is_another(report.chat);
+                }
+                held.closing().own_turn_ended(report.chat, now);
+            }
+            Event::Notification if report.detail.idle => {
+                held.closing().sits_idle(report.chat, now);
+            }
             _ => {}
         }
     }
@@ -5390,6 +5418,8 @@ fn output(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         },
     };
     let heard = held.tasks().ledger().heard(asker, of).unwrap_or_default();
+    // Once it may read them, and with them read: a refused call hands nothing over.
+    held.chats().hands_words_to(of, asker, None);
     Ok(task(Answered::Output {
         of,
         name,
@@ -5601,8 +5631,9 @@ mod update_kept_tests {
 
     static KEPT: AtomicUsize = AtomicUsize::new(0);
 
-    fn kept(_: &std::path::Path, _: purlis_core::inboxupdates::Update) {
+    fn kept(_: &std::path::Path, _: purlis_core::inboxupdates::Update) -> bool {
         KEPT.fetch_add(1, Ordering::SeqCst);
+        true
     }
 
     /// #9548, 5: an Update the app keeps itself (a merge to check, #9463) is kept, then its

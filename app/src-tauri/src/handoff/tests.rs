@@ -1568,6 +1568,7 @@ fn a_handoff_opens_a_chat_on_the_asking_chats_profile_with_the_brief_as_its_firs
                 by_person: None,
                 asker_waiting: None,
                 request: None,
+                waiting: None,
             }),
             workspace: Some("alpha".to_owned()),
             persona: None,
@@ -2824,6 +2825,7 @@ fn the_new_chat_knows_its_parent_by_the_name_the_operator_gave_it() {
             by_person: None,
             asker_waiting: None,
             request: None,
+            waiting: None,
         })
     );
     assert!(first_message_of(&plane).contains("⟨handoff from platform steward · workspace"));
@@ -2993,6 +2995,37 @@ fn a_report_reaches_the_chat_that_asked_at_its_next_turn_and_raises_no_needs_you
         waiting[0].from_workspace,
         purlis_core::active::Place::Workspace("alpha".to_owned())
     );
+}
+
+/// A brief and a report are words of one chat given to another, so what the one may repeat that is not
+/// masked, the other may too. No other chat's reading changes.
+#[test]
+fn a_brief_and_a_report_carry_whether_a_chat_may_repeat_what_is_not_masked() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let may_repeat = |chat| held.chats().may_repeat_one_not_masked(chat);
+    let task = |name| {
+        let (child, _) = a_task_of_alpha(&held, &id, &tickets, asking, Some(name)).expect("opened");
+        child
+    };
+    let (first, second) = (task("first"), task("second"));
+    reports_back(&held, &id, &tickets, first, "Done.");
+    assert!(![asking, first, second].into_iter().any(may_repeat));
+
+    held.chats().handed_one_not_masked(second, None);
+    assert!(!may_repeat(asking), "nothing was given yet");
+    reports_back(&held, &id, &tickets, second, "Done.");
+
+    assert!(may_repeat(asking), "by the report");
+    let (handed, _) = hand_off(&held, &id, &tickets, asking, None).expect("opened");
+    assert!(may_repeat(handed), "by the brief");
+    let its_id = held.chats().logged_id_of(handed).expect("it has an id");
+    assert!(purlis_core::secrets::seen::is_marked(&its_id));
 }
 
 #[test]
@@ -3194,6 +3227,168 @@ fn a_blocked_task_whose_parent_has_closed_still_waits_for_the_person() {
             asker: "claude 1".to_owned()
         }]
     );
+}
+
+/// Task `task` reported `outcome` to its project's home while no window was there (#2226), and
+/// this window takes it over. `unread` says it reached no chat.
+fn settled_at_its_home(
+    held: &Held,
+    task: u32,
+    outcome: purlis_core::dispatchrecord::Outcome,
+    owes: Owed,
+    unread: bool,
+) {
+    use purlis_core::dispatchrecord;
+
+    let record = record_of(held, task);
+    let settled = dispatchrecord::settled_at_home(
+        held.root(),
+        &record.id,
+        dispatchrecord::AtHome {
+            lands: if owes.request().is_some() {
+                purlis_core::taskreport::Lands::WhileItWaits
+            } else {
+                purlis_core::taskreport::Lands::AsItsEnd
+            },
+            ending: dispatchrecord::ended_reporting(
+                &record,
+                outcome,
+                "Forty are stuck.",
+                None,
+                None,
+            ),
+            owes,
+            undelivered: unread.then_some(None),
+            unread,
+        },
+        jiff::Timestamp::now(),
+    );
+    assert!(matches!(settled, Ok(true)), "{settled:?}");
+    super::settled_at_home(held, task);
+}
+
+#[test]
+fn a_blocked_report_its_home_could_hand_to_no_chat_is_raised_by_the_window_that_comes_back() {
+    let (_plane, _host, _planes, held, _asking, task) = a_pretend_task();
+    let asker = held.chats().handed_from(task).expect("a task").name;
+
+    settled_at_its_home(
+        &held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        true,
+    );
+
+    assert_eq!(
+        held.hooks().board().needs_of(task),
+        [purlis_core::state::Need::ReportUndelivered { asker }]
+    );
+    assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
+#[test]
+fn a_blocked_report_its_home_handed_to_the_chat_that_asked_asks_nothing_of_the_person() {
+    let (_plane, _host, _planes, held, _asking, task) = a_pretend_task();
+
+    settled_at_its_home(
+        &held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        false,
+    );
+
+    assert!(held.hooks().board().needs_of(task).is_empty());
+    assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
+/// #2226: the fix it was told is reported on, so its next turn's end asks it for nothing, and
+/// makes no second report of its last message. The chat that asked is told as of any report.
+#[test]
+fn a_waiting_task_that_reported_a_fix_to_its_home_is_asked_for_no_other_report_of_it() {
+    use purlis_core::dispatchrecord::{Outcome, waiting_fixture::WAITING};
+
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    asks(&held, &id, asking, tell(task, "The build is red."));
+    held.tasks().ledger().turn_began(task);
+    let from = held.chats().handed_from(task).expect("a task");
+    assert!(held.tasks().ledger().owes_for_a_fix(task, &from, true));
+
+    settled_at_its_home(&held, task, Outcome::Blocked, WAITING, false);
+
+    assert!(!held.tasks().ledger().owes_for_a_fix(task, &from, true));
+    assert!(record_of(&held, task).running(), "it goes on waiting");
+    let failed = held.hooks().board().failed_tasks(asking);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+}
+
+#[test]
+fn a_task_the_person_started_that_its_home_handed_over_is_flagged_and_asks_nothing_of_them() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let theirs = ask_from_the_tab(&held, &id, steward, "devops", "check prod")
+        .expect("the person's ask starts")
+        .session;
+
+    settled_at_its_home(
+        &held,
+        theirs,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        false,
+    );
+
+    let failed = held.hooks().board().failed_tasks(steward);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(held.hooks().board().needs_of(theirs).is_empty());
+}
+
+/// The home settles nothing of a chat being stopped or cancelled, so it hears of each press.
+#[test]
+fn the_home_is_told_as_a_task_is_stopped_and_as_one_is_cancelled() {
+    for stopped in [true, false] {
+        let (_plane, _planes, id, held, asking, task) = a_dispatched_task();
+        let here = Arc::new(Mutex::new(None));
+        held.hooks().home().tell_through(Arc::new({
+            let here = Arc::clone(&here);
+            move |telling: purlis_core::decider::Telling, _| {
+                if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
+                    *here.lock().unwrap() = Some(one.settles_here);
+                }
+                Ok(purlis_core::decider::HomeHolds::default())
+            }
+        }));
+        let comes_to = |wanted: bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while *here.lock().unwrap() != Some(wanted) {
+                assert!(std::time::Instant::now() < until, "stopped: {stopped}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        comes_to(true);
+
+        if stopped {
+            // Recorded, and nothing of it carried out yet.
+            crate::stopping::record_in_a_test(
+                &held,
+                task,
+                crate::stopping::Way::Report,
+                false,
+                || (),
+            )
+            .expect("a stop");
+        } else {
+            asks(&held, &id, asking, What::Cancel { of: task });
+        }
+
+        comes_to(false);
+    }
 }
 
 // ----- stopped by the person (#1448) -----
@@ -3552,6 +3747,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
         Ask::VaultValueRead(purlis_core::hookwire::VaultValueReadAsk {
             chat,
             value: "Zx33-qv7-Wm2-kp9Rt".to_owned(),
+            kept_at_home: None,
         }),
         // What of the chat was ended for want of memory (#10429): a read, a runner's to answer.
         Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk {
@@ -4344,6 +4540,7 @@ fn a_task_for_the_asking_chats_own_persona_starts_one_chat_beside_it_on_the_stam
             by_person: None,
             asker_waiting: None,
             request: None,
+            waiting: None,
         })
     );
     // Its lineage is on its own record: who asked, that it is a task, and what it owes.

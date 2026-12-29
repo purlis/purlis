@@ -35,9 +35,12 @@ export function performingOf(ask: Shown): string | undefined {
  *  yet (#10789). */
 export const CHECKING = "Checking…";
 
-/** **What the Merge that acts says while it is at the forge**, by the act its label names: the
- *  core says Enqueue where the request joins a merge queue. */
-export const mergingSaid = (label: string) => (label === "Enqueue" ? "Enqueueing…" : "Merging…");
+/** **What the Merge that acts says while it is at the forge**, as the core says it lands: into the
+ *  merge queue, or merged. Nothing for any other ask. */
+export function mergingSaid({ answer }: Shown): string | undefined {
+  if (answer.via !== "merge-hold") return undefined;
+  return answer.queues ? "Enqueueing…" : "Merging…";
+}
 
 /**
  * **A held merge read again before Merge asks once more** (Q248): the question to ask once

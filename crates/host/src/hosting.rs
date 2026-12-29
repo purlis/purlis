@@ -53,6 +53,7 @@
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
 mod at_home;
+mod of_clearings;
 mod of_home_asks;
 mod of_phone_feeds;
 mod of_phone_follows;
@@ -822,6 +823,13 @@ struct Inner {
     /// settles what this one leaves running if it is killed outright (#2007): in the host's own
     /// folder, for a host kept there; none for a host kept in memory only (a test's).
     host_record: Option<HostRecord>,
+    /// The chats of the projects it keeps for its desktop, ended ones too (#10748), kept beside
+    /// its host record.
+    known_chats: Option<crate::clearing::KnownChats>,
+    /// The chats starting now, and the folders whose build outputs are being moved away.
+    holds: Arc<crate::clearing::Holds>,
+    /// What clears its chats' build outputs (#10748): the binary's, or nothing.
+    clears: OnceLock<Arc<dyn crate::Clears>>,
     state: Mutex<State>,
     /// Held while a saver is started, so two windows asking at once start one.
     starting_a_saver: Mutex<()>,
@@ -1302,11 +1310,16 @@ struct Hosted {
     number: u32,
     run: Option<String>,
     running: Arc<dyn Running>,
+    /// Held while bytes are typed into it, so its channel is told of them in the order its program
+    /// reads them, whichever link each came over (#10601).
+    typing: Arc<Mutex<()>>,
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
     /// Where it started, where its start said: what its project's saver asks.
     cwd: Option<PathBuf>,
+    /// Since when this host holds it.
+    since: Instant,
     /// Whether its id is its chat's own, as its start named it (ADR 0066), not one minted here:
     /// only such an id can be matched to a claim (`open_chats_of`, H1.1).
     named: bool,
@@ -1552,7 +1565,7 @@ impl Hosting {
         hear: impl Hear,
         confine: impl Confine,
     ) -> Hosting {
-        Hosting::built(compose, run, hear, confine, Switch::in_memory(), None)
+        Hosting::built(compose, run, hear, confine, Switch::in_memory(), None, None)
     }
 
     /// A host whose starts `compose` composes and `run` runs, which hears no hooks and starts
@@ -1583,6 +1596,7 @@ impl Hosting {
             confine,
             Switch::kept_in(folder),
             Some(HostRecord::in_folder(folder)),
+            Some(crate::clearing::KnownChats::in_folder(folder)),
         )
     }
 
@@ -1593,6 +1607,7 @@ impl Hosting {
         confine: impl Confine,
         switch: Switch,
         host_record: Option<HostRecord>,
+        known_chats: Option<crate::clearing::KnownChats>,
     ) -> Hosting {
         let runners = Arc::new(match switch.folder() {
             Some(folder) => crate::reach::Runners::kept_in(folder),
@@ -1621,6 +1636,9 @@ impl Hosting {
                 #[cfg(target_os = "linux")]
                 keeping: OnceLock::new(),
                 host_record,
+                known_chats,
+                holds: Arc::default(),
+                clears: OnceLock::new(),
                 state: Mutex::default(),
                 starting_a_saver: Mutex::new(()),
                 porting: Mutex::new(()),
@@ -2829,6 +2847,46 @@ impl Hosting {
             .ok_or_else(|| no_such_program(program))
     }
 
+    /// Types `bytes` into `program`, whose they are as the client said. A chat's channel is told
+    /// first, and told again where they did not reach it (#10601), unless they are the terminal's own
+    /// report, which changes nothing of what the chat's prompt holds.
+    fn write(
+        &self,
+        program: &str,
+        bytes: &[u8],
+        whose: Option<session::Whose>,
+    ) -> Result<(), Refusal> {
+        let (running, typing, follows) = {
+            let state = self.state();
+            let hosted = state
+                .programs
+                .get(program)
+                .ok_or_else(|| no_such_program(program))?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(&hosted.at)?.channel.clone())
+                .flatten();
+            (
+                Arc::clone(&hosted.running),
+                Arc::clone(&hosted.typing),
+                channel.map(|channel| (channel, hosted.number)),
+            )
+        };
+        let _typing = typing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((channel, number)) = &follows {
+            channel.typed(*number, whose, bytes);
+        }
+        running.write(bytes).map_err(|why| {
+            if let Some((channel, number)) = &follows
+                && whose != Some(session::Whose::Terminal)
+            {
+                channel.not_typed(*number);
+            }
+            not_started(why)
+        })
+    }
+
     /// The programs it holds, as `version` lists them: a browser only from 1.6 on, so a client
     /// one version behind never takes one for a chat.
     fn list(&self, version: Version) -> Vec<Chat> {
@@ -2972,8 +3030,12 @@ impl Hosting {
         let Some(held) = state.projects.get_mut(&at) else {
             return Err(no_such_project(&at.project));
         };
-        *held.links.entry(link).or_default() += 1;
         let channel = held.channel.clone();
+        // Before the link is among those a line is handed to.
+        if let Some(channel) = channel.as_ref().filter(|_| !held.links.contains_key(&link)) {
+            channel.link_takes(link);
+        }
+        *held.links.entry(link).or_default() += 1;
         state.unheld_since.remove(&at);
         if peer.scope() == Scope::LocalUi {
             note_a_window(&mut state, link);
@@ -2984,11 +3046,6 @@ impl Hosting {
         // to it now, not at some chat's next line (#10009).
         if let Some(channel) = channel {
             channel.window_holds(link);
-            // The link may have ended meanwhile, its let go told before this: told again, so the
-            // last word on it is that it holds nothing.
-            if peer.has_ended() {
-                channel.link_let_go(link);
-            }
         }
         Ok(Answer::Done)
     }
@@ -3007,6 +3064,9 @@ impl Hosting {
             Some(holds) if *holds > 1 => *holds -= 1,
             Some(_) => {
                 held.links.remove(&link);
+                if let Some(channel) = &held.channel {
+                    channel.link_leaves(link);
+                }
             }
             None => return Err(no_such_project(project)),
         }
@@ -3071,6 +3131,9 @@ impl Hosting {
                 .into_iter()
                 .map(|(at, mut held)| {
                     if held.links.remove(&link).is_some() {
+                        if let Some(channel) = &held.channel {
+                            channel.link_leaves(link);
+                        }
                         let last = held.links.is_empty();
                         let_go.extend(held.channel.clone().map(|channel| (channel, last)));
                     }
@@ -3271,6 +3334,8 @@ impl Hosting {
             };
             (program, number, at)
         };
+        // Nothing is cleared from where it will stand until it is listed (#10748).
+        let is_starting = self.is_starting(&at, &start).await;
         // Its token, issued by the project's hook channel and composed into its start: the
         // window's launch says where it runs, never where it reports (#2000).
         // A Probe has none of the channel (#8288): nothing it says is read, and it has no number
@@ -3509,6 +3574,14 @@ impl Hosting {
             ends_strays,
             policy: start_policy.clone(),
         };
+        // Where it stands, for whoever asks who works in a folder.
+        let stands_in = start
+            .launch
+            .as_ref()
+            .and_then(|launch| launch.cwd.as_ref())
+            .map(PathBuf::from)
+            .or(cwd);
+        self.note_open(&program, start.kind, &at, stands_in.as_deref());
         let listed = 'listed: {
             let mut state = self.state();
             // The host is ending every program as it stops (#6700): this one, started as it
@@ -3528,14 +3601,11 @@ impl Hosting {
                     number,
                     run: start.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process,
-                    cwd: start
-                        .launch
-                        .as_ref()
-                        .and_then(|launch| launch.cwd.as_ref())
-                        .map(PathBuf::from)
-                        .or(cwd),
+                    cwd: stands_in,
+                    since: Instant::now(),
                     named,
                     ended: false,
                     exit: None,
@@ -3567,6 +3637,7 @@ impl Hosting {
             );
             Some(windowless)
         };
+        drop(is_starting);
         let Some(windowless) = listed else {
             stopping_by(&stopping, Stopped::Quit);
             let ending = Arc::clone(&running);
@@ -3687,6 +3758,9 @@ impl Hosting {
             let stopped = *stopping
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Asked once: a window that takes the project between the record and the board would leave
+            // the end to nobody, or to both.
+            let watched = hosting.watched(&at);
             // A Probe leaves nothing to keep.
             if !a_probe {
                 hosting.record().ended(&Ended {
@@ -3694,7 +3768,7 @@ impl Hosting {
                     number,
                     exit: exit.clone(),
                     stopped,
-                    watched: hosting.watched(&at),
+                    watched,
                 });
             }
             // A Probe is no chat, so its end is not the last chat's.
@@ -3702,7 +3776,7 @@ impl Hosting {
                 hosting.let_go_of_partials_with_no_chat_left();
             }
             // With no window to tell its board, the board the host keeps is told (#2194).
-            if let Some(channel) = channel.as_ref().filter(|_| !hosting.watched(&at)) {
+            if let Some(channel) = channel.as_ref().filter(|_| !watched) {
                 channel.ended_with_no_window(number, &exit);
             }
             // Only once its end is kept: a host killed before then leaves it to be settled.
@@ -3849,10 +3923,12 @@ impl Hosting {
                 number: 0,
                 run: start.run.clone(),
                 running: Arc::clone(&running),
+                typing: Arc::default(),
                 size: Size { columns, rows },
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
                 cwd: None,
+                since: Instant::now(),
                 // No chat's: `open_chats_of` answers no browser.
                 named: false,
                 ended: false,
@@ -4690,13 +4766,13 @@ impl Hosting {
         let (hosted, confinements) = {
             let mut state = self.state();
             let Some(hosted) = state.programs.remove(program) else {
+                let left = state.not_taken_back.remove(program);
+                drop(state);
+                // One an earlier host ran, or one hibernated, is over too (#10748).
+                self.note_closed(program);
                 // One the last host left and this one settled is closed too (#10514): what it
                 // recorded of its turns goes with it.
-                let left = state
-                    .not_taken_back
-                    .remove(program)
-                    .ok_or_else(|| no_such_program(program))?;
-                drop(state);
+                let left = left.ok_or_else(|| no_such_program(program))?;
                 if let Some(channel) = self.channel(&left.at) {
                     channel.closed_after_its_host(left.number, program, &left.folder);
                 }
@@ -4709,6 +4785,7 @@ impl Hosting {
             });
             (hosted, confinements)
         };
+        self.note_closed(program);
         // A line for it is not read from now on.
         if !is_a_probe(hosted.kind)
             && let Some(channel) = self.channel(&hosted.at)
@@ -5845,8 +5922,8 @@ impl session::Host for Hosting {
                 peer.views().close(ViewId(view));
                 Ok(Answer::Done)
             }
-            Command::Write { chat, bytes } => {
-                self.running(&chat)?.write(&bytes).map_err(not_started)?;
+            Command::Write { chat, bytes, whose } => {
+                self.write(&chat, &bytes, whose)?;
                 Ok(Answer::Done)
             }
             Command::Resize { chat, cols, rows } => self.resize(
@@ -5900,15 +5977,25 @@ impl session::Host for Hosting {
                 }
                 Ok(Answer::Done)
             }
-            Command::TellHome { project, facts } => match self.held_channel(&project, peer)? {
-                Some(channel) => channel
-                    .home_told(link_of(peer), facts)
-                    .map(Answer::HomeHolds)
-                    .map_err(|why| Refusal {
+            Command::TellHome {
+                project,
+                facts,
+                masks,
+            } => match self.held_channel(&project, peer)? {
+                Some(channel) => {
+                    let link = link_of(peer);
+                    let told = channel.home_told(link, facts).and_then(|holds| {
+                        if let Some(masks) = &masks {
+                            channel.home_takes_masks(link, masks.as_str())?;
+                        }
+                        Ok(Answer::HomeHolds(holds))
+                    });
+                    told.map_err(|why| Refusal {
                         code: session::NOT_ALLOWED.into(),
                         why,
                         data: None,
-                    }),
+                    })
+                }
                 None => Ok(Answer::HomeHolds(serde_json::Value::Null)),
             },
             Command::OpenAtHome { path, approving } => self.open_at_home(path, approving).await,

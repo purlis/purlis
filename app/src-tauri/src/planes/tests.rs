@@ -6261,6 +6261,70 @@ fn a_picker_s_enter_on_sm_is_a_pass_when_the_harness_ran_smart_close() {
     held.close_chat(session).unwrap();
 }
 
+/// The record chat `session` wrote, as the home that wrote it with no window there tells of it.
+#[cfg(unix)]
+fn written_at_home(
+    held: &Arc<Held>,
+    session: u32,
+    smart_closing: bool,
+) -> purlis_core::decider::WroteRecord {
+    let answer = a_record_asked(held, session, session);
+    let purlis_core::hookwire::Answer::Recorded { record, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    purlis_core::decider::WroteRecord {
+        settlement: "a-record".to_owned(),
+        chat: session,
+        id: held.chats().id_of(session),
+        path: record,
+        smart_closing,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_smart_close_whose_record_its_home_wrote_closes_the_tab_once_the_window_is_back() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, told) = planes_telling_smart_closes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let session = a_waiting_closable_chat(&held, dir.path(), "home-wrote-stand-in");
+    let wrote = written_at_home(&held, session, true);
+    crate::smartclose::begin(&held, session).expect("its prompt is sent");
+
+    crate::smartclose::written_at_home(&held, &wrote);
+
+    assert!(becomes(|| !is_open(&held, session)), "its tab stayed open");
+    assert_eq!(
+        phases(&told, session).last(),
+        Some(&crate::smartclose::Phase::Closed)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_smart_close_a_relaunched_window_does_not_know_keeps_the_tab_and_says_so() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, told) = planes_telling_smart_closes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let session = a_waiting_closable_chat(&held, dir.path(), "home-kept-stand-in");
+
+    let on_its_own = written_at_home(&held, session, false);
+    crate::smartclose::written_at_home(&held, &on_its_own);
+    assert!(
+        phases(&told, session).is_empty(),
+        "nobody asked for a close"
+    );
+
+    let asked_for = written_at_home(&held, session, true);
+    crate::smartclose::written_at_home(&held, &asked_for);
+
+    assert_eq!(phases(&told, session), [crate::smartclose::Phase::KeptOpen]);
+    assert!(is_open(&held, session));
+    held.close_chat(session).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_smart_close_with_no_typed_command_behind_it_saves_and_offers_close_tab() {
@@ -8357,6 +8421,11 @@ fn a_line_the_host_refused_still_holds_hibernate_back() {
     .expect_err("the host refused it");
 
     host.refuses_input(None);
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        purlis_core::dispatched::InPrompt::NotKnown,
+        "some of the line may be there"
+    );
     assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
     assert_eq!(
         held.hibernate_chat(session),
@@ -10353,9 +10422,49 @@ fn a_prompt_typed_after_the_intent_is_held_then_wakes_the_chat_and_reaches_its_w
 
     assert_eq!(host.typed(woken), [b"go on".to_vec()]);
     assert_eq!(
+        host.typed_by(woken),
+        [purlis_session_protocol::session::Whose::PersonAsItWoke]
+    );
+    assert_eq!(
         held.closing().left_in_prompt(woken),
         purlis_core::dispatched::InPrompt::Words,
         "its prompt holds what it was handed"
+    );
+}
+
+#[test]
+fn what_is_typed_into_a_chat_says_whose_it_is() {
+    // #10601: the session host follows the chat's prompt by it.
+    use purlis_session_protocol::session::Whose;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_heard_at_rest(
+        &held,
+        dir.path(),
+        purlis_core::ownwork::Said::default(),
+        false,
+    );
+    let before = host.typed_by(session).len();
+
+    held.operator_input(session, b"go on").expect("typed");
+    held.operator_input(session, b"\x1b[I").expect("typed");
+    held.operator_input(session, b"\x1b[<64;3;4M")
+        .expect("typed");
+    held.type_in_turn(session, b"a line of purlis's\r")
+        .expect("typed");
+    held.put_in_prompt_in_turn(session, b"a prompt")
+        .expect("typed");
+
+    assert_eq!(
+        host.typed_by(session)[before..],
+        [
+            Whose::Person,
+            Whose::Terminal,
+            Whose::Terminal,
+            Whose::Purlis,
+            Whose::PurlisPutThere,
+        ]
     );
 }
 
@@ -10670,6 +10779,27 @@ fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_
     // Once they are there, it is typed.
     held.type_at_an_empty_prompt(session, b"a line\r")
         .expect("the prompt is empty");
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_whose_turn_never_comes_is_said_not_to_have_been_typed() {
+    use crate::smartclose::NotEmpty;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = held.lanes.in_turn(session, || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| held.type_at_an_empty_prompt(session, b"a line\r"))
+                .join()
+                .expect("it answers")
+        })
+    });
+    assert!(
+        matches!(typed, Err(super::NotTyped::NotEmpty(NotEmpty::NotAsked))),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert!(host.typed(session).is_empty());
 }
 
 #[test]

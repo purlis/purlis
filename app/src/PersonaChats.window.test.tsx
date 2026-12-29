@@ -90,7 +90,12 @@ const RUNNING: PersonaChat = {
 };
 
 /** What the core says of the chats below the steward chat. */
-const below = (tasks: PersonaChat[], running: string[]): ClosingChat => ({ tasks, running });
+const below = (tasks: PersonaChat[], running: string[]): ClosingChat => ({
+  tasks,
+  running,
+  waiting: 0,
+  waiting_if_stopped: 0,
+});
 
 function core(theirs: ClosingChat) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
@@ -283,6 +288,12 @@ describe("ending a chat with nothing at work below it", () => {
     await userEvent.click(within(asking).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(asked("close_session")).toEqual([{ plane: PLANE, session: 4 }]));
     expect(asked("close_chat_stopping")).toEqual([]);
+  });
+
+  it("says how many tasks waiting on their requests close with it (#10654)", async () => {
+    const { asking } = await closingTheStewardChat({ ...below([], []), waiting: 2 });
+
+    expect(asking).toHaveTextContent("2 tasks waiting on their requests close.");
   });
 
   it("says nothing more for a chat that started none", async () => {

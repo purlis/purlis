@@ -258,7 +258,8 @@ impl purlis_host::Record for EventLog {
 /// recorded in `log`.
 pub(super) fn what_it_spooled_is_recorded(log: &Mutex<Recorder>, root: &Path, number: u32) {
     let socket = socket_for(Some(root)).socket;
-    drain_while_running(&crate::hookwire::spool::dir_for(&socket), root, log, number);
+    let dir = crate::hookwire::spool::dir_for(&socket);
+    drain_while_running(&dir, root, log, number, &|_| {});
 }
 
 /// The host's own act that ended a program, as a run's end names it (ADR 0076 §2).

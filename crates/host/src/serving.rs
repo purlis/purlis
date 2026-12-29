@@ -216,6 +216,9 @@ pub async fn serve_answering(
     let heeding = tokio::spawn(hosting.clone().heed_stops_written_elsewhere());
     #[cfg(target_os = "linux")]
     let keeping = tokio::spawn(hosting.clone().keep_what_changes());
+    // Its chats' build outputs, cleared with no desktop linked (#10748): once the chats the last
+    // host left are listed again.
+    let clearing = hosting.clears_as_it_serves();
     // The phones' route (#9759), which listens on nothing until the person turns it on.
     let routing = hosting.route().map(|route| {
         tokio::spawn(crate::phones::route::keep(
@@ -228,6 +231,7 @@ pub async fn serve_answering(
     ready();
 
     let served = accept(&listener, &credentials, &hosting, until).await;
+    drop(clearing);
     heeding.abort();
     #[cfg(target_os = "linux")]
     keeping.abort();

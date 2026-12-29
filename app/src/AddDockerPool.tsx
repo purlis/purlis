@@ -299,7 +299,7 @@ function AddDockerPool({
       }}
       title="Add a pool"
       subtitle="on this machine; its runner is a container of the image, run on your Docker"
-      cancel={{ isDisabled: adding, onPress: stopAddingAPool }}
+      cancel={{ unavailable: adding, onPress: stopAddingAPool }}
       main={{
         children: adding ? "Making its runner…" : "Add pool",
         reserve: ["Add pool", "Making its runner…"],
@@ -534,7 +534,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       }}
       title="Add a pool"
       subtitle="in your team's cluster; its runner is claimed from a pool of purlis's cluster operator, through your kubectl"
-      cancel={{ isDisabled: busy !== undefined, onPress: stopAddingAPool }}
+      cancel={{ unavailable: busy !== undefined, onPress: stopAddingAPool }}
       main={{
         children: main,
         reserve: ["Check its key", "Reading its key…", "Add pool", "Claiming its runner…"],

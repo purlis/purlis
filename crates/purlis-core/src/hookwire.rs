@@ -330,6 +330,13 @@ impl Report {
                 // And whether that was its sign-in (#10438).
                 sign_in_refused: event == Event::StopFailure
                     && field("error").as_deref() == Some("authentication_failed"),
+                // Whether a hook had stopped this turn from ending before (#10601).
+                went_on: event == Event::Stop
+                    && read
+                        .as_ref()
+                        .and_then(|payload| payload.get("stop_hook_active"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)
@@ -1840,6 +1847,10 @@ pub struct VaultValueReadAsk {
     pub chat: u32,
     /// The value as it was read.
     pub value: String,
+    /// The home of the chat that masks it already, by when it began ([`relay::Heard::Ask`]): never
+    /// read off a line of a chat's.
+    #[serde(skip)]
+    pub kept_at_home: Option<u64>,
 }
 
 impl std::fmt::Debug for VaultValueReadAsk {
@@ -3373,6 +3384,32 @@ pub struct UndeclaredProgram {
     /// Each value the command asked to be handed, by its variable and key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<HandOver>,
+}
+
+/// **The session host drained a prompt of a chat's own that nobody heard in time** (#10601): what
+/// the window's own copy of the chat's prompt is told by, and no more. It moves no board and is
+/// recorded as nothing: the event log has the prompt already.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PromptHeardLate {
+    /// The app's number for the chat.
+    pub chat: u32,
+    /// The harness run the prompt's hook ran under, judged against the run the chat adopted.
+    #[serde(default)]
+    pub speaker: Speaker,
+}
+
+impl PromptHeardLate {
+    /// The one drained `report` says, where it is a prompt of the chat's own and no helper's.
+    pub fn said_by(report: &Report) -> Option<Self> {
+        let prompt = report.event == crate::state::Event::UserPromptSubmit;
+        (prompt && report.agent.is_none()).then(|| Self {
+            chat: report.chat,
+            speaker: Speaker {
+                pid: report.pid,
+                conversation: report.conversation.clone(),
+            },
+        })
+    }
 }
 
 /// **A runner's host says a process was ended for want of memory** (#10429): what the window shows

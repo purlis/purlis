@@ -28,6 +28,7 @@ import { firstFollowsSystem, firstFrameOnce } from "./windowprefs";
 import { drawNatively } from "./theme/native";
 import { arriveAtOnceInScenarioTests } from "./theme/motion";
 import { partsLand } from "./theme/partsLater";
+import { WindowBoundary } from "./DrawingBoundary";
 import { watchWindowErrors } from "./windowErrors";
 
 // An error the window does not catch is handed to the core, which sends it as a Crash report
@@ -117,10 +118,13 @@ watchTheFramesOutsideScenarioTests(Boolean(import.meta.env.VITE_E2E));
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
-    <MenuShortcuts.Provider value={menuRowKey}>
-      <App />
-    </MenuShortcuts.Provider>
+    {/* The last resort: an error in no pane and no split still leaves a way on (#10944). */}
+    <WindowBoundary>
+      {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
+      <MenuShortcuts.Provider value={menuRowKey}>
+        <App />
+      </MenuShortcuts.Provider>
+    </WindowBoundary>
   </React.StrictMode>,
 );
 

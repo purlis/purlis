@@ -179,6 +179,25 @@ fn a_week_charter_did_not_write_reads_as_not_counted() {
     }
 }
 
+// The version a system notification last told of (#10935).
+
+#[test]
+fn the_version_last_told_of_survives_a_write_and_a_read_and_is_absent_until_one_is() {
+    let machine = machine();
+    let mut store = one_plane();
+    write(machine.path(), &store).unwrap();
+    let text = std::fs::read_to_string(file(machine.path())).unwrap();
+    assert!(!text.contains("updateTold"), "nothing told yet: {text}");
+    assert_eq!(read(machine.path()).store.update_told, None);
+
+    store.update_told = Some("0.6.2".to_owned());
+    write(machine.path(), &store).unwrap();
+
+    let text = std::fs::read_to_string(file(machine.path())).unwrap();
+    assert!(text.contains(r#""updateTold": "0.6.2""#), "{text}");
+    assert_eq!(read(machine.path()).store.update_told, store.update_told);
+}
+
 // The fifth thing this file holds (ADR 0042): which stream the app updates from.
 
 #[test]
@@ -3434,6 +3453,7 @@ fn nothing_this_build_writes_reads_back_as_a_field_it_does_not_know() {
             rest: Default::default(),
         }),
         weekly: crate::updates::IsoWeek::named("2026-W41"),
+        update_told: Some("0.6.2".to_owned()),
         browsers: BrowserLimits {
             per_project: Some(1),
             on_this_device: Some(2),
