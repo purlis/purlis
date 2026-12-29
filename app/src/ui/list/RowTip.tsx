@@ -32,10 +32,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 import {
   AnchoredTooltip,
-  onTooltipEscape,
   says,
   TOOLTIP_CLOSE_DELAY,
   TOOLTIP_DELAY,
@@ -159,7 +157,7 @@ export function useRowTip(
               under={under}
               stay={stay}
               leaving={leaving}
-              onEscape={dismiss}
+              onDismiss={dismiss}
             >
               {tip}
             </Shown>
@@ -310,7 +308,7 @@ function Shown({
   under,
   stay,
   leaving,
-  onEscape,
+  onDismiss,
   children,
 }: {
   /** The pointer's x in the window, where the pointer opened it; read as it opens. */
@@ -322,7 +320,8 @@ function Shown({
   stay: () => void;
   /** The pointer has left the tooltip for anything but its row: it goes unless it comes back. */
   leaving: () => void;
-  onEscape: () => void;
+  /** It is dismissed (`AnchoredTooltip`), or another row's tip has come up. */
+  onDismiss: () => void;
   children: Tip;
 }) {
   const scope = useContext(RowScope);
@@ -333,17 +332,16 @@ function Shown({
   useLayoutEffect(() => {
     setPlace(placeOf(anchor.current, scope, opened.current));
   }, [scope]);
-  useEffect(() => onTooltipEscape(() => flushSync(onEscape)), [onEscape]);
   // **One row tip at a time** (R-339): this one, once up, takes down whichever was.
   useLayoutEffect(() => {
-    const takeDown = () => onEscape();
+    const takeDown = () => onDismiss();
     const was = rowTipShown;
     rowTipShown = takeDown;
     was?.();
     return () => {
       if (rowTipShown === takeDown) rowTipShown = null;
     };
-  }, [onEscape]);
+  }, [onDismiss]);
   // **The tooltip is the row's description while it is shown**, as every tooltip is its
   // target's: the row is drawn by its collection, so its row hears it (below).
   const fallback = useId();
@@ -378,6 +376,7 @@ function Shown({
           anchor={anchor}
           side={under ? "bottom" : "end"}
           tooltipRef={tooltip}
+          onDismiss={onDismiss}
           onPointerEnter={stay}
           onPointerLeave={(event) => {
             const to = event.relatedTarget;

@@ -65,6 +65,7 @@ import {
   useId,
   useObjectRef,
 } from "react-aria";
+import { flushSync } from "react-dom";
 import { unavailable } from "../unavailable";
 import { useProjectShown } from "../../projectShown";
 import { sideWithRoom, type TooltipSide } from "./side";
@@ -602,7 +603,10 @@ const ALWAYS_OPEN = { isOpen: true, shouldSkipAnimation: false, open: () => {}, 
  * **A tooltip opened by what it stands by, not by a pointer on it**: a menu row's, which shows
  * while the keyboard or the pointer has rested on its row (`ui/menu/MenuTip.tsx`). It stands
  * beside `anchor` as every tooltip does, at the end, or at the start where the end is taken (a
- * submenu opens there). Whoever opens it takes it down, Esc among the ways.
+ * submenu opens there). Whoever opens it takes it down.
+ *
+ * **What takes every tooltip down is heard here**, once for all its drawers, and told to its
+ * drawer as `onDismiss`: the first Esc, which is the tooltip's alone (WCAG 1.4.13, #10929).
  *
  * **It keeps its own width** (#3328): the side is chosen for the whole tooltip (`side.ts`), and
  * it stands under its anchor where neither side has room, never squeezed against the window's
@@ -611,12 +615,16 @@ const ALWAYS_OPEN = { isOpen: true, shouldSkipAnimation: false, open: () => {}, 
 export function AnchoredTooltip({
   anchor,
   side = "end",
+  onDismiss,
   onPointerEnter,
   onPointerLeave,
   tooltipRef,
   children,
 }: {
   anchor: RefObject<Element | null>;
+  /** The person has dismissed it: its drawer takes it down, at once, and keeps it down until the
+   *  pointer rests or the keyboard comes again. */
+  onDismiss: () => void;
   /** Its element, which what it describes names (a row's, `ui/list/RowTip.tsx`). */
   tooltipRef?: Ref<HTMLDivElement>;
   /** Beside its anchor, at its end or its start; or `bottom`, under it (over it at the window's
@@ -631,6 +639,14 @@ export function AnchoredTooltip({
   const shown = useProjectShown();
   const beside = side !== "bottom";
   const [own, room] = useRoom(anchor, beside ? side : "end", shown && beside);
+  const latest = useRef(onDismiss);
+  useLayoutEffect(() => {
+    latest.current = onDismiss;
+  });
+  useEffect(() => {
+    if (!shown) return;
+    return onTooltipEscape(() => flushSync(() => latest.current()));
+  }, [shown]);
   if (!shown) return null;
   return (
     // Open for as long as it is drawn: whoever draws it takes it down.

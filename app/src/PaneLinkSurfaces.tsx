@@ -210,13 +210,18 @@ export function usePaneLinks({
     // Kept a moment, so the pointer can reach it (WCAG 1.4.13).
     else later(() => !onTip.current && setShown(null), TOOLTIP_CLOSE_DELAY);
   }, []);
+  /** Takes the tooltip down at once, until the pointer comes to a link again. */
+  const dismiss = useCallback(() => {
+    pending.current = null;
+    onTip.current = false;
+    clearTimeout(timer.current);
+    setShown(null);
+  }, []);
   const answered = useCallback(
     (answer: LinkOpened, candidate: ShownCandidate, place: LinkPlace) => {
       if (answer.answer === "opened") return;
       // What the answer draws (a card, a dialog, a tab) stands where the tooltip did: it goes.
-      pending.current = null;
-      clearTimeout(timer.current);
-      setShown(null);
+      dismiss();
       // A chat link shows the chat or its card (#6217): the pane's to do.
       if (answer.answer === "chat") {
         now.current.onChat?.(answer.go, place);
@@ -231,7 +236,7 @@ export function usePaneLinks({
       }
       setAnswering({ answer, candidate, place });
     },
-    [],
+    [dismiss],
   );
   const hands = useMemo(
     () =>
@@ -256,6 +261,7 @@ export function usePaneLinks({
           <span ref={anchor} className="pane-link-anchor" aria-hidden="true" style={shown.place} />
           <AnchoredTooltip
             anchor={anchor}
+            onDismiss={dismiss}
             onPointerEnter={() => {
               onTip.current = true;
               clearTimeout(timer.current);

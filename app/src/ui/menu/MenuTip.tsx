@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
-import { AnchoredTooltip, onTooltipEscape, TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
+import { AnchoredTooltip, TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
 import { useWindowLeft } from "../windowLeft";
 
 /**
@@ -138,13 +137,13 @@ export function MenuTip({
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  useEffect(() => onTooltipEscape(() => flushSync(onClose)), [onClose]);
   return (
     <>
       <span ref={anchor} data-scope="menu" data-part="tip-anchor" aria-hidden="true" />
       <AnchoredTooltip
         anchor={anchor}
         side={side === "right" ? "end" : "start"}
+        onDismiss={onClose}
         onPointerEnter={hold?.onPointerEnter}
         onPointerLeave={hold?.onPointerLeave}
       >

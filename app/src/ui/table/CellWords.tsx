@@ -37,12 +37,7 @@ import {
   type ReactNode,
 } from "react";
 import { useFocusRing } from "react-aria";
-import {
-  AnchoredTooltip,
-  onTooltipEscape,
-  TOOLTIP_CLOSE_DELAY,
-  TOOLTIP_DELAY,
-} from "../tooltip/Tooltip";
+import { AnchoredTooltip, TOOLTIP_CLOSE_DELAY, TOOLTIP_DELAY } from "../tooltip/Tooltip";
 import { useWindowLeft } from "../windowLeft";
 import { drawnCut } from "../drawnCut";
 
@@ -265,10 +260,6 @@ function Chosen({
     if (away) setDismissed(false);
   }
   const shown = cut && (pointed || keyboard) && !dismissed;
-  useEffect(() => {
-    if (!shown) return;
-    return onTooltipEscape(() => setDismissed(true));
-  }, [shown]);
 
   // The view's lengths, on the words: a column that fills is at least its whole cell, and at
   // least its own least where it chose one.
@@ -298,7 +289,12 @@ function Chosen({
         {children}
       </span>
       {shown && (
-        <AnchoredTooltip anchor={words} onPointerEnter={onTip} onPointerLeave={onPointerLeave}>
+        <AnchoredTooltip
+          anchor={words}
+          onDismiss={() => setDismissed(true)}
+          onPointerEnter={onTip}
+          onPointerLeave={onPointerLeave}
+        >
           {whole}
         </AnchoredTooltip>
       )}
