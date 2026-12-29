@@ -3479,7 +3479,7 @@ impl HostLink {
             pool: self.pool.clone()?,
             config: self.pools_in.clone()?,
             runner: self.reached_runner().map(str::to_owned),
-            leaves_this_machine: matches!(self.bound().pool, "remote-docker" | "cluster"),
+            leaves_this_machine: purlis_core::runners::leaves_this_machine(self.bound().pool),
             most_bytes: self.limits().in_force(CodeSize).saturating_mul(1024 * 1024),
             within: self.code_send_time(),
         })

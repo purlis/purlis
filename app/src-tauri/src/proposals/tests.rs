@@ -728,6 +728,29 @@ mod limit {
         );
     }
 
+    /// #10847: a native SSH pool's limit is proposed, shown and saved as any pool's is.
+    #[cfg(unix)]
+    #[test]
+    fn a_native_ssh_pools_limit_is_held_and_apply_saves_it() {
+        use purlis_core::poollimits::LimitId::CodeSize;
+        let project = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        crate::nativehosts::kept_for_a_test(config.path());
+        let proposals = Proposals::default();
+        let asked = ProposeLimitAsk {
+            chat: 3,
+            pool: "box".to_owned(),
+            key: "codeSize".to_owned(),
+            value: Some(4096),
+        };
+        limit_asked_in(project.path(), config.path(), &proposals, &asked, 1).unwrap();
+        let one = proposals.every().remove(0);
+        let change = one.limit.clone().unwrap();
+        apply_limit(&one, &change, None, &|_| Ok(()), &Mutex::new(())).unwrap();
+        let chosen = runners::chosen_limits_of(config.path(), "box").unwrap();
+        assert_eq!(chosen.get(CodeSize), Some(4096));
+    }
+
     #[test]
     fn a_value_the_check_refuses_or_no_such_pool_is_never_held() {
         let project = tempfile::tempdir().unwrap();

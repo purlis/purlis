@@ -31,6 +31,38 @@ fn a_machine() -> tempfile::TempDir {
     dir
 }
 
+/// A config home keeping the native SSH host `box` (#10847), as Pool setup adds one.
+pub fn a_machine_with_a_native_host() -> tempfile::TempDir {
+    use purlis_core::sshroute::{HostKey, Route};
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+    let dir = tempfile::tempdir().unwrap();
+    let pinned = |device: &str| Pinned {
+        device: device.to_owned(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    let pool = runners::HostPool::new(
+        "box",
+        Route::parse("ssh://ada@build-box").unwrap(),
+        HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let kept = runners::HostKept {
+        name: "box".to_owned(),
+        version: "1.2.3".to_owned(),
+        binary: "/home/ada/.config/purlis/server/1.2.3/purlis".to_owned(),
+        pinned: pinned("01JB0RUNNER0000000000000000"),
+        paired: 1,
+        landlock: None,
+    };
+    let locked = runners::lock(dir.path());
+    let ours = pinned("01JA0DESKT0P00000000000000");
+    runners::sshhost::keep_host_locked(dir.path(), &pool, &kept, &ours, &locked).unwrap();
+    dir
+}
+
 fn purlis(config: &Path, args: &[&str], env: &[(String, String)]) -> Output {
     support::purlis()
         .args(args)
@@ -94,6 +126,54 @@ fn a_limit_is_set_listed_and_reset() {
     assert_eq!(set(config), None);
 }
 
+/// #10847: a native SSH host's limit is set, listed and reset as a Docker pool's is, and it has none
+/// that shapes a runner and no wait for a cluster.
+#[test]
+fn a_native_ssh_hosts_limit_is_set_listed_and_reset() {
+    let machine = a_machine_with_a_native_host();
+    let config = machine.path();
+    let out = purlis(config, &["pool", "limit", "box", "codeSize", "2944"], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("2944 MiB"), "{}", said(&out));
+
+    let listed = purlis(config, &["pool", "limits", "box", "--json"], &[]);
+    let json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let rows = json["limits"].as_array().unwrap();
+    let keys: Vec<&str> = rows
+        .iter()
+        .map(|row| row["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "profileSize",
+            "profileFiles",
+            "codeSize",
+            "codeSendTime",
+            "signInWait",
+            "answerWait"
+        ]
+    );
+    assert_eq!(rows[2]["inForce"], 2944);
+
+    let shape = purlis(config, &["pool", "limit", "box", "cpus", "4"], &[]);
+    assert!(!shape.status.success());
+    assert!(
+        said(&shape).contains("a machine without Docker"),
+        "{}",
+        said(&shape)
+    );
+
+    let out = purlis(
+        config,
+        &["pool", "limit", "box", "codeSize", "--reset"],
+        &[],
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    let chosen = runners::chosen_limits_of(config, "box").unwrap();
+    assert_eq!(chosen.get(LimitId::CodeSize), None);
+}
+
 /// The parity the ticket asks for: the command refuses in the check's own words, which are the
 /// window's (`pool_limit_check`) and the file's (`Chosen::read_row`, tested beside it).
 #[test]
@@ -125,7 +205,10 @@ fn a_bad_value_is_refused_in_the_checks_own_words_and_nothing_changes() {
         said(&no_pool)
     );
     let docker = purlis(config, &["pool", "limit", "builds", "vouchWait", "10"], &[]);
-    let why = LimitId::VouchWait.limit().not_on_docker("builds").unwrap();
+    let why = LimitId::VouchWait
+        .limit()
+        .not_on(purlis_core::poollimits::PoolKind::Docker, "builds")
+        .unwrap();
     assert!(said(&docker).contains(&why), "{}", said(&docker));
 }
 
