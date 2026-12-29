@@ -259,6 +259,7 @@ pub mod programs;
 pub mod projectgate;
 pub mod projectgit;
 pub mod projectindex;
+pub mod promptline;
 pub mod proposed;
 pub mod proseguard;
 pub mod provenance;

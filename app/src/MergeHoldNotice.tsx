@@ -151,7 +151,7 @@ function OneHold({
     label: merge.label,
     allows: true,
     ...work(merge.id),
-    pendingSays: confirming ? mergingSaid(merge.label) : CHECKING,
+    pendingSays: confirming ? mergingSaid(hold) : CHECKING,
     // Merge asks once more before it acts (Q239, Q268), and the Merge it asks with acts only
     // once the question has settled.
     onPress: () => {

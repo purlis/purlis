@@ -1716,6 +1716,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 owner: None,
                 vouch: None,
             }),
+            queues: false,
             performing: None,
         }
     );
@@ -4441,6 +4442,20 @@ fn a_merge_row_says_what_is_running_only_while_a_press_of_it_is() {
     ] {
         waits.performing = Some(Running { press: 1, act });
         assert_eq!(said(&waits), Some(running.to_owned()));
+    }
+}
+
+/// #10789: the window says whether a press queues or merges by this, never by the button's words.
+#[test]
+fn a_merge_row_says_whether_its_press_joins_the_merge_queue() {
+    use purlis_core::mergehold::LandAs;
+    for (act, joins) in [(LandAs::Merge, false), (LandAs::Enqueue, true)] {
+        let mut waits = a_held_merge(3);
+        waits.act = act;
+        match merge_hold(&waits).answer {
+            AnswerPath::MergeHold { queues, .. } => assert_eq!(queues, joins),
+            other => panic!("a merge hold: {other:?}"),
+        }
     }
 }
 

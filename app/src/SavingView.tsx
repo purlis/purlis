@@ -42,6 +42,7 @@ import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
 import { Button, IconButton } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import { clockNow } from "./rowClock";
@@ -445,6 +446,7 @@ export function SavingView({
               onPress={() => void save()}
               pending={doing?.act === "save"}
               unavailable={busy}
+              // eslint-disable-next-line purlis/button-at-work -- `saving` is how the project's save stands, not an act under way
               isDisabled={!planeSavable(saving)}
               tooltip={readOnly}
               icon={<Save className="node-icon" aria-hidden="true" />}
@@ -463,6 +465,7 @@ export function SavingView({
                 }
                 pending={doing?.act === "save-all"}
                 unavailable={busy}
+                // eslint-disable-next-line purlis/button-at-work -- `saving` is how the project's save stands, not an act under way
                 isDisabled={!anyToSave(saving)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
@@ -785,6 +788,7 @@ export type SaveShown = {
  * the tab index is what WebKit's sequence needs (`TitleBar.tsx`).
  */
 export function SaveIndicator(props: SaveShown | SaveStillReading) {
+  const [pressed, press] = usePressed<"update" | "save">("busy" in props && props.busy);
   // **One button from reading to read** (#5325): the stage's button is the same element while
   // the standing is still coming, as its own mark, so the keyboard on it stays on it as it lands.
   if ("reading" in props)
@@ -849,8 +853,12 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label={updateSaid(incoming)}
           tooltip={updateSaid(incoming)}
-          isDisabled={busy}
-          onPress={onUpdate}
+          pending={pressed === "update"}
+          unavailable={busy}
+          onPress={() => {
+            press("update");
+            onUpdate();
+          }}
           className="save-indicator-incoming"
         >
           ↓{incoming}
@@ -861,16 +869,16 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label="Save the project"
           tooltip={off ?? "Save the project"}
-          isDisabled={busy || off !== undefined}
-          onPress={onSave}
+          // A save of the project's started elsewhere turns here too, as it always has.
+          pending={busy && pressed !== "update"}
+          unavailable={busy}
+          isDisabled={off !== undefined}
+          onPress={() => {
+            press("save");
+            onSave();
+          }}
           data-testid="save-indicator-save"
-          icon={
-            busy ? (
-              <LoaderCircle className="spinning" aria-hidden="true" />
-            ) : (
-              <Save aria-hidden="true" />
-            )
-          }
+          icon={<Save aria-hidden="true" />}
         />
       )}
     </span>

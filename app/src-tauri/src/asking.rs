@@ -1063,6 +1063,9 @@ pub enum AnswerPath {
         number: u32,
         head: String,
         facts: Box<MergeShown>,
+        /// Whether a press puts the request in the merge queue, rather than merging it: what the
+        /// window says while it is at the forge (#10789).
+        queues: bool,
         /// **What is running, while a press of the ask is at the forge** (#9156), in purlis's
         /// words: the window says them, and its Merge or Enqueue and Don't merge are off.
         performing: Option<String>,
@@ -2417,6 +2420,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
             facts: Box::new(MergeShown::of_ask(waits)),
+            queues: waits.act == LandAs::Enqueue,
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",

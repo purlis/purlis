@@ -8863,7 +8863,14 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Format:** JSON Lines, appended, mode 0600 in a 0700 folder, never following a link:
   `{"at": "<UTC, RFC 3339>", "rule": "<the rule's id: a guard's arm, a scan's rule>", "family":
   "<family key>", "chat": "<the chat's id>", "host": "<the host>"}`, `host` only where the rule
-  is about one. **Never a command, a path, a URL or a value.** `<chat>` is the chat's own id (its
+  is about one. **Never a command, a path, a URL or a value.**
+  **A merge the forge route carried without the person** (#10657) is a line of rule `merge-hold`
+  whether `guards.merge` is `log` or `off`. Its `host` is the repo, `<host>/<owner>/<repo>`, and
+  it alone has `"request": <the request's number>`, `"head": "<the whole commit it was pinned
+  to>"`, and, each only where there is one, `"voucher": "<the id of the chat that vouched for
+  it>"` and `"ending": "<what came of it>"`, on a second line of the same request and head. A
+  reader counts the first line and not the second. An older build reads both without the fields
+  it does not know. `<chat>` is the chat's own id (its
   ULID, ADR 0066), as the app started its harness with it (`$PURLIS_CHAT_ULID`). A harness the
   app did not start has none, and writes nothing.
 - **Status:** **internal** — **purlis only**. **Written by the app alone**: a hook, a git hook
@@ -8871,12 +8878,15 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   its own record of the chat. The app refuses a handed line for a chat it has no open record of
   (nothing goes to `unknown.jsonl` from such a caller), a family or rule purlis does not have, or
   a host that is no `host:port`. A log stops at 10,000 lines (`enforcement::MOST_LINES`); a line
-  past it is dropped. Best effort: a line that cannot be written changes no outcome. **Out of a chat's reach**: the
+  past it is dropped. Best effort: a line that cannot be written changes no outcome, **except a
+  carried merge's**: it is on the disk before the merge is sent, and where it cannot be written,
+  or the log has no room for it and its ending, the merge is held for the person. The hook socket
+  takes no line with a merge's fields. **Out of a chat's reach**: the
   folder is in the app's own (`app/`), which every harness's compiled sandbox denies a chat
   writing; a chat with no sandbox runs as the person and can write it.
 - **Tier:** Clone state, transient — what a chat was let do past a rule; lost, nothing is
   allowed or refused differently.
-- **Written by:** `purlis_core::enforcement::record`.
+- **Written by:** `purlis_core::enforcement::record`, and `write_carried` for a carried merge.
 - **Read by:** `purlis_core::enforcement::read_log`.
 - **Git:** gitignored (under the state directory).
 
@@ -9082,6 +9092,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   of the error is its sign-in (Claude Code's `authentication_failed`) and absent otherwise, so the
   window names the profile to sign in again on the chat's pool. It holds no word of the sign-in, and
   is spooled with its report.
+  A `Stop` report carries `went_on` (#10601), `true` where the harness says a hook had stopped the
+  same turn from ending before (`stop_hook_active`) and absent otherwise, so what was heard between
+  is read as that turn's. It is spooled with its report.
   A `UserPromptSubmit` report carries `prompt_marks` (#2775): a 256-bit Bloom filter of the
   HMAC-SHA256 digests, keyed by the chat's prompt key (`PURLIS_PROMPT_KEY`, #3369), of the stretches
   of each line of the prompt (from any word, up to 6 words; at most 36), and never the prompt's

@@ -504,6 +504,7 @@ const MERGE: Shown = {
     number: 12,
     head: "0123456789abcdef0123456789abcdef01234567",
     facts: FACTS,
+    queues: false,
     performing: null,
   },
   risk: {
@@ -617,6 +618,7 @@ describe("a held merge in Asks (R-115)", () => {
       number: 12,
       head: MOVED_HEAD,
       facts: FACTS,
+      queues: false,
       performing: null,
     },
     risk: {
@@ -683,6 +685,7 @@ describe("a held merge in Asks (R-115)", () => {
       number: 12,
       head: "0123456789abcdef0123456789abcdef01234567",
       facts: { ...FACTS, ...facts },
+      queues: false,
       performing: null,
     },
   });
@@ -859,6 +862,7 @@ describe("a held merge in Asks (R-115)", () => {
         number: 12,
         head: "0123456789abcdef0123456789abcdef01234567",
         facts: { ...FACTS, ruleset: "unknown", ruleset_why },
+        queues: false,
         performing: null,
       },
     });

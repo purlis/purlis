@@ -25,6 +25,7 @@ const WORDED = [
   "crates/purlis-cli/src/vouching.rs",
   "crates/purlis-core/src/mergehold/recorded.rs",
   "app/src/MergeRecords.tsx",
+  "app/src/settings/carriedSaid.ts",
   "crates/purlis-core/src/waitingwords.rs",
 ];
 
@@ -43,13 +44,15 @@ const BANNED = [
   [/\bPRs?\b/, "request N of `<repo>`"],
 ];
 
-/** The string literals of a Rust source, its comments and its test module left out. */
+/** The string literals of a Rust or TypeScript source, its comments and its test module left out,
+ *  and what a template fills in left out of its text. */
 function sentences(source) {
   const shipped = source.split(/^#\[cfg\(test\)\]\nmod \w+ \{/m)[0];
-  const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^\\'])'|"((?:\\[\s\S]|[^"\\])*)"/g;
+  const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|'(?:\\.|[^\\'])'|"((?:\\[\s\S]|[^"\\])*)"|`((?:\\[\s\S]|[^`\\])*)`/g;
   return [...shipped.matchAll(token)]
-    .filter(([, text]) => text !== undefined)
-    .map(([, text]) => text.replace(/\\\n\s*/g, "").replace(/\\"/g, '"'));
+    .map(([, text, template]) => text ?? template?.replace(/\$\{[^}]*\}/g, "…"))
+    .filter((text) => text !== undefined)
+    .map((text) => text.replace(/\\\n\s*/g, "").replace(/\\"/g, '"'));
 }
 
 /** The strings and templates of a window source, its comments and imports left out. A template's
@@ -110,6 +113,9 @@ test("a source's sentences are its literals, not its comments or its tests", () 
     "}",
   ].join("\n");
   assert.deepEqual(sentences(source), ["Held: whole."]);
+  assert.deepEqual(sentences("const said = `The chat ${merge.voucher} \\`vouched\\`.`;"), [
+    "The chat … \\`vouched\\`.",
+  ]);
 });
 
 test("a window source's sentences are its strings and templates, not its comments or imports", () => {

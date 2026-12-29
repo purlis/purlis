@@ -68,6 +68,7 @@ const HOLD: Shown = {
       pushed_here: true,
       digest: "d-passed",
     },
+    queues: false,
     performing: null,
   },
   risk: {
@@ -130,13 +131,20 @@ describe("a held merge's buttons while a press runs (#10789)", () => {
   });
 });
 
-/** The hold of a request that joins a merge queue, whose Merge the core words Enqueue. */
+/** The hold of a request that joins a merge queue, as the core says it: its press reads Enqueue. */
 const QUEUED: Shown = {
   ...HOLD,
+  answer: { ...HOLD.answer, queues: true } as Shown["answer"],
   options: [
     { id: "merge", label: "Enqueue", allows: true },
     { id: "dont-merge", label: "Don't merge", allows: false },
   ],
+};
+
+/** The same under other words: what the press does is the core's `queues`, never its label. */
+const RELABELLED: Shown = {
+  ...QUEUED,
+  options: QUEUED.options.map((one) => (one.allows ? { ...one, label: "Queue it" } : one)),
 };
 
 /** A core that reads the request again when told to, and never answers the merge. */
@@ -165,6 +173,7 @@ describe("the words of a held merge's press follow what is under way (#10789)", 
     ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing…"],
     ["on its row in Asks", HOLD, "Merge", "Merging…"],
     ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing…"],
+    ["on the chat's pane, whatever its label", RELABELLED, "Queue it", "Enqueueing…"],
   ])("%s, %#: Checking… while it is read again, then the act", async (where, ask, label, doing) => {
     const user = userEvent.setup();
     const core = phasedCore(ask);

@@ -72,6 +72,7 @@ const hold = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): Shown => 
     number: 12,
     head: HEAD,
     facts: facts(ruleset, shown),
+    queues: false,
     performing: null,
   },
   risk: {

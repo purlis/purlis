@@ -996,7 +996,8 @@ pub struct Facts {
     /// **Whether the app's sign-in can bypass the rule that requires its base's checks**
     /// ([`crate::forge::lock::Facts::skips_checks`], #10785): the forge then does not hold a merge
     /// to the app a rule names, so a check only a status passed offers no press
-    /// ([`Facts::status_alone`]). `None` where the lock was not read.
+    /// ([`Facts::status_alone`]). `None` where the lock was not read, or where the forge did not say
+    /// whether the sign-in can bypass the rule.
     pub skips_checks: Option<bool>,
     /// Who approves the ask's head on the forge: a person who is neither the request's author
     /// nor an app or a bot, by login ([`approves`], R-122). A review the forge did not give in

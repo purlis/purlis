@@ -76,6 +76,7 @@ const hold = (shown: Partial<MergeShown> = {}, head = HEAD): Shown => ({
     number: 12,
     head,
     facts: facts(shown),
+    queues: false,
     performing: null,
   },
   risk: {

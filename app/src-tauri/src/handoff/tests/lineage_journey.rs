@@ -64,22 +64,14 @@ const CLONE: &str = "app";
 /// reviews and the repository's rulesets, facts the ask then shows as not read.
 const AN_ASK_READS_UNSERVED: [&str; 2] = ["/reviews", "/repos/acme/app/rulesets"];
 
-/// How merges run: as `mode`, whatever the project's policy says, each one `log` lets through
-/// written to the chat's enforcement log as the app writes it.
+/// How merges run: as `mode`, whatever the project's policy says, each one carried written to the
+/// chat's enforcement log as the app writes it.
 fn merges_in(mode: Mode) -> MergesOf {
-    Arc::new(move |project: &Path, _: ChatFloors| {
-        let project = project.to_path_buf();
-        Arc::new(PolicyMergeStance::reading(
+    Arc::new(move |project: &Path, floors: ChatFloors| {
+        Arc::new(PolicyMergeStance::reading_into(
+            project,
+            &floors,
             move || mode,
-            move |chat: &str, said: &str| {
-                enforcement::write_line(
-                    &project,
-                    chat,
-                    Family::GuardsMerge,
-                    RULE_MERGE_HOLD,
-                    Some(said),
-                );
-            },
         )) as Arc<dyn MergeStance>
     })
 }
@@ -388,9 +380,14 @@ impl Lineage {
             .unwrap_or_else(|| panic!("chat {chat} has no forge route"))
     }
 
-    /// The merges of chat `chat`'s run let through under `log`, as its enforcement log has them.
+    /// Chat `chat`'s lasting id, which its enforcement log is named by.
+    fn lasting(&self, chat: u32) -> String {
+        self.held.chats().id_of(chat).expect("its lasting id")
+    }
+
+    /// The merges of chat `chat` carried without the person, as its enforcement log has them.
     fn let_through(&self, chat: u32) -> Vec<Logged> {
-        enforcement::read_log(self.held.root(), &self.route_of(chat).0)
+        enforcement::read_log(self.held.root(), &self.lasting(chat))
     }
 
     /// The Updates kept so far.
@@ -502,6 +499,9 @@ fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() 
             .is_some_and(|at| at.ends_with("/acme/app")),
         "{logged:?}"
     );
+    assert_eq!(logged[0].request, Some(request.number));
+    assert_eq!(logged[0].head.as_deref(), Some(request.head.as_str()));
+    assert_eq!(logged[0].chat, world.lasting(world.steward));
     assert!(
         world.let_through(task).is_empty(),
         "the task merged nothing"
@@ -561,6 +561,35 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
     assert!(!world.is_merged(&request));
     assert!(world.let_through(world.steward).is_empty());
     assert!(world.updates().is_empty());
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10657: with no room in the steward's log for the merge's line and its ending, `off` sends the
+/// forge nothing to merge and the person is asked instead.
+#[test]
+fn a_merge_the_stewards_full_log_cannot_take_is_held_and_the_forge_is_sent_nothing() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let log = enforcement::log_file(world.held.root(), &world.lasting(world.steward))
+        .expect("its log has a file");
+    std::fs::create_dir_all(log.parent().expect("its folder")).expect("its folder");
+    let almost = "{}\n".repeat(enforcement::MOST_LINES - 1);
+    std::fs::write(&log, &almost).expect("a log with room for one line");
+
+    let (status, said) = world.merges(world.steward, &request);
+
+    assert_eq!(status, 403, "{said}");
+    let told = said["message"].as_str().expect("why it is held");
+    assert!(
+        told.contains("this chat's enforcement log is full (10,000 lines)"),
+        "{told}"
+    );
+    assert!(!world.is_merged(&request));
+    let asks = crate::asking::counted(&world.held).asks;
+    let raised = asks.iter().filter(|ask| ask.says.contains("acme/app"));
+    assert_eq!(raised.count(), 1, "{asks:?}");
+    assert_eq!(std::fs::read_to_string(&log).expect("the log"), almost);
     world.the_forge_was_asked_only_what_it_knows();
 }
 
