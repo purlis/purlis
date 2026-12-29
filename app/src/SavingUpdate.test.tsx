@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SaveIndicator, SavingView } from "./SavingView";
@@ -196,12 +196,33 @@ describe("Update from remote in the Saving view", () => {
 
   it("runs an update the title bar asked for, once", async () => {
     const asked = core(standing(), [ended()]);
-    askUpdate(PLANE);
+    const answered = askUpdate(PLANE);
     render(<SavingView plane={PLANE} />);
 
     expect(await screen.findByText(/Updated: brought in/)).toBeTruthy();
     expect(did(asked)).toEqual(["update_project"]);
-    expect(takeUpdateAsk(PLANE)).toBe(false);
+    expect(takeUpdateAsk(PLANE)).toBeUndefined();
+    await answered;
+  });
+
+  it("answers the title bar once a refused update has said why, and one it drops at once", async () => {
+    let refuse: (why: string) => void = () => undefined;
+    mockIPC((cmd) => {
+      if (cmd === "plane_saving") return standing();
+      if (cmd === "update_project") return new Promise((_, no) => (refuse = no));
+      return null;
+    });
+    render(<SavingView plane={PLANE} />);
+    await screen.findByRole("button", { name: "Update" });
+    const answered = vi.fn();
+    act(() => void askUpdate(PLANE).then(answered));
+    await screen.findByRole("button", { name: /^Update/, busy: true });
+    // One asked for while it runs is dropped, and its asker is not left waiting.
+    await act(() => askUpdate(PLANE));
+    expect(answered).not.toHaveBeenCalled();
+    act(() => refuse("no such remote"));
+    expect(await screen.findByText(/no such remote/)).toBeTruthy();
+    await waitFor(() => expect(answered).toHaveBeenCalledOnce());
   });
 });
 

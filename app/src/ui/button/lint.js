@@ -18,8 +18,14 @@
  * button says it works, and not that every one does: a handler that returns its promise does.
  * A card button and a status item are read as a button is, and so are a dialog's or a review page's
  * `main`, `alternative` and `cancel`, where they are written as an object or a function of the file
- * gives them back. A component's own `disabled` is never handed on to `isDisabled`, since what it
- * is given is in another file; and a one-word button gives no `pendingSays`.
+ * gives them back or they spread what one does. A `disabled` a function was given is never handed
+ * on to `isDisabled`, since what it is given is in another file; and a one-word button gives no
+ * `pendingSays`.
+ *
+ * **What it can't read**, since one file is all a rule sees: props spread on a button
+ * (`<Button {...rest}>`), an answer or a part of one that comes from a prop or another file
+ * (`...props.main`), a `disabled` handed on under another name (`off={disabled}`), and words that
+ * are not written out (`{label}`).
  */
 
 import { attributeOf, classStrings } from "../familyLint.js";
@@ -82,11 +88,48 @@ function constOf(context, id) {
   return isConst && found.node.id.type === "Identifier" ? found.node.init : undefined;
 }
 
-/** Whether `node` is a component's own `disabled` or `isDisabled`, handed on as it came. */
-const isHandedOn = (context, node) =>
-  node?.type === "Identifier" &&
-  /^(?:isD|d)isabled$/.test(node.name) &&
-  definitionOf(context, node)?.type === "Parameter";
+/** Whether `node` is what a function was given, or was taken out of it: `props`, `props.reset`,
+ *  or the `reset` of `const { reset } = props`. */
+function isGiven(context, node) {
+  if (node?.type === "MemberExpression") return isGiven(context, node.object);
+  if (node?.type !== "Identifier") return false;
+  const found = definitionOf(context, node);
+  if (found?.type === "Parameter") return true;
+  return found?.type === "Variable" && isGiven(context, found.node.init);
+}
+
+/** The name `id` had where it was taken out of an object: `disabled`, in `{ disabled: off }`. */
+function takenAs(context, id) {
+  const name = definitionOf(context, id)?.name;
+  const from = name?.parent?.type === "AssignmentPattern" ? name.parent : name;
+  return from?.parent?.type === "Property" ? from.parent.key.name : id.name;
+}
+
+/**
+ * The name of a `disabled` or `isDisabled` a function was given that `node`'s expression hands on:
+ * the prop itself, one renamed or taken out in the body, `props.disabled`, one beside something
+ * else (`disabled || x`), or one folded into a `const`, one level down.
+ */
+function handedOnIn(context, node) {
+  const read = (at, follow) => {
+    if (!at || typeof at.type !== "string" || /Function/.test(at.type)) return undefined;
+    if (at.type === "Identifier" || at.type === "MemberExpression") {
+      const name = at.type === "Identifier" ? takenAs(context, at) : at.property.name;
+      if (/^(?:isD|d)isabled$/.test(name) && isGiven(context, at)) return name;
+      if (at.type === "Identifier") return follow ? read(constOf(context, at), false) : undefined;
+      return undefined;
+    }
+    for (const [key, value] of Object.entries(at)) {
+      if (key === "parent") continue;
+      for (const child of [value].flat()) {
+        const found = child && typeof child === "object" ? read(child, follow) : undefined;
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return read(node, true);
+}
 
 /**
  * The first busy flag `node`'s expression names, a member's name (`now.busy`) included, and one
@@ -152,8 +195,17 @@ function literals(context, node) {
   return [];
 }
 
-const valueOf = (object, key) =>
-  object.properties.find((one) => one.type === "Property" && one.key.name === key)?.value;
+/** What an answer's object says for `key`: written in it, or in what it spreads (`...atWork()`)
+ *  where that is read as {@link literals} reads one. */
+function valueOf(context, object, key) {
+  const own = object.properties.find((one) => one.type === "Property" && one.key.name === key);
+  if (own !== undefined) return own.value;
+  return object.properties
+    .filter((one) => one.type === "SpreadElement")
+    .flatMap((one) => literals(context, one.argument))
+    .map((one) => valueOf(context, one, key))
+    .find((value) => value !== undefined);
+}
 
 /** The name a tooltip is there for exactly when it holds: `why` itself, or the flag of
  *  `busy ? BUSY : undefined`. */
@@ -181,11 +233,17 @@ const PRESSED = /^(?:(?:Icon|Card)?Button|StatusItem)$/;
 /** A dialog's or a review page's answers. */
 const ANSWER = /^(?:main|alternative|cancel)$/;
 
-/** The one word an element says, where its words are written out and are one. */
+/** The one word an element says, where its words are written out and are one, in any branch of a
+ *  condition: at rest it is drawn in that one too. */
 function oneWordOf(element) {
+  const wordsOf = (at) => {
+    if (at?.type === "JSXExpressionContainer") return wordsOf(at.expression);
+    if (at?.type === "ConditionalExpression")
+      return [...wordsOf(at.consequent), ...wordsOf(at.alternate)];
+    return typeof at?.value === "string" ? [at.value.trim()] : [];
+  };
   const said = element.children.filter((one) => one.type !== "JSXText" || one.value.trim() !== "");
-  const words = said.length === 1 ? (said[0].value ?? said[0].expression?.value) : undefined;
-  return typeof words === "string" && /^\S+$/.test(words.trim()) ? words.trim() : undefined;
+  return said.length === 1 ? wordsOf(said[0]).find((words) => /^\S+$/.test(words)) : undefined;
 }
 
 const buttonAtWork = {
@@ -210,9 +268,12 @@ const buttonAtWork = {
     /** A dialog's or a review page's answer, given as an object. */
     const answers = (value) => {
       for (const answer of literals(context, value)) {
-        const disabled = valueOf(answer, "isDisabled");
-        const tip = valueOf(answer, "tooltip");
+        const disabled = valueOf(context, answer, "isDisabled");
+        const tip = valueOf(context, answer, "tooltip");
         if (disabled === undefined || alwaysTipped(tip)) continue;
+        const given = handedOnIn(context, disabled);
+        if (given !== undefined)
+          context.report({ node: disabled, messageId: "handedOn", data: { name: given } });
         const name = busyFlagIn(context, disabled, { covered: tippedBy(tip) });
         if (name !== undefined)
           context.report({ node: disabled, messageId: "answer", data: { name } });
@@ -233,9 +294,9 @@ const buttonAtWork = {
         }
         const disabled = attributeOf(node, "isDisabled");
         const tip = attributeOf(node, "tooltip")?.value?.expression;
-        const given = disabled?.value?.expression;
-        if (isHandedOn(context, given))
-          context.report({ node: disabled, messageId: "handedOn", data: { name: given.name } });
+        const given = handedOnIn(context, disabled?.value?.expression);
+        if (given !== undefined)
+          context.report({ node: disabled, messageId: "handedOn", data: { name: given } });
         const says = attributeOf(node, "pendingSays");
         const word = says && oneWordOf(node.parent);
         if (word !== undefined)

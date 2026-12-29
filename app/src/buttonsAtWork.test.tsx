@@ -19,7 +19,7 @@ import { MemoryArchiveTab } from "./MemoryArchiveTab";
 import { Notice } from "./Notice";
 import { ProtectionRow } from "./ProtectionRow";
 import { RunnerWriteTab } from "./RunnerWriteTab";
-import { SaveIndicator, SavingView } from "./SavingView";
+import { SavingView } from "./SavingView";
 import { SecretAskNotice } from "./SecretAskNotice";
 import { DeletedPage } from "./SkillStudioDeleted";
 import { VaultTab } from "./VaultTab";
@@ -214,32 +214,6 @@ describe("a press at work (#10789)", () => {
     expect(back).toHaveAttribute("aria-disabled", "true");
     expect(back).not.toHaveAttribute("disabled");
     expect(back).not.toHaveAttribute("aria-busy");
-  });
-
-  it("shows on the title bar's Update, and not on its Save", async () => {
-    const saving = {
-      stage: "changed",
-      changed: ["a.md"],
-      ahead: 0,
-      behind: 2,
-      request: "pull request",
-      branch: "main",
-    } as unknown as PlaneSaving;
-    function Bar() {
-      const [busy, setBusy] = useState(false);
-      const act = () => setBusy(true);
-      return (
-        <SaveIndicator saving={saving} busy={busy} onOpen={vi.fn()} onSave={act} onUpdate={act} />
-      );
-    }
-    render(<Bar />);
-    const update = await screen.findByRole("button", { name: /^Update/ });
-    await userEvent.click(update);
-    await waitFor(() => expect(update.querySelector(".spinning")).not.toBeNull());
-    expect(update).toHaveFocus();
-    const save = screen.getByRole("button", { name: "Save the project" });
-    expect(save).toHaveAttribute("aria-disabled", "true");
-    expect(save.querySelector(".spinning")).toBeNull();
   });
 
   it("shows on the stop of every chat, and keeps the keyboard", async () => {

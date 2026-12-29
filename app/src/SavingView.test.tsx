@@ -171,7 +171,27 @@ describe("SavingView", () => {
     core([standing()]);
     render(<SavingView plane={PLANE} />);
     await screen.findByText("Saved");
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("keeps the keyboard on Save once its save leaves nothing to save (#10789)", async () => {
+    let saves = 0;
+    mockIPC((cmd) => {
+      if (cmd === "plane_saving")
+        return saves === 0 ? standing({ stage: "changed", changed: ["a.md"] }) : standing();
+      if (cmd === "save_plane") saves += 1;
+      return cmd === "save_plane" ? ["✓ Committed"] : null;
+    });
+    render(<SavingView plane={PLANE} />);
+    const save = await screen.findByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(save);
+    await screen.findByText("Saved");
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "true"));
+    expect(save).not.toHaveAttribute("disabled");
+    expect(save).toHaveFocus();
+    await userEvent.click(save);
+    expect(saves).toBe(1);
   });
 
   it("says what a plane with no mode will do, and where a save that cannot push stops", async () => {
@@ -244,15 +264,13 @@ describe("SavingView", () => {
     core([standing({ stage: "committed", ahead: 2 })]);
     render(<SavingView plane={PLANE} />);
     await screen.findByText("2 committed, not pushed");
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(screen.getByRole("button", { name: "Save" })).not.toHaveAttribute("aria-disabled");
     cleanup();
 
     core([standing({ stage: "committed", ahead: 2, pushes: false })]);
     render(<SavingView plane={PLANE} />);
     await screen.findByText("2 committed, not pushed");
-    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("says where a save blocked by a secret-shaped value is, and saves again from there", async () => {

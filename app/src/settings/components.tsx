@@ -630,7 +630,8 @@ export function SettingRow({
       {control({ id, labelledBy, describedBy, name: label })}
       {reset && !onPage && (
         <Button
-          isDisabled={reset.disabled}
+          // Off while the value is written too, which its own press starts: the keyboard stays.
+          unavailable={reset.disabled}
           aria-label={reset.name}
           onPress={() => {
             reset.onReset();

@@ -137,7 +137,7 @@ describe("a pool's limits page", () => {
     expect(screen.getAllByText(/Default 128 MiB/).length).toBeGreaterThan(0);
     expect(screen.queryByText("You set this")).toBeNull();
     const reset = resetOf("first", POOL);
-    expect((reset as HTMLButtonElement).disabled).toBe(true);
+    expect(reset).toHaveAttribute("aria-disabled", "true");
   });
 
   it("offers what the team suggests, and one press sets it", async () => {
@@ -272,7 +272,7 @@ describe("a pool's limits page", () => {
     await user.tab();
     await screen.findByText("You set this");
     expect((box("first") as HTMLInputElement).value).toBe("256");
-    expect((resetOf("first", POOL) as HTMLButtonElement).disabled).toBe(false);
+    expect(resetOf("first", POOL)).not.toHaveAttribute("aria-disabled");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

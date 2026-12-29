@@ -3421,6 +3421,8 @@ function App() {
   const repos = useRepoSaving(inFront, repoWorkspace);
   /** The project a save from the bar is running in: busy is that project's, not the window's. */
   const [savingIn, setSavingIn] = useState<PlaneId>();
+  /** The project an update from the bar is running in, until the update answers. */
+  const [updatingIn, setUpdatingIn] = useState<PlaneId>();
   const saveInFront = useCallback(() => {
     const plane = inFrontNow.current;
     if (plane === undefined) return;
@@ -3813,12 +3815,16 @@ function App() {
                     saving,
                     repos,
                     busy: savingIn === inFront,
+                    updating: updatingIn === inFront,
                     onOpen: () => windowDoes.openSaving(inFront),
                     // Under Settings it stays, and opens Saving (spec #9987 story 25).
                     onSave: settings.shows ? () => windowDoes.openSaving(inFront) : saveInFront,
                     // The incoming count's press: the Saving tab opens and runs it (qw348).
                     onUpdate: () => {
-                      askUpdate(inFront);
+                      setUpdatingIn(inFront);
+                      void askUpdate(inFront).then(() =>
+                        setUpdatingIn((now) => (now === inFront ? undefined : now)),
+                      );
                       windowDoes.openSaving(inFront);
                     },
                     // A read-only project's save is refused by the core: off, with why (#826).

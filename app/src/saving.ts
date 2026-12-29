@@ -61,19 +61,33 @@ export function askSavingTab(plane: string): void {
  *  in one place. */
 export const UPDATE_ASKED = "charter-update-asked";
 
+/** An Update asked for: what its asker waits on, and what says it has answered. */
+type UpdateAsk = { answered: Promise<void>; answer: () => void };
+
 /** The projects whose Update was asked and not yet taken: an ask outlives the moment it takes
  *  the Saving tab to open. */
-const updatesAsked = new Set<string>();
+const updatesAsked = new Map<string, UpdateAsk>();
 
-/** Ask the Saving view of the project `plane` to update it from its remote. */
-export function askUpdate(plane: string): void {
-  updatesAsked.add(plane);
+/** Ask the Saving view of the project `plane` to update it from its remote. Settles once the
+ *  update has answered, however it did, so the button that asked can say it works until then. */
+export function askUpdate(plane: string): Promise<void> {
+  let ask = updatesAsked.get(plane);
+  if (ask === undefined) {
+    let answer = () => {};
+    const answered = new Promise<void>((done) => (answer = done));
+    ask = { answered, answer };
+    updatesAsked.set(plane, ask);
+  }
   window.dispatchEvent(new CustomEvent<{ plane: string }>(UPDATE_ASKED, { detail: { plane } }));
+  return ask.answered;
 }
 
-/** Whether an Update was asked of `plane` and not yet taken, taking it: asked once, run once. */
-export function takeUpdateAsk(plane: string): boolean {
-  return updatesAsked.delete(plane);
+/** The Update asked of `plane` and not yet taken, taking it: asked once, run once. What it gives
+ *  back is called when the update has answered. */
+export function takeUpdateAsk(plane: string): (() => void) | undefined {
+  const ask = updatesAsked.get(plane);
+  updatesAsked.delete(plane);
+  return ask?.answer;
 }
 
 /** Say that a save of some project finished. */

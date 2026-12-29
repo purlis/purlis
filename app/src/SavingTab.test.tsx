@@ -3,7 +3,7 @@
 
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
@@ -106,6 +106,47 @@ describe("the save indicator, in the window", () => {
 
     await waitFor(() => expect(saves).toEqual([{ plane: PLANE, message: null }]));
     expect(await within(bar).findByRole("button", { name: "Saving: Saved" })).toBeTruthy();
+  });
+});
+
+describe("the title bar's Update, in the window (#10789)", () => {
+  it("shows its press at work until the update answers, and not on Save", async () => {
+    let end: (said: unknown) => void = () => undefined;
+    let asked = 0;
+    mockIPC((cmd) => {
+      if (cmd === "plane_at_launch") return { plane: PLANE, from: PLANE, why: null };
+      if (["opened_chats", "chats_that_would_not_start", "running_sessions"].includes(cmd))
+        return [];
+      if (cmd === "chat_states") return [];
+      if (cmd === "plane_sidebar")
+        return { root: PLANE, personas: [], persona: null, unfiled: [], workspaces: [] };
+      if (cmd === "plane_saving") return standing({ behind: 2 });
+      if (cmd === "update_project") {
+        asked += 1;
+        return new Promise((answer) => (end = answer));
+      }
+      return null;
+    });
+    render(<App />);
+    const bar = within(screen.getByTestId("title-bar"));
+    const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
+    await userEvent.click(update);
+
+    await waitFor(() => expect(asked).toBe(1));
+    await waitFor(() => expect(update.querySelector(".spinning")).not.toBeNull());
+    expect(update).toHaveAttribute("aria-busy", "true");
+    const save = bar.getByRole("button", { name: "Save the project" });
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save.querySelector(".spinning")).toBeNull();
+    await userEvent.click(update);
+    expect(asked).toBe(1);
+
+    act(() =>
+      end({ outcome: "left", reason: "unsaved", said: "Left.", files: [], whole: true, lines: [] }),
+    );
+    await waitFor(() => expect(update).not.toHaveAttribute("aria-busy"));
+    expect(update.querySelector(".spinning")).toBeNull();
+    expect(save).not.toHaveAttribute("aria-disabled");
   });
 });
 
