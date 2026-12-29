@@ -1937,6 +1937,17 @@ fn the_line_being_typed_is_in_nothing_the_next_host_is_handed() {
         ],
     );
     channel.bind(4, std::process::id());
+    // Its session starts, by a board that has heard from it.
+    let started = crate::hookwire::relay::Heard::Report(crate::hookwire::Report {
+        conversation: crate::hookwire::Conversation::Named("its-own".to_owned()),
+        pid: Some(4004),
+        ..a_report(4, crate::state::Event::SessionStart)
+    });
+    let mut board = crate::state::Board::new();
+    board.opened(4, Some(crate::harness::Harness::ClaudeCode), None);
+    board.hear_at(&started, 0);
+    let now = std::time::Instant::now();
+    channel.prompts.heard(4, &started, now, &board);
     channel.typed(4, Some(session::Whose::Person), b"made-up");
     assert_eq!(channel.prompts.left(4), InPrompt::Words);
     assert!(channel.prompts.holds_words(4), "held for the proof");

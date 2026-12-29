@@ -10,17 +10,20 @@
 //!
 //! **One value for a chat's run, in memory alone.** It is empty as the chat's program starts here
 //! ([`Prompts::starts_empty`]) and gone as the program ends. A chat this host took back from the
-//! last one is not known: keys may have gone in between.
+//! last one is not known for the rest of its run: keys may have gone in between, a Ctrl+S among
+//! them.
 //!
 //! **What is typed is held until Enter at most**, and only for a chat of a harness whose prompt was
-//! measured ([`Followed::proving`]): in memory alone, up to a longest line, and never while its
-//! harness shows a question. It is wiped at Enter, as what the prompt holds stops being known, and
+//! measured ([`Followed::proving`]): in memory alone, up to a longest line, never while its
+//! harness may show a question, not before the run said it is at its prompt, and not once nothing
+//! can be proven in the run. It is wiped at Enter, as what the prompt holds stops being known, and
 //! as the program ends, and is in no log and nothing handed to the next host. Of a line sent, a
 //! digest under the chat's prompt key is kept until its report. For any other chat the host holds
 //! how many characters are in the prompt and which are backslashes ([`Followed::without_words`]).
 //!
 //! **The bytes say whose they are** ([`Whose`]). Bytes that do not say, from a window older than
-//! that word, leave the prompt not known until the person sends a line.
+//! that word, leave the prompt not known: for the rest of the run where it is proven, and until the
+//! person sends a line anywhere else.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -33,7 +36,7 @@ use crate::hookwire::relay::Heard;
 use crate::hookwire::{Doing, PromptHeardLate, Speaker};
 use crate::promptline::{ChatIs, Followed};
 use crate::skillspan::PromptSalt;
-use crate::state::{Board, Event, State};
+use crate::state::{Board, Event, Notified, State};
 
 /// One chat's prompt.
 struct Kept {
@@ -44,10 +47,11 @@ struct Kept {
 }
 
 impl Kept {
-    /// A chat whose keys are followed from now, not from its start.
+    /// A chat whose keys are followed from now, not from its start, **whatever its harness**: who
+    /// took it back may not know which it is.
     fn from_now() -> Self {
         Self {
-            line: Followed::from_now().without_words(),
+            line: Followed::from_now().without_words().never_proven(),
             in_a_turn: false,
         }
     }
@@ -132,7 +136,7 @@ impl Prompts {
             }
             Whose::Purlis => {
                 if bytes.ends_with(b"\r") {
-                    line.purlis_sent();
+                    line.purlis_typed(bytes);
                     line.moved(at);
                 } else if bytes == INTERRUPT {
                     line.interrupted();
@@ -153,10 +157,19 @@ impl Prompts {
         }
     }
 
-    /// The channel heard `heard` of chat `number`. **A turn counts only where the chat's own run
-    /// said it**, by `board`, and never a helper's.
+    /// Chat `number`'s harness may show a question from now on.
+    pub(super) fn asks(&self, number: u32) {
+        if let Some(kept) = self.kept().get_mut(&number) {
+            kept.line.asks();
+        }
+    }
+
+    /// The channel heard `heard` of chat `number`, **before any board moves by it**. A turn counts
+    /// only where the chat's own run said it, by `board`, and never a helper's.
     pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
-        if board.waits_on_its_prompt(number)
+        if may_ask(heard) {
+            self.asks(number);
+        } else if board.waits_on_its_prompt(number)
             && let Some(kept) = self.kept().get_mut(&number)
         {
             kept.line.forgets_words();
@@ -197,7 +210,11 @@ impl Prompts {
                 kept.line.moved(at);
                 kept.in_a_turn = false;
             }
-            Event::SessionStart | Event::SessionEnd => kept.in_a_turn = false,
+            Event::SessionStart => {
+                kept.line.session_started();
+                kept.in_a_turn = false;
+            }
+            Event::SessionEnd => kept.in_a_turn = false,
             Event::Notification if report.detail.idle => {
                 if kept.line.sits_idle(at, A_LINE_IS_TAKEN_WITHIN) {
                     kept.in_a_turn = false;
@@ -252,6 +269,15 @@ impl Prompts {
             .get(&number)
             .is_some_and(|kept| kept.line.holds_words())
     }
+}
+
+/// Whether `heard` may say that a question is shown, a helper's too: a notice that does not say it
+/// asks nothing.
+fn may_ask(heard: &Heard) -> bool {
+    matches!(heard, Heard::Report(report)
+        if report.event == Event::Notification
+            && !report.detail.idle
+            && matches!(report.detail.notified, Notified::Asks(_) | Notified::Unsaid))
 }
 
 /// What chat `number` is doing, by `board`: where its keys go.
@@ -596,7 +622,15 @@ mod tests {
         let prompts = Prompts::default();
         prompts.starts_with(CHAT, &env_on(harness));
         prompts.starts_empty(CHAT);
+        let started = report(Event::SessionStart, ITS_PID, None);
+        prompts.heard(CHAT, &started, Instant::now(), &board);
         (prompts, board)
+    }
+
+    /// `heard` as it comes in: told here first, and only then to a board.
+    fn comes_in(prompts: &Prompts, board: &mut Board, heard: &Heard) {
+        prompts.heard(CHAT, heard, Instant::now(), board);
+        board.hear_at(heard, 0);
     }
 
     /// Process `pid`'s hook on `harness` reports that it took `words`.
@@ -656,13 +690,55 @@ mod tests {
 
     #[test]
     fn the_words_are_wiped_as_the_harness_shows_a_question() {
-        let (prompts, mut board) = at_rest_on("claude-code");
-        says(&prompts, &mut board, Event::UserPromptSubmit);
+        // Its own, or a helper's.
+        for asker in [None, Some("a-helper")] {
+            let (prompts, mut board) = at_rest_on("claude-code");
+            let begins = report(Event::UserPromptSubmit, ITS_PID, None);
+            comes_in(&prompts, &mut board, &begins);
+            typed(&prompts, &board, Some(Whose::Person), b"made-up");
+            assert!(prompts.holds_words(CHAT));
+            let asks = report(Event::Notification, ITS_PID, asker);
+            prompts.heard(CHAT, &asks, Instant::now(), &board);
+            assert!(!board.waits_on_its_prompt(CHAT), "no board says so yet");
+            assert!(!prompts.holds_words(CHAT), "{asker:?}: wiped");
+            typed(&prompts, &board, Some(Whose::Person), b"an-answer");
+            assert!(!prompts.holds_words(CHAT), "{asker:?}: none held since");
+        }
+    }
+
+    #[test]
+    fn a_permission_asked_for_wipes_the_words_and_so_does_a_digit_that_answers_it() {
+        let (prompts, mut board) = at_rest_on("codex");
+        let begins = report(Event::UserPromptSubmit, ITS_PID, None);
+        comes_in(&prompts, &mut board, &begins);
         typed(&prompts, &board, Some(Whose::Person), b"made-up");
-        assert!(prompts.kept()[&CHAT].line.holds_words());
-        says(&prompts, &mut board, Event::Notification);
-        assert!(board.waits_on_its_prompt(CHAT), "it shows a question");
-        assert!(!prompts.kept()[&CHAT].line.holds_words());
+        assert!(prompts.holds_words(CHAT));
+        prompts.asks(CHAT);
+        assert!(!prompts.holds_words(CHAT));
+
+        // Where only the board was told of it.
+        let (prompts, mut board) = at_rest_on("codex");
+        comes_in(&prompts, &mut board, &begins);
+        typed(&prompts, &board, Some(Whose::Person), b"made-up");
+        board.hear_at(&report(Event::Notification, ITS_PID, None), 0);
+        assert_eq!(chat_is(&board, CHAT), ChatIs::ShowingAPrompt);
+        typed(&prompts, &board, Some(Whose::Person), b"1");
+        assert!(!prompts.holds_words(CHAT));
+    }
+
+    #[test]
+    fn a_chat_taken_back_from_the_last_host_is_not_known_for_the_rest_of_its_run() {
+        let (_, mut board) = at_rest();
+        let prompts = Prompts::default();
+        for words in ["go on", "and on", "and on again"] {
+            typed(&prompts, &board, Some(Whose::Person), words.as_bytes());
+            assert!(!prompts.holds_words(CHAT), "{words}");
+            typed(&prompts, &board, Some(Whose::Person), b"\r");
+            comes_in(&prompts, &mut board, &took(ITS_PID, "claude-code", words));
+            comes_in(&prompts, &mut board, &report(Event::Stop, ITS_PID, None));
+            assert_eq!(chat_is(&board, CHAT), ChatIs::AtRest);
+            assert_eq!(prompts.left(CHAT), InPrompt::NotKnown, "{words}");
+        }
     }
 
     #[test]

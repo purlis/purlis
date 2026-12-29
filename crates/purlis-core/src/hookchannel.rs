@@ -1190,12 +1190,18 @@ impl HookChannels {
         let holds = holds::HomeAsks::new(path, log.clone(), board.clone(), Arc::clone(&decider));
         relaying.holding_with(crate::hookwire::relay::Holds {
             hold: {
-                let holds = Arc::clone(&holds);
-                Box::new(move |asked| holds.hold(asked))
+                let (holds, prompts) = (Arc::clone(&holds), Arc::clone(&prompts));
+                Box::new(move |asked| {
+                    prompts.asks(asked.chat);
+                    holds.hold(asked)
+                })
             },
             a_window_took: {
-                let holds = Arc::clone(&holds);
-                Box::new(move |asked| holds.a_window_took(asked))
+                let (holds, prompts) = (Arc::clone(&holds), Arc::clone(&prompts));
+                Box::new(move |asked| {
+                    prompts.asks(asked.chat);
+                    holds.a_window_took(asked);
+                })
             },
         });
         // What an ask shows is read again as a line that may hand a value goes (#10619).
