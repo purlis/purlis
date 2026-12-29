@@ -241,10 +241,7 @@ in a cell more than once or not at all, checks the baselines below, and keeps th
 story's own time limit with it, so the reporter ends a run in which nothing has finished for 5
 minutes: its report names the story files and cells not done, and the process exits 75, not a
 failed story's 1. A shard whose job was cancelled or ran out of time writes no report. The check
-fails for both, and says that a shard stopped, never that a story failed. In Chromium, a page that
-has not answered for 30 seconds has its stack printed in the shard's log, five times, with its story
-file and cell; one that answers but draws nothing gets a line saying so (`app/.storybook/stuck.ts`,
-#10979).
+fails for both, and says that a shard stopped, never that a story failed.
 
 **A baseline is drawn only by a pull request's `stories` run, and taken only on request.** To
 add or change one:

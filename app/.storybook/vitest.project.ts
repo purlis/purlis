@@ -21,7 +21,6 @@
  */
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
-import { relative } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { storybookTest } from "@storybook/addon-vitest/vitest-plugin";
@@ -31,7 +30,6 @@ import type { BrowserCommand } from "vitest/node";
 import { cellsOf, type BuiltInThemes, type Cell } from "./matrix.ts";
 import { imageMonospace } from "./monospace.ts";
 import { PICTURE_COMPARISON } from "./pictures.ts";
-import { watchForStuck } from "./stuck.ts";
 
 /** Chromium's flag for greyscale text, which draws the same whatever ran before it. */
 const LCD_OFF = ["--disable-lcd-text"];
@@ -57,25 +55,6 @@ export function cells(): Cell[] {
 const pictureBox: BrowserCommand<[selector: string]> = async (context, selector) =>
   context.iframe.locator(selector).boundingBox();
 
-/** What each watched page is on: its story file and cell. */
-const watched = new WeakMap<object, string>();
-
-/**
- * **Watches the page a story file runs on** (`stuck.ts`, #10979), asked by `stuck.setup.ts` before
- * the file's first story. A page runs many files, and is watched once.
- */
-const watchPage: BrowserCommand<[cell: string]> = async ({ page, context, testPath }, cell) => {
-  const known = watched.has(page);
-  watched.set(page, `${relative(here(".."), testPath ?? "")} in ${cell}`);
-  if (known) return;
-  const session = await context.newCDPSession(page);
-  void watchForStuck(
-    session,
-    () => watched.get(page) ?? cell,
-    (line) => console.log(line),
-  );
-};
-
 export function stories(): TestProjectInlineConfiguration[] {
   const pictures = process.env[PICTURES] === "1";
   // Where pictures are taken, Chromium's `monospace` is pinned to the image's own (`monospace.ts`).
@@ -97,7 +76,6 @@ export function stories(): TestProjectInlineConfiguration[] {
       name: `stories ${cell.name}`,
       provide: { storyCell: cell, storyMonospace: monospace },
       setupFiles: [
-        here("stuck.setup.ts"),
         here("cell.setup.ts"),
         here("at-rest.setup.ts"),
         here("faded.setup.ts"),
@@ -109,7 +87,7 @@ export function stories(): TestProjectInlineConfiguration[] {
         enabled: true,
         headless: true,
         provider: playwright({}),
-        commands: { pictureBox, watchPage },
+        commands: { pictureBox },
         // What a picture is compared with its baseline by (`pictures.ts`, #3178).
         expect: { toMatchScreenshot: PICTURE_COMPARISON },
         // The engine purlis ships in on macOS and Linux (WKWebView, WebKitGTK), and the one

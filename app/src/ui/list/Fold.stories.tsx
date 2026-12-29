@@ -12,6 +12,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type CSSProperties } from "react";
 import { expect, waitFor, within } from "storybook/test";
 import { Sparkle } from "lucide-react";
+import { scrollIntoViewport } from "react-aria/private/utils/scrollIntoView";
 import {
   atTwiceTheText,
   expectDrawnWhole,
@@ -1271,8 +1272,9 @@ function pressedIn(
  * End or by focusing it: one ↓ or ↑ at a time around each edge (`pressedIn`), where the row each
  * key comes to lies clear of the pinned block, of every group's line and of the bar (R-392, WCAG
  * 2.4.11). Over the plain rows between two edges the keyboard is moved row by row with no key and
- * no wait, which scrolls the list as the keys would, so each edge is met where a whole walk meets
- * it, for under half its work.
+ * no wait, and scrolled to by React Aria's own `scrollIntoViewport`, which is what a key ends in:
+ * the browser's scroll on focus leaves the list elsewhere. So each edge is met where a walk by keys
+ * alone meets it, for under half its work.
  */
 async function walk(
   scroller: HTMLElement,
@@ -1289,6 +1291,7 @@ async function walk(
   };
   document.addEventListener("focusin", heard);
   const pressed = pressedIn(rows, from, to);
+  const grid = rows[0].closest<HTMLElement>('[role="grid"]') ?? undefined;
   let why: unknown;
   try {
     await userEvent.tab();
@@ -1302,7 +1305,8 @@ async function walk(
     for (let at = from + step; at !== to + step; at += step) {
       stillHere(scroller);
       if (!pressed(at)) {
-        rows[at].focus();
+        rows[at].focus({ preventScroll: true });
+        scrollIntoViewport(rows[at], { containingElement: grid });
         continue;
       }
       went.push(step > 0 ? "↓" : "↑");
