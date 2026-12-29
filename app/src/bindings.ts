@@ -7508,6 +7508,11 @@ export type AnswerPath =
  */
 { via: "merge-hold"; repo: string; number: number; head: string; facts: MergeShown; 
 /**
+ *  Whether a press puts the request in the merge queue, rather than merging it: what the
+ *  window says while it is at the forge (#10789).
+ */
+queues: boolean; 
+/**
  *  **What is running, while a press of the ask is at the forge** (#9156), in purlis's
  *  words: the window says them, and its Merge or Enqueue and Don't merge are off.
  */

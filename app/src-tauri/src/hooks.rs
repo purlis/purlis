@@ -383,6 +383,8 @@ pub struct Hooks {
     /// Told of each process of a chat's a runner ended for want of memory (#10429), as its line
     /// comes: a slot filled after the fact, as `committed` is.
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// Told of each prompt no hook was heard to say as it was sent ([`Hooks::when_prompt_unheard`]).
+    prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -468,10 +470,58 @@ pub struct Relayed {
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
     /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// Told of each prompt no hook was heard to say as it was sent ([`Hooks::when_prompt_unheard`]).
+    prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>>,
     /// The permission asks this project's chats hold open on their hooks, and what is told each
     /// time they change: the hearing's.
     asks: Arc<HookAsks>,
     asks_told: crate::asking::Telling,
+}
+
+/// A prompt of a chat's own that no hook was heard to say as it was sent, or what says which turn
+/// one belongs to (#10601).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptUnheard {
+    /// The app made it up from a tool the chat began ([`a_prompt_it_missed`]): told just before the
+    /// report of it is, which reads as a heard one.
+    MadeUp { chat: u32 },
+    /// The chat's own run began a tool: the prompts heard so far are of the turn that runs.
+    ToolBegan { chat: u32 },
+    /// It was drained from what the chat's hooks kept.
+    Late(purlis_core::hookwire::PromptHeardLate),
+}
+
+/// Told of each [`PromptUnheard`].
+pub type PromptsUnheard = Arc<dyn Fn(PromptUnheard) + Send + Sync + 'static>;
+
+/// Tells `listener`'s slot of `unheard`, taken out of the lock before it runs.
+fn tell_prompt_unheard(listener: &Mutex<Option<PromptsUnheard>>, unheard: PromptUnheard) {
+    let listener = listener
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(listener) = listener {
+        listener(unheard);
+    }
+}
+
+/// Tells `listener`'s slot that the chat's own run began a tool, where `said` says so and the chat
+/// is not stopped on a prompt its harness shows.
+fn tell_a_tool_began(
+    listener: &Mutex<Option<PromptsUnheard>>,
+    board: &Mutex<Board>,
+    said: &purlis_core::hookwire::Doing,
+) {
+    if said.agent.is_some() || said.helpers_unnamed || !said.doing.starts_a_tool_of_its_own() {
+        return;
+    }
+    let its_own = {
+        let board = held_board(board);
+        board.spoken_by(said.chat, &said.speaker) && !board.waits_on_its_prompt(said.chat)
+    };
+    if its_own {
+        tell_prompt_unheard(listener, PromptUnheard::ToolBegan { chat: said.chat });
+    }
 }
 
 /// Told of a process of a chat's ended for want of memory on its runner (#10429), as
@@ -692,10 +742,16 @@ impl Relayed {
             let (lines, heard_in_order) = std::sync::mpsc::channel::<FromItsRunner>();
             let heeding = Arc::clone(&self.heeding);
             let pool = self.pool.clone();
+            let prompt_unheard = Arc::clone(&self.prompt_unheard);
             let spawned = std::thread::Builder::new()
                 .name("purlis-hook-lines".into())
                 .spawn(move || {
                     for (reached, (link, id, heard, reply)) in heard_in_order {
+                        // Among the reports, so an end said before it is heard before it (#10601).
+                        if let purlis_core::hookwire::relay::Heard::PromptLate(late) = heard {
+                            tell_prompt_unheard(&prompt_unheard, PromptUnheard::Late(late));
+                            continue;
+                        }
                         heard_reaching(pool.clone(), reached, || {
                             heeding.hear(link, id, heard, reply)
                         });
@@ -761,6 +817,7 @@ impl Relayed {
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
             memory_ended: Arc::clone(&self.memory_ended),
+            prompt_unheard: Arc::clone(&self.prompt_unheard),
             asks: Arc::clone(&self.asks),
             asks_told: Arc::clone(&self.asks_told),
         })
@@ -2622,6 +2679,7 @@ impl Hooks {
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
+            prompt_unheard: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2695,6 +2753,7 @@ impl Hooks {
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
             memory_ended: Arc::clone(&hooks.memory_ended),
+            prompt_unheard: Arc::clone(&hooks.prompt_unheard),
             asks: Arc::clone(&hooks.asks),
             asks_told: Arc::clone(&hooks.asks_told),
         }));
@@ -2712,6 +2771,7 @@ impl Hooks {
         let board = Arc::new(Mutex::new(Board::new()));
         let answering: Arc<Mutex<Option<Answering>>> = Arc::new(Mutex::new(None));
         let heard: Arc<Mutex<Option<Heard>>> = Arc::new(Mutex::new(None));
+        let prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>> = Arc::new(Mutex::new(None));
         let following: Arc<Mutex<Option<Following>>> = Arc::new(Mutex::new(None));
         let calls: Arc<Mutex<Option<Called>>> = Arc::new(Mutex::new(None));
         let all_reports: Arc<Mutex<Option<Heard>>> = Arc::new(Mutex::new(None));
@@ -2758,6 +2818,7 @@ impl Hooks {
             let dir = purlis_core::hookwire::spool::dir_for(&socket);
             let root = plane.root().to_path_buf();
             let events = Arc::clone(&events);
+            let prompt_unheard = Arc::clone(&prompt_unheard);
             #[cfg(unix)]
             let (socket, ids) = (socket.clone(), Arc::clone(&ids));
             watching_spools(move |chat| {
@@ -2776,7 +2837,9 @@ impl Hooks {
                     .as_ref()
                     .and_then(|events| events.held().cloned());
                 if let Some(log) = held {
-                    drain_while_running(&dir, &root, &log, chat);
+                    drain_while_running(&dir, &root, &log, chat, &|late| {
+                        tell_prompt_unheard(&prompt_unheard, PromptUnheard::Late(late));
+                    });
                 }
             })
         };
@@ -2797,6 +2860,7 @@ impl Hooks {
             let throttle = Arc::clone(&throttle);
             let repeated = Arc::clone(&repeated);
             let spooled = spooled.clone();
+            let prompt_unheard = Arc::clone(&prompt_unheard);
             Arc::new(move |report: &Report, recording: bool| {
                 // A chat whose turn ended has gone quiet: what its sandbox refused again
                 // within the minute is told now, not at the next block the project hears.
@@ -2810,7 +2874,11 @@ impl Hooks {
                     apply(&board, &plane, report, waits_on)
                 } else {
                     match apply_missed(&board, &plane, report, waits_on) {
-                        Some(applied) => applied,
+                        Some(applied) => {
+                            let made_up = PromptUnheard::MadeUp { chat: report.chat };
+                            tell_prompt_unheard(&prompt_unheard, made_up);
+                            applied
+                        }
                         None => return Ok(()),
                     }
                 };
@@ -2973,6 +3041,7 @@ impl Hooks {
                 let moved = Arc::clone(&moved);
                 let plane = plane.clone();
                 let doing_heard = Arc::clone(&doing_heard);
+                let prompt_unheard = Arc::clone(&prompt_unheard);
                 let told_of = Arc::clone(&told_of);
                 Box::new(move |said| {
                     // A tool its own run began while the board has its turn ended: the turn's
@@ -2981,6 +3050,7 @@ impl Hooks {
                     if let Some(missed) = a_prompt_it_missed(&board, &said) {
                         told_of(&missed, false).ok();
                     }
+                    tell_a_tool_began(&prompt_unheard, &board, &said);
                     // Activity of the chat's own run, for a task's quiet stretch (#1981).
                     if said.agent.is_none()
                         && held_board(&board).spoken_by(said.chat, &said.speaker)
@@ -3199,6 +3269,7 @@ impl Hooks {
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
+            prompt_unheard,
             doings,
             skill_runs,
             blocked,
@@ -3860,13 +3931,21 @@ impl Hooks {
     }
 
     /// A chat's tool hook's line of what it is doing, as the socket hears it, as far as the
-    /// board is concerned: the prompt the app missed for a turn it began
+    /// board and the chat's prompt are concerned: the prompt the app missed for a turn it began
     /// ([`a_prompt_it_missed`]) is heard as [`Self::hear_as_the_socket_does`] hears a report.
     #[cfg(test)]
     pub(crate) fn doing_as_the_socket_does(&self, said: &purlis_core::hookwire::Doing) {
         if let Some(missed) = a_prompt_it_missed(&self.board, said) {
             self.hear_as_the_socket_does(&missed);
         }
+        tell_a_tool_began(&self.prompt_unheard, &self.board, said);
+    }
+
+    /// Whoever is told of a prompt no hook was heard to say as it was sent
+    /// ([`Self::when_prompt_unheard`]), told `unheard` as the socket tells them.
+    #[cfg(test)]
+    pub(crate) fn prompt_unheard_as_the_socket_does(&self, unheard: PromptUnheard) {
+        tell_prompt_unheard(&self.prompt_unheard, unheard);
     }
 
     /// Whoever is told what a chat's turn put out ([`Self::when_output`]), told `output` as the
@@ -3928,6 +4007,14 @@ impl Hooks {
             .committed
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(commits);
+    }
+
+    /// Who is told of each prompt no hook was heard to say as it was sent (#10601).
+    pub fn when_prompt_unheard(&self, told: PromptsUnheard) {
+        *self
+            .prompt_unheard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
     }
 
     /// Who is told of each run of an undeclared program a runner's host refused (#9736).

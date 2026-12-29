@@ -1302,6 +1302,9 @@ struct Hosted {
     number: u32,
     run: Option<String>,
     running: Arc<dyn Running>,
+    /// Held while bytes are typed into it, so its channel is told of them in the order its program
+    /// reads them, whichever link each came over (#10601).
+    typing: Arc<Mutex<()>>,
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
@@ -2829,6 +2832,46 @@ impl Hosting {
             .ok_or_else(|| no_such_program(program))
     }
 
+    /// Types `bytes` into `program`, whose they are as the client said. A chat's channel is told
+    /// first, and told again where they did not reach it (#10601), unless they are the terminal's own
+    /// report, which changes nothing of what the chat's prompt holds.
+    fn write(
+        &self,
+        program: &str,
+        bytes: &[u8],
+        whose: Option<session::Whose>,
+    ) -> Result<(), Refusal> {
+        let (running, typing, follows) = {
+            let state = self.state();
+            let hosted = state
+                .programs
+                .get(program)
+                .ok_or_else(|| no_such_program(program))?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(&hosted.at)?.channel.clone())
+                .flatten();
+            (
+                Arc::clone(&hosted.running),
+                Arc::clone(&hosted.typing),
+                channel.map(|channel| (channel, hosted.number)),
+            )
+        };
+        let _typing = typing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((channel, number)) = &follows {
+            channel.typed(*number, whose, bytes);
+        }
+        running.write(bytes).map_err(|why| {
+            if let Some((channel, number)) = &follows
+                && whose != Some(session::Whose::Terminal)
+            {
+                channel.not_typed(*number);
+            }
+            not_started(why)
+        })
+    }
+
     /// The programs it holds, as `version` lists them: a browser only from 1.6 on, so a client
     /// one version behind never takes one for a chat.
     fn list(&self, version: Version) -> Vec<Chat> {
@@ -3528,6 +3571,7 @@ impl Hosting {
                     number,
                     run: start.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process,
                     cwd: start
@@ -3849,6 +3893,7 @@ impl Hosting {
                 number: 0,
                 run: start.run.clone(),
                 running: Arc::clone(&running),
+                typing: Arc::default(),
                 size: Size { columns, rows },
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
@@ -5845,8 +5890,8 @@ impl session::Host for Hosting {
                 peer.views().close(ViewId(view));
                 Ok(Answer::Done)
             }
-            Command::Write { chat, bytes } => {
-                self.running(&chat)?.write(&bytes).map_err(not_started)?;
+            Command::Write { chat, bytes, whose } => {
+                self.write(&chat, &bytes, whose)?;
                 Ok(Answer::Done)
             }
             Command::Resize { chat, cols, rows } => self.resize(

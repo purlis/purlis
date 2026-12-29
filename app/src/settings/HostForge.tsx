@@ -297,7 +297,7 @@ function GiveToken({
       }}
       title={`Give ${pool} a token for ${row.host}`}
       subtitle="for the open project's repos"
-      cancel={{ isDisabled: checking, onPress: onCancel }}
+      cancel={{ unavailable: checking, onPress: onCancel }}
       main={{
         children: checking ? "Checking…" : "Give token",
         reserve: ["Give token", "Checking…"],

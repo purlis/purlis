@@ -430,6 +430,7 @@ async fn a_window_back_after_its_link_ended_takes_a_program_back_as_it_is_now() 
         .call(Command::Write {
             chat: program,
             bytes: b"typed".to_vec(),
+            whose: None,
         })
         .await
         .expect("typed");
