@@ -2046,12 +2046,14 @@ impl Requests for GitLab {
                     .about(caller, &RepoRecord::addressed_by(path, Kind::GitLab))?
                     .visibility)
             })?;
-        let record = self.0.ask(caller, &call, &doing)?;
+        let record = self.0.ask_write(caller, &call, &doing)?;
         // A note's answer names no page of its own: it is the request's, at the note's anchor.
         match record["id"].as_u64() {
             Some(id) if !pr.url.is_empty() => Ok(format!("{}#note_{id}", pr.url)),
             Some(_) => Ok(pr.url.clone()),
-            None => Err(ForgeError::new(format!("{doing}: the answer named no id"))),
+            None => Err(ForgeError::unconfirmed(format!(
+                "{doing}: the answer named no id"
+            ))),
         }
     }
 }

@@ -344,6 +344,9 @@ pub(crate) struct AfterClose {
     /// Its read-here folders just before it closed, where no session of it is left open: they go
     /// (#9961), and one a start makes since does not.
     gone: Vec<String>,
+    /// The chat itself, where no session of it is left open: the tasks waiting below it are
+    /// looked at (#10649).
+    ended: Option<crate::waitends::Ended>,
 }
 
 /// A gate a test puts before a close's files ([`Held::closed_after`]), for one project by its
@@ -373,7 +376,7 @@ pub(crate) mod tests_pause {
                     !*reached
                 })
                 .unwrap_or_else(PoisonError::into_inner);
-            assert!(state.0, "no close reached its files");
+            assert!(state.0, "no close came to its gate");
         }
 
         /// Lets the close on.
@@ -394,20 +397,68 @@ pub(crate) mod tests_pause {
         }
     }
 
-    static GATES: Mutex<Vec<(PathBuf, Arc<Gate>)>> = Mutex::new(Vec::new());
+    type Gates = Mutex<Vec<(PathBuf, Arc<Gate>)>>;
+
+    static GATES: Gates = Mutex::new(Vec::new());
+
+    /// The gates before the lock a close is decided under.
+    static DECIDING: Gates = Mutex::new(Vec::new());
 
     /// Each close in the project at `root` waits at its files until the answer is opened.
     pub(crate) fn hold_the_files_of_a_close(root: &Path) -> Arc<Gate> {
+        hold(&GATES, root)
+    }
+
+    /// The gates before the lock a look at waiting tasks decides under.
+    static LOOKING: Gates = Mutex::new(Vec::new());
+
+    /// The next close by the person in the project at `root` waits, about to take the lock it is
+    /// decided under, until the answer is opened (#10649).
+    pub(crate) fn hold_a_close_before_it_decides(root: &Path) -> Arc<Gate> {
+        hold(&DECIDING, root)
+    }
+
+    pub(crate) fn at_the_files_of_a_close(root: &Path) {
+        wait_in(&GATES, root);
+    }
+
+    /// The next look at waiting tasks in the project at `root` waits, their records read and the
+    /// lock it decides under not taken yet, until the answer is opened (#10649).
+    pub(crate) fn hold_a_look_before_it_decides(root: &Path) -> Arc<Gate> {
+        hold(&LOOKING, root)
+    }
+
+    pub(crate) fn before_a_close_decides(root: &Path) {
+        wait_once(&DECIDING, root);
+    }
+
+    pub(crate) fn before_a_look_decides(root: &Path) {
+        wait_once(&LOOKING, root);
+    }
+
+    /// Waits at the gate for `root` and takes it away, so another may pass while this one waits.
+    fn wait_once(gates: &Gates, root: &Path) {
+        let gate = {
+            let mut gates = gates.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = gates.iter().position(|(at, _)| at == root);
+            at.map(|at| gates.remove(at).1)
+        };
+        if let Some(gate) = gate {
+            gate.wait_at();
+        }
+    }
+
+    fn hold(gates: &Gates, root: &Path) -> Arc<Gate> {
         let gate = Arc::new(Gate::default());
-        GATES
+        gates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((root.to_path_buf(), Arc::clone(&gate)));
         gate
     }
 
-    pub(crate) fn at_the_files_of_a_close(root: &Path) {
-        let gate = GATES
+    fn wait_in(gates: &Gates, root: &Path) {
+        let gate = gates
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
@@ -2143,12 +2194,25 @@ impl Held {
     /// work are the person's choice, asked before the close ([`Self::close_chat_stopping`]),
     /// and where they are kept their reports go to the workspace this chat asked from.
     pub fn close_chat(&self, session: u32) -> Result<(), String> {
+        self.close_chat_reading(session, |_| ()).0
+    }
+
+    /// [`Self::close_chat`], with what `read` says of the chat under the hold it is closed under,
+    /// before it goes.
+    fn close_chat_reading<T>(
+        &self,
+        session: u32,
+        read: impl FnOnce(&Self) -> T,
+    ) -> (Result<(), String>, T) {
         // The chat above it, read before it goes: it is told and looked at once the lock is
         // let go (#1491).
         let above = self.chats.handed_from(session).map(|from| from.chat);
-        let closed = {
+        #[cfg(test)]
+        tests_pause::before_a_close_decides(&self.root);
+        let (closed, was) = {
             let deciding = self.chats.deciding();
-            self.close_chat_held(session, &deciding)
+            let was = read(self);
+            (self.close_chat_held(session, &deciding), was)
         };
         self.stops_carry_on();
         // **The chat that asked is woken as for any report** (#1488, V100-6): purlis's word
@@ -2161,6 +2225,16 @@ impl Held {
             self.looked.forget(session);
             self.gate.poke();
         }
+        (closed, was)
+    }
+
+    /// **The person closed chat `session`** by its tab: [`Self::close_chat`], and the chat above
+    /// a task that waited on its request is told who can still merge it (#10649). A request that
+    /// ends meanwhile ends the wait first, and says so itself, or finds the task closed.
+    pub fn close_chat_by_the_person(&self, session: u32) -> Result<(), String> {
+        let (closed, waited) =
+            self.close_chat_reading(session, |held| crate::waitends::Closing::of(held, session));
+        crate::dispatched::waiting_task_closed(self, waited);
         closed
     }
 
@@ -2183,9 +2257,12 @@ impl Held {
     /// **And first, what each close under that hold left to do to files** ([`AfterClose`],
     /// #8558), in the order the chats closed.
     pub(crate) fn stops_carry_on(&self) {
-        for after in self.stopping.closed_since() {
+        let mut ended = Vec::new();
+        for mut after in self.stopping.closed_since() {
+            ended.extend(after.ended.take());
             self.closed_after(after);
         }
+        crate::waitends::chats_ended(self, ended);
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::stopping::carry_pending(&me);
         }
@@ -2247,11 +2324,15 @@ impl Held {
     /// their stops do, each after its one short turn, and the window is told of each.
     pub fn close_chat_stopping(&self, session: u32, close: bool) -> Vec<u32> {
         let above = self.chats.handed_from(session).map(|from| from.chat);
+        let mut waited = None;
         let mut closed = Vec::new();
+        #[cfg(test)]
+        tests_pause::before_a_close_decides(&self.root);
         {
             let deciding = self.chats.deciding();
             crate::handoff::stop_below(self, session, &deciding);
             if close {
+                waited = crate::waitends::Closing::of(self, session);
                 if let Err(why) = self.close_chat_held(session, &deciding) {
                     tracing::warn!("purlis: chat {session} did not end cleanly ({why})");
                 }
@@ -2264,6 +2345,7 @@ impl Held {
         if close {
             self.told_of_a_close(above);
         }
+        crate::dispatched::waiting_task_closed(self, waited);
         closed
     }
 
@@ -2458,6 +2540,7 @@ impl Held {
             .filter(|(id, _)| !self.chats.starting_again(session, id))
             .map(|(_, folders)| folders)
             .unwrap_or_default();
+        let shown = self.chats.shown_name(session).unwrap_or_default();
         let closed = self.chats.close(session);
         self.stopping.has_closed(session);
         if hibernated && !gone_as_one {
@@ -2520,6 +2603,7 @@ impl Held {
             } else {
                 Vec::new()
             },
+            ended: ended.map(|id| crate::waitends::Ended { id, name: shown }),
         };
         (closed, after)
     }
@@ -2535,6 +2619,7 @@ impl Held {
             timeline,
             screen,
             gone: read_here,
+            ended: _,
         } = after;
         #[cfg(test)]
         tests_pause::at_the_files_of_a_close(&self.root);

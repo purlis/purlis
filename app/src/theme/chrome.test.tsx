@@ -2527,6 +2527,8 @@ const DIALOGS: Opened[] = [
             below: ["web 7"],
             stopping: false,
             reported: false,
+            can_merge: null,
+            any_can_merge: null,
             session: 6,
             belowToo: false,
             busy: false,
