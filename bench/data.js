@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798540182274,
+  "lastUpdate": 1798542229764,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91854,6 +91854,48 @@ window.BENCHMARK_DATA = {
             "value": 101.71791400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.504, 101.275, 101.718, 102.222, 102.248 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fae5404daf1d15d41f88bcbc8681b26c7a855e94",
+          "message": "C1-06: a held merge says why it waits, who pushed the head and what the chats said of it (#10656) (#10882)\n\n* Tests: a held merge says its reason, its owner and what the chats said (#10656)\n\nThe tests over the new fields, with the behaviour turned off: tests that name a field can't compile without it. The next commit turns it on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* A held merge says why it waits, who pushed the head and what the chats said of it (#10656)\n\nIts row begins with the rule that held it, names the chat that pushed the head, and says what the chats said of that head. A change of these for the worse after the first press asks again. A merge ask lost at a restart is told to its chat.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* A held merge's vouch is what the merge itself reads of the record (#10656)\n\nThe row takes the vouch from the one rule a merge reads it by (#10655), so a chat's not ready for this request is not hidden by its later word on another. A test's project reads this machine's records only where the test names a folder; the lineage journey names one and checks the owner and the vouch on the row.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* A held merge's row says a ready vouch only once it is judged to count (#10656)\n\nJudging a ready vouch reads the dispatch records, which no hook waits for. The watch and a press's own read judge it as a merge does; until then the row says nothing of it. A not ready, no vouch and an unread record are said at once.\n\nThe five new stories' pictures are from CI run 52400205073.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* A press is refused where purlis's records of the merge do not read again (#10656)\n\nA press went on with what the row said before where the records timed out; a not ready may be in what was not read, so it is refused, as where the forge does not answer. Tests hold it, and that records changed between two presses perform nothing and ask again. A window assertion that could never fail is fixed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* The vouch journey writes the record of open chats it is judged by (#10656)\n\nIts window does not write one, so the vouch rightly counted for nothing. The journey now checks both: a ready of a chat that is not open is not named, and of one that is open is.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* Draw the guard oracle's whole list for this head (#10656)\n\nThe next commit removes this file.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n* Remove the guard oracle's whole-list marker (#10656)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYJDWJSEP44TXQDCQGX2XCE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T10:08:03Z",
+          "tree_id": "fc6a9cc1577aafbfbcc2e1873a2e172ed651ece0",
+          "url": "https://github.com/purlis/purlis/commit/fae5404daf1d15d41f88bcbc8681b26c7a855e94"
+        },
+        "date": 1798542208320,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6953815000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.663, 0.668, 0.695, 0.705, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.588476,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.528, 16.570, 16.588, 16.702, 16.741 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6387865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.936, 101.294, 101.639, 101.925, 102.684 ms"
           }
         ]
       }
