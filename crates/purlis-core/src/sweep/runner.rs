@@ -528,7 +528,7 @@ impl OnARunner {
                         mounts: &*mounts,
                         records: &records,
                         limits: &limits,
-                        trash: trash,
+                        trash,
                         sizes: Some(&sizes),
                         isolation: &git::Isolated::default(),
                         heard: &let_go,
