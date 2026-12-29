@@ -403,7 +403,7 @@ fn a_start_its_runner_cannot_say_of_is_confirmed_as_lost() {
     confirm_lost_start(config.path(), "R1", Cause::StartLost).unwrap();
     assert!(lost_starts(config.path(), "second").unwrap().is_empty());
     let said = refused_on(Some(config.path()), "second");
-    assert!(said.contains("could not say what"), "{said}");
+    assert!(said.contains("nothing showed that it did not"), "{said}");
     assert!(said.contains("Remove the pool"), "{said}");
 }
 
