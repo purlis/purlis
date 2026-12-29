@@ -882,9 +882,14 @@ fn a_waiting_task_triggers_one_full_sweep_and_the_unthrottled_deleter() {
             .expect("its sweeper")
     };
     until("the sweep its opening asks for", || runs() == 1);
-    // The clock stands still, so nothing but what waits asks for another.
-    crate::worktrees::cut_branch(world.held.root(), None, "alpha", "api", Some("mine"))
-        .expect("New branch cuts");
+    // The clock stands still, and a folder git alone makes is told to nobody, as one purlis cuts
+    // is: so nothing but what waits asks for another, and only a full sweep finds the folder.
+    let mine = world
+        .held
+        .root()
+        .join("workspaces/alpha/.worktrees/api/mine");
+    let mine = mine.to_str().expect("a path");
+    git(&world.clone, &["worktree", "add", "-q", "-b", "mine", mine]);
 
     world.waits("tidy up");
 
