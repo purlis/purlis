@@ -180,7 +180,60 @@ fn the_desktops_profile(machine: &Machine, root: &Path, folder: &Path) {
 /// The pool's runner now: an update and Make the runner again change it.
 fn the_runner(machine: &Machine, pool: &str) -> OnTheRunner {
     let kept = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner is kept");
-    OnTheRunner::in_a_container(machine.docker.clone(), kept.made.container.as_str(), pool)
+    // Through the pool's own engine, which may be on another machine.
+    let docker = machine.for_pool(pool).expect("its engine answers").docker;
+    OnTheRunner::in_a_container(docker, kept.made.container.as_str(), pool)
+}
+
+/// The variable naming an image beside the parity one in the other machine's registry: the parity
+/// image with a layer more (`tests/remote-docker/up.sh`), so a pool there can move to it.
+const REMOTE_NEXT_IMAGE: &str = "REMOTE_DOCKER_TEST_REGISTRY_DOWN_IMAGE";
+
+/// Moves a pool on another machine to its next image, its old runner draining with no look at it
+/// yet. An update goes only between images of purlis's own name, so this is the person's change of
+/// image.
+fn moved_there(machine: &Machine, pool: &str) {
+    let next = std::env::var(REMOTE_NEXT_IMAGE).expect("tests/remote-docker/up.sh names it");
+    let next = purlis_core::dockerpool::Image::pinned(&next).expect("named by digest");
+    let docker = machine.for_pool(pool).expect("its engine answers").docker;
+    docker.declared(&next).expect("it is there");
+    purlis_core::pools::change_kind(
+        &machine.config,
+        &docker,
+        pool,
+        purlis_core::runnerimage::Kind::Runner,
+        &next,
+        &machine.desktop().expect("this desktop").pinned(),
+    )
+    .expect("the pool moves")
+    .expect("a runner of its own");
+}
+
+/// Moves a pool on this machine to `next`, as an update does, its old runner kept by a chat.
+fn moved_here(machine: &Machine, next: &purlis_core::dockerpool::Image) {
+    crate::poolfollow::follow_and_drain(
+        machine,
+        Some(next),
+        &|_| Ok(1),
+        &|_| Ok(Vec::new()),
+        &crate::runnerlinks::repos_held_on,
+    );
+}
+
+/// The two images of a pool on this machine, where the job names them, and its `docker`.
+fn the_journeys_images() -> Option<(String, purlis_core::dockerpool::Image)> {
+    use purlis_core::dockerpool::{Image, PURLIS_RUNNER_IMAGE};
+    let (Ok(image), Ok(next)) = (std::env::var(IMAGE), std::env::var(NEXT_IMAGE)) else {
+        assert!(
+            std::env::var_os(PARITY).is_none(),
+            "{PARITY} is set and {IMAGE} names no runner image: the parity job built none"
+        );
+        return None;
+    };
+    Some((
+        format!("{PURLIS_RUNNER_IMAGE}@{image}"),
+        Image::pinned(&format!("{PURLIS_RUNNER_IMAGE}@{next}")).expect("named by digest"),
+    ))
 }
 
 /// Keeps `kept` on pool `pool`'s runner over a link of its own, as a start and a pool's row do
@@ -1201,25 +1254,26 @@ mod a_stopped_runners_conversations_are_carried {
 
     #[test]
     fn in_a_docker_pool() {
-        use purlis_core::dockerpool::{Image, PURLIS_RUNNER_IMAGE};
-        let (Ok(image), Ok(next)) = (std::env::var(IMAGE), std::env::var(NEXT_IMAGE)) else {
-            assert!(
-                std::env::var_os(PARITY).is_none(),
-                "{PARITY} is set and {IMAGE} names no runner image: the parity job built none"
-            );
+        let Some((image, next)) = the_journeys_images() else {
             return;
         };
         let scripts = tempfile::tempdir().expect("a folder for its docker");
         let docker = a_docker_of_the_jobs_registry(scripts.path());
-        let (_target, machine, pool) =
-            a_window_on_a_pool_of(&format!("{PURLIS_RUNNER_IMAGE}@{image}"), docker);
-        let next =
-            Image::pinned(&format!("{PURLIS_RUNNER_IMAGE}@{next}")).expect("named by digest");
-        let old = the_runner(&machine, &pool);
-        let old_name = purlis_core::runners::runner_for(&machine.config, &pool)
-            .expect("its runner")
-            .name()
-            .to_owned();
+        let (_target, machine, pool) = a_window_on_a_pool_of(&image, docker);
+        are_carried(&machine, &pool, || moved_here(&machine, &next));
+    }
+
+    #[test]
+    fn in_a_remote_docker_pool() {
+        let Some((_target, machine, pool, _again)) = super::super::a_remote_docker_pool() else {
+            return;
+        };
+        are_carried(&machine, &pool, || moved_there(&machine, &pool));
+    }
+
+    fn are_carried(machine: &Machine, pool: &str, moves: impl FnOnce()) {
+        let old = the_runner(machine, pool);
+        let old_kept = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
         // A chat's transcript in a made profile's folder, its subagent's beside it, and one in
         // Claude Code's default folder: each where the harness keeps it.
         let conversations = [
@@ -1240,31 +1294,18 @@ mod a_stopped_runners_conversations_are_carried {
         }
         // The pool's runner has the profile's place, as once the window keeps the pool's profile
         // there. Claude Code's default folder is not there: a carry makes it.
-        crate::poolfollow::follow_and_drain(
-            &machine,
-            Some(&next),
-            &|_| Ok(1),
-            &|_| Ok(Vec::new()),
-            &crate::runnerlinks::repos_held_on,
-        );
-        let now = the_runner(&machine, &pool);
+        moves();
+        let now = the_runner(machine, pool);
         assert_ne!(now.container(), old.container(), "a runner of its own");
         now.runs(
             false,
             "umask 077 && mkdir -p \"$HOME/.local/share/purlis/profiles/work/config\"",
             b"",
         );
-        let stopped = purlis_core::forklock::output(
-            std::process::Command::new(machine.docker.program()).args([
-                "container",
-                "stop",
-                old.container(),
-            ]),
-        )
-        .expect("docker runs");
-        assert!(stopped.status.success(), "{stopped:?}");
+        let docker = machine.for_pool(pool).expect("its engine answers").docker;
+        docker.stop(&old_kept.made).expect("it stops");
 
-        its_older_runner_goes(&machine, &|to| crate::runnerlinks::chats_on(to), &|_| {
+        its_older_runner_goes(machine, &|to| crate::runnerlinks::chats_on(to), &|_| {
             Ok(Vec::new())
         });
 
@@ -1276,7 +1317,7 @@ mod a_stopped_runners_conversations_are_carried {
             );
         }
         assert!(
-            purlis_core::runners::named(&machine.config, &old_name)
+            purlis_core::runners::named(&machine.config, old_kept.name())
                 .expect("read")
                 .is_none()
         );
