@@ -2480,7 +2480,9 @@ impl From<&Record> for OnDisk {
             strip,
             // Filled by [`write`], which carries what the record on disk held forward.
             worked: None,
-            waiting_for_disk: (!record.waiting_for_disk.is_empty()).then(|| {
+            waiting_for_disk: (!record.waiting_for_disk.is_empty()
+                || crate::diskwait::broken("a_record_no_task_waits_in_does_not_name_the_list"))
+            .then(|| {
                 record
                     .waiting_for_disk
                     .iter()

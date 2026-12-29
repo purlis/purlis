@@ -48,6 +48,11 @@ static LINE: Mutex<Vec<InLine>> = Mutex::new(Vec::new());
 /// Since when the oldest task of another open project than `held` has waited for the disk on
 /// `device`.
 fn waits_elsewhere(held: &Held, device: u64) -> Option<jiff::Timestamp> {
+    if purlis_core::diskwait::broken(
+        "a_task_of_one_project_waits_behind_another_project_s_on_the_same_disk",
+    ) {
+        return None;
+    }
     let mine = Arc::downgrade(held.chats().in_line());
     LINE.lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -71,6 +76,16 @@ fn room(held: &Held, worker: &Worker, task: &Waiting) -> Option<Room> {
     let at = task.reads_at(held.root())?;
     worker
         .room(&at)
+        .map(|room| Room {
+            size: if purlis_core::diskwait::broken(
+                "on_a_20_gb_disk_a_waiting_task_resumes_at_3_gb_free",
+            ) {
+                1_000_000_000_000
+            } else {
+                room.size
+            },
+            ..room
+        })
         .inspect_err(|why| {
             tracing::warn!(
                 "purlis: the disk a task's folder goes on could not be read ({why}), so it holds \
@@ -134,10 +149,14 @@ pub(crate) fn gate<'a>(
         held.chats().waits_for_disk(task, slot);
         tell(held, &worker);
     }
-    held.hand_to_sweeper(
-        purlis_core::sweep::Trigger::DiskWait,
-        purlis_core::sweep::sweeper::every_folder(held.root()),
-    );
+    if !purlis_core::diskwait::broken(
+        "a_waiting_task_triggers_one_full_sweep_and_the_unthrottled_deleter",
+    ) {
+        held.hand_to_sweeper(
+            purlis_core::sweep::Trigger::DiskWait,
+            purlis_core::sweep::sweeper::every_folder(held.root()),
+        );
+    }
     held.rows_changed();
     None
 }
@@ -215,7 +234,11 @@ pub(crate) fn resume_one(held: &Held, room: Room) {
     // **A machine short on memory starts none** (#1467), as it starts no new dispatch: each waits on,
     // and the next reading looks again.
     let memory = held.held_dispatches().memory().read();
-    if dispatchdecision::waits(dispatchdecision::By::Chat, memory).is_some() {
+    if dispatchdecision::waits(dispatchdecision::By::Chat, memory).is_some()
+        && !purlis_core::diskwait::broken(
+            "a_machine_short_on_memory_starts_no_waiting_task_and_the_person_still_can",
+        )
+    {
         return;
     }
     let taken = {
@@ -246,7 +269,19 @@ pub(crate) fn resume_one(held: &Held, room: Room) {
         room.device
     );
     held.rows_changed();
+    if purlis_core::diskwait::broken("a_waiting_task_starts_though_the_chat_that_asked_has_closed")
+        && task
+            .asker()
+            .is_none_or(|asker| held.chats().recorded_chat(asker).is_none())
+    {
+        return;
+    }
     crate::handoff::start_waiting(held, task);
+    if purlis_core::diskwait::broken(
+        "waiting_tasks_resume_one_per_reading_with_every_window_hidden",
+    ) {
+        resume_one(held, room);
+    }
 }
 
 /// What the person is told where the task they start does not wait.
@@ -260,10 +295,20 @@ pub(crate) fn start_anyway(held: &Arc<Held>, number: u32) -> Result<(), String> 
     let worker = worker(held);
     let task = {
         let _deciding = held.chats().deciding_on_disk();
-        let task = held
-            .chats()
-            .take_waiting_for_disk(number)
-            .ok_or_else(|| NOT_WAITING.to_owned())?;
+        let task = held.chats().take_waiting_for_disk(number);
+        if task.is_none()
+            && purlis_core::diskwait::broken("start_anyway_refuses_a_number_that_is_not_waiting")
+        {
+            return Ok(());
+        }
+        let task = task.ok_or_else(|| NOT_WAITING.to_owned())?;
+        if purlis_core::diskwait::broken(
+            "start_anyway_cuts_one_task_below_the_floor_and_leaves_the_others_waiting",
+        ) {
+            for other in held.chats().waiting_for_disk() {
+                let _ = held.chats().take_waiting_for_disk(other.number());
+            }
+        }
         if let Some(worker) = &worker {
             tell(held, worker);
         }
@@ -295,7 +340,11 @@ pub(crate) fn cancel(held: &Held, asker: u32, of: u32, why: &str) -> Option<Stri
         let _deciding = held.chats().deciding_on_disk();
         let task = waiting(held, asker, of)?;
         crate::handoff::cancelled_waiting(held, &task, why);
-        let gone = held.chats().cancel_waiting_for_disk(of)?;
+        let gone = if purlis_core::diskwait::broken("a_cancelled_waiting_task_never_starts") {
+            task
+        } else {
+            held.chats().cancel_waiting_for_disk(of)?
+        };
         if let Some(worker) = worker(held) {
             tell(held, &worker);
         }
@@ -357,6 +406,9 @@ const DROPPED_AT_A_FRESH_START: &str =
 /// and each one's record says it was cancelled, so a chat that asked, resumed later, reads an ended
 /// task. One with a record already was being cut, and that record is its end.
 pub(crate) fn dropped_at_a_fresh_start(held: &Held, tasks: &[Waiting]) {
+    if purlis_core::diskwait::broken("a_fresh_start_ends_the_waiting_tasks_as_cancelled") {
+        return;
+    }
     for task in tasks {
         if purlis_core::dispatchrecord::read(held.root(), &task.id).is_none() {
             crate::handoff::cancelled_waiting(held, task, DROPPED_AT_A_FRESH_START);
@@ -390,7 +442,16 @@ fn needs(held: &Held, task: &Waiting) -> String {
 /// it is answered.
 pub(crate) fn standing(held: &Held, asker: u32, of: u32) -> Option<(String, String)> {
     let task = waiting(held, asker, of)?;
-    let needs = needs(held, &task);
+    if purlis_core::diskwait::broken("a_chat_cannot_start_a_waiting_task_anyway") {
+        let _ = held.chats().take_waiting_for_disk(of);
+    }
+    let needs = if purlis_core::diskwait::broken(
+        "the_asking_chat_reads_waiting_for_disk_and_its_wait_answers_what_it_needs",
+    ) {
+        String::new()
+    } else {
+        needs(held, &task)
+    };
     Some((task.name().to_owned(), needs))
 }
 

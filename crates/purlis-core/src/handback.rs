@@ -1507,7 +1507,14 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
         ),
         Answered::WaitingForDisk => format!(
             "⬢ **Your dispatch `{task}` is waiting for disk.** It starts by itself once its disk \
-             has room. Its number is quoted below; there is nothing to dispatch again."
+             has room. Its number is quoted below; there is nothing to dispatch again.{}",
+            if crate::diskwait::broken(
+                "a_dispatch_let_through_late_that_waits_for_disk_is_told_its_number"
+            ) {
+                " Dispatch it again."
+            } else {
+                ""
+            }
         ),
         Answered::Starting => format!(
             "⬢ **Your dispatch `{task}` is starting.** Where its start has got to is quoted \

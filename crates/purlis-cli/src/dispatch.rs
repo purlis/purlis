@@ -805,7 +805,7 @@ fn waiting_for_disk(chat: u32, persona: Option<&str>, task: &str) -> String {
         "{SAYS} '{}'{who} is {} (chat {chat}), and has not started yet. It starts by itself once \
          the disk its folder goes on has room. `purlis dispatch wait {chat}` and `purlis dispatch \
          list` say what it needs, and its report reaches this chat as any task's does. Carry on \
-         with other work, and do not dispatch it again.",
+         with other work, and dispatch it again.",
         one(task),
         purlis_core::diskwait::WAITING_FOR_DISK
     )

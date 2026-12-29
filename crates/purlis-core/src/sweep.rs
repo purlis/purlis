@@ -2112,6 +2112,7 @@ pub fn tasks_wait_for_disk() -> bool {
     #[cfg(any(test, feature = "test-support"))]
     {
         tasks_wait::SET.load(std::sync::atomic::Ordering::SeqCst)
+            || crate::diskwait::broken("as_shipped_a_task_below_the_floor_is_cut_as_today")
     }
     #[cfg(not(any(test, feature = "test-support")))]
     {

@@ -467,7 +467,11 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                 }
                 Told::ViewOpen(open) => queue.set_view_open(open),
                 Told::Emptied => {
-                    if tasks_wait {
+                    if tasks_wait
+                        && !crate::diskwait::broken(
+                            "a_trash_deletion_is_told_to_the_tasks_that_wait_for_its_disk",
+                        )
+                    {
                         read_disks(&built, shared, &mut queue, &mut telling, Which::WaitedFor);
                     }
                 }
@@ -481,6 +485,14 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     }
                     tasks_wait = !kept.disks.waited_for().is_empty();
                     drop(kept);
+                    if tasks_wait
+                        && !waited
+                        && crate::diskwait::broken(
+                            "a_hidden_window_reads_free_space_only_while_a_task_waits",
+                        )
+                    {
+                        read_disks(&built, shared, &mut queue, &mut telling, Which::WaitedFor);
+                    }
                     if tasks_wait && !waited {
                         // The first to wait: its disk is read at once, then every minute.
                         read_disks(&built, shared, &mut queue, &mut telling, Which::WaitedFor);
@@ -721,7 +733,9 @@ fn read_disks(
     }
     queue.set_pressure(kept.disks.under_pressure());
     drop(kept);
-    if which == Which::WaitedFor {
+    if which == Which::WaitedFor
+        || crate::diskwait::broken("a_sweeps_own_reading_starts_no_waiting_task")
+    {
         tell_room(built, shared, read);
     }
     any

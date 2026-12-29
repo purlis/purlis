@@ -87,7 +87,9 @@ pub fn from_json(value: serde_json::Value) -> Option<Waiting> {
             .into_iter()
             .flatten()
             .all(|branch| branch_name_ok(branch).is_ok());
-    if !whole || !names || crate::handoff::bad_message(&read.message).is_some() {
+    if crate::diskwait::broken("an_entry_purlis_would_not_have_written_is_dropped") {
+        // Whatever it says is taken.
+    } else if !whole || !names || crate::handoff::bad_message(&read.message).is_some() {
         return None;
     }
     Some(Waiting {
@@ -106,7 +108,10 @@ pub fn from_json(value: serde_json::Value) -> Option<Waiting> {
         start: read
             .start
             .filter(|token| crate::dispatchstart::well_formed(token)),
-        passed: None,
+        passed: crate::diskwait::broken(
+            "a_waiting_task_round_trips_through_the_record_without_what_a_launch_may_not_pass_on",
+        )
+        .then_some(3),
         asking_as: read.asking_as,
         let_by: read.let_by,
         pool: read.pool,

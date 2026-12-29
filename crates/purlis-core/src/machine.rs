@@ -751,7 +751,11 @@ impl Contribution {
             }
             // A task that waits for disk is started too, once its disk has room (#8208), in a
             // folder cut from this clone.
-            for task in &record.waiting_for_disk {
+            for task in record.waiting_for_disk.iter().filter(|_| {
+                !crate::diskwait::broken(
+                    "what_opens_a_plane_includes_the_programs_its_reopen_record_would_start",
+                )
+            }) {
                 // A clone that cannot be reached starts nothing, and is still asked about.
                 let cwd = crate::repofolder::folder(plane, &task.repo.workspace, &task.repo.repo)
                     .unwrap_or_else(|_| plane.to_path_buf());

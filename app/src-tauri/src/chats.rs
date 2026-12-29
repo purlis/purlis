@@ -10704,7 +10704,13 @@ impl Chats {
             // The writer stamps the clone and device it writes from (V43, `Records::write`).
             clone_seat: None,
             // What waits for disk waits on at the next launch (#8208).
-            waiting_for_disk: lock(&self.for_disk).kept().cloned().collect(),
+            waiting_for_disk: if purlis_core::diskwait::broken(
+                "a_waiting_task_survives_a_relaunch_and_starts_when_space_returns",
+            ) {
+                Vec::new()
+            } else {
+                lock(&self.for_disk).kept().cloned().collect()
+            },
         }
     }
 

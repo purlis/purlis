@@ -1169,7 +1169,9 @@ fn start_of(root: &Path, repo: &Repo) -> Option<worktree::Start> {
         });
     stands.or_else(|| {
         Some(worktree::Start {
-            branch: repo.branch.clone()?,
+            branch: repo.branch.clone().filter(|_| {
+                !(crate::diskwait::broken("a_task_that_waited_is_cut_from_its_asker_s_branch_though_that_worktree_has_gone") || crate::diskwait::broken("a_waiting_task_is_cut_from_its_asker_s_branch_though_that_folder_has_gone"))
+            })?,
             tree: None,
             at: None,
         })

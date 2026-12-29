@@ -160,7 +160,12 @@ fn holds_any_of(root: &Path, record: &Record) -> bool {
         r.chats
             .iter()
             .filter_map(|chat| chat.identity.id.clone())
-            .chain(r.waiting_for_disk.iter().map(|task| task.id.clone()))
+            .chain(
+                r.waiting_for_disk
+                    .iter()
+                    .filter(|_| !crate::diskwait::broken("a_copy_of_a_project_whose_one_open_thing_is_a_waiting_task_starts_none_of_it"))
+                    .map(|task| task.id.clone()),
+            )
             .collect()
     };
     let theirs = ids(&there);
@@ -221,7 +226,13 @@ fn reminted(record: Record, here: &CloneSeat) -> Record {
             focuses,
             // The disk a task waits for, and the chat that asked for it, are the original's, which
             // starts it: a copy would start it a second time (R-486).
-            waiting_for_disk: Vec::new(),
+            waiting_for_disk: if crate::diskwait::broken(
+                "a_copy_and_a_backup_restore_drop_the_tasks_waiting_for_disk_and_a_move_keeps_them",
+            ) {
+                record.waiting_for_disk.clone()
+            } else {
+                Vec::new()
+            },
             ..record
         },
         here,

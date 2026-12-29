@@ -1458,7 +1458,12 @@ fn open_in_app_where(
             record
                 .waiting_for_disk
                 .iter()
-                .filter(|task| waits(task))
+                .filter(|task| {
+                    waits(task)
+                        && !crate::diskwait::broken(
+                            "the_terminal_sees_the_apps_chats_only_while_an_app_is_listening",
+                        )
+                })
                 .map(|task| task.name().to_owned()),
         )
         .collect()
