@@ -3803,7 +3803,11 @@ fn from_the_cut(
         );
         // A task that waited for disk is its dispatch's record's from now (#8208). Where none was
         // written, it is still kept as one that waits until its start ends.
-        if recorded {
+        if recorded
+            && !purlis_core::diskwait::broken(
+                "a_waiting_task_whose_cut_fails_is_a_failed_task_and_the_next_one_starts",
+            )
+        {
             held.chats().waits_for_disk_no_more(number);
         }
     }
