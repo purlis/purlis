@@ -13,6 +13,7 @@ import {
 } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
 import { AlertDialog, type DialogProps } from "./ui/dialog/Dialog";
+import { Pending } from "./ui/pending/Pending";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
 /**
@@ -222,10 +223,11 @@ export function PushAsk({
           ))}
         </>
       )}
-      {running && waitsOn !== undefined && (
-        <p className="pending" aria-busy="true">
-          Waiting for {waitsOn}…
-        </p>
+      {/* There before its words, so a screen reader says each wait as it comes (#10977). */}
+      {running && (
+        <div role="status">
+          {waitsOn !== undefined && <Pending>{`Waiting for ${waitsOn}…`}</Pending>}
+        </div>
       )}
       {ran !== undefined && (
         <Outcome
