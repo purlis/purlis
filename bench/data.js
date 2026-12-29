@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798561587873,
+  "lastUpdate": 1798563593165,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92358,6 +92358,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8160215,
             "unit": "ms",
             "extra": "median of 5 runs: 101.779, 101.812, 101.816, 102.374, 102.489 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "16b41130873f845f576639f8ccb6a8d11fabbc51",
+          "message": "B-09: a task waiting on its request comes through a relaunch, and is told of exactly once (#10653) (#10983)\n\n* B-09: the relaunch tests for a task waiting on its request, red (#10653)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVBSNMDJJ33NJ3506AKW82\nPurlis-Persona: steward\n\n* B-09: a task waiting on its request comes through a relaunch, and a resumed chat is told what its tasks left open (#10653)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZVBSNMDJJ33NJ3506AKW82\nPurlis-Persona: steward\n\n* Failing tests for the review findings on B-09 (#10653)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PB08X6N8DCT35WYE3E1AW\nPurlis-Persona: steward\n\n* Tell every end of a waiting task once, and read a restored task's request once (#10653)\n\nEvery end the app makes of a waiting dispatch is marked as told in one place, after the deciding lock is let go. A task stopped with its asking chat, at a limit, or by a smart close is told of to the nearest open chat above. Words find their task by the chat's id, a restored request that is open is read again only once a list names it, and records.json keeps the keys this build does not know.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PB08X6N8DCT35WYE3E1AW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T15:46:18Z",
+          "tree_id": "95287fe2ad7a09076c420258832ceebc0b89a05c",
+          "url": "https://github.com/purlis/purlis/commit/16b41130873f845f576639f8ccb6a8d11fabbc51"
+        },
+        "date": 1798563576448,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7307915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.690, 0.726, 0.731, 0.733, 0.739 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5687365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.296, 16.541, 16.569, 16.611, 16.734 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.37585849999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.599, 101.150, 101.376, 101.473, 102.211 ms"
           }
         ]
       }
