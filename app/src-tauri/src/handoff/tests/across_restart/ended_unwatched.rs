@@ -210,3 +210,26 @@ fn an_end_told_while_its_asker_is_closed_is_read_once_by_the_asker_resumed() {
     assert_eq!(waiting(&held, For::Place(&alpha)), Vec::new());
     assert!(record_of(&held, task).undelivered.is_none());
 }
+
+/// As above for a task that waits on its request (#10653): it had reported, so its program's end
+/// is no end of its dispatch, and nothing of it reaches the chat that asked as a report.
+#[test]
+fn a_waiting_task_whose_program_ended_with_no_window_there_waits_on_and_no_report_is_told() {
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_working_task();
+    held.chats().owes(task, Owed::Waiting { request: 12 });
+    let record = record_of(&held, task);
+    // Its report could not be written on its record: it waits all the same.
+    assert!(record.earlier.is_empty(), "precondition");
+    let id = record.worker.chat.id.expect("its id");
+    let now = jiff::Timestamp::now();
+
+    let settled = dispatchrecord::ended_unwatched(held.root(), &id, task, now);
+    let (_host, _planes, _id, held) = comes_back(&plane, (host, planes, held), &[steward, task]);
+    the_window_is_told(&held, task);
+
+    assert_eq!(settled, 0, "its wait goes on");
+    assert_eq!(waiting(&held, For::Chat(steward)), Vec::new());
+    assert!(record_of(&held, task).running());
+    assert!(record_of(&held, task).undelivered.is_none());
+    assert_eq!(owes(&held, task), Some(Owed::Waiting { request: 12 }));
+}

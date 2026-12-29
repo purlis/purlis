@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::forge::{
     Caller, Failure, ForgeBackend, ForgeError, Kind, MadeRepo, NewRepo, OwnerKind, RepoOwner,
 };
+use crate::usagedata::{self, Blocked, CreateProjectReason, Refusal};
 use crate::worktree::git;
 
 /// The branch the first commit is on.
@@ -251,9 +252,10 @@ pub fn create(
                     kept: run.kept,
                 });
             }
+            usagedata::step_was_blocked(Blocked::CreateProject(why.reason));
             Err(Refused {
                 stage,
-                sentence: said_with(&why, &left),
+                sentence: said_with(&why.said, &left),
                 left,
                 kept: run.kept.map(Box::new),
             })
@@ -294,26 +296,29 @@ impl Run<'_> {
         &mut self,
         hands: &dyn Hands,
         progress: &mut dyn FnMut(Stage),
-    ) -> Result<Option<Created>, (Stage, String)> {
+    ) -> Result<Option<Created>, (Stage, Refusal<CreateProjectReason>)> {
         let plan = self.plan;
         let kind = plan.kind;
 
+        // What the work on this machine says is no reason purlis knows.
+        let unknown = Refusal::<CreateProjectReason>::from;
+
         progress(Stage::Checking);
         if let Some(why) = name_refusal(&plan.name) {
-            return Err((Stage::Checking, why));
+            return Err((Stage::Checking, why.into()));
         }
         if let Some(template) = &plan.template
             && crate::template::named(template).is_none()
         {
             return Err((
                 Stage::Checking,
-                format!("purlis has no project template named {template}"),
+                format!("purlis has no project template named {template}").into(),
             ));
         }
         let owners = self
             .forge
             .owners_to_create_under(self.caller)
-            .map_err(|e| (Stage::Checking, forge_said(plan, &e, Stage::Checking)))?;
+            .map_err(|e| (Stage::Checking, forge_refused(plan, &e, Stage::Checking)))?;
         let Some(owner) = owners
             .iter()
             .find(|o| o.name.eq_ignore_ascii_case(&plan.owner))
@@ -321,12 +326,15 @@ impl Run<'_> {
         else {
             return Err((
                 Stage::Checking,
-                format!(
-                    "{} does not list {} among the owners your account can make a repo under. \
-                     Pick another owner, then Retry",
-                    kind.display(),
-                    plan.owner
-                ),
+                Refusal {
+                    reason: CreateProjectReason::NoAccess,
+                    said: format!(
+                        "{} does not list {} among the owners your account can make a repo \
+                         under. Pick another owner, then Retry",
+                        kind.display(),
+                        plan.owner
+                    ),
+                },
             ));
         };
         let you = owners
@@ -339,11 +347,14 @@ impl Run<'_> {
         }
 
         progress(Stage::LayingOut);
-        let made = MadeFolder::prepare(&plan.folder).map_err(|why| (Stage::LayingOut, why))?;
+        let made = MadeFolder::prepare(&plan.folder).map_err(|said| {
+            let reason = CreateProjectReason::FolderNotUsable;
+            (Stage::LayingOut, Refusal { reason, said })
+        })?;
         self.folder = Some(made);
         hands
             .lay_out(&plan.folder, plan)
-            .map_err(|why| (Stage::LayingOut, why))?;
+            .map_err(|why| (Stage::LayingOut, unknown(why)))?;
         if self.off() {
             return Ok(None);
         }
@@ -351,7 +362,7 @@ impl Run<'_> {
         progress(Stage::Committing);
         hands
             .commit(&plan.folder, plan, &Author::of(kind, &plan.host, &you))
-            .map_err(|why| (Stage::Committing, why))?;
+            .map_err(|why| (Stage::Committing, unknown(why)))?;
         if self.off() {
             return Ok(None);
         }
@@ -373,7 +384,7 @@ impl Run<'_> {
             None => self.forge.create_repo(self.caller, &new).map_err(|e| {
                 (
                     Stage::CreatingRepo,
-                    forge_said(plan, &e, Stage::CreatingRepo),
+                    forge_refused(plan, &e, Stage::CreatingRepo),
                 )
             })?,
         };
@@ -385,7 +396,7 @@ impl Run<'_> {
         progress(Stage::Pushing);
         hands
             .push(&plan.folder, plan, &repo)
-            .map_err(|why| (Stage::Pushing, why))?;
+            .map_err(|why| (Stage::Pushing, unknown(why)))?;
         if self.off() {
             return Ok(None);
         }
@@ -433,6 +444,19 @@ pub(crate) fn repo_left(kind: Kind, repo: &MadeRepo, why: &ForgeError) -> String
         repo.web_url(),
         why.said()
     )
+}
+
+/// A forge's refusal at `stage`: its sentence ([`forge_said`]) and its reason.
+fn forge_refused(plan: &Plan, why: &ForgeError, stage: Stage) -> Refusal<CreateProjectReason> {
+    let reason = match why.failure() {
+        Failure::Conflict if stage == Stage::CreatingRepo => CreateProjectReason::NameTaken,
+        Failure::Auth => CreateProjectReason::NotSignedIn,
+        Failure::Forbidden => CreateProjectReason::NoAccess,
+        Failure::Transport => CreateProjectReason::Unreachable,
+        _ => CreateProjectReason::Other,
+    };
+    let said = forge_said(plan, why, stage);
+    Refusal { reason, said }
 }
 
 /// A forge's refusal at `stage`, as a sentence naming the fix.

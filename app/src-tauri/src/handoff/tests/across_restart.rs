@@ -26,6 +26,9 @@ mod ended_unwatched;
 /// The lineage root a Resume and a Reopen carry (#10640).
 mod lineage_roots;
 
+/// A task waiting on its request (#10653).
+mod waiting;
+
 pub(super) const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
     columns: 80,
     rows: 24,

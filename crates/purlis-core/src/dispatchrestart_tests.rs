@@ -2191,3 +2191,82 @@ fn a_copy_kept_after_its_host_marked_the_report_owed_is_named_and_goes_with_the_
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
 }
+
+// ---- a task that waits on its request (#10653) ----------------------------------------------------
+
+/// The task as it waits on request 12, with its running dispatch that says so.
+fn a_waiting_task(root: &Path) -> (Chat, dispatchrecord::Record) {
+    let mut task = the_task();
+    if let Some(from) = task.from.as_mut() {
+        from.report = Owed::Waiting { request: 12 };
+    }
+    task.own_work = None;
+    task.own_pieces = Vec::new();
+    task.mid_turn = false;
+    let record = dispatched(root);
+    assert!(dispatchrecord::starts_waiting(root, &record.id, 12).unwrap());
+    (task, dispatchrecord::read(root, &record.id).unwrap())
+}
+
+#[test]
+fn a_waiting_task_at_rest_is_put_back_asleep_and_its_asker_is_told_what_it_waits_for() {
+    let (_dir, root) = project();
+    let (task, record) = a_waiting_task(&root);
+
+    let launch = at_launch(&root, &recorded(vec![the_steward(), task]), &[record]);
+
+    assert_eq!(numbers(&launch.back.chats).len(), 2);
+    assert!(launch.back.chats[1].hibernated.is_some());
+    assert!(launch.waits(TASK_ID));
+    assert_eq!(launch.told(&launch.back.chats[1]), None);
+    assert!(launch.not_resumed.is_empty() && launch.waits_ended.is_empty());
+    let told = launch.told(&launch.back.chats[0]).expect("its wake line");
+    assert!(told.contains("waits for request 12"), "{told}");
+    assert!(told.contains("Review tab"), "{told}");
+}
+
+#[test]
+fn a_waiting_task_owing_a_fix_carries_on_until_it_reports_that_fix() {
+    let (_dir, root) = project();
+    let (task, record) = a_waiting_task(&root);
+    let now = at("2026-10-09T09:00:00Z");
+    let fix = crate::dispatchtalk::Kind::FollowUp;
+    dispatchrecord::said_by(&root, &record.id, fix, None, "The build is red.", now).unwrap();
+    let open = recorded(vec![the_steward(), task]);
+    let launched = || {
+        let record = dispatchrecord::read(&root, &record.id).unwrap();
+        at_launch(&root, &open, &[record])
+    };
+
+    let owing = launched();
+    assert!(owing.back.chats[1].hibernated.is_none());
+    assert_eq!(owing.told(&owing.back.chats[1]).as_deref(), Some(CARRY_ON));
+
+    let report = dispatchrecord::Report {
+        outcome: dispatchrecord::Outcome::Done,
+        text: "Fixed.".to_owned(),
+        changed: Default::default(),
+        rest: Default::default(),
+    };
+    let ending = dispatchrecord::Ending {
+        report: Some(report),
+        usage: None,
+    };
+    dispatchrecord::reported_while_waiting(&root, &record.id, ending, now).unwrap();
+    let reported = launched();
+    assert!(reported.back.chats[1].hibernated.is_some());
+    assert_eq!(reported.told(&reported.back.chats[1]), None);
+}
+
+#[test]
+fn a_waiting_task_nothing_can_resume_is_left_out_and_is_no_failure() {
+    let (_dir, root) = project();
+    let (mut task, record) = a_waiting_task(&root);
+    task.resume = None;
+
+    let launch = at_launch(&root, &recorded(vec![the_steward(), task]), &[record]);
+
+    assert_eq!(launch.back.chats.len(), 1);
+    assert_eq!(launch.waits_ended.len(), 1);
+    assert!(launch.not_resumed.is_empty(), "it had reported");
+}
