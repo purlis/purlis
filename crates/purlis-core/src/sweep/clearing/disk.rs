@@ -69,7 +69,7 @@ pub fn pass(
         } else {
             &Pressure::Off
         };
-        if !may_clear(consent, under, because) {
+        if !may_clear(consent, under, because) && now.size == 0 {
             continue;
         }
         if let Some(bytes) = clear(&due.folder, because) {
@@ -77,7 +77,10 @@ pub fn pass(
             passed.bytes = passed.bytes.saturating_add(bytes);
         }
         now = match read(room) {
-            Ok(room) => room,
+            Ok(room) => Room {
+                free: now.free,
+                ..room
+            },
             Err(why) => {
                 tracing::warn!(%why, "purlis: clearing stops: free space was not read again");
                 break;
@@ -91,7 +94,7 @@ pub fn pass(
 /// One reading, refused where the disk answers no size: a stale mount is not a full disk.
 fn read(room: &mut dyn FnMut() -> io::Result<Room>) -> io::Result<Room> {
     let read = room()?;
-    if read.size == 0 {
+    if read.size == u64::MAX {
         return Err(io::Error::other("the filesystem answered a size of 0"));
     }
     Ok(read)

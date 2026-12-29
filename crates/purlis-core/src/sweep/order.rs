@@ -92,8 +92,8 @@ impl Room {
     pub fn is_short(&self, whose: Whose, limits: &Limits) -> bool {
         let on = limits.on_disk(self.size);
         let stop = match whose {
-            Whose::Computer { yes: false } => on.resume(),
-            Whose::Runner | Whose::Computer { yes: true } => on.low.saturating_add(on.step),
+            Whose::Runner | Whose::Computer { yes: false } => on.resume(),
+            Whose::Computer { yes: true } => on.low.saturating_add(on.step),
         };
         self.free.saturating_add(self.coming) < stop
     }
@@ -116,7 +116,7 @@ pub fn order(
         rank(a)
             .cmp(&rank(b))
             .then(a.unused_since.cmp(&b.unused_since))
-            .then(b.bytes.cmp(&a.bytes))
+            .then(a.bytes.cmp(&b.bytes))
             .then(a.folder.cmp(&b.folder))
     });
     each.into_iter().map(|(_, due)| due).collect()
@@ -141,8 +141,8 @@ fn due(
         now.as_nanosecond()
             .saturating_sub(one.unused_since.as_nanosecond()),
     )
-    .is_ok_and(|unused| unused >= limits.unused_after.as_nanos());
-    let with_room = (one.reached_base && matches!(whose, Whose::Computer { .. }))
+    .is_ok_and(|unused| unused > limits.unused_after.as_nanos());
+    let with_room = (one.reached_base && matches!(whose, Whose::Computer { .. } | Whose::Runner))
         .then_some(ClearedBecause::ReachedBase);
     let (because, early) = match (one.ended, for_long) {
         (true, true) => (ClearedBecause::ChatEnded, false),

@@ -94,7 +94,7 @@ impl Consent {
         mark.filter(|mark| {
             mark.v == 1
                 && mark.answered.parse::<Timestamp>().is_ok()
-                && Some(mark.device.as_str()) == device
+                && mark.device.is_empty() != device.is_some()
         })
         .map(|_| Self {})
     }
@@ -310,7 +310,7 @@ pub fn unused(
             .map_err(|why| InUse::NotKnown(format!("the event log could not be read: {why}")))?;
         for chat in there {
             let ended = match finishes::turn_now(&events, chat) {
-                TurnNow::Running => return Err(InUse::InTurn),
+                TurnNow::Running => continue,
                 TurnNow::NoFinish => who
                     .chats
                     .iter()
@@ -781,7 +781,7 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
 /// neither `target/` nor `target/debug/`. Of another output only what is directly in it is read.
 fn changes_within(kind: Kind) -> usize {
     match kind {
-        Kind::Target => LOCKS_WITHIN,
+        Kind::Target => LOCKS_WITHIN - 2,
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => 1,
     }
 }

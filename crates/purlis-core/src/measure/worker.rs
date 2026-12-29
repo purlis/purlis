@@ -456,7 +456,7 @@ fn working(built: Built, shared: &Shared, limiter: &Limiter, counts: &Carried) {
                     free_due = reread(&built, shared, &mut queue, &mut telling, now);
                 }
                 Told::ReadDisks => {
-                    free_due = reread(&built, shared, &mut queue, &mut telling, now);
+                    free_due = None;
                 }
                 Told::Dirtied(folder) => queue.dirtied(folder, now),
                 Told::Cleared(folder, under_pressure) => {

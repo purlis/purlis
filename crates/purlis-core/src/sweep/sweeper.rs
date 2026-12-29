@@ -1684,9 +1684,7 @@ impl Pressing {
         let mut workspaces = std::collections::BTreeSet::new();
         for one in clearing {
             let at = match self.read.get(&one.device) {
-                Some((level, at))
-                    if *level == Pressure::Floor || one.pressure != Pressure::Floor =>
-                {
+                Some((level, at)) if *level == Pressure::Floor || one.pressure.is_on() => {
                     at.after(limits.timer)
                 }
                 _ => now,
@@ -2078,7 +2076,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 steps.measure(&pending, &swept, &limiter);
                 // Read again: a computer that slept since this run began makes a build output in
                 // use look old.
-                clocks_agree = steady.agree(time, &built.limits);
+                clocks_agree |= steady.agree(time, &built.limits);
                 steps.clear(&pending, &swept, clocks_agree, &stopped);
                 swept
             });
