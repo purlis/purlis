@@ -24,7 +24,7 @@ use purlis_core::reopen;
 use purlis_core::state::Event;
 use purlis_core::usagedata::recording::Recording;
 use purlis_core::usagedata::{
-    About, Build, Carried, Carrier, Channel, DIR, Device, Event as UsageEvent, Milestone, Os,
+    About, Build, Carried, Carrier, Channel, DIR, Device, Event as UsageEvent, Fact, Milestone, Os,
     Recipient, Request, Sends, Terms, UsageData, answer, answered, follow, open, passed, send_due,
 };
 use support::forge_cli::{in_a_child, in_child};
@@ -279,6 +279,15 @@ fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
         cannot_tell
     );
 
+    // Nor can one the person took off the list, on the first day as on any other.
+    let removed = tempfile::tempdir().unwrap();
+    let kept = a_project(removed.path(), Some(0));
+    let gone = a_project(removed.path(), Some(0));
+    assert_eq!(passed(removed.path(), now), [FirstProjectOpened]);
+    assert!(machine::forget_project(removed.path(), gone.path()).unwrap());
+    assert_eq!(passed(removed.path(), now), cannot_tell);
+    drop(kept);
+
     // Nor can any in a store that is not one purlis wrote, or one whose row does not read.
     let spoiled = tempfile::tempdir().unwrap();
     let _no_chat_in_it = a_project(spoiled.path(), Some(0));
@@ -367,6 +376,14 @@ fn a_task_dispatched_before_the_yes_is_passed_and_a_handoff_is_none() {
     let file = dispatchrecord::dir(plane.path()).join(format!("{id}.json"));
     assert!(file.is_file(), "{}", file.display());
     std::fs::write(&file, "cut sho").unwrap();
+    assert!(dispatched(root.path()));
+
+    // And so may a store that does not list.
+    let root = tempfile::tempdir().unwrap();
+    let plane = a_project(root.path(), Some(2));
+    let store = dispatchrecord::dir(plane.path());
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, "not a folder").unwrap();
     assert!(dispatched(root.path()));
 }
 
@@ -565,6 +582,63 @@ mod unanswered {
             started.elapsed()
         );
         drop(let_go);
+    }
+
+    /// Told while the answer was no, and heard only once it was yes again.
+    #[test]
+    fn what_was_told_before_a_new_yes_is_not_kept_under_it() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let recording = Arc::new(Recording::new(TERMS));
+        open(root.path(), None, false).unwrap();
+        let soon = purlis_usage_data::UsageData::at(
+            machine::dir(root.path()).join(DIR),
+            purlis_usage_data::Host {
+                build: Some(Build {
+                    recipient: recording.clone(),
+                    about: about(),
+                }),
+                do_not_track: false,
+                random: Box::new(|| Ok(0)),
+            },
+        );
+        let now = Timestamp::now();
+        soon.say_yes(&[], now).unwrap();
+        let answered = answered(&report(Event::Stop), Some(CONVERSATION)).unwrap();
+        assert!(soon.record(answered, now).unwrap());
+        let (reached, at_the_service) = channel();
+        let (let_go, held) = channel::<()>();
+        let carrier = Box::new(Stuck {
+            reached,
+            let_go: held,
+        });
+        let tell = follow(soon, root.path(), carrier, Duration::from_secs(3600));
+        at_the_service
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the send was made");
+
+        // The thread waits for the service, so what is told now waits too.
+        let person = data(root.path(), &recording);
+        answer(&person, root.path(), false, now).unwrap();
+        tell(Fact::milestone(Milestone::PhonePaired));
+        answer(&person, root.path(), true, now).unwrap();
+        tell(Fact::milestone(Milestone::FirstTaskDispatched));
+        drop(let_go);
+
+        let kept = machine::dir(root.path())
+            .join(DIR)
+            .join(purlis_usage_data::FILE);
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut read = String::new();
+        while !read.contains("first_task_dispatched") {
+            assert!(Instant::now() < until, "it was never kept: {read}");
+            std::thread::sleep(Duration::from_millis(20));
+            read = std::fs::read_to_string(&kept).unwrap();
+        }
+        assert!(!read.contains("phone_paired"), "{read}");
     }
 }
 

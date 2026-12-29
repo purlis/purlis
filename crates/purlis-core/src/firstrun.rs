@@ -478,29 +478,31 @@ pub fn only_ready(found: &[HarnessFound]) -> Option<Harness> {
     }
 }
 
-/// [`harnesses`] for this process: its environment, its home and its search path. None installed,
-/// or none of those signed in, is a setup step that is blocked, told to Usage data (#10710).
+/// [`harnesses`] for this process: its environment, its home and its search path. A look, and
+/// told to no one: a screen that lists what is here blocks nobody.
 pub fn harnesses_here() -> Vec<HarnessFound> {
     let env = crate::envvar::var;
     let home = crate::profiles::home();
     let dirs = crate::programs::search_dirs();
-    let found = harnesses(&Looking {
+    harnesses(&Looking {
         env: &env,
         home: home.as_deref(),
         dirs: &dirs,
-    });
-    tell_if_none_is_ready(&found);
+    })
+}
+
+/// [`harnesses_here`], **looked for to start a chat on**. None installed is a setup step that is
+/// blocked, told to Usage data (#10710). One that seems not to be signed in is none: `signed_in`
+/// knows only some of the ways to be, and the start itself says so where it matters.
+pub fn harnesses_to_start_on() -> Vec<HarnessFound> {
+    let found = harnesses_here();
+    tell_if_none(&found);
     found
 }
 
-fn tell_if_none_is_ready(found: &[HarnessFound]) {
+fn tell_if_none(found: &[HarnessFound]) {
     if crate::noharness::none_installed(found) {
         step_was_blocked(Blocked::Agent(AgentReason::NotInstalled));
-    } else if !found
-        .iter()
-        .any(|one| one.program.is_some() && one.signed_in)
-    {
-        step_was_blocked(Blocked::Agent(AgentReason::NotSignedIn));
     }
 }
 
@@ -619,25 +621,18 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_with_no_agent_or_none_signed_in_is_told_as_blocked() {
+    fn a_machine_with_no_agent_is_told_as_blocked_and_one_with_any_is_not() {
         let home = tempfile::tempdir().expect("a home");
         let _ = crate::usagedata::blocked_on_this_thread();
 
-        tell_if_none_is_ready(&found(home.path(), &no_env));
+        tell_if_none(&found(home.path(), &no_env));
         assert_eq!(
             crate::usagedata::blocked_on_this_thread(),
             [Blocked::Agent(AgentReason::NotInstalled)]
         );
 
         a_program(&home.path().join("bin"), "codex");
-        tell_if_none_is_ready(&found(home.path(), &no_env));
-        assert_eq!(
-            crate::usagedata::blocked_on_this_thread(),
-            [Blocked::Agent(AgentReason::NotSignedIn)]
-        );
-
-        let keyed = |name: &str| (name == "OPENAI_API_KEY").then(|| "sk-test".to_owned());
-        tell_if_none_is_ready(&found(home.path(), &keyed));
+        tell_if_none(&found(home.path(), &no_env));
         assert_eq!(crate::usagedata::blocked_on_this_thread(), []);
     }
 

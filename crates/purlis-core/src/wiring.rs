@@ -314,10 +314,25 @@ pub fn unapproved_notice(p: &Profile, root: &Path, declared: &Declarations) -> O
 }
 
 pub fn refusal_in(p: &Profile, root: &Path, declared: &Declarations) -> Option<String> {
+    stopped_in(p, root, declared).map(|stopped| match stopped {
+        Stopped::CannotStart(why) | Stopped::NotApproved(why) => why,
+    })
+}
+
+/// Why [`refusal_in`] refuses.
+pub(crate) enum Stopped {
+    /// purlis starts no such chat.
+    CannotStart(String),
+    /// The person has not approved it: a question for them, which the window asks.
+    NotApproved(String),
+}
+
+/// [`refusal_in`], saying which kind of refusal it is.
+pub(crate) fn stopped_in(p: &Profile, root: &Path, declared: &Declarations) -> Option<Stopped> {
     if let Some(why) = not_startable(p, declared) {
-        return Some(why);
+        return Some(Stopped::CannotStart(why));
     }
-    not_asked(p, root, declared).map(|(why, _fix)| why)
+    not_asked(p, root, declared).map(|(why, _fix)| Stopped::NotApproved(why))
 }
 
 #[cfg(test)]

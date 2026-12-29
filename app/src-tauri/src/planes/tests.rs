@@ -7766,6 +7766,15 @@ fn a_chat_at_rest(held: &Held, dir: &Path) -> u32 {
 /// A Codex chat started on the pretend host, a harness that resumes by its id, before any of its
 /// hooks has reported: one whose row may offer Hibernate.
 fn a_codex_chat(held: &Held, dir: &Path) -> u32 {
+    a_codex_chat_that(held, dir, |_| {})
+}
+
+/// [`a_codex_chat`], its record changed by `changed` before it starts.
+fn a_codex_chat_that(
+    held: &Held,
+    dir: &Path,
+    changed: impl FnOnce(&mut purlis_core::reopen::Chat),
+) -> u32 {
     // A program that is there, outside the project and outside every temp folder, as a start
     // sandboxed at full asks (`sandbox::program::temp_roots`): under the build's own `target`.
     // The pretend host never runs it. The chat works in a folder of the project, to be confined
@@ -7778,6 +7787,7 @@ fn a_codex_chat(held: &Held, dir: &Path) -> u32 {
     let here = dir.join("plane/workspaces/alpha");
     std::fs::create_dir_all(&here).expect("a folder of the project");
     chat.cwd = Some(here);
+    changed(&mut chat);
     let session = held
         .chats()
         .start(&chat, STARTING)
@@ -8128,6 +8138,14 @@ fn only_a_project_that_opens_and_an_agent_that_starts_are_told() {
         .start_operator_shell(&shell, STARTING)
         .expect("the shell starts");
     assert_eq!(*told.lock().expect("told"), opened, "a shell is no chat");
+
+    // Nor is a chat purlis starts for itself, as Try it on a pool does.
+    use purlis_core::state::Event::{SessionStart, Stop, UserPromptSubmit};
+    let tried = a_codex_chat_that(&held, dir.path(), |chat| chat.unrecorded = true);
+    for event in [SessionStart, UserPromptSubmit, Stop] {
+        heard_from_its_harness(&held, tried, event);
+    }
+    assert_eq!(*told.lock().expect("told"), opened, "nobody worked in it");
 }
 
 /// [`a_chat_at_rest`], its harness heard without the plane's socket.

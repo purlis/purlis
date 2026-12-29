@@ -65,7 +65,7 @@ pub enum Blocked {
     GetProject(GetProjectReason),
     /// Making the project purlis keeps on this device, or taking a repo of the device into it.
     LocalProject(LocalProjectReason),
-    /// Having an agent that purlis can start, signed in.
+    /// Having an agent that purlis can start.
     Agent(AgentReason),
     /// Starting a chat.
     StartChat(StartChatReason),
@@ -128,8 +128,6 @@ pub enum LocalProjectReason {
 pub enum AgentReason {
     /// None of the agents purlis starts is installed.
     NotInstalled,
-    /// Some are, and purlis finds a sign-in for none of them.
-    NotSignedIn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +165,6 @@ impl Fact {
         Fact::SetupBlocked(Blocked::GetProject(GetProjectReason::Other)),
         Fact::SetupBlocked(Blocked::LocalProject(LocalProjectReason::Other)),
         Fact::SetupBlocked(Blocked::Agent(AgentReason::NotInstalled)),
-        Fact::SetupBlocked(Blocked::Agent(AgentReason::NotSignedIn)),
         Fact::SetupBlocked(Blocked::StartChat(StartChatReason::AgentNotInstalled)),
         Fact::SetupBlocked(Blocked::StartChat(StartChatReason::AgentNotSignedIn)),
         Fact::SetupBlocked(Blocked::StartChat(StartChatReason::Other)),

@@ -82,16 +82,15 @@ const fn place(fact: Fact) -> usize {
             Blocked::GetProject(GetProjectReason::Other) => 19,
             Blocked::LocalProject(LocalProjectReason::Other) => 20,
             Blocked::Agent(AgentReason::NotInstalled) => 21,
-            Blocked::Agent(AgentReason::NotSignedIn) => 22,
-            Blocked::StartChat(StartChatReason::AgentNotInstalled) => 23,
-            Blocked::StartChat(StartChatReason::AgentNotSignedIn) => 24,
+            Blocked::StartChat(StartChatReason::AgentNotInstalled) => 22,
+            Blocked::StartChat(StartChatReason::AgentNotSignedIn) => 23,
             Blocked::StartChat(StartChatReason::Other) => LAST,
         },
     }
 }
 
 /// The place of the last fact. Two facts given one place fail below.
-const LAST: usize = 25;
+const LAST: usize = 24;
 
 #[test]
 fn the_list_of_facts_holds_every_one() {

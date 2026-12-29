@@ -117,15 +117,22 @@ pub struct Probe<'a> {
 
 /// Whether git is there, as `probe` sees it. Runs no git.
 pub fn check_with(probe: &Probe<'_>) -> Presence {
+    looked(probe).0
+}
+
+/// [`check_with`], and whether the machine really said so: an `xcode-select` that gave no answer
+/// reads as a git that is missing, and may be a machine that is only slow.
+fn looked(probe: &Probe<'_>) -> (Presence, bool) {
     let present = match probe.os {
         Os::MacOs => developer_tools_installed(probe.xcode_select),
-        _ => found_on_disk(probe.fixed, probe.path),
+        _ => Some(found_on_disk(probe.fixed, probe.path)),
     };
-    if present {
+    let presence = if present == Some(true) {
         Presence::Present
     } else {
         Presence::Missing(install_for(probe.os, probe.os_release))
-    }
+    };
+    (presence, present.is_some())
 }
 
 /// How git is installed on `os`.
@@ -162,9 +169,9 @@ fn found_on_disk(fixed: &[&str], path: Option<&OsStr>) -> bool {
             .any(|dir| dir.join("git.exe").is_file())
 }
 
-/// `xcode-select -p` exited 0, within [`XCODE_SELECT_WAIT`]. Anything else — not there, not
-/// startable, a non-zero exit, no answer — is "not installed".
-fn developer_tools_installed(xcode_select: &Path) -> bool {
+/// Whether `xcode-select -p` exited 0, within [`XCODE_SELECT_WAIT`]: not where it is not there or
+/// exits otherwise. None where it could not be started or gave no answer.
+fn developer_tools_installed(xcode_select: &Path) -> Option<bool> {
     let mut command = Command::new(xcode_select);
     command
         .arg("-p")
@@ -172,18 +179,20 @@ fn developer_tools_installed(xcode_select: &Path) -> bool {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let Ok(mut child) = crate::forklock::spawn(&mut command) else {
-        return false;
+    let mut child = match crate::forklock::spawn(&mut command) {
+        Ok(child) => child,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(_) => return None,
     };
     let deadline = Instant::now() + XCODE_SELECT_WAIT;
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
+            Ok(Some(status)) => return Some(status.success()),
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return false;
+                return None;
             }
         }
     }
@@ -196,21 +205,21 @@ static SEEN: AtomicBool = AtomicBool::new(false);
 /// runner's directories and this process's `PATH`. Remembered once present. A git that is missing
 /// is a setup step that is blocked, told to Usage data (#10710).
 pub fn check() -> Presence {
-    let presence = seen_or_looked_for();
-    if let Presence::Missing(_) = presence {
+    let (presence, said_so) = seen_or_looked_for();
+    if said_so && presence != Presence::Present {
         use crate::usagedata::{Blocked, GitReason, step_was_blocked};
         step_was_blocked(Blocked::Git(GitReason::NotInstalled));
     }
     presence
 }
 
-fn seen_or_looked_for() -> Presence {
+fn seen_or_looked_for() -> (Presence, bool) {
     #[cfg(test)]
     if let Some(forced) = forced::get() {
-        return forced;
+        return (forced, true);
     }
     if SEEN.load(Ordering::Relaxed) {
-        return Presence::Present;
+        return (Presence::Present, true);
     }
     let os = Os::this();
     let os_release = if os == Os::Linux {
@@ -219,7 +228,7 @@ fn seen_or_looked_for() -> Presence {
         String::new()
     };
     let path = std::env::var_os("PATH");
-    let presence = check_with(&Probe {
+    let (presence, said_so) = looked(&Probe {
         os,
         xcode_select: Path::new(XCODE_SELECT),
         fixed: &super::GIT_DIRS,
@@ -229,7 +238,7 @@ fn seen_or_looked_for() -> Presence {
     if presence == Presence::Present {
         SEEN.store(true, Ordering::Relaxed);
     }
-    presence
+    (presence, said_so)
 }
 
 /// [`check`], as the runner's gate: `Ok` when git is there, else the error to return in place
@@ -475,6 +484,20 @@ mod tests {
                 page: DOWNLOAD_PAGE
             })
         );
+    }
+
+    #[test]
+    fn a_mac_that_gave_no_answer_about_its_developer_tools_has_not_said_git_is_missing() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let missing = Presence::Missing(Install::DeveloperTools);
+        let refusing = stand_in(dir.path(), "refusing", 2);
+        assert_eq!(looked(&mac(&refusing)), (missing.clone(), true));
+        let nowhere = dir.path().join("nowhere");
+        assert_eq!(looked(&mac(&nowhere)), (missing.clone(), true));
+        // A program that cannot be started has said nothing.
+        let not_a_program = dir.path().join("not-a-program");
+        std::fs::write(&not_a_program, "").expect("a file");
+        assert_eq!(looked(&mac(&not_a_program)), (missing, false));
     }
 
     #[test]

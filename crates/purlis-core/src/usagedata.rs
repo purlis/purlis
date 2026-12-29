@@ -25,10 +25,11 @@
 //! own hook listener. The `purlis` binary, which is also a chat's tools, names it nowhere
 //! (`tests/it/usage_data_is_answered_in_the_window_alone.rs`).
 
+use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
@@ -142,20 +143,34 @@ pub fn answer(
     yes: bool,
     now: Timestamp,
 ) -> Result<Deleted, NotKept> {
-    if yes {
+    let deleted = if yes {
         data.say_yes(&passed(config_root, now), now)?;
-        Ok(Deleted::default())
+        Deleted::default()
     } else {
-        Ok(data.say_no(now)?)
-    }
+        data.say_no(now)?
+    };
+    *lock_answers().entry(config_root.to_path_buf()).or_default() += 1;
+    Ok(deleted)
+}
+
+/// How many answers this process has kept, by the folder they are kept under. A fact told before
+/// the last of them is not kept under it: it may have happened while the answer was no.
+static ANSWERS: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+fn lock_answers() -> MutexGuard<'static, BTreeMap<PathBuf, u64>> {
+    ANSWERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn answers_under(config_root: &Path) -> u64 {
+    lock_answers().get(config_root).copied().unwrap_or_default()
 }
 
 /// **The milestones that have already happened here**, as far as the projects this machine
 /// remembers can say.
 ///
 /// A chat counts as answered once any was ever started, and a store or a project that cannot be
-/// read counts as one with chats. So does a device more than a day old, whose chats may have been
-/// in a project it no longer remembers. Someone who has used purlis for months never looks new, and
+/// read counts as one with chats. So does a project the person took off the list, and a device more
+/// than a day old. Someone who has used purlis for months never looks new, and
 /// the cost is a milestone not told: of a person who said yes days after they installed purlis, or
 /// between starting a chat and its answer, or who said yes on the first day and reached their first
 /// answer only after opening purlis again on a later one ([`follow`]).
@@ -167,6 +182,7 @@ pub fn answer(
 pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
     let machine = crate::machine::read(config_root);
     let cannot_tell = machine.unreadable.is_some()
+        || machine.store.forgot_a_project
         // What it read and could not take: the whole store, or a project no one can then ask.
         || machine
             .dropped
@@ -218,15 +234,9 @@ fn may_have_had_a_chat(plane: &Path) -> bool {
     }
 }
 
-/// Whether a chat of the project at `plane` ever gave another a task, or it cannot be asked. A
-/// task whose chat did not start is none.
+/// Whether a chat of the project at `plane` ever gave another a task, or it cannot be asked.
 fn may_have_dispatched_a_task(plane: &Path) -> bool {
-    use crate::dispatchrecord::{Mode, list, unread};
-    !plane.is_dir()
-        || list(plane)
-            .iter()
-            .any(|one| one.mode == Mode::Task && !one.did_not_start)
-        || !unread(plane).is_empty()
+    !plane.is_dir() || crate::dispatchrecord::may_hold_a_task(plane)
 }
 
 /// **What `report` says happened, if a chat was answered**: its own harness ended a turn, under
@@ -331,9 +341,9 @@ pub(crate) struct Refusal<R> {
     pub(crate) said: String,
 }
 
-impl From<String> for Refusal<StartChatReason> {
+impl From<String> for Refusal<Option<StartChatReason>> {
     fn from(said: String) -> Self {
-        let reason = StartChatReason::Other;
+        let reason = Some(StartChatReason::Other);
         Self { reason, said }
     }
 }
@@ -362,14 +372,18 @@ impl From<String> for Refusal<CreateProjectReason> {
 ///
 /// **A fact is only kept: a send leaves at a look**, and those keep their own times. Else a send that
 /// is due would leave as a chat is answered, and say when that was.
+///
+/// **A fact waits here while a send is on its way**, and one told before the person's last answer is
+/// dropped: a no and a new yes meanwhile do not make it theirs.
 pub fn follow(
     data: UsageData,
     config_root: &Path,
     carrier: Box<dyn Carrier + Send>,
     every: Duration,
 ) -> Teller {
-    let (tell, hear) = mpsc::channel::<Fact>();
+    let (tell, hear) = mpsc::channel::<(Fact, u64)>();
     let config_root = config_root.to_path_buf();
+    let told_under = config_root.clone();
     let started = std::thread::Builder::new()
         .name("usage-data".into())
         .spawn(move || {
@@ -386,7 +400,9 @@ pub fn follow(
                     look_at = Instant::now() + every;
                 }
                 match hear.recv_timeout(look_at.saturating_duration_since(Instant::now())) {
-                    Ok(fact) if noted => said(data.record(fact, Timestamp::now())),
+                    Ok((fact, answers)) if noted && answers == answers_under(&config_root) => {
+                        said(data.record(fact, Timestamp::now()));
+                    }
                     Ok(_) => {}
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -398,7 +414,7 @@ pub fn follow(
         return to_no_one();
     }
     Arc::new(move |fact| {
-        let _ = tell.send(fact);
+        let _ = tell.send((fact, answers_under(&told_under)));
     })
 }
 

@@ -2315,6 +2315,16 @@ pub fn unread(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether the store at `root` holds a task whose chat started, or may: a folder that does not list
+/// whole and a file that does not read as a record may each hold one.
+pub fn may_hold_a_task(root: &Path) -> bool {
+    let (ids, whole) = listed_ids(root);
+    !whole
+        || ids
+            .iter()
+            .any(|id| read(root, id).is_none_or(|one| one.mode == Mode::Task && !one.did_not_start))
+}
+
 /// The text of record `id`'s file, however it reads as a record ([`unread`]).
 fn raw(root: &Path, id: &str) -> Option<String> {
     use std::io::Read;

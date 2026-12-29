@@ -1351,6 +1351,10 @@ pub struct Store {
     pub flags_rest: Unknown,
     /// Where each tab window was on screen (#4768, [`places`]).
     pub places: Vec<Place>,
+    /// Whether a project was ever taken off this machine's list ([`Store::forget`]). It says that
+    /// the list is not all there was, and names nothing: what happened there cannot be asked any
+    /// more ([`crate::usagedata::passed`], #10710).
+    pub forgot_a_project: bool,
     /// The keys a newer build put here ([`Unknown`]).
     pub rest: Unknown,
 }
@@ -2247,7 +2251,9 @@ impl Store {
             window.active = window.active.min(window.planes.len() - 1);
         }
         self.places.retain(|place| place.plane != plane);
-        self.recents.len() != had
+        let forgot = self.recents.len() != had;
+        self.forgot_a_project |= forgot;
+        forgot
     }
 
     /// Take back the approval of `plane`, keeping it remembered and pinned, and answer whether
@@ -3201,6 +3207,7 @@ fn load(doc: &serde_json::Value, dropped: &mut Vec<Dropped>) -> Store {
         ),
         flags_rest: Unknown::of(&doc["flags"], &[crate::skills::STUDIO_FLAG]),
         places: places::places_of(doc.get("tabWindows")),
+        forgot_a_project: doc["forgotAProject"].as_bool().unwrap_or_default(),
         rest: Unknown::of(doc, &STORE_KEYS),
     }
 }
@@ -3497,7 +3504,7 @@ fn words(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
 }
 
 /// The names [`OnDisk`] writes, and so the keys of the file this build knows.
-const STORE_KEYS: [&str; 10] = [
+const STORE_KEYS: [&str; 11] = [
     "version",
     "at",
     "recents",
@@ -3508,6 +3515,7 @@ const STORE_KEYS: [&str; 10] = [
     "browsers",
     "flags",
     "tabWindows",
+    "forgotAProject",
 ];
 
 /// The names [`RecentOnDisk`] writes.
@@ -3560,6 +3568,8 @@ struct OnDisk {
     /// Left out while no tab window has a place, for the same reason (#4768).
     #[serde(rename = "tabWindows", skip_serializing_if = "Vec::is_empty")]
     tab_windows: Vec<places::PlaceOnDisk>,
+    #[serde(rename = "forgotAProject", skip_serializing_if = "is_false")]
+    forgot_a_project: bool,
     #[serde(flatten)]
     rest: Unknown,
 }
@@ -3712,6 +3722,7 @@ impl From<&Store> for OnDisk {
                 .iter()
                 .filter_map(places::PlaceOnDisk::of)
                 .collect(),
+            forgot_a_project: store.forgot_a_project,
             recents: store
                 .recents
                 .iter()

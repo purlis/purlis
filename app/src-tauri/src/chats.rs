@@ -8017,7 +8017,7 @@ impl Chats {
         if !reattaching
             && !failed
             && !operator_shell
-            && !chat.graded
+            && a_persons(chat)
             && (harness.is_some() || declared.is_some())
             && let Some(tell) = lock(&self.agent_started).as_ref()
         {
@@ -8081,6 +8081,13 @@ impl Chats {
         lock(&self.open)
             .get(&session)
             .is_some_and(|one| one.chat.graded)
+    }
+
+    /// Whether chat `session` is one a person works in, for Usage data (#10710).
+    pub fn is_a_persons(&self, session: u32) -> bool {
+        lock(&self.open)
+            .get(&session)
+            .is_some_and(|one| a_persons(&one.chat))
     }
 
     /// Ends a chat. It is no longer one a quit would record.
@@ -12269,6 +12276,12 @@ fn refused_by_the_proxy(
                 });
         })
     })
+}
+
+/// Whether `chat` is one a person works in: not a grade's, and not one purlis starts for itself
+/// and never puts back, as Try it on a pool does.
+fn a_persons(chat: &Chat) -> bool {
+    !chat.graded && !chat.unrecorded
 }
 
 /// **Whether a chat's proxy holds a connection to an unlisted host while the person is asked**

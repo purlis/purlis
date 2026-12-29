@@ -416,7 +416,9 @@ fn ready_given_on(
     launch: &(profiles::ProfileSet, profiles::IgnoreCheck),
 ) -> Result<Ready, String> {
     ready_or_why(start, root, declared, on, has, launch).map_err(|refused| {
-        usagedata::step_was_blocked(Blocked::StartChat(refused.reason));
+        if let Some(reason) = refused.reason {
+            usagedata::step_was_blocked(Blocked::StartChat(reason));
+        }
         refused.said
     })
 }
@@ -429,7 +431,7 @@ fn ready_or_why(
     (machine, composed): (&crate::sandbox::Machine, Composed),
     has: &dyn Fn(&str) -> bool,
     (set, check): &(profiles::ProfileSet, profiles::IgnoreCheck),
-) -> Result<Ready, Refusal<StartChatReason>> {
+) -> Result<Ready, Refusal<Option<StartChatReason>>> {
     // Judged as the machine that composes the chat judges it: a runner, for one composed there.
     let on_a_runner = composed == Composed::OnARunner || machine.is_a_runner();
     let Some(name) = start.profile.as_deref() else {
@@ -494,8 +496,13 @@ fn ready_or_why(
         .collect();
     // The gate. Startable kind, ignored file, approved command — one call, so no caller can
     // start a chat past a check another caller makes.
-    if let Some(why) = crate::wiring::refusal_in(profile, root, declared) {
-        return Err(why.into());
+    match crate::wiring::stopped_in(profile, root, declared) {
+        None => {}
+        Some(crate::wiring::Stopped::CannotStart(why)) => return Err(why.into()),
+        // The window asks for the approval and starts it: no step that is blocked (#10710).
+        Some(crate::wiring::Stopped::NotApproved(said)) => {
+            return Err(Refusal { reason: None, said });
+        }
     }
     // And where `[policy] trust` let an unapproved command through, the person is told (Q329).
     notices.extend(crate::wiring::unapproved_notice(profile, root, declared));
@@ -526,7 +533,7 @@ fn ready_or_why(
     {
         crate::profilestore::sign_in::waits_on(root, profile);
         return Err(Refusal {
-            reason: StartChatReason::AgentNotSignedIn,
+            reason: Some(StartChatReason::AgentNotSignedIn),
             said: why,
         });
     }
@@ -693,7 +700,7 @@ fn ready_or_why(
         Some(argv) => argv,
         None => crate::programs::resolve_argv(&profiles::expanded_command(profile, &home))
             .map_err(|gone| Refusal {
-                reason: StartChatReason::AgentNotInstalled,
+                reason: Some(StartChatReason::AgentNotInstalled),
                 said: format!("{} Nothing was started.", gone.said()),
             })?,
     };

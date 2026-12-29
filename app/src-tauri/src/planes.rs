@@ -5992,7 +5992,9 @@ impl Planes {
                     held.chats().heard_model(report, now.as_deref());
                     // And whether that was it answering, for Usage data (#10706): the same
                     // report, its own harness's alone.
-                    crate::usagedata::heard(&usage_data, report, now.as_deref());
+                    if held.chats().is_a_persons(report.chat) {
+                        crate::usagedata::heard(&usage_data, report, now.as_deref());
+                    }
                     // And the folder it works in now, where a relative path in its pane starts
                     // (#6367): the same report, its own harness's alone.
                     held.chats().heard_folder(report, now.as_deref());

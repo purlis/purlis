@@ -10,7 +10,7 @@ before a first working chat? The same refusals happen to someone who has used pu
 mistyped clone among them, and would make them look new.
 
 - A step is told with the first reason it had. A later reason for the same step is not told.
-- The person's own Cancel is no blocked step.
+- The person's own Cancel is no blocked step, and neither is purlis asking for an approval.
 - **The cost** is the one the 2026-12-27 amendment already takes for the first answer. Once a device
   is more than a day old, purlis notes at its next start that a first answer may have happened. So
   someone who is still stuck when they open purlis on a later day is told by what blocked them
