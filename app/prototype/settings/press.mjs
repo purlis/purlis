@@ -1,0 +1,195 @@
+// PROTOTYPE (#10906), throwaway: never merged. Presses through Settings and says what did not answer.
+//   node prototype/settings/press.mjs [a|b]
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { launch } from "../shoot.mjs";
+
+const at = pathToFileURL(fileURLToPath(new URL("../dist/settings.html", import.meta.url))).href;
+const versions = process.argv[2] ? [process.argv[2]] : ["a", "b"];
+const browser = await launch(process.env.BROWSER ?? "chromium");
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+page.setDefaultTimeout(4000);
+const troubles = [];
+page.on("pageerror", (error) => troubles.push(String(error).slice(0, 300)));
+page.on("console", (said) => said.type() === "error" && troubles.push(said.text().slice(0, 300)));
+let failed = 0;
+const row = (id) => page.locator(`[data-setting="${id}"]`);
+const wait = (ms) => page.waitForTimeout(ms);
+const asksLeft = () => page.evaluate(() => globalThis.whole.get().asks.filter((one) => one.project === 0).length);
+const holds = (what, ok) => { if (!ok) throw new Error(what); };
+async function check(v, name, query, run) {
+  await page.goto(`${at}?bar=off&v=${v}&${query}`);
+  await page.waitForSelector(".sf-page h1");
+  try {
+    await run();
+    console.log("ok  ", v, name);
+  } catch (error) {
+    failed++;
+    console.log("FAIL", v, name, String(error).split("\n").slice(0, 3).join(" | "));
+  }
+}
+for (const v of versions) {
+  await check(v, "a press on its name goes to its select, keys open and pick, Undo takes it back", "page=project.general", async () => {
+    await page.click("#sf-workspace");
+    holds("on it", (await page.evaluate(() => document.activeElement.id)) === "sf-workspace-control");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('[role="listbox"]');
+    await wait(250);
+    await page.keyboard.press("ArrowDown");
+    // Held as a person holds it.
+    await page.keyboard.press("Enter", { delay: 90 });
+    await wait(300);
+    holds("the list gone, and not open again", (await page.locator('[role="listbox"]').count()) === 0);
+    holds("picked", (await row("workspace").innerText()).includes("checkout-flow"));
+    await row("workspace").getByRole("button", { name: /Undo/ }).click();
+    holds("undone", (await row("workspace").innerText()).includes("Not set"));
+  });
+  await check(v, "Changed is the way back, by keyboard too", "page=project.general", async () => {
+    await row("persona").getByRole("button", { name: /^Changed\. Reset/ }).focus();
+    await page.keyboard.press("Enter");
+    await wait(250);
+    holds("reset", (await row("persona").innerText()).includes("Not set"));
+  });
+  await check(v, "a refused value is kept, said, tied to its field; Esc puts the saved one back", "page=project.general", async () => {
+    const box = row("version").locator("input");
+    await box.fill("1.2");
+    await box.press("Enter");
+    await wait(300);
+    holds("kept", (await box.inputValue()) === "1.2");
+    holds("invalid", (await box.getAttribute("aria-invalid")) === "true");
+    const ids = (await box.getAttribute("aria-describedby")).split(" ");
+    holds("tied", ids.includes("sf-version-why") && (await page.locator("#sf-version-why").innerText()).includes("three numbers"));
+    await box.press("Escape");
+    holds("back", (await box.inputValue()) === "" && (await page.locator("#sf-version-why").count()) === 0);
+    holds("still open", (await page.locator(".sf-settings").count()) === 1);
+    await box.fill("1.2.3");
+    await box.press("Enter");
+    await wait(300);
+    holds("taken", (await page.evaluate(() => globalThis.settings.now().set.version)) === "1.2.3");
+  });
+  await check(v, "a slow save says so after 150 ms, and no sooner", "page=project.general&speed=slow", async () => {
+    const seen = await page.evaluate(async () => {
+      const at = document.querySelector('[data-setting="reports"]');
+      const said = [];
+      // The clock starts before the press: the press itself draws, and that takes time too.
+      const from = performance.now();
+      at.querySelector('input[role="switch"], [role="switch"]').click();
+      while (performance.now() - from < 1900) {
+        await new Promise(requestAnimationFrame);
+        const now = at.querySelector(".sf-after").innerText.trim();
+        if (said.at(-1)?.[0] !== now) said.push([now, Math.round(performance.now() - from)]);
+      }
+      return said;
+    });
+    const saving = seen.find(([word]) => word === "Saving");
+    holds(`Saving, then Undo: ${JSON.stringify(seen)}`, saving && saving[1] >= 140 && saving[1] < 600 && seen.at(-1)[0] === "Undo");
+  });
+  await check(v, "a refused save puts the control back and Try again takes it", "page=project.general&speed=refused", async () => {
+    await row("reports").locator("label").first().click();
+    await wait(750);
+    const on = () => row("reports").locator('input[role="switch"], [role="switch"]').first().isChecked();
+    holds("back on", await on());
+    await row("reports").getByRole("button", { name: "Try again" }).click();
+    await wait(300);
+    holds("taken", !(await on()));
+  });
+  await check(v, "policy holds its switch, and says who", "page=project.sandbox", async () => {
+    holds("off limits", await row("certificates").locator('input[role="switch"], [role="switch"]').first().isDisabled());
+    holds("who", (await row("certificates").innerText()).includes("platform team"));
+  });
+  await check(v, "a view of the rail puts Settings away and stays open", "page=project.general", async () => {
+    await page.locator(".w-joined .w-view-icon[data-on]").first().click();
+    await wait(300);
+    holds("Settings away", (await page.locator(".sf-settings").count()) === 0);
+    holds("the view open", (await page.locator(".w-joined .w-view-icon[data-on]").count()) > 0);
+  });
+  await check(v, "the hand puts Settings away and opens the ask; its button opens the row", "page=project.general", async () => {
+    const had = await asksLeft();
+    await page.click(".w-hand");
+    await wait(300);
+    holds("Settings gone", (await page.locator(".sf-settings").count()) === 0);
+    await page.locator(".w-ask").getByRole("button", { name: "Show in Settings" }).click();
+    await wait(400);
+    holds("keyboard on Allow", (await page.evaluate(() => document.activeElement?.closest("[data-setting]")?.dataset.setting)) === "expects");
+    await page.keyboard.press("Enter");
+    await wait(300);
+    holds("the hand counts one less", (await asksLeft()) === had - 1);
+    holds("no mark in the list", (await page.locator(".sf-pages .calm-shape").count()) === 0);
+  });
+  await check(v, "allowed from Asks, its row says so", "page=project.sandbox", async () => {
+    await page.keyboard.press("Meta+Shift+I");
+    await wait(300);
+    await page.locator(".w-ask").getByRole("button", { name: "Allow on this machine" }).click();
+    await wait(300);
+    await page.keyboard.press("Meta+,");
+    await wait(200);
+    holds("said", (await row("expects").innerText()).includes("Allowed on this machine"));
+  });
+  await check(v, "Command F finds, Esc clears, Esc again leaves", "page=project.general", async () => {
+    await page.keyboard.press("Meta+f");
+    await wait(100);
+    await page.keyboard.type("terminal");
+    await wait(150);
+    holds("found", (await row("terminals").count()) === 1);
+    await page.keyboard.press("Escape");
+    await wait(100);
+    holds("cleared", (await row("workspace").count()) === 1);
+    await page.keyboard.press("Escape");
+    await wait(100);
+    holds("left", (await page.locator(".sf-settings").count()) === 0);
+  });
+  await check(v, "a limit past the policy's is refused in its own cell", `page=project.dispatch`, async () => {
+    const box = page.getByRole("textbox", { name: "Live per lineage, Project" });
+    await box.fill("30");
+    await box.press("Enter");
+    await wait(250);
+    holds("said", (await page.locator(".sf-why").innerText()).includes("at most 20"));
+    await box.fill("12");
+    await box.press("Enter");
+    await wait(250);
+    holds("taken", (await page.locator(".sf-why").count()) === 0 && (await box.inputValue()) === "12");
+  });
+  await check(v, "a grant is accepted, taken back, and added by its button", "page=project.dispatch", async () => {
+    await page.getByRole("button", { name: "Accept steward to devops" }).click();
+    await wait(200);
+    await page.getByRole("button", { name: "Take back builder to analyst" }).click();
+    await wait(200);
+    holds("taken back", (await page.getByRole("button", { name: "Take back builder to analyst" }).count()) === 0);
+    await page.getByRole("button", { name: "Add a grant…" }).click();
+    await page.getByRole("button", { name: "Add grant" }).click();
+    await wait(250);
+    holds("refused", (await page.locator(".sf-why").innerText()).includes("already"));
+    await page.click("#grant-to-control");
+    await page.getByRole("option", { name: "analyst" }).click();
+    await page.getByRole("button", { name: "Add grant" }).click();
+    await wait(250);
+    holds("added", (await page.getByRole("button", { name: "Take back steward to analyst" }).count()) === 1);
+  });
+  await check(v, "a host is refused by what is wrong with it, then added", "page=project.sandbox", async () => {
+    const box = page.getByRole("textbox", { name: "A host to add" });
+    await box.fill("https://cdn.example.org/x");
+    await box.press("Enter");
+    await wait(250);
+    holds("said", (await page.locator("#sf-hosts-why").innerText()).includes("not a host") && (await box.inputValue()).startsWith("https"));
+    await box.fill("cdn.example.org");
+    await box.press("Enter");
+    await wait(300);
+    holds("added", (await row("hosts").innerText()).includes("cdn.example.org") && (await box.inputValue()) === "");
+  });
+  for (const [width, one] of [[1440, "general"], [700, "general"], [700, "dispatch"], [700, "sandbox"]]) {
+    await page.setViewportSize({ width, height: 900 });
+    await check(v, `nothing is wider than the page, and no target is under 24: ${one} at ${width}`, `page=project.${one}`, async () => {
+      const bad = await page.evaluate(() => {
+        const scroll = document.querySelector(".sf-scroll");
+        const small = [...document.querySelectorAll(".sf-settings :is(button, a[href], [role=checkbox])")].filter((e) => e.checkVisibility() && !e.matches(".sf-more-words"))
+          .filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && Math.min(r.width, r.height) < 23.5; }).map((e) => `${e.getAttribute("aria-label") ?? e.innerText}`);
+        return { over: scroll.scrollWidth - scroll.clientWidth, small };
+      });
+      holds(JSON.stringify(bad), bad.over <= 0 && bad.small.length === 0);
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+if (troubles.length) console.log("errors on the page:", [...new Set(troubles)]);
+console.log(failed === 0 ? "all answered" : `${failed} did not`);
+await browser.close().catch(() => undefined);
+process.exit(failed || troubles.length ? 1 : 0);

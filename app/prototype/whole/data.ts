@@ -1,0 +1,122 @@
+// PROTOTYPE (#10905), throwaway: never merged. The invented world of `world.ts`, as this window
+// reads it. Nothing real is in it.
+import type { ReactNode } from "react";
+import * as world from "../world";
+import type { Size } from "../world";
+import type { State } from "../calm/Shape";
+import { SAID } from "../calm/Shape";
+
+export type Chat = {
+  id: string; project: number; name: string; who: string; ws: string; from?: string;
+  state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
+  /** What its bell holds: worth knowing, and nothing the terminal shows. */
+  held?: string[];
+};
+export type Ask = {
+  id: string; project: number; chat: string; kind: "permission" | "delete" | "question" | "reply" | "save";
+  /** The question, which says what a yes does. */
+  asks: string;
+  /** The command or the file, as the machine wrote it. */
+  exact?: string; more?: string; age: string;
+  /** About the project and no chat (#10906): who asks, and the card it draws itself. */
+  from?: string; draw?: () => ReactNode;
+};
+export const idOf = (project: number, session: number) => `${project}:${session}`;
+const REST: State[] = ["ended", "idle", "waiting", "ended", "ended", "hibernated", "waiting", "cant-tell"];
+const DOING = ["Thinking", "Running npm test", "Editing basket.ts", "Reading 4 files", "Searching the repo", "2 helpers at work", "Running npm test"];
+
+export function chatsIn(project: number, size: Size): Chat[] {
+  const states = new Map(world.statesOf(project, size).map((one) => [one.session, one]));
+  const noticed = new Map(world.noticedOf(project, size).map((one) => [one.session, one]));
+  const stuck = new Set(world.noticedOf(project, size).filter((one) => one.stuck !== null).map((one) => one.session));
+  return world.chatsOf(project, size).map(({ chat, workspace }): Chat => {
+    const s = chat.session;
+    const told = states.get(s)!;
+    const state: State = told.asking ? "needs" : told.needs_you ? "failed" : stuck.has(s) ? "stuck"
+      : told.state === "running" ? "working" : REST[(s / 3) % REST.length | 0];
+    const ago = `${2 + (s * 7) % 50} min ago`;
+    return {
+      id: idOf(project, s), project, name: chat.name, who: chat.persona ?? "steward", ws: workspace,
+      from: chat.from?.chat == null ? undefined : idOf(project, chat.from.chat),
+      state, news: state === "ended" && s % 2 === 1,
+      doing: state === "working" ? DOING[s % DOING.length] : state === "ended" ? `Done ${ago}` : SAID[state][0].toUpperCase() + SAID[state].slice(1),
+      open: s % 9 === 0, context: 20 + (s * 13) % 62, harness: chat.harness ?? undefined,
+      held: [
+        ...(noticed.get(s)?.mode ? ["It runs in Accept edits, though Ask first is set"] : []),
+        ...(noticed.get(s)?.sign_in ?? []).map((one) => `Its sign-in to ${one.host} ended`),
+        ...(noticed.get(s)?.memory_ended ? ["Two of its programs were ended for memory"] : []),
+        ...(told.refusals ?? []),
+      ],
+    };
+  });
+}
+
+export function asksIn(project: number, size: Size): Ask[] {
+  return world.asksWaiting(project, size).map((one, at): Ask => {
+    const base = { id: `${project}/${one.ask}`, project, chat: idOf(project, one.session as number), age: at === 0 ? "now" : `${at * 9} min` };
+    const says = one.says ?? "";
+    const exact = says.replace(/^(Run|Edit): /, "");
+    if (says.startsWith("Run:")) return { ...base, kind: "permission", asks: "Run the migration on staging?", exact };
+    if (says.startsWith("Edit:")) return { ...base, kind: "permission", asks: "Change how split invoices round?", exact };
+    if (says.startsWith("Delete")) return { ...base, kind: "delete", asks: "Delete 214 files that git does not keep?", exact: "rm -r build/old-pictures" };
+    return { ...base, kind: one.source === "task-question" ? "reply" : "question", asks: says, more: (one as { last_message?: string }).last_message };
+  });
+}
+
+export const updatesIn = (project: number, size: Size) =>
+  world.updatesOf(project, size).map((one, at) => ({
+    id: one.key, chat: idOf(project, one.session as number), name: one.chain[0], says: one.says ?? "", read: one.read ?? false,
+    wrong: /fail|stuck|refused/.test(String(one.kind)), when: at < 2 ? `${12 + at * 40} min` : at < 24 ? `${at} h` : `${(at / 24) | 0} d`,
+  }));
+export const noticesIn = (size: Size) => world.alertsOf(size).map((one, at) => ({
+  id: `n${at}`, wrong: one.severity === "fail", subject: one.subject, detail: one.detail,
+  way: ["Add an email address", "Save again", "Review the hosts", "Shorten the memory", "Link the skills"][at],
+}));
+export const DAYS: [string, number][] = [["Today", 1], ["Yesterday", 1], ["Earlier", 99]];
+export const memoriesIn = (size: Size) => world.MEMORIES.slice(0, size.noise ? 21 : 7).map((text, at) => ({ id: `m${at}`, text, day: at === 0 ? "Today" : at === 1 ? "Yesterday" : "Earlier", when: at < 2 ? "" : `${at + 1} Dec` }));
+export const todosIn = (size: Size) => [...world.MEMORIES].reverse().slice(0, size.noise ? 14 : 5).map((text, at) => ({ id: `t${at}`, text }));
+export const sessionsIn = (size: Size) => world.MEMORIES.slice(4, size.noise ? 22 : 9).map((text, at) => ({ id: `s${at}`, text, who: world.PERSONAS[at % 7], when: `${at + 1} d` }));
+export const SKILLS = ["Review a pull request", "Write a release note", "Tidy the memory", "Explain a repo", "Plan a migration", "Take before and after pictures"];
+
+export type Branch = { name: string; changed: number; stale?: boolean };
+export const BRANCHES: Record<string, Branch[]> = {
+  storefront: [
+    { name: "basket-survives-a-reload", changed: 2 }, { name: "half-even-rounding-with-carry", changed: 0 },
+    { name: "retire-old-webhook", changed: 0 }, { name: "search-shards", changed: 2 },
+    { name: "invitation-first-run", changed: 0, stale: true }, { name: "date-picker-trial", changed: 0 },
+    { name: "parcel-map-flicker", changed: 5 },
+  ],
+  "ledger-service": [{ name: "split-invoices", changed: 1 }, { name: "carry-the-rest", changed: 0 }],
+  "parcel-api": [{ name: "drag-two-people", changed: 0 }], "design-kit": [{ name: "empty-states", changed: 3 }],
+};
+export type File = { name: string; under?: File[]; changed?: boolean };
+export const FILES: File[] = [
+  { name: "src", under: [
+    { name: "basket", under: [{ name: "keep.ts", changed: true }, { name: "keep.test.ts", changed: true }, { name: "price.ts" }, { name: "BasketLine.tsx" }] },
+    { name: "search", under: [{ name: "shards.ts" }, { name: "rank.ts" }] },
+    { name: "invoice", under: [{ name: "round.ts" }, { name: "split.ts" }, { name: "InvoiceTable.tsx" }] },
+    { name: "main.tsx" }, { name: "routes.ts" },
+  ] },
+  { name: "docs", under: [{ name: "basket.md" }, { name: "release.md" }] },
+  { name: "package.json" }, { name: "README.md" },
+];
+
+/** What a new chat's terminal shows. */
+export const freshScreen = "\x1b[2mClaude Code, in checkout-flow. Say what to do.\x1b[0m\r\n\r\n> ";
+export const screenFor = (chat: Chat) =>
+  chat.id.includes("new") ? freshScreen : world.screenOf(chat.name, chat.state === "working" ? "running" : "waiting");
+
+export type Bit = { text: string; bold?: boolean; faint?: boolean; colour?: string };
+const COLOURS: Record<string, string> = { "31": "red", "32": "green", "33": "yellow", "36": "cyan" };
+/** The invented screen's colour codes, as spans. */
+export function bits(screen: string): Bit[] {
+  const out: Bit[] = [];
+  let now: Omit<Bit, "text"> = {};
+  // eslint-disable-next-line no-control-regex
+  for (const part of screen.replaceAll("\r\n", "\n").split(/(\x1b\[\d+m)/)) {
+    const code = part.startsWith("\x1b") ? part.slice(2, -1) : null;
+    if (code === null) { if (part) out.push({ ...now, text: part }); continue; }
+    now = code === "0" ? {} : code === "1" ? { ...now, bold: true } : code === "2" ? { ...now, faint: true } : { ...now, colour: COLOURS[code] };
+  }
+  return out;
+}
