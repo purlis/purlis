@@ -393,3 +393,23 @@ fn a_closed_chat_that_is_open_again_under_another_id_has_no_root() {
     let beside = under(OTHER, closed.number + 2, vec![closed.number + 1]);
     assert_eq!(read(&root, &[beside], TOP).as_deref(), Some(TOP));
 }
+
+/// A number may be dealt again once its chat has closed (#6740, #7123), so an unrelated chat that
+/// has it, now or before, takes no root away from the chat that closed (#10660).
+#[test]
+fn a_closed_chat_keeps_its_root_where_another_chat_was_dealt_its_number() {
+    let (_dir, root) = project();
+    closes(&root, &mine(TOP));
+    let number = crate::chatrecords::every(&root).remove(0).number;
+    for (dealt, earlier) in [(number, vec![]), (number + 1, vec![number])] {
+        let unrelated = Chat {
+            number: Some(dealt),
+            earlier,
+            ..mine(OTHER)
+        };
+        let open = [unrelated, dispatched(LAST, Some(TOP))];
+        assert_eq!(read(&root, &open, TOP).as_deref(), Some(TOP), "{dealt}");
+        assert_eq!(read(&root, &open, LAST).as_deref(), Some(TOP), "{dealt}");
+        assert_eq!(read(&root, &open, OTHER).as_deref(), Some(OTHER), "{dealt}");
+    }
+}

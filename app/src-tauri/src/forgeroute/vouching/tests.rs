@@ -29,6 +29,8 @@ use super::super::{
 use super::*;
 use crate::forgeroute::tests::logged;
 
+mod at_the_merge;
+
 const STEWARD: &str = "01K6R00T00000000000000000A";
 const TASK: &str = "01K6R00T00000000000000000B";
 const OTHER_TASK: &str = "01K6R00T00000000000000000C";
