@@ -7,10 +7,12 @@
 use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use purlis_core::enforcement::{self, Mode};
+use purlis_core::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use purlis_core::forge::mergestance::{ChatFloors, PolicyMergeStance};
 use purlis_core::forge::proxy::listener::{
     ChatCa, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
@@ -286,6 +288,50 @@ fn a_merge_sent_again_after_a_401_has_one_line_and_one_ending() {
     assert_eq!(reply.status, 200, "{}", reply.text());
     assert_eq!(world.fake.requests().len(), 2);
     assert_eq!(ending(root.path()), "merged");
+}
+
+/// #10660: a merge sent again is judged again, so a vouch that no longer counts by then sends
+/// nothing, and the merge the forge refused ends as it was refused.
+#[test]
+fn a_merge_whose_vouch_no_longer_counts_after_a_401_is_not_sent_again() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a project");
+    let asked = AtomicUsize::new(0);
+    let world = World::carrying_as(
+        Box::new(SignIn {
+            renews: true,
+            now: Mutex::new(REAL),
+        }),
+        Box::new(Heads),
+        Arc::new(PolicyMergeStance::reading_into(
+            root.path(),
+            &ChatFloors::fixed(None),
+            || Mode::Off,
+        )),
+        Arc::new(move |_| {
+            let own = Standing::Own(OwnedTip {
+                tip: HEAD.to_owned(),
+                fast_forward_only: false,
+            });
+            match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => AtMerge::vouched_by(own, "01JB0000000000000000000009"),
+                _ => AtMerge::unvouched(own),
+            }
+        }),
+    );
+    world
+        .fake
+        .answer(Answer::ok(r#"{"message":"Bad credentials"}"#).status(401));
+    world.fake.answer(Answer::ok(r#"{"merged":true}"#));
+    let reply = plain(&world, &rest_merge(&world));
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert!(
+        reply.text().contains("has no ready vouch at"),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(world.fake.requests().len(), 1, "it was sent once");
+    assert_eq!(ending(root.path()), "refused HTTP 401");
 }
 
 #[test]

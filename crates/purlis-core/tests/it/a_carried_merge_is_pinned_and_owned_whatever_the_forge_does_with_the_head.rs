@@ -5,19 +5,20 @@
 //! where the merging chat pushed that head or a task it started did**, whether the forge deletes
 //! the head once merged or keeps it.
 //!
-//! The route reads how the chat stands to the head from the app; here a test says it. The app's
+//! The route reads how the chat stands to the head from the app; here a test says it, and says a
+//! *ready* counts for every one, so that nothing here is held or refused for want of a vouch. The app's
 //! own records behind that answer are read in `a_chat_owns_only_a_branch_it_cut.rs`. Every rule is
 //! asked of each way a merge is sent: REST, GraphQL and the merge queue, on both forges.
 
 use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::createdbranches::{NotOwned, OwnedTip, Standing};
+use purlis_core::forge::createdbranches::{AtMerge, NotOwned, OwnedTip, Standing};
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Outcome, Refusal};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql, push_body};
+use crate::support::forge_proxy::{ObjectsWithHeads, Scene, VOUCHER, graphql, push_body};
 
 const ID: u64 = 4242;
 /// The head the forge says now.
@@ -66,7 +67,9 @@ fn route(deletes: Option<bool>, fork: bool, now: &Now) -> Scene {
     Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
         proxy
             .with_tips(Arc::new(|_, _, _| None))
-            .with_standing(Arc::new(move |_| stands.lock().unwrap().1.clone()))
+            .with_standing(Arc::new(move |_| {
+                AtMerge::vouched_by(stands.lock().unwrap().1.clone(), VOUCHER)
+            }))
             .with_held(Box::new(Asks))
             .with_merge_stance(Arc::new(stance))
     })

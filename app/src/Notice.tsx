@@ -877,9 +877,10 @@ export function FixWay({
       unavailable={unavailable === true || busy === true || off !== undefined}
       tooltip={off}
       onPress={(at) => {
-        if (!mayAct(at.target)) return;
+        if (!mayAct(at.target)) return undefined;
         press("this");
-        onPress();
+        // Handed back: a way whose press returns its promise holds until it settles.
+        return onPress();
       }}
     >
       {label}

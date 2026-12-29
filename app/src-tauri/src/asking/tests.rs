@@ -1757,7 +1757,7 @@ fn held_merges_stay_ungrouped_and_never_become_a_rule_whatever_is_said_of_them()
             let mut merge = a_held_merge(3);
             merge.key.number = number;
             merge.recorded = purlis_core::mergehold::Recorded {
-                reason: Some("Held whatever `guards.merge` says: a rule.".to_owned()),
+                reason: Some(purlis_core::forge::proxy::MergeHeldBy::MovedSince),
                 owner: Some("chat-one".to_owned()),
                 vouch: Some(purlis_core::mergehold::Vouch::Ready("chat-two".to_owned())),
             };

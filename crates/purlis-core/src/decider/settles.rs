@@ -226,6 +226,7 @@ impl Home {
                     &self.root,
                     whose,
                     &report,
+                    me.id.as_deref(),
                     &settlement,
                 ))
             })
