@@ -1684,11 +1684,7 @@ fn listen(app: &tauri::AppHandle, heard: &mpsc::Receiver<Poke>) {
             .map_or_else(Sources::default, Sources::of_layout);
         let sound = document.as_ref().is_some_and(expiring_sound_of_layout);
         scheduling = hours.is_some();
-        let quiet = app.try_state::<Notifier>().is_some_and(|notifier| {
-            notifier
-                .sources()
-                .is_quiet(hours.is_some_and(covers_now), Instant::now())
-        });
+        let quiet = quiet_now(app, hours);
         let is_looking = |(plane, session): &Chat| {
             app.try_state::<Planes>()
                 .and_then(|planes| planes.held(plane).ok())
@@ -1749,8 +1745,24 @@ pub fn quiet_and_away() -> (bool, Option<u64>) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Whether it is Quiet now, where the person's quiet hours are `hours`: by them, by "Quiet now",
+/// or by their typing ([`QuietSources`]). By the hours alone where no notifier runs.
+fn quiet_now<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hours: Option<QuietHours>) -> bool {
+    let scheduled = hours.is_some_and(covers_now);
+    app.try_state::<Notifier>().map_or(scheduled, |notifier| {
+        notifier.sources().is_quiet(scheduled, Instant::now())
+    })
+}
+
+/// **Whether a system notification about no chat is held back now** (#10935): while it is Quiet,
+/// and while the person is at purlis, by the notifier's own two questions. One about a chat is
+/// the notifier's to hold ([`Rules`]).
+pub fn holds_back<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    quiet_now(app, scheduled()) || !away(app)
+}
+
 /// Whether the person is away from every window of the app: none has the keyboard.
-fn away_from_every_window(app: &tauri::AppHandle) -> bool {
+fn away_from_every_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     !app.webview_windows()
         .values()
         .any(|window| window.is_focused().unwrap_or(false))
@@ -1769,7 +1781,7 @@ pub fn at_a_phone(at: bool) {
 /// **Whether the person is away from every client** (#9757, ADR 0134 §2): no window of the app
 /// has the keyboard and no paired phone has them. What the notifier tells while they are away
 /// waits while a phone is in their hand.
-fn away(app: &tauri::AppHandle) -> bool {
+fn away<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     away_from_every_client(
         away_from_every_window(app),
         AT_A_PHONE.load(std::sync::atomic::Ordering::Relaxed),
