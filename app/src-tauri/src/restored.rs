@@ -252,7 +252,7 @@ fn held_for_the_person(held: &Held, launch: &AtLaunch) -> (Record, Vec<crate::ch
 /// **The pool chat `asker` ran on**, by its record: the pool its start chose, else the pool this
 /// machine kept it on (`chatsOnPools`), else the pool its workspace or project runs its chats
 /// on now, which is where it starts again. `None` for a chat of this machine.
-fn ran_on_a_pool(held: &Held, asker: &Chat) -> Option<String> {
+pub(crate) fn ran_on_a_pool(held: &Held, asker: &Chat) -> Option<String> {
     use purlis_core::machine::StartChoice;
     match &asker.runs_on {
         Some(StartChoice::Pool(pool)) => return Some(pool.clone()),

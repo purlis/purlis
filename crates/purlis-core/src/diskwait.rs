@@ -9,8 +9,11 @@
 //!   ([`holds`]): a later task never passes an earlier one, whatever the free space.
 //! - **It resumes** once the disk has the floor and a step free ([`resumes`]), one task per
 //!   reading, in the order they began to wait.
-//! - **Free space that cannot be read holds no task and resumes none**: it is neither a full disk
-//!   nor one with room. A task already waiting waits on, and Start anyway still starts it.
+//! - **Free space that cannot be read holds no task by itself and resumes none**: it is neither a
+//!   full disk nor one with room. Where tasks wait on that disk already, a new one still joins them,
+//!   a task already waiting waits on, and Start anyway still starts it.
+//! - **One a chat on a pool's runner asked for waits for the person after a launch**
+//!   ([`Waiting::pool`]): no reading starts it, and no other task waits behind it.
 //! - **It is kept** in the record of what was open ([`crate::reopen::Record::waiting_for_disk`]),
 //!   whole enough to be cut and started by the next launch.
 //!
@@ -47,8 +50,25 @@ pub struct Room {
     pub size: u64,
 }
 
+/// **What let a waiting task's dispatch through** (#8208), for whether it still may start: the wait
+/// has no end of its own, and the person may take a grant back meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LetBy {
+    /// A grant that stands, the person's on this machine or the project's, or nothing, where none
+    /// is needed: it has to stand still.
+    Standing,
+    /// A grant made for the asking chat. It ends as that chat closes, which takes nothing back; it
+    /// has to stand while the chat is open.
+    Chat,
+    /// The person's Allow of this one dispatch, or a policy that asked for no grant. Nothing of it
+    /// stands to be read again.
+    Once,
+}
+
 /// **A task that waits for disk**, with everything its cut and its start need: it was decided,
-/// against the limits and the grants, before it began to wait, and is not decided again.
+/// against the limits and the grants, before it began to wait. What the person or a policy may have
+/// taken back since is read again as it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     /// The chat it is about to be, as the record of open chats spells one: its number, its name,
@@ -67,6 +87,12 @@ pub struct Waiting {
     /// The chat whose answer passed it a start without the sandbox. **Never written**: a launch
     /// passes on no such answer, so a task that waited across one starts sandboxed.
     pub passed: Option<u32>,
+    /// The persona the asking chat ran as when it asked: whose grant let it through.
+    pub asking_as: Option<String>,
+    pub let_by: LetBy,
+    /// The pool whose runner the asking chat ran on, where it did: nothing starts a task it asked
+    /// for at a launch without the person (ADR 0078).
+    pub pool: Option<String>,
     /// When it began to wait.
     pub since: Timestamp,
 }
@@ -113,11 +139,14 @@ pub fn reads_at(root: &Path, repo: &Repo, task: &str, id: &str) -> Option<PathBu
         .map(Path::to_path_buf)
 }
 
-/// **Whether a new task waits**, on the disk `room` was read of: it is below its floor, or
-/// `others_wait` there already. `None` is a disk that could not be read, which holds nothing.
+/// **Whether a new task waits**, on the disk `room` was read of: `others_wait` there already,
+/// whatever its free space, or it is below its floor. `None` is a disk whose free space could not
+/// be read, which holds nothing by itself.
 pub fn holds(room: Option<Room>, others_wait: bool, limits: &Limits) -> bool {
-    room.filter(|room| room.size > 0)
-        .is_some_and(|room| others_wait || room.free < limits.on_disk(room.size).floor)
+    others_wait
+        || room
+            .filter(|room| room.size > 0)
+            .is_some_and(|room| room.free < limits.on_disk(room.size).floor)
 }
 
 /// **Whether one waiting task resumes** on this reading: the disk has the floor and a step free.
@@ -163,6 +192,20 @@ pub fn needs_said(room: Option<Room>, limits: &Limits) -> String {
     }
 }
 
+/// What the asking chat's `wait` and `list` say of a task that waits for the person since a launch,
+/// where the chat that asked ran on `pool` ([`Waiting::pool`]).
+pub fn person_starts_it_said(pool: &str) -> String {
+    let from = if crate::sweep::view_is_mounted() {
+        "Repos"
+    } else {
+        "the Chats list"
+    };
+    format!(
+        "the chat that asked for it ran on pool {pool}'s runner, so since the app was started again \
+         only the person starts it, from {from}."
+    )
+}
+
 /// **The waiting row's words** (R-265): "Waiting for disk · 12 GB free, starts at 20 GB."
 pub fn row_said(room: Room, limits: &Limits) -> String {
     format!(
@@ -187,6 +230,8 @@ struct Entry {
     /// It was taken to be cut, and its dispatch's record is not written yet: it waits no more, and
     /// stays in the record of what was open so an app that ends now does not lose it.
     taken: bool,
+    /// Only the person starts it ([`Waiting::pool`], after a launch).
+    for_the_person: bool,
 }
 
 /// **The tasks waiting for disk**, oldest first, whatever disk each waits on.
@@ -198,19 +243,21 @@ pub struct Queue {
 
 impl Queue {
     /// **Puts back what a launch's record held.** They waited before it, so none is counted again.
+    /// One whose asking chat ran on a pool's runner is the person's to start from now.
     pub fn put_back(&mut self, tasks: Vec<Waiting>) {
         for task in tasks {
-            self.push(task);
+            let for_the_person = task.pool.is_some();
+            self.push(task, for_the_person);
         }
     }
 
     /// **`task` begins to wait**, behind every task that waits already.
     pub fn join(&mut self, task: Waiting) {
         self.admission_waits = self.admission_waits.saturating_add(1);
-        self.push(task);
+        self.push(task, false);
     }
 
-    fn push(&mut self, task: Waiting) {
+    fn push(&mut self, task: Waiting, for_the_person: bool) {
         if self.kept().any(|one| one.number() == task.number()) {
             return;
         }
@@ -218,6 +265,7 @@ impl Queue {
             task,
             run: Run::requested(NOT_STARTED, &[Hold::Disk]),
             taken: false,
+            for_the_person,
         });
     }
 
@@ -288,6 +336,15 @@ impl Queue {
         self.waiting
             .iter()
             .filter(|entry| !entry.taken)
+            .map(|entry| &entry.task)
+    }
+
+    /// **The waiting tasks a reading may start**, oldest first: every one but those that are the
+    /// person's to start.
+    pub fn start_by_themselves(&self) -> impl Iterator<Item = &Waiting> {
+        self.waiting
+            .iter()
+            .filter(|entry| !entry.taken && !entry.for_the_person)
             .map(|entry| &entry.task)
     }
 

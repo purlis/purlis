@@ -2201,6 +2201,61 @@ pub fn requested_as(
     answer
 }
 
+/// **What lets a dispatch of `asking` to `target` for a task in `works_in` through**, for one that
+/// waits for disk to keep (#8208).
+pub(crate) fn let_by(
+    held: &crate::planes::Held,
+    asking: &Asking,
+    target: &str,
+    works_in: Option<&str>,
+) -> purlis_core::diskwait::LetBy {
+    use purlis_core::diskwait::LetBy;
+    let root = held.root();
+    let locks = sandbox::policy::Locks::of(root);
+    let covered = |grants: &InForce| {
+        dispatchgrant::covers(asking.persona.as_deref(), target, grants, &locks) == Covers::Covered
+    };
+    if covered(&InForce::read(root, Vec::new()).for_task_in(works_in)) {
+        LetBy::Standing
+    } else if covered(&held.dispatch_grants().in_force_for(root, asking, works_in)) {
+        LetBy::Chat
+    } else {
+        LetBy::Once
+    }
+}
+
+/// **What a dispatch that waited for disk is judged by as it starts** (#8208): the locks, the
+/// nevers, the denies and the grants as they stand now, for `asking` as it was when it asked. It
+/// asks nobody and raises nothing.
+pub(crate) fn covers_now(
+    held: &crate::planes::Held,
+    asking: &Asking,
+    target: &str,
+    works_in: Option<&str>,
+) -> Covers {
+    let root = held.root();
+    let audit: Audit<'_> =
+        &|number, audited| held.hooks().record_dispatch_grant(root, number, audited);
+    bring_up_to_date(root, held.dispatch_grants(), audit);
+    let chain = match &asking.above {
+        dispatchchain::Above::Known(chain) => chain.clone(),
+        dispatchchain::Above::Unread => Vec::new(),
+    };
+    let covers = dispatchgrant::covers_in_chain(
+        asking.persona.as_deref(),
+        target,
+        &held.dispatch_grants().in_force_for(root, asking, works_in),
+        &sandbox::policy::Locks::of(root),
+        &chain,
+    );
+    dispatchgrant::as_the_policy_runs(
+        covers,
+        purlis_core::enforcement::in_force(root)
+            .for_chat(asking.policy.as_deref())
+            .mode(purlis_core::enforcement::Family::Dispatch),
+    )
+}
+
 /// The dispatches of chat `session` waiting on the person, for the Notice on its tab.
 ///
 /// Off the window's thread (#1949): it reads the administrator's policy, and each dispatch is

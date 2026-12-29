@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Waiting;
+use super::{LetBy, Waiting};
 use crate::contain::{repo_name_ok, workspace_name_ok};
 use crate::dispatchplace::Repo;
 use crate::reopen::{a_ulid, chat_from_json, chat_to_json};
@@ -23,6 +23,11 @@ struct OnDisk {
     repo: RepoOnDisk,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asking_as: Option<String>,
+    let_by: LetBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pool: Option<String>,
     since: jiff::Timestamp,
 }
 
@@ -36,6 +41,8 @@ struct RepoOnDisk {
     from_default: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     on: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
 }
 
 /// `task`, as the record keeps it. The answer that passed it a start without the sandbox is left
@@ -52,8 +59,12 @@ pub fn to_json(task: &Waiting) -> serde_json::Value {
             piece: task.repo.piece.clone(),
             from_default: task.repo.from_default,
             on: task.repo.on.clone(),
+            branch: task.repo.branch.clone(),
         },
         start: task.start.clone(),
+        asking_as: task.asking_as.clone(),
+        let_by: task.let_by,
+        pool: task.pool.clone(),
         since: task.since,
     })
     .unwrap_or(serde_json::Value::Null)
@@ -72,10 +83,10 @@ pub fn from_json(value: serde_json::Value) -> Option<Waiting> {
     let names = workspace_name_ok(&repo.workspace)
         && repo_name_ok(&repo.repo)
         && repo.piece.as_deref().is_none_or(workspace_name_ok)
-        && repo
-            .on
-            .as_deref()
-            .is_none_or(|on| branch_name_ok(on).is_ok());
+        && [&repo.on, &repo.branch]
+            .into_iter()
+            .flatten()
+            .all(|branch| branch_name_ok(branch).is_ok());
     if !whole || !names || crate::handoff::bad_message(&read.message).is_some() {
         return None;
     }
@@ -90,11 +101,15 @@ pub fn from_json(value: serde_json::Value) -> Option<Waiting> {
             piece: repo.piece,
             from_default: repo.from_default,
             on: repo.on,
+            branch: repo.branch,
         },
         start: read
             .start
             .filter(|token| crate::dispatchstart::well_formed(token)),
         passed: None,
+        asking_as: read.asking_as,
+        let_by: read.let_by,
+        pool: read.pool,
         since: read.since,
     })
 }

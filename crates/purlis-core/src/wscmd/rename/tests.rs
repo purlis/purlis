@@ -701,13 +701,17 @@ fn the_terminal_sees_the_apps_chats_only_while_an_app_is_listening() {
     let socket = plane.root.join(".charter/app/hooks.sock");
     let _app = std::os::unix::net::UnixListener::bind(&socket).unwrap();
 
-    assert_eq!(open_in_app(&plane.root, &["alpha"]), vec!["steward 1"]);
+    // And the task that waits for disk to be cut there (#8208).
+    assert_eq!(
+        open_in_app(&plane.root, &["alpha"]),
+        vec!["steward 1", "task 9"]
+    );
     assert_eq!(open_in_app(&plane.root, &["other"]), vec!["steward 2"]);
     assert_eq!(open_in_app(&plane.root, &["nope"]), Vec::<String>::new());
     // The live runs that adopted a persona (V27d), which removing it is refused over.
     assert_eq!(
         adopting_in_app(&plane.root, "steward"),
-        vec!["steward 1", "steward 2"]
+        vec!["steward 1", "steward 2", "task 9"]
     );
     assert_eq!(adopting_in_app(&plane.root, "devops"), Vec::<String>::new());
 }

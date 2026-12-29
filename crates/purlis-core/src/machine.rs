@@ -749,6 +749,22 @@ impl Contribution {
                     ),
                 };
             }
+            // A task that waits for disk is started too, once its disk has room (#8208), in a
+            // folder cut from this clone.
+            for task in &record.waiting_for_disk {
+                let cwd = plane
+                    .join("workspaces")
+                    .join(&task.repo.workspace)
+                    .join(&task.repo.repo);
+                out.profiles.insert(
+                    serde_json::json!({
+                        "profile": task.chat.profile,
+                        "cwd": cwd.display().to_string(),
+                    })
+                    .to_string(),
+                    String::new(),
+                );
+            }
         }
         record
     }

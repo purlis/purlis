@@ -2916,9 +2916,8 @@ fn dispatch_telling(
     use crate::dispatchgrants::Requested;
     use purlis_core::dispatchdecision::{By, Decision, Moment};
     use purlis_core::dispatchplace::{self, Ground};
-    use purlis_core::dispatchunattended::{self, Attendance, Inherited};
+    use purlis_core::dispatchunattended::{self, Attendance};
     use purlis_core::{dispatchgrant, dispatchrecord, handoff, start};
-    use purlis_session_protocol::steps;
 
     let root = held.root();
     let from = wanted.chat;
@@ -3528,7 +3527,7 @@ fn dispatch_telling(
     // **The disk its folder would be cut on** (#8208, design §5.5): below its floor a chat's task
     // waits, whole and let through, and nothing is created for it. A handoff and the person's own
     // ask are never held.
-    let waits = through.to_wait(wanted);
+    let waits = through.to_wait(held, wanted, &asking_as);
     let _slot = match crate::diskwait::gate(held, waits, slot) {
         Some(slot) => slot,
         None => {
@@ -3575,12 +3574,25 @@ struct LetThrough {
 
 impl LetThrough {
     /// **It as a task that waits for disk** (#8208), where it is one that may: a chat's own task,
-    /// given a folder of its own. `None` for every other dispatch, which no disk holds.
-    fn to_wait(&self, wanted: &Wanted) -> Option<purlis_core::diskwait::Waiting> {
+    /// given a folder of its own, and tasks wait at all. `None` for every other dispatch, which no
+    /// disk holds. `asking_as` is who asked, as the decision read it.
+    fn to_wait(
+        &self,
+        held: &Held,
+        wanted: &Wanted,
+        asking_as: &crate::dispatchgrants::Asking,
+    ) -> Option<purlis_core::diskwait::Waiting> {
         let (id, repo, _, task) = self.named_for.as_ref()?;
-        if wanted.by != dispatchdecision::By::Chat || wanted.moved.is_some() {
+        if wanted.by != dispatchdecision::By::Chat
+            || wanted.moved.is_some()
+            || !purlis_core::sweep::tasks_wait_for_disk()
+        {
             return None;
         }
+        let let_by = match self.to.as_deref() {
+            Some(to) => crate::dispatchgrants::let_by(held, asking_as, to, Some(&repo.workspace)),
+            None => purlis_core::diskwait::LetBy::Standing,
+        };
         Some(purlis_core::diskwait::Waiting {
             chat: Chat {
                 name: self.number.to_string(),
@@ -3600,6 +3612,9 @@ impl LetThrough {
             repo: repo.clone(),
             start: wanted.start.clone(),
             passed: self.passed,
+            asking_as: asking_as.persona.clone(),
+            let_by,
+            pool: crate::restored::ran_on_a_pool(held, &self.asking),
             since: jiff::Timestamp::now(),
         })
     }
@@ -3634,13 +3649,19 @@ impl LetThrough {
             Some(_) => held.task_modes().task_level(wanted.chat),
             None => chat.task_level,
         };
-        // A start without the sandbox is passed on only while it still may be (#7612 part 2).
-        let passed = task.passed.filter(|_| {
-            purlis_core::sandbox::passon::held_by_policy(
-                root,
-                &purlis_core::sandbox::policy::Locks::of(root),
-            )
-            .is_none()
+        // A start without the sandbox is passed on only while it still may be (#7612 part 2): the
+        // root's answer ends with its run, and no policy holds the sandbox since.
+        let pass_on = held.chats().pass_on();
+        let passed = task.passed.filter(|root_chat| {
+            pass_on.question(*root_chat).is_some_and(|question| {
+                question.answer == Some(purlis_core::sandbox::passon::Answer::Run)
+            }) && pass_on.root_persona(*root_chat).is_some()
+                && pass_on.root_persona(*root_chat) == chat.persona
+                && purlis_core::sandbox::passon::held_by_policy(
+                    root,
+                    &purlis_core::sandbox::policy::Locks::of(root),
+                )
+                .is_none()
                 && !runs_on_a_pool(held, &wanted, Some(&task.repo.workspace))
         });
         let declared = purlis_core::harness_declaration::read(root);
@@ -4383,6 +4404,158 @@ fn stopped_with_its_asker(held: &Held, wanted: &Wanted) {
     its_token_decided_afresh(held, wanted);
 }
 
+/// What a task whose grant was taken back while it waited for disk did not start for.
+const ITS_GRANT_WAS_TAKEN_BACK: &str = "the grant it was let through on was taken back while it \
+     waited for disk. Dispatch it again, and the person is asked";
+
+/// **Whether `task`, which waited for disk, may still start** (#8208): the wait has no end of its
+/// own, so what the person or a policy took back meanwhile is read now. Why not, where it may not.
+/// Nobody is asked: the chat that asked is told, and may dispatch it again.
+fn still_let_through(held: &Held, task: &purlis_core::diskwait::Waiting) -> Result<(), String> {
+    use purlis_core::diskwait::LetBy;
+    use purlis_core::dispatchgrant::{self, Covers};
+
+    let locks = purlis_core::sandbox::policy::Locks::of(held.root());
+    let Some(to) = task.chat.persona.as_deref() else {
+        return if locks.forbids_dispatch() {
+            Err(dispatchdecision::Refused::Locked(locks.locked_by()).say())
+        } else {
+            Ok(())
+        };
+    };
+    let Some(from) = &task.chat.from else {
+        return Ok(());
+    };
+    let asking = crate::dispatchgrants::Asking {
+        session: from.chat,
+        id: from.id.clone(),
+        name: from.name.clone(),
+        persona: task.asking_as.clone(),
+        held: false,
+        above: purlis_core::dispatchchain::Above::of(&task.chat),
+        policy: from.policy.clone(),
+    };
+    let works_in = Some(task.repo.workspace.as_str());
+    match crate::dispatchgrants::covers_now(held, &asking, to, works_in) {
+        Covers::Covered => Ok(()),
+        Covers::Locked(why) => Err(dispatchdecision::Refused::Locked(why).say()),
+        Covers::Never => Err(dispatchgrant::never_said(
+            task.asking_as.as_deref().unwrap_or_default(),
+            to,
+        )),
+        Covers::NeverAbove(above) => Err(dispatchgrant::never_above_said(&above, to)),
+        Covers::NeversUnaccepted => Err(dispatchgrant::unread_unaccepted_said(to)),
+        Covers::Denied(deny) => Err(dispatchgrant::denied_said(to, deny)),
+        Covers::NeedsGrant | Covers::Unread => match task.let_by {
+            LetBy::Once => Ok(()),
+            // It ended as its chat closed: nobody took it back.
+            LetBy::Chat if held.chats().recorded_chat(from.chat).is_none() => Ok(()),
+            LetBy::Chat | LetBy::Standing => Err(ITS_GRANT_WAS_TAKEN_BACK.to_owned()),
+        },
+    }
+}
+
+/// The dispatch record of `task`, which waited for disk and never started, as it is opened: under
+/// the chat that asked, open or not, with the number the task was dealt and no id, since no chat
+/// ever was it.
+fn never_started(
+    held: &Held,
+    task: &purlis_core::diskwait::Waiting,
+) -> Option<purlis_core::dispatchrecord::Opening> {
+    use purlis_core::dispatchrecord::{self, Asker, ChatRef, Place as Worked, Worker};
+    use purlis_core::unknownkeys::Unknown;
+
+    let (mut asker, asked_from) = asked_by(held, task.chat.from.as_ref()?);
+    if asker.persona.is_none() {
+        asker.persona.clone_from(&task.asking_as);
+    }
+    Some(dispatchrecord::Opening {
+        mode: dispatchrecord::Mode::Task,
+        asker: Asker {
+            chat: asker,
+            workspace: asked_from,
+            by_person: false,
+            session_record: None,
+            rest: Unknown::default(),
+        },
+        persona: task.chat.persona.clone(),
+        worker: Worker {
+            chat: ChatRef {
+                chat: task.number(),
+                id: None,
+                name: task.name().to_owned(),
+                persona: task.chat.persona.clone(),
+            },
+            harness: None,
+            profile: task.chat.profile.clone(),
+            session_record: None,
+            rest: Unknown::default(),
+        },
+        task: Some(task.name().to_owned()),
+        place: Worked {
+            workspace: Some(task.repo.workspace.clone()),
+            folder: None,
+            worktree: None,
+            rest: Unknown::default(),
+        },
+        brief: task.brief.clone(),
+        report_owed: true,
+    })
+}
+
+/// **Writes that `task`, which waited for disk, was cancelled** for `why` (#8208): its asking chat's
+/// wait and list read an ended task, and a launch does not put it back.
+pub(crate) fn cancelled_waiting(held: &Held, task: &purlis_core::diskwait::Waiting, why: &str) {
+    let Some(opening) = never_started(held, task) else {
+        return;
+    };
+    if let Err(kept) = purlis_core::dispatchrecord::cancelled_before_its_start(
+        held.root(),
+        task.id.clone(),
+        opening,
+        why,
+        jiff::Timestamp::now(),
+    ) {
+        tracing::warn!(
+            "purlis: task {} was cancelled, and its record was not written ({kept})",
+            task.number()
+        );
+    }
+}
+
+/// **`task` waited for disk and did not start**, for `why`: it is the asking chat's failed task, as
+/// any is. Where that chat has closed there is no one to tell, and the record alone says it.
+/// `row` is the number of a row its start wrote already.
+fn waited_and_did_not_start(
+    held: &Held,
+    wanted: &Wanted,
+    task: &purlis_core::diskwait::Waiting,
+    row: Option<u32>,
+    why: &str,
+) {
+    if held.chats().recorded_chat(wanted.chat).is_some() {
+        let persona = task.chat.persona.clone();
+        not_started_as(held, wanted, persona, (row, Some(task.number())), why);
+        return;
+    }
+    let written = never_started(held, task).map(|opening| {
+        purlis_core::didnotstart::record(
+            held.root(),
+            Some(task.id.clone()),
+            opening,
+            why,
+            jiff::Timestamp::now(),
+        )
+    });
+    if let Some(Err(kept)) = written {
+        tracing::warn!(
+            "purlis: task {} did not start ({why}), and its record was not written ({kept})",
+            task.number()
+        );
+    }
+    held.rows_changed();
+}
+
 /// How long the start of a task that waited for disk waits for its command's own answer to be kept
 /// under its start token, where it is let go of as it begins to wait.
 const ITS_ANSWER_IS_KEPT_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -4396,7 +4569,7 @@ pub(crate) fn start_waiting(held: &Held, task: purlis_core::diskwait::Waiting) {
 
     let number = task.number();
     let _slot = held.chats().slot_of(number);
-    let Some((wanted, through)) = LetThrough::waited(held, task) else {
+    let Some((wanted, through)) = LetThrough::waited(held, task.clone()) else {
         tracing::warn!("purlis: task {number} waited for disk with no asking chat or no profile");
         held.chats().waits_for_disk_no_more(number);
         return;
@@ -4407,7 +4580,12 @@ pub(crate) fn start_waiting(held: &Held, task: purlis_core::diskwait::Waiting) {
         stopped_with_its_asker(held, &wanted);
         return;
     }
-    let persona = through.to.clone();
+    // What was taken back while it waited holds, whoever starts it.
+    if let Err(why) = still_let_through(held, &task) {
+        waited_and_did_not_start(held, &wanted, &task, None, &why);
+        held.chats().waits_for_disk_no_more(number);
+        return;
+    }
     let _named = steps::starting(steps::StartId::mint());
     let ((), _) = purlis_core::poollimits::attempt(|| {
         let ended = crate::hostedsessions::waits_on_a_busy_runner(|| {
@@ -4433,7 +4611,7 @@ pub(crate) fn start_waiting(held: &Held, task: purlis_core::diskwait::Waiting) {
             {
                 stopped_with_its_asker(held, &wanted);
             }
-            Err(not) => not_started_as(held, &wanted, persona, (not.row, Some(number)), &not.why),
+            Err(not) => waited_and_did_not_start(held, &wanted, &task, not.row, &not.why),
         }
     });
 }

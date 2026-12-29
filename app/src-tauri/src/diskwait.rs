@@ -12,21 +12,52 @@
 //!   command is alone in `crate::startanyway`: no chat has a way to it.
 //! - **Its asking chat** waits on it, lists it and cancels it by the number it was dealt.
 //!
+//! - **One order for one disk** ([`LINE`]): the tasks of every open project that wait for it start in
+//!   the order they began to wait.
+//!
 //! **Nothing here holds the person's own act**: New chat and New branch never come this way.
 //!
 //! While [`purlis_core::sweep::tasks_wait_for_disk`] is false, no new task waits. One that waits
 //! already is still started.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use purlis_core::active::Place;
 use purlis_core::diskwait::{self, Room, WAITING_FOR_DISK, Waiting};
+use purlis_core::dispatchdecision;
 use purlis_core::dispatched::Row;
 use purlis_core::measure::worker::Worker;
 use purlis_core::sweep::Limits;
 
 use crate::chats::Reserved;
 use crate::planes::Held;
+
+/// One waiting task of some open project that a reading may start.
+struct InLine {
+    /// Its project's mark ([`crate::chats::Chats::in_line`]): gone, its place is too.
+    project: Weak<()>,
+    device: u64,
+    since: jiff::Timestamp,
+}
+
+/// **The tasks of every open project that wait, by disk**: one disk may hold several projects, and a
+/// later task of one passes no earlier task of another. Each project writes its own as its queue
+/// moves ([`tell`]).
+static LINE: Mutex<Vec<InLine>> = Mutex::new(Vec::new());
+
+/// Since when the oldest task of another open project than `held` has waited for the disk on
+/// `device`.
+fn waits_elsewhere(held: &Held, device: u64) -> Option<jiff::Timestamp> {
+    let mine = Arc::downgrade(held.chats().in_line());
+    LINE.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|one| {
+            one.device == device && one.project.strong_count() > 0 && !one.project.ptr_eq(&mine)
+        })
+        .map(|one| one.since)
+        .min()
+}
 
 /// `held`'s measure worker, which reads its disks: `None` where it has none.
 fn worker(held: &Held) -> Option<Arc<Worker>> {
@@ -64,33 +95,39 @@ pub(crate) fn gate<'a>(
     task: Option<Waiting>,
     slot: Reserved<'a>,
 ) -> Option<Reserved<'a>> {
-    let Some(task) = task.filter(|_| purlis_core::sweep::tasks_wait_for_disk()) else {
+    let Some(mut task) = task.filter(|_| purlis_core::sweep::tasks_wait_for_disk()) else {
         return Some(slot);
     };
     // A project being let go of records nothing more, and refuses the start itself.
     let Some(worker) = worker(held).filter(|_| !held.chats().ending()) else {
         return Some(slot);
     };
+    // The branch it would be cut from now, should its asking chat's folder go while it waits. Read
+    // before the lock: it asks git, as the cut would.
+    if task.repo.piece.is_some() {
+        task.repo.branch = purlis_core::dispatchplace::stands_on(
+            held.root(),
+            &task.repo,
+            &crate::gitbroker::isolation(),
+        );
+    }
     {
         let _deciding = held.chats().deciding_on_disk();
         let room = room(held, &worker, &task);
-        let others = room.is_some_and(|room| {
+        // Named apart from its free space, which may fail to read while tasks wait there.
+        let others = device(held, &worker, &task).is_some_and(|device| {
             held.chats()
-                .waiting_for_disk()
+                .start_by_themselves()
                 .iter()
-                .any(|one| device(held, &worker, one) == Some(room.device))
+                .any(|one| self::device(held, &worker, one) == Some(device))
+                || waits_elsewhere(held, device).is_some()
         });
-        let Some(room) =
-            room.filter(|room| diskwait::holds(Some(*room), others, &Limits::default()))
-        else {
+        if !diskwait::holds(room, others, &Limits::default()) {
             return Some(slot);
-        };
+        }
         tracing::info!(
-            "purlis: task {} waits for disk: {} bytes free of {} on filesystem {}",
-            task.number(),
-            room.free,
-            room.size,
-            room.device
+            "purlis: task {} waits for disk: {room:?}, behind others: {others}",
+            task.number()
         );
         held.chats().waits_for_disk(task, slot);
         tell(held, &worker);
@@ -106,6 +143,24 @@ pub(crate) fn gate<'a>(
 /// Tells `worker` which tasks wait and where to read each one's disk. Under
 /// [`crate::chats::Chats::deciding_on_disk`], so a later list is never overtaken by an earlier.
 fn tell(held: &Held, worker: &Worker) {
+    let mine = Arc::downgrade(held.chats().in_line());
+    let its: Vec<InLine> = held
+        .chats()
+        .start_by_themselves()
+        .iter()
+        .filter_map(|task| {
+            Some(InLine {
+                project: mine.clone(),
+                device: device(held, worker, task)?,
+                since: task.since,
+            })
+        })
+        .collect();
+    {
+        let mut line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
+        line.retain(|one| one.project.strong_count() > 0 && !one.project.ptr_eq(&mine));
+        line.extend(its);
+    }
     worker.tasks_wait(
         held.chats()
             .waiting_for_disk()
@@ -150,17 +205,28 @@ pub(crate) fn resumes(held: &std::sync::Weak<Held>, room: Room) {
     }
 }
 
-fn resume_one(held: &Held, room: Room) {
+/// The one start of [`resumes`], on whatever thread calls it.
+pub(crate) fn resume_one(held: &Held, room: Room) {
     let Some(worker) = worker(held).filter(|_| !held.chats().ending()) else {
         return;
     };
+    // **A machine short on memory starts none** (#1467), as it starts no new dispatch: each waits on,
+    // and the next reading looks again.
+    let memory = held.held_dispatches().memory().read();
+    if dispatchdecision::waits(dispatchdecision::By::Chat, memory).is_some() {
+        return;
+    }
     let taken = {
         let _deciding = held.chats().deciding_on_disk();
+        // The oldest of every open project's: another's starts at its own reading.
         let first = held
             .chats()
-            .waiting_for_disk()
+            .start_by_themselves()
             .into_iter()
-            .find(|task| device(held, &worker, task) == Some(room.device));
+            .find(|task| device(held, &worker, task) == Some(room.device))
+            .filter(|task| {
+                waits_elsewhere(held, room.device).is_none_or(|since| task.since <= since)
+            });
         let taken = first.and_then(|task| held.chats().take_waiting_for_disk(task.number()));
         if taken.is_some() {
             tell(held, &worker);
@@ -220,11 +286,13 @@ pub(crate) fn start_anyway(held: &Arc<Held>, number: u32) -> Result<(), String> 
 }
 
 /// **Chat `asker`'s task `of`, cancelled while it waits for disk**: it never starts, and its name
-/// is answered. `None` where no such task of its waits.
-pub(crate) fn cancel(held: &Held, asker: u32, of: u32) -> Option<String> {
+/// is answered. `None` where no such task of its waits. Its record is written as cancelled, for
+/// `why`, in the step that takes it out: an app that ends between the two does not put it back.
+pub(crate) fn cancel(held: &Held, asker: u32, of: u32, why: &str) -> Option<String> {
     let gone = {
         let _deciding = held.chats().deciding_on_disk();
-        waiting(held, asker, of)?;
+        let task = waiting(held, asker, of)?;
+        crate::handoff::cancelled_waiting(held, &task, why);
         let gone = held.chats().cancel_waiting_for_disk(of)?;
         if let Some(worker) = worker(held) {
             tell(held, &worker);
@@ -249,7 +317,30 @@ pub(crate) fn asker_closes(held: &Held, session: u32) {
         .collect();
     if !its.is_empty() && crate::stopping::refuses_a_start(held, session) {
         for number in its {
-            cancel(held, session, number);
+            cancel(held, session, number, STOPPED_WITH_ITS_ASKER);
+        }
+    }
+}
+
+/// Why a task cancelled by its asking chat while it waited for disk never started.
+pub(crate) const CANCELLED_WHILE_IT_WAITED: &str =
+    "The chat that dispatched it cancelled it while it waited for disk, so it never started.";
+
+/// Why a task that waited for disk went with the chat the person stopped.
+const STOPPED_WITH_ITS_ASKER: &str =
+    "The person stopped the chat that dispatched it while it waited for disk, so it never started.";
+
+/// Why a task that waited for disk never started where the person chose a fresh start.
+const DROPPED_AT_A_FRESH_START: &str =
+    "The person started the project fresh while it waited for disk, so it never started.";
+
+/// **The tasks that waited for disk as the person chose a fresh start** (#8208): none is put back,
+/// and each one's record says it was cancelled, so a chat that asked, resumed later, reads an ended
+/// task. One with a record already was being cut, and that record is its end.
+pub(crate) fn dropped_at_a_fresh_start(held: &Held, tasks: &[Waiting]) {
+    for task in tasks {
+        if purlis_core::dispatchrecord::read(held.root(), &task.id).is_none() {
+            crate::handoff::cancelled_waiting(held, task, DROPPED_AT_A_FRESH_START);
         }
     }
 }
@@ -264,6 +355,14 @@ fn waiting(held: &Held, asker: u32, of: u32) -> Option<Waiting> {
 
 /// What `task` needs, by its disk as it reads now, in the core's words (R-264).
 fn needs(held: &Held, task: &Waiting) -> String {
+    let by_itself = held
+        .chats()
+        .start_by_themselves()
+        .iter()
+        .any(|one| one.number() == task.number());
+    if let Some(pool) = task.pool.as_deref().filter(|_| !by_itself) {
+        return diskwait::person_starts_it_said(pool);
+    }
     let room = worker(held).and_then(|worker| room(held, &worker, task));
     diskwait::needs_said(room, &Limits::default())
 }

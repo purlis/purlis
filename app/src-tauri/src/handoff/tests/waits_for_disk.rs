@@ -10,6 +10,7 @@
 //! there.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use purlis_core::diskwait::WAITING_FOR_DISK;
 use purlis_core::dispatched::{Answered, Waited, What};
@@ -101,6 +102,35 @@ impl Disk {
     }
 }
 
+/// What a wait of chat `asker` on its task `of` answers at once.
+fn waited(held: &Held, id: &PlaneId, asker: u32, of: u32) -> Waited {
+    let said = asks(held, id, asker, What::Wait { of, within_secs: 0 });
+    let Answer::Task(answered) = said else {
+        panic!("a wait is answered: {said:?}")
+    };
+    let Answered::Waited { what, .. } = *answered else {
+        panic!("a wait's answer: {answered:?}")
+    };
+    what
+}
+
+/// Whether chat `asker`'s list shows task `of` as one that ended, cancelled.
+fn listed_cancelled(held: &Held, id: &PlaneId, asker: u32, name: &str) -> bool {
+    let said = asks(held, id, asker, What::List);
+    let Answer::Task(answered) = said else {
+        panic!("the list is answered: {said:?}")
+    };
+    let Answered::Listed { rows, .. } = *answered else {
+        panic!("a list: {answered:?}")
+    };
+    rows.iter().any(|row| {
+        row.name == name
+            && row.finished
+            && !row.waits_to_start
+            && row.state.to_lowercase().contains("cancelled")
+    })
+}
+
 /// Looks until `there`, and says `what` was looked for where it never came.
 fn until(what: &str, there: impl Fn() -> bool) {
     let by = Instant::now() + Duration::from_secs(60);
@@ -112,13 +142,14 @@ fn until(what: &str, there: impl Fn() -> bool) {
 
 /// A project with a clone in `alpha`, a steward chat standing in it, and its disk.
 struct World {
-    disk: Disk,
     host: Pretend,
     planes: Planes,
     id: PlaneId,
     held: Arc<Held>,
     clone: PathBuf,
     steward: u32,
+    // After the project, which reads it, and before the folder it is under.
+    disk: Disk,
     // Last, so its folder goes after what works in it.
     plane: Plane,
 }
@@ -184,6 +215,79 @@ impl World {
         chat
     }
 
+    /// Its disk, with `free` bytes free, as a reading has it.
+    fn room(&self, free: u64) -> purlis_core::diskwait::Room {
+        purlis_core::diskwait::Room {
+            device: self
+                .held
+                .with_sweeper(|sweeper| sweeper.measure().cloned())
+                .flatten()
+                .expect("its measure worker")
+                .device(&self.disk.at)
+                .expect("its disk"),
+            free,
+            size: TB,
+        }
+    }
+
+    /// What a wait on task `of` answers the steward.
+    fn waited(&self, of: u32) -> Waited {
+        waited(&self.held, &self.id, self.steward, of)
+    }
+
+    /// The steward dispatches `name` to `to`, which waits: the number it was dealt.
+    fn waits_for(&self, to: &str, name: &str) -> u32 {
+        let (said, _) = dispatch_in(
+            &self.held,
+            &self.id,
+            &Tickets::default(),
+            self.steward,
+            (Some(to), name),
+            "worktree",
+        );
+        let Answer::WaitingForDisk { chat, .. } = said else {
+            panic!("it waits for disk, not {said:?}")
+        };
+        chat
+    }
+
+    /// The app quits and is started again with `choice`, on what it recorded, which `change`
+    /// touches first. Answers the new host with it.
+    fn relaunched(self, choice: Choice, change: impl FnOnce(&mut Record)) -> World {
+        let World {
+            disk,
+            host,
+            planes,
+            id: _,
+            held,
+            clone,
+            steward,
+            plane,
+        } = self;
+        let mut at_quit = quits(&held);
+        change(&mut at_quit);
+        let relaunched = Pretend::default();
+        let planes_after = disk.app(&plane, &relaunched);
+        let (id, held, _) = reopens(
+            &plane,
+            (host, planes, held),
+            &planes_after,
+            Ok(at_quit),
+            choice,
+        );
+        crate::diskwait::chats_are_back(&held);
+        World {
+            host: relaunched,
+            planes: planes_after,
+            id,
+            held,
+            clone,
+            steward,
+            disk,
+            plane,
+        }
+    }
+
     fn starts_anyway(&self, number: u32) -> Result<String, String> {
         let start = crate::startanyway::started(&self.planes, &self.id, number)?;
         start().map(|taken| taken.id)
@@ -221,7 +325,8 @@ fn is_open(held: &Held, chat: u32) -> bool {
 
 /// Every task the record on disk holds waiting.
 fn written(held: &Held) -> Vec<u32> {
-    purlis_core::reopen::read(held.root())
+    purlis_core::reopen::read_or_refusal(held.root())
+        .expect("the record is read")
         .waiting_for_disk
         .iter()
         .map(purlis_core::diskwait::Waiting::number)
@@ -627,17 +732,7 @@ fn start_anyway_racing_a_resume_starts_the_task_once() {
     let world = a_world(12 * GB, TB, true);
     let task = world.waits("tidy up");
     world.disk.has(21 * GB);
-    let room = purlis_core::diskwait::Room {
-        device: world
-            .held
-            .with_sweeper(|sweeper| sweeper.measure().cloned())
-            .flatten()
-            .expect("its measure worker")
-            .device(&world.disk.at)
-            .expect("its disk"),
-        free: 21 * GB,
-        size: TB,
-    };
+    let room = world.room(21 * GB);
     let both = std::sync::Barrier::new(2);
 
     std::thread::scope(|scope| {
@@ -798,4 +893,321 @@ fn task_start_anyway_is_a_model_command_on_the_person_only_list() {
     world.starts_anyway(task).expect("taken");
     assert!(!world.held.chats().held_for_disk(task));
     until("it starts", || is_open(&world.held, task));
+}
+
+/// What the record of task `task`, which never started, says of its end.
+fn cancelled_for(held: &Held, task: u32) -> Option<String> {
+    use purlis_core::dispatchrecord::Outcome;
+    let record = record_of(held, task);
+    assert!(!record.running() && record.did_not_start, "{record:?}");
+    record
+        .report
+        .filter(|report| report.outcome == Outcome::Cancelled)
+        .map(|report| report.text)
+}
+
+#[test]
+fn a_cancelled_waiting_task_reads_as_cancelled_to_its_asking_chat_across_a_relaunch() {
+    let world = a_world(12 * GB, TB, true);
+    let (first, second) = (world.waits("tidy up"), world.waits("then this"));
+
+    let _ = asks(
+        &world.held,
+        &world.id,
+        world.steward,
+        What::Cancel { of: first },
+    );
+
+    let cancelled = |world: &World| {
+        let what = world.waited(first);
+        assert!(
+            matches!(&what, Waited::Reported { report }
+                if format!("{report:?}").to_lowercase().contains("cancelled")),
+            "never waiting, and never hung on: {what:?}"
+        );
+        assert!(listed_cancelled(
+            &world.held,
+            &world.id,
+            world.steward,
+            "tidy up"
+        ));
+        assert!(
+            cancelled_for(&world.held, first).is_some_and(|why| why.contains("waited for disk"))
+        );
+    };
+    cancelled(&world);
+    let row = purlis_core::dispatchrecord::Finished::of(&record_of(&world.held, first));
+    assert_eq!(row, Some(purlis_core::dispatchrecord::Finished::Cancelled));
+    assert!(
+        crate::finished::finish_of(&record_of(&world.held, first), first)
+            .is_some_and(|finish| !finish.failed),
+        "cancelled is no failure"
+    );
+
+    let world = world.relaunched(Choice::ReopenAll, |_| {});
+    assert_eq!(waiting_in(&world.held), [second], "it does not come back");
+    cancelled(&world);
+}
+
+#[test]
+fn a_fresh_start_ends_the_waiting_tasks_as_cancelled() {
+    let world = a_world(12 * GB, TB, true);
+    let task = world.waits("tidy up");
+
+    let world = world.relaunched(Choice::StartFresh, |_| {});
+
+    assert_eq!(waiting_in(&world.held), Vec::<u32>::new());
+    assert_eq!(written(&world.held), Vec::<u32>::new());
+    assert!(
+        cancelled_for(&world.held, task)
+            .is_some_and(|why| why.contains("started the project fresh")),
+    );
+    // So a chat that takes the asker up again reads an ended task.
+    assert!(
+        !record_of(&world.held, task).running(),
+        "none is left waiting forever"
+    );
+}
+
+#[test]
+fn a_new_task_joins_the_tasks_that_wait_though_the_disk_cannot_be_read() {
+    let world = a_world(12 * GB, TB, true);
+    let first = world.waits("one");
+    world.disk.volumes.unreadable(&world.disk.at, true);
+
+    let said = world.dispatches("two");
+
+    let Answer::WaitingForDisk { chat, .. } = said else {
+        panic!("behind the one that waits, not {said:?}")
+    };
+    assert_eq!(waiting_in(&world.held), [first, chat]);
+}
+
+#[test]
+fn a_waiting_task_whose_cut_fails_is_a_failed_task_and_the_next_one_starts() {
+    let world = a_world(12 * GB, TB, true);
+    let (first, second) = (world.waits("one"), world.waits("two"));
+    // A file stands where the branch folders go, so the cut fails.
+    let there = world.held.root().join("workspaces/alpha/.worktrees");
+    std::fs::write(&there, "in the way").expect("a file in the way");
+
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+
+    assert!(!is_open(&world.held, first));
+    assert_eq!(waiting_in(&world.held), [second], "it does not wait again");
+    assert_eq!(written(&world.held), [second]);
+    let record = record_of(&world.held, first);
+    assert!(
+        record.did_not_start && !record.running(),
+        "a failed task, as any whose cut fails: {record:?}"
+    );
+
+    std::fs::remove_file(&there).expect("out of the way");
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    until("the next starts", || is_open(&world.held, second));
+}
+
+#[test]
+fn a_grant_taken_back_while_its_task_waits_starts_nothing() {
+    let world = a_world(12 * GB, TB, true);
+    let root = world.held.root().to_path_buf();
+    purlis_core::sandbox::local::grant_dispatch(&root, "steward", "devops").expect("granted");
+    let (first, second) = (
+        world.waits_for("devops", "check the cluster"),
+        world.waits_for("devops", "check it again"),
+    );
+    purlis_core::sandbox::local::revoke_dispatch(&root, "steward", "devops").expect("revoked");
+
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+
+    assert!(!is_open(&world.held, first));
+    assert_eq!(
+        folders(&world.held),
+        Vec::<String>::new(),
+        "nothing was cut"
+    );
+    let record = record_of(&world.held, first);
+    assert!(record.did_not_start && !record.running(), "{record:?}");
+    assert_eq!(waiting_in(&world.held), [second]);
+
+    // Granted again, the next one starts: what is read is what stands at the start.
+    purlis_core::sandbox::local::grant_dispatch(&root, "steward", "devops").expect("granted");
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    until("it starts", || is_open(&world.held, second));
+}
+
+#[test]
+fn a_waiting_task_is_passed_a_start_without_the_sandbox_only_while_its_root_runs() {
+    use purlis_core::sandbox::passon::Answer as PassOnAnswer;
+
+    let world = a_world(12 * GB, TB, true);
+    let number = world.waits("tidy up");
+    let mut task = world.held.chats().waiting_for_disk().remove(0);
+    assert_eq!(task.number(), number);
+    task.passed = Some(world.steward);
+    let passed = || {
+        LetThrough::waited(&world.held, task.clone())
+            .expect("let through")
+            .1
+            .passed
+    };
+    let pass_on = world.held.chats().pass_on();
+    pass_on.person_started(world.steward, Some("steward"));
+    assert_eq!(passed(), None, "nobody answered");
+    pass_on
+        .answered(world.steward, PassOnAnswer::Run, &[], pass_on.now())
+        .expect("the person's answer");
+    assert_eq!(passed(), Some(world.steward));
+
+    pass_on.ended(world.steward);
+
+    assert_eq!(passed(), None, "the answer ended with the run it was for");
+}
+
+#[test]
+fn a_machine_short_on_memory_starts_no_waiting_task_and_the_person_still_can() {
+    use purlis_core::memorypressure::Memory;
+
+    let world = a_world(12 * GB, TB, true);
+    let (first, second) = (world.waits("one"), world.waits("two"));
+    let memory = |is| world.held.held_dispatches().memory().stand_in(Some(is));
+    memory(Memory::Short);
+
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    assert_eq!(waiting_in(&world.held), [first, second]);
+
+    world.starts_anyway(second).expect("the person starts it");
+    until("the person's starts", || is_open(&world.held, second));
+    memory(Memory::Enough);
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    until("the other starts", || is_open(&world.held, first));
+}
+
+#[test]
+fn a_waiting_task_is_cut_from_its_asker_s_branch_though_that_folder_has_gone() {
+    let mut world = a_world(12 * GB, TB, true);
+    crate::worktrees::cut_branch(world.held.root(), None, "alpha", "api", Some("mine"))
+        .expect("New branch cuts");
+    let mine = world
+        .held
+        .root()
+        .join("workspaces/alpha/.worktrees/api/mine");
+    std::fs::write(mine.join("mine.md"), "only on this branch\n").expect("a file");
+    git(&mine, &["add", "-A"]);
+    git(&mine, &["commit", "-q", "-m", "mine"]);
+    world.steward = a_chat_as(&world.held, &world.plane.root, Some("steward"), &mine);
+    let task = world.waits("tidy up");
+    git(
+        &world.clone,
+        &["worktree", "remove", "--force", &mine.to_string_lossy()],
+    );
+    assert!(!mine.exists());
+
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    until("it starts", || is_open(&world.held, task));
+
+    let cut = folders(&world.held);
+    let [cut] = &cut[..] else {
+        panic!("one folder: {cut:?}")
+    };
+    assert!(
+        mine.with_file_name(cut).join("mine.md").is_file(),
+        "cut from the asking chat's branch, never from the clone's"
+    );
+}
+
+#[test]
+fn a_pool_chat_s_waiting_task_starts_by_the_person_alone_after_a_launch() {
+    let world = a_world(12 * GB, TB, true);
+    let (first, second) = (world.waits("one"), world.waits("two"));
+
+    let world = world.relaunched(Choice::ReopenAll, |record| {
+        record.waiting_for_disk[0].pool = Some("crew".to_owned());
+    });
+    assert_eq!(waiting_in(&world.held), [first, second], "both are listed");
+    assert!(matches!(world.waited(first), Waited::ForDisk { needs }
+            if needs.contains("only the person starts it")),);
+
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    until("the one behind it starts", || is_open(&world.held, second));
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    assert_eq!(waiting_in(&world.held), [first], "no reading starts it");
+
+    world.starts_anyway(first).expect("the person starts it");
+    until("the person's starts", || is_open(&world.held, first));
+}
+
+#[test]
+fn a_task_of_one_project_waits_behind_another_project_s_on_the_same_disk() {
+    let mut world = a_world(12 * GB, TB, true);
+    let other = a_plane_with_personas();
+    let there = std::fs::canonicalize(other.root.parent().expect("its folder")).expect("its path");
+    let at = world.disk.at.clone();
+    let volumes = Volumes::new()
+        .disk(&at, 12 * GB, TB)
+        .also(world.plane.root.parent().expect("its folder"), &at)
+        .also(&there, &at)
+        .also(other.root.parent().expect("its folder"), &at);
+    world.disk.volumes = Arc::new(volumes);
+    // Both open on the one disk, each in an app of its own.
+    let World {
+        disk,
+        host,
+        planes,
+        held,
+        plane,
+        ..
+    } = world;
+    bounded("the first app, closing its project", move || {
+        drop((host, planes, held));
+    });
+    let open = |plane: &Plane, clone_too: bool| {
+        let planes = disk.app(plane, &Pretend::default());
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        held.arrival_followed().store(true, Ordering::SeqCst);
+        if clone_too {
+            a_clone(held.root());
+        }
+        let clone = held.root().join("workspaces/alpha/api");
+        let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
+        (planes, id, held, steward)
+    };
+    let one = open(&plane, false);
+    let two = open(&other, true);
+    let dispatches = |of: &(Planes, PlaneId, Arc<Held>, u32), name: &str| {
+        dispatch_in(
+            &of.2,
+            &of.1,
+            &Tickets::default(),
+            of.3,
+            (None, name),
+            "worktree",
+        )
+        .0
+    };
+    let Answer::WaitingForDisk { chat: first, .. } = dispatches(&one, "one") else {
+        panic!("below the floor it waits")
+    };
+    // Past the floor and short of the step above it: a disk nobody waited for would be cut on.
+    disk.has(17 * GB);
+
+    let said = dispatches(&two, "two");
+
+    let Answer::WaitingForDisk { chat: second, .. } = said else {
+        panic!("behind the other project's, not {said:?}")
+    };
+    let room = purlis_core::diskwait::Room {
+        device: purlis_core::measure::Volume::mount(&*disk.volumes, &at)
+            .expect("the disk")
+            .device,
+        free: 21 * GB,
+        size: TB,
+    };
+    crate::diskwait::resume_one(&two.2, room);
+    assert_eq!(waiting_in(&two.2), [second], "the later one waits its turn");
+    crate::diskwait::resume_one(&one.2, room);
+    until("the earlier starts", || is_open(&one.2, first));
+    crate::diskwait::resume_one(&two.2, room);
+    until("then the later", || is_open(&two.2, second));
 }

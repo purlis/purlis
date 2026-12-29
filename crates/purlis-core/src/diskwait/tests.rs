@@ -49,9 +49,13 @@ pub(crate) fn waiting(number: u32) -> Waiting {
             piece: Some("fix".to_owned()),
             from_default: true,
             on: None,
+            branch: None,
         },
         start: Some("0123456789abcdef0123456789abcdef".to_owned()),
         passed: None,
+        asking_as: Some("steward".to_owned()),
+        let_by: LetBy::Standing,
+        pool: None,
         since: Timestamp::UNIX_EPOCH,
     }
 }
@@ -79,10 +83,13 @@ fn a_task_waits_below_the_floor_of_its_own_disk_and_behind_a_task_that_waits() {
 }
 
 #[test]
-fn free_space_that_cannot_be_read_holds_no_task() {
+fn free_space_that_cannot_be_read_holds_no_task_but_behind_one_that_waits() {
     let limits = Limits::default();
     assert!(!holds(None, false, &limits));
-    assert!(!holds(None, true, &limits));
+    assert!(
+        holds(None, true, &limits),
+        "a later task passes no earlier one, whatever the free space"
+    );
     // A pseudo-filesystem's size of 0 is no figure.
     assert!(!holds(Some(room(0, 0)), false, &limits));
     assert!(!resumes(room(0, 0), &limits));
@@ -229,6 +236,67 @@ fn a_waiting_task_round_trips_through_the_record_without_what_a_launch_may_not_p
 }
 
 #[test]
+fn a_task_a_pool_s_chat_asked_for_is_the_person_s_to_start_after_a_launch() {
+    let on_a_pool = |number| Waiting {
+        pool: Some("builds".to_owned()),
+        ..waiting(number)
+    };
+    let by_themselves =
+        |queue: &Queue| -> Vec<u32> { queue.start_by_themselves().map(Waiting::number).collect() };
+    let mut queue = Queue::default();
+    queue.join(on_a_pool(7));
+    assert_eq!(
+        by_themselves(&queue),
+        [7],
+        "the person let it through, in this launch"
+    );
+
+    let mut again = Queue::default();
+    again.put_back(vec![on_a_pool(7), waiting(8)]);
+    assert_eq!(by_themselves(&again), [8]);
+    assert_eq!(
+        again.tasks().map(Waiting::number).collect::<Vec<_>>(),
+        [7, 8],
+        "it waits on, and is listed"
+    );
+    assert!(again.take(7).is_some(), "the person starts it");
+    let _view = crate::sweep::view_mounted_for_a_test(false);
+    assert_eq!(
+        person_starts_it_said("builds"),
+        "the chat that asked for it ran on pool builds's runner, so since the app was started \
+         again only the person starts it, from the Chats list."
+    );
+}
+
+#[test]
+fn a_copy_of_a_project_whose_one_open_thing_is_a_waiting_task_starts_none_of_it() {
+    use crate::reopen::{Arrival, CloneSeat, arrive};
+    let original = tempfile::tempdir().unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    let seat = |at: &std::path::Path| CloneSeat::of(at, Some("this-device".to_owned()));
+    let record = Record {
+        waiting_for_disk: vec![waiting(7)],
+        clone_seat: Some(seat(original.path())),
+        ..Default::default()
+    };
+    crate::reopen::write(original.path(), &record).unwrap();
+    let here = seat(copy.path());
+
+    let (arrival, arrived) = arrive(record.clone(), &here, Vec::new);
+    assert_eq!(arrival, Arrival::Copied);
+    assert!(
+        arrived.waiting_for_disk.is_empty(),
+        "the original starts it"
+    );
+
+    // Moved, it is the same project, and keeps it.
+    drop(original);
+    let (arrival, arrived) = arrive(record, &here, Vec::new);
+    assert_eq!(arrival, Arrival::Moved);
+    assert_eq!(arrived.waiting_for_disk, [waiting(7)]);
+}
+
+#[test]
 fn a_record_no_task_waits_in_does_not_name_the_list() {
     let dir = tempfile::tempdir().unwrap();
     crate::reopen::write(dir.path(), &Record::default()).unwrap();
@@ -244,7 +312,8 @@ fn an_entry_purlis_would_not_have_written_is_dropped() {
         from_json(value)
     };
     assert_eq!(with(&|_| {}), Some(waiting(7)), "the control");
-    let bad: [(&str, &dyn Fn(&mut serde_json::Value)); 6] = [
+    type Change = dyn Fn(&mut serde_json::Value);
+    let bad: [(&str, &Change); 7] = [
         ("a workspace that climbs", &|v| {
             v["repo"]["workspace"] = "../out".into();
         }),
@@ -253,6 +322,9 @@ fn an_entry_purlis_would_not_have_written_is_dropped() {
         }),
         ("a branch read as a flag", &|v| {
             v["repo"]["on"] = "-f".into()
+        }),
+        ("a base read as a flag", &|v| {
+            v["repo"]["branch"] = "-f".into();
         }),
         ("an id that is no ULID", &|v| v["id"] = "x".into()),
         ("a message read as a flag", &|v| {

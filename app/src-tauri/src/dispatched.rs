@@ -4148,7 +4148,9 @@ fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
 /// **One the person asked for from `asker`'s tab is refused** as an open one is (#1438,
 /// #8564 round 2): it is theirs, and `asker` cancels nothing of it.
 fn cancel_not_open(held: &Held, asker: u32, of: u32) -> Option<Result<Answer, String>> {
-    if let Some(name) = crate::diskwait::cancel(held, asker, of) {
+    if let Some(name) =
+        crate::diskwait::cancel(held, asker, of, crate::diskwait::CANCELLED_WHILE_IT_WAITED)
+    {
         return Some(Ok(task(Answered::Closed {
             of,
             name,

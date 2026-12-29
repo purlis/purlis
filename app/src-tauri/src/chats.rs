@@ -1207,6 +1207,9 @@ pub struct Chats {
     /// Held from reading a disk to what it decides, a task that joins or leaves the queue
     /// ([`fordisk`]). Never across a chat's start.
     deciding_on_disk: Mutex<()>,
+    /// This project's place among the ones whose tasks wait for one disk (`crate::diskwait`): it
+    /// has none once this is let go of.
+    in_line: std::sync::Arc<()>,
     /// Told as a chat's start is reserved and as it ends, for the project's home (#10617).
     starts_told: Option<Box<dyn Fn() + Send + Sync>>,
     /// The persona each chat that is starting runs as, from its announcement until it is open
@@ -2179,6 +2182,7 @@ impl Chats {
             reserved: Mutex::new(HashMap::new()),
             for_disk: Mutex::default(),
             deciding_on_disk: Mutex::new(()),
+            in_line: std::sync::Arc::default(),
             starts_told: None,
             starting_as: Mutex::new(HashMap::new()),
             named_while_starting: Mutex::new(HashMap::new()),

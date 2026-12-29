@@ -36,6 +36,20 @@ impl Chats {
         lock(&self.for_disk).tasks().cloned().collect()
     }
 
+    /// The waiting tasks a reading may start, oldest first
+    /// ([`purlis_core::diskwait::Queue::start_by_themselves`]).
+    pub(crate) fn start_by_themselves(&self) -> Vec<Waiting> {
+        lock(&self.for_disk)
+            .start_by_themselves()
+            .cloned()
+            .collect()
+    }
+
+    /// What marks this project's tasks in the order kept across projects (`crate::diskwait`).
+    pub(crate) fn in_line(&self) -> &std::sync::Arc<()> {
+        &self.in_line
+    }
+
     /// **Takes task `number` out of the queue, to be cut now**, or `None` where it does not wait:
     /// of two that ask at once, one is given it. It stays recorded until its dispatch's record is
     /// written ([`Self::waits_for_disk_no_more`]), and in its slot ([`Self::slot_of`]).

@@ -2026,6 +2026,9 @@ impl Held {
                     &record.chats,
                     "dropped at a fresh start",
                 );
+                // A task that waited for disk never starts now, and its record says it ended
+                // (#8208).
+                crate::diskwait::dropped_at_a_fresh_start(self, &record.waiting_for_disk);
                 let fresh = record.chosen(Choice::StartFresh);
                 self.recorded.write_now(fresh.clone());
                 tracing::info!(

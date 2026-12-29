@@ -1415,24 +1415,34 @@ pub fn fresh_warning(chats: &[String]) -> Option<String> {
 /// terminal is not the app's: neither is seen here.
 pub fn open_in_app(root: &Path, workspaces: &[&str]) -> Vec<String> {
     let plane = crate::workspaces::Plane::open(root);
-    open_in_app_where(root, |chat| {
-        chat.cwd
-            .as_deref()
-            .and_then(|cwd| plane.workspace_of(cwd))
-            .is_some_and(|ws| workspaces.contains(&ws.as_str()))
-    })
+    open_in_app_where(
+        root,
+        |chat| {
+            chat.cwd
+                .as_deref()
+                .and_then(|cwd| plane.workspace_of(cwd))
+                .is_some_and(|ws| workspaces.contains(&ws.as_str()))
+        },
+        |task| workspaces.contains(&task.repo.workspace.as_str()),
+    )
 }
 
 /// The chats an app listening on this plane has open as persona `persona`, by the name each is
 /// shown under: the live runs that have adopted it, which removing it is refused over (V27d,
 /// ADR 0076 §10). Read as [`open_in_app`] reads the record, and only while the app listens.
 pub fn adopting_in_app(root: &Path, persona: &str) -> Vec<String> {
-    open_in_app_where(root, |chat| chat.persona.as_deref() == Some(persona))
+    let adopts = |chat: &crate::reopen::Chat| chat.persona.as_deref() == Some(persona);
+    open_in_app_where(root, adopts, |task| adopts(&task.chat))
 }
 
 /// The chats the app's record holds that `keep` keeps, by the name each is shown under, while
-/// an app listens on this plane; none otherwise.
-fn open_in_app_where(root: &Path, keep: impl Fn(&crate::reopen::Chat) -> bool) -> Vec<String> {
+/// an app listens on this plane; none otherwise. And the tasks waiting for disk that `waits` keeps
+/// (#8208), by name: the app holds each, and is to cut its folder and start it.
+fn open_in_app_where(
+    root: &Path,
+    keep: impl Fn(&crate::reopen::Chat) -> bool,
+    waits: impl Fn(&crate::diskwait::Waiting) -> bool,
+) -> Vec<String> {
     if !app_is_listening(root) {
         return Vec::new();
     }
@@ -1444,6 +1454,13 @@ fn open_in_app_where(root: &Path, keep: impl Fn(&crate::reopen::Chat) -> bool) -
         .iter()
         .filter(|chat| keep(chat))
         .map(|chat| crate::reopen::shown_name(chat, chat.harness().map(|h| h.name())))
+        .chain(
+            record
+                .waiting_for_disk
+                .iter()
+                .filter(|task| waits(task))
+                .map(|task| task.name().to_owned()),
+        )
         .collect()
 }
 
