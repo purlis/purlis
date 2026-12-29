@@ -239,7 +239,11 @@ export const GoToAChatTheFilterHides: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const box = canvas.getByRole("searchbox", { name: /^Filter chats/ });
-    const go = () => canvas.queryByRole("button", { name: /^Go to live check of staging/ });
+    // By its whole name: the hand on a row also goes to the chat that needs you.
+    const go = () =>
+      canvas.queryByRole("button", {
+        name: "Go to live check of staging, which needs you and the filter hides",
+      });
     const heights = () =>
       [".chats-top", ".chats-filter"].map(
         (line) => canvasElement.querySelector(line)?.getBoundingClientRect().height,
