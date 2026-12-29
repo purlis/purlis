@@ -331,7 +331,7 @@ mod tests {
         let carried = Merging::Carried {
             request: 7,
             head: "1".repeat(40),
-            voucher: None,
+            voucher: "01JB0000000000000000000009".to_owned(),
         };
         stance.forwarded("chat-a", "github.com", "acme/app", &carried);
         assert_eq!(

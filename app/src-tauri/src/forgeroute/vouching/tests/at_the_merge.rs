@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{
     CredentialError, CredentialSource, ForgeProxy, HeldSink, Inbound, ObjectRepo, Outcome,
-    RequestHead,
+    RequestHead, Unanswered,
 };
 use purlis_core::secrets::keyring::Secret;
 
@@ -49,6 +49,17 @@ impl ObjectRepo for Stands {
     fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
         (id == "PR_12").then(|| Node::new(REPO, "PullRequest"))
     }
+    fn pull_of(
+        &self,
+        kind: Kind,
+        host: &str,
+        port: u16,
+        id: &str,
+    ) -> Result<Option<(String, u64)>, Unanswered> {
+        Ok(self
+            .repo_of(kind, host, port, id)
+            .map(|node| (node.repo, REQUEST)))
+    }
     fn pull_head(&self, _: Kind, _: &str, _: u16, _: PullRef<'_>) -> Option<PullHead> {
         Some(PullHead {
             repo: REPO.to_owned(),
@@ -85,7 +96,6 @@ impl World {
     /// What `chat`'s merge of the head as it `stands` comes to, pinned to it: the same by REST
     /// and by the merge queue.
     fn merges_at(&self, chat: &str, stands: &Stands) -> Came {
-        self.written();
         let [rest, queued] = [false, true].map(|queue| self.sends(chat, stands, queue));
         assert_eq!(rest, queued, "a merge and an enqueue are decided alike");
         rest
@@ -107,6 +117,10 @@ impl World {
             &recorded,
             &self.project,
             chat,
+            {
+                let open = self.open.clone();
+                Arc::new(move || open.clone())
+            },
         );
         let repo = AllowedRepo::new(Kind::GitHub, HOST, 443, REPO, "main")
             .expect("a repo")

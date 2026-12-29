@@ -35,6 +35,10 @@ pub mod posting;
 /// How long a [`record`] waits for another to finish.
 const WAIT: Duration = Duration::from_secs(5);
 
+/// How long a read waits for a [`record`] to finish, where the system refuses one meanwhile
+/// ([`held_by_a_writer`]).
+const READ_WAIT: Duration = Duration::from_secs(2);
+
 /// The file, in purlis's directory of the machine config root (`config_root` is the parent,
 /// `~/.config`): the folder every sandbox denies a chat to write ([`crate::machine::dirs_spelled`]).
 pub fn file_in(config_root: &Path) -> PathBuf {
@@ -213,15 +217,38 @@ pub enum Vouched {
     Ready(String),
     /// This chat said not ready, by its lasting id, whatever any other said.
     NotReady(String),
+    /// No *ready* counts for the head now, and the last one given for this request was for this
+    /// earlier commit.
+    EarlierHead(String),
+    /// No *ready* counts for the head into the base it has now, and one was given for it into
+    /// another.
+    BaseChanged,
     /// No vouch counts.
     Nobody,
     /// The record is there and can't be read.
     Unread(Unread),
 }
 
+/// **Who can vouch for a head that no *ready* counts for**, as the chat that merges it is told
+/// (#10660). Never more than the app's records show: [`Self::Others`] where they don't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhoCan {
+    /// The merging chat.
+    ThisChat,
+    /// Not the merging chat, which pushed the branch. `asker` is what the chat that started it is
+    /// called, where that one can.
+    NotItsPusher { asker: Option<String> },
+    /// The merging chat pushed the head and the person started it, so no chat above it can
+    /// (#10661). **Only where the records show both plainly**: this one asks the person.
+    NoneAbove,
+    /// Not the merging chat, or it can't be told that it can.
+    Others,
+}
+
 /// **What the vouches for the head `head` of one merge, in the project `project_id`, come to**
 /// (#10655), from one read of the record. Only a vouch at exactly `head`'s commit, for its request
-/// and into the base it has now, is one for this merge. `None` for the project's id, or for the
+/// and into the base it has now, is one for this merge; one for the same request at an earlier
+/// commit, or into another base, is told apart from none, and counts for nothing. `None` for the project's id, or for the
 /// request or the base in `head`, is one that could not be read, and then no vouch is.
 ///
 /// `counts(chat)` says whether that chat's *ready* counts now: whether it is open, and may still
@@ -243,7 +270,8 @@ pub fn at_merge(
     else {
         return Vouched::Nobody;
     };
-    let vouches: Vec<Vouch> = latest(
+    let earlier = last_ready_elsewhere(&every, project_id, request, head);
+    let (vouches, into_another): (Vec<Vouch>, Vec<Vouch>) = latest(
         every,
         project_id,
         head.host,
@@ -252,15 +280,46 @@ pub fn at_merge(
         head.sha,
     )
     .into_iter()
-    .filter(|vouch| vouch.request == request && vouch.base_ref == base)
-    .collect();
+    .filter(|vouch| vouch.request == request)
+    .partition(|vouch| vouch.base_ref == base);
     let said = |verdict| vouches.iter().filter(move |v| v.verdict == verdict);
     if let Some(vouch) = said(Verdict::NotReady).next() {
         return Vouched::NotReady(vouch.chat.clone());
     }
-    said(Verdict::Ready)
-        .find(|vouch| counts(&vouch.chat))
-        .map_or(Vouched::Nobody, |vouch| Vouched::Ready(vouch.chat.clone()))
+    if let Some(vouch) = said(Verdict::Ready).find(|vouch| counts(&vouch.chat)) {
+        return Vouched::Ready(vouch.chat.clone());
+    }
+    if into_another.iter().any(|v| v.verdict == Verdict::Ready) {
+        return Vouched::BaseChanged;
+    }
+    earlier.map_or(Vouched::Nobody, Vouched::EarlierHead)
+}
+
+/// The commit, other than `head`'s, of the last *ready* its chat did not take back, for `request`.
+fn last_ready_elsewhere(
+    every: &[Vouch],
+    project_id: &str,
+    request: u64,
+    head: &HeadToMerge<'_>,
+) -> Option<String> {
+    let mut later: Vec<(&str, &str)> = Vec::new();
+    for vouch in every.iter().rev() {
+        if vouch.project_id != project_id
+            || vouch.host != head.host
+            || vouch.repo_id != head.repo_id
+            || vouch.branch != head.branch
+            || vouch.request != request
+            || vouch.sha.eq_ignore_ascii_case(head.sha)
+            || later.contains(&(&vouch.chat, &vouch.sha))
+        {
+            continue;
+        }
+        if vouch.verdict == Verdict::Ready && !vouch.base_ref.is_empty() {
+            return Some(vouch.sha.clone());
+        }
+        later.push((&vouch.chat, &vouch.sha));
+    }
+    None
 }
 
 /// How many times this thread has opened the record to read it, for a test that holds a merge to
@@ -288,11 +347,35 @@ fn every(config_root: &Path) -> Result<Vec<Vouch>, Unread> {
     #[cfg(any(test, feature = "test-support"))]
     reads::one();
     let path = file_in(config_root);
-    match std::fs::read(&path) {
+    match read_past_a_writer(&|| std::fs::read(&path), &held_by_a_writer, READ_WAIT) {
         Ok(bytes) => Ok(parsed(&path, &bytes)?.0),
         Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(_) => Err(Unread { path, line: None }),
     }
+}
+
+/// `read`, tried again for up to `within` while a writer is what stops it (`held`). Any other
+/// failure is answered at once, and so is the writer's once the time is up.
+fn read_past_a_writer(
+    read: &dyn Fn() -> io::Result<Vec<u8>>,
+    held: &dyn Fn(&io::Error) -> bool,
+    within: Duration,
+) -> io::Result<Vec<u8>> {
+    let until = std::time::Instant::now() + within;
+    loop {
+        match read() {
+            Err(why) if held(&why) && std::time::Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            read => return read,
+        }
+    }
+}
+
+/// Whether a read failed because another handle holds the file: on Windows alone, whose lock
+/// refuses every other handle's read (`ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`).
+fn held_by_a_writer(why: &io::Error) -> bool {
+    cfg!(windows) && matches!(why.raw_os_error(), Some(32 | 33))
 }
 
 /// Why the record can't be read, read from the file now; `None` where it reads or is not there.

@@ -182,6 +182,12 @@ impl Lineage {
                 .any(|(_, text)| text.contains(&self.chat))
     }
 
+    /// **Whether no dispatch in the store started the chat this was loaded for**, and the store says
+    /// so whole ([`Self::reads`]).
+    pub fn started_by_no_dispatch(&self) -> bool {
+        self.reads() && super::worked_in(&self.records, &self.chat).next().is_none()
+    }
+
     /// **The one chat every dispatch the chat this was loaded for worked names as its asker**,
     /// whatever its mode, persona or workspace. `None` where there is none, where they disagree or
     /// one is not as the app writes it, and where the store does not say ([`Self::reads`]).

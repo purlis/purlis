@@ -25,7 +25,7 @@ use purlis_core::forge::proxy::{
 };
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{Scene, graphql};
+use crate::support::forge_proxy::{Scene, graphql, own_and_vouched};
 
 const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 
@@ -106,8 +106,12 @@ fn scene_at(head: &str, mode: Mode, asks: bool) -> (Scene, Lines, Arc<Asked>) {
     let asked = Arc::new(Asked::default());
     let sink = asked.clone();
     let pulls = Pulls(head.to_owned());
-    let s = Scene::tuned_owning(pulls, &[("topic", head)], move |proxy| {
-        let proxy = proxy.with_merge_stance(Arc::new(stance));
+    let stands = own_and_vouched(head);
+    let ids = [("github.com", 4242)];
+    let s = Scene::with_github_ids(pulls, &[("topic", head)], false, &ids, move |proxy| {
+        let proxy = proxy
+            .with_standing(Arc::new(stands))
+            .with_merge_stance(Arc::new(stance));
         if asks {
             proxy.with_held(Box::new(Sink(sink)))
         } else {

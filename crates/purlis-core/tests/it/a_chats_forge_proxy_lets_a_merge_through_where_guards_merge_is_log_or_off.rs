@@ -23,7 +23,8 @@ use purlis_core::heldact::Requested;
 use purlis_core::sandbox::policy::Locks;
 
 use crate::support::forge_proxy::{
-    Auth, CountingObjects, GITLAB_SELF, Objects, Scene, graphql, is_refused, kept_pulls,
+    Auth, CountingObjects, GITLAB_SELF, KEPT, Objects, Scene, graphql, is_refused, kept_pulls,
+    own_and_vouched,
 };
 
 struct Asks;
@@ -56,8 +57,9 @@ fn scene(mode: impl Fn() -> Mode + Send + Sync + 'static) -> (Scene, Lines) {
         .objects
         .0
         .insert("I_kwDO_2".into(), "acme/app".into());
-    let s = Scene::tuned(objects, |proxy| {
+    let s = Scene::with_github_ids(objects, &[], false, &[("github.com", 4242)], |proxy| {
         proxy
+            .with_standing(Arc::new(own_and_vouched(KEPT.1)))
             .with_held(Box::new(Asks))
             .with_merge_stance(Arc::new(stance))
     });
@@ -631,8 +633,9 @@ fn an_administrators_pin_still_wins_over_a_merge_let_through() {
         Path::new("/etc/purlis/policy.json"),
     );
     let pin = PolicyPin::reading(move || pinned.clone());
-    let s = Scene::tuned(kept_pulls(), |proxy| {
+    let s = Scene::with_github_ids(kept_pulls(), &[], false, &[("github.com", 4242)], |proxy| {
         proxy
+            .with_standing(Arc::new(own_and_vouched(KEPT.1)))
             .with_pin(Arc::new(pin))
             .with_merge_stance(Arc::new(PolicyMergeStance::reading(
                 || Mode::Off,
@@ -813,8 +816,9 @@ fn a_caller_that_has_not_proved_itself_costs_no_lookup_and_learns_nothing_of_an_
         known: kept_pulls(),
         asked: asked.clone(),
     };
-    let s = Scene::tuned(counting, |proxy| {
+    let s = Scene::with_github_ids(counting, &[], false, &[("github.com", 4242)], |proxy| {
         proxy
+            .with_standing(Arc::new(own_and_vouched(KEPT.1)))
             .with_held(Box::new(Asks))
             .with_merge_stance(Arc::new(PolicyMergeStance::reading(
                 || Mode::Log,

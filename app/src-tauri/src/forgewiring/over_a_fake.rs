@@ -159,4 +159,8 @@ impl HeldSinks for OverAFake {
             cache_parent: Some(self.folders.caches.clone()),
         }))
     }
+
+    fn open_chats(&self, project: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        super::open_chats_in(&*self.planes()?, project)
+    }
 }

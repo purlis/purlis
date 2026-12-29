@@ -358,40 +358,56 @@ fn a_dispatch_record_that_cannot_be_opened_gives_no_root_to_a_walk_and_changes_n
 
 /// A chat reopened keeps its id, and the record of its close stays. In a copy of the project the
 /// open chat is given a new id and that record still names the old one (#10655): it is the same
-/// chat by its number, so the old id's root is not known there, and the two are never two lineages.
+/// chat, so the old id's root is not known there, and the two are never two lineages. Whether the
+/// copy says which id it had, or an older build made it and only the conversation does.
 #[test]
-fn a_closed_chat_that_is_open_again_under_another_id_has_no_root() {
+fn a_closed_chat_that_goes_on_under_another_id_has_no_root() {
+    let conversation = |id: &str| crate::harness::SessionId::new(id).unwrap();
+    let (ours, another) = (
+        conversation("0b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"),
+        conversation("1b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e"),
+    );
     let (_dir, root) = project();
-    let was = mine(TOP);
+    let was = Chat {
+        resume: Some(ours.clone()),
+        ..mine(TOP)
+    };
     closes(&root, &was);
-    let closed = crate::chatrecords::every(&root).remove(0);
+    assert_eq!(read(&root, &[], TOP).as_deref(), Some(TOP), "closed alone");
+    // Reopened here, it is itself.
     assert_eq!(
-        read(&root, &[], TOP).as_deref(),
-        Some(TOP),
-        "closed, and no more"
+        read(&root, std::slice::from_ref(&was), TOP).as_deref(),
+        Some(TOP)
     );
 
-    let under = |id: &str, number, earlier| Chat {
-        number: Some(number),
-        earlier,
-        ..mine(id)
+    let mut remapped = mine(OTHER);
+    remapped.identity.copied_from = vec![MIDDLE.to_owned(), TOP.to_owned()];
+    let by_an_older_build = Chat {
+        resume: Some(ours.clone()),
+        ..mine(OTHER)
     };
-    // Reopened here, it is itself.
-    let again = under(TOP, closed.number + 1, vec![closed.number]);
-    assert_eq!(read(&root, &[again], TOP).as_deref(), Some(TOP));
-    for copy in [
-        under(OTHER, closed.number + 1, vec![closed.number]),
-        under(OTHER, closed.number, vec![]),
-    ] {
-        let open = [copy, dispatched(LAST, Some(TOP))];
-        assert_eq!(read(&root, &open, TOP), None, "{:?}", open[0].number);
-        assert_eq!(read(&root, &open, LAST), None, "{:?}", open[0].number);
+    for copy in [remapped, by_an_older_build] {
+        let open = [copy.clone(), dispatched(LAST, Some(TOP))];
+        assert_eq!(read(&root, &open, TOP), None, "{:?}", copy.identity);
+        assert_eq!(read(&root, &open, LAST), None, "{:?}", copy.identity);
         assert_eq!(standing(&root, &open, TOP), None);
         assert_eq!(read(&root, &open, OTHER).as_deref(), Some(OTHER));
+        // Still so once the copy has closed too.
+        let (_dir, root) = project();
+        closes(&root, &was);
+        closes(&root, &copy);
+        assert_eq!(read(&root, &[], TOP), None, "closed: {:?}", copy.identity);
     }
-    // Another chat, that never had its number, changes nothing.
-    let beside = under(OTHER, closed.number + 2, vec![closed.number + 1]);
-    assert_eq!(read(&root, &[beside], TOP).as_deref(), Some(TOP));
+    // One in another conversation, and one resumed from it, are chats of their own.
+    let mut resumed = resumed(OTHER, TOP);
+    resumed.resume = Some(ours);
+    let beside = Chat {
+        resume: Some(another),
+        ..mine(OTHER)
+    };
+    for chat in [resumed, beside] {
+        assert_eq!(read(&root, &[chat], TOP).as_deref(), Some(TOP));
+    }
 }
 
 /// A number may be dealt again once its chat has closed (#6740, #7123), so an unrelated chat that

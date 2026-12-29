@@ -69,6 +69,15 @@ only when all of these are true:
 - the branch has not moved since that push, and purlis's record of it reads;
 - the head is a branch of the same repo that neither purlis nor the forge protects.
 
+**Then the merge needs a *ready* vouch at that commit** (#10660), the chat's own head included: one
+given with the `vouch` tool by a chat above the one that pushed the head, or by one in another
+lineage, that is still open. Without one the merge is refused, nobody is asked, and the chat is told
+who can vouch. A chat's *not ready* refuses it too, until a new head is pushed. Two cases still wait
+for your press: the head of a chat you started yourself, since no chat is above it (#10661), and a
+record of vouches purlis can't read, which `purlis doctor` names. A project copied with its files
+shares the original's vouches on the same machine, so a *not ready* said in one holds the merge in
+the other.
+
 So a head you or a colleague pushed, or one the chat may push only by your Allow, always waits for
 you. The same read names the request's number and the branch it merges into. A merge whose read does
 not say them, or is not answered within 10 seconds, is held, whoever owns the head.

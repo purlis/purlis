@@ -261,12 +261,14 @@ pub trait Recorded: Send + Sync {
     /// default only what [`Self::own_tip`] answers, and no word of why not.
     ///
     /// **And what the vouches for the head come to** (#10655), from the same one read of each
-    /// record. By default none counts.
+    /// record. A *ready* counts only of a chat that is one of `open`, the project's chats open in
+    /// the window now (#10660). By default none counts.
     fn standing(
         &self,
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        _open: &[purlis_core::reopen::Chat],
     ) -> purlis_core::forge::createdbranches::AtMerge {
         use purlis_core::forge::createdbranches::{AtMerge, Standing};
         AtMerge::unvouched(
@@ -538,6 +540,11 @@ pub trait HeldSinks: Send + Sync {
     ) -> purlis_core::forge::mergestance::ChatFloors {
         purlis_core::forge::mergestance::ChatFloors::fixed(chain)
     }
+    /// **The chats project `project` has open now**, hibernated or still to start again (#10660),
+    /// as the window holds them and never from the record on disk, which is written behind it: a
+    /// merge counts the *ready* of these alone. `None` where the window holds no such project, and
+    /// then none counts.
+    fn open_chats(&self, project: &Path) -> Option<Vec<purlis_core::reopen::Chat>>;
 }
 
 /// **The gate that sends no push**, for a project that holds no acts: a push cannot be read for CI
@@ -599,6 +606,9 @@ impl HeldSinks for NoHeldSinks {
         _: Arc<dyn SessionOfRun>,
         _: Arc<ForgeProxy>,
     ) -> Option<Arc<dyn PushGate>> {
+        None
+    }
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
         None
     }
 }
@@ -1455,7 +1465,11 @@ impl ForgeRoutes {
             let listed_project = project.clone();
             let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
-            proxy = owning_by_the_record(proxy, &recorded, &project, &chat)
+            let open_chats: OpenChats = {
+                let (held, project) = (self.seams.held.clone(), project.clone());
+                Arc::new(move || held.open_chats(&project).unwrap_or_default())
+            };
+            proxy = owning_by_the_record(proxy, &recorded, &project, &chat, open_chats)
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)
                 }))
@@ -2867,13 +2881,15 @@ impl RouteRow {
 }
 
 /// **Whose a branch is, as every route of the app reads it for `chat`**: the tip the chat may move
-/// it from, and, for a merge alone, how the chat stands to the head (#9745, #10639). Each is asked
-/// of the app's record at the request.
+/// it from, and, for a merge alone, how the chat stands to the head (#9745, #10639) and what the
+/// vouches for it come to (#10660), by the project's `open_chats`. Each is asked of the app's
+/// record at the request.
 fn owning_by_the_record(
     proxy: ForgeProxy,
     recorded: &Arc<dyn Recorded>,
     project: &Path,
     chat: &str,
+    open_chats: OpenChats,
 ) -> ForgeProxy {
     let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
     let (stands, project, chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
@@ -2885,9 +2901,12 @@ fn owning_by_the_record(
             tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
         }))
         .with_standing(Arc::new(move |head| {
-            stands.standing(&project, &chat, head).standing
+            stands.standing(&project, &chat, head, &open_chats())
         }))
 }
+
+/// The chats of a route's project that are open now, asked at each merge ([`HeldSinks::open_chats`]).
+type OpenChats = Arc<dyn Fn() -> Vec<purlis_core::reopen::Chat> + Send + Sync>;
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each
 /// is one line in the chat's enforcement log, which Settings › Project › Policy counts under

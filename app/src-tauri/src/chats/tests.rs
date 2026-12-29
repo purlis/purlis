@@ -7450,6 +7450,7 @@ fn left_running_in(plane: &std::path::Path, chat: Chat) -> Record {
                 run: Some(OLD_RUN.to_owned()),
                 resumed_from: None,
                 root: None,
+                copied_from: Vec::new(),
             },
             cwd: Some(plane.to_path_buf()),
             ..chat
@@ -8064,6 +8065,7 @@ fn a_chat_put_back_after_a_relaunch_keeps_its_id_and_begins_a_reopen_run() {
         run: Some(OLD_RUN.to_owned()),
         resumed_from: None,
         root: None,
+        copied_from: Vec::new(),
     };
 
     let open = chats.put_back_here(
