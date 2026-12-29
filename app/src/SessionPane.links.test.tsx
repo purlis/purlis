@@ -486,6 +486,13 @@ describe("a link's tooltip, dismissed", () => {
     await tipUp();
   });
 
+  it("never comes for a press made before its delay ran out (#10826)", async () => {
+    const { drawn } = await hovered();
+    fireEvent.pointerDown(drawn, over(8, 0));
+    await act(() => new Promise((settle) => setTimeout(settle, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("goes as the terminal scrolls its link away (#10927)", async () => {
     const { term } = await hovered();
     await tipUp();

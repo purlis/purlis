@@ -1188,7 +1188,8 @@ item families (`purlis/tooltip-family`, an error). A frame's `title` is its name
 - **A press and a scroll take it down too** (#10927), whoever draws it: a press on its target, and a
   scroll that moves it. A row's, a cell's, a menu row's and a pane link's hear Esc, the press and the
   scroll in one place, `AnchoredTooltip`, which tells its drawer (`onDismiss`); none listens for its
-  own. It comes back once the pointer rests there again.
+  own. It comes back once the pointer rests there again. A press before it is up keeps it from
+  coming (#10826, `onTooltipRest`): it would stand over the menu the press opened.
 - **A tooltip the keyboard opened takes no pointer** (`data-pointer` is the pointer's), so it never
   stands between the pointer and what is under it. One the pointer opened takes it, in the title
   bar too, where it is a drag region of its own: a press on it moves the window as the bar does.

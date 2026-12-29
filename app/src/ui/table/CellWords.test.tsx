@@ -289,6 +289,17 @@ describe("a table of controls whose columns chose (#3671)", () => {
     await waitFor(() => expect(shownTip()).not.toBeNull(), { timeout: 2000 });
   });
 
+  it("shows none for a press made before its delay ran out (#10826)", async () => {
+    cutWords(true);
+    render(<StudioSkills />);
+    const table = screen.getByRole("table", { name: "Studio skills" });
+    const chat = wordsOf(within(table).getAllByRole("cell")[2]) as HTMLElement;
+    fireEvent.pointerEnter(chat, { pointerType: "mouse" });
+    fireEvent.pointerDown(chat, { pointerType: "mouse" });
+    await act(() => new Promise((done) => setTimeout(done, 700)));
+    expect(shownTip()).toBeNull();
+  });
+
   it("takes its tooltip down when a scroll moves its cell (#10927)", async () => {
     const { chat, table } = await rested();
     vi.spyOn(chat, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -40, 120, 20));

@@ -37,7 +37,7 @@ import {
   type ReactNode,
 } from "react";
 import { useFocusRing } from "react-aria";
-import { AnchoredTooltip, TOOLTIP_CLOSE_DELAY, TOOLTIP_DELAY } from "../tooltip/Tooltip";
+import { AnchoredTooltip, onTooltipRest, TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
 import { useWindowLeft } from "../windowLeft";
 import { drawnCut } from "../drawnCut";
 
@@ -222,11 +222,12 @@ function Chosen({
   const { focusProps, isFocusVisible } = useFocusRing();
   const [pointed, setPointed] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const soon = useRef(0);
+  // What ends the pointer's wait on the words, while it waits.
+  const soon = useRef(() => {});
   const leaving = useRef(0);
   useEffect(
     () => () => {
-      window.clearTimeout(soon.current);
+      soon.current();
       window.clearTimeout(leaving.current);
     },
     [],
@@ -234,21 +235,21 @@ function Chosen({
   const onPointerEnter = useCallback((event: React.PointerEvent) => {
     if (event.pointerType === "touch") return;
     window.clearTimeout(leaving.current);
-    window.clearTimeout(soon.current);
-    soon.current = window.setTimeout(() => {
+    soon.current();
+    soon.current = onTooltipRest(() => {
       setDismissed(false);
       setPointed(true);
-    }, TOOLTIP_DELAY);
+    });
   }, []);
   const onPointerLeave = useCallback(() => {
-    window.clearTimeout(soon.current);
+    soon.current();
     // Time for the pointer to cross onto the tooltip, which keeps it (WCAG 1.4.13, hoverable).
     leaving.current = window.setTimeout(() => setPointed(false), TOOLTIP_CLOSE_DELAY);
   }, []);
   const onTip = useCallback(() => window.clearTimeout(leaving.current), []);
   /** The pointer's tooltip goes at once. */
   const gone = useCallback(() => {
-    window.clearTimeout(soon.current);
+    soon.current();
     window.clearTimeout(leaving.current);
     setPointed(false);
   }, []);

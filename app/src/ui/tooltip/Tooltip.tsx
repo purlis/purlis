@@ -170,6 +170,25 @@ function onTooltipPress(dismiss: () => void): () => void {
   };
 }
 
+/**
+ * **The pointer has come to rest on a target**: `open` is called once it has stayed for the
+ * window's delay, unless what this hands back is called first (the pointer left), or **a press
+ * comes first** (#10826): the person has acted, and a tooltip that came up after it would stand
+ * over the menu the press opened, and take its Esc.
+ */
+export function onTooltipRest(open: () => void): () => void {
+  const end = () => {
+    window.clearTimeout(waiting);
+    letGo();
+  };
+  const letGo = onTooltipPress(end);
+  const waiting = window.setTimeout(() => {
+    letGo();
+    open();
+  }, TOOLTIP_DELAY);
+  return end;
+}
+
 /** The elements that take the keyboard of their own. */
 const NATIVELY_FOCUSED = new Set(["button", "a", "input", "select", "textarea", "summary"]);
 

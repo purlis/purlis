@@ -12,6 +12,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
+import { TOOLTIP_DELAY } from "../tooltip/Tooltip";
 import { drawnWith } from "../../cascade.testkit";
 import { List } from "./List";
 import { ListCardRow } from "./CardRow";
@@ -67,6 +68,22 @@ function Skills() {
 }
 
 const row = (name: string) => screen.getByRole("row", { name });
+
+describe("a card's menu opened by the pointer before its tooltip came (#10826)", () => {
+  it("has no tooltip come up over it, and closes on one Escape", async () => {
+    render(<Skills />);
+    await userEvent.click(
+      within(row("grilling")).getByRole("button", { name: "More for grilling" }),
+    );
+    await screen.findByRole("menu", { name: "grilling" });
+    // Past the delay the pointer's coming onto the row began.
+    await act(() => new Promise((done) => setTimeout(done, TOOLTIP_DELAY + 200)));
+    expect(screen.getByRole("menu", { name: "grilling" })).toBeInTheDocument();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+});
 
 describe("a card row", () => {
   it("is the list family's root in its card variant, its lines its parts", () => {
