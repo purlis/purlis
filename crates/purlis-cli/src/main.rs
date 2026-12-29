@@ -5396,7 +5396,7 @@ fn pool_sign_in(
     });
     sign_in::terminal::follow_while(&driving, &lines, &mut ThisTerminal, name, pool, &|| {
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         Ok(())
     })
@@ -5413,7 +5413,7 @@ fn pool_profile(
 ) -> Result<purlis_core::profilestore::MachineProfile, String> {
     use purlis_core::profilestore::{self, sign_in};
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+        return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
     }
     let record = profilestore::list(config)?
         .into_iter()
@@ -5514,7 +5514,7 @@ fn pool_sign_in_in_terminal(
                 .map_err(|why| not_asked(pool, name, &why))
         })?;
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         let login = docker.checked_sign_in(&runner.made, &engine, name, provider, typed)?;
         if let Some(running) = &running {

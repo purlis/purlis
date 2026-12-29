@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use purlis_core::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, CiObject, CiRef, Credential, CredentialError, CredentialRequest,
     CredentialSource, ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef,
@@ -236,6 +237,22 @@ pub struct Scene {
     pub asked: Arc<AtomicUsize>,
 }
 
+/// The lasting id of the chat whose *ready* the tests' carried merges go on (#10660).
+pub const VOUCHER: &str = "01JB0000000000000000000009";
+
+/// A record that says the chat pushed the head being merged itself, at `tip`, and that a *ready*
+/// counts for it: all a merge needs to be carried.
+pub fn own_and_vouched(
+    tip: &str,
+) -> impl Fn(&purlis_core::forge::createdbranches::HeadToMerge<'_>) -> AtMerge + Send + Sync + use<>
+{
+    let own = Standing::Own(OwnedTip {
+        tip: tip.to_owned(),
+        fast_forward_only: false,
+    });
+    move |_| AtMerge::vouched_by(own.clone(), VOUCHER)
+}
+
 /// How a request presents its credential.
 pub enum Auth<'a> {
     None,
@@ -369,6 +386,7 @@ impl Scene {
                 .with_own_branches(&[("work", &"1".repeat(40)), KEPT]),
             AllowedRepo::new(Kind::GitLab, GITLAB_SELF, 8443, "grp/sub/proj", "main")
                 .unwrap()
+                .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(43))
                 .with_own_branches(&[("work", &"1".repeat(40)), KEPT]),
         ];
         if ghes {

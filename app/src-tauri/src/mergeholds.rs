@@ -65,7 +65,7 @@ use purlis_core::askoutcome::{Answer as Told, PutAwayBy};
 use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
-use purlis_core::forge::proxy::MergeWaits;
+use purlis_core::forge::proxy::{MergeHeldBy, MergeWaits};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
@@ -73,6 +73,7 @@ use purlis_core::mergehold::{
     Recorded, Refreshed, Repo, Request, Reread, Seen, TheLock, Watched,
 };
 use purlis_core::mergequeued::{self, Queued};
+use purlis_core::opening::phase;
 
 use crate::asking::{MergeShown, RulesetShown};
 
@@ -1065,13 +1066,19 @@ impl Project for Held {
             .0
             .to_ascii_lowercase();
         let at = at.clone();
+        // As a merge judges it, by the chats the window has open and not their record on disk,
+        // which is written behind it (#10660).
+        let open = match judging {
+            Judging::AHookMayWait => Vec::new(),
+            Judging::OffTheHook => self.chats().record().chats,
+        };
         mergehold::recorded::in_time(
             move || {
                 let project = purlis_core::scaffold::planefile::id_to_hold_by(&root).ok();
                 let project = project.as_deref();
                 let judge = crate::forgeroute::prod::ConfirmedRecorded::new(config_root.clone());
                 let judged = |head: &purlis_core::forge::createdbranches::HeadToMerge<'_>| {
-                    judge.vouched_now(&root, project, head)
+                    judge.vouched_now(&root, &open, project, head)
                 };
                 let judged: Option<Judge<'_>> = match judging {
                     Judging::AHookMayWait => None,
@@ -1255,9 +1262,9 @@ pub fn asked(held: &Weak<Held>, ask: &MergeAsk) -> Answer {
 /// **The forge route held a merge** and hands its request over, as [`asked`] does for a hook.
 /// No hook waits on it (the chat's own request does), so the forge is read for as long as a
 /// cold read takes ([`mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`], #9317). `why` is the
-/// rule that held it, where one did, in the sentence the chat is told (#10656): **the route's to
-/// say, never the ask's**, whose line a chat's own hook may write.
-pub fn handed(held: &Weak<Held>, ask: &MergeAsk, why: Option<&str>) -> Answer {
+/// rule that held it, where one did (#10656): **the route's to say, never the ask's**, whose line a
+/// chat's own hook may write.
+pub fn handed(held: &Weak<Held>, ask: &MergeAsk, why: Option<&MergeHeldBy>) -> Answer {
     asked_within(
         held,
         ask,
@@ -1302,7 +1309,7 @@ fn asked_within(
     held: &Weak<Held>,
     ask: &MergeAsk,
     within: std::time::Duration,
-    why: Option<&str>,
+    why: Option<&MergeHeldBy>,
 ) -> Answer {
     let answered = match held.upgrade() {
         Some(project) => answer_within(project.as_ref(), ask, within, why),
@@ -1693,7 +1700,7 @@ pub(crate) fn answer_within(
     project: &dyn Project,
     ask: &MergeAsk,
     within: std::time::Duration,
-    why: Option<&str>,
+    why: Option<&MergeHeldBy>,
 ) -> Answer {
     match raise(project, ask, within, why) {
         Ok(said) => Answer::MergeHeld { said },
@@ -1713,7 +1720,7 @@ fn raise(
     project: &dyn Project,
     ask: &MergeAsk,
     within: std::time::Duration,
-    why: Option<&str>,
+    why: Option<&MergeHeldBy>,
 ) -> Result<String, String> {
     let chat = ask.chat;
     if !project.is_open(chat) {
@@ -1809,7 +1816,7 @@ fn raise(
         chat,
         &key,
         Recorded {
-            reason: why.map(str::to_owned),
+            reason: why.cloned(),
             ..said
         },
     );
@@ -1867,11 +1874,13 @@ pub async fn reread_held_merge(
     head: String,
 ) -> Result<MergeReread, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        reread_shown(&*held, session, &repo, number, &head)
-    })
+    let by_phase = crate::ByPhase::of("rereadHeldMerge", &held);
+    crate::answer(
+        "reread_held_merge",
+        "reading the request again",
+        move || by_phase.time(|| reread_shown(&*held, session, &repo, number, &head)),
+    )
     .await
-    .map_err(|why| why.to_string())?
 }
 
 /// [`reread`] of chat `session`'s ask in `project`, as the window is told it.
@@ -2026,12 +2035,14 @@ fn reread_as(
     let holds = project.holds();
     let (was, on) = waiting(holds, session, repo, number, head).map_err(Unread::Said)?;
     let ask_the_forge = || {
-        project.read(
-            &on,
-            u64::from(number),
-            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
-            TheLock::Read,
-        )
+        phase("reading the request again", || {
+            project.read(
+                &on,
+                u64::from(number),
+                mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+                TheLock::Read,
+            )
+        })
     };
     let mut read = ask_the_forge().map_err(|why| {
         Unread::Said(format!(
@@ -2130,19 +2141,21 @@ pub async fn merge_held_request(
     digest: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        pressed(
-            &held,
-            session,
-            &repo,
-            number,
-            &head,
-            ruleset.into(),
-            &digest,
-        )
+    let by_phase = crate::ByPhase::of("mergeHeldRequest", &held);
+    crate::answer("merge_held_request", "the merge", move || {
+        by_phase.time(|| {
+            pressed(
+                &held,
+                session,
+                &repo,
+                number,
+                &head,
+                ruleset.into(),
+                &digest,
+            )
+        })
     })
     .await
-    .map_err(|why| why.to_string())?
 }
 
 /// The person pressed Merge on chat `session`'s ask for request `number` of `repo` at `head`,
@@ -2432,7 +2445,8 @@ fn told_queued(
 }
 
 /// **The forge a press reaches, telling `marked` before the first question it asks**: by then
-/// the ask is marked as being performed, so the window draws it so (#9156).
+/// the ask is marked as being performed, so the window draws it so (#9156). Each step is timed
+/// as a phase of the press (#10977).
 struct Marked<'a> {
     forge: ByForge<'a>,
     marked: &'a dyn Fn(),
@@ -2443,7 +2457,7 @@ struct Marked<'a> {
 impl mergehold::MergeForge for Marked<'_> {
     fn at(&self, key: &MergeKey) -> Result<mergehold::At, String> {
         (self.marked)();
-        self.forge.at(key)
+        phase("reading where it stands", || self.forge.at(key))
     }
 
     fn merge_at(&self, key: &MergeKey, squash: bool) -> Result<mergehold::Merged, String> {
@@ -2460,7 +2474,7 @@ impl mergehold::MergeForge for Marked<'_> {
         squash: bool,
         act: mergehold::LandAs,
     ) -> Result<mergehold::Merged, mergehold::NotMerged> {
-        let landed = self.forge.land(key, squash, act);
+        let landed = phase("landing it", || self.forge.land(key, squash, act));
         if matches!(landed, Ok(mergehold::Merged::Queued { .. })) {
             (self.queued)();
         }
@@ -2610,7 +2624,9 @@ fn press(
     };
     match merged {
         mergehold::Merged::Now => plain(Told::Merged {
-            commit: merge_commit_of(backend.as_ref(), &on.path, key.number),
+            commit: phase("reading its merge commit", || {
+                merge_commit_of(backend.as_ref(), &on.path, key.number)
+            }),
             base: asked,
             by_queue: false,
         }),

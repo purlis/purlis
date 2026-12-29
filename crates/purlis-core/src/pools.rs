@@ -4071,7 +4071,7 @@ pub fn cluster_runner_still_yours(
         return Err(changed());
     }
     if crate::runnertaint::pool_ran_unsandboxed(config_root, cluster.name()) {
-        return Err(crate::runnertaint::sent_nothing_on(name));
+        return Err(crate::runnertaint::sent_nothing_on(config_root, name));
     }
     Ok((cluster, kept))
 }

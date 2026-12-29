@@ -1776,6 +1776,8 @@ fn what_the_operator_edited() -> Option<String> {
 pub struct Reports {
     /// What the turn is told.
     pub handed: Vec<purlis_core::handback::Handback>,
+    /// The app said that they are not this chat's to read, so they wait.
+    pub are_refused: bool,
     folder: String,
     names: Vec<String>,
 }
@@ -1844,39 +1846,80 @@ fn is_the_app_s(said: Option<Option<&std::io::Result<Answer>>>) -> bool {
 /// itself. Inside the chat's sandbox (a harness whose hooks run in it: Codex, opencode, a chat
 /// purlis wraps whole) that key is denied (#7178): nothing is handed, and the reports wait for
 /// a turn the app answers.
+///
+/// **So does a report kept for a workspace, for a chat of the app's**: the app notes whose words that
+/// chat is handed before it is (ADR 0138). One left for the chat itself was noted as it was left, or
+/// is as the home that left it says so.
 pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) -> Reports {
+    handbacks_the_app_says(root, whose, |folder, names| What::OwnHandbacks {
+        folder,
+        names,
+    })
+}
+
+/// **The reports kept for `place` that this chat's start was not handed**, as its app did not answer
+/// that in time: asked again at each later turn ([`What::LateHandbacks`]), and handed as
+/// [`handbacks`] does. None in a chat no app started, whose start reads them itself.
+pub fn late_handbacks(root: &std::path::Path, place: &purlis_core::active::Place) -> Reports {
+    let whose = purlis_core::handback::For::Place(place);
+    if !waits_for_the_app(whose) {
+        return Reports::default();
+    }
+    handbacks_the_app_says(root, whose, |folder, names| What::LateHandbacks {
+        folder,
+        names,
+    })
+}
+
+/// [`handbacks`], where `asks` is what the app is asked of the files in a folder.
+fn handbacks_the_app_says(
+    root: &std::path::Path,
+    whose: purlis_core::handback::For<'_>,
+    asks: impl Fn(String, Vec<String>) -> What,
+) -> Reports {
     let waiting = purlis_core::handback::waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Reports::default();
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
-    let what = What::OwnHandbacks {
-        folder: folder.clone(),
-        names: names.clone(),
-    };
-    let by_the_app = crate::hookwait::asked(move || {
+    let what = asks(folder.clone(), names.clone());
+    let (by_the_app, are_refused) = crate::hookwait::asked(move || {
         let (mut asking, chat) = the_app()?;
         let asked = Ask::Task(Box::new(Asked { chat, what }));
         match asking.ask(&asked, A_HOOK_WAITS) {
             Ok(Answer::Task(answered)) => match *answered {
-                Answered::Took { taken } => Some(taken),
+                Answered::Took { taken } => Some((Some(taken), false)),
                 _ => None,
             },
+            Ok(Answer::No { why }) => Some((None, why == purlis_core::handback::NOT_ITS_PLACE)),
             _ => None,
         }
     })
     .answer()
-    .flatten();
+    .flatten()
+    .unwrap_or_default();
     let judged = match by_the_app {
         Some(judged) => judged,
-        None if purlis_core::sandbox::writes_are_sandboxed() => return Reports::default(),
+        None if purlis_core::sandbox::writes_are_sandboxed() || waits_for_the_app(whose) => {
+            return Reports {
+                are_refused,
+                ..Reports::default()
+            };
+        }
         None => purlis_core::handback::own_waiting(root, &folder, &names),
     };
     Reports {
         handed: judged.handed(&waiting),
+        are_refused: false,
         folder,
         names: judged.taken,
     }
+}
+
+/// Whether the reports waiting for `whose` are handed over only as the app says so: those kept for a
+/// place, to a chat an app started.
+fn waits_for_the_app(whose: purlis_core::handback::For<'_>) -> bool {
+    matches!(whose, purlis_core::handback::For::Place(_)) && crate::handoff::names_an_app()
 }
 
 /// The messages waiting that this turn is handed ([`messages`]), and the means of taking them

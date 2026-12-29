@@ -501,6 +501,8 @@ impl Folder {
 pub struct Link {
     pub from: Folder,
     pub into: Folder,
+    /// Where it points, resolved: what a clearing of `into`'s build outputs keeps (R-239).
+    pub target: PathBuf,
 }
 
 /// The branch folders of a workspace, of every repo, as git lists them.
@@ -656,6 +658,7 @@ pub(crate) fn linked(
                 found.push(Link {
                     from: from.clone(),
                     into: into.clone(),
+                    target: target.clone(),
                 });
             }
         }
@@ -664,7 +667,7 @@ pub(crate) fn linked(
         unread.sort();
         return Err(std::mem::take(unread));
     }
-    found.sort_by(|a, b| (&a.from, &a.into).cmp(&(&b.from, &b.into)));
+    found.sort_by(|a, b| (&a.from, &a.into, &a.target).cmp(&(&b.from, &b.into, &b.target)));
     found.dedup();
     Ok(found)
 }

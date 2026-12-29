@@ -15,7 +15,13 @@ import {
 import { join, relative } from "node:path";
 import { pressGrant } from "../acting.js";
 import { endEveryChat, pressAndStart } from "../opening.js";
-import { RUNS_A_SECRET, SECRET_KEY, SECRET_RAN, SECRET_VAULT } from "../harness.js";
+import {
+  RUNS_A_SECRET,
+  SECRET_KEY,
+  SECRET_RAN,
+  SECRET_VAULT,
+  removeSecretVaultFile,
+} from "../harness.js";
 
 /**
  * **#5227's steps, in the built app** (#5246, spec #5235, ADR 0112): a sandboxed persona chat
@@ -161,11 +167,7 @@ describe("a run that needs a secret (#5227)", function () {
     const local = join(plane, ".charter", "vaults.json");
     if (registry === null) rmSync(local, { force: true });
     else writeFileSync(local, registry, { mode: 0o600 });
-    // The vault's file and the rotation record beside it.
-    const kept = join(plane, ".charter", "vaults");
-    if (existsSync(kept))
-      for (const name of readdirSync(kept))
-        if (name.startsWith(`${SECRET_VAULT}-e2e.json`)) rmSync(join(kept, name), { force: true });
+    removeSecretVaultFile(plane);
     rmSync(join(plane, "e2e-pages"), { recursive: true, force: true });
   });
 

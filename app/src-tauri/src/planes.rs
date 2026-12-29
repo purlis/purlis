@@ -33,6 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
+use purlis_core::usagedata::{Fact, Milestone};
 use purlis_session_protocol::session::Whose;
 
 use crate::chats::Chats;
@@ -429,6 +430,19 @@ pub(crate) mod tests_pause {
         hold(&LOOKING, root)
     }
 
+    /// The gates before the lock a look closes one waiting task under.
+    static CLOSING: Gates = Mutex::new(Vec::new());
+
+    /// The next look at waiting tasks in the project at `root` waits, all of it decided and its
+    /// first close not made yet, until the answer is opened (#10653).
+    pub(crate) fn hold_a_look_before_it_closes(root: &Path) -> Arc<Gate> {
+        hold(&CLOSING, root)
+    }
+
+    pub(crate) fn before_a_look_closes(root: &Path) {
+        wait_once(&CLOSING, root);
+    }
+
     pub(crate) fn before_a_close_decides(root: &Path) {
         wait_once(&DECIDING, root);
     }
@@ -474,6 +488,8 @@ pub(crate) mod tests_pause {
 pub struct Held {
     id: PlaneId,
     root: PathBuf,
+    /// Told each fact of Usage data as it happens in this plane (#10710).
+    usage_data: purlis_core::usagedata::Teller,
     /// How putting its record back stands: what a Retry does next ([`Planes::retry_project`]).
     put_back: Mutex<PutBack>,
     hooks: Hooks,
@@ -549,6 +565,8 @@ pub struct Held {
     persona_later: crate::asking::PersonaLater,
     /// Told each Update a task's question makes (#4556, #4557).
     question_updates: crate::dispatched::UpdateTeller,
+    /// Whether such an Update can be kept now (#10662).
+    updates_kept: crate::dispatched::UpdateProbe,
     /// The Asks that wait on the person to take a chat's browser over (#2015).
     needs_you: crate::browserneedsyou::NeedsYou,
     /// How many brokered writes each chat has made lately (#1333).
@@ -872,6 +890,11 @@ impl Held {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// [`Planes::tell_usage_data`], of what happened in this plane.
+    pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
+        (self.usage_data)(Fact::milestone(milestone));
     }
 
     /// This machine's store, as the app resolved it at startup, or `None` on a machine that
@@ -1519,9 +1542,15 @@ impl Held {
         });
     }
 
-    /// Keeps an Update a task's question (#4556, #4557) or a pressed merge (#9463) made.
-    pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) {
-        (self.question_updates)(self.root(), update);
+    /// Keeps an Update a task's question (#4556, #4557) or a merge (#9463, #10662) made: whether
+    /// it is kept.
+    pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) -> bool {
+        (self.question_updates)(self.root(), update)
+    }
+
+    /// Whether an Update of this project can be kept now (#10662).
+    pub fn can_keep_updates(&self) -> bool {
+        (self.updates_kept)(self.root())
     }
 
     /// Tells the window task `session`'s quiet note (#1981): `said`, or none where it came
@@ -2278,13 +2307,15 @@ impl Held {
     /// is let go (`crate::stopping::carry_pending`): ending the next chat takes that lock.
     ///
     /// **And first, what each close under that hold left to do to files** ([`AfterClose`],
-    /// #8558), in the order the chats closed.
+    /// #8558), in the order the chats closed, and to the dispatch records of the tasks that waited
+    /// on their requests ([`crate::waitback::write_told`]).
     pub(crate) fn stops_carry_on(&self) {
         let mut ended = Vec::new();
         for mut after in self.stopping.closed_since() {
             ended.extend(after.ended.take());
             self.closed_after(after);
         }
+        crate::waitback::write_told(self);
         crate::waitends::chats_ended(self, ended);
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::stopping::carry_pending(&me);
@@ -4637,6 +4668,8 @@ pub struct Planes {
     quiet: crate::silence::Teller,
     /// Told each Update a task's question makes (#4556, #4557).
     question_updates: crate::dispatched::UpdateTeller,
+    /// Whether such an Update can be kept now (#10662).
+    updates_kept: crate::dispatched::UpdateProbe,
     /// Told a plane's permission asks each time they change (HP-6).
     asks: crate::asking::Teller,
     /// The launch's question and its answer — see [`Relaunching`].
@@ -5115,7 +5148,8 @@ impl Planes {
             stops: Arc::new(|_| {}),
             activity: Arc::new(|_| {}),
             quiet: Arc::new(|_| {}),
-            question_updates: Arc::new(|_, _| {}),
+            question_updates: Arc::new(|_, _| false),
+            updates_kept: Arc::new(|_| false),
             asks: Arc::new(|_| {}),
             relaunching: Mutex::new(Relaunching::default()),
             hosting: no_host_yet(),
@@ -5561,6 +5595,12 @@ impl Planes {
         self
     }
 
+    /// Usage data's `milestone` happened just now (#10710). Told each time: whether it was this
+    /// machine's first is the listener's to know.
+    pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
+        (self.usage_data)(Fact::milestone(milestone));
+    }
+
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many
     /// of its chats came back, or failed, with why none was put back.
     pub fn telling_project_ready(mut self, ready: crate::projectready::Teller) -> Self {
@@ -5585,6 +5625,13 @@ impl Planes {
     /// Who is told each Update a task's question makes (#4556, #4557).
     pub fn telling_question_updates(mut self, told: crate::dispatched::UpdateTeller) -> Self {
         self.question_updates = told;
+        self
+    }
+
+    /// Asks `kept` whether an Update can be kept, before a merge goes without the person (#10662).
+    /// Until this is set none can, and every such merge waits for the person.
+    pub fn asking_whether_updates_are_kept(mut self, kept: crate::dispatched::UpdateProbe) -> Self {
+        self.updates_kept = kept;
         self
     }
 
@@ -6037,7 +6084,9 @@ impl Planes {
                     held.chats().heard_model(report, now.as_deref());
                     // And whether that was it answering, for Usage data (#10706): the same
                     // report, its own harness's alone.
-                    crate::usagedata::heard(&usage_data, report, now.as_deref());
+                    if held.chats().is_a_persons(report.chat) {
+                        crate::usagedata::heard(&usage_data, report, now.as_deref());
+                    }
                     // And the folder it works in now, where a relative path in its pane starts
                     // (#6367): the same report, its own harness's alone.
                     held.chats().heard_folder(report, now.as_deref());
@@ -6749,6 +6798,7 @@ impl Planes {
             return id;
         }
         open.insert(id.clone(), Arc::clone(&held));
+        self.tell_usage_data(Milestone::FirstProjectOpened);
         // A project opened: its chats go on their clocks at the gate's next read (SC-4g, #7636).
         self.hibernate_gate.poke();
         id
@@ -7538,6 +7588,10 @@ impl Planes {
         }));
         chats.on_device(device);
         chats.keeping_pools_in(self.pools_in.clone());
+        chats.when_an_agent_has_started(Box::new({
+            let told = Arc::clone(&self.usage_data);
+            move || told(Fact::milestone(Milestone::FirstChatStarted))
+        }));
         // Each run a start begins goes into the host's event log, before the chat's program
         // can send its first hook line (ADR 0066, #834): a chat put back after a relaunch
         // carries on under its id, and its first event is `run.started {cause: reopen}`.
@@ -8268,6 +8322,7 @@ impl Planes {
         Held {
             id,
             root,
+            usage_data: Arc::clone(&self.usage_data),
             put_back: Mutex::new(PutBack::NotAsked),
             hooks,
             tell: Arc::clone(&tell),
@@ -8310,6 +8365,7 @@ impl Planes {
             vault_refused: Arc::clone(&self.vault_refused),
             quiet: Arc::clone(&self.quiet),
             question_updates: Arc::clone(&self.question_updates),
+            updates_kept: Arc::clone(&self.updates_kept),
             needs_you,
             brokered: purlis_core::brokered::Rate::default(),
             vault_refusals: crate::vaultroute::Refusals::default(),

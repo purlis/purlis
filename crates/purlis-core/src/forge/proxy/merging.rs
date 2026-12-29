@@ -7,7 +7,9 @@
 //! its decision. Every sentence here is about merging along the lineage and nothing else, so
 //! `tools/merge-lineage-words.test.mjs` reads the whole file for its vocabulary.
 
-use crate::forge::createdbranches::NotOwned;
+use crate::forge::createdbranches::{AtMerge, NotOwned};
+use crate::forge::mergeending::quoted;
+use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 
 /// **What the decision on a merge came to**, under `guards.merge` = `log` or `off`.
 ///
@@ -17,11 +19,12 @@ use crate::forge::createdbranches::NotOwned;
 /// 1. the pin and the request's own shape: [`Self::Refused`], and nobody is asked;
 /// 2. whose the head is, and how the chat stands to them: [`Self::Held`];
 /// 3. every other hold, the base's among them: [`Self::Held`];
-/// 4. the vouch, last: [`Self::Refused`].
+/// 4. the vouch, last (#10660): [`Self::Refused`], but for the two that ask the person, a record of
+///    vouches that can't be read and a head none above its chat can vouch for (#10661).
 ///
 /// No hold follows the vouch, so a refusal for want of one has no later hold to name. **A
 /// condition ever placed after it must be named in that refusal**, or a chat vouches and is then
-/// held for a reason purlis already knew. The third and fourth steps have no condition yet.
+/// held for a reason purlis already knew. The third step has no condition yet.
 ///
 /// **A merge whose line the enforcement log does not take is held after all of them** (#10657):
 /// the line is written as the merge is sent, so only one that is about to go has one. No vouch
@@ -36,9 +39,10 @@ pub enum Merging {
         request: u64,
         /// The commit it is pinned to, in lower case.
         head: String,
-        /// The lasting id of the chat whose vouch it is carried on. `None`: no merge needs one
-        /// yet.
-        voucher: Option<String>,
+        /// The lasting id of the chat whose vouch it is carried on.
+        voucher: String,
+        /// The lasting id of the chat that pushed the head, as the record has it: only told.
+        pushed_by: Option<String>,
     },
     /// The person is asked.
     Held(MergeHeldBy),
@@ -65,18 +69,27 @@ pub enum MergeHeldBy {
     MovedSince,
     /// The record gives the chat no tip on the head of `request`, and why, where that is known.
     NotOwned { why: Option<NotOwned>, request: u64 },
+    /// The record of vouches is there and can't be read, so whether one stands can't be told.
+    VouchesUnread(Unread),
+    /// The chat pushed the head of `request` and the person started the chat, so no chat above it
+    /// can vouch: the one merge with no vouch that asks the person (#10661).
+    NoneAbove { request: u64 },
     /// The chat's enforcement log has no room for the merge's line and its ending (#10657).
     LogFull,
     /// The merge's line could not be written to the enforcement log at `log`, in the project.
     LogUnwritten { log: String },
+    /// This machine's Inbox can't keep the merge's Update (#10662).
+    UpdateUnkept,
 }
 
 // The number the sentence of `LogFull` says.
 const _: () = assert!(crate::enforcement::MOST_LINES == 10_000);
 
 impl MergeHeldBy {
-    /// The sentence the 403 ends with, and the person's row begins with. Only a rule about deleting the head speaks of that.
-    pub(super) fn said(&self) -> String {
+    /// The sentence the 403 ends with, and the person's row begins with, but for
+    /// [`Self::NoneAbove`], which the row says in words of its own
+    /// ([`crate::mergehold::Waits::reason`]). Only a rule about deleting the head speaks of that.
+    pub fn said(&self) -> String {
         const MAY_DELETE: &str = "the forge may delete the head once merged, and ";
         let deleting = |deletes: bool| if deletes { MAY_DELETE } else { "" };
         let why = match self {
@@ -98,6 +111,17 @@ impl MergeHeldBy {
             ),
             Self::MovedSince => MOVED_SINCE.to_owned(),
             Self::NotOwned { why, request } => not_owned(why.as_ref(), *request),
+            Self::VouchesUnread(Unread { path, line }) => format!(
+                "purlis can't read {}{}. Merges that need a vouch are held",
+                inert(&path.display().to_string()),
+                line.map(|line| format!(" (line {line})"))
+                    .unwrap_or_default()
+            ),
+            Self::NoneAbove { request } => format!(
+                "this chat pushed the head of request {request}, and no chat started it, so none \
+                 of its own can vouch. A chat in another lineage can, or the merge waits for the \
+                 press in Asks. If purlis restarts, send the merge again"
+            ),
             Self::LogFull => "this chat's enforcement log is full (10,000 lines), so the person \
                               merges from here"
                 .to_owned(),
@@ -105,6 +129,9 @@ impl MergeHeldBy {
                 "purlis can't write its enforcement log (`{log}`), so it carries no merge without \
                  the person"
             ),
+            Self::UpdateUnkept => "purlis can't write this machine's Inbox updates, so it carries \
+                                   no merge without the person"
+                .to_owned(),
         };
         format!("Held whatever `guards.merge` says: {why}.")
     }
@@ -135,27 +162,108 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
             chat_named(owner.as_deref(), "the chat that pushed the head")
         ),
         Some(NotOwned::NotCut { branch }) => {
-            format!("{} was not cut by a chat in this lineage", quoted(branch))
+            format!(
+                "{} was not cut by a chat in this lineage",
+                quoted(branch, LONGEST_NAME)
+            )
         }
         None => "this chat does not own the head at the forge's tip".to_owned(),
     }
 }
 
+/// Who can vouch, where the merging chat can't and purlis names no one chat that can.
+const WHO_CAN: &str = "A chat above the one that pushed it can, or a chat in another lineage.";
+
+/// **What a merge comes to by its vouch**, the last condition (#10660), once nothing else holds or
+/// refuses it: `Ok` with the lasting id of the chat it is carried on the word of. `repo` is the
+/// request's, as the forge names it, and `sha` the head it is pinned to.
+pub(super) fn by_its_vouch(
+    at: AtMerge,
+    request: u64,
+    repo: &str,
+    sha: &str,
+) -> Result<String, Merging> {
+    let now = short(sha);
+    // The way out ends with who can take it. A chat that can vouch is told so by the sentence.
+    let not_this_chat = match &at.who_can {
+        WhoCan::ThisChat | WhoCan::NoneAbove => String::new(),
+        WhoCan::NotItsPusher { asker } => format!(
+            " This chat pushed it, so it can't vouch. {}",
+            asker
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .map_or_else(
+                    || WHO_CAN.to_owned(),
+                    |name| format!("{} can.", quoted(name, LONGEST_NAME))
+                )
+        ),
+        WhoCan::Others => format!(" This chat can't vouch for it. {WHO_CAN}"),
+    };
+    let refused = match at.vouched {
+        Vouched::Ready(chat) => return Ok(chat),
+        Vouched::Unread(unread) => {
+            return Err(Merging::Held(MergeHeldBy::VouchesUnread(unread)));
+        }
+        // A chat's *not ready* is no want of a vouch: the person is not asked past it (#10661).
+        Vouched::NotReady(_) => {
+            let who = at
+                .not_ready_by
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .map_or_else(
+                    || "a chat purlis has no name for".to_owned(),
+                    |name| format!("the chat {}", quoted(name, LONGEST_NAME)),
+                );
+            format!(
+                "Refused: {who} said not ready at `{now}`, and no other chat's ready changes \
+                 that. A new head can be pushed, or the person can merge it."
+            )
+        }
+        _ if at.who_can == WhoCan::NoneAbove => {
+            return Err(Merging::Held(MergeHeldBy::NoneAbove { request }));
+        }
+        Vouched::EarlierHead(was) => format!(
+            "Refused: the vouch is for an earlier head ({}, now `{now}`). Vouch for `{now}`, then \
+             merge again, pinned.{not_this_chat}",
+            inert(short(&was))
+        ),
+        Vouched::BaseChanged => format!(
+            "Refused: request {request}'s base changed since the vouch. Vouch again.{not_this_chat}"
+        ),
+        Vouched::Nobody => {
+            let next = match at.who_can {
+                WhoCan::ThisChat => {
+                    " This chat may vouch for it with `vouch`; then merge again, pinned.".to_owned()
+                }
+                _ => not_this_chat,
+            };
+            format!(
+                "Refused, and nobody was asked: request {request} of {} has no ready vouch at \
+                 `{now}`.{next}",
+                inert(repo)
+            )
+        }
+    };
+    Err(Merging::Refused(refused))
+}
+
+/// The first 12 characters of `sha`, as every sentence shows one.
+fn short(sha: &str) -> &str {
+    sha.get(..12).unwrap_or(sha)
+}
+
 /// The chat named `name`, or `unnamed` where purlis has no name for it.
 pub(crate) fn chat_named(name: Option<&str>, unnamed: &str) -> String {
     name.filter(|name| !name.trim().is_empty())
-        .map_or_else(|| unnamed.to_owned(), quoted)
+        .map_or_else(|| unnamed.to_owned(), |name| quoted(name, LONGEST_NAME))
 }
 
-/// `name` in a sentence: another chat may have written it, so it stays on one line, inside its
-/// quotes, and no longer than a name is.
-fn quoted(name: &str) -> String {
-    const LONGEST: usize = 100;
-    let mut shown: String = name.chars().take(LONGEST).collect();
-    if shown.len() < name.len() {
-        shown.push('…');
-    }
-    let shown = purlis_unicode::marked(&shown, purlis_unicode::Breaks::Marked);
+/// The most characters of a name or a branch in a sentence: another chat may have written it.
+const LONGEST_NAME: usize = 100;
+
+/// `text` whole in a sentence, on one line and inside its quotes.
+fn inert(text: &str) -> String {
+    let shown = purlis_unicode::marked(text, purlis_unicode::Breaks::Marked);
     format!("`{}`", shown.replace('`', "'"))
 }
 

@@ -18,7 +18,7 @@
 use serde_json::Value;
 
 use super::policy::ChatPolicy;
-use super::{ChatId, Refusal};
+use super::{ChatId, MergeHeldBy, Refusal};
 use crate::heldact::Requested;
 
 /// Where a held act is asked: the app's [`crate::heldact::Handoff`], or a test's stand-in.
@@ -28,8 +28,13 @@ pub trait HeldSink: Send + Sync {
     fn ask(&self, chat: &ChatId, requested: &Requested) -> String;
 
     /// [`Self::ask`], of a merge a rule held though `guards.merge` lets merges through: `why` is
-    /// that rule in one sentence, which the person's row says too (#10656).
-    fn ask_held_by(&self, chat: &ChatId, requested: &Requested, _why: Option<&str>) -> String {
+    /// that rule, which the person's row says too (#10656).
+    fn ask_held_by(
+        &self,
+        chat: &ChatId,
+        requested: &Requested,
+        _why: Option<&MergeHeldBy>,
+    ) -> String {
         self.ask(chat, requested)
     }
 }

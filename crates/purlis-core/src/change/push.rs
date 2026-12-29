@@ -65,6 +65,7 @@ use crate::counts::counted;
 use crate::forge::pr::{Pr, Repo, State};
 use crate::forge::{self, Caller, ForgeBackend};
 use crate::names::{CHANGE_BLOCK_BEGIN, CHANGE_BLOCK_END};
+use crate::pressing::{On, waits};
 use crate::repocmd::Say;
 use crate::shown;
 use crate::tui::{self, Align};
@@ -797,7 +798,10 @@ fn planned(
     let mut failed = 0usize;
     let mut plans = Vec::new();
     for m in &record.members {
-        match plan(plane, ws, slug, &m.repo, &m.branch, route, say) {
+        let planned = waits(On::Git, "reading where it goes", || {
+            plan(plane, ws, slug, &m.repo, &m.branch, route, say)
+        });
+        match planned {
             Ok(p) => plans.push(p),
             Err(()) => failed += 1,
         }
@@ -907,7 +911,7 @@ fn pushing(
         })
         .collect();
     // Every member charter reached: where its request is, the request, and its forge.
-    let mut reached: BTreeMap<String, (Reached, Pr, Box<dyn ForgeBackend>)> = BTreeMap::new();
+    let mut reached: BTreeMap<String, (Reached, Pr, Box<dyn ForgeBackend>, On)> = BTreeMap::new();
     for (p, name) in plans.iter().zip(&names) {
         let named_row = tui::pad(name, w, Align::Left);
         if !pushed(p, say) {
@@ -915,7 +919,11 @@ fn pushing(
             continue;
         }
         let backend = backend_of(&p.on);
-        let found = match backend.by_head(&caller, &p.on.path, &p.branch) {
+        let forge = On::Forge(p.on.forge.kind);
+        let asked = waits(forge, "asking for its request", || {
+            backend.by_head(&caller, &p.on.path, &p.branch)
+        });
+        let found = match asked {
             Ok(found) => found,
             Err(why) => {
                 say(Say::Fail(
@@ -957,18 +965,15 @@ fn pushing(
                     continue;
                 };
                 let title = format!("{}: {}", cell(&record.change), cell(&p.repo));
-                match backend.open_or_update(
-                    &caller,
-                    &p.on.path,
-                    &p.branch,
-                    base,
-                    &title,
-                    &new_body(
-                        &record,
-                        &p.on.forge.host,
-                        closes.get(p.repo.as_str()).copied(),
-                    ),
-                ) {
+                let body = new_body(
+                    &record,
+                    &p.on.forge.host,
+                    closes.get(p.repo.as_str()).copied(),
+                );
+                let opened = waits(forge, "opening its request", || {
+                    backend.open_or_update(&caller, &p.on.path, &p.branch, base, &title, &body)
+                });
+                match opened {
                     Ok(opened) => (opened.pr, "opened", None),
                     Err(why) => {
                         say(Say::Fail(
@@ -1002,14 +1007,17 @@ fn pushing(
             host: p.on.forge.host.clone(),
             url: pr.url.clone(),
         };
-        reached.insert(p.repo.clone(), (at, pr, backend));
+        reached.insert(p.repo.clone(), (at, pr, backend, forge));
     }
 
-    let reached_at = |repo: &str| reached.get(repo).map(|(at, _, _)| at);
+    let reached_at = |repo: &str| reached.get(repo).map(|(at, ..)| at);
     let (mut written, mut current) = (0usize, 0usize);
-    for (repo, (at, pr, backend)) in &reached {
+    for (repo, (at, pr, backend, forge)) in &reached {
         let (path, sigil) = (&at.path, at.sigil);
-        let body = match backend.body(&caller, path, pr) {
+        let read = waits(*forge, "reading its description", || {
+            backend.body(&caller, path, pr)
+        });
+        let body = match read {
             Ok(body) => body,
             Err(why) => {
                 say(Say::Fail(
@@ -1054,7 +1062,10 @@ fn pushing(
             current += 1;
             continue;
         }
-        match backend.set_body(&caller, path, pr, &spliced) {
+        let wrote = waits(*forge, "writing its description", || {
+            backend.set_body(&caller, path, pr, &spliced)
+        });
+        match wrote {
             Ok(()) => written += 1,
             Err(why) => {
                 say(Say::Fail(
@@ -1122,19 +1133,25 @@ fn pushed(p: &Plan, say: &mut dyn FnMut(Say)) -> bool {
     let mut args: Vec<&str> = PUSH_ONLY_THE_BRANCH.to_vec();
     args.extend(["push", p.to.as_str(), refspec.as_str()]);
     // Its Git LFS objects first: a hook would have sent them, and purlis's git runs none (#4399).
-    if let Err(why) = crate::lfsupload::before_push(&crate::lfsupload::Push {
-        dir: &p.clone,
-        helper: Some(&helper),
-        args: &args,
-        tip: &p.head,
-        remote: "origin",
-    }) {
+    let sent = waits(On::Git, "sending its LFS files", || {
+        crate::lfsupload::before_push(&crate::lfsupload::Push {
+            dir: &p.clone,
+            helper: Some(&helper),
+            args: &args,
+            tip: &p.head,
+            remote: "origin",
+        })
+    });
+    if let Err(why) = sent {
         say(Say::Fail(
             format!("{}: not pushed. {why}.", named(&p.repo)).into(),
         ));
         return false;
     }
-    let run = match git::run_network(&p.clone, Some(&helper), &args) {
+    let ran = waits(On::Git, "pushing the branch", || {
+        git::run_network(&p.clone, Some(&helper), &args)
+    });
+    let run = match ran {
         Ok(run) => run,
         Err(unavailable) => {
             say(Say::Fail(

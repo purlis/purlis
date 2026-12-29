@@ -16,7 +16,7 @@ const HOME_LEFT: &str = "purlis-runner-builds-home";
 
 /// `runners.json` under `config`: pool `builds`, its runner `builds`, and once it `followed`, that
 /// one draining beside a runner of the pool's image.
-fn keep_runners(config: &Path, followed: bool) {
+pub(super) fn keep_runners(config: &Path, followed: bool) {
     let row = |name: &str, extra: serde_json::Value| {
         let mut row = serde_json::json!({
             "name": name,
@@ -56,7 +56,7 @@ fn keep_runners(config: &Path, followed: bool) {
 }
 
 /// `text` at `path`, as this machine keeps its runners: readable by this user alone.
-fn write_private(path: &Path, text: &str) {
+pub(super) fn write_private(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, text).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -265,6 +265,7 @@ fn a_runner_host(
         .with_browsers(browsers.clone())
         .keeping_projects_in(projects_in.to_path_buf()),
         after,
+        held_back: Arc::default(),
         closed: Arc::default(),
         close_takes: Arc::default(),
         next_hold_takes: Arc::default(),
@@ -2911,7 +2912,7 @@ fn a_draining_runners_link_marks_its_pool_untrusted() {
     keep_runners(pool.config.path(), true);
     let to_it = pool.connection.to_a_pool("builds/builds");
 
-    to_it.ran_unsandboxed().unwrap();
+    to_it.ran_unsandboxed(&not_said()).unwrap();
 
     assert!(pool.connection.untrusts("builds"));
     assert!(purlis_core::runnertaint::pool_ran_unsandboxed(
@@ -3220,6 +3221,8 @@ fn a_chat_lost_on_a_forgotten_pool_is_never_said_lost_with_its_runner() {
 struct SlowToStart<H> {
     inner: H,
     after: Duration,
+    /// How many starts it holds back now: it says of a start that it is starting meanwhile.
+    held_back: Arc<AtomicU32>,
     closed: Arc<Mutex<Vec<String>>>,
     /// How long each Close takes to be answered, where it is slow: a host that does not answer
     /// a close in time (#6227).
@@ -3239,7 +3242,22 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for SlowToS
         peer: &session::Peer,
     ) -> Result<Answer, session::Refusal> {
         match &command {
-            session::Command::StartProgram(_) => tokio::time::sleep(self.after).await,
+            session::Command::StartProgram(_) => {
+                self.held_back.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(self.after).await;
+                self.held_back.fetch_sub(1, Ordering::SeqCst);
+            }
+            session::Command::StartCameTo { .. } if self.held_back.load(Ordering::SeqCst) > 0 => {
+                let Answer::ThisHost { host } =
+                    self.inner.call(session::Command::WhichHost, peer).await?
+                else {
+                    panic!("it says which host it is");
+                };
+                return Ok(Answer::StartCameTo {
+                    host,
+                    came_to: session::StartCameTo::Starting {},
+                });
+            }
             session::Command::HoldProject { .. } => {
                 self.holds.fetch_add(1, Ordering::SeqCst);
                 let takes = self.next_hold_takes.lock().unwrap().take();
@@ -3304,6 +3322,7 @@ fn a_host_slow_by(after: Duration, runtime: &tokio::runtime::Runtime) -> SlowToS
             )
         }),
         after,
+        held_back: Arc::default(),
         closed: Arc::default(),
         close_takes: Arc::default(),
         next_hold_takes: Arc::default(),
@@ -4235,7 +4254,7 @@ fn a_short_tasks_start_says_so_only_while_it_runs() {
 }
 
 /// Pool `builds` under `config` waits `secs` for its runner's answer (spec #4275).
-fn answers_awaited_for(config: &Path, secs: u64) {
+pub(super) fn answers_awaited_for(config: &Path, secs: u64) {
     let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
     let mut kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -4244,7 +4263,7 @@ fn answers_awaited_for(config: &Path, secs: u64) {
 }
 
 /// The pool's least answer wait, which a test waits through for real.
-const LEAST_ANSWER_WAIT: u64 = 5;
+pub(super) const LEAST_ANSWER_WAIT: u64 = 5;
 
 /// `sessions`' start, on a thread of its own, given `at_most` before the test says it hung.
 fn started_within(
@@ -4352,6 +4371,8 @@ fn a_start_given_up_on_at_the_answer_wait_stays_asked_to_run() {
         asked_to_run.was(),
         "given up on, not refused: it may have run"
     );
+    // Before any late answer: the runner is asked what the start did meanwhile (#10845).
+    assert!(pool.connection.untrusts("builds"));
 }
 
 /// **A Retry once the pool's follow-up moved it runs on the new runner** (#4988), while the old

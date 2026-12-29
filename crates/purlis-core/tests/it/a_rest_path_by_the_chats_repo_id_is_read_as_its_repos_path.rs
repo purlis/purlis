@@ -11,12 +11,11 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::createdbranches::{OwnedTip, Standing};
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{ChatId, Held, HeldSink, Outcome, Refusal};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{GHES, ObjectsWithHeads, Scene, is_refused};
+use crate::support::forge_proxy::{GHES, ObjectsWithHeads, Scene, is_refused, own_and_vouched};
 
 /// The id the forge's own read gave chat-a's `Acme/App`.
 const ID: u64 = 812_345_678;
@@ -68,12 +67,7 @@ fn holding(mode: Mode) -> (Scene, Asks, Lines) {
         &[("github.com", ID), (GHES, GHES_ID)],
         move |proxy| {
             proxy
-                .with_standing(Arc::new(|_| {
-                    Standing::Own(OwnedTip {
-                        tip: "1".repeat(40),
-                        fast_forward_only: false,
-                    })
-                }))
+                .with_standing(Arc::new(own_and_vouched(&"1".repeat(40))))
                 .with_held(Box::new(sink))
                 .with_merge_stance(Arc::new(stance))
         },
