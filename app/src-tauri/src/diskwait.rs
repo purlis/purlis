@@ -113,6 +113,8 @@ pub(crate) fn gate<'a>(
     }
     {
         let _deciding = held.chats().deciding_on_disk();
+        // Its place in line is taken here, and not as it was asked for.
+        task.since = jiff::Timestamp::now();
         let room = room(held, &worker, &task);
         // Named apart from its free space, which may fail to read while tasks wait there.
         let others = device(held, &worker, &task).is_some_and(|device| {
@@ -320,6 +322,23 @@ pub(crate) fn asker_closes(held: &Held, session: u32) {
             cancel(held, session, number, STOPPED_WITH_ITS_ASKER);
         }
     }
+}
+
+/// **The person took back grants made for one chat**: each waiting task let through on one of them
+/// needs a grant that stands from now, across a launch too, which forgets every chat's grants.
+pub(crate) fn chat_grants_taken_back(held: &Held) {
+    use purlis_core::diskwait::LetBy;
+    let _deciding = held.chats().deciding_on_disk();
+    let gone: Vec<u32> = held
+        .chats()
+        .waiting_for_disk()
+        .iter()
+        .filter(|task| {
+            task.let_by == LetBy::Chat && crate::handoff::still_let_through(held, task).is_err()
+        })
+        .map(Waiting::number)
+        .collect();
+    held.chats().chat_grants_taken_back(&gone);
 }
 
 /// Why a task cancelled by its asking chat while it waited for disk never started.

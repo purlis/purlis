@@ -70,6 +70,21 @@ impl Chats {
         }
     }
 
+    /// The chat's grant each of `tasks` was let through on was taken back
+    /// ([`purlis_core::diskwait::Queue::chat_grant_taken_back`]).
+    pub(crate) fn chat_grants_taken_back(&self, tasks: &[u32]) {
+        if tasks.is_empty() {
+            return;
+        }
+        {
+            let mut queue = lock(&self.for_disk);
+            for number in tasks {
+                queue.chat_grant_taken_back(*number);
+            }
+        }
+        self.write_it_down();
+    }
+
     /// Takes task `number` out of the queue, never to start, and lets go of its slot.
     pub(crate) fn cancel_waiting_for_disk(&self, number: u32) -> Option<Waiting> {
         let gone = lock(&self.for_disk).cancel(number)?;

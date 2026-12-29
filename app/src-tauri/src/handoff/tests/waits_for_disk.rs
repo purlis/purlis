@@ -1212,3 +1212,46 @@ fn a_task_of_one_project_waits_behind_another_project_s_on_the_same_disk() {
     crate::diskwait::resume_one(&two.2, room);
     until("then the later", || is_open(&two.2, second));
 }
+
+#[test]
+fn a_task_a_chat_s_grant_let_through_starts_after_a_launch_unless_the_grant_was_taken_back() {
+    use purlis_core::diskwait::LetBy;
+
+    let world = a_world(12 * GB, TB, true);
+    let id = world
+        .held
+        .chats()
+        .recorded_chat(world.steward)
+        .and_then(|chat| chat.identity.id)
+        .expect("a started chat has an id");
+    let grants = world.held.dispatch_grants();
+    grants.a_grant_for_one_chat_for_this_test(&id, "steward", "devops");
+    let kept = world.waits_for("devops", "check the cluster");
+    let let_by = |world: &World| -> Vec<LetBy> {
+        world
+            .held
+            .chats()
+            .waiting_for_disk()
+            .iter()
+            .map(|task| task.let_by)
+            .collect()
+    };
+    assert_eq!(let_by(&world), [LetBy::Chat]);
+
+    // The launch forgets the chat's grant, which nobody took back.
+    let world = world.relaunched(Choice::ReopenAll, |_| {});
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    until("it starts", || is_open(&world.held, kept));
+
+    // One taken back while its task waits is still taken back after a launch.
+    let grants = world.held.dispatch_grants();
+    grants.a_grant_for_one_chat_for_this_test(&id, "steward", "devops");
+    let lost = world.waits_for("devops", "check it again");
+    grants.clear_grants();
+    crate::diskwait::chat_grants_taken_back(&world.held);
+    let world = world.relaunched(Choice::ReopenAll, |_| {});
+    assert_eq!(let_by(&world), [LetBy::Standing]);
+    crate::diskwait::resume_one(&world.held, world.room(21 * GB));
+    assert!(!is_open(&world.held, lost));
+    assert!(record_of(&world.held, lost).did_not_start);
+}

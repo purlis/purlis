@@ -4411,7 +4411,10 @@ const ITS_GRANT_WAS_TAKEN_BACK: &str = "the grant it was let through on was take
 /// **Whether `task`, which waited for disk, may still start** (#8208): the wait has no end of its
 /// own, so what the person or a policy took back meanwhile is read now. Why not, where it may not.
 /// Nobody is asked: the chat that asked is told, and may dispatch it again.
-fn still_let_through(held: &Held, task: &purlis_core::diskwait::Waiting) -> Result<(), String> {
+pub(crate) fn still_let_through(
+    held: &Held,
+    task: &purlis_core::diskwait::Waiting,
+) -> Result<(), String> {
     use purlis_core::diskwait::LetBy;
     use purlis_core::dispatchgrant::{self, Covers};
 

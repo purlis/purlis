@@ -58,8 +58,10 @@ pub enum LetBy {
     /// A grant that stands, the person's on this machine or the project's, or nothing, where none
     /// is needed: it has to stand still.
     Standing,
-    /// A grant made for the asking chat. It ends as that chat closes, which takes nothing back; it
-    /// has to stand while the chat is open.
+    /// A grant made for the asking chat. It ends as that chat closes, and as the app does, which
+    /// takes nothing back: put back by a launch, the task is [`Self::Once`]. While the chat is
+    /// open it has to stand, and one the person takes back makes the task [`Self::Standing`]
+    /// ([`Queue::chat_grant_taken_back`]), so a launch does not forget that.
     Chat,
     /// The person's Allow of this one dispatch, or a policy that asked for no grant. Nothing of it
     /// stands to be read again.
@@ -245,8 +247,11 @@ impl Queue {
     /// **Puts back what a launch's record held.** They waited before it, so none is counted again.
     /// One whose asking chat ran on a pool's runner is the person's to start from now.
     pub fn put_back(&mut self, tasks: Vec<Waiting>) {
-        for task in tasks {
+        for mut task in tasks {
             let for_the_person = task.pool.is_some();
+            if task.let_by == LetBy::Chat {
+                task.let_by = LetBy::Once;
+            }
             self.push(task, for_the_person);
         }
     }
@@ -257,9 +262,24 @@ impl Queue {
         self.push(task, false);
     }
 
-    fn push(&mut self, task: Waiting, for_the_person: bool) {
+    /// **The person took back the chat's grant task `number` was let through on**: a grant has to
+    /// stand for it from now, and across a launch.
+    pub fn chat_grant_taken_back(&mut self, number: u32) {
+        if let Some(entry) = self.waiting_entry(number)
+            && entry.task.let_by == LetBy::Chat
+        {
+            entry.task.let_by = LetBy::Standing;
+        }
+    }
+
+    /// Last, and never since an earlier moment than the one before it, whatever the clock did: the
+    /// queues of two projects on one disk are put in one order by [`Waiting::since`].
+    fn push(&mut self, mut task: Waiting, for_the_person: bool) {
         if self.kept().any(|one| one.number() == task.number()) {
             return;
+        }
+        if let Some(last) = self.waiting.last() {
+            task.since = task.since.max(last.task.since);
         }
         self.waiting.push(Entry {
             task,

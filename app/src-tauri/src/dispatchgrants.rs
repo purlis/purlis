@@ -4619,6 +4619,7 @@ pub(crate) fn revoking_grant(
         let chats = chat_pool_grants(&held);
         revoke_chat_pool(held.runner_dispatches(), &chats, &id, &audit)
             .unwrap_or_else(|| revoke(root, held.dispatch_grants(), &id, &audit))?;
+        crate::diskwait::chat_grants_taken_back(&held);
         // A pool's grant is a rule in Rules I made too (#9922), whose Undo has nothing left.
         if crate::runnerdispatches::is_pool_grant(&id)
             && let Some(rules) = held.ask_rules()

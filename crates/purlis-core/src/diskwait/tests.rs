@@ -15,6 +15,42 @@ fn room(free: u64, size: u64) -> Room {
     }
 }
 
+#[test]
+fn a_later_task_has_never_waited_since_an_earlier_moment() {
+    // Two projects' queues on one disk are ordered by it: out of order, each could wait for the
+    // other for good.
+    let at = |second| Timestamp::from_second(second).expect("a moment");
+    let mut queue = Queue::default();
+    for (number, since) in [(7, 30), (8, 10), (9, 40)] {
+        queue.join(Waiting {
+            since: at(since),
+            ..waiting(number)
+        });
+    }
+
+    let since: Vec<Timestamp> = queue.tasks().map(|task| task.since).collect();
+
+    assert_eq!(since, [at(30), at(30), at(40)]);
+}
+
+#[test]
+fn a_chat_s_grant_ends_with_the_app_unless_the_person_took_it_back() {
+    let by_its_chat = |number| Waiting {
+        let_by: LetBy::Chat,
+        ..waiting(number)
+    };
+    let mut queue = Queue::default();
+    queue.join(by_its_chat(7));
+    queue.join(by_its_chat(8));
+    queue.chat_grant_taken_back(8);
+
+    let mut launched = Queue::default();
+    launched.put_back(queue.kept().cloned().collect());
+
+    let let_by: Vec<LetBy> = launched.tasks().map(|task| task.let_by).collect();
+    assert_eq!(let_by, [LetBy::Once, LetBy::Standing]);
+}
+
 /// A task as a dispatch leaves it waiting, under `number`.
 pub(crate) fn waiting(number: u32) -> Waiting {
     Waiting {
