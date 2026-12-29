@@ -205,6 +205,81 @@ export const RolledUpHand: Story = {
   },
 };
 
+/** The two rows in a side panel as narrow as a busy window's, with the switch to every project's
+ *  chats and the view's More on its title's line, which leave its notes no room. */
+function GoInItsPanel() {
+  return (
+    <ChatsHere.Provider value={fixedChats(WAITING)}>
+      <div
+        {...panelRoot("side")}
+        aria-label="Navigation"
+        role="region"
+        style={{ display: "flex", flexDirection: "column", inlineSize: 200, blockSize: 220 }}
+      >
+        <ChatsSection
+          rows={chatsTree(ASKED)}
+          front={1}
+          heading="checkout-flow"
+          onAllChats={() => {}}
+          onOpen={() => {}}
+        />
+      </div>
+    </ChatsHere.Provider>
+  );
+}
+
+/**
+ * **Go, to a chat the filter hides that needs you** (#10926): beside the filter, whole however
+ * narrow the panel is, with its ring clear of every box that would cut it (WCAG 2.4.7). It is the
+ * next stop after the filter's box, and as it comes and goes neither the title's line nor the
+ * filter's changes height. The picture is the head at rest.
+ */
+export const GoToAChatTheFilterHides: Story = {
+  render: () => <GoInItsPanel />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const box = canvas.getByRole("searchbox", { name: /^Filter chats/ });
+    // By its whole name: the hand on a row also goes to the chat that needs you.
+    const go = () =>
+      canvas.queryByRole("button", {
+        name: "Go to live check of staging, which needs you and the filter hides",
+      });
+    const heights = () =>
+      [".chats-top", ".chats-filter"].map(
+        (line) => canvasElement.querySelector(line)?.getBoundingClientRect().height,
+      );
+    await expect(go()).toBeNull();
+    const before = heights();
+
+    await userEvent.type(box, "nothing");
+    await waitFor(() => expect(go()).not.toBeNull());
+    await expect(heights()).toEqual(before);
+    const button = go() as HTMLElement;
+    const at = button.getBoundingClientRect();
+    await expect(at.height).toBeGreaterThanOrEqual(24);
+    await expect(at.width).toBeGreaterThanOrEqual(24);
+
+    await userEvent.tab();
+    await untilFocused(go, "Tab goes from the filter to Go");
+    expectFocusInSight();
+    const ring = getComputedStyle(button);
+    await expect(ring.outlineStyle).toBe("solid");
+    const out = parseFloat(ring.outlineWidth) + parseFloat(ring.outlineOffset);
+    await expect(out).toBeGreaterThan(0);
+    for (let one = button.parentElement; one !== null; one = one.parentElement) {
+      if (getComputedStyle(one).overflow === "visible") continue;
+      const edge = one.getBoundingClientRect();
+      await expect(at.left - out, one.className).toBeGreaterThanOrEqual(edge.left);
+      await expect(at.top - out, one.className).toBeGreaterThanOrEqual(edge.top);
+      await expect(at.right + out, one.className).toBeLessThanOrEqual(edge.right);
+      await expect(at.bottom + out, one.className).toBeLessThanOrEqual(edge.bottom);
+      if (one === canvasElement) break;
+    }
+    (document.activeElement as HTMLElement | null)?.blur();
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  },
+};
+
 /** Two chats, and the one that arrives while the person is reading the first's card. */
 const BEFORE = chatsTree([listed(1), listed(2)]);
 const AFTER = chatsTree([listed(1), listed(2), listed(3)]);

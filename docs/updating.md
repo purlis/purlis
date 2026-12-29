@@ -65,7 +65,9 @@ In the Actions list a release run on `main` is titled `dev build of <sha>`, the 
 builds.
 
 A machine switches with `purlis update --channel dev` (or `stable`). The app checks a minute
-after launch and every six hours after that. The week's first check reads the channel's weekly
+after launch and every six hours after that. A system notification tells of each version it finds
+once, and never while you are Quiet or already at purlis: the next check after that tells you. The
+title bar offers the update either way. The week's first check reads the channel's weekly
 manifest instead, which is how purlis counts weekly users without an identifier (below). It **installs only when asked**, because
 installing restarts purlis and purlis owns every running session.
 

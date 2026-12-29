@@ -339,8 +339,9 @@ keeps its state, and one the keyboard is on stays until the focus leaves it.
 
 **An opened message shows whole** (`data-whole`): the band grows, the terminal gives way down to
 three lines (`.pane-body`'s floor, with the foot in place), and only past that does the band scroll,
-as one, with the message's buttons pinned at its foot and no inner scroll box. At rest the rows take
-about seven controls' height. A task's question (`TaskQuiz`) is such a row, with Answer, which opens
+as one, with the message's buttons pinned at its foot and no inner scroll box. The folded band's one
+line never gives way: in a pane too short for both, the terminal goes under its three lines for it
+(#10933). At rest the rows take about seven controls' height. A task's question (`TaskQuiz`) is such a row, with Answer, which opens
 it in the Inbox, and its box to answer in pinned at its foot when opened; a prompt in the chat's
 own terminal (`TerminalPromptNotice`) is one with Go to prompt; the where-you-answer note is an
 information line with Change. Every change of the row's height refits the terminal, which resizes the
@@ -1188,6 +1189,16 @@ item families (`purlis/tooltip-family`, an error). A frame's `title` is its name
   dialog, menu, palette or terminal, and the next Esc is theirs. The pointer can move onto a tooltip it
   opened and it stays (hoverable), a menu row's note included; it stays until the pointer or the
   focus leaves, or Esc (persistent). `Tooltip.test.tsx` and the stories hold all three.
+- **A menu opened by key raises none on its first row** (#10928): the menu put the keyboard there,
+  not the person, and the tooltip would take the Esc meant for the menu. The arrows raise it. Until
+  then its words are the row's `aria-description`, so a reader still hears why a row can't run.
+- **A press and a scroll take it down too** (#10927), whoever draws it: a press on its target, and a
+  scroll that moves it. A row's, a cell's, a menu row's and a pane link's hear Esc, the press and the
+  scroll in one place, `AnchoredTooltip`, which tells its drawer (`onDismiss`); none listens for its
+  own. It comes back once the pointer rests there again. A press before it is up keeps it from
+  coming (#10826, `onTooltipRest`): it would stand over the menu the press opened. Enter, Space,
+  Shift+F10 and the menu key are presses too, but not one typed in a field,
+  nor Enter or Space on what can't run, whose tooltip says why; the arrows only move.
 - **A tooltip the keyboard opened takes no pointer** (`data-pointer` is the pointer's), so it never
   stands between the pointer and what is under it. One the pointer opened takes it, in the title
   bar too, where it is a drag region of its own: a press on it moves the window as the bar does.

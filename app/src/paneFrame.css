@@ -54,6 +54,25 @@
   min-block-size: calc(3 * var(--terminal-row, 1.25rem) + var(--space-4));
 }
 
+/* **But the band's folded line never gives way** (#10933): one line, saying what waits on the
+   person, is the least a top is. In a pane too short for it and three lines (the shortest a split
+   allows, `PANE_FLOOR`) the terminal gives way to it. Not while a Notice still stands open under
+   the line, held there by the keyboard in it: that band gives way as an open one does. */
+.pane-top:has([data-scope="notice-row"][data-part="folded"]):not(
+    :has([data-scope="notice-row"][data-part="stack"] > :not([hidden]))
+  ),
+.pane-top:not(:has([data-scope="notice-row"][data-part="stack"] > :not([hidden])))
+  > [data-scope="notice-row"][data-part="root"]:has(> [data-part="folded"]) {
+  flex: none;
+}
+
+.pane-top:has([data-scope="notice-row"][data-part="folded"]):not(
+    :has([data-scope="notice-row"][data-part="stack"] > :not([hidden]))
+  )
+  + .pane-body {
+  min-block-size: 0;
+}
+
 /* ---------------------------------------------------------------------------------------------
    The band.
    --------------------------------------------------------------------------------------------- */

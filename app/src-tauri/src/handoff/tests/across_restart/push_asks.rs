@@ -221,7 +221,7 @@ fn a_push_ask_whose_task_did_not_come_back_is_dropped_and_its_asking_chat_told_o
 
 /// A chat the person started has no asking chat: they get the Update themselves.
 #[test]
-fn a_push_ask_lost_with_a_chat_the_person_started_is_one_doctor_update() {
+fn a_push_ask_lost_with_a_chat_the_person_started_is_one_question_closed_update() {
     let first = a_first_launch();
     pushes(&first.held, first.steward, "theirs");
     let mut at_quit = quits(&first.held);
@@ -231,7 +231,8 @@ fn a_push_ask_lost_with_a_chat_the_person_started_is_one_doctor_update() {
 
     let updates = next.updates.lock().unwrap();
     assert_eq!(updates.len(), 1, "{updates:?}");
-    assert_eq!(updates[0].kind, Kind::Doctor);
+    // Not `Doctor`: the window leaves that kind out of Updates (#5645, #10936).
+    assert_eq!(updates[0].kind, Kind::QuestionClosed);
     assert!(
         updates[0].says.starts_with("push ask lost: ")
             && updates[0].says.contains("push `theirs` in `acme/app`"),
