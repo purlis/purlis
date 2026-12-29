@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798583430456,
+  "lastUpdate": 1798584030823,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92694,6 +92694,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4113245,
             "unit": "ms",
             "extra": "median of 5 runs: 99.559, 100.804, 101.411, 101.473, 102.030 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "035cd5d938539e6f1adedbcc7463605cdb07218e",
+          "message": "A lost chat start is asked of before it marks a pool's runner for good (#10845) (#10870)\n\n* A lost chat start is asked of before it marks a pool's runner for good (#10845)\n\nA start whose answer was lost left its pool's runner marked as one a chat ran on without the\nsandbox until it was made again, and an SSH host for good. The mark is now provisional: the\nrunner's host is asked what the start came to (session protocol 1.134), and only its word that\nnothing started, or that the chat started in a sandbox that holds its files, withdraws it.\nAnything else confirms it, and a mark says which chat set it, when and why.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A lost start names the host it was sent to, and its Docker test starts a sandboxed chat (#10845)\n\nThe runner's host is asked its name before the start is announced, so nothing is asked of it\nbetween the two. The Docker pool test starts a harness chat, which a runner sandboxes; the shell\nit started has no sandbox there. An older test of an unreadable record follows the new wording,\nand the copy check knows the record's derived Default writes no words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The Docker test of a lost start sends its chats whole sentences (#10845)\n\nA first message of one word is refused, as a harness may read it as a subcommand.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests for who may withdraw a lost start's mark, and for which runner (#10845)\n\nThe behaviour they ask for is switched off here, to see them fail; the next commit turns it on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZAQV3AQQRFSZZF77JSQASZ\nPurlis-Persona: steward\n\n* A lost start's mark is withdrawn only by the host instance asked before it, within ten minutes (#10845)\n\nA lost start is settled only against the runner it was sent to, and by the\nhost instance that was asked before the start. Past ten minutes, or for a\nstart sent without the sandbox, the mark is confirmed. A start whose host\ndid not say which instance it is was never sent, so it marks nothing, and\nCancel ends that wait. A start whose project folder is gone is settled too.\n\nADR 0089 records the amendment.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZAQV3AQQRFSZZF77JSQASZ\nPurlis-Persona: steward\n\n* The lost-start test checks the words a confirmed mark says now (#10845)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAZAQV3AQQRFSZZF77JSQASZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T20:28:35Z",
+          "tree_id": "1668bb7a10008d370109ead4ef6d51f3af5eff1a",
+          "url": "https://github.com/purlis/purlis/commit/035cd5d938539e6f1adedbcc7463605cdb07218e"
+        },
+        "date": 1798584006179,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6020285000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.588, 0.593, 0.602, 0.625, 0.633 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.632800000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.400, 16.504, 16.633, 16.638, 16.761 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.93256149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.909, 101.335, 101.933, 102.226, 102.600 ms"
           }
         ]
       }
