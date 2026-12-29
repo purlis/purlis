@@ -18,7 +18,7 @@ has the switches and acts for that. Every switch is in the address, so a view ca
 
 | Stop | What to do there |
 | --- | --- |
-| 1 The signal | Rest the pointer on an answer and press nothing: "An ask arrives" and "One with 60 s arrives" move nothing under it, and the foot of the list says what came. Leave the list and it puts itself in order. ⌘⇧I goes from a terminal to its ask and back. "A push of 20 s": press Push, then Escape. The two moves of the hand stand above. |
+| 1 The signal | Press "the same in 4 s" or "one runs out in 6 s", and rest the pointer on an answer in Asks: nothing moves under it, and the foot of the list says what came. Leave the list and it puts itself in order. ⌘⇧I goes from a terminal to its ask and back. "A push of 20 s": press Push, then Escape. The two moves of the hand stand above. |
 | 2 The Inbox | Three views beside two. Both columns work. |
 | 3 The line in a pane | A real xterm at 60 and at 36 columns, and in a pane of 140 px. Pick an ask and a pane, press "arrives now", or "in 3 s, while I type" and type on. The words under the panes say what the line hides. "It stands" puts it at the bottom right. "Two in the pane in front" of stop 1 is the double click on Allow. |
 | 4 The ask | Today's own card beside the new one, both measured as they stand. A permission, a login, a question and a merge have today's own Inbox card beside them. Push comes once every CI file has been in view. "A push" picks two presses or three. "The branch moves, other lines" while the changes are open shows what a push does then. |

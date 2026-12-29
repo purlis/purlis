@@ -158,7 +158,8 @@ const parts = {
     await page.locator(".n-view > footer").getByRole("button", { name: "Push", exact: true }).click();
     await wait(60);
     await page.keyboard.press("Escape");
-    await wait(150);
+    // Its mark comes 150 ms after the press.
+    await page.waitForFunction(() => /Pushing/.test(document.querySelector(".n-over, .n-line")?.innerText), undefined, { timeout: 600 }).catch(() => undefined);
     const line = (await page.locator(".n-over, .n-line").first().innerText().catch(() => "no line")).replaceAll("\n", " ");
     said("3 with the changes left, the pane's card is back and shows it at work", /Pushing/.test(line), line);
   },
