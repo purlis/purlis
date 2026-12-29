@@ -235,6 +235,7 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
         run: _,
         resumed_from,
         root,
+        copied_from,
     } = identity;
     // A chat dispatched with no root kept says so by `reopened`, and has none.
     let root = from
@@ -272,6 +273,7 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
             device,
             resumed_from,
             root,
+            copied_from,
             ..Default::default()
         },
         model,
@@ -445,6 +447,8 @@ pub fn every(root: &Path) -> Vec<ChatRecord> {
 /// ([`Read::Foreign`]), which [`every`] reads as no chat at all. For a caller that removes what
 /// a chat needs (#7190's kept browser answers): "unreadable" is never "no chat has closed".
 pub fn every_strictly(root: &Path) -> Option<Vec<ChatRecord>> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
     match read_values(root) {
         Read::Foreign => None,
         read => Some(read.entries().into_iter().filter_map(sound).collect()),
@@ -476,6 +480,26 @@ pub fn highest_number_or_refusal(root: &Path) -> std::io::Result<u32> {
             .fold(highest.max(one.number), u32::max);
     }
     Ok(highest)
+}
+
+/// How many times this thread has read the store by [`every_strictly`], for a test that holds a
+/// merge to one, as [`crate::forge::createdbranches::reads`] counts the created branches.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
 }
 
 /// **The highest number a closed chat in the project at `root` answers to** (#6740): the one it

@@ -796,8 +796,8 @@ fn not_linked(down: &Down) -> Refusal {
         return stopped(
             session::RefusalReason::Refused,
             format!(
-                "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: use Check \
-                 pool in the pool's settings, then send this again"
+                "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: open \
+                 the pool in Settings › Pools and check its connection, then send this again"
             ),
         );
     }

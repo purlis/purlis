@@ -28,14 +28,20 @@ pub enum Standing {
     /// purlis could not bring it back: it has ended without a report, and purlis's word on it
     /// is left for the chat that asked.
     Ended,
+    /// It reported, and waits on its request (#10653), asleep or not.
+    Waits { request: u64 },
 }
 
 impl Standing {
-    fn said(self) -> &'static str {
+    fn said(self) -> String {
         match self {
-            Self::CarriesOn => "brought back on its conversation, carrying on",
-            Self::KeptRunning => "still running, as the restart did not stop it",
-            Self::Ended => "ended without a report, as purlis could not bring it back",
+            Self::CarriesOn => "brought back on its conversation, carrying on".to_owned(),
+            Self::KeptRunning => "still running, as the restart did not stop it".to_owned(),
+            Self::Ended => "ended without a report, as purlis could not bring it back".to_owned(),
+            Self::Waits { request } => format!(
+                "reported, and waits for request {request} to merge or close: the person can \
+                 merge it in the Review tab, and a `dispatch_tell` sends the task a fix"
+            ),
         }
     }
 }

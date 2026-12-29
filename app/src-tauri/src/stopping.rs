@@ -938,10 +938,9 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
     crate::planes::tests_pause::before_a_close_decides(held.root());
     let (closed, waited) = {
         let deciding = held.chats().deciding();
-        // A task purlis stops at a limit is not the person's to be said closed.
-        let waited = (tell && !held.stopping().limited().contains_key(&session))
-            .then(|| crate::waitends::Closing::of(held, session))
-            .flatten();
+        // Told of also where the chat that asked ends in the same stop: to the chat above it.
+        let waited = crate::waitends::Closing::of(held, session)
+            .map(|closing| closing.stopped_at(held.stopping().limit_of(session)));
         // Read under the hold: a report taken a moment ago has named them already.
         let below = held.stopping().named().remove(&session).unwrap_or_default();
         crate::handoff::operator_stopped(held, session, wrote, tell, below, &deciding);
@@ -972,7 +971,11 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         // And it is looked at as a chat that may have nothing left to wait on (#1491).
         crate::dispatched::told_or_settled(held, asker);
     }
-    crate::dispatched::waiting_task_closed(held, waited);
+    match waited {
+        // The word its last report came in said that purlis stopped it at a limit.
+        Some(closed) if wrote && tell && closed.at_a_limit() => closed.told(held),
+        waited => crate::dispatched::waiting_task_closed(held, waited),
+    }
     held.tell_stop(session, StopPhase::Stopped);
 }
 

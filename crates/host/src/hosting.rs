@@ -61,6 +61,7 @@ mod of_phone_reads;
 mod of_phone_screens;
 mod of_phone_starts;
 mod of_phones;
+mod of_starts;
 #[cfg(target_os = "linux")]
 mod taking_over;
 #[cfg(target_os = "linux")]
@@ -998,6 +999,8 @@ struct State {
     dealt: HashMap<HeldAt, u32>,
     /// The number of each chat being started, until it is listed or has failed (#10618).
     numbers_starting: HashSet<(HeldAt, u32)>,
+    /// What each start this host was sent came to, by its run (#10845).
+    starts_seen: of_starts::StartsSeen,
     /// The profile and harness of each start under way (#4142).
     starting: Vec<(Option<String>, Option<String>)>,
     /// Each profile being forgotten now, and the harness whose own folders that deletes (#4142).
@@ -3297,6 +3300,16 @@ impl Hosting {
         if self.state().ending_all {
             return Err(not_started(STOPPING.into()));
         }
+        // What it comes to is kept from here, however it ends (#10845).
+        let Some(seen) =
+            of_starts::StartSeen::begins(self, start.run.as_deref(), &start.project, asked)
+        else {
+            return Err(not_started(
+                "this start came after its window was told that it started nothing; start the \
+                 chat again"
+                    .into(),
+            ));
+        };
         let _starting = self.starting(&start)?;
         // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
         // so this line in the runner's log joins the window's.
@@ -3652,9 +3665,11 @@ impl Hosting {
             });
         // Starting a program opens a terminal and forks: off the runtime.
         let hosting = self.clone();
+        seen.runs(&sandbox);
         let running = match tokio::task::spawn_blocking(move || hosting.inner.run.run(spec)).await {
             Ok(Ok(running)) => running,
             Ok(Err(why)) => {
+                seen.did_not_run();
                 forget(&channel);
                 self.end_confinements_of(&program);
                 self.its_chat_did_not_start(home.as_ref(), &start, number)
@@ -4474,6 +4489,31 @@ impl Hosting {
             }
         }
         Ok(Answer::Programs(programs))
+    }
+
+    /// **What the start that was to begin `run` came to** (1.135, #10845), for the window that
+    /// sent it, with this host's own name. A program of that run this host holds counts too, one
+    /// taken back from the host before it among them.
+    fn start_came_to(&self, project: &str, run: &str, peer: &Peer) -> Result<Answer, Refusal> {
+        let mut state = self.state();
+        let at = held_by(&state, project, link_of(peer))
+            .cloned()
+            .ok_or_else(|| no_such_project(project))?;
+        let asked_for = opened_by(&state, peer);
+        let held = state
+            .programs
+            .values()
+            .find(|hosted| {
+                hosted.at == at
+                    && hosted.run.as_deref() == Some(run)
+                    && hosted.opened_by == asked_for
+            })
+            .map(|hosted| hosted.sandbox.clone());
+        let came_to = state.starts_seen.came_to(run, project, &asked_for, held);
+        Ok(Answer::StartCameTo {
+            host: state.starts_seen.host().to_owned(),
+            came_to,
+        })
     }
 
     /// **What opens streams toward the window `peer`'s start is for**, asked at each stream:
@@ -6228,6 +6268,10 @@ impl session::Host for Hosting {
             Command::LogIn { program, login } => self.log_in(&program, *login).await,
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
             Command::ProgramsOf { project } => self.programs_of(&project, peer),
+            Command::WhichHost => Ok(Answer::ThisHost {
+                host: self.state().starts_seen.host().to_owned(),
+            }),
+            Command::StartCameTo { project, run } => self.start_came_to(&project, &run, peer),
             Command::OpenChatsOf { project } => self.open_chats_of(&project, peer),
             Command::BuildSlots => self.build_slots(peer),
             // Only the window's link reaches this: the grants refuse every other.

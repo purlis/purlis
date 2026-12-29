@@ -155,9 +155,10 @@ pub enum PoolCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Check a pool on another machine: that its machine and engine are the ones you trusted.
-    /// It exits 1 when they aren't, or when the machine can't be reached, saying why. It opens
-    /// the pool's connection, and changes nothing.
+    /// Check a pool: whether its runner may be signed in to, and, for a pool on another machine,
+    /// that its machine and engine are the ones you trusted. It exits 1 when one of them fails,
+    /// or when the machine can't be reached, saying why. It opens the pool's connection, and
+    /// changes nothing.
     Doctor {
         /// The pool's name.
         name: String,
@@ -412,7 +413,8 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             let held = runners::PoolLimitsHeld {
                 chosen: poollimits::Chosen::default(),
                 refused: Vec::new(),
-                docker: false,
+                // Which kind the pool is isn't said to a chat, so every limit there is is listed.
+                kind: poollimits::PoolKind::Cluster,
             };
             if *json {
                 let mut said = limits_json(&held);
@@ -1025,12 +1027,18 @@ fn code_lines(view: &poolcode::InForceView) -> Vec<String> {
 
 /// The limits this kind of pool has, under `held`.
 fn listed(held: &runners::PoolLimitsHeld) -> impl Iterator<Item = &'static Limit> + use<> {
-    let docker = held.docker;
+    use poollimits::PoolKind;
+    let kind = held.kind;
     let refused: Vec<_> = held.refused.iter().map(|one| one.limit).collect();
-    // A value a Docker pool should never have held is still listed, so it can be reset.
+    let has = move |limit: &Limit| match kind {
+        PoolKind::Docker | PoolKind::Host => limit.is_on(kind),
+        // Its team's shape of the runner is listed too, on purlis's defaults.
+        PoolKind::Cluster => true,
+    };
+    // A value a pool should never have held is still listed, so it can be reset.
     poollimits::all()
         .iter()
-        .filter(move |limit| !(docker && limit.clusters_only) || refused.contains(&limit.id))
+        .filter(move |limit| has(limit) || refused.contains(&limit.id))
 }
 
 fn limits_lines(held: &runners::PoolLimitsHeld) -> Vec<String> {

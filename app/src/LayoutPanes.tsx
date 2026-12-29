@@ -1256,11 +1256,11 @@ function railOf(
  * error in a split itself (#10932 was one) is outside every pane, so the split has one too.
  */
 export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
-  const { layout, tab, focused, onFocus, onOpenFolded = onFocus } = props;
+  const { layout, tab, focused, onFocus, onOpenFolded = onFocus, path } = props;
   return (
     <DrawingBoundary
       of={JSON.stringify([tab, layout])}
-      instead={(again) => {
+      instead={(again, at) => {
         // The keyboard follows into what is drawn: Show it again goes as it is pressed.
         const show = (pane: number) => () => {
           again();
@@ -1269,7 +1269,7 @@ export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
         if (layout.kind === "split")
           return (
             <div className="pane view">
-              <DrawingBroke what="split" onAgain={show(focused)} />
+              <DrawingBroke what={path ? "part" : "split"} onAgain={show(focused)} at={at} />
             </div>
           );
         const { pane } = layout;
@@ -1287,6 +1287,7 @@ export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
               <DrawingBroke
                 what="pane"
                 onAgain={show(pane)}
+                at={at}
                 also={
                   // A tab's only pane has no close: its tab's own does the same.
                   !props.alone && (

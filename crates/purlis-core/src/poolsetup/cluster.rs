@@ -1124,11 +1124,12 @@ pub(super) fn pool_kept(
     } else {
         Runner::None
     };
-    let sign_ins = match (&kept, here.kubectl) {
+    let untrusted = super::untrusted(here.config, name);
+    let sign_ins = match (untrusted, &kept, here.kubectl) {
         _ if !pool.owned() => SignIns::NotYours,
-        _ if crate::runnertaint::pool_ran_unsandboxed(here.config, name) => SignIns::Tainted,
-        (None, _) | (_, Err(_)) => SignIns::NotAsked,
-        (Some((cluster, kept)), Ok(kubectl)) => {
+        (Some(untrusted), _, _) => untrusted,
+        (None, None, _) | (None, _, Err(_)) => SignIns::NotAsked,
+        (None, Some((cluster, kept)), Ok(kubectl)) => {
             let default = here
                 .plane
                 .and_then(|root| crate::profiles::current(root).default);

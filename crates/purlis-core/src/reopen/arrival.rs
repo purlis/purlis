@@ -168,8 +168,10 @@ fn holds_any_of(root: &Path, record: &Record) -> bool {
 /// `record` with every chat given a new id on `here`'s device. The run is cleared too, as the
 /// original's: the start that puts the chat back begins one of the copy's own. Everything else
 /// a chat is (its number, name, conversation and `resumed_from`) is the copy's as much as the
-/// original's, and is kept. **A lineage's root follows the chat it names** (#10640): left at the
-/// original's id, a task and the chat at the top of its lineage would read as two lineages.
+/// original's, and is kept. **It keeps the id it had, as one it was copied from** (#10660): the
+/// record of a close it was reopened from still names it by that one. **A lineage's root follows
+/// the chat it names** (#10640): left at the original's id, a task and the chat at the top of its
+/// lineage would read as two lineages.
 fn reminted(record: Record, here: &CloneSeat) -> Record {
     let minted: Vec<(Option<String>, String)> = record
         .chats
@@ -186,9 +188,14 @@ fn reminted(record: Record, here: &CloneSeat) -> Record {
         .chats
         .into_iter()
         .zip(&minted)
-        .map(|(chat, (_, id))| super::Chat {
+        .map(|(chat, (was, id))| super::Chat {
             identity: super::Identity {
                 id: Some(id.clone()),
+                copied_from: {
+                    let mut ids = chat.identity.copied_from;
+                    ids.extend(was.clone());
+                    ids
+                },
                 device: here.device.clone(),
                 run: None,
                 root: chat.identity.root.map(|root| match root {
@@ -282,6 +289,7 @@ mod tests {
                     run: Some(RUN.to_owned()),
                     resumed_from: None,
                     root: None,
+                    copied_from: Vec::new(),
                 },
                 ..Default::default()
             }],
@@ -779,6 +787,7 @@ mod tests {
                 run: Some(RUN.to_owned()),
                 resumed_from: Some(super::super::tests::RESUMED.to_owned()),
                 root: Some(CarriedRoot::Unknown),
+                copied_from: Vec::new(),
             },
             ..Default::default()
         };
@@ -799,6 +808,7 @@ mod tests {
         assert_eq!(back.name, "ide.7");
         assert_eq!(back.label.as_deref(), Some("triage"));
         assert_eq!(back.resume, chat.resume);
+        assert_eq!(back.identity.copied_from, [CHAT], "and the id it had");
         assert_eq!(
             back.identity.resumed_from.as_deref(),
             Some(super::super::tests::RESUMED)

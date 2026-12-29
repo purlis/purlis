@@ -390,7 +390,13 @@ pub async fn confirm_phone(app: tauri::AppHandle, number: String) -> Result<(), 
     {
         let host = host(&app)?;
         crate::answer("confirm_phone", "pairing the phone", move || {
-            host.confirm_phone(number)
+            use tauri::Manager as _;
+            host.confirm_phone(number)?;
+            // The host has written the phone's record by now, for Usage data (#10710).
+            if let Some(planes) = app.try_state::<crate::planes::Planes>() {
+                planes.tell_usage_data(purlis_core::usagedata::Milestone::PhonePaired);
+            }
+            Ok(())
         })
         .await
     }

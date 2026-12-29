@@ -51,6 +51,7 @@ fn facts(place: Place, when: jiff::civil::DateTime) -> Facts {
                 run: Some(RUN.to_owned()),
                 resumed_from: None,
                 root: None,
+                copied_from: Vec::new(),
             },
             handed_from: Handed::No,
         }),
