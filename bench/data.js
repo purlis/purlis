@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798510923852,
+  "lastUpdate": 1798511402578,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91266,6 +91266,48 @@ window.BENCHMARK_DATA = {
             "value": 101.783076,
             "unit": "ms",
             "extra": "median of 5 runs: 101.735, 101.745, 101.783, 101.801, 101.962 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e19e37b863f03b3d756fe261784768aaee5ac6f6",
+          "message": "Usage data: what the review of #10787 found (#10806) (#10884)\n\n* Usage data: what the review of #10787 found (#10806)\n\nIts files have a folder of their own, denied whole to chats, as is the network log. A send due in sleep waits again whatever wakes it, a clock that is wrong loses nothing and makes no second send, a newer build's entries are kept, and what cannot be listed is not sent. A no deletes everything but what stops a repeat, and say_no answers the deleted IDs once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: a no says when the list of what was sent would not go\n\nIt answered the IDs and hid the failure. It now answers both, so the person can still ask for their data to be deleted and learns what is left on the disk.\n\nA test also holds that what a clock years ahead recorded does not leave with the look that corrects the ID.\n\nRefs #10806\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: what the last review found\n\n- A time that came due with nothing to send is cleared before a sleep moves it, so it is not the waking fact's either.\n- Where the list of what was sent would not go, the person is told which file it is: not that purlis tries again, which a build with no recipient does not.\n- The documents say what a no and a clock that is behind do now.\n\nRefs #10806\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Merge main into usage-data-review-fixes-local-10806-3v3321nj\n\n* Usage data: what the review of those fixes found\n\n- A gap just over the time between two looks is a sleep, so a short nap is one too.\n- A time that came due with nothing to send is not the next fact's.\n- Nothing is recorded, or taken as told, while the clock is behind the day the ID was made.\n- A sent list that a no could not delete does not come back with the next yes.\n\nThe tests look as often as purlis does.\n\nRefs #10806\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: the UI RPC's client has the type a no answers\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: a test sheds the shell's steering first, as every one must\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: a machine store that does not read may have had a chat\n\nA store that is not one purlis wrote, or a project's row that does not\nread, was dropped and never asked about, so a used machine looked new.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: a replaced machine store still counts, and a fact not kept moves no time\n\npurlis writes a new store over one that did not read and keeps the old\nbytes beside it: that file now says the machine may have had a chat.\nA fact that was not kept cleared the time a newer build had drawn.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n* Usage data: a test that a second fact puts off no due send\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY51F0D8P7HT76B5H08GT26\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T01:37:07Z",
+          "tree_id": "9b623733de327d8dca392841a542a675becb4a86",
+          "url": "https://github.com/purlis/purlis/commit/e19e37b863f03b3d756fe261784768aaee5ac6f6"
+        },
+        "date": 1798511376608,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7074995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.689, 0.698, 0.707, 0.732, 0.733 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.651701499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.407, 16.621, 16.652, 16.781, 16.831 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.56301049999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.001, 101.041, 101.563, 101.710, 101.780 ms"
           }
         ]
       }
