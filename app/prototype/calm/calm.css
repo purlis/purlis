@@ -29,7 +29,7 @@
   --shape-out-x: -1.5px;
   --shape-out-y: -1px;
   --bite: 19.5px 18px, transparent 6.6px, #000 7.1px;
-  --bite-loud: 19.5px 18.5px, transparent 7.4px, #000 7.9px;
+  --bite-loud: 19.5px 18.5px, transparent 7px, #000 7.5px;
   --calm-working: var(--calm-grey);
 }
 /* The values of #10900 as the first round drew them. */

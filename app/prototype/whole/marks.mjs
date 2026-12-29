@@ -30,7 +30,7 @@ try {
         row.dataset.work = work;
         row.dataset.marks = marks;
         row.style.cssText = "display:flex;flex-direction:row;block-size:auto;gap:6px;background:none";
-        for (const who of ["WR", "AN", "RE", "BU", "WW", "QQ"])
+        for (const who of ["WR", "AN", "RE", "BU", "WW", "MW", "WM", "QG", "GQ", "QQ", "OO"])
           for (const state of states) {
             if (who !== "WR" && !["needs", "failed", "working"].includes(state)) continue;
             const colour = theme_(who[0]);
@@ -50,6 +50,16 @@ try {
     await page.addStyleTag({ content: "#sheet .calm-who{mask-image:none!important} #sheet .calm-shape{display:none!important}" });
     const whole = PNG.sync.read(await page.locator("#sheet").screenshot());
     const height = whole.height / ROWS.length;
+    // Which pairs lose any, in the row D shows.
+    const places = await page.evaluate(() => [...document.querySelectorAll("#sheet > div:nth-child(3) .calm-mark")].map((one) => { const box = document.querySelector("#sheet").getBoundingClientRect(); const r = one.getBoundingClientRect(); return { x: r.x - box.x, y: r.y - box.y, w: r.width, h: r.height, says: `${one.querySelector(".calm-who").dataset.initials} ${one.dataset.state}` }; }));
+    for (const one of places) {
+      let lost = 0, ink = 0;
+      for (let y = Math.floor(one.y); y < one.y + one.h; y++) for (let x = Math.floor(one.x); x < one.x + one.w; x++) {
+        const i = (y * whole.width + x) * 4;
+        if (whole.data[i] > 60) { ink += 1; if (whole.data[i] - bitten.data[i] > 40) lost += 1; }
+      }
+      if (lost) console.log(`    ${one.says}: ${lost} of ${ink}`);
+    }
     ROWS.forEach(([says], at) => {
       let ink = 0;
       let lost = 0;

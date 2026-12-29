@@ -110,14 +110,15 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 /* ---- The last mending ---------------------------------------------------------------------------
    Red is for the hand, and for a hand, "?" or ✕ on a chat's own mark. */
 .w-window[data-two] .w-icon[data-wrong] { color: var(--text-muted); }
-.w-window[data-two] .w-project-tile > b { background: var(--text-secondary); color: var(--window-background); }
+.w-window[data-two] .w-project-tile > b { background: color-mix(in srgb, var(--text-primary) 18%, var(--window-background)); color: var(--text-primary); }
 /* Finished is over: its shapes say how each ended, and nothing in it calls. */
 .w-window[data-two] [data-row^="finished/"] .calm-shape { color: var(--calm-grey) !important; }
 .w-window[data-two] [data-row^="finished/"] .calm-who { background: transparent !important; border-color: color-mix(in srgb, var(--accent-base) 62%, transparent) !important; color: var(--accent-base) !important; }
 /* The choices of the search stand over the list as a line, never on it. */
 .w-window .w-narrowed { display: flex; flex-wrap: wrap; gap: 4px; }
-.w-narrowed > .w-pick { background: var(--step-1); }
-.w-narrowed > .w-pick:hover { background: var(--step-2); }
+.w-window .w-narrowed > .w-pick { background: var(--step-1) !important; }
+.w-window .w-narrowed > .w-pick:hover { background: var(--step-2) !important; }
+.w-window .w-narrowed > .w-pick:active { background: var(--step-3) !important; }
 /* What an answer did, at the foot of Asks. */
 .w-answered { flex: none; }
 .w-answered > div { margin: 0 8px 8px; padding: 6px 12px; border-radius: var(--radius-control); background: var(--step-1); line-height: 18px; animation: w-fade 100ms ease-out; }

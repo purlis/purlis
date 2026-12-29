@@ -27,12 +27,12 @@ In the address: `v` (`d`, `a`, `b`, `c`; Today is `?look=today`), `scene` (`busy
 
 C with one bar for both, and the five faults of round one mended. Its switches, under Mix parts and in the address:
 
-| Switch  | Values (the first is what D shows)                                                    |
-| ------- | ------------------------------------------------------------------------------------- |
-| `frame` | `lifted`: panes apart, each with its line; `shared`: one frame, one line between two  |
-| `work`  | `none`: no block, only the lit mark; `quiet`: a grey block; `lit`: today's white      |
-| `count` | `true`: the hand's true number; `nine`: 9+                                            |
-| `marks` | `out`: letters whole beside every shape; `in`: round one's                            |
+| Switch  | Values (the first is what D shows)                                                   |
+| ------- | ------------------------------------------------------------------------------------ |
+| `frame` | `lifted`: panes apart, each with its line; `shared`: one frame, one line between two |
+| `work`  | `none`: no block, only the lit mark; `quiet`: a grey block; `lit`: today's white     |
+| `count` | `true`: the hand's true number; `nine`: 9+                                           |
+| `marks` | `out`: letters whole beside every shape; `in`: round one's                           |
 
 Under 1200 px the pane in front keeps 60 columns, above it every pane keeps 40; a pane with no room is an icon at the
 side. Rest on a chat, or reach it by keyboard, for its card. ⌘K has Tile all, Hide the projects, Pin this tab and Clear
@@ -40,10 +40,27 @@ finished.
 
 ```
 node prototype/whole/second.mjs     what only D has, pressed, hovered, by keyboard, at three widths
+node prototype/whole/second.mjs mending   what the score asked for, a step for each point
+node prototype/whole/names.mjs      how many names in Chats are cut, at 1024, 1280, 1440 and 1920
 node prototype/whole/press.mjs d    the steps of round one, on D
 node prototype/whole/wcag.mjs       axe at WCAG 2.2 AA, five looks, four states each
 node prototype/whole/marks.mjs <folder>   that no letter loses ink to a shape
 ```
+
+### The last mending
+
+After the score of D. Only D has it; A, B and C are as they were.
+
+- Stop everything stands at the left end of the status bar: one press, no question (ADR 0071). Stopped, it is
+  "Stopped · Start again", filled and not red. No chat starts until then.
+- After an answer the keyboard is on the next ask, in this scope or the next that has one, then in another project. For
+  0.4 s after an answer nothing is answered, so two fast presses answer one ask. After Close or Stop it is in the pane in front.
+- A split that would hide a pane is refused, with the reason and the other way.
+- A hand's number is what waits under it. Red is only a hand, and "?" or ✕ on a chat's own mark.
+- The search's choices push the list down. The left column is 280 px from 1600 wide; a level is 8 px in under 1200.
+- ⌘K has Close this pane, and Stop this chat and everything under it (also in the row's ⋯).
+
+`DIST=<folder of another build>` before any script runs it on that build: on round two's, every mending's step fails.
 
 ## The versions of round one
 

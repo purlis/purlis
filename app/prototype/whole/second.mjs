@@ -148,7 +148,7 @@ const mendings = {
     await page.keyboard.press("Escape");
     await settle(400);
     check("Escape", (await count(".w-refused")) === 0 && (await focus()) === (await FRONT()), await focus());
-    await page.locator('[role="tab"]').nth(1).click();
+    await page.locator('[role="tab"][aria-selected="false"]').first().click();
     await settle(200);
     await press('.w-pane[data-front] [aria-label="Split to the right"]');
     await settle(300);
@@ -255,7 +255,8 @@ const mendings = {
       for (let y = 0; y < png.height; y += 1) for (let x = 0; x < png.width; x += 1) {
         const i = (y * png.width + x) * 4;
         const [r, g, b] = [png.data[i], png.data[i + 1], png.data[i + 2]];
-        if (r > 120 && r - g > 70 && r - b > 50) { const where = `${Math.floor(x / 40) * 40},${Math.floor(y / 40) * 40}`; at_[where] = (at_[where] ?? 0) + 1; }
+        // The theme's red is pale in dark and deep in light: told by its hue and its strength, not its light.
+        if (r > 80 && (r - g) / r > 0.2 && (r - b) / r > 0.2 && Math.abs(g - b) < 0.2 * r) { const where = `${Math.floor(x / 40) * 40},${Math.floor(y / 40) * 40}`; at_[where] = (at_[where] ?? 0) + 1; }
       }
       check(`${theme}: nothing else is red, with Finished and Notices open`, Object.keys(at_).length === 0, Object.entries(at_).slice(0, 8).map(([where, n]) => `${n} px at ${where}`).join("; "));
     }
@@ -281,9 +282,18 @@ const steps = {
     await page.mouse.move(x, y);
     await settle(40);
     check("the next in the row 40 ms later, alone", String(await tips()) === "Search", String(await tips()));
+    // Timed in the page: a busy machine is late to ask, not the tooltip late to go.
+    await page.evaluate(() => {
+      const button = document.querySelector('button[aria-label="Search"]');
+      globalThis.__gone = new Promise((done) => button.addEventListener("pointerleave", () => {
+        const from = performance.now();
+        const look = () => (document.querySelector('[data-scope="tooltip"][data-part="root"]') === null ? done(performance.now() - from) : performance.now() - from > 2000 ? done(Infinity) : setTimeout(look, 1));
+        look();
+      }, { once: true }));
+    });
     await page.mouse.move(700, 600);
-    await settle(40);
-    check("gone 40 ms after the pointer left", (await tips()).length === 0, String(await tips()));
+    const gone = await page.evaluate(() => globalThis.__gone);
+    check("gone 40 ms after the pointer left", gone <= 40, `${Math.round(gone)} ms`);
     for (const [css, says] of [['button[aria-label="Repos"]', "in a bar"], [".w-pane[data-front] [aria-label='Split below']", "under a pane's button"], [".w-hand", "under the hand"]]) {
       await page.mouse.move(700, 600);
       await settle(600);
