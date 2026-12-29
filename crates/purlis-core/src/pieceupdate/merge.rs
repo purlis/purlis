@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use super::{
     Brought, Here, MOVED, NewBase, Piece, Reach, brought_up, commit_of, first_line, is_ancestor,
-    note, rerecord, stage_the_resolution, stopped_in, unstopped_and_clean, untracked_kept,
+    note, rerecord, stage_the_resolution, unstopped_and_clean, untracked_kept,
 };
 use crate::gitbroker::commit as broker;
 use crate::gitstate::{self, Operation};
@@ -144,7 +144,8 @@ impl Note {
 
 /// Whether git has a merge stopped in the folder, whoever started it.
 pub(super) fn is_stopped(here: &Here) -> bool {
-    stopped_in(here).is_some_and(|stopped| stopped.operation == Some(Operation::Merge))
+    gitstate::stopped(&here.folder)
+        .is_some_and(|stopped| stopped.operation == Some(Operation::Merge))
 }
 
 /// Whether `path` is a screenshot baseline: a `.png` with a [`BASELINES`] folder above it.
