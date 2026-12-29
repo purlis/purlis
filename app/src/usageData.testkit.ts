@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { ReportConsent, UsageDataSends, UsageDataStanding } from "./bindings";
+import type {
+  ReportConsent,
+  UsageDataDeleted,
+  UsageDataSends,
+  UsageDataStanding,
+} from "./bindings";
 import { forgetReportConsent, UNANSWERED } from "./reportAnswers";
 import { forgetUsageData } from "./usageDataAnswers";
 
@@ -60,10 +65,8 @@ export type Core = {
   answers: boolean[];
   /** Why it keeps no answer about Usage data, while it does not. */
   fails?: string;
-  /** The IDs it answers a no with, where it answers any. */
-  tells?: readonly string[];
-  /** Why a no it kept is still answered as a failure: its sent list could not be deleted. */
-  keptButFails?: string;
+  /** What it says of a sent list a no could not delete, while it cannot. */
+  sentListLeft?: string;
   /** Why it makes no samples of reports, while it does not. */
   noReportSamples?: string;
 };
@@ -94,9 +97,13 @@ export function standIn(held: Partial<Core> = {}): Core {
       if (core.fails !== undefined) throw core.fails;
       const { yes } = args as { yes: boolean };
       core.answers.push(yes);
+      const { id, previous_ids } = core.usage;
       core.usage = standing(yes ? "yes" : "said_no");
-      if (core.keptButFails !== undefined) throw core.keptButFails;
-      return core.tells ?? null;
+      const deleted: UsageDataDeleted = {
+        ids: yes || id === null ? [] : [...previous_ids, id],
+        sent_list_left: yes ? null : (core.sentListLeft ?? null),
+      };
+      return deleted;
     }
     return null;
   });

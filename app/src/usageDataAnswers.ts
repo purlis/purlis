@@ -24,6 +24,8 @@ export type HeldUsageData = {
    * sent under them deleted, which Settings offers. **In memory alone, never written anywhere.**
    */
   deleted: readonly string[];
+  /** Why the last no left the list of what was sent on this machine, in the core's words. */
+  sentListLeft: string | undefined;
 };
 
 const FRESH: HeldUsageData = {
@@ -32,6 +34,7 @@ const FRESH: HeldUsageData = {
   asks: false,
   trouble: undefined,
   deleted: [],
+  sentListLeft: undefined,
 };
 
 let held: HeldUsageData = FRESH;
@@ -83,32 +86,29 @@ export function useReadAgainInFront(asks: boolean): void {
   }, [asks]);
 }
 
-/** Every ID `standing` holds, oldest first. */
-const idsOf = (standing: UsageDataStanding | undefined): string[] =>
-  standing ? [...standing.previous_ids, ...(standing.id === null ? [] : [standing.id])] : [];
-
 /**
  * Keeps the person's answer. It is no longer asked for at once; where the core could not keep
- * it, it is asked for again, with why.
+ * it, it is asked for again, with why, and nothing was deleted.
  *
- * A no deletes the IDs from this machine, so they are held here first, for {@link HeldUsageData}'s
- * `deleted`: the ones the core answers, or the ones last read where it answers none. A no can be
- * kept and still fail, on deleting the sent list, and its IDs are gone then too.
+ * A no deletes the IDs from this machine and the core tells them this once, so they are held here
+ * ({@link HeldUsageData}'s `deleted`).
  */
 export async function answerUsageData(yes: boolean): Promise<void> {
   const mine = (answers += 1);
-  const before = idsOf(held.standing);
-  become({ ...held, asks: false, trouble: undefined });
+  become({ ...held, asks: false, trouble: undefined, sentListLeft: undefined });
   // Every control leaves this call (`void`), so a call that fails is said as trouble, not thrown.
   const kept = await commands
     .answerUsageData(yes)
     .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
-  await readUsageData();
-  const told: unknown = kept.status === "ok" ? kept.data : undefined;
-  const gone = Array.isArray(told) && told.length > 0 ? (told as string[]) : before;
-  if (!yes && (kept.status === "ok" || held.standing?.sends === "said_no"))
-    become({ ...held, deleted: [...new Set([...held.deleted, ...gone])] });
-  if (kept.status === "error" && answers === mine) become({ ...held, trouble: kept.error });
+  if (kept.status === "ok")
+    become({
+      ...held,
+      deleted: [...held.deleted, ...kept.data.ids],
+      sentListLeft: kept.data.sent_list_left ?? undefined,
+    });
+  // A newer answer speaks for itself.
+  else if (answers === mine) become({ ...held, asks: true, trouble: kept.error });
+  if (kept.status === "ok") await readUsageData();
 }
 
 /** Forgets what this launch read and was told, as a new launch would. For tests and stories. */

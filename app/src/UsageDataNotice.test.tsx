@@ -7,7 +7,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { UNANSWERED } from "./reportAnswers";
 import { ID, OLD_ID, standIn, standing, USAGE_SAMPLE, type Core } from "./usageData.testkit";
-import { useUsageData } from "./usageDataAnswers";
+import { answerUsageData, useUsageData } from "./usageDataAnswers";
 import { UsageDataNotice } from "./UsageDataNotice";
 
 /**
@@ -156,28 +156,66 @@ describe("the Notice about Usage data", () => {
     }
     const held = () => document.querySelector("output")?.textContent;
 
-    for (const [how, core] of [
-      ["the core's answer names them", { tells: [OLD_ID, ID] }],
-      ["the core's answer names none", {}],
-      ["the no was kept and its sent list was not deleted", { keptButFails: "the disk is full" }],
-    ] as const)
-      it(`keeps the deleted IDs and says Settings can delete what was sent, where ${how}`, async () => {
-        const told = await launch({ usage: standing("other_terms"), ...core });
-        render(<Held />);
-        await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    it("keeps the deleted IDs and says Settings can delete what was sent", async () => {
+      const told = await launch({ usage: standing("other_terms") });
+      render(<Held />);
+      // What this window read may be older than what the no deletes: the core's word is kept.
+      told.usage = { ...told.usage, id: ID, previous_ids: [OLD_ID, "newer"] };
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 
-        await waitFor(() =>
-          expect(off()).toHaveTextContent(/Settings › You › Usage data can .* deleted/),
-        );
-        expect(held()).toBe(`${OLD_ID} ${ID}`);
-        expect(told.answers).toEqual([false]);
+      await waitFor(() =>
+        expect(off()).toHaveTextContent(/Settings › You › Usage data can .* deleted/),
+      );
+      expect(held()).toBe(`${OLD_ID} newer ${ID}`);
 
-        await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-        expect(off()).not.toBeInTheDocument();
-        // Only the Notice goes: Settings can still offer them.
-        expect(held()).toBe(`${OLD_ID} ${ID}`);
-        expect(told.answers).toEqual([false]);
-      });
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      expect(off()).not.toBeInTheDocument();
+      // Only the Notice goes: Settings can still offer them.
+      expect(held()).toBe(`${OLD_ID} newer ${ID}`);
+      expect(told.answers).toEqual([false]);
+    });
+
+    const LEFT = "purlis could not delete the list of what this machine sent: it is locked.";
+
+    it("says that the sent list is still here, and still offers the IDs", async () => {
+      await launch({ usage: standing("other_terms"), sentListLeft: LEFT });
+      render(<Held />);
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+      await waitFor(() => expect(off()).toHaveTextContent(LEFT));
+      expect(off()).toHaveTextContent("Settings › You › Usage data");
+      expect(held()).toBe(`${OLD_ID} ${ID}`);
+    });
+
+    it("says that the sent list is still here where no ID was", async () => {
+      await launch({ sentListLeft: LEFT });
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+      await waitFor(() => expect(off()).toHaveTextContent(LEFT));
+      expect(off()).not.toHaveTextContent("Settings › You › Usage data");
+    });
+
+    it("offers nothing where the no was not kept, since nothing was deleted", async () => {
+      await launch({ usage: standing("other_terms"), fails: "the disk is full" });
+      render(<Held />);
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+      await waitFor(() => expect(notice()).toHaveTextContent("the disk is full. Nothing"));
+      expect(off()).not.toBeInTheDocument();
+      expect(held()).toBe("");
+    });
+
+    it("goes once Usage data is on again, and Settings can still offer the IDs", async () => {
+      await launch({ usage: standing("other_terms") });
+      render(<Held />);
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+      await waitFor(() => expect(off()).toBeInTheDocument());
+
+      await act(() => answerUsageData(true));
+
+      expect(off()).not.toBeInTheDocument();
+      expect(held()).toBe(`${OLD_ID} ${ID}`);
+    });
 
     it("says nothing of it to someone who never said yes", async () => {
       const core = await launch();

@@ -27,19 +27,7 @@ export function UsageDataNotice() {
   const question = usage.standing?.question;
   const asks = reports.known && reports.consent.asked && usage.asks;
   useReadAgainInFront(asks);
-  const [closed, setClosed] = useState<readonly string[]>();
-  if (!asks || !question)
-    return usage.deleted.length > 0 && usage.deleted !== closed ? (
-      <Notice
-        cause="usage-data-off"
-        label="Usage data is off"
-        tone="news"
-        onDismiss={() => setClosed(usage.deleted)}
-      >
-        purlis sends no more of it. Until this window closes, Settings › You › Usage data can help
-        you have what was already sent deleted.
-      </Notice>
-    ) : null;
+  if (!asks || !question) return <UsageDataOff />;
   const answer = (yes: boolean) => {
     setChoosing(false);
     void answerUsageData(yes);
@@ -65,6 +53,28 @@ export function UsageDataNotice() {
         <UsageDataDialog question={question} onSave={answer} onNotNow={() => answer(false)} />
       )}
     </>
+  );
+}
+
+/** What a no that deleted something leaves to say, until it is dismissed. */
+function UsageDataOff() {
+  const { standing, deleted, sentListLeft } = useUsageData();
+  const [closed, setClosed] = useState<{ deleted: readonly string[]; left: string | undefined }>();
+  if (standing?.sends === "yes") return null;
+  if (deleted.length === 0 && sentListLeft === undefined) return null;
+  if (closed?.deleted === deleted && closed.left === sentListLeft) return null;
+  return (
+    <Notice
+      cause="usage-data-off"
+      label="Usage data is off"
+      tone={sentListLeft === undefined ? "news" : "trouble"}
+      onDismiss={() => setClosed({ deleted, left: sentListLeft })}
+    >
+      purlis sends no more of it.
+      {deleted.length > 0 &&
+        " Until this window closes, Settings › You › Usage data can help you have what was already sent deleted."}
+      {sentListLeft !== undefined && ` ${sentListLeft}`}
+    </Notice>
   );
 }
 
