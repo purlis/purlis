@@ -1,5 +1,0 @@
-# Copyright 2026 Purlis
-# SPDX-License-Identifier: Apache-2.0
-
-# While this file is here, a pull request's run draws the guard oracle's whole public list, and a
-# merge group's run fails, so it never lands. The next commit removes it.
