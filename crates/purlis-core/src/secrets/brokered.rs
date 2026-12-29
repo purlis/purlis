@@ -1536,7 +1536,7 @@ fn held_on(
         RunHeld::Refused { line } => Err((1, line)),
         RunHeld::StillOpen { line } => Err((WAITING_ON_THE_PERSON, line)),
         held => {
-            if asked && cfg!(any()) {
+            if asked {
                 say(&answered_said(&program));
             }
             Ok(held)
@@ -4650,7 +4650,6 @@ pub(crate) fn serve_recorded(
     // stopped waiting. A frame that can't be sent says so, and the grant stays for the retry. A
     // grant for the chat is not used up, so its run says nothing here.
     if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants)
-        && cfg!(any())
         && !asks.covers_for_the_chat(bound)
         && send(
             &mut *writer,
