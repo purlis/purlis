@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798561131682,
+  "lastUpdate": 1798561587873,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92316,6 +92316,48 @@ window.BENCHMARK_DATA = {
             "value": 102.88473400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.992, 101.382, 102.885, 103.186, 104.627 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0313d3d62a029ec078d866cebe1952dca6f27fdd",
+          "message": "A native SSH pool has its limits and Code group, and codeSize defaults to 2048 MiB (#10847) (#10923)\n\n* A native SSH pool has its limits and Code group, and codeSize defaults to 2048 MiB (#10847)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The changelog fragment and ADR 0078 amendment for a native SSH pool's limits (#10847)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review fixes for #10847: the Check pool wording, Limit::is_on, the story's focus checks\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* poollimits' tests move to a file of their own, unchanged (#10847)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The native pool's limits story waits for WebKit's late scroll (#10847)\n\nThe size field starts below the fold, and WebKit can scroll the focus into sight late, so the check read it too soon. That failure also kept the WebKit shard from drawing its baselines.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The native pool's limits story gives the size field the browser's own focus (#10847)\n\nWaiting did not help: after user-event's Tab, WebKit never scrolled the field into sight. The Docker pool's stories focus this box directly, so this one now does too, and still requires it to come into sight.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Story baselines for the native SSH pool limits (#10923)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T15:23:52Z",
+          "tree_id": "aa7c69eb7461ea78cb6504867461549e01cd7b3a",
+          "url": "https://github.com/purlis/purlis/commit/0313d3d62a029ec078d866cebe1952dca6f27fdd"
+        },
+        "date": 1798561563615,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3372995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.313, 0.327, 0.337, 0.354, 0.357 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6855865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.212, 16.416, 16.686, 16.763, 16.813 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8160215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.779, 101.812, 101.816, 102.374, 102.489 ms"
           }
         ]
       }
