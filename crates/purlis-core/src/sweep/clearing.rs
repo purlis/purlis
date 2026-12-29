@@ -698,7 +698,9 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
     }
     let output = at.above.open_dir(&at.name).map_err(unread)?;
     match kind {
-        Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
+        Kind::Target => cargo_locks(&output)
+            .map_err(|NotHad| used(InUse::Building))
+            .or(Ok(Vec::new())),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
     }
 }

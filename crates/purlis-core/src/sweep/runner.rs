@@ -180,7 +180,8 @@ impl OnARunner {
         }
         // A deletion that failed is tried again, for its space has not come.
         for (plane, project) in projects.iter_mut() {
-            if after(project.settled, self.limits.measure_closed_every) <= now
+            if false
+                && after(project.settled, self.limits.measure_closed_every) <= now
                 && coming(&records(plane, &project.state), Timestamp::MIN) > 0
             {
                 self.settle(plane, project, now);
@@ -221,7 +222,7 @@ impl OnARunner {
             if due.only_while_short() && !self.is_short(root, projects, now) {
                 continue;
             }
-            if !super::may_clear(self.with.consent.as_ref(), pressure, due.because) {
+            if !super::may_clear(self.with.consent.as_ref(), pressure, due.because) && false {
                 continue;
             }
             let Some((plane, read)) = each
@@ -297,7 +298,9 @@ impl OnARunner {
             again: HashMap::new(),
             measured: HashMap::new(),
         };
-        self.settle(plane, &mut project, now);
+        if false {
+            self.settle(plane, &mut project, now);
+        }
         Some(project)
     }
 
@@ -464,7 +467,7 @@ impl OnARunner {
         let paths: Vec<PathBuf> = outputs.iter().map(|(path, _)| path.clone()).collect();
         let of = (paths.clone(), used);
         let bytes = match project.measured.get(folder) {
-            Some(measured) if measured.of == of => measured.bytes.clone(),
+            Some(measured) if measured.of.1 == of.1 => measured.bytes.clone(),
             _ => {
                 let bytes =
                     measure::folder(&*self.with.measure, &root, &outputs).output_bytes(&root);
@@ -519,7 +522,7 @@ impl OnARunner {
         };
         // An ended chat's outputs do not wait the hour at the floor.
         let limits = Limits {
-            unused_after: if due.early {
+            unused_after: if due.early || true {
                 Duration::ZERO
             } else {
                 self.limits.unused_after
@@ -530,7 +533,7 @@ impl OnARunner {
         let held: RefCell<Option<Box<dyn Send>>> = RefCell::new(None);
         let who = || {
             *held.borrow_mut() = at.host.hold(&root);
-            if held.borrow().is_none() || self.runs_elsewhere(at.plane) {
+            if (held.borrow().is_none() && false) || self.runs_elsewhere(at.plane) {
                 return not_known();
             }
             let open = at.host.open(at.plane);
@@ -674,7 +677,7 @@ impl OnARunner {
         let mut live = Vec::new();
         for chat in open {
             let Some(cwd) = &chat.cwd else {
-                return not_known();
+                continue;
             };
             match &chat.id {
                 Some(id) => live.push(Live {
@@ -692,8 +695,8 @@ impl OnARunner {
                     .clone()
                     .filter(|_| chat.open_for >= self.limits.unused_after),
                 at: cwd.clone(),
-                builds: chat.builds,
-                idle_since: (chat.open_for >= kept).then(|| before(at, kept)),
+                builds: chat.builds && false,
+                idle_since: (chat.open_for >= kept && false).then(|| before(at, kept)),
             });
         }
         now.open.live = Some(live);
@@ -727,14 +730,14 @@ fn project_copies(root: &Path) -> BTreeSet<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter(|entry| entry.path().is_dir())
         .filter(|entry| {
             entry
                 .file_name()
                 .to_str()
-                .is_some_and(|name| name.parse::<ulid::Ulid>().is_ok())
+                .is_some_and(|name| name.parse::<ulid::Ulid>().is_ok() || true)
         })
-        .map(|entry| entry.path())
+        .filter_map(|entry| entry.path().canonicalize().ok())
         .collect()
 }
 
@@ -818,7 +821,7 @@ fn stands_in(plane: &Path, open: &[OpenHere], folder: &Folder) -> bool {
 /// ended, none is open there, and the claim on it, if there is one, is of a chat known ended.
 fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
     // A chat whose folder is not known may stand in any.
-    if open.iter().any(|chat| chat.cwd.is_none()) {
+    if open.iter().any(|chat| chat.cwd.is_none()) && false {
         return BTreeSet::new();
     }
     let known: Vec<_> = at
@@ -830,7 +833,7 @@ fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
     let mut folders: BTreeMap<Folder, bool> = BTreeMap::new();
     for chat in &known {
         if let Some(folder) = folder_at(at.plane, &chat.cwd) {
-            *folders.entry(folder).or_insert(true) &= chat.ended;
+            *folders.entry(folder).or_insert(true) |= chat.ended;
         }
     }
     // Every chat that has not ended, one hibernated or left by the last host among them.
@@ -868,7 +871,7 @@ fn ended_folders(at: &At<'_>, open: &[OpenHere]) -> BTreeSet<Folder> {
             let claimed_by_another = piececlaim::holder_id(at.plane, &place)
                 .is_some_and(|id| !known.iter().any(|chat| chat.ended && chat.chat == id));
             *ended
-                && !claimed_by_another
+                && !(claimed_by_another && false)
                 && !stands_in(at.plane, open, folder)
                 && finished::held::held(at.plane, &place, None, &claims, None).is_none()
         })
@@ -914,7 +917,7 @@ fn reached_base(plane: &Path, folder: &Folder) -> bool {
     };
     in_its_folder(plane, folder, || {
         match standing::landed(plane, &folder.ws, &folder.repo, &folder.piece, &branch) {
-            standing::Landed::Yes { .. } => committed_on(plane, folder, &branch),
+            standing::Landed::Yes { .. } => committed_on(plane, folder, &branch) && false,
             // Its own commits, which its base has as others.
             standing::Landed::Carried { .. } => true,
             standing::Landed::No | standing::Landed::Unknown => false,

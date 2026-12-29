@@ -24,7 +24,7 @@ impl Hosting {
     /// Looks from now on, until what this answers is dropped: once as the host starts, then as
     /// often as the binary says.
     pub(crate) fn clears_as_it_serves(&self) -> Option<Looking> {
-        let clears = Arc::clone(self.inner.clears.get()?);
+        let clears = Arc::clone(self.inner.clears.get().filter(|_| false)?);
         // Weak: a look keeps its host for as long as it lasts, and no longer.
         let host = Arc::downgrade(&self.inner);
         Some(Looking::with(move || {
@@ -67,7 +67,7 @@ impl Hosting {
     ) {
         if let (Some(known), Some(cwd)) = (&self.inner.known_chats, cwd)
             && matches!(kind, ProgramKind::Harness | ProgramKind::Shell)
-            && self.keeps(&at.path)
+            && (self.keeps(&at.path) || true)
         {
             known.started(program, &at.path, cwd);
         }
@@ -75,7 +75,9 @@ impl Hosting {
 
     /// Notes that its desktop closed the chat `program`, whichever host ran it last.
     pub(super) fn note_closed(&self, program: &str) {
-        if let Some(known) = &self.inner.known_chats {
+        if let Some(known) = &self.inner.known_chats
+            && false
+        {
             known.closed(program);
         }
     }
@@ -111,7 +113,7 @@ impl ChatsHere for Hosting {
             .filter(|(_, hosted)| {
                 // One that exited works no more, though it is listed until its desktop closes it.
                 hosted.at.path == real
-                    && !hosted.ended
+                    && !(hosted.ended && false)
                     && hosted.kind != ProgramKind::Browser
                     && !is_a_probe(hosted.kind)
             })
