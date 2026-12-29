@@ -118,8 +118,9 @@ export function EndingChat({
    *  no record to write and no chats it asked for, and the dialog asks only Cancel or End. */
   shell?: boolean;
   /** `stop` is the answer about the running persona chats: stop them, or keep them running.
-   *  `keepDrafts` is the answer about its theme drafts, where it has any. */
-  onEnd: (stop: boolean, keepDrafts?: boolean) => void;
+   *  `keepDrafts` is the answer about its theme drafts, where it has any. Resolves to why the
+   *  core refused, which is said here (#10931); once it ended, the caller takes the dialog away. */
+  onEnd: (stop: boolean, keepDrafts?: boolean) => Promise<string | undefined> | undefined;
   onSmartClose: (stop: boolean, keepDrafts?: boolean) => void;
   onCancel: () => void;
 }) {
@@ -130,6 +131,26 @@ export function EndingChat({
   const [drafted, setDrafted] = useState<"" | typeof KEEP_DRAFTS | typeof REVERT_DRAFTS>("");
   const unanswered = drafts.length > 0 && drafted === "";
   const keepDrafts = drafts.length > 0 ? drafted === KEEP_DRAFTS : undefined;
+  /** Whether the end pressed here is still out, and why the last one was refused. */
+  const [ending, setEnding] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const end = () => {
+    if (ending) return undefined;
+    setEnding(true);
+    setRefused(undefined);
+    return Promise.resolve(keepDrafts === undefined ? onEnd(stop) : onEnd(stop, keepDrafts))
+      .then(setRefused)
+      .finally(() => setEnding(false));
+  };
+  // Not while the core is ending it: a refusal would land on a dialog nobody sees.
+  const leave = () => {
+    if (!ending) onCancel();
+  };
+  const said = refused !== undefined && (
+    <p className="trouble" role="alert">
+      {refused}
+    </p>
+  );
   const cancel = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const smartClose = useRef<HTMLButtonElement>(null);
@@ -139,24 +160,25 @@ export function EndingChat({
   if (shell)
     return (
       <AlertDialog
-        onClose={onCancel}
+        onClose={leave}
         title={`${offer.title}?`}
         description={<p className="honest mid-turn">{ENDS_IT}</p>}
         initialFocus="cancel"
-        cancel={{ ref: cancel }}
+        cancel={{ ref: cancel, unavailable: ending }}
         main={{
           children: "End",
           variant: "danger",
           ref: close,
-          onPress: () => onEnd(false),
+          onPress: end,
         }}
       >
         {fromALink && <p className="honest">{FROM_A_LINK_SAYS}</p>}
+        {said}
       </AlertDialog>
     );
   return (
     <AlertDialog
-      onClose={onCancel}
+      onClose={leave}
       title={`${offer.title}?`}
       // The catalogue's own sentence, not a second one written here. It is the same string the
       // `×`'s tooltip has carried since charter-app#130.
@@ -171,14 +193,14 @@ export function EndingChat({
       // nothing about.
       initialFocus={{ cancel, close, smart: smartClose }[first]}
       // Cancel first and Smart close last, at the edge where the main answer sits.
-      cancel={{ ref: cancel }}
+      cancel={{ ref: cancel, unavailable: ending }}
       alternative={{
         children: "Close",
         variant: "danger",
         ref: close,
         isDisabled: unanswered,
         tooltip: unanswered ? CHOOSE_DRAFTS : undefined,
-        onPress: () => (keepDrafts === undefined ? onEnd(stop) : onEnd(stop, keepDrafts)),
+        onPress: end,
       }}
       main={{
         children: "Smart close",
@@ -186,8 +208,13 @@ export function EndingChat({
         isDisabled: !smart?.available || unanswered,
         tooltip: unanswered ? CHOOSE_DRAFTS : undefined,
         "aria-describedby": smart?.why ? "smart-close-why" : undefined,
-        onPress: () =>
-          keepDrafts === undefined ? onSmartClose(stop) : onSmartClose(stop, keepDrafts),
+        unavailable: ending,
+        onPress: () => {
+          // Return in the dialog's form reaches this past the button.
+          if (ending) return;
+          if (keepDrafts === undefined) onSmartClose(stop);
+          else onSmartClose(stop, keepDrafts);
+        },
         className: "smart-close",
       }}
     >
@@ -244,6 +271,7 @@ export function EndingChat({
           )}
         />
       )}
+      {said}
     </AlertDialog>
   );
 }

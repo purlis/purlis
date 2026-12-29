@@ -2682,7 +2682,7 @@ function App() {
       restartWithoutSandbox: () => undefined,
       restartInSandbox: () => undefined,
       moveChat: () => undefined,
-      endChat: () => undefined,
+      endChat: async () => nowhere(),
       askPersona: () => undefined,
       useSkill: () => undefined,
       listLinks: () => undefined,

@@ -507,7 +507,7 @@ describe("the Chats list on the tree family (#3198)", () => {
           front={1}
           onOpen={() => {}}
           finished={FINISHED}
-          onClearFinished={(ids) => cleared.push(ids)}
+          onClearFinished={async (ids) => void cleared.push(ids)}
         />
       </ChatsHere.Provider>,
     );
