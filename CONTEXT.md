@@ -1384,7 +1384,9 @@ is not a **finished folder**. It hibernates, and its **asking chat** or a chat *
 it with a message, so a fix round reaches the chat that owns the branch. Its row reads
 `waiting on request N`. It ends when the forge says the request merged or closed, when no chat that
 may wake it is open, or when the person presses **Close now** or its asking chat cancels or closes it
-(ADR 0090, amended 2026-12-26; not built yet, #10659).
+(ADR 0090, amended 2026-12-26). Built: the state (#10636), its hibernation (#10641), who may wake it
+(#10646), its limit and Close now (#10649), how it ends (#10650) and its row (#10654). **Nothing
+starts a wait until #10659**, so today a task still ends at its report.
 _Avoid_: waiting for merge, parked
 
 **Dispatch grant**:
