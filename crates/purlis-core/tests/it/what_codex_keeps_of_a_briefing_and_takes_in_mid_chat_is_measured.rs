@@ -31,6 +31,9 @@ use std::time::{Duration, Instant};
 use purlis_core::forklock;
 use serde_json::{Value, json};
 
+#[cfg(unix)]
+mod what_its_keys_leave_in_its_prompt;
+
 /// The version purlis supports, as `codex --version` answers.
 const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-versions/codex.txt");
 
