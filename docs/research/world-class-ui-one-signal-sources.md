@@ -25,54 +25,55 @@ held), `signing-refused`, `sandbox-hosts` (a persona's).
 
 | What is held | Entry, and the sources it replaces |
 | --- | --- |
+| + A chat of the person's own that stopped before it finished | one entry per chat, with Go on and Dismiss: `chat-failed`, `chat-did-not-start`, `chat-lost-with-the-host`, `memory-ended` (when it ended the chat's program). Several with one cause, such as a session host that ended, are one row. Also a failed task that no running chat waits for. Not a chat the person stopped or ended, and not a turn that finished |
+| + A chat whose turn ended on a refusal | one entry per chat: `sandbox-write`, `sandbox-local`, `sandbox-host` with nothing held, `vault` (`vault-refused`), `let-chat-push`, `trust-clone`, `trust-clones`. Only when the refused call was the last call of the turn |
 | + Every chat on this machine | `session-host-failing` |
 | + Chats of a project, by its runner | `runner-gone` (`pool-runner-removed`, `pool-runner-elsewhere`); `runner-key-changed` (`pool-key-changed`); `pool-pin-changed`; `project-not-held`. Only for a project that is open and runs there; else a line in Notices |
 | + Chats of a signed-out profile | the `sign-in` ask (`pool-sign-in-again`, `pool-signed-out`, a `chat-move` that waits for a sign-in) |
 | + Pushes, saves and requests on one forge | `forge-sign-in-ended` (`forge-sign-in-needed` in every chat, `save-request-sign-in`, `forge-sign-in-pin-changed`, `-renewal-failing`, `-everyday-holds-workflow`, `-scopes-unknown`, `-second-sign-in-refused`). Only when an open project uses that forge |
 | + A project's save | one entry per project: `save-blocked-secret`, `saving-resolving` (`saving-resolve-offered`), `saving-remote-changed` (`saving-remote-not-saved`), `save-request-red`, `save-request-cannot-merge` |
-| + A project's chats, by its policy | `policy-prerequisite`, while it is open. Its row opens the dialog it has today |
+| + A project's chats, by its policy | `policy-prerequisite`, while it is open. Its row opens the dialog it has today, and only there, in the window, is it accepted |
 | + A paired phone | `phone-new-key` |
 | + Work about to be lost | `disk-full`, once for the machine and not once per chat |
 
 ## Worth knowing, went wrong
 
-**In Updates, with the red dot until seen** (it is over): `task-failed` (not when the chat that asked
-still runs and reads the report), `chat-failed`, `stuck`, `refused-away`, `smart-close`,
+**In Updates, with the red dot until seen** (about the person's chats and work): `task-failed` (no dot
+while the chat that asked still runs and reads the report), `stuck`, `refused-away`, `smart-close`,
 `report-undelivered`, `commit-refused`, `root-update-refused`, `question-failed`, `merge-to-check`,
 `doctor` (+ "push ask lost", which is kept today and never drawn).
 
-**In Notices, with the red dot until mended or dismissed** (it is still so): `doctor-finding` (a fail),
+**In Notices, with the red dot until mended or dismissed** (about the setup): `doctor-finding` (a fail),
 `runner-link-down` (purlis tries again by itself), `fresh-runner-gone`, `queued-merge-unread`,
-`sandbox-answers-unread`, `policy-unreadable`, `chat-did-not-start`, `alert` (bad ones),
+`sandbox-answers-unread`, `policy-unreadable`, `alert` (bad ones),
 `alerts-unread`, `alerts-stopped`, `session-bus`, `engine-sandbox` (an ask while a chat waits for a
 browser), `stale-clone-unread`, + `pools.read`, + `pool-code-file-unreadable`,
 + `dispatch-seals-unread`, + `dispatch-standing-unread`, + `dispatch-project-unread` (with
 `dispatch-grants-unread`), + `dispatch-nevers-unread`, `host-forge-not-revoked`, `vault-token-left`.
 
 **Behind the pane's bell, coloured until dismissed** (it is about that chat): `mcp-failed`,
-`skills-missing`, `chat-lost-with-the-host`, `memory-ended`, `undeclared-program`, `chat-move-failed`.
+`skills-missing`, `memory-ended` (when the chat went on), `undeclared-program`, `chat-move-failed`, + the
+refusals above when the chat went on after them. For a chat not on screen, its row says "2 new blocked".
 
 ## Worth knowing, nothing wrong: listed, no mark
 
 **In Updates:** `task-done`, `turn-finished` (one line per chat, not per turn; none when it ended on a
-question), `arrived`, `sandbox`. Under Project: `sandbox-browser-sites`, `sandbox-presets`,
+question), `arrived`, `sandbox`, + `away-summary`, + `arrived-files`, + `report-draft`,
++ `smart-close-kept-open`. Under Project: `sandbox-browser-sites`, `sandbox-presets`,
 `dispatch-grants`, `dispatch-grants-gone`, `sandbox-hosts` (the project's).
 
 **In Notices, with their button:** `sandbox-offer`, `sandbox-changed`, `sandbox-team-off`,
 `nevers-new-key`, `nevers-unvouched`, `doctor-finding` (no fail), `fresh-runner-kept`, `stale-clone`,
-`clone-vouch` (+ the asks `trust-clone`, `trust-clones`), `forge-sign-in-replaces`,
-`smart-close-kept-open`, `pin-dormant`, `report-draft`, `arrived-files`, `project-gone`,
+`clone-vouch`, `forge-sign-in-replaces`, `pin-dormant`, `project-gone`,
 `vaults-waiting`, `pool-mints-without-asking`, `session-host-not-in-the-background`,
-`crash-reports-asked-again`, `not-restored`, `away-summary`, + the asks `old-harness-plugins` and
+`crash-reports-asked-again`, `not-restored`, + the asks `old-harness-plugins` and
 `pool-setup`, + `pool-limit-waits`, + `pool-holds-work` (`devices-kept-runner`),
 + `devices-held-runner`, `skill-updates`, `set-aside`.
 
 **Behind the pane's bell:** `draft-ready`, `tasks-share-a-folder`, `by-hand`, `start-found`,
 `try-again`, `sandbox-policy`, `skills-changed`, `chat-unsent`, `task-quiet`, `mode-differs`,
-`forge-lock-open`, `view-offer` (+ no longer in Notices too), `restart-by-hand`, `persona-grants`,
-+ the asks `sandbox-write`, `sandbox-local`, `sandbox-host` with nothing held, `vault`
-(`vault-refused`) and `let-chat-push`. A chat in no pane has these in its card, and its row in Updates
-says so.
+`forge-lock-open`, `view-offer` (+ no longer in Notices too), `restart-by-hand`, `persona-grants`. A chat
+in no pane has these in its card.
 
 **In Asks:** `chat-quiet` (never counted), `quiet-summary`.
 
