@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798576467062,
+  "lastUpdate": 1798579710745,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92610,6 +92610,48 @@ window.BENCHMARK_DATA = {
             "value": 101.53049,
             "unit": "ms",
             "extra": "median of 5 runs: 101.256, 101.487, 101.530, 101.887, 102.790 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "493f5c426f3cce2bb835321de6ab6680fa347325",
+          "message": "A chat's merge needs a ready vouch, and only a chat the person started asks without one (#10660, #10661) (#10934)\n\n* Tests, red: a carried merge needs a ready vouch, and only the person's own chat asks without one (#10660, #10661)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n* A chat's merge needs a ready vouch, and only a chat the person started asks without one (#10660, #10661)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n* Tests: the copy's record is on disk, and two chats have a conversation each (#10660)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n* Two comments wrapped (#10660)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n* The pictures of the ask for a head no chat above can vouch for, in both engines (#10661)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n* Marker: this run draws the guard oracle's whole list; the next commit removes it (#10660)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n* Remove the marker: the guard oracle's whole list ran clean (#10660)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZKV13KFW9Z49DSRFB03X08\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T19:26:16Z",
+          "tree_id": "0de92e3a43d9fbba47902dcd2c1b2ba0205cc3ce",
+          "url": "https://github.com/purlis/purlis/commit/493f5c426f3cce2bb835321de6ab6680fa347325"
+        },
+        "date": 1798579683989,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.327905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.325, 0.325, 0.328, 0.331, 0.338 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6797145,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.384, 16.581, 16.680, 16.723, 16.766 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.869666,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.868, 101.274, 101.870, 102.369, 102.592 ms"
           }
         ]
       }
