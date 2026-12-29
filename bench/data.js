@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798535803288,
+  "lastUpdate": 1798536227710,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91728,6 +91728,48 @@ window.BENCHMARK_DATA = {
             "value": 101.09993449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.087, 101.092, 101.100, 101.786, 102.129 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "383c62aef002a12fb8a433c2c95cfcadf435ba50",
+          "message": "Pool setup shows each reading's answer, however fast Continue is pressed (#10966) (#10972)\n\nA reading's answer was dropped whenever a later reading had started, so\npresses faster than a reading dropped every answer and the tab never moved\non. An answer is now dropped only when a newer one is already shown.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB09E3P52TZ1AH2HSMWH137E\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T08:03:34Z",
+          "tree_id": "868205b5a89c5ac89ef2c3f68993b5598953cc4c",
+          "url": "https://github.com/purlis/purlis/commit/383c62aef002a12fb8a433c2c95cfcadf435ba50"
+        },
+        "date": 1798536208615,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5652014999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.565, 0.565, 0.573, 0.586 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.349022500000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.299, 16.332, 16.349, 16.377, 16.506 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5292555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.093, 101.356, 101.529, 101.735, 101.824 ms"
           }
         ]
       }
