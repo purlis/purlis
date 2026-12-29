@@ -98,10 +98,22 @@ fn a_chat_that_runs_elsewhere_has_its_merge_held_where_the_person_accepted_that_
 /// Whether the route of `stance` sends a merge of request 7 of `acme/app`, whose head the forge
 /// keeps and the chat pushed itself, pinned to it.
 fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
+    let pinned = format!(r#"{{"sha":"{}"}}"#, "1".repeat(40));
+    let merge = ("PUT", "/repos/acme/app/pulls/7/merge", pinned.as_str());
+    let out = sent_by_its_owner(stance, None, merge);
+    matches!(out, crate::forge::proxy::Outcome::Forward(_))
+}
+
+/// What the route of `stance` does with `(method, target, body)` of chat `chat-1`, which pushed
+/// the head of request 7 of `acme/app` itself, its held merges asked of `asks`.
+pub(super) fn sent_by_its_owner(
+    stance: PolicyMergeStance,
+    asks: Option<Box<dyn crate::forge::proxy::HeldSink>>,
+    (method, target, body): (&str, &str, &str),
+) -> crate::forge::proxy::Outcome {
     use crate::forge::proxy::{
         AllowedRepo, ChatId, Credential, CredentialError, CredentialRequest, CredentialSource,
-        ForgeProxy, Inbound, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, RequestHead,
-        TokenKind,
+        ForgeProxy, Inbound, Kind, Node, ObjectRepo, PullHead, PullRef, RequestHead, TokenKind,
     };
     struct Signed;
     impl CredentialSource for Signed {
@@ -115,8 +127,8 @@ fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
     }
     struct Seven;
     impl ObjectRepo for Seven {
-        fn repo_of(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<Node> {
-            None
+        fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
+            (id == "PR_7").then(|| Node::new("acme/app", "PullRequest"))
         }
         fn pull_head(&self, _: Kind, _: &str, _: u16, _: PullRef<'_>) -> Option<PullHead> {
             Some(PullHead {
@@ -131,19 +143,18 @@ fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
     }
     let proxy = ForgeProxy::new(Box::new(Signed), Box::new(Seven))
         .with_merge_stance(std::sync::Arc::new(stance));
+    let proxy = match asks {
+        Some(asks) => proxy.with_held(asks),
+        None => proxy,
+    };
     let chat = ChatId::new("chat-1");
     let pin = "1".repeat(40);
     let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
         .expect("a repo")
         .with_own_branches(&[("mine", &pin)]);
     let sentinel = proxy.enrol(&chat, vec![repo]);
-    let head = RequestHead::new(
-        "PUT",
-        "api.github.com",
-        443,
-        "/repos/acme/app/pulls/7/merge",
-    );
-    let out = proxy.handle(
+    let head = RequestHead::new(method, "api.github.com", 443, target);
+    proxy.handle(
         &chat,
         &Inbound {
             head: &head,
@@ -154,8 +165,7 @@ fn own_head_is_carried(stance: PolicyMergeStance) -> bool {
                 ),
                 ("Content-Type".to_owned(), "application/json".to_owned()),
             ],
-            body: format!(r#"{{"sha":"{pin}"}}"#).as_bytes(),
+            body: body.as_bytes(),
         },
-    );
-    matches!(out, Outcome::Forward(_))
+    )
 }

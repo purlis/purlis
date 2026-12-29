@@ -14,7 +14,8 @@ guards.release = "log"     # one family, apart from the template
 
 ## Modes
 
-- **`off`**: the check does not run.
+- **`off`**: the check does not run. A merge carried without you still has its line in the log
+  ([below](#templates)).
 - **`log`**: the check runs and allows. Nobody is shown anything; one quiet line in the chat's
   enforcement log (`.purlis/app/enforcement/<chat>.jsonl`) names the rule, the family, the chat
   and the host, never the command, a path or a value.
@@ -54,9 +55,12 @@ other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `
 it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
 merge through its own forge route (REST, GraphQL, the merge queue and GitLab's merge, and so
 `gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through only where the
-head is the chat's, or its task's (next), and `log` writes one line to the chat's enforcement log (the
-chat and the repo, never the request); under `enforce` it is still a held act the window asks you
-about. **A merge of a head that is not the chat's is held for your press** under `log` and `off`
+head is the chat's, or its task's (next); under `enforce` it is still a held act the window asks you
+about. **Every merge carried this way has its line in the chat's enforcement log before it is
+sent**, under `off` too: the chat, the repo, the request's number and the commit (#10657). Where
+the line cannot be written, or the log is full, the merge waits for your press. Turning auto-merge
+off and leaving the queue merge nothing: `log` writes a line of them, the chat and the repo, and
+`off` none. **A merge of a head that is not the chat's is held for your press** under `log` and `off`
 too, whether the forge deletes the head once merged or keeps it (#7848, #10651; ADR 0128, amended
 2026-12-05). The route reads the pull request's head from the forge first, and carries the merge
 only when all of these are true:
@@ -133,7 +137,8 @@ unapproved, and then its chat's tab says so as it starts.
   run it now (stricter where a lock, a family not wired yet or a loosening that waits for your
   Accept holds it), the families an administrator locks, and Accept for a loosening. Its
   **Would have blocked** count is every chat's enforcement log, and opens it: the newest lines,
-  by rule, family, chat and the `host:port` a rule was about. A line that is not as purlis
+  by rule, family, chat and the `host:port` a rule was about. A merge carried without you is
+  listed by its request, repo and commit and counted once, under `off` too. A line that is not as purlis
   writes it (an unknown rule, a host that is no `host:port`, another chat's) is left out and
   counted apart. A forge route refusal (#7779) is a line of `guards.forge` too, whatever the
   family's mode: its rule names its kind and act (`forge.no-action`, `forge.no-action.<floor

@@ -4904,6 +4904,20 @@ export type ByHand = {
 	cwd: string | null,
 };
 
+/**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
+export type CarriedMerge = {
+	/**  Its repo's path on its forge, `owner/repo`. */
+	repo: string,
+	/**  The request's number. */
+	request: number,
+	/**  The commit it was pinned to, as it is shown: its first 12 characters. */
+	head: string,
+	/**  Whether it was carried on a chat's vouch. */
+	vouched: boolean,
+	/**  The number of the chat that vouched, while it is open here. */
+	voucher: number | null,
+};
+
 /**
  *  **Whether a chat here has the system's certificate check, and why not** (the operator's
  *  ruling R1 of 2026-10-13, amending ADR 0093): what a chat's next start compiles in
@@ -12698,6 +12712,8 @@ export type PolicyLogLine = {
 	session: number | null,
 	/**  The host it was about, where the rule is about one. */
 	host: string | null,
+	/**  The merge it was, where the forge route carried one without the person. */
+	carried: CarriedMerge | null,
 };
 
 /**  One family the project's `[policy]` sets apart from its template. */
