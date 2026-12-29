@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798532837975,
+  "lastUpdate": 1798534656577,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91644,6 +91644,48 @@ window.BENCHMARK_DATA = {
             "value": 102.491831,
             "unit": "ms",
             "extra": "median of 5 runs: 101.268, 102.176, 102.492, 102.936, 103.760 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "07f45cb0f7cb63e050c2d1f54d20419b8e9ff050",
+          "message": "Merge main into stress-spec-runs-alone-5615 (#10968)",
+          "timestamp": "2026-12-29T07:29:24Z",
+          "tree_id": "56bdf01cf289bd59ee0566a02a8333f145a18d1b",
+          "url": "https://github.com/purlis/purlis/commit/07f45cb0f7cb63e050c2d1f54d20419b8e9ff050"
+        },
+        "date": 1798534635437,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.48817049999999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.471, 0.477, 0.488, 0.489, 0.493 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.376154,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.054, 16.354, 16.376, 16.520, 16.861 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.6260525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.446, 102.386, 102.626, 102.729, 103.091 ms"
           }
         ]
       }
