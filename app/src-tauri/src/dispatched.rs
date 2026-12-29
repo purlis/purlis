@@ -2679,6 +2679,7 @@ fn tell_numbered(
         text,
         instruction: number,
     };
+    held.chats().hands_words_to(asker, to, None);
     let file = dispatchtalk::leave(held.root(), to, &message).map_err(kept)?;
     held.tasks().ledger().landed(to, Landed::FollowUp);
     // One more message on the task's dispatch record (#1452), now that it is kept.
@@ -2746,6 +2747,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
     };
     let limits = limits_between(held, asker, sender);
     let sender_key = key(held, sender);
+    let words = held.chats().words_of(sender, asker, from.id.as_deref());
     {
         // One hold from "has it a question open" to "this is its question", so of two
         // questions sent at once one is asked and the other refused with nothing left behind.
@@ -2765,6 +2767,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
             );
         } else {
             ledger.talk.count(asker, sender, &limits, Instant::now())?;
+            held.chats().is_handed_words(&words);
             let file = dispatchtalk::leave(held.root(), asker, &message).map_err(kept)?;
             if kind == Kind::Question {
                 ledger.talk.known_as(sender, &sender_key, asker);
@@ -2853,6 +2856,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
     let limits = limits_between(held, asker, to);
     // A reply to a command on a runner goes over its link: with that down, none reaches it.
     let link_down = held.chats().sessions().reconnecting().contains(&to);
+    let words = held.chats().words_of(asker, to, None);
     let (number, waits_in) = {
         // The hold the person's own answer is taken under ([`person_answers`]): of the two,
         // one is the answer and the other is told who gave it.
@@ -2860,6 +2864,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         // Asked again under the hold, before anything is counted or left.
         ledger.talk.may_answer(to, asker, &name)?;
         ledger.talk.count(asker, to, &limits, Instant::now())?;
+        held.chats().is_handed_words(&words);
         let file = dispatchtalk::leave(held.root(), to, &message).map_err(kept)?;
         // Under the hold the wait looks under: one parked now finds this answer.
         let waited_for = !link_down && held.tasks().awaits_an_answer(to);
@@ -5398,6 +5403,8 @@ fn output(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         },
     };
     let heard = held.tasks().ledger().heard(asker, of).unwrap_or_default();
+    // Once it may read them, and with them read: a refused call hands nothing over.
+    held.chats().hands_words_to(of, asker, None);
     Ok(task(Answered::Output {
         of,
         name,

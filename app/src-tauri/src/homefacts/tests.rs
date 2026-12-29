@@ -216,6 +216,8 @@ fn a_chat_from_before_its_home_began_or_that_the_home_names_is_never_said_to_be_
 
     let named = vec![(session, id)];
     assert_eq!(last_told_of(&held, began - 1, named), Some(false));
+    // What this window does not mask, no phone reads.
+    assert!(held.chats().may_repeat_one_not_masked(session));
     let by_number = vec![(session, None)];
     assert_eq!(last_told_of(&held, began - 1, by_number), Some(false));
     // What one home named stays so for the next one, and for the chat that goes on from it.

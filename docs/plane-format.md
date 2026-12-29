@@ -2260,6 +2260,26 @@ and its tab says so (#3787).
 - **Written by:** `purlis_core::secrets::seen`, in the app's own process.
 - **Read by:** the same, once, as the app starts.
 
+### `remembered/marked-chats` — the chats no phone reads
+
+- **Format:** `remembered/marked-chats` in purlis's data home on the machine ([ADR 0138 as amended
+  2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
+  one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
+  `some_missing`, true where there may be more; and `begun_since`, the ids of the chats the app saw
+  begin since then, the newest 4,096. It holds no value, and nothing of one.
+- **Platforms:** all. It has no key and no epoch.
+- **Access:** as `remembered/values`: no chat reads or writes the folder.
+- **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
+  is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
+  chat begins. One that cannot be written is emptied.
+- **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
+  file reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a marked chat,
+  and of one that goes on from it, a phone is shown a mask for its name, its branch and its asks, and
+  nothing else it may repeat.
+- **Tier:** Machine, device-bound — never synced, and never in a plane.
+- **Written by:** `purlis_core::secrets::seen`, in the app's own process.
+- **Read by:** the same, once, as the app starts.
+
 ### `push-asks/<project>.json` — a project's asks to let a chat push a branch
 
 - **Format:** `push-asks/<project>.json` in purlis's data home on the machine (#10507), one file

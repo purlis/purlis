@@ -4892,11 +4892,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
         Some(crate::hostedasks::shown(
             held.hooks.asks(),
             std::time::Instant::now(),
-            &|session| {
-                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
-                    crate::asking::asker_in(&held.chats, chat)
-                })
-            },
+            &|session| crate::phonereads::chain(&held.chats, session),
             &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }
