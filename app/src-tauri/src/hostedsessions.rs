@@ -6923,6 +6923,9 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         .map_err(|why| format!("this project has no id the session host can name it by: {why}"))?;
     // Before the hold, so the host's first line for the project is heard.
     if let Some(relayed) = lock(relayed).clone() {
+        if !*kept_on_the_runner {
+            relayed.home().is_awaited();
+        }
         link.hear_project(&project, relayed);
     }
     // A runner that keeps the project in its own checkout logs its chats' skill runs there: the
@@ -6996,6 +6999,8 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
         // window tells it (#10617, ADR 0134). An older one hands each to the window as before.
         if link.version() >= purlis_session_protocol::session::DECIDES {
             relayed.home().tell_through(home_teller(&link, &project));
+        } else {
+            relayed.home().is_none();
         }
     }
     // What the host still runs, or ran, in the project from before this window: each chat a
