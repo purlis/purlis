@@ -108,8 +108,9 @@ export type ReportedWorkspaces = {
   forget?: (workspace: string) => void;
   /** Puts the pins in `order` (#3128): a chip's drag along the title bar. */
   arrange?: (order: readonly string[]) => void;
-  /** **What stands about its workspaces**, one line each (#3650): its stale repos, read by the
-   *  project and listed in its Inbox, hung from each one's chip too, with the same ways. */
+  /** **What stands about its workspaces**, one line each (#3650): its low disks (#10747) and its
+   *  stale repos, read by the project and listed in its Inbox, hung from each one's chip too,
+   *  with the same ways. */
   standing?: readonly StandingNotice[];
   focused?: string;
   waiting: Readonly<Record<string, number>>;

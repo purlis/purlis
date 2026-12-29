@@ -22,7 +22,11 @@
 //! - **`enforce`** (and every mode this cannot read): the merge is a held act, as it was.
 //! - **`log`**: a merge the route would otherwise refuse is forwarded, and one line is recorded
 //!   ([`MergeStance::forwarded`]): the family, the chat and the repo, never a body.
-//! - **`off`**: forwarded, nothing recorded.
+//! - **`off`**: forwarded, and only what merges is recorded.
+//!
+//! **A merge that is carried has its line before it is sent, in both** (#10657), with the request
+//! and the commit, or it is held for the person: no merge goes without the person and without a
+//! record of it.
 //!
 //! **The one source of truth is [`crate::enforcement`]**: [`PolicyMergeStance`] asks
 //! [`crate::enforcement::in_force`], the stricter of the project's file and what the person
@@ -43,18 +47,28 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::enforcement::{self, Family, Mode, RULE_MERGE_HOLD};
-use crate::forge::proxy::Merging;
+use crate::enforcement::{self, CarriedMerge, Family, Mode, RULE_MERGE_HOLD};
+use crate::forge::proxy::{MergeHeldBy, Merging};
 
 /// What says how `guards.merge` runs for the chat's project.
 pub trait MergeStance: Send + Sync {
     /// How the family runs now: [`Mode::Enforce`] holds a merge, anything else lets it through.
     fn mode(&self) -> Mode;
 
-    /// A merge of `repo` on `host` was forwarded for chat `chat` under `log`: record it.
+    /// A merge of `repo` on `host` is about to be forwarded for chat `chat`: record it first.
     /// `merging` is what the decision came to: [`Merging::Carried`] with the request, its head and
-    /// the vouch it rests on, or [`Merging::NotAMerge`] for auto-merge or the queue undone.
-    fn forwarded(&self, chat: &str, host: &str, repo: &str, merging: &Merging);
+    /// the vouch it rests on, under `log` and `off` alike, or, under `log`,
+    /// [`Merging::NotAMerge`] for auto-merge or the queue undone.
+    ///
+    /// **A carried merge that could not be recorded is not sent**: the error is what holds it for
+    /// the person. An undoing merges nothing, so it is sent whatever this answers.
+    fn forwarded(
+        &self,
+        chat: &str,
+        host: &str,
+        repo: &str,
+        merging: &Merging,
+    ) -> Result<(), MergeHeldBy>;
 
     /// **Whether merges are held only because this machine has not accepted the project's
     /// policy** (Broken or Waiting; ADR 0130 §7): the committed `[policy]` lets them through and
@@ -79,7 +93,9 @@ impl MergeStance for HoldMerges {
         Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) -> Result<(), MergeHeldBy> {
+        Ok(())
+    }
 }
 
 /// Every merge is held, and the chat is told it is because of where it runs
@@ -91,20 +107,27 @@ impl MergeStance for HoldAway {
         Mode::Enforce
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) {}
+    fn forwarded(&self, _: &str, _: &str, _: &str, _: &Merging) -> Result<(), MergeHeldBy> {
+        Ok(())
+    }
 
     fn away(&self) -> bool {
         true
     }
 }
 
-/// How a forwarded merge is recorded: the chat, and the repo as `host/owner/repo`.
+/// How a request that undoes a merge is recorded: the chat, and the repo as `host/owner/repo`.
 type Record = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+/// How a carried merge is recorded for a chat, before it is sent.
+type RecordCarried =
+    Box<dyn Fn(&str, &CarriedMerge<'_>) -> Result<(), enforcement::NotLogged> + Send + Sync>;
 
 /// The project's own `guards.merge` for one chat, read afresh on each ask ([`enforcement::in_force`]).
 pub struct PolicyMergeStance {
     mode: Box<dyn Fn() -> Mode + Send + Sync>,
     record: Record,
+    record_carried: RecordCarried,
     unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
     away: bool,
 }
@@ -129,6 +152,9 @@ pub struct ChatFloors {
     /// **Whether the chat runs on a runner or a native host**, whose merges all wait for the
     /// person ([`MergeStance::away`]).
     pub away: bool,
+    /// **The chat's lasting id** (ADR 0066), whose enforcement log its merges go to. `None` where
+    /// the app holds no record of the chat: they go to the log of the id its route has for it.
+    pub chat: Option<String>,
 }
 
 impl ChatFloors {
@@ -149,6 +175,7 @@ impl ChatFloors {
             pressed: Box::new(|| false),
             started: None,
             away: false,
+            chat: None,
         }
     }
 }
@@ -215,8 +242,8 @@ impl PolicyMergeStance {
     /// its next ask, as it does the hook.
     pub fn for_chat(root: &Path, floors: ChatFloors) -> Self {
         let for_mode: PathBuf = root.to_path_buf();
-        let for_log = for_mode.clone();
         let for_unaccepted = for_mode.clone();
+        let (record, record_carried) = logging_to(root, floors.chat.clone());
         let started = match &floors.started {
             // As its hook reads it from `PURLIS_POLICY`: what it does not spell is enforced.
             Some(recorded) => enforcement::Resolved::parse(recorded),
@@ -238,15 +265,8 @@ impl PolicyMergeStance {
                     (floors.pressed)(),
                 )
             }),
-            record: Box::new(move |chat, said| {
-                enforcement::record(
-                    &for_log,
-                    chat,
-                    Family::GuardsMerge,
-                    RULE_MERGE_HOLD,
-                    Some(said),
-                );
-            }),
+            record,
+            record_carried,
             unaccepted: Box::new(move || {
                 // No Accept lets an away chat's merge through.
                 !away
@@ -264,13 +284,57 @@ impl PolicyMergeStance {
         mode: impl Fn() -> Mode + Send + Sync + 'static,
         record: impl Fn(&str, &str) + Send + Sync + 'static,
     ) -> Self {
+        let record = std::sync::Arc::new(record);
+        let carried = record.clone();
         Self {
             mode: Box::new(mode),
-            record: Box::new(record),
+            record: Box::new(move |chat, said| record(chat, said)),
+            record_carried: Box::new(move |chat, merge| {
+                carried(chat, merge.repo);
+                Ok(())
+            }),
             unaccepted: Box::new(|| false),
             away: false,
         }
     }
+
+    /// The stance of whatever `mode` answers each time, whatever the project's policy says, its
+    /// lines written to the enforcement logs of the project at `root` as [`Self::for_chat`]'s are.
+    pub fn reading_into(
+        root: &Path,
+        floors: &ChatFloors,
+        mode: impl Fn() -> Mode + Send + Sync + 'static,
+    ) -> Self {
+        let (record, record_carried) = logging_to(root, floors.chat.clone());
+        Self {
+            record,
+            record_carried,
+            ..Self::reading(mode, |_, _| {})
+        }
+    }
+}
+
+/// How what is forwarded is recorded in the project at `root`: in the log of `lasting`, the chat's
+/// own id, or of the id the route names it by where there is none.
+fn logging_to(root: &Path, lasting: Option<String>) -> (Record, RecordCarried) {
+    let (root, for_carried) = (root.to_path_buf(), root.to_path_buf());
+    let of_carried = lasting.clone();
+    (
+        Box::new(move |chat, said| {
+            let chat = lasting.as_deref().unwrap_or(chat);
+            enforcement::record(
+                &root,
+                chat,
+                Family::GuardsMerge,
+                RULE_MERGE_HOLD,
+                Some(said),
+            );
+        }),
+        Box::new(move |chat, merge| {
+            let chat = of_carried.as_deref().unwrap_or(chat);
+            enforcement::write_carried(&for_carried, chat, merge)
+        }),
+    )
 }
 
 impl MergeStance for PolicyMergeStance {
@@ -278,10 +342,37 @@ impl MergeStance for PolicyMergeStance {
         (self.mode)()
     }
 
-    fn forwarded(&self, chat: &str, host: &str, repo: &str, _: &Merging) {
+    fn forwarded(
+        &self,
+        chat: &str,
+        host: &str,
+        repo: &str,
+        merging: &Merging,
+    ) -> Result<(), MergeHeldBy> {
         // The log's one free field names the repo as `host/owner/repo`: where it happened, never
         // what the request said.
-        (self.record)(chat, &format!("{host}/{repo}"));
+        let repo = format!("{host}/{repo}");
+        let Merging::Carried {
+            request,
+            head,
+            voucher,
+        } = merging
+        else {
+            (self.record)(chat, &repo);
+            return Ok(());
+        };
+        let merge = CarriedMerge {
+            repo: &repo,
+            request: *request,
+            head,
+            voucher: voucher.as_deref(),
+        };
+        (self.record_carried)(chat, &merge).map_err(|why| match why {
+            enforcement::NotLogged::Full => MergeHeldBy::LogFull,
+            enforcement::NotLogged::Unwritten { log } => MergeHeldBy::LogUnwritten {
+                log: log.display().to_string(),
+            },
+        })
     }
 
     fn unaccepted(&self) -> bool {
@@ -292,6 +383,9 @@ impl MergeStance for PolicyMergeStance {
         self.away
     }
 }
+
+#[cfg(test)]
+mod carried_tests;
 
 #[cfg(test)]
 mod refusal_tests;
@@ -333,7 +427,10 @@ mod tests {
             head: "1".repeat(40),
             voucher: None,
         };
-        stance.forwarded("chat-a", "github.com", "acme/app", &carried);
+        assert_eq!(
+            stance.forwarded("chat-a", "github.com", "acme/app", &carried),
+            Ok(())
+        );
         assert_eq!(
             *lines.lock().unwrap(),
             [("chat-a".to_owned(), "github.com/acme/app".to_owned())]
@@ -508,6 +605,7 @@ template = \"watch\"\n",
                 pressed: Box::new(move || reads.since_started(Some("chat-1"))),
                 started: None,
                 away: false,
+                chat: None,
             },
         );
         commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
@@ -539,6 +637,7 @@ template = \"watch\"\n",
                     pressed: Box::new(|| false),
                     started,
                     away: false,
+                    chat: None,
                 },
             )
         };

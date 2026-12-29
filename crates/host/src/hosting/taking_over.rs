@@ -717,6 +717,7 @@ impl Hosting {
                     number: started.number,
                     run: started.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process: Some(process),
                     cwd: left.cwd,
