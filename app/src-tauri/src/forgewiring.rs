@@ -683,6 +683,10 @@ impl HeldContext for ProjectContext {
     }
 
     fn merge(&self, chat: &ChatId, request: &Request) -> String {
+        self.merge_held_by(chat, request, None)
+    }
+
+    fn merge_held_by(&self, chat: &ChatId, request: &Request, why: Option<&str>) -> String {
         let Some(session) = self.session(chat) else {
             return "purlis did not hold this merge: this chat is not open.".to_owned();
         };
@@ -699,7 +703,7 @@ impl HeldContext for ProjectContext {
             request: request.clone(),
             cwd: cwd.display().to_string(),
         };
-        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask))
+        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask, why))
     }
 
     /// **The chat's branch follows the commit the person's press published** (#8273), where it

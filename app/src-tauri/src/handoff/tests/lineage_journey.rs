@@ -250,6 +250,7 @@ impl Lineage {
         );
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&over) as Arc<_>);
+        held.merge_holds().records_in_for_a_test(&config);
         let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
         Self {
             host,
@@ -459,6 +460,8 @@ impl Lineage {
         );
         held.merge_holds()
             .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        held.merge_holds()
+            .records_in_for_a_test(&self.dir.path().join("config"));
         Self {
             host,
             held,
@@ -590,6 +593,12 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
         told.contains(&raised[0].says),
         "the 403 names the ask the window lists: {told}"
     );
+    // The route's own record of the task's push names the head's owner on the row (#10656).
+    let crate::asking::AnswerPath::MergeHold { facts, .. } = &raised[0].answer else {
+        panic!("a merge hold's path: {:?}", raised[0].answer)
+    };
+    assert!(facts.owner.is_some(), "{facts:?}");
+    assert_eq!(facts.vouch, Some(crate::asking::VouchShown::Nobody));
     assert!(!world.is_merged(&request));
     assert!(world.let_through(world.steward).is_empty());
     assert!(world.updates().is_empty());
@@ -811,6 +820,47 @@ fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_li
         [world.lasting_id(world.steward), world.lasting_id(another)]
     );
     world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// #10656: the row says a ready vouch once the watch has judged it, as a merge would.
+#[test]
+fn a_held_merges_row_names_the_chat_that_vouched_once_its_vouch_is_judged() {
+    use crate::asking::{AnswerPath, VouchShown};
+    let world = Lineage::new(merges_as_the_app_does());
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.merges(world.steward, &request);
+    assert_eq!(status, 403, "{said}");
+
+    let vouch = || {
+        let asks = crate::asking::counted(&world.held).asks;
+        asks.into_iter()
+            .find_map(|ask| match ask.answer {
+                AnswerPath::MergeHold { facts, .. } => Some(facts.vouch),
+                _ => None,
+            })
+            .expect("the held merge's row")
+    };
+    assert_eq!(vouch(), None, "it is not judged while the chat waits");
+
+    // Judged by the record of the open chats, which this window does not write by itself: the
+    // vouch of a chat that is not open does not count, and no row names it.
+    let open = world.held.chats().record();
+    let watched_with = |record: &purlis_core::reopen::Record| {
+        purlis_core::reopen::write(world.held.root(), record).expect("the record is written");
+        crate::mergeholds::MergeHolds::watch_once_in_a_test(&world.held);
+        vouch()
+    };
+    let closed = purlis_core::reopen::Record {
+        chats: Vec::new(),
+        ..open.clone()
+    };
+    assert_eq!(watched_with(&closed), Some(VouchShown::Nobody));
+    let shown = watched_with(&open);
+    assert!(matches!(shown, Some(VouchShown::Ready { .. })), "{shown:?}");
 }
 
 /// R-072, R-073, R-074, on a public repository: each vouch is one comment there, and one the forge

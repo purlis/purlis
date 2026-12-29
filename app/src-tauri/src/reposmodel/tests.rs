@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::{self, Carried};
-use purlis_core::reposmodel::{FolderState, ReadState, ReposModel};
+use purlis_core::reposmodel::{ConfirmAction, ConfirmList, FolderState, ReadState, ReposModel};
 use purlis_core::sweep::sweeper::{Limiter, Steps, WhoIsOpen};
 use purlis_core::sweep::{Because, Heard, Pending, Removal, Swept};
 use tauri::Manager;
@@ -717,6 +717,28 @@ fn why_kept_by(
         .iter()
         .map(purlis_core::reposmodel::Reason::sentence)
         .collect()
+}
+
+/// `folders_preview` of Remove over `alpha`'s rows `ids`, driven to its answer on this thread.
+pub(crate) fn folders_preview(
+    app: &tauri::App<MockRuntime>,
+    plane: &PlaneId,
+    ids: &[String],
+) -> ConfirmList {
+    tauri::async_runtime::block_on(super::folders_preview(
+        app.state(),
+        plane.clone(),
+        "alpha".to_owned(),
+        ConfirmAction::Remove,
+        ids.to_vec(),
+    ))
+    .expect("a list")
+}
+
+/// `proposal_preview`, driven to its answer on this thread.
+pub(crate) fn proposal_preview(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ConfirmList {
+    tauri::async_runtime::block_on(super::proposal_preview(app.state(), plane.clone()))
+        .expect("a list")
 }
 
 /// The id of `alpha`'s row of `repo`'s branch `branch`.

@@ -215,6 +215,18 @@ export const commands = {
 	 *  purlis does not know has no reason it knows of, and nothing is read for it.
 	 */
 	folderWhyKept: (plane: PlaneId, ws: string, id: string) => typedError<Reason[], string>(__TAURI_INVOKE("folder_why_kept", { plane, ws, id })),
+	/**
+	 *  **What `action` over the rows `ids` of workspace `ws` takes and leaves** (F2.2, R-311; class
+	 *  `Model`), for the person to say yes to: from the readings held, so it starts no process. The
+	 *  same list is handed to `folders_apply`, which judges every folder again.
+	 */
+	foldersPreview: (plane: PlaneId, ws: string, action: ConfirmAction, ids: string[]) => typedError<ConfirmList, string>(__TAURI_INVOKE("folders_preview", { plane, ws, action, ids })),
+	/**
+	 *  **The first proposal's list** (F2.2, R-186, R-313; class `Model`): every finished folder of
+	 *  every workspace of the project, from the readings held.
+	 */
+	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
+	foldersApply: __WINDOW_ONLY_RESULT,
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
@@ -3046,6 +3058,14 @@ export type About = {
 	notes: Notes | null,
 };
 
+/**
+ *  **An act taken up** (design §7.2, C95): what it came to follows in the Repos view's event, by
+ *  this id, to the window that asked alone.
+ */
+export type Accepted = {
+	id: string,
+};
+
 /**  **What a button or menu item does** (design §7.1, *Where each act is carried*). */
 export type Act = 
 /**  A catalogue offer's id, run by the window's `onPress`. */
@@ -3576,10 +3596,10 @@ export type AnswerSpread = {
  *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
  */
 export type Applied = {
-	removed: string[],
-	kept: ([string, Reason])[],
-	lines: string[],
-	failed: ([string, FailWhy])[],
+	removed: InWorkspace[],
+	kept: ([InWorkspace, Reason])[],
+	lines: InWorkspace[],
+	failed: ([InWorkspace, FailWhy])[],
 };
 
 /**
@@ -6136,6 +6156,26 @@ export type Commit = {
 	at: string,
 };
 
+/**
+ *  **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
+ *  until its own ticket.
+ */
+export type ConfirmAction = 
+/**  Finished folders alone. */
+"remove" | "put_away" | "clear_build_outputs" | "mark_done" | "can_go";
+
+/**  **What goes, what stays, and what comes back** (R-312, design §7.3). */
+export type ConfirmList = {
+	/**  By workspace, in the model's order; in each, the largest first and unknown sizes last. */
+	goes: Going[],
+	/**  By workspace, in the order they were asked. */
+	stays: Staying[],
+	/**  What the measured rows of `goes` add up to. */
+	bytes: number | null,
+	/**  How many rows of `goes` have no figure. */
+	unmeasured: number,
+};
+
 /**  What a recording found, for the window to say. */
 export type ConfirmedAnswer = {
 	/**  `recorded`, `choose` (several accounts on the host: the person picks) or `sign-in` (none). */
@@ -8514,6 +8554,22 @@ export type GitlabShown = {
 	rows: GitlabRow[],
 };
 
+/**  **A row that goes.** */
+export type Going = {
+	/**  [`FolderRow::id`], unique in its workspace. */
+	id: string,
+	/**  Built as [`super::RowWords::name`]. */
+	name: string,
+	repo: string,
+	workspace: string,
+	/**  `None` where it is not measured. */
+	bytes: number | null,
+	/**  What becomes of its branch: `Deleted` only where that is known. */
+	branch: BranchFate,
+	/**  It changed since the list the person was shown. */
+	changed: boolean,
+};
+
 /**
  *  A remembered project that is no longer a project where it was (NO-5, #1237): what the
  *  window offers **Locate…** and **Forget** for. Never acted on by charter itself, because a
@@ -9234,6 +9290,15 @@ export type InTurn =
 { kind: "not-this-file" } | 
 /**  The file, compared across the turn. */
 { kind: "changed"; shown: WhatChanged };
+
+/**
+ *  **An id, and the workspace it is of**: a row's id is unique only in its workspace, and an act
+ *  may span several (R-186).
+ */
+export type InWorkspace = {
+	workspace: string,
+	id: string,
+};
 
 /**  **The first-open baseline** (#5648, ADR 0119), as the window reads it. */
 export type InboxBaseline = {
@@ -10506,6 +10571,18 @@ export type MergeShown = {
 	 *  them through here.
 	 */
 	unaccepted: boolean,
+	/**
+	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
+	 *  first. None where `guards.merge` alone holds it.
+	 */
+	reason: string | null,
+	/**
+	 *  **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
+	 *  sentence names it.
+	 */
+	owner: string | null,
+	/**  **What the chats said of the head** (#10656). None until purlis's record of it was read. */
+	vouch: VouchShown | null,
 };
 
 /**  **How the merge watch stands** (design §4.3). */
@@ -14984,7 +15061,12 @@ export type Reason = {
  */
 export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed" | 
 /**  Its last commit is not shown, and why (#9112, D41). */
-"no_commit";
+"no_commit" | 
+/**
+ *  The person's list was refused whole: something they did not see going would go. It
+ *  carries the list as it is now, each row that changed marked (R-191, R-314).
+ */
+{ list_changed: ConfirmList };
 
 /**  The prefix rebuilds this conversation has paid for (`↻N 696k`). */
 export type Rebuilds = {
@@ -19714,6 +19796,17 @@ export type StatsRow = {
 	misses: number,
 };
 
+/**  **A row that stays**, and why. */
+export type Staying = {
+	id: string,
+	name: string,
+	repo: string,
+	workspace: string,
+	reason: Reason,
+	/**  It changed since the list the person was shown. */
+	changed: boolean,
+};
+
 /**
  *  **How far a project's put back still going has got** (#8409): what its row says to a Retry
  *  that joined it, as "Still restoring: 3 of 12 chats back".
@@ -21377,6 +21470,17 @@ export type ViewTab = {
 	 */
 	split?: number | null,
 };
+
+/**  **What the chats said of a held merge's head** (#10656), as its row says it. */
+export type VouchShown = 
+/**  `chat` vouched, as a sentence names it, and none said not ready. */
+{ said: "ready"; chat: string } | 
+/**  `chat` said not ready, as a sentence names it. */
+{ said: "not-ready"; chat: string } | 
+/**  No chat vouched for this head. */
+{ said: "nobody" } | 
+/**  The record can't be read, from `line` on, or at all. */
+{ said: "unread"; path: string; line: number | null };
 
 /**
  *  What a waiting task's dispatch record says of its wait, as its row and its Update say it

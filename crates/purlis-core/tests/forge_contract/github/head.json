@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"number\": 12, \"state\": \"open\", \"head\": {\"ref\": \"feature\", \"sha\": \"0123456789abcdef0123456789abcdef01234567\"}, \"base\": {\"ref\": \"main\", \"repo\": {\"full_name\": \"acme/api\", \"allow_merge_commit\": false, \"allow_squash_merge\": true, \"allow_rebase_merge\": false}}, \"title\": \"Add the parser\", \"user\": {\"login\": \"octo\"}}",
+        "out": "{\"number\": 12, \"state\": \"open\", \"head\": {\"ref\": \"feature\", \"repo\": {\"id\": 1, \"full_name\": \"acme/api\"}, \"sha\": \"0123456789abcdef0123456789abcdef01234567\"}, \"base\": {\"ref\": \"main\", \"repo\": {\"id\": 1, \"full_name\": \"acme/api\", \"allow_merge_commit\": false, \"allow_squash_merge\": true, \"allow_rebase_merge\": false}}, \"title\": \"Add the parser\", \"user\": {\"login\": \"octo\"}}",
         "err": ""
       }
     }

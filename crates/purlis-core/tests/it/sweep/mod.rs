@@ -250,6 +250,7 @@ fn swept_how(
         trigger: how.trigger,
         sizes: None,
         mounts: how.mounts,
+        agreed: None,
         trash: how.trash,
     };
     let mut said = Vec::new();

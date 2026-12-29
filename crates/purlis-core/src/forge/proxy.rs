@@ -84,6 +84,7 @@ pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
 pub use graphql::mutation_repo;
 pub use held::{BranchAsk, Held, HeldSink};
+pub(crate) use merging::chat_named;
 pub use merging::{MergeHeldBy, Merging};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
@@ -1433,7 +1434,7 @@ impl ForgeProxy {
             && let Some(named) = policy.held_graphql_merge(head, inbound.body, objects)
         {
             let said = match named {
-                Ok(requested) => sink.ask(chat, &requested),
+                Ok(requested) => sink.ask_held_by(chat, &requested, held_by(merging).as_deref()),
                 // Held only because this machine has not accepted the policy (#8647):
                 // said, so the chat can tell the person what to press.
                 Err(why) if self.merges.unaccepted() => format!(
@@ -1453,7 +1454,7 @@ impl ForgeProxy {
         // Only a chat that proved itself asks, and only for a held route.
         if proved
             && held::is_a_held_route(refusal)
-            && let Some(told) = self.held_answer(chat, policy, head, inbound.body)
+            && let Some(told) = self.held_answer(chat, policy, head, inbound.body, merging)
         {
             self.audit
                 .record(chat, inbound.head, None, Verdict::Refused(refusal));
@@ -1490,11 +1491,14 @@ impl ForgeProxy {
         policy: &ChatPolicy,
         head: &RequestHead,
         body: &[u8],
+        merging: &Merging,
     ) -> Option<String> {
         use crate::heldact::{Recognised, said};
         let sink = self.held.as_ref()?;
         match policy.held_reading(head, body)? {
-            Recognised::Hold(requested) => Some(sink.ask(chat, &requested)),
+            Recognised::Hold(requested) => {
+                Some(sink.ask_held_by(chat, &requested, held_by(merging).as_deref()))
+            }
             Recognised::Refuse(why) => Some(said::refused_request(&why)),
             Recognised::Other => None,
         }
@@ -1528,9 +1532,17 @@ struct Asked<'a> {
 /// What a chat is told of a held merge, ending with the rule that held it though `guards.merge`
 /// lets merges through (#9745).
 fn saying_why(said: String, merging: &Merging) -> String {
+    match held_by(merging) {
+        Some(why) => format!("{said} {why}"),
+        None => said,
+    }
+}
+
+/// The rule that held a merge, in its sentence, where one did.
+fn held_by(merging: &Merging) -> Option<String> {
     match merging {
-        Merging::Held(why) => format!("{said} {}", why.said()),
-        _ => said,
+        Merging::Held(why) => Some(why.said()),
+        _ => None,
     }
 }
 

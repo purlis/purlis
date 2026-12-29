@@ -58,6 +58,10 @@ pub trait HeldContext: Send + Sync {
     fn world(&self, session: u32, repo: &Repo) -> Result<OwnedWorld, String>;
     /// A merge of `request`: raised on the merge hold, and the sentence the chat is told.
     fn merge(&self, chat: &ChatId, request: &Request) -> String;
+    /// [`Self::merge`], of one a rule held, in the sentence `why`: the person's row says it.
+    fn merge_held_by(&self, chat: &ChatId, request: &Request, _why: Option<&str>) -> String {
+        self.merge(chat, request)
+    }
     /// **The person's press of chat `session`'s CI-file push `act` published `published`**
     /// (#8273): the app brings the chat's branch to it where it is the push approved
     /// ([`super::published_as_approved`]), and says what it did. `None` where nothing is to be
@@ -109,8 +113,12 @@ fn repo_of(requested: &Requested) -> Option<&Repo> {
 
 impl HeldSink for Handoff {
     fn ask(&self, chat: &ChatId, requested: &Requested) -> String {
+        self.ask_held_by(chat, requested, None)
+    }
+
+    fn ask_held_by(&self, chat: &ChatId, requested: &Requested, why: Option<&str>) -> String {
         if let Requested::Merge(request) = requested {
-            return self.context.merge(chat, request);
+            return self.context.merge_held_by(chat, request, why);
         }
         let not_asked = |why: Refused| said::not_asked(requested, &why);
         let Some(session) = self.context.session(chat) else {

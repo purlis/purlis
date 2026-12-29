@@ -122,6 +122,7 @@ mod findfiles;
 mod finished;
 mod firstrun;
 mod firsttask;
+mod foldersapply;
 mod forgeaccounts;
 mod forgepkce;
 #[cfg(feature = "forge-wiring")]

@@ -482,7 +482,10 @@ export type RowIds = {
 /** A row's way back to the value beneath it. */
 export type Reset = {
   label: string;
-  disabled: boolean;
+  /** Nothing to reset: the value is not set here, or may not be taken out. */
+  nothing: boolean;
+  /** The value is being written, by a Reset too. */
+  writing?: boolean;
   onReset: () => void;
   /** Its name where a page has many alike: it starts with `label`, which stays what is heard. */
   name?: string;
@@ -623,7 +626,9 @@ export function SettingRow({
       {control({ id, labelledBy, describedBy, name: label })}
       {reset && !onPage && (
         <Button
-          isDisabled={reset.disabled}
+          isDisabled={reset.nothing}
+          // Its own press starts the write: the keyboard stays.
+          unavailable={reset.writing}
           aria-label={reset.name}
           onPress={() => {
             reset.onReset();
@@ -760,7 +765,7 @@ function RowMenu({
       <MenuItem
         key="reset"
         id="reset"
-        isDisabled={reset.disabled}
+        isDisabled={reset.nothing || reset.writing}
         onAction={() => {
           resetting.current = true;
           reset.onReset();

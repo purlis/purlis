@@ -212,6 +212,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`.charter/harness-declarations-approved.json`](#charterharness-declarations-approvedjson)
   - [`.charter/unattended-logins.json`](#charterunattended-loginsjson)
   - [`.charter/held-acts-waiting.json`](#charterheld-acts-waitingjson)
+  - [`.charter/merges-waiting.json`](#chartermerges-waitingjson)
   - [`.charter/dispatches-waiting.json`](#charterdispatches-waitingjson)
   - [`.gitignore` (plane root)](#gitignore-plane-root)
   - [`.gitattributes` (plane root)](#gitattributes-plane-root)
@@ -1215,6 +1216,25 @@ key refuses.
   asked or pushed from it. A file that does not read, or is larger than 1 MiB, names nobody; at
   most 200 entries are written, and no more are read back. An `act` other than the four words is
   told to its chat only in a code span, never as purlis's own words.
+- **Tier:** Clone state, transient — what this clone's app held when it stopped; a lost file
+  only means a chat is not told.
+- **Written by:** the app (`app/src-tauri/src/heldlost.rs`). Chats are denied it.
+- **Git:** gitignored (inside `/.charter/`).
+
+---
+
+### `.charter/merges-waiting.json`
+
+- **Format:** written since #10656. JSON in the shape of `held-acts-waiting.json` above, one entry
+  per held merge that waits on the person's press: the chat's lasting id (ADR 0066) in `chat`, the
+  request's number in `ask`, the word `merge` in `act`, the repo, and the head it was asked at in
+  `named`. Written whole each time what waits changes, 0600, and removed when none waits.
+  **No fact a press reads and no secret**: the merge asks themselves stay in the app's memory.
+- **Status:** **internal** — only the app reads it. At the next launch, once the project's chats
+  are put back, each chat it names that is open again is told, as an Ask's answer, that its ask
+  was lost and that asking again asks the person again; the file is then removed. Nothing is asked
+  or merged from it. A file that does not read, or is larger than 1 MiB, names nobody; at most 200
+  entries are written, and no more are read back.
 - **Tier:** Clone state, transient — what this clone's app held when it stopped; a lost file
   only means a chat is not told.
 - **Written by:** the app (`app/src-tauri/src/heldlost.rs`). Chats are denied it.

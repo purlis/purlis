@@ -69,6 +69,7 @@ pub fn finish_queued(
         trigger: Trigger::You,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: Some(&path),
     };
     finish_removing(
