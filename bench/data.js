@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798536227710,
+  "lastUpdate": 1798539732726,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91770,6 +91770,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5292555,
             "unit": "ms",
             "extra": "median of 5 runs: 101.093, 101.356, 101.529, 101.735, 101.824 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3c01134c466fcba0b06e33bb94b62ff46dcfd2b1",
+          "message": "F2.2: Remove's list, and carrying it out with every folder judged again (#8164) (#10858)\n\n* Remove's list, and carrying it out: folders_preview, proposal_preview and folders_apply (#8164)\n\nThe list of what a Remove takes and leaves is made in core from what the\nsweeper has seen. The person's yes hands that same list back: every folder\nis judged again on the sweeper's thread, one that changed is kept with its\nreason, and anything that would go unseen refuses the whole list.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* After a Remove, read again what needs the person; doctor names a state it cannot write (#8164)\n\nThe act lists whole workspaces again, so the folders it left are judged at\nthe commit they now show. Doctor opens the sweeper's lock file for writing,\nas the app does, and says why where it does not open.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An act's result names each row's workspace (#8164)\n\nThe first list spans workspaces, and a row's id is unique only in its own.\nApplied's removed, kept, lines and failed each carry the workspace.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A reason's kind is cloned in its test: it may carry a list now (#8164)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The confirm list's snapshot, and a test's git through the allowed door (#8164)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An empty list sends a plain zero; the tracer carries the proposal; a deferral names its ticket (#8164)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The window's typed fixture has a proposal, as the app now sends one (#8164)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations to show the fail-closed tests red (round 1 of 2)\n\nEach breaks one check on purpose, for one CI run. A later commit reverts them all.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Round 1's mutations reverted; a removal's two agreements each have a test that only they hold (#8164)\n\nRound 1 showed a_removal_keeps_what_the_person_did_not_agree_to green with its\ncheck broken: its folder stood on a branch purlis never cut, which keeps a\nfolder by itself. Each test now has a finished folder.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations to show the fail-closed tests red (round 2 of 2)\n\nEach breaks one check on purpose, for one CI run. The next commit reverts them all.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Reverts round 2's mutations: the tree is 12ef61cc's again (#8164)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T09:28:25Z",
+          "tree_id": "8b433579f408d4433345ee8dae59456b96cd5978",
+          "url": "https://github.com/purlis/purlis/commit/3c01134c466fcba0b06e33bb94b62ff46dcfd2b1"
+        },
+        "date": 1798539716052,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3245245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.308, 0.324, 0.325, 0.326, 0.332 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.669043000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.024, 16.340, 16.669, 16.739, 16.817 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.421852,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.347, 101.401, 101.422, 101.856, 102.401 ms"
           }
         ]
       }
