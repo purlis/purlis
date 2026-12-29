@@ -670,6 +670,41 @@ fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_li
     world.the_forge_was_asked_only_what_it_knows();
 }
 
+/// #10656: the row says a ready vouch once the watch has judged it, as a merge would.
+#[test]
+fn a_held_merges_row_names_the_chat_that_vouched_once_its_vouch_is_judged() {
+    use crate::asking::{AnswerPath, VouchShown};
+    let world = Lineage::new(merges_as_the_app_does());
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.merges(world.steward, &request);
+    assert_eq!(status, 403, "{said}");
+
+    let vouch = || {
+        let asks = crate::asking::counted(&world.held).asks;
+        asks.into_iter()
+            .find_map(|ask| match ask.answer {
+                AnswerPath::MergeHold { facts, .. } => Some(facts.vouch),
+                _ => None,
+            })
+            .expect("the held merge's row")
+    };
+    assert_eq!(vouch(), None, "it is not judged while the chat waits");
+    // The record of the open chats is written behind them.
+    for _ in 0..100 {
+        crate::mergeholds::MergeHolds::watch_once_in_a_test(&world.held);
+        if matches!(vouch(), Some(VouchShown::Ready { .. })) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let shown = vouch();
+    assert!(matches!(shown, Some(VouchShown::Ready { .. })), "{shown:?}");
+}
+
 /// Whatever the app's own record says of where the chat runs, a line heard over a pool's link is
 /// a runner's or a native host's.
 #[test]

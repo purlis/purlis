@@ -82,6 +82,8 @@ struct Fake {
     unaccepted: bool,
     /// What purlis's records say of request 12, and `None` where they were not read (#10656).
     says: Mutex<Option<mergehold::Recorded>>,
+    /// How each read of the records was to judge a ready vouch.
+    judged: Mutex<Vec<super::Judging>>,
     /// The time, where a test pins it (#10508).
     clock: Mutex<Option<u64>>,
 }
@@ -174,6 +176,7 @@ impl Fake {
             waits_at_record: Mutex::new(Vec::new()),
             unaccepted: false,
             says: Mutex::new(None),
+            judged: Mutex::new(Vec::new()),
             clock: Mutex::new(None),
         };
         fake.lists("o/r", "https://github.com/o/r");
@@ -270,7 +273,14 @@ impl Project for Fake {
             read
         })
     }
-    fn recorded(&self, on: &OnForge, _number: u64, at: &HeadAt) -> Option<mergehold::Recorded> {
+    fn recorded(
+        &self,
+        on: &OnForge,
+        _number: u64,
+        at: &HeadAt,
+        judging: super::Judging,
+    ) -> Option<mergehold::Recorded> {
+        self.judged.lock().unwrap().push(judging);
         assert_eq!(on.path, "o/r");
         assert!(!at.sha.is_empty());
         self.says.lock().unwrap().clone()
@@ -3664,6 +3674,11 @@ fn a_merge_whose_records_are_late_is_raised_and_the_next_read_fills_them() {
     *project.says.lock().unwrap() = said(mergehold::Vouch::Nobody);
     let drawn = *project.redrawn.lock().unwrap();
     super::watched_once(&project);
+    assert_eq!(
+        *project.judged.lock().unwrap(),
+        [super::Judging::AHookMayWait, super::Judging::OffTheHook],
+        "a ready is judged only once nothing waits"
+    );
     assert_eq!(row(&project).vouch, Some(crate::asking::VouchShown::Nobody));
     assert!(
         *project.redrawn.lock().unwrap() > drawn,

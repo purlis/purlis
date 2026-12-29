@@ -452,6 +452,19 @@ impl ConfirmedRecorded {
         })
     }
 
+    /// [`Self::vouched`], for the row of a held merge (#10656), from its own read of the records.
+    /// It reads the dispatch records, so never while a hook waits.
+    pub(crate) fn vouched_now(
+        &self,
+        project: &Path,
+        project_id: Option<&str>,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::requestvouch::Vouched {
+        let pushes = purlis_core::forge::createdbranches::Pushes::read(&self.config_root);
+        let dispatches = purlis_core::dispatchrecord::Dispatches::of(project);
+        self.vouched(project, project_id, head, &pushes, &dispatches)
+    }
+
     /// **What the vouches for `head` come to at a merge of it** (#10655): a *ready* counts only
     /// where its chat is open in this project now, hibernated or not, and may still vouch
     /// ([`Self::may_vouch`]). A record of open chats that is not there or does not read holds

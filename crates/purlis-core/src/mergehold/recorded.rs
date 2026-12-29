@@ -32,14 +32,14 @@ pub struct Recorded {
     pub reason: Option<String>,
     /// The chat whose push through its route put the head where it is.
     pub owner: Option<String>,
-    /// `None` until the record was read.
+    /// `None` until the record was read, and while a *ready* in it is not judged yet.
     pub vouch: Option<Vouch>,
 }
 
 /// **What the chats said of the head**, for this request into its base.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Vouch {
-    /// This chat vouched, and none said not ready.
+    /// This chat vouched, its vouch counts, and none said not ready.
     Ready(String),
     /// This chat said not ready, whatever another said.
     NotReady(String),
@@ -56,15 +56,16 @@ pub enum Vouch {
 /// the repo's forge at `host`, for the project `project_id` (`None` where its id can't be read).
 /// Files alone: no forge, and no record of a dispatch.
 ///
-/// Which vouches stand is [`requestvouch::at_merge`]'s to say. Whether the chat of a *ready* may
-/// still vouch is not asked here, since that reads the dispatch records: the row says what the
-/// chats said, and the merge judges whether it counts.
+/// `judged` says what the vouches come to, as a merge of that head would read them. Whether the
+/// chat of a *ready* may still vouch is read from the dispatch records, which no hook waits for:
+/// `None`, for an ask a hook may be waiting on, leaves a *ready* unsaid, and says all else.
 pub fn read(
     config_root: &Path,
     project_id: Option<&str>,
     host: &str,
     number: u64,
     at: &HeadAt,
+    judged: Option<&dyn Fn(&HeadToMerge<'_>) -> Vouched>,
 ) -> Recorded {
     // Nothing is recorded of a head in another repo, and the record may still be unreadable.
     let (repo_id, branch) = at
@@ -79,14 +80,19 @@ pub fn read(
         request: Some(number),
         base_ref: Some(&at.base),
     };
-    let vouch = match requestvouch::at_merge(config_root, project_id, &head, &|_| true) {
-        Vouched::Ready(chat) => Vouch::Ready(chat),
-        Vouched::NotReady(chat) => Vouch::NotReady(chat),
-        Vouched::Nobody => Vouch::Nobody,
-        Vouched::Unread(unread) => Vouch::Unread {
+    let vouched = match judged {
+        Some(judged) => judged(&head),
+        None => requestvouch::at_merge(config_root, project_id, &head, &|_| true),
+    };
+    let vouch = match vouched {
+        Vouched::Ready(_) if judged.is_none() => None,
+        Vouched::Ready(chat) => Some(Vouch::Ready(chat)),
+        Vouched::NotReady(chat) => Some(Vouch::NotReady(chat)),
+        Vouched::Nobody => Some(Vouch::Nobody),
+        Vouched::Unread(unread) => Some(Vouch::Unread {
             path: unread.path,
             line: unread.line,
-        },
+        }),
     };
     // A line the person's Allow wrote is no push of the chat's.
     let owner = createdbranches::owner_line(config_root, host, repo_id, branch)
@@ -99,7 +105,7 @@ pub fn read(
     Recorded {
         reason: None,
         owner,
-        vouch: Some(vouch),
+        vouch,
     }
 }
 
@@ -131,12 +137,12 @@ impl Recorded {
     }
 
     /// `newer`, with what it does not say as `self` says it: a try again by another way names no
-    /// reason, and a record read too late is no news.
+    /// reason, and a record read too late, or a *ready* not judged yet, is no news.
     pub(super) fn kept(&self, mut newer: Recorded) -> Recorded {
         newer.reason = newer.reason.or_else(|| self.reason.clone());
         if newer.vouch.is_none() {
             newer.vouch.clone_from(&self.vouch);
-            newer.owner.clone_from(&self.owner);
+            newer.owner = newer.owner.or_else(|| self.owner.clone());
         }
         newer
     }
@@ -148,7 +154,9 @@ impl Recorded {
             (was, now) if was == now => None,
             (_, Some(Vouch::NotReady(_))) => Some("a chat said not ready"),
             (_, Some(Vouch::Unread { .. })) => Some("purlis can't read the vouches any more"),
-            (Some(Vouch::Ready(_)), Some(Vouch::Nobody)) => Some("the vouch for it was withdrawn"),
+            (Some(Vouch::Ready(_)), Some(Vouch::Nobody)) => {
+                Some("the vouch for it no longer counts")
+            }
             _ => None,
         };
         said.or_else(|| {

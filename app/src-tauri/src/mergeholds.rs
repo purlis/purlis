@@ -127,6 +127,20 @@ pub struct MergeHolds {
     records_in_for_a_test: Mutex<Option<PathBuf>>,
 }
 
+/// **Whether what the chats said of a head is judged as its records are read** (#10656).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Judging {
+    /// A chat's command may be waiting: the two records alone, and a *ready* is left to the watch.
+    AHookMayWait,
+    /// Nothing waits: a *ready* is said where it counts, as a merge would judge it.
+    OffTheHook,
+}
+
+/// What says what the vouches for a head come to ([`mergehold::recorded::read`]).
+type Judge<'a> = &'a dyn Fn(
+    &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+) -> purlis_core::forge::requestvouch::Vouched;
+
 /// The transport a test's project reads requests over (#9752).
 #[cfg(test)]
 #[derive(Clone)]
@@ -716,6 +730,12 @@ impl MergeHolds {
             .unwrap_or_else(PoisonError::into_inner) = Some(folder.to_owned());
     }
 
+    /// The watch looks once, for a test that drives the app's own project.
+    #[cfg(test)]
+    pub(crate) fn watch_once_in_a_test(held: &Held) {
+        watched_once(held);
+    }
+
     /// The folder of the app's records of pushes and vouches.
     #[cfg(not(test))]
     fn records_in(&self) -> Option<PathBuf> {
@@ -917,12 +937,13 @@ pub(crate) trait Project {
     ) -> Result<mergehold::Read, String>;
     /// **What purlis's own records say of request `number`** of the repo `on` names, at the head
     /// the forge gives (`at`, #10656): files of this machine alone. `None` where they were not read
-    /// within [`mergehold::recorded::RECORDS_ARE_READ_WITHIN`], since a hook may be waiting.
+    /// within the wait `judging` gives.
     fn recorded(
         &self,
         _on: &OnForge,
         _number: u64,
         _at: &purlis_core::forge::pr::HeadAt,
+        _judging: Judging,
     ) -> Option<Recorded> {
         None
     }
@@ -1034,6 +1055,7 @@ impl Project for Held {
         on: &OnForge,
         number: u64,
         at: &purlis_core::forge::pr::HeadAt,
+        judging: Judging,
     ) -> Option<Recorded> {
         let config_root = self.merge_holds().records_in()?;
         let root = Held::root(self).to_path_buf();
@@ -1045,9 +1067,21 @@ impl Project for Held {
         mergehold::recorded::in_time(
             move || {
                 let project = purlis_core::scaffold::planefile::id_to_hold_by(&root).ok();
-                mergehold::recorded::read(&config_root, project.as_deref(), &host, number, &at)
+                let project = project.as_deref();
+                let judge = crate::forgeroute::prod::ConfirmedRecorded::new(config_root.clone());
+                let judged = |head: &purlis_core::forge::createdbranches::HeadToMerge<'_>| {
+                    judge.vouched_now(&root, project, head)
+                };
+                let judged: Option<Judge<'_>> = match judging {
+                    Judging::AHookMayWait => None,
+                    Judging::OffTheHook => Some(&judged),
+                };
+                mergehold::recorded::read(&config_root, project, &host, number, &at, judged)
             },
-            mergehold::recorded::RECORDS_ARE_READ_WITHIN,
+            match judging {
+                Judging::AHookMayWait => mergehold::recorded::RECORDS_ARE_READ_WITHIN,
+                Judging::OffTheHook => mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            },
         )
     }
 
@@ -1448,7 +1482,7 @@ fn watched_once(project: &dyn Project) -> bool {
             )
             .ok()?;
         let now = key_at(key, &read.at).ok()?;
-        if let Some(said) = project.recorded(&on, now.number, &read.at) {
+        if let Some(said) = project.recorded(&on, now.number, &read.at, Judging::OffTheHook) {
             recorded.borrow_mut().push((session, now.clone(), said));
         }
         // What this read left unread, the lock among it, the core keeps as the ask shows it.
@@ -1768,7 +1802,7 @@ fn raise(
     }
     let said = head
         .take()
-        .and_then(|at| project.recorded(&on, key.number, &at))
+        .and_then(|at| project.recorded(&on, key.number, &at, Judging::AHookMayWait))
         .unwrap_or_default();
     holds.holds.records(
         chat,
@@ -2018,7 +2052,7 @@ fn reread_as(
     let now = key_at(&was, &read.at).map_err(|why| Unread::Said(why.to_string()))?;
     // Said before the ask is refreshed, so the person is asked once more of this too, and a press
     // finds what changed of it; an ask that moved is told of it once it waits at its new head.
-    let said = project.recorded(&on, now.number, &read.at);
+    let said = project.recorded(&on, now.number, &read.at, Judging::OffTheHook);
     if let Some(said) = said.clone() {
         holds.holds.records(session, &now, said);
     }

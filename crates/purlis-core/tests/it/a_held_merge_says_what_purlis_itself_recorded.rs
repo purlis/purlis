@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use purlis_core::forge::checks::{Checks, Ci, Required};
-use purlis_core::forge::createdbranches::{self, CreatedBranch, Via};
+use purlis_core::forge::createdbranches::{self, CreatedBranch, HeadToMerge, Via};
 use purlis_core::forge::pr::{HeadAt, HeadBranch};
 use purlis_core::forge::requestvouch::{self, Verdict};
 use purlis_core::mergehold::{
@@ -39,7 +39,13 @@ fn at() -> HeadAt {
 }
 
 fn read(root: &Path, at: &HeadAt) -> Recorded {
-    recorded::read(root, Some(PROJECT), HOST, 12, at)
+    read_where(root, at, &|_| true)
+}
+
+/// [`read`], where a *ready* of `counts`' chats alone counts.
+fn read_where(root: &Path, at: &HeadAt, counts: &dyn Fn(&str) -> bool) -> Recorded {
+    let judged = |head: &HeadToMerge<'_>| requestvouch::at_merge(root, Some(PROJECT), head, counts);
+    recorded::read(root, Some(PROJECT), HOST, 12, at, Some(&judged))
 }
 
 /// Chat `chat` says `verdict` of request `request` into `base`, at [`HEAD`].
@@ -117,6 +123,31 @@ fn a_vouch_counts_for_its_own_request_and_base_and_a_not_ready_is_said_over_a_re
         ..at()
     };
     assert_eq!(read(root, &moved).vouch, Some(Vouch::Nobody));
+}
+
+/// While a hook may wait nothing judges a ready vouch, so the row says nothing of one, and says a
+/// not ready at once.
+#[test]
+fn a_ready_vouch_is_said_only_once_it_is_judged_and_only_where_it_counts() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let unjudged = || recorded::read(root, Some(PROJECT), HOST, 12, &at(), None).vouch;
+    assert_eq!(unjudged(), Some(Vouch::Nobody));
+
+    vouches(root, "chat-ready", Verdict::Ready, 12, "main");
+    assert_eq!(unjudged(), None);
+    assert_eq!(
+        read(root, &at()).vouch,
+        Some(Vouch::Ready("chat-ready".to_owned()))
+    );
+    assert_eq!(
+        read_where(root, &at(), &|_| false).vouch,
+        Some(Vouch::Nobody)
+    );
+
+    vouches(root, "chat-not", Verdict::NotReady, 12, "main");
+    assert_eq!(unjudged(), Some(Vouch::NotReady("chat-not".to_owned())));
 }
 
 #[test]
@@ -288,7 +319,7 @@ fn a_change_for_the_worse_after_the_first_press_asks_again_and_says_which() {
         (
             ready(),
             vouched(Vouch::Nobody),
-            "the vouch for it was withdrawn",
+            "the vouch for it no longer counts",
         ),
         (
             owned("chat-one"),
