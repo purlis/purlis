@@ -29,6 +29,10 @@ const GB: u64 = 1_000_000_000;
 const TB: u64 = 1_000 * GB;
 /// What every test's readings come at.
 const A_MINUTE: u64 = 60_000;
+const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
+    columns: 80,
+    rows: 24,
+};
 
 /// A `Measure` that walks nothing.
 struct Nothing;
