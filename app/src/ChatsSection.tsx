@@ -1096,19 +1096,6 @@ export function ChatsSection({
               and they take no line of their own while they have nothing to say. */}
             {every.length > 0 && (
               <div className="chats-notes ui-text-secondary">
-                {hiddenFirst !== undefined && goesTo !== undefined && (
-                  <Button
-                    size="sm"
-                    data-leads-to={goesTo.session}
-                    aria-label={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
-                    tooltip={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
-                    onPress={() => onOpen(goesTo.session)}
-                    icon={<Hand aria-hidden="true" />}
-                    className="chats-hidden-go"
-                  >
-                    Go
-                  </Button>
-                )}
                 <Tooltip tip={hides || undefined}>
                   <p
                     className={said === undefined ? "chats-hidden" : "chats-hidden away"}
@@ -1193,6 +1180,21 @@ export function ChatsSection({
                   clear();
                 }}
               />
+              {/* **Go, beside the filter** (#10926): the title's line has no room for it in a
+                panel of a common width, and there it was cut away with its ring. */}
+              {hiddenFirst !== undefined && goesTo !== undefined && (
+                <Button
+                  size="sm"
+                  data-leads-to={goesTo.session}
+                  aria-label={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
+                  tooltip={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
+                  onPress={() => onOpen(goesTo.session)}
+                  icon={<Hand aria-hidden="true" />}
+                  className="chats-hidden-go"
+                >
+                  Go
+                </Button>
+              )}
             </div>
           )}
           {here !== undefined && every.length > 0 && (
