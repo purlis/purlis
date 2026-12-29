@@ -169,8 +169,9 @@ fn holds_any_of(root: &Path, record: &Record) -> bool {
 /// original's: the start that puts the chat back begins one of the copy's own. Everything else
 /// a chat is (its number, name, conversation and `resumed_from`) is the copy's as much as the
 /// original's, and is kept. **It keeps the id it had, as one it was copied from** (#10660): the
-/// record of a close it was reopened from still names it by that one. **A lineage's root follows the chat it names** (#10640): left at the
-/// original's id, a task and the chat at the top of its lineage would read as two lineages.
+/// record of a close it was reopened from still names it by that one. **A lineage's root follows
+/// the chat it names** (#10640): left at the original's id, a task and the chat at the top of its
+/// lineage would read as two lineages.
 fn reminted(record: Record, here: &CloneSeat) -> Record {
     let minted: Vec<(Option<String>, String)> = record
         .chats

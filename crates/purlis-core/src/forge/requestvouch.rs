@@ -248,8 +248,9 @@ pub enum WhoCan {
 /// **What the vouches for the head `head` of one merge, in the project `project_id`, come to**
 /// (#10655), from one read of the record. Only a vouch at exactly `head`'s commit, for its request
 /// and into the base it has now, is one for this merge; one for the same request at an earlier
-/// commit, or into another base, is told apart from none, and counts for nothing. `None` for the project's id, or for the
-/// request or the base in `head`, is one that could not be read, and then no vouch is.
+/// commit, or into another base, is told apart from none, and counts for nothing. `None` for the
+/// project's id, or for the request or the base in `head`, is one that could not be read, and then
+/// no vouch is.
 ///
 /// `counts(chat)` says whether that chat's *ready* counts now: whether it is open, and may still
 /// vouch. **It is asked of a *ready* alone.** A *not ready* was judged as it was recorded, and
