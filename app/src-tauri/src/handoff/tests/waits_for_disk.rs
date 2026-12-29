@@ -257,6 +257,35 @@ impl World {
         chat
     }
 
+    /// The steward dispatches `name` to `to`, which needs the person: they allow it for this chat,
+    /// and it waits. The number it was dealt.
+    fn waits_once_allowed_for_this_chat(&self, to: &str, name: &str) -> u32 {
+        let before = waiting_in(&self.held);
+        let (said, _) = dispatch_in(
+            &self.held,
+            &self.id,
+            &Tickets::default(),
+            self.steward,
+            (Some(to), name),
+            "worktree",
+        );
+        assert!(matches!(said, Answer::NeedsGrant { .. }), "{said:?}");
+        let pending = self.held.dispatch_grants().waiting(self.steward)[0].id;
+        on_the_ground(&self.held, |ground| {
+            self.held.dispatch_grants().allow(
+                ground,
+                pending,
+                purlis_core::sandbox::grant::Level::Chat,
+            )
+        })
+        .expect("allowed");
+        // The Allow's answer starts it on a thread of its own.
+        until("it waits for disk", || {
+            waiting_in(&self.held).len() == before.len() + 1
+        });
+        waiting_in(&self.held)[before.len()]
+    }
+
     /// The app quits and is started again with `choice`, on what it recorded, which `change`
     /// touches first. Answers the new host with it.
     fn relaunched(self, choice: Choice, change: impl FnOnce(&mut Record)) -> World {
@@ -1222,15 +1251,7 @@ fn a_task_a_chat_s_grant_let_through_starts_after_a_launch_unless_the_grant_was_
     use purlis_core::diskwait::LetBy;
 
     let world = a_world(12 * GB, TB, true);
-    let id = world
-        .held
-        .chats()
-        .recorded_chat(world.steward)
-        .and_then(|chat| chat.identity.id)
-        .expect("a started chat has an id");
-    let grants = world.held.dispatch_grants();
-    grants.a_grant_for_one_chat_for_this_test(&id, "steward", "devops");
-    let kept = world.waits_for("devops", "check the cluster");
+    let kept = world.waits_once_allowed_for_this_chat("devops", "check the cluster");
     let let_by = |world: &World| -> Vec<LetBy> {
         world
             .held
@@ -1248,10 +1269,8 @@ fn a_task_a_chat_s_grant_let_through_starts_after_a_launch_unless_the_grant_was_
     until("it starts", || is_open(&world.held, kept));
 
     // One taken back while its task waits is still taken back after a launch.
-    let grants = world.held.dispatch_grants();
-    grants.a_grant_for_one_chat_for_this_test(&id, "steward", "devops");
-    let lost = world.waits_for("devops", "check it again");
-    grants.clear_grants();
+    let lost = world.waits_once_allowed_for_this_chat("devops", "check it again");
+    world.held.dispatch_grants().clear_grants();
     crate::diskwait::chat_grants_taken_back(&world.held);
     let world = world.relaunched(Choice::ReopenAll, |_| {});
     assert_eq!(let_by(&world), [LetBy::Standing]);
