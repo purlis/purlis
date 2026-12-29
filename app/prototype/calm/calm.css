@@ -1,0 +1,313 @@
+/* PROTOTYPE (#10913), throwaway: never merged. The rules of #10900 as one stylesheet, over the
+   real component families and over the parts of `parts.tsx`. Everything hangs on `[data-calm]`:
+   put it on <html> for the whole window, or on any element to have it beside today's look.
+   Nothing about one surface belongs in here. Outside every layer, so it wins over the app's. */
+
+/* ---- Tokens ------------------------------------------------------------------------------- */
+[data-calm] {
+  --font-weight-medium: 400;
+  /* Three steps, see-through, so each shows on the desk, the sheet and a dialog alike. */
+  --step-1: color-mix(in srgb, var(--text-primary) 6.5%, transparent);
+  --step-2: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --step-3: color-mix(in srgb, var(--text-primary) 20%, transparent);
+  --main-hover: #7764c0;
+  --main-pressed: #5f4ca6;
+  --calm-grey: var(--text-muted);
+  --calm-edge: transparent;
+  --calm-line: var(--tree-guide);
+  --row: 28px;
+  --row-pad: 8px;
+  --row-in: 16px;
+  --mark-box: 24px;
+  --mark: 20px;
+  --chats-mark: var(--mark-box);
+  /* Second round (#10905): the shape stands out of the corner, so no letter loses a part. The
+     bite is a circle in the mark: its centre, where it is clear, where it ends. */
+  --letters-up: -4px;
+  --shape-loud: 12px;
+  --shape-out-x: -1.5px;
+  --shape-out-y: -1px;
+  --bite: 19.5px 18px, transparent 6.6px, #000 7.1px;
+  --bite-loud: 19.5px 18.5px, transparent 7.4px, #000 7.9px;
+  --calm-working: var(--calm-grey);
+}
+/* The values of #10900 as the first round drew them. */
+[data-calm][data-marks="in"], [data-calm] [data-marks="in"] {
+  --letters-up: -3px;
+  --shape-loud: 13px;
+  --shape-out-x: 0px;
+  --shape-out-y: 0px;
+  --bite: 18.5px 17.5px, transparent 7.2px, #000 7.7px;
+  --bite-loud: 17.5px 16.5px, transparent 7.9px, #000 8.4px;
+  --calm-working: var(--text-primary);
+}
+[data-calm="light"] {
+  --step-1: color-mix(in srgb, var(--text-primary) 8.5%, transparent);
+  --step-2: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  --step-3: color-mix(in srgb, var(--text-primary) 27.5%, transparent);
+}
+[data-calm][data-contrast="more"] {
+  --calm-grey: var(--text-secondary);
+  --calm-edge: var(--text-muted);
+}
+/* A theme that names its own main button keeps it: hover and pressed are worked out from it. */
+[data-calm][data-own-theme] {
+  --main-hover: color-mix(in srgb, var(--accent-fill) 88%, var(--text-primary));
+  --main-pressed: color-mix(in srgb, var(--accent-fill) 80%, var(--surface-base));
+}
+
+/* ---- Type: 18, 15, 13, 12; 400 and 600; no capitals ---------------------------------------- */
+[data-calm] .calm-title { font-size: 18px; font-weight: 600; line-height: 1.3; margin: 0; }
+[data-calm] .calm-heading { font-size: 15px; font-weight: 600; line-height: 1.3; margin: 0; }
+[data-calm] .calm-body { font-size: 13px; font-weight: 400; line-height: 1.5; margin: 0; }
+[data-calm] .calm-small { font-size: 12px; font-weight: 400; line-height: 1.4; color: var(--text-quiet); margin: 0; }
+[data-calm] .calm-mono { font-family: var(--font-mono); font-size: 12px; }
+[data-calm] :is([data-part="header"], .ui-text-label) { text-transform: none; letter-spacing: 0; }
+
+/* ---- The mark: a box of 24, a mark of 20, the state's shape in its cut corner --------------- */
+/* `parts.tsx` draws `.calm-mark`; in the real window the same rules reach a chat's own mark. */
+.calm-shape { display: none; }
+[data-calm] :is(.calm-mark, [data-scope="chat-mark"][data-part="root"]) {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  inline-size: var(--mark-box);
+  block-size: var(--mark-box);
+}
+[data-calm] [data-scope="chat-mark"] > [data-part="who"] + [data-part="badge"] { display: none; }
+[data-calm] [data-scope="chat-mark"] > [data-part="who"] { display: block; }
+[data-calm] [data-scope="chat-mark"] > [data-part="who"] > svg {
+  position: absolute;
+  inset: 4px auto auto 2px;
+  inline-size: 16px;
+  block-size: 16px;
+  stroke-width: 1.5;
+  color: var(--calm-grey);
+}
+[data-calm] .calm-who,
+[data-calm] [data-scope="chat-mark"] .persona-mark {
+  position: absolute;
+  inset: 1px auto auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: var(--mark);
+  block-size: var(--mark);
+  border: 1px solid color-mix(in srgb, var(--accent-base) 62%, transparent);
+  border-radius: min(6px, var(--radius-md));
+  background: transparent;
+  color: var(--accent-base);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+[data-calm] [data-scope="chat-mark"] .persona-mark[data-mark="initials"]::before,
+[data-calm] .calm-who::before { content: attr(data-initials); scale: 1; translate: -0.5px var(--letters-up); }
+/* A pair wider than the mark. */
+[data-calm] :is(.calm-who, .persona-mark):is([data-initials="WW"], [data-initials="MM"], [data-initials="WM"], [data-initials="MW"]) { font-size: 8px; }
+[data-calm] [data-scope="chat-mark"] .persona-mark > svg { inline-size: 13px; block-size: 13px; stroke-width: 1.75; translate: -1.5px -2px; }
+/* The bite: 1.5 px round the shape. A real cut, so it works on every ground. */
+[data-calm] .calm-mark[data-state] .calm-who,
+[data-calm] [data-scope="chat-mark"][data-variant] .persona-mark {
+  mask-image: radial-gradient(circle at var(--bite));
+}
+[data-calm] .calm-mark:is([data-state="needs"], [data-state="stuck"], [data-state="failed"]) .calm-who,
+[data-calm] [data-scope="chat-mark"]:is([data-variant="needs"], [data-variant="stuck"], [data-variant="failed"]) .persona-mark {
+  mask-image: radial-gradient(circle at var(--bite-loud));
+}
+/* Lit: at work, or it needs you. */
+[data-calm] .calm-mark:is([data-state="needs"], [data-state="stuck"], [data-state="failed"], [data-state="working"]) .calm-who,
+[data-calm] [data-scope="chat-mark"]:is([data-variant="needs"], [data-variant="stuck"], [data-variant="failed"], [data-variant="working"]) .persona-mark {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent-base) 34%, transparent) border-box;
+  color: var(--text-primary);
+}
+[data-calm] .calm-shape {
+  position: absolute;
+  inset: auto var(--shape-out-x) var(--shape-out-y) auto;
+  display: grid;
+  place-items: center;
+  inline-size: 11px;
+  block-size: 11px;
+  color: var(--calm-grey);
+  pointer-events: none;
+}
+[data-calm] .calm-shape > svg { inline-size: 100%; block-size: 100%; overflow: visible; }
+[data-calm] .calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"]) { inline-size: var(--shape-loud); block-size: var(--shape-loud); }
+[data-calm] .calm-shape[data-state="needs"] { color: var(--needs-you-base); }
+[data-calm] .calm-shape[data-state="stuck"] { color: var(--state-unreadable); }
+[data-calm] .calm-shape[data-state="failed"] { color: var(--state-failed); }
+[data-calm] .calm-shape[data-state="working"] { color: var(--calm-working); }
+[data-calm] .calm-shape .cut { stroke: var(--surface-base); }
+/* A shape on its own, in a line of words or at a row's end. */
+[data-calm] .calm-shape[data-alone] { position: static; flex: none; }
+
+/* ---- The row: 28, 44 with a second line, 24 for files --------------------------------------- */
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] { --tree-step: var(--row-in); gap: 2px; padding: 0 8px 8px; }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:not([data-variant="card"], [data-size="touch"]) {
+  --tree-pad: var(--row-pad);
+  position: relative;
+  box-sizing: border-box;
+  min-block-size: var(--row);
+  padding-block: 0;
+  padding-inline: var(--row-pad);
+  column-gap: 4px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 400;
+}
+[data-calm] [data-scope="tree"][data-part="root"]:not([data-size="touch"]) {
+  padding-inline-start: calc(var(--row-pad) + var(--drawn, 0) * var(--row-in));
+}
+[data-calm] [data-scope][data-part="root"][data-two]:not([data-size="touch"]) { --row: 44px; }
+/* Hovered: the first step. Chosen: its wash and the caret. Pressed: the third step. */
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-hovered]:not([data-disabled], [data-line], [data-variant="card"]) { background: var(--step-1); }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:is([data-selected], [aria-current="true"]):not([data-line], [data-disabled], [data-variant="card"]) { background: var(--list-selected); }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-pressed]:not([data-line], [data-disabled], [data-variant="card"]) { background: var(--step-3); }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:is([data-selected], [aria-current="true"]):not([data-variant="card"], [data-size="touch"]) > [role="gridcell"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 2px;
+  inset-block-start: calc(50% - 7px);
+  inline-size: 3px;
+  block-size: 14px;
+  border-radius: min(2px, var(--radius-sm));
+  background: var(--list-selected-edge);
+  pointer-events: none;
+}
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"][data-focus-visible] { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* A name is cut at its end only. Muted: nobody works and nothing is new. */
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="label"] { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: inherit; font-size: inherit; font-weight: inherit; }
+[data-calm] [data-part="root"][data-quiet]:not([data-news]) { color: var(--text-muted) !important; }
+[data-calm] [data-part="root"][data-quiet][data-pressed] { color: var(--text-secondary) !important; }
+[data-calm] [data-part="root"][data-news] { font-weight: 600 !important; }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="trail"] { flex: none; margin-inline-start: 4px; gap: 4px; font-size: 12px; font-weight: 400; color: var(--text-quiet); font-variant-numeric: tabular-nums; }
+[data-calm] [data-pressed] > [role="gridcell"] > [data-part="trail"] { color: var(--text-secondary); }
+
+/* ---- The line from chat to chat: under the parent's mark, round into each child, three steps -- */
+/* `lines.ts` says what each row draws: `--drawn` its steps in, `--pass-0..2` the lines that go on
+   past it, `--leads` its own line down, `data-turn` the turn into it. */
+[data-calm] [data-scope="tree"][data-part="root"]::before {
+  --at: calc(var(--mark) / 2 - 0.5px);
+  content: "";
+  position: absolute;
+  inset-block: 0 -2px;
+  inset-inline-start: calc(var(--row-pad) + var(--at));
+  inline-size: calc(4 * var(--row-in));
+  background-image: linear-gradient(var(--calm-line), var(--calm-line)), linear-gradient(var(--calm-line), var(--calm-line)), linear-gradient(var(--calm-line), var(--calm-line)), linear-gradient(var(--calm-line), var(--calm-line));
+  background-repeat: no-repeat;
+  background-position: 0 0, var(--row-in) 0, calc(2 * var(--row-in)) 0, calc(var(--drawn, 0) * var(--row-in)) 100%;
+  background-size: calc(var(--pass-0, 0) * 1px) 100%, calc(var(--pass-1, 0) * 1px) 100%, calc(var(--pass-2, 0) * 1px) 100%, calc(var(--leads, 0) * 1px) calc(50% - var(--mark) / 2 + 2px);
+  pointer-events: none;
+}
+[data-calm] [data-scope="tree"][data-part="root"][data-turn]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(var(--row-pad) + var(--mark) / 2 - 0.5px + (var(--drawn) - 1) * var(--row-in));
+  box-sizing: border-box;
+  inline-size: 6.5px;
+  block-size: calc(50% - 0.5px);
+  border-inline-start: 1px solid var(--calm-line);
+  border-block-end: 1px solid var(--calm-line);
+  border-end-start-radius: min(6px, var(--radius-md));
+  pointer-events: none;
+}
+/* Files (`data-files` on an element round the tree): the chevron in front, 24 high, only the
+   straight lines. */
+[data-calm] [data-files] [data-scope="tree"][data-part="root"]:not([data-size="touch"]) { --row: 24px; padding-inline-start: calc(var(--row-pad) + (var(--drawn, 0) + 1) * var(--row-in)); }
+[data-calm] [data-files] [data-scope="tree"][data-part="root"]::before { --at: 7.5px; background-size: calc(var(--in-0, 0) * 1px) 100%, calc(var(--in-1, 0) * 1px) 100%, calc(var(--in-2, 0) * 1px) 100%, 0 0; }
+[data-calm] [data-files] [data-scope="tree"][data-part="root"][data-turn]::after { content: none; }
+[data-calm] [data-files] [data-scope="tree"][data-part="twist"] { inset-inline-start: calc(var(--row-pad) + var(--drawn, 0) * var(--row-in)); inline-size: 16px; }
+
+/* ---- The fold, and what a row shows under the pointer ---------------------------------------- */
+[data-calm] [data-scope="tree"][data-part="twist"] > svg { inline-size: 12px; block-size: 12px; stroke-width: 1.75; }
+[data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"] {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 2px;
+  inline-size: 22px;
+  block-size: 100%;
+  margin: 0;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+}
+[data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"]::before { content: ""; position: absolute; inset: 3px 0; border-radius: min(6px, var(--radius-md)); }
+[data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"][data-hovered]::before { background: var(--step-2); }
+[data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"][data-pressed]::before { background: var(--step-3); }
+[data-calm] [data-twist="trail"] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, [aria-expanded="false"]) [data-part="twist"],
+[data-calm] [data-chevron="always"] [data-twist="trail"] [data-part="root"] [data-part="twist"] { opacity: 1; }
+/* The count, "3 ›": beside the folded chevron, in the fact's place. */
+[data-calm] [data-twist="trail"] [data-part="root"][aria-expanded="false"] [data-part="trail"],
+[data-calm] [data-chevron="always"] [data-part="root"][aria-expanded] [data-part="trail"] { margin-inline-end: 14px; }
+/* ⋯ lies over the end of the name, which fades under it. A plain fact gives way to it; a count
+   and a state never do. `--more-at` is how far from the row's end it stands. */
+[data-calm] [data-part="root"] { --more-at: 4px; }
+[data-calm] [data-part="root"][aria-expanded="true"] { --more-at: 24px; }
+[data-calm] [data-part="root"][aria-expanded="false"] { --more-at: 38px; }
+[data-calm] [data-part="root"][data-below] { --more-at: 58px; }
+[data-calm] [data-part="root"][data-state-end] { --more-at: 24px; }
+[data-calm] [data-part="root"][data-state-end][aria-expanded] { --more-at: 54px; }
+[data-calm] [data-part="root"][data-state-end][data-below] { --more-at: 74px; }
+[data-calm] .calm-more { position: absolute; inset-block: 2px; inset-inline-end: var(--more-at); display: flex; align-items: center; opacity: 0; transition: opacity 100ms ease-out; }
+[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within) .calm-more,
+[data-calm] .calm-more:has([data-open]) { opacity: 1; }
+[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) .calm-fact { opacity: 0; }
+/* The name's end under ⋯: `--under` is how much of the name's own box ⋯ covers. */
+[data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) [data-part="label"] {
+  text-overflow: clip;
+  mask-image: linear-gradient(to left, transparent var(--under, 20px), #000 calc(var(--under, 20px) + 18px));
+}
+[data-calm] [data-part="root"][aria-expanded="true"] { --under: 40px; }
+[data-calm] [data-part="root"][data-below] { --under: 32px; }
+/* A chevron always shown, and no fact beside it: the name stops before it. */
+[data-calm] [data-chevron="always"] [data-twist="trail"] [data-part="root"][aria-expanded]:not(:has([data-part="trail"])) [data-part="label"] { margin-inline-end: 18px; }
+
+/* ---- Buttons: main, plain, quiet, allow, danger ---------------------------------------------- */
+[data-calm] [data-scope="button"][data-part="root"]:not([data-inline]) { border-color: var(--calm-edge); background: var(--step-1); font-size: 13px; font-weight: 400; }
+[data-calm] [data-scope="button"][data-part="root"]:not([data-inline]):is([data-hovered], [data-open]):not([data-disabled]) { background: var(--step-2); }
+[data-calm] [data-scope="button"][data-part="root"]:not([data-inline])[data-pressed]:not([data-disabled]) { background: var(--step-3); }
+[data-calm] [data-scope="button"][data-part="root"][data-variant="primary"]:not([data-inline], [data-disabled]) { border-color: transparent; color: var(--accent-fill-text); background: var(--accent-fill); }
+[data-calm] [data-scope="button"][data-part="root"][data-variant="primary"]:not([data-inline], [data-disabled]):is([data-hovered], [data-open]) { background: var(--main-hover); }
+[data-calm] [data-scope="button"][data-part="root"][data-variant="primary"]:not([data-inline], [data-disabled])[data-pressed] { background: var(--main-pressed); }
+[data-calm] [data-scope="button"][data-part="root"]:is([data-variant="ghost"], [data-variant="quiet"]):not([data-inline], [data-hovered], [data-pressed], [data-open]) { border-color: transparent; background: transparent; }
+[data-calm] [data-scope="button"][data-part="root"]:is([data-variant="ghost"], [data-variant="quiet"]):not([data-inline], [data-pressed]):is([data-hovered], [data-open]) { border-color: transparent; background: var(--step-1); }
+[data-calm] [data-scope="button"][data-part="root"]:is([data-variant="link"], [data-variant="quiet-link"]):not([data-inline]):not([data-part=""]) { border-color: transparent; background: transparent; }
+[data-calm] [data-scope="button"][data-part="root"]:is([data-variant="link"], [data-variant="quiet-link"])[data-pressed] { color: var(--text-primary); }
+[data-calm] [data-scope="button"][data-part="root"][data-variant="grants"]:not([data-inline]) { border-color: var(--accent-base); }
+[data-calm] [data-scope="button"][data-part="root"]:is([data-variant="soft-accent"], [data-variant="warning-soft"]) { color: var(--text-primary); }
+[data-calm] [data-scope="button"][data-part="root"][data-variant="danger"] { color: var(--danger-base); }
+[data-calm] [data-scope="button"][data-part="root"][data-disabled] { color: var(--text-quiet); }
+[data-calm] [data-scope="button"][data-part="root"] svg { inline-size: 16px; block-size: 16px; stroke-width: 1.5; }
+
+/* ---- Controls: pick from = a plain button, type in = an edge ---------------------------------- */
+[data-calm] [data-scope="select"][data-part="root"] { block-size: 28px; border-color: var(--calm-edge); background: var(--step-1); }
+[data-calm] [data-scope="select"][data-part="root"]:is([data-hovered], [aria-expanded="true"]) { background: var(--step-2); }
+[data-calm] [data-scope="select"][data-part="root"][data-pressed] { background: var(--step-3); }
+[data-calm] [data-scope="select"][data-part="root"][data-invalid] { border-color: var(--danger-base); }
+[data-calm] [data-scope="select"][data-part="placeholder"] { color: var(--text-muted); }
+[data-calm] :is([data-scope="text-input"], [data-scope="combobox"])[data-part="root"]:not([data-size="touch"]) { min-block-size: 28px; border: 1px solid var(--border-input); background: var(--surface-deep); }
+[data-calm] [data-scope="segmented-control"] { border-color: transparent; background: var(--step-1); }
+[data-calm] [data-scope="segment"][data-part="root"] { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-secondary); font-weight: 400; }
+[data-calm] [data-scope="segment"][data-part="root"][data-hovered]:not([data-selected]) { background: var(--step-1); }
+[data-calm] [data-scope="segment"][data-part="root"][data-selected] { color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--accent-base); }
+[data-calm] [data-scope="segment"][data-part="root"][data-pressed] { background: var(--step-3); }
+
+/* ---- Card, badge ----------------------------------------------------------------------------- */
+[data-calm] .calm-card { padding: 12px; border-radius: var(--radius-lg); background: var(--surface-base); }
+[data-calm] .calm-badge { display: inline-block; padding: 0 6px; border-radius: min(6px, var(--radius-md)); background: var(--step-2); color: var(--text-secondary); font-size: 12px; line-height: 18px; }
+
+/* ---- Forced colours, reduced motion ----------------------------------------------------------- */
+@media (forced-colors: active) {
+  [data-calm] :is(.calm-who, .persona-mark) { forced-color-adjust: none; border-color: CanvasText !important; color: CanvasText !important; }
+  [data-calm] .calm-mark:is([data-state="needs"], [data-state="stuck"], [data-state="failed"], [data-state="working"]) .calm-who,
+  [data-calm] [data-scope="chat-mark"]:is([data-variant="needs"], [data-variant="stuck"], [data-variant="failed"], [data-variant="working"]) .persona-mark { background: CanvasText !important; color: Canvas !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-calm] .calm-more { transition: none; }
+}
