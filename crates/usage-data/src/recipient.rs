@@ -42,6 +42,8 @@ pub enum Carried {
     Answered(u16),
     /// No answer came: this device is offline, or the service cannot be reached.
     NoAnswer,
+    /// The carrier did not make the call, so nothing left. What it held waits for another day.
+    NotSent,
 }
 
 /// Takes a request to the service. It may block: it is called with nothing held.
