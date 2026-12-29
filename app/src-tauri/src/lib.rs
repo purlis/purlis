@@ -1900,28 +1900,13 @@ async fn start_options_first(
 ) -> Result<StartOptions, String> {
     let held = planes.held(&plane)?;
     let kept = std::sync::Arc::clone(&held);
-    let asked = std::time::Instant::now();
+    let by_phase = ByPhase::of("startOptionsFirst", &held);
     let mut options = crate::answer("start_options_first", "reading the profiles", move || {
-        // Timed by phase, and written to the slow log where it took a second or more (h19):
-        // its time in line for a blocking thread first, then the read's own phases.
-        let in_line = u32::try_from(asked.elapsed().as_millis()).unwrap_or(u32::MAX);
-        let timed = purlis_core::opening::timed(|| {
+        by_phase.time(|| {
             kept.kept_start_first(|| {
                 start_first_stamped(kept.root(), purlis_core::profiles::for_launch)
             })
-        });
-        let mut phases = vec![purlis_core::slowlog::Took {
-            name: "in line".to_owned(),
-            ms: in_line,
-        }];
-        phases.extend(timed.phases);
-        let hot = kept.chats().open_count();
-        if let Some(slow) =
-            first_answer_slow(in_line.saturating_add(timed.ms), now_ms(), hot, phases)
-        {
-            let _ = purlis_core::slowlog::record(&slow);
-        }
-        timed.out
+        })
     })
     .await?;
     options.next_number = Some(held.chats().next_number());
@@ -1937,16 +1922,54 @@ fn now_ms() -> u64 {
         })
 }
 
-/// The slow-log line of a first answer that took `ms`, at `at`, with `hot` chats open, and the
-/// `phases` its read passed through (h19).
-fn first_answer_slow(
+/// **An answer timed by phase** (h19, #10977), and written to the slow log with its phases where
+/// it took a second or more: its time in line for a blocking thread first, then each phase its
+/// work passed through ([`purlis_core::opening::phase`]). Made as the command is asked.
+pub(crate) struct ByPhase {
+    command: &'static str,
+    held: std::sync::Arc<planes::Held>,
+    asked: std::time::Instant,
+}
+
+impl ByPhase {
+    /// For the answer to `command`, as the slow log names it, in the project `held`.
+    pub(crate) fn of(command: &'static str, held: &std::sync::Arc<planes::Held>) -> Self {
+        ByPhase {
+            command,
+            held: std::sync::Arc::clone(held),
+            asked: std::time::Instant::now(),
+        }
+    }
+
+    /// Runs `work`, the answer's, on the blocking thread it was handed to.
+    pub(crate) fn time<T>(self, work: impl FnOnce() -> T) -> T {
+        let in_line = u32::try_from(self.asked.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let timed = purlis_core::opening::timed(work);
+        let mut phases = vec![purlis_core::slowlog::Took {
+            name: "in line".to_owned(),
+            ms: in_line,
+        }];
+        phases.extend(timed.phases);
+        let hot = self.held.chats().open_count();
+        let ms = in_line.saturating_add(timed.ms);
+        if let Some(slow) = slow_by_phase(self.command, ms, now_ms(), hot, phases) {
+            let _ = purlis_core::slowlog::record(&slow);
+        }
+        timed.out
+    }
+}
+
+/// The slow-log line of an answer to `command` that took `ms`, at `at`, with `hot` chats open,
+/// and the `phases` it passed through (h19).
+fn slow_by_phase(
+    command: &str,
     ms: u32,
     at: u64,
     hot: u32,
     phases: Vec<purlis_core::slowlog::Took>,
 ) -> Option<purlis_core::slowlog::Slow> {
     (ms >= purlis_core::opening::SLOW_MS).then(|| purlis_core::slowlog::Slow::Answer {
-        command: "startOptionsFirst".to_owned(),
+        command: command.to_owned(),
         ms,
         at,
         hot,
@@ -5820,9 +5843,13 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
-                // The first chat that is answered, for Usage data (#10706): kept and sent off
-                // this thread, and only after the person's yes.
-                .telling_usage_data(usagedata::teller())
+                // The first times, and the setup steps that are blocked, for Usage data (#10706,
+                // #10710): kept and sent off this thread, and only after the person's yes.
+                .telling_usage_data({
+                    let told = usagedata::teller();
+                    purlis_core::usagedata::telling_of_blocked_steps(std::sync::Arc::clone(&told));
+                    told
+                })
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({

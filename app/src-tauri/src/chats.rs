@@ -963,6 +963,9 @@ pub struct Chats {
     sessions: Arc<dyn SessionHost>,
     /// Told as each chat starts, before its program does.
     starting: Mutex<Option<Starting>>,
+    /// Told once a chat's own agent has started ([`Self::when_an_agent_has_started`]).
+    #[allow(clippy::type_complexity)]
+    agent_started: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     /// Told as each chat put back is reattached in the session host, before anything else is
     /// told of it (#2006).
     reattached: Mutex<Option<Starting>>,
@@ -2109,6 +2112,7 @@ impl Chats {
             project,
             sessions: Arc::from(host),
             starting: Mutex::new(None),
+            agent_started: Mutex::new(None),
             reattached: Mutex::new(None),
             started_here: Mutex::new(HashMap::new()),
             beginning: Mutex::new(None),
@@ -2256,6 +2260,13 @@ impl Chats {
     /// needs in order to judge a report about it.
     pub fn when_one_starts(&self, tell: Starting) {
         *lock(&self.starting) = Some(tell);
+    }
+
+    /// Calls `tell` once each chat's own agent has started, its program running: not for a chat
+    /// that is reattached, whose agent never stopped, nor for the person's own shell, nor for a
+    /// grade's chat, which is purlis's (#10710).
+    pub fn when_an_agent_has_started(&self, tell: Box<dyn Fn() + Send + Sync>) {
+        *lock(&self.agent_started) = Some(tell);
     }
 
     /// Calls `tell` as each chat put back is reattached in the session host rather than
@@ -8125,6 +8136,15 @@ impl Chats {
             let _ = self.close(session);
             return Err(LETTING_GO.to_owned());
         }
+        if !reattaching
+            && !failed
+            && !operator_shell
+            && a_persons(chat)
+            && (harness.is_some() || declared.is_some())
+            && let Some(tell) = lock(&self.agent_started).as_ref()
+        {
+            tell();
+        }
         // A route its runner's host did not read is let go of: it holds a place of its runner's.
         #[cfg(feature = "forge-wiring")]
         if let Some(route) = route.and_then(|route| {
@@ -8183,6 +8203,13 @@ impl Chats {
         lock(&self.open)
             .get(&session)
             .is_some_and(|one| one.chat.graded)
+    }
+
+    /// Whether chat `session` is one a person works in, for Usage data (#10710).
+    pub fn is_a_persons(&self, session: u32) -> bool {
+        lock(&self.open)
+            .get(&session)
+            .is_some_and(|one| a_persons(&one.chat))
     }
 
     /// Ends a chat. It is no longer one a quit would record.
@@ -12429,6 +12456,12 @@ fn refused_by_the_proxy(
                 });
         })
     })
+}
+
+/// Whether `chat` is one a person works in: not a grade's, and not one purlis starts for itself
+/// and never puts back, as Try it on a pool does.
+fn a_persons(chat: &Chat) -> bool {
+    !chat.graded && !chat.unrecorded
 }
 
 /// **Whether a chat's proxy holds a connection to an unlisted host while the person is asked**
