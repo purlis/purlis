@@ -11,11 +11,15 @@
 //!
 //! **The home takes only what it can finish.** A chat whose program it does not run, a hibernated
 //! one, a handed-off one, one that waits on its request and one of a harness it was not told are
-//! left to the window, and so is a cancel.
+//! left to the window, and so is a cancel. **A chat it is stopping is its own**, whatever is pressed on
+//! it: the window acts on none of those.
+//!
+//! **A window that takes the project tells its chats a moment later.** Until it has, no stop is looked
+//! at: what one read then would be another window's word ([`Home::waits_to_be_told`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, MutexGuard, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use purlis_host::Hands;
 use purlis_session_protocol::session::Whose as Typist;
@@ -26,12 +30,21 @@ use crate::harness::Harness;
 use crate::stops::carries::{self, Carries, Clock};
 use crate::stops::keyed::Unkeyed;
 use crate::stops::presses::{Open, Press, Presses, Taken, Whose};
-use crate::stops::{self, Act, Facts, Stops, Way};
+use crate::stops::{self, Act, Facts, HowFar, Stops, Way};
 use crate::taskreport::Stop;
 use crate::taskreport::comes::{Standing, Word, comes_to};
 
 /// Reads the board the channel keeps.
 type ReadsBoard = Arc<dyn Fn() -> Board + Send + Sync>;
+
+/// Whether a permission ask of a chat waits in the channel for its answer.
+type ReadsAsks = Arc<dyn Fn(u32) -> bool + Send + Sync>;
+
+/// How long a window that took the project has to tell its chats before a stop goes on by what the
+/// last one told.
+const TOLD_WITHIN: Duration = Duration::from_secs(10);
+/// How often it is looked whether it has.
+const TOLD_IS_LOOKED_AT_EVERY: Duration = Duration::from_millis(50);
 
 /// The stops under way in one home, and what they are carried out with.
 #[derive(Default)]
@@ -43,8 +56,20 @@ pub(super) struct HomeStops {
     under: Mutex<BTreeMap<u32, Under>>,
     hands: OnceLock<Arc<dyn Hands>>,
     board: OnceLock<ReadsBoard>,
+    asks: OnceLock<ReadsAsks>,
+    /// What is decided and not carried out yet. A thread takes all of it, so where one could not be
+    /// started the next does.
+    due: Mutex<Vec<Act>>,
+    /// The chats that moved while a window had still to tell the home its chats.
+    put_off: Mutex<BTreeSet<u32>>,
     /// The home itself, for what goes on after a call has returned.
     me: OnceLock<Weak<Home>>,
+    /// No thread can be started.
+    #[cfg(test)]
+    pub(super) no_threads: std::sync::atomic::AtomicBool,
+    /// What happens once, as a window that asks has been read what was settled.
+    #[cfg(test)]
+    pub(super) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// One chat's stop, beside its step in the machine.
@@ -52,6 +77,8 @@ pub(super) struct HomeStops {
 struct Under {
     /// The run that was pressed.
     program: String,
+    /// It was last pressed to end now.
+    now: bool,
     /// The limit it is stopped at, where it is stopped at one.
     limit: Option<Reached>,
     /// The tasks stopped with it, below it, that still owed their report, by name.
@@ -64,13 +91,15 @@ struct Under {
 }
 
 /// **What a home keeps of a stop for the next host's**, with what else that keeps of the program:
-/// ids, times and the limit, and no text of the chat.
+/// ids, times, the limit, the way and how far it was, and no text of the chat.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct KeptStop {
     /// The purlis that wrote it: a restart is of one version, so another's is not read.
     by: String,
     program: String,
     presses: Vec<String>,
+    way: Way,
+    step: HowFar,
     limit: Option<Reached>,
     deadline: Option<i64>,
     asker: Option<u32>,
@@ -127,6 +156,14 @@ impl HomeStops {
         let _ = self.board.set(reads);
     }
 
+    pub(super) fn given_asks(&self, reads: ReadsAsks) {
+        let _ = self.asks.set(reads);
+    }
+
+    fn asks(&self, chat: u32) -> bool {
+        self.asks.get().is_some_and(|asks| asks(chat))
+    }
+
     pub(super) fn is_of(&self, me: Weak<Home>) {
         let _ = self.me.set(me);
     }
@@ -171,15 +208,27 @@ impl Home {
                     .filter_map(|one| Some((one.chat, holds.in_use(one.chat)?.clone())))
                     .collect()
             };
+            // The run each is stopped in, which may have ended a moment ago.
+            let stopped: HashMap<u32, String> = chats
+                .keys()
+                .filter(|chat| self.stops.holds(**chat))
+                .filter_map(|chat| {
+                    let under = lock(&self.stops.under);
+                    Some((*chat, under.get(chat)?.program.clone()))
+                })
+                .collect();
             let (answers, begins) = lock(&self.stops.presses).asked(press, |chat| {
-                let one = chats.get(&chat).filter(|one| can_finish(one, press))?;
-                let stopping = self.stops.holds(chat);
+                let one = chats.get(&chat)?;
+                let here = stopped.get(&chat);
+                if here.is_none() && !can_finish(one, press) {
+                    return None;
+                }
                 Some(Open {
                     id: one.id.as_deref(),
-                    program: programs.get(&chat).map(String::as_str),
+                    program: here.or_else(|| programs.get(&chat)).map(String::as_str),
                     from: one.from.as_ref(),
-                    stopping,
-                    here: stopping,
+                    stopping: here.is_some(),
+                    here: here.is_some(),
                 })
             });
             self.notes(press, &begins, &chats, &programs);
@@ -194,22 +243,30 @@ impl Home {
             };
             (answers, begins, acts)
         };
-        if press.way == Way::Report && !begins.is_empty() {
-            // Kept before anything is typed, so a host started again types nothing twice.
-            let programs: Vec<String> = begins
-                .iter()
-                .filter_map(|chat| programs.get(chat).cloned())
-                .collect();
-            self.later_with(Duration::ZERO, move |home| {
-                if let Some(hands) = home.stops.hands.get() {
-                    programs.iter().for_each(|program| hands.keeps(program));
-                }
-                home.carries(acts);
-            });
-        } else {
-            self.carries_on(acts);
+        lock(&self.stops.due).extend(acts);
+        // Kept before anything is typed, so a host started again types nothing twice.
+        let keeps: Arc<[String]> = begins
+            .iter()
+            .filter(|_| press.way == Way::Report)
+            .filter_map(|chat| programs.get(chat).cloned())
+            .collect();
+        if keeps.is_empty() && lock(&self.stops.due).is_empty() {
+            return Ok(answers);
+        }
+        let kept = Arc::clone(&keeps);
+        // Answered as taken, so it is carried out here where no thread can be.
+        if !self.later_with(Duration::ZERO, move |home| home.keeps_and_carries(&kept)) {
+            self.keeps_and_carries(&keeps);
         }
         Ok(answers)
+    }
+
+    /// Has the host keep each stop of `programs`, and carries out what is due.
+    fn keeps_and_carries(&self, programs: &[String]) {
+        if let Some(hands) = self.stops.hands.get() {
+            programs.iter().for_each(|program| hands.keeps(program));
+        }
+        self.carries_what_is_due();
     }
 
     /// What the home answers a window on `link` that told it `presses`; none where it was given
@@ -258,14 +315,14 @@ impl Home {
     /// What the next host's home needs to go on with the stop of chat `chat`; none where it is not
     /// being stopped.
     pub(super) fn stop_kept(&self, chat: u32) -> Option<KeptStop> {
-        if !self.stops.holds(chat) {
-            return None;
-        }
+        let step = self.stops.machine().how_far(chat)?;
         let under = lock(&self.stops.under).get(&chat).cloned()?;
         Some(KeptStop {
             by: env!("CARGO_PKG_VERSION").to_owned(),
             presses: lock(&self.stops.presses).of(&under.program),
             program: under.program,
+            way: if under.now { Way::Now } else { Way::Report },
+            step,
             limit: under.limit,
             deadline: under.deadline,
             asker: under.asker,
@@ -274,7 +331,8 @@ impl Home {
     }
 
     /// **The last host's home was stopping chat `chat`, which ran on**: nothing is typed into it
-    /// again, and it ends as it next waits, or at the deadline it had.
+    /// again, and it ends as it next waits, or at the deadline it had. One that was to end now, or
+    /// whose end was decided, ends now.
     pub(super) fn goes_on_with(&self, chat: u32, kept: KeptStop) {
         if kept.by != env!("CARGO_PKG_VERSION") {
             return;
@@ -284,8 +342,10 @@ impl Home {
             Duration::from_millis(left).min(stops::LAST_TURN)
         });
         lock(&self.stops.presses).take_over(&kept.program, kept.presses);
+        let now = kept.way == Way::Now || kept.step == HowFar::Ending;
         let under = Under {
             program: kept.program,
+            now,
             limit: kept.limit,
             below: Vec::new(),
             deadline: kept.deadline,
@@ -293,8 +353,20 @@ impl Home {
             task: kept.task,
         };
         lock(&self.stops.under).insert(chat, under);
-        let number = self.stops.machine().take_over(chat, kept.asker, kept.task);
-        self.later(chat, number, left, Clock::LastTurn);
+        let wrote = kept.step == HowFar::Wrote;
+        let number = self
+            .stops
+            .machine()
+            .take_over(chat, kept.asker, kept.task, wrote);
+        if now {
+            let acts = self
+                .stops
+                .machine()
+                .give_up(chat, |chat| self.facts_of(chat));
+            self.carries_on(acts);
+        } else {
+            self.later(chat, number, left, Clock::LastTurn);
+        }
     }
 
     /// Keeps what is known of the stop of each chat of `begins`.
@@ -330,7 +402,10 @@ impl Home {
         for chat in begins {
             let stopping = under.contains_key(chat);
             let kept = under.entry(*chat).or_default();
-            kept.program = programs.get(chat).cloned().unwrap_or_default();
+            if let Some(program) = programs.get(chat) {
+                kept.program.clone_from(program);
+            }
+            kept.now = press.way == Way::Now;
             let from = chats.get(chat).and_then(|one| one.from.as_ref());
             kept.asker = from.map(|from| from.chat);
             kept.task = from.is_some_and(|from| from.mode == Mode::Task);
@@ -354,26 +429,75 @@ impl Home {
         }
     }
 
-    /// Chat `chat` moved on the board, or its report was taken: its stop may go on.
+    /// Chat `chat` moved on the board, or its report was taken: its stop may go on. Put off where a
+    /// window has still to tell the home its chats ([`Self::looks_at_what_was_put_off`]).
     pub(super) fn a_stop_may_go_on(&self, chat: u32) {
+        if !self.stops.holds(chat) {
+            return;
+        }
+        // Noted first, so the telling that comes meanwhile finds it or it finds that telling.
+        lock(&self.stops.put_off).insert(chat);
+        if self.waits_to_be_told() {
+            return;
+        }
+        lock(&self.stops.put_off).remove(&chat);
         let acts = {
             let mut machine = self.stops.machine();
-            if machine.idle() {
-                return;
-            }
             machine.moved(chat, |chat| self.facts_of(chat))
         };
         self.carries_on(acts);
     }
 
+    /// A window told the home every chat, or none is there to: each stop whose chat moved meanwhile
+    /// goes on. It only starts a thread, so the host may be holding its own state.
+    pub(super) fn looks_at_what_was_put_off(&self) {
+        if lock(&self.stops.put_off).is_empty() {
+            return;
+        }
+        self.later_with(Duration::ZERO, |home| {
+            let put_off = std::mem::take(&mut *lock(&home.stops.put_off));
+            put_off
+                .into_iter()
+                .for_each(|chat| home.a_stop_may_go_on(chat));
+        });
+    }
+
+    /// Whether a window holds the project that has not told the home its chats: what the home knows
+    /// of them is another's word until then.
+    fn waits_to_be_told(&self) -> bool {
+        lock(&self.holds).wait_to_be_told()
+    }
+
+    /// Waits until the window there has told the home its chats, where it is stopping chat `chat`,
+    /// and no longer than [`TOLD_WITHIN`]. Called with nothing held.
+    pub(super) fn told_of_a_stopped(&self, chat: u32) {
+        let by = Instant::now() + TOLD_WITHIN;
+        while self.stops.holds(chat) && self.waits_to_be_told() && Instant::now() < by {
+            std::thread::sleep(TOLD_IS_LOOKED_AT_EVERY);
+        }
+    }
+
     /// Chat `chat`'s program ended by itself: a stop of it has nothing to wait for.
     pub(super) fn a_stopped_program_ended(&self, chat: u32) {
         lock(&self.stops.unkeyed).ended(chat);
-        let acts = {
-            let mut machine = self.stops.machine();
-            machine.give_up(chat, |chat| self.facts_of(chat))
+        let Some(number) = self.stops.machine().number(chat) else {
+            return;
         };
-        self.carries_on(acts);
+        let gives_up = move |home: &Home| {
+            let acts = {
+                let mut machine = home.stops.machine();
+                if machine.number(chat) != Some(number) {
+                    return;
+                }
+                machine.give_up(chat, |chat| home.facts_of(chat))
+            };
+            home.carries_on(acts);
+        };
+        if self.waits_to_be_told() {
+            self.once_told(Duration::ZERO, gives_up);
+        } else {
+            gives_up(self);
+        }
     }
 
     /// Chat `chat` was closed by another road: its stop is let go of.
@@ -393,17 +517,26 @@ impl Home {
         machine.forget(chat, |chat| self.facts_of(chat))
     }
 
-    /// Carries `acts` out on a thread of its own, with nothing held.
+    /// Carries `acts` out on a thread of its own, with nothing held. Where none can be started they
+    /// stay due, for the next.
     fn carries_on(&self, acts: Vec<Act>) {
-        if !acts.is_empty() {
-            self.later_with(Duration::ZERO, move |home| home.carries(acts));
+        let due = {
+            let mut due = lock(&self.stops.due);
+            due.extend(acts);
+            !due.is_empty()
+        };
+        if due {
+            self.later_with(Duration::ZERO, Home::carries_what_is_due);
         }
     }
 
-    /// Carries `acts` out here and now, and has the windows ask what came of it.
-    fn carries(&self, acts: Vec<Act>) {
-        carries::carry_out(self, acts);
-        self.says_it_moved();
+    /// Carries out here and now what is due, and has the windows ask what came of it.
+    fn carries_what_is_due(&self) {
+        let acts = std::mem::take(&mut *lock(&self.stops.due));
+        if !acts.is_empty() {
+            carries::carry_out(self, acts);
+            self.says_it_moved();
+        }
     }
 
     /// Has each window there ask what the home holds. Called with nothing held.
@@ -413,38 +546,70 @@ impl Home {
         }
     }
 
-    /// Calls `then` with this home in `after`, on a thread of its own. The home is held weakly
-    /// meanwhile: a project the host lets go of is not kept open by it.
-    fn later_with(&self, after: Duration, then: impl FnOnce(&Home) + Send + 'static) {
+    /// Calls `then` with this home in `after`, on a thread of its own, or answers that none could be
+    /// started. The home is held weakly meanwhile: a project the host lets go of is not kept open by it.
+    fn later_with(&self, after: Duration, then: impl FnOnce(&Home) + Send + 'static) -> bool {
+        self.on_a_thread(move |me| {
+            std::thread::sleep(after);
+            if let Some(home) = me.upgrade() {
+                then(&home);
+            }
+        })
+    }
+
+    /// [`Self::later_with`], and then once the window there has told the home its chats, or has had
+    /// [`TOLD_WITHIN`] to.
+    fn once_told(&self, after: Duration, then: impl FnOnce(&Home) + Send + 'static) {
+        self.on_a_thread(move |me| {
+            std::thread::sleep(after);
+            let by = Instant::now() + TOLD_WITHIN;
+            while let Some(home) = me.upgrade() {
+                if !home.waits_to_be_told() || Instant::now() >= by {
+                    return then(&home);
+                }
+                drop(home);
+                std::thread::sleep(TOLD_IS_LOOKED_AT_EVERY);
+            }
+        });
+    }
+
+    fn on_a_thread(&self, does: impl FnOnce(Weak<Home>) + Send + 'static) -> bool {
         let Some(me) = self.stops.me.get().cloned() else {
-            return;
+            return false;
         };
+        #[cfg(test)]
+        if self
+            .stops
+            .no_threads
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return false;
+        }
         let spawned = std::thread::Builder::new()
             .name("purlisd-chat-stop".into())
-            .spawn(move || {
-                std::thread::sleep(after);
-                if let Some(home) = me.upgrade() {
-                    then(&home);
-                }
-            });
-        if let Err(why) = spawned {
-            // It is still bounded by its other clocks, and by the person's second press.
+            .spawn(move || does(me));
+        if let Err(why) = &spawned {
             tracing::warn!("purlis: a step of a chat's stop could not be started ({why})");
         }
+        spawned.is_ok()
     }
 
     /// The facts a stop of chat `chat` is decided on. It asks the host nothing.
+    ///
+    /// What was told of it stands whichever window told it: the run it was pressed in is the one that
+    /// is stopped, and no window that says less of it makes it another chat.
     fn facts_of(&self, chat: u32) -> Facts {
         let board = self.stops.board().unwrap_or_default();
-        let one = lock(&self.holds).in_use(chat).cloned();
+        let one = lock(&self.holds).chats.get(&chat).cloned();
         let turns = board.turns(chat);
+        let asks = self.stops.asks(chat);
         let Some(one) = one else {
             // One the last host left in its stop, which no window has told this home of.
             if lock(&self.stops.under).contains_key(&chat) {
                 return Facts::of(stops::Known {
                     state: board.state(chat),
                     asking: board.asking(chat),
-                    ask_open: false,
+                    ask_open: asks,
                     turns,
                     shell: false,
                     harness: None,
@@ -458,7 +623,7 @@ impl Home {
         Facts::of(stops::Known {
             state: board.state(chat),
             asking: board.asking(chat),
-            ask_open: one.asks_open,
+            ask_open: one.asks_open || asks,
             turns,
             shell: false,
             harness: harness_of(&one),
@@ -472,7 +637,7 @@ impl Home {
     /// owed. Nothing where it had reported.
     fn says_it_was_stopped(&self, chat: u32, wrote: bool, tell: bool) -> Result<(), String> {
         let _settling = lock(&self.settling);
-        let Some(me) = lock(&self.holds).in_use(chat).cloned() else {
+        let Some(me) = lock(&self.holds).chats.get(&chat).cloned() else {
             return Ok(());
         };
         let Some(from) = &me.from else { return Ok(()) };
@@ -525,7 +690,7 @@ impl Carries for Home {
 
     fn is_a_task(&self, session: u32) -> bool {
         let holds = lock(&self.holds);
-        let from = holds.in_use(session).and_then(|one| one.from.as_ref());
+        let from = holds.chats.get(&session).and_then(|one| one.from.as_ref());
         from.is_some_and(|from| from.mode == Mode::Task)
     }
 
@@ -549,7 +714,7 @@ impl Carries for Home {
             let after = i64::try_from(after.as_millis()).unwrap_or(i64::MAX);
             under.deadline = Some(now_ms().saturating_add(after));
         }
-        self.later_with(after, move |home| {
+        self.once_told(after, move |home| {
             carries::ran_out(home, session, number, clock);
             home.says_it_moved();
         });

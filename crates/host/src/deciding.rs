@@ -89,6 +89,9 @@ pub trait Decider: Send + Sync + 'static {
     /// `_reads` answers the board the channel keeps, as [`Asking::board`] gives it, whenever it is
     /// asked. Given once, before it is asked anything.
     fn given_board(&self, _reads: Arc<dyn Fn() -> Value + Send + Sync>) {}
+    /// `_reads` answers whether a permission ask of a chat waits in the channel for its answer. Given
+    /// once, before it is asked anything.
+    fn given_asks(&self, _reads: Arc<dyn Fn(u32) -> bool + Send + Sync>) {}
     /// Bytes are about to be typed into chat `number`, `whose` they are where the client said, as
     /// [`crate::Channel::typed`] is told.
     fn typed(&self, _number: u32, _whose: Option<purlis_session_protocol::session::Whose>) {}

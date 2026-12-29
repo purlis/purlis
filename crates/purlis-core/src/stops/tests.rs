@@ -1473,3 +1473,14 @@ fn a_task_that_reported_is_asked_again_only_by_a_cancel_while_it_runs() {
     };
     assert!(!Facts::of(ended).dispatched);
 }
+
+#[test]
+fn a_stop_taken_over_after_its_report_takes_no_second_one() {
+    let mut stops = Stops::default();
+    stops.take_over(7, None, true, true);
+    assert_eq!(stops.how_far(7), Some(HowFar::Wrote));
+    assert!(!stops.take_last_report(7));
+    stops.take_over(7, None, true, false);
+    assert_eq!(stops.how_far(7), Some(HowFar::Asked));
+    assert!(stops.take_last_report(7));
+}

@@ -352,6 +352,24 @@ enum Step {
     TakenOver,
 }
 
+/// **How far a chat's stop is**, as the next host's home is told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HowFar {
+    /// Not begun: it waits for the chats below it.
+    Held,
+    /// It waits for its turn to end, before its line is typed.
+    Queued,
+    /// Its turn was ended for it, and its line is not typed yet.
+    Interrupted,
+    /// Its line was typed, or was about to be.
+    Asked,
+    /// It sent the one report its stop takes.
+    Wrote,
+    /// Its end is decided.
+    Ending,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     step: Step,
@@ -637,9 +655,26 @@ impl Stops {
         }
     }
 
+    /// How far the stop of chat `session` is; none for one not being stopped.
+    pub fn how_far(&self, session: u32) -> Option<HowFar> {
+        if self.ending.contains_key(&session) {
+            return Some(HowFar::Ending);
+        }
+        let entry = self.chats.get(&session)?;
+        Some(match entry.step {
+            _ if entry.wrote => HowFar::Wrote,
+            Step::Held => HowFar::Held,
+            Step::Queued => HowFar::Queued,
+            Step::Interrupted => HowFar::Interrupted,
+            Step::Sent { .. } | Step::TakenOver => HowFar::Asked,
+            Step::Wrote => HowFar::Wrote,
+        })
+    }
+
     /// **The last host was stopping chat `session`**, which chat `asker` started, as a `task` or
-    /// not, and it ran on: this one goes on with its stop. Answers the number its clock names.
-    pub fn take_over(&mut self, session: u32, asker: Option<u32>, task: bool) -> u64 {
+    /// not, and it ran on: this one goes on with its stop, which took its one report already where
+    /// it `wrote`. Answers the number its clock names.
+    pub fn take_over(&mut self, session: u32, asker: Option<u32>, task: bool, wrote: bool) -> u64 {
         self.dealt += 1;
         self.chats.insert(
             session,
@@ -648,7 +683,7 @@ impl Stops {
                 number: self.dealt,
                 asker,
                 below: Vec::new(),
-                wrote: false,
+                wrote,
                 task,
                 prompted: false,
             },

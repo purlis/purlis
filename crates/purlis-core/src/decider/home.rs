@@ -326,6 +326,10 @@ impl Home {
         lock(&self.holds).takes_from(link, &telling)?;
         // Read and written on disk, so with nothing held that a question waits on.
         let settled = self.settled_of(&telling.chats, telling.whole, &telling.knows);
+        #[cfg(all(test, unix))]
+        if let Some(meanwhile) = lock(&self.stops.meanwhile).take() {
+            meanwhile();
+        }
         let mut holds = lock(&self.holds);
         // Another window may have taken the project meanwhile.
         holds.takes_from(link, &telling)?;
@@ -418,6 +422,9 @@ impl Home {
             relies.word.let_go_by(link);
             relies.given.link_ended(link);
         }
+        drop(holds);
+        #[cfg(unix)]
+        self.looks_at_what_was_put_off();
     }
 
     /// The board said `chat` moved, at `now` in seconds since 1970.
@@ -548,6 +555,12 @@ impl Holds {
     fn put_aside(&mut self) {
         self.aside = self.chats.keys().copied().collect();
         self.project = ProjectFacts::default();
+    }
+
+    /// Whether a window holds the project that has not told the home its chats.
+    #[cfg(unix)]
+    pub(super) fn wait_to_be_told(&self) -> bool {
+        !self.links.is_empty() && self.by.is_none_or(|by| !self.links.contains(&by))
     }
 
     /// Chat `chat`'s facts, where they are answered from.
@@ -780,6 +793,10 @@ impl purlis_host::Decider for Home {
         self.stops.typed(number, whose);
     }
 
+    fn given_asks(&self, reads: Arc<dyn Fn(u32) -> bool + Send + Sync>) {
+        self.stops.given_asks(reads);
+    }
+
     fn decide(
         &self,
         ask: &serde_json::Value,
@@ -838,6 +855,7 @@ impl purlis_host::Decider for Home {
         let mut holds = self.keep(link, telling)?;
         // After the facts told with them, which they are judged by.
         holds.stops = self.stops_here(link, &presses, before)?;
+        self.looks_at_what_was_put_off();
         serde_json::to_value(holds).map_err(|why| why.to_string())
     }
 

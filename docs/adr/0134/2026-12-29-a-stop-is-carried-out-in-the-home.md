@@ -14,7 +14,8 @@ on either side.
 
 - **A press has an id, and names each chat by its lasting id and its program**, deepest first, as
   the question to the person named them. A program's id is new each time a chat starts. A chat that
-  is gone, or was started again since, is left out: a late press never stops the new run.
+  is gone, or was started again since, is left out: a late press never stops the new run. The same
+  program is the same run, also where the chat had no lasting id yet as it was pressed.
 - **It says the way** (ask for a report, or now) **and whose it is**: the person's, a limit the
   person set, or the cancel of the chat that asked.
 - **It is told at once**, on its own, and not with the next change of the chats' facts.
@@ -29,12 +30,18 @@ on either side.
   hibernated one, and a task that waits on its request, whose stop puts it to sleep, as only the
   window can do that; a handed-off one, as the word of its stop goes on no task's record, which is
   all the home writes; and a cancel, which comes to the home in a step of its own.
+- **Whatever is pressed on a chat the home is stopping is the home's**, a cancel too, which it refuses.
+  So the two sides never both act on one.
 - **A window or a home from before 1.135 changes nothing**: such a window tells no press, and such a
   home answers with no word of stops, so the window carries each stop out. Neither takes a chat as
   stopped for a field it does not know.
 - **The same press twice has one effect.** The home answers a press it has with how far it is: no
   second line, no second Escape, no new clock. Another press by the person on a chat that is
-  stopping has an id of its own, and ends the chat there and then, as today.
+  stopping has an id of its own, and ends the chat there and then, as today. A limit's press on such
+  a chat does nothing more, as today. A task below it that is not stopping yet gets an
+  ordinary stop.
+- **What the home said it took is carried out.** Where it can start no thread for it, it does so before
+  it answers.
 
 ## When the window hears nothing
 
@@ -60,7 +67,8 @@ on either side.
 
 ## What the line is typed into
 
-- **The checks are today's.** Nothing is typed into a chat that shows a prompt, whose harness purlis
+- **The checks are today's.** Nothing is typed into a chat that shows a prompt or has a permission ask
+  open, in the window or held in the home, whose harness purlis
   types nothing into, that was not heard from, or that has had a key of the person's since its turn
   last began or ended. The home follows those keys itself. Bytes that do not say whose they are
   count as the person's, and so do the keys of a chat whose earlier ones this home did not see.
@@ -72,8 +80,21 @@ on either side.
 - **The settling lock is held to decide, never to act.** What a press asks for is noted under it and
   carried out after it is let go, so no line is typed, no Escape waited for and no clock run under
   it. A report that comes meanwhile finds the chat stopping, and is its stop's one report.
+- **That word is written on disk under the settling lock**, as every report settled at home is. So a
+  press may wait for it, and the host reads a press on none of its runtime's own threads: no other
+  command waits with it.
 - **The word to the chat that asked is left before the program is ended**, and the chat counts as
   stopping until it has ended. So it starts no chat in between, and is told of once.
+
+## When a step is taken
+
+- **A stop goes on once the board has moved, never as the line that moves it comes.** With a window
+  there its word that it made the move has the home look, and with none there the host's own board says
+  so once it has. A line handed to a window that went before it replied counts as one of the second.
+- **A window that takes the project tells its chats a moment later, and no stop is looked at until it
+  has.** What the chats did meanwhile is looked at then, a report sent meanwhile waits, and a clock that
+  ran out waits too: 10 seconds at most, after which the stop goes on by what the last window told.
+  Where that window goes first, the stop goes on at once.
 
 ## Restarts
 
@@ -81,12 +102,14 @@ on either side.
   with no window there. One it has not read is nobody's, and the chat runs on, as it does today
   where the window goes before the press is recorded.
 - **The window comes back in the middle.** The home tells it each stop under way and how far it is,
-  and each that ended meanwhile until the window says it knows it. The window begins nothing.
+  and each that ended meanwhile, by its number and its lasting id, until the window says it knows it.
+  The window begins nothing.
 - **The home starts again in the middle.** A chat whose program ended with the home has ended, and
   is settled as such. For one whose program ran on, the last home kept the press, how far it was and
   its deadline with what else it keeps of that program for the next: in memory alone, never in a
   file, and before the line was typed. The next home types nothing again, and ends the chat as its
-  turn ends or at the same deadline. Chats of one press are no longer held to deepest first then: a
+  turn ends or at the same deadline. It ends at once one that was to end now, and takes no second
+  report from one that had sent its own. Chats of one press are no longer held to deepest first then: a
   word for a chat that has ended is kept for its workspace. With no window since, it knows of no
   chat whose task it is, so it ends the program and leaves the word owed on the dispatch's record,
   as for any end nobody saw.
@@ -104,7 +127,8 @@ on either side.
 ## What the window is told
 
 - **"The home moved" carries nothing.** It has the window ask what the home holds. It is sent at
-  most once every 100 ms for a project, and the last change is always followed by one.
+  most once every 100 ms for a project, and the last change is always followed by one. A window with
+  no room for one is passed over and keeps its link.
 - **What the home holds is the truth**, so a lost one costs a moment: the window asks every 3
   seconds while a stop is under way.
 

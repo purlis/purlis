@@ -674,3 +674,51 @@ async fn a_window_is_told_that_its_home_moved_and_not_once_for_each_move() {
     assert_eq!(told, vec![PROJECT.to_owned()]);
     assert_eq!((another, older), (vec![], vec![]));
 }
+
+/// A home that takes what it is told only once its gate opens, as one that writes meanwhile.
+struct TakesItsTime(Arc<Gate>);
+
+impl Decide for TakesItsTime {
+    fn open(&self, _: &str, _: &Path) -> Option<Arc<dyn Decider>> {
+        Some(Arc::new(TakesItsTime(Arc::clone(&self.0))))
+    }
+}
+
+impl Decider for TakesItsTime {
+    fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
+        Decided::NotMine
+    }
+    fn told(&self, _: u64, _: Value) -> Result<Value, String> {
+        self.0.passes();
+        Ok(Value::Null)
+    }
+    fn held_by(&self, _: u64) {}
+    fn let_go_by(&self, _: u64) {}
+    fn heard(&self, _: u32, _: &Value) {}
+    fn moved(&self, _: u32) {}
+    fn ended(&self, _: u32) {}
+    fn closed(&self, _: u32) {}
+    fn no_window(&self) {}
+}
+
+/// On one runtime thread, as the host has.
+#[tokio::test]
+async fn a_home_that_takes_its_time_over_what_it_is_told_holds_up_no_other_command() {
+    let project = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(TakesItsTime(Arc::clone(&gate)));
+    let window = linked(&hosting).await;
+    window
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+
+    let opens = async {
+        gate.has_someone().await;
+        starts(&window, PROJECT, 7).await;
+        gate.opens();
+    };
+    let (told, ()) = tokio::join!(tells(&window, json!({})), opens);
+    told.expect("it is taken");
+}

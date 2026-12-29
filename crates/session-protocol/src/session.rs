@@ -4533,8 +4533,9 @@ pub enum Pushed {
     },
     /// **What the home of `project` holds moved** (1.135, #2226): the window asks for it with
     /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
-    /// the links that hold the project and tell its home ([`HOME_STOPS`]); one that is lost costs a
-    /// moment, as the window asks again while a stop is under way.
+    /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
+    /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
+    /// again while a stop is under way.
     HomeMoved {
         project: String,
     },

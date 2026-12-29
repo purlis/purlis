@@ -39,6 +39,9 @@ impl Home {
         ) {
             return None;
         }
+        // A stop's report waits for the window that is there to say whose task it is.
+        #[cfg(unix)]
+        self.told_of_a_stopped(ask.chat());
         let settling = lock(&self.settling);
         let under_a_stop = self.under_a_stop(ask.chat());
         let stopped_here = under_a_stop.is_some();
@@ -276,7 +279,11 @@ impl Home {
         };
         if with_a_window {
             let mut told = lock(&self.told_settled);
-            told.with_a_window.insert(me.chat, record.id.clone());
+            let settled = WithAWindow {
+                record: record.id.clone(),
+                id: me.id.clone(),
+            };
+            told.with_a_window.insert(me.chat, settled);
         }
         Ok(())
     }
@@ -367,7 +374,7 @@ impl Home {
         let mut told = lock(&self.told_settled);
         for known in knows {
             if let Some(record) = told.records.remove(known) {
-                told.with_a_window.retain(|_, one| *one != record);
+                told.with_a_window.retain(|_, one| one.record != record);
                 if let Err(why) = dispatchrecord::settlement_known(&self.root, &record, known) {
                     tracing::warn!("purlis: a report settled at home still says so ({why})");
                 }
@@ -379,10 +386,7 @@ impl Home {
         let mut settled_here = Vec::new();
         // Those settled while a window was there, until one says it knows: it was not telling of
         // the chat then, so nothing else has it look.
-        for (chat, record) in told.with_a_window.clone() {
-            let id = lock(&self.holds)
-                .in_use(chat)
-                .and_then(|one| one.id.clone());
+        for (chat, WithAWindow { record, id }) in told.with_a_window.clone() {
             let settled =
                 dispatchrecord::read(&self.root, &record).and_then(|one| one.settled_at_home);
             let Some(settled) = settled else {
@@ -397,7 +401,8 @@ impl Home {
                 owes: settled.owes,
             });
         }
-        for one in chats.iter().filter(|one| one.settles_here) {
+        // Whether or not the home may settle its next: a chat stopped here was settled all the same.
+        for one in chats.iter().filter(|one| one.from.is_some()) {
             if !told.looked.insert(one.chat) {
                 continue;
             }
@@ -427,7 +432,17 @@ pub(super) struct ToldSettled {
     records: BTreeMap<String, String>,
     /// The dispatch record of each chat settled while a window was there, by the chat, until a
     /// window says it knows.
-    with_a_window: BTreeMap<u32, String>,
+    with_a_window: BTreeMap<u32, WithAWindow>,
+}
+
+/// What was settled of a chat while a window was there.
+#[derive(Clone)]
+struct WithAWindow {
+    /// Its dispatch record.
+    record: String,
+    /// The chat's lasting id as it was settled: the window that asks may be another, which has not
+    /// told the home of the chat yet.
+    id: Option<String>,
 }
 
 /// A session record being written here, counted while it is.

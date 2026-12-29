@@ -600,21 +600,238 @@ fn a_stop_nothing_was_kept_of_is_not_begun_again() {
 fn a_stop_that_ends_as_its_window_asks_is_said_to_be_under_way_once_more() {
     let plane = plane(OPEN);
     let root = plane.path();
-    its_record(root);
     let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
-    // What was under way before the home read what it had settled, and is over since.
-    let before = StopUnderWay {
+    stage.waits(TASK);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+    // It is over once what was settled has been read for the window, and before the answer is made.
+    let home = Arc::clone(&stage.home);
+    let ends = move || purlis_host::Decider::closed(&*home, TASK);
+    *lock(&stage.home.stops.meanwhile) = Some(Box::new(ends));
+
+    let said = stops_said(&stage.home, vec![]);
+
+    assert!(!stage.home.stops.holds(TASK), "it is over");
+    let once_more = StopUnderWay {
         chat: TASK,
         program: run_of(TASK),
         limit: None,
     };
-
-    let said = stage.home.stops_here(WINDOW, &[], vec![before.clone()]);
-
-    let said = said.expect("its window's").expect("it stops chats");
-    assert_eq!(said.under_way, vec![before]);
+    assert_eq!(said.under_way, vec![once_more]);
     // It hears that it is over the next time, with what was settled told before.
     assert_eq!(stops_said(&stage.home, vec![]).under_way, vec![]);
+}
+
+/// The link of the window that takes the project after [`WINDOW`]'s went.
+const ANOTHER: u64 = 2;
+
+fn whole_of(chats: Vec<ChatFacts>) -> Telling {
+    Telling {
+        whole: true,
+        chats,
+        ..Telling::default()
+    }
+}
+
+/// Time for a thread of the home's to do what it should not.
+fn a_moment() {
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// The task was asked for its last report, and its window came back on another link.
+fn asked_and_its_window_on_another_link(root: &Path) -> Stage {
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+    until("its line", || !stage.typed().is_empty());
+    stage.home.let_go_by(WINDOW);
+    stage.home.held_by(ANOTHER);
+    stage.says(TASK, Event::UserPromptSubmit);
+    stage
+}
+
+#[test]
+fn a_stop_is_looked_at_only_once_a_window_that_took_the_project_told_its_chats() {
+    let plane = plane(OPEN);
+    let stage = asked_and_its_window_on_another_link(plane.path());
+    stage.says(TASK, Event::Stop);
+    a_moment();
+    assert_eq!(stage.ended(), Vec::<String>::new());
+
+    let told = whole_of(vec![a_chat(ASKER), a_task(Owed::Due)]);
+    tell_from(ANOTHER, &*stage.home, told);
+    until("its end", || !stage.ended().is_empty());
+}
+
+#[test]
+fn a_stop_goes_on_where_the_window_that_took_the_project_goes_before_it_told_its_chats() {
+    let plane = plane(OPEN);
+    let stage = asked_and_its_window_on_another_link(plane.path());
+    stage.says(TASK, Event::Stop);
+
+    stage.home.let_go_by(ANOTHER);
+
+    until("its end", || !stage.ended().is_empty());
+}
+
+#[test]
+fn a_task_stopped_as_its_window_came_back_reports_and_the_chat_that_asked_hears_of_it() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    its_record(root);
+    let stage = asked_and_its_window_on_another_link(root);
+
+    let answer = std::thread::scope(|scope| {
+        let reports = scope.spawn(|| stage.reports());
+        a_moment();
+        let waits = !reports.is_finished();
+        let told = whole_of(vec![a_chat(ASKER), a_task(Owed::Due)]);
+        tell_from(ANOTHER, &*stage.home, told);
+        assert!(waits, "it waits for the window's word");
+        reports.join().expect("it is answered")
+    });
+
+    assert!(
+        matches!(answer, Some(Answer::Reported { .. })),
+        "{answer:?}"
+    );
+    stage.says(TASK, Event::Stop);
+    until("its end", || !stage.ended().is_empty());
+    let left = left_for_the_asker(root);
+    assert_eq!(left.summary, "The rollout is healthy.");
+    assert!(left.stopped.is_some());
+}
+
+#[test]
+fn a_window_on_a_new_link_is_told_which_chat_was_settled_by_its_lasting_id() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    its_record(root);
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.presses(&press_of("one", Way::Now, &[TASK]));
+    until("the stop's end", || {
+        !stage.ended().is_empty() && !stage.home.stops.holds(TASK)
+    });
+
+    stage.home.let_go_by(WINDOW);
+    stage.home.held_by(ANOTHER);
+    let told = whole_of(vec![a_chat(ASKER), a_task(Owed::Due)]);
+    let settled = tell_from(ANOTHER, &*stage.home, told).settled;
+
+    assert_eq!(settled.len(), 1);
+    assert_eq!((settled[0].chat, &settled[0].id), (TASK, &a_chat(TASK).id));
+}
+
+#[test]
+fn a_limit_does_not_end_at_once_a_task_that_is_being_stopped() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+    until("its line", || !stage.typed().is_empty());
+    let typed = stage.typed();
+
+    let reached = Reached::Tokens {
+        limit: 5_000,
+        used: 6_000,
+    };
+    let at_a_limit = Press {
+        whose: Whose::Limit { reached },
+        ..press_of("two", Way::Report, &[TASK])
+    };
+    assert_eq!(stage.presses(&at_a_limit), vec![(TASK, Taken::Here)]);
+    a_moment();
+    assert_eq!((stage.ended(), stage.typed()), (vec![], typed));
+
+    // The person's second press ends it, as ever.
+    stage.presses(&press_of("three", Way::Report, &[TASK]));
+    until("its end", || !stage.ended().is_empty());
+}
+
+#[test]
+fn a_press_that_was_taken_is_carried_out_where_no_thread_can_be_started() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    let none = &stage.home.stops.no_threads;
+    none.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let report = press_of("one", Way::Report, &[TASK]);
+    assert_eq!(stage.presses(&report), vec![(TASK, Taken::Here)]);
+    assert_eq!(stage.typed().len(), 1);
+    // The end its turn brings waits for the next thread, or the next press.
+    stage.says(TASK, Event::UserPromptSubmit);
+    stage.says(TASK, Event::Stop);
+    assert_eq!(stage.ended(), Vec::<String>::new());
+    stage.presses(&press_of("two", Way::Now, &[TASK]));
+    assert_eq!(stage.ended(), vec![run_of(TASK)]);
+}
+
+/// The cancel of the chat that asked for the task.
+fn a_cancel(id: &str) -> Press {
+    Press {
+        whose: Whose::Asker {
+            chat: ASKER,
+            id: a_chat(ASKER).id,
+        },
+        ..press_of(id, Way::Report, &[TASK])
+    }
+}
+
+#[test]
+fn a_cancel_is_the_window_s_but_of_a_task_the_home_is_stopping() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    let not_here = vec![(TASK, Taken::NotHere)];
+    assert_eq!(stage.presses(&a_cancel("one")), not_here);
+
+    stage.presses(&press_of("two", Way::Report, &[TASK]));
+    until("its line", || !stage.typed().is_empty());
+
+    let refused = vec![(TASK, Taken::Refused)];
+    assert_eq!(stage.presses(&a_cancel("three")), refused);
+    a_moment();
+    assert_eq!((stage.typed().len(), stage.ended()), (1, vec![]));
+}
+
+#[test]
+fn a_task_the_home_is_stopping_stays_the_home_s_whatever_its_window_says_of_it_since() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+    until("its line", || !stage.typed().is_empty());
+    let hibernated = Telling {
+        chats: vec![ChatFacts {
+            hibernated: true,
+            ..a_task(Owed::Due)
+        }],
+        ..Telling::default()
+    };
+    tell(&*stage.home, hibernated);
+
+    let now = press_of("two", Way::Now, &[TASK]);
+    assert_eq!(stage.presses(&now), vec![(TASK, Taken::Here)]);
+    until("its end", || !stage.ended().is_empty());
+}
+
+#[test]
+fn what_is_kept_of_a_stop_says_its_way_and_how_far_it_is() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let mut kept = kept_of_a_stop(root);
+    assert_eq!(kept["way"], json!("report"));
+    assert_eq!(kept["step"], json!("asked"));
+
+    // One that was to end now, and ran on all the same, ends as the next host's home hears of it.
+    kept["way"] = json!("now");
+    let next = after_a_restart(root, &kept);
+    until("its end", || !next.ended().is_empty());
+    assert_eq!(next.typed(), vec![]);
 }
 
 #[test]

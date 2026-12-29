@@ -142,6 +142,9 @@ impl Presses {
     /// where one is the window's, so are the others, but for a chat the home is stopping already,
     /// which stays the home's. That one is not begun again, as it is not all that was pressed,
     /// unless it is to end now.
+    ///
+    /// **A limit never presses twice**: a chat the home is stopping already goes on as it was, since
+    /// only the person's second press ends one there and then.
     pub fn asked<'a>(
         &mut self,
         press: &Press,
@@ -183,6 +186,7 @@ impl Presses {
         let begins = judged
             .iter()
             .filter(|(_, taken, new, _)| *new && *taken == Taken::Here)
+            .filter(|(.., here)| !(*here && matches!(press.whose, Whose::Limit { .. })))
             .filter(|_| !split || press.way == Way::Now)
             .map(|(chat, ..)| *chat)
             .collect();
@@ -213,7 +217,13 @@ fn judged(press: &Press, named: &Pressed, open: Option<&Open<'_>>) -> Taken {
     let Some(program) = open.program else {
         return Taken::NotHere;
     };
-    if program != named.program || open.id != named.id.as_deref() {
+    // A program's id is new each time it starts, so the same one is the same run, whether or not
+    // the chat had its lasting id as it was pressed, or the home was told it since.
+    let another = open
+        .id
+        .zip(named.id.as_deref())
+        .is_some_and(|(has, was)| has != was);
+    if program != named.program || another {
         return Taken::Gone;
     }
     let Whose::Asker { chat, id } = &press.whose else {

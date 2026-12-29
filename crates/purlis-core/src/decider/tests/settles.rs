@@ -282,6 +282,23 @@ fn a_window_that_comes_back_is_told_what_was_settled_until_it_knows() {
     assert_eq!(again.settled, []);
 }
 
+#[test]
+fn a_window_is_told_what_was_settled_of_a_chat_the_home_may_settle_no_more() {
+    let plane = plane(OPEN);
+    its_record(plane.path());
+    let home = a_home(plane.path(), vec![a_chat(ASKER), a_task(Owed::Due)]);
+    reports(&*home, Outcome::Done);
+
+    // As a window says of one it finds the home stopping.
+    let not_here = ChatFacts {
+        settles_here: false,
+        ..a_task(Owed::Due)
+    };
+    let holds = tell(&*home, whole(vec![a_chat(ASKER), not_here]));
+
+    assert_eq!(holds.settled.len(), 1);
+}
+
 /// The window says that it knows what was settled as `settlement`.
 fn knows(home: &dyn purlis_host::Decider, settlement: &str) {
     let telling = Telling {

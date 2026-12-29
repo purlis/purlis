@@ -2325,9 +2325,18 @@ impl Hosting {
             {
                 return true;
             }
-            let sent = subscriber.told.try_send(pushed.clone()).is_ok();
-            told |= sent;
-            sent
+            match subscriber.told.try_send(pushed.clone()) {
+                Ok(()) => {
+                    told = true;
+                    true
+                }
+                // It says nothing that is lost with it: a window asks by itself while a stop is under
+                // way, so one it has no room for never costs the link its events.
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    matches!(pushed, Pushed::HomeMoved { .. })
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => false,
+            }
         });
         told
     }
@@ -5992,12 +6001,18 @@ impl session::Host for Hosting {
             } => match self.held_channel(&project, peer)? {
                 Some(channel) => {
                     let link = link_of(peer);
-                    let told = channel.home_told(link, facts).and_then(|holds| {
+                    // Off the runtime: the home may be writing what it settles, which this waits for
+                    // (#2226).
+                    let told = tokio::task::spawn_blocking(move || {
+                        let holds = channel.home_told(link, facts)?;
                         if let Some(masks) = &masks {
                             channel.home_takes_masks(link, masks.as_str())?;
                         }
                         Ok(Answer::HomeHolds(holds))
                     });
+                    let told = told
+                        .await
+                        .unwrap_or_else(|_| Err("the project's home did not answer".to_owned()));
                     told.map_err(|why| Refusal {
                         code: session::NOT_ALLOWED.into(),
                         why,

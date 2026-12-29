@@ -114,6 +114,48 @@ fn a_number_dealt_to_another_chat_is_not_the_one_pressed() {
     assert_eq!(answers(&one, &another), Taken::Gone);
 }
 
+#[test]
+fn a_press_made_before_its_chat_had_a_lasting_id_finds_the_same_run() {
+    let from = from_3();
+    let without = Pressed {
+        id: None,
+        ..the_task()
+    };
+    let one = press("one", Whose::Person, vec![without]);
+    assert_eq!(answers(&one, &held(&from, Some("run-1"))), Taken::Here);
+    assert_eq!(answers(&one, &held(&from, Some("run-2"))), Taken::Gone);
+    // Nor had the home been told it yet.
+    let not_told = Open {
+        id: None,
+        ..held(&from, Some("run-1"))
+    };
+    let two = press("two", Whose::Person, vec![the_task()]);
+    assert_eq!(answers(&two, &not_told), Taken::Here);
+}
+
+#[test]
+fn a_limit_presses_nothing_more_on_a_chat_the_home_is_stopping() {
+    let from = from_3();
+    let stopping = |_| {
+        Some(Open {
+            stopping: true,
+            here: true,
+            ..held(&from, Some("run-1"))
+        })
+    };
+    let reached = Reached::Tokens {
+        limit: 5_000,
+        used: 6_000,
+    };
+    let limit = press("one", Whose::Limit { reached }, vec![the_task()]);
+    let taken = vec![(TASK, Taken::Here)];
+    let asked = Presses::default().asked(&limit, stopping);
+    assert_eq!(asked, (taken.clone(), vec![]));
+    let person = press("two", Whose::Person, vec![the_task()]);
+    let asked = Presses::default().asked(&person, stopping);
+    assert_eq!(asked, (taken, vec![TASK]));
+}
+
 /// Chat 8, which task 7 dispatched, and task 7 above it.
 fn both(way: Way) -> Press {
     Press {

@@ -126,3 +126,72 @@ impl Hosting {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use tokio::sync::mpsc::{Receiver, channel};
+
+    use super::super::{Held, Subscriber};
+    use super::*;
+
+    /// A host whose window holds the project at the place answered, with room for one push.
+    fn a_window_with_room_for_one() -> (Hosting, HeldAt, Receiver<Pushed>) {
+        let hosting = Hosting::new(crate::ComposesNothing);
+        let at = HeldAt {
+            project: "P".to_owned(),
+            path: "/p".into(),
+        };
+        let (told, queued) = channel(1);
+        {
+            let mut state = hosting.state();
+            state.projects.insert(
+                at.clone(),
+                Held {
+                    links: HashMap::from([(1, 1)]),
+                    home: false,
+                    channel: None,
+                },
+            );
+            state.subscribers.push(Subscriber {
+                link: 1,
+                told,
+                confines: false,
+                saves: false,
+                runs_grades: false,
+                downloads: false,
+                phones: false,
+                delivers: false,
+                reads: false,
+                converses: false,
+                screens: false,
+                follows: false,
+                at_a_phone: false,
+                marks: false,
+                starts: false,
+                home_moved: true,
+            });
+        }
+        (hosting, at, queued)
+    }
+
+    #[test]
+    fn a_window_with_no_room_to_hear_that_its_home_moved_keeps_its_link() {
+        let (hosting, at, mut queued) = a_window_with_room_for_one();
+        let moved = Pushed::HomeMoved {
+            project: "P".to_owned(),
+        };
+        let tells = || Hosting::tell_holders(&mut hosting.state(), &at, &moved, false);
+
+        assert!(tells());
+        assert!(!tells(), "there is no room for it");
+        assert!(queued.try_recv().is_ok());
+        assert!(tells(), "its window is told as before");
+
+        // One that has gone is let go of.
+        drop(queued);
+        assert!(!tells());
+        assert!(hosting.state().subscribers.is_empty());
+    }
+}
