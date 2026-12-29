@@ -755,3 +755,37 @@ fn a_stopped_merge_beside_a_leftover_rebase_head_is_put_back_by_abort() {
         "a\nmine\nc\n"
     );
 }
+
+#[test]
+fn a_stop_that_is_neither_a_merge_nor_a_rebase_is_named_and_left_as_it_is() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    let git_dir = PathBuf::from(out(&piece, &["rev-parse", "--absolute-git-dir"]));
+    let head = out(&piece, &["rev-parse", "HEAD"]);
+
+    // Nothing is stopped: a leftover alone is said to be one, and holds no update back.
+    write(&git_dir, "REBASE_HEAD", &format!("{head}\n"));
+    for step in [UpdateStep::Continue, UpdateStep::Abort] {
+        let (code, said) = update(&w, "p1", &step, &Reach::default());
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("no rebase is stopped"), "{said}");
+        assert!(said.contains("no merge"), "{said}");
+        assert!(said.contains("`REBASE_HEAD` there is left over"), "{said}");
+    }
+    let (code, said) = update(&w, "p1", &merge(None), &Reach::default());
+    assert_eq!(code, 0, "{said}");
+
+    // A cherry-pick the person has stopped there: named, with its own way out.
+    write(&git_dir, "CHERRY_PICK_HEAD", &format!("{head}\n"));
+    for step in [UpdateStep::Continue, UpdateStep::Abort, merge(None)] {
+        let (code, said) = update(&w, "p1", &step, &Reach::default());
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("a cherry-pick is stopped"), "{said}");
+        assert!(said.contains("git cherry-pick --abort"), "{said}");
+        assert!(!said.contains("worktree update --continue"), "{said}");
+        assert!(git_dir.join("CHERRY_PICK_HEAD").exists(), "{step:?}");
+    }
+}
