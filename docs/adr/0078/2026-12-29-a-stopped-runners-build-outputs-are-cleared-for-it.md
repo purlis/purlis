@@ -30,8 +30,10 @@ D-DISK-1 of [`docs/disk.md`](../../disk.md) says. The session protocol does not 
    says it, so a runner that ran since is cleared again. The same stop is cleared again only when an
    ended chat's outputs have been unused for their hour, or when the engine's disk is low and
    outputs were left that only a low disk clears.
-6. **When.** Draining runners at each look, after the drains; a pool's own suspended runner at the
-   look for a new version.
+6. **When.** Draining runners after each look's drains; a pool's own suspended runner after the look
+   for a new version. **No look waits for a clearing**, which starts once the look has ended its
+   links to runners gone. A desktop has one such pass going at a time: a look that finds one going
+   starts none, and what it would have cleared waits for the next look of its kind.
 7. **Doubt keeps the outputs.** A record, a claim or a folder that cannot be read keeps them, however
    low the disk. Without the engine or the image the runner stays as it is and the log says why; the
    image is never pulled for this.

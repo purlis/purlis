@@ -2719,3 +2719,79 @@ fn a_conversation_that_could_not_be_carried_holds_the_runner_and_is_named() {
     forget_waiting_on(config.path(), "first", "first");
     assert_eq!(not_carried_by(config.path(), "first", "first"), None);
 }
+
+/// One look at the draining runners of the machine in `config`, `chats` of them on each, and the
+/// clearing it started: with the runners kept as the links to those gone were ended, or none where
+/// they were not. A look a clearing holds up fails here, rather than waiting for it.
+fn a_look(
+    config: &std::path::Path,
+    chats: u32,
+) -> (
+    Option<Vec<String>>,
+    Option<tauri::async_runtime::JoinHandle<()>>,
+) {
+    let machine = a_machine(config);
+    let looked = a_machine(config);
+    let drains = async move {
+        follow_and_drain(&looked, None, &|_| Ok(chats), &nothing_held, &lists_nothing)
+    };
+    let mut kept = None;
+    let clears = a_machine(config);
+    let (_, clearing) = tauri::async_runtime::block_on(async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            homes_cleared_after(
+                drains,
+                || kept = Some(names(&machine)),
+                config,
+                Stopped::Draining,
+                move |_| Ok(clears),
+            ),
+        )
+        .await
+    })
+    .expect("a look does not wait for the clearing");
+    (kept, clearing)
+}
+
+/// **A clearing that is still going holds up neither the end of the links to a runner gone nor the
+/// next look at the draining ones** (#10754): it may take ten minutes for each home.
+#[test]
+fn a_clearing_still_going_holds_up_neither_the_links_end_nor_the_next_drain_look() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_draining(&a_machine(config.path()));
+    let held = crate::off_the_main_thread::gate::close(CLEARING_HOMES);
+
+    let (kept, clearing) = a_look(config.path(), 1);
+    assert_eq!(kept.unwrap(), ["first", "first-fedcba98"]);
+    let clearing = clearing.expect("the look started a clearing");
+
+    // Its last chat ended: the next look removes it, and the links to it end.
+    let (kept, _) = a_look(config.path(), 0);
+    assert_eq!(
+        kept.expect("the links to the runner gone were ended"),
+        ["first-fedcba98"]
+    );
+
+    drop(held);
+    tauri::async_runtime::block_on(clearing).unwrap();
+}
+
+/// **At most one clearing goes at a time** (#10754): a look that finds one going starts none, and
+/// the first look after it ended starts the next.
+#[test]
+fn a_look_that_finds_a_clearing_going_starts_none() {
+    let config = tempfile::tempdir().unwrap();
+    a_pool_draining(&a_machine(config.path()));
+    let held = crate::off_the_main_thread::gate::close(CLEARING_HOMES);
+    let (_, first) = a_look(config.path(), 1);
+    let first = first.expect("the look started a clearing");
+
+    let (_, second) = a_look(config.path(), 1);
+    assert!(second.is_none(), "a second clearing was started beside it");
+
+    drop(held);
+    tauri::async_runtime::block_on(first).unwrap();
+    let (_, third) = a_look(config.path(), 1);
+    tauri::async_runtime::block_on(third.expect("the next look starts one")).unwrap();
+}

@@ -89,8 +89,9 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - A stopped runner of a Docker pool has its build outputs cleared for it (`pools/clearing.rs`,
   `dockerpool/clearing.rs`, #10754): a short-lived container of the pool's image runs that same
   look over its home, once a stop, and again when an ended chat's hour is over or the engine's disk
-  is low. A start of the runner stops the clearing first. A runner whose container is gone, and one
-  of another kind of pool, is not cleared so.
+  is low. A start of the runner stops the clearing first. No look at the pools waits
+  for a clearing, and one pass over the stopped runners goes at a time. A runner whose container is
+  gone, and one of another kind of pool, is not cleared so.
 - **Nothing removes an ended chat's folder** (#10328).
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where

@@ -89,24 +89,23 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
         return;
     }
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window_background(
+    let drains = crate::off_the_window_background(
         "drained_runners_removed",
         "removing runners that have drained",
         move || {
             let machine = Machine::here(&looked_in)?;
-            let mut said = follow_and_drain(
+            Ok::<_, String>(follow_and_drain(
                 &machine,
                 None,
                 &|to| crate::runnerlinks::chats_on(to),
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
                 &crate::runnerlinks::repos_held_on,
-            );
-            said.extend(stopped_homes_cleared(&machine, Stopped::Draining));
-            Ok::<_, String>(said)
+            ))
         },
-    )
-    .await;
-    links_to_gone_runners_end(app, config);
+    );
+    let links_end = || links_to_gone_runners_end(app, config);
+    let (done, _clearing) =
+        homes_cleared_after(drains, links_end, config, Stopped::Draining, Machine::here).await;
     match done {
         Ok(said) => {
             for line in said {
@@ -136,7 +135,7 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
         release_images(app).await
     };
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window_background(
+    let moves = crate::off_the_window_background(
         "pools_moved_to_this_version",
         "moving pools to this version",
         move || {
@@ -153,11 +152,12 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
                 &|to| crate::runnerlinks::left_on(to, &machine.config),
                 &crate::runnerlinks::repos_held_on,
             ));
-            said.extend(stopped_homes_cleared(&machine, Stopped::Every));
             Ok::<_, String>(said)
         },
-    )
-    .await;
+    );
+    let links_end = || links_to_gone_runners_end(app, config);
+    let (done, _clearing) =
+        homes_cleared_after(moves, links_end, config, Stopped::Every, Machine::here).await;
     match done {
         Ok(said) => {
             for line in said {
@@ -166,7 +166,68 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
         }
         Err(why) => tracing::warn!("purlis: the pools could not be moved to this version: {why}"),
     }
-    links_to_gone_runners_end(app, config);
+}
+
+/// What the clearing of stopped runners' homes is called where it fails.
+#[cfg(unix)]
+const CLEARING_HOMES: &str = "clearing stopped runners' build outputs";
+
+/// **Awaits a look's own work, ends the links it left to runners gone, and only then starts
+/// clearing the stopped runners' homes** ([`stopped_homes_cleared`], #10754), which no look waits
+/// for: one home may take ten minutes. At most one clearing goes at a time, so a look that finds
+/// one going starts none. Answers what the work said, and the clearing it started.
+#[cfg(unix)]
+async fn homes_cleared_after<T>(
+    work: impl Future<Output = T>,
+    links_end: impl FnOnce(),
+    config: &std::path::Path,
+    which: Stopped,
+    here: impl FnOnce(&std::path::Path) -> Result<Machine, String> + Send + 'static,
+) -> (T, Option<tauri::async_runtime::JoinHandle<()>>) {
+    let done = work.await;
+    links_end();
+    let Some(going) = Going::claimed() else {
+        return (done, None);
+    };
+    let config = config.to_path_buf();
+    let clearing = tauri::async_runtime::spawn(async move {
+        let cleared =
+            crate::off_the_window_background("stopped_homes_cleared", CLEARING_HOMES, move || {
+                let _going = going;
+                Ok(stopped_homes_cleared(&here(&config)?, which))
+            })
+            .await;
+        match cleared {
+            Ok(said) => {
+                for line in said {
+                    tracing::warn!("purlis: {line}");
+                }
+            }
+            Err(why) => tracing::warn!("purlis: no stopped runner's home was cleared: {why}"),
+        }
+    });
+    (done, Some(clearing))
+}
+
+/// The one clearing of homes that may go at a time, let go of as it is dropped.
+#[cfg(unix)]
+struct Going;
+
+#[cfg(unix)]
+static GOING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+impl Going {
+    fn claimed() -> Option<Going> {
+        (!GOING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Going)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Going {
+    fn drop(&mut self) {
+        GOING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// The window's links to a runner kept no more end, so its chats say they ended (#4168).
@@ -1169,8 +1230,9 @@ pub enum Stopped {
 }
 
 /// **Clears the build outputs in the home of each stopped runner of a Docker pool on `machine`**
-/// ([`purlis_core::pools::clearing`], #10754), after the drains, so none that goes is cleared
-/// first: a line for each cleared, and for each that could not be, which stays as it is.
+/// ([`purlis_core::pools::clearing`], #10754), after a look's drains, so none that goes is cleared
+/// first ([`homes_cleared_after`]): a line for each cleared, and for each that could not be, which
+/// stays as it is.
 #[cfg(unix)]
 pub fn stopped_homes_cleared(machine: &Machine, which: Stopped) -> Vec<String> {
     use purlis_core::pools::clearing::{HomeLook, clear_stopped_home};
