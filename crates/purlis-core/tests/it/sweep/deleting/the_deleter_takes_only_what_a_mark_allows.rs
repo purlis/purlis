@@ -96,6 +96,7 @@ fn the_deleter_takes_only_what_a_mark_allows() {
             ws: bench.f.ws.clone(),
             repo: bench.f.repo.clone(),
             piece: "done".to_owned(),
+            line: None,
         },
     );
     for name in ["target", "dist"] {
@@ -103,9 +104,11 @@ fn the_deleter_takes_only_what_a_mark_allows() {
         bench.append(
             mark,
             Step::ClearingEntry {
-                path: format!("done/{name}"),
+                path: name.to_owned(),
                 dev,
                 ino,
+                bytes: None,
+                in_place: false,
             },
         );
     }

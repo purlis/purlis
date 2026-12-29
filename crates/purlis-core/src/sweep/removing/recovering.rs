@@ -13,6 +13,8 @@
 //! - **The rows a roll-forward settles** (`git_removing` and every row from `moved` on, in the
 //!   trash, in place or at neither place) go to [`super::settle_owned`], the same roll-forward a
 //!   run makes, counted, so recovery and a run never disagree about one.
+//! - **A clearing's rows** (`clearing`, `clearing_entry`, `cleared`) go to
+//!   [`clearing::settle`], which writes what is missing, and the deleting child finishes them.
 //! - **The restore record's rows** go to R2.1's `restore::recover` through the caller's seam
 //!   (J-11): this module reads no restore record.
 //! - **Nothing it does not own**: a mark whose lock another holds is left (R-151), an unmarked
@@ -25,6 +27,7 @@ use std::path::{Path, PathBuf};
 use crate::repocmd::Say;
 use crate::worktree;
 
+use super::super::clearing;
 use super::super::trash::{self, PutBack};
 use super::super::{
     Asked, Asker, BranchOutcome, BranchPolicy, FailWhy, Mark, Marked, Mode, Place, PlaceRoot,
@@ -180,15 +183,22 @@ fn one(
     now: jiff::Timestamp,
 ) -> io::Result<Option<Came>> {
     let records = with.records;
-    let Some(_held) = records.lock_mark(mark)? else {
+    let Some(held) = records.lock_mark(mark)? else {
         return Ok(Some(Came::Nothing));
     };
     // Read under the lock: what was listed may have moved before it was had.
     let Some(steps) = records.steps_of(mark.id)? else {
         return Ok(Some(Came::Nothing));
     };
+    if let Some(Step::Clearing { .. }) = steps.first() {
+        // A clearing only rolls forward, and renames nothing (R-150).
+        let settled = clearing::settle(with, mark, &steps, now)?;
+        // The deleting child takes the lock.
+        drop(held);
+        let came = settled.is_some_and(|settled| clearing::finished(with, mark, settled, now));
+        return Ok(Some(if came { Came::Settled } else { Came::Nothing }));
+    }
     let Some(Step::Marked(marked)) = steps.first() else {
-        // A clearing's mark is phase 4's D4.
         return Ok(Some(Came::Nothing));
     };
     let Some(row) = steps

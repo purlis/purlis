@@ -93,6 +93,73 @@ describe("each source, said as updates", () => {
     expect(said[0].says).toMatch(/^task a: /);
   });
 
+  describe("a task that waits on its request (#10654)", () => {
+    const waiting = (more: object = {}) =>
+      ({
+        session: 9,
+        from: {
+          chat: 3,
+          name: "steward 3",
+          workspace: "alpha",
+          task: true,
+          tab: false,
+          reported: true,
+          unreported: false,
+          request: 12,
+          waiting: { id: "a", repo: "app", reported: new Date(NOW - 60_000).toISOString() },
+          ...more,
+        },
+      }) as Pick<OpenChat, "session" | "from">;
+    const chatName = (session: number) => (session === 9 ? "task a" : nameOf(session));
+
+    it("is an update at its report, keyed as its finished row will be", () => {
+      expect(taskUpdates([], chatName, NOW, [waiting()])).toEqual([
+        {
+          key: "task:a",
+          kind: "task-done",
+          at: Math.floor((NOW - 60_000) / 1000),
+          session: 3,
+          chain: ["steward 3"],
+          says: "task a: waiting on request 12",
+        },
+      ]);
+    });
+
+    it("is none for a task that waits on no request, or whose report no record keeps", () => {
+      const old = new Date(NOW - KEPT_FOR_MS).toISOString();
+      const none = [
+        waiting({ request: null, waiting: null }),
+        waiting({ waiting: null }),
+        waiting({ waiting: { id: "a", repo: null, reported: null } }),
+        waiting({ waiting: { id: "a", repo: null, reported: old } }),
+        { session: 1, from: null },
+      ];
+      expect(taskUpdates([], chatName, NOW, none)).toEqual([]);
+    });
+
+    it("makes no second line once it has finished (Q-M7)", async () => {
+      store();
+      const now = Date.now();
+      const reported = new Date(now - 60_000).toISOString();
+      const atReport = taskUpdates([], chatName, now, [
+        waiting({ waiting: { id: "a", repo: "app", reported } }),
+      ]);
+      const { result, rerender } = renderHook(({ from }) => useInboxUpdates(PLANE, from), {
+        initialProps: { from: atReport },
+      });
+      await waitFor(() => expect(result.current.updates).toHaveLength(1));
+      const ended = taskUpdates(
+        [finished("a", "done", new Date(now).toISOString())],
+        chatName,
+        now,
+      );
+      expect(ended).toHaveLength(1);
+      rerender({ from: ended });
+      await waitFor(() => expect(result.current.updates).toHaveLength(1));
+      expect(result.current.updates?.[0].says).toBe("task a: waiting on request 12");
+    });
+  });
+
   it("leaves out a task that ended a day ago or more", () => {
     const old = new Date(NOW - KEPT_FOR_MS).toISOString();
     expect(taskUpdates([finished("a", "done", old)], nameOf, NOW)).toEqual([]);

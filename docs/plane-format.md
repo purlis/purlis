@@ -10497,7 +10497,9 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 ### `<data>/folder-sizes/<project key>/sizes.json` — each branch folder's last measured size
 - **Format:** one JSON object per project (#8149, design §5.3 of map #7990), `{"v": 1, "folders":
   [...]}`, one entry per branch folder: `{"ws", "repo", "piece", "total", "build_outputs",
-  "measured_at", "dirty"}`. `total` and `build_outputs` are bytes from one `du -kxP` walk of the
+  "measured_at", "dirty"}` and, where any was measured, `"outputs"` (#8206): each build output's
+  own bytes by its path in the folder (`{"target": 28000000000}`), what a clearing says it freed;
+  an entry without it is measured again with its folder. `total` and `build_outputs` are bytes from one `du -kxP` walk of the
   folder (`measure::du`), each `null` while it is not measured, never 0 for that;
   `build_outputs` is those purlis may clear, so `.claude/.cc-writes` is never in it (D2, #8162); `measured_at`
   is milliseconds since the epoch; `dirty` says something moved in the folder since, so it is due
@@ -10910,7 +10912,12 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `{"v":1,"freed_for":<id>,"bytes_freed":<n>}` (the size that was deleted, never a change in free
   space: the deleting child's own count of the bytes it unlinked, A4.1; none is written for a
   folder found already gone, whose size is not known), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
-  `{"v":1,"restored":<id>,"ts":<time>}` (for the view only).
+  `{"v":1,"restored":<id>,"ts":<time>}` (for the view only). A `why` of
+  `{"kind":"build_outputs_cleared","because":…}` (#8206; `because` is `pressure`, `reached_base` or
+  `you`) removed no folder: its build outputs were cleared. Its `branch` is `kept`, its
+  `checkout_bytes` 0, its `bytes_freed` the outputs' sizes as last measured, or `null` where one
+  was not, it has no Restore, and no `freed_for` line joins it. A purlis from before #8206 does not
+  read that `why`: it skips the line and counts it as one it could not read.
 - **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
   entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
   a join line is applied to its entry and skipped where no entry has its `id`, and only entries
@@ -11043,6 +11050,20 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     one. A mark that stopped after its `branch` line is finished by the next run that can take
     its lock; where a removal's registration could not be cleared, its `branch` line says
     `kept`, with why.
+    **A clearing of build outputs** (D4.1, #8206, `sweep::clear`) is a mark whose first line is
+    `clearing`: `ts`, `ws`, `repo`, `piece` and `line`, what its Removed line needs (`because`:
+    `pressure`, `reached_base` or `you`; `branch`, `base`, `title`, `last_commit`, `trigger`, with
+    `trigger_request` for a merge seen). A `clearing_entry` line comes before each output's rename:
+    `path`, its path in the folder; its `dev` and `ino`; `bytes`, its size as last measured, where
+    it was; and `in_place` (written only when true) where the folder is on neither trash place's
+    disk and the person asked: nothing renames that output, and the deleting child deletes it where
+    it stands, after a `deleting` line. It leaves one that git no longer lists as a build output,
+    that changed anywhere since the clearing, or that was cleared more than an hour ago; what went
+    is then its Removed line's `freed_for`. One that changed after `deleting` counts as a failed
+    delete, never as `deleted`. `cleared` (`ts`, `bytes`) follows the last rename. Each renamed output is `trash/<mark>/<n>-<name>`. Such a mark makes no open marker,
+    keeps no branch, and only rolls forward: recovery writes the `cleared` or the Removed line a
+    stopped run did not, and renames nothing. `line`, `bytes` and `in_place` are absent from a mark
+    an older purlis would have written, and one ignores them.
   - `<mark>.restore.jsonl`, one per mark a Restore has begun on (design §3.7): JSON Lines, each
     `{"v":1,"mark":<id>,"step":<kind>, …}`. A2.2 reads it and writes none: a line whose `step`
     is `restoring` or `restored` ends the mark's `pending` delete as `kept`, a line of another
@@ -11100,7 +11121,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   `deleting`, `deleted` (and the Removed record's `freed_for`), `emptied` for an `in_place`
   folder, `set_aside` and `forward_failed`, each under the mark's lock. For a `clearing` mark it
   deletes only the entries of `trash/<mark>/` whose `dev` and `ino` a `clearing_entry` line
-  names, writes `deleted`, and removes each empty `trash/<mark>/`.
+  names, and each output an `in_place` line names, writes `deleted`, and removes each empty
+  `trash/<mark>/`. Nothing calls `sweep::clear` before D4.2 (#8207).
 - **Tier:** Machine, device-bound, transient — this machine's removals while they run, and their
   record until they expire; nothing rebuilds a mark file, and `open/` is rebuilt from them. A
   move of the project carries it to the new clone key, so a removal under way is settled there

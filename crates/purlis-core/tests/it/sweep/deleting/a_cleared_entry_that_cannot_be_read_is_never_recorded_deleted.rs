@@ -48,6 +48,7 @@ fn cleared_in(names: &[&str], project: bool) -> (Bench, ulid::Ulid, PathBuf) {
             ws: bench.f.ws.clone(),
             repo: bench.f.repo.clone(),
             piece: "done".to_owned(),
+            line: None,
         },
     );
     for name in names {
@@ -55,9 +56,11 @@ fn cleared_in(names: &[&str], project: bool) -> (Bench, ulid::Ulid, PathBuf) {
         bench.append(
             mark,
             Step::ClearingEntry {
-                path: format!("done/{name}"),
+                path: (*name).to_owned(),
                 dev: meta.dev(),
                 ino: meta.ino(),
+                bytes: None,
+                in_place: false,
             },
         );
     }

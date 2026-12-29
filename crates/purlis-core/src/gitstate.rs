@@ -137,10 +137,13 @@ pub enum Operation {
 impl Operation {
     /// The markers, in the order they are asked for. One list for every caller (#433): the
     /// save, the pull and `charter sync` each kept their own, and they had drifted apart.
-    const MARKERS: [(&'static str, Self); 7] = [
+    ///
+    /// They are git's own. `REBASE_HEAD` is not one: git leaves it behind when a rebase that
+    /// stopped is finished with `--continue`, so alone it says nothing is under way, and read as
+    /// a rebase it hid the merge stopped beside it (#10850).
+    const MARKERS: [(&'static str, Self); 6] = [
         ("rebase-merge", Self::Rebase),
         ("rebase-apply", Self::Rebase),
-        ("REBASE_HEAD", Self::Rebase),
         ("MERGE_HEAD", Self::Merge),
         ("CHERRY_PICK_HEAD", Self::CherryPick),
         ("REVERT_HEAD", Self::Revert),
