@@ -28,6 +28,10 @@
 //   session host", so the record starts a new series there rather than carrying on the
 //   window-only one as if nothing had changed; the series up to then is "M3 native side with
 //   no chats (resident)", the window alone. Each process's own median stays in `extra`.
+//
+// Both names say "fresh app" since 2026-12-29 (#5615, #10589): the stress spec runs alone from
+// then on, where it ran in an app every other spec file had used first. Each row starts a new
+// series there, as M3 did in #2605; the names without "fresh app" hold the runs up to then.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import process from "node:process";
@@ -83,11 +87,11 @@ function rowsOf(samples, os) {
   const noChats = samples.filter((s) => s.harnesses === 0).flatMap(theApp);
   return [
     {
-      name: `M2 web content at fifty hot chats (${mac ? "footprint peak" : "resident"})`,
+      name: `M2 web content at fifty hot chats, fresh app (${mac ? "footprint peak" : "resident"})`,
       values: webContent.filter((v) => v !== null),
     },
     {
-      name: "M3 native side with no chats (window + session host, resident)",
+      name: "M3 native side with no chats, fresh app (window + session host, resident)",
       values: noChats.map((app) => app.total),
       parts: [
         ["window", noChats.map((app) => app.window)],

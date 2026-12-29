@@ -6,8 +6,10 @@
 //! no container.
 //!
 //! - **The pool** ([`HostPool`]): `{"name", "kind": "ssh-host", "route", "identity"?, "hostKey",
-//!   "profiles"?}`: the machine as `ssh://[user@]host[:port]`, and the one host key the person
-//!   confirmed for it, which every connection is held to.
+//!   "profiles"?}` and each limit the person set, by its key: the machine as
+//!   `ssh://[user@]host[:port]`, and the one host key the person confirmed for it, which every
+//!   connection is held to. Its limits are any pool's (#10847), but for those that shape a runner
+//!   and the wait for a cluster to vouch.
 //! - **Its runner** ([`HostKept`]): `{"name", "pool": "ssh-host", "version", "binary", "device",
 //!   "key", "paired", "landlock"?, "landlockNow"?, "draining"?}`: the purlis installed there
 //!   (`crate::runnerinstall`), what its pairing answered, the older Landlock version its host was
@@ -25,6 +27,7 @@ use std::path::Path;
 use purlis_session_protocol::hostlink::Pinned;
 
 use super::{Held, Locked, Refused, load, same_device, same_pin, usable_pool_name, write};
+use crate::poollimits::{Chosen, PoolKind, RefusedValue};
 use crate::sshroute::{HostKey, Route};
 
 /// The kind of a native SSH host, in its pool's row and its runner's.
@@ -38,6 +41,10 @@ pub struct HostPool {
     host_key: HostKey,
     /// The profiles chosen for it, as a Docker pool's are; `None` where none were.
     pub(super) profiles: Option<Vec<String>>,
+    /// The limits the person set for it (#10847).
+    pub(super) chosen: Box<Chosen>,
+    /// Values in its row its limits can't be, each following purlis's default (#4381).
+    pub(super) refused_limits: Vec<RefusedValue>,
 }
 
 impl HostPool {
@@ -55,6 +62,8 @@ impl HostPool {
             route,
             host_key,
             profiles: None,
+            chosen: Box::default(),
+            refused_limits: Vec::new(),
         })
     }
 
@@ -79,12 +88,15 @@ impl HostPool {
     pub fn reached_by(&self, route: Route, host_key: HostKey) -> Result<HostPool, Refused> {
         Ok(HostPool {
             profiles: self.profiles.clone(),
+            chosen: self.chosen.clone(),
+            refused_limits: self.refused_limits.clone(),
             ..HostPool::new(&self.name, route, host_key)?
         })
     }
 
     /// A digest of what defines it for a standing yes (#10267): its name, the machine and as whom,
-    /// and the host key confirmed for it. Its profiles are no part of where a value goes.
+    /// and the host key confirmed for it. Its profiles and its limits are no part of where a value
+    /// goes.
     #[must_use]
     pub fn definition_digest(&self) -> String {
         use sha2::{Digest as _, Sha256};
@@ -489,17 +501,22 @@ pub(super) fn pool_to_row(pool: &HostPool) -> serde_json::Value {
     if let Some(profiles) = &pool.profiles {
         row["profiles"] = profiles.clone().into();
     }
+    pool.chosen.to_row(&mut row);
+    for refused in &pool.refused_limits {
+        refused.to_row(&mut row);
+    }
     row
 }
 
-/// [`pool_to_row`]'s row read: exactly its keys, each as it writes them.
+/// [`pool_to_row`]'s row read: exactly its keys, each as it writes them, but for a limit's value,
+/// which costs that limit alone where it can't be one (#4381).
 pub(super) fn pool_from_row(row: &serde_json::Value) -> Option<HostPool> {
     let fields = row.as_object()?;
     if fields.keys().any(|key| {
         !matches!(
             key.as_str(),
             "name" | "kind" | "route" | "identity" | "hostKey" | "profiles"
-        )
+        ) && crate::poollimits::of_key(key).is_none_or(|limit| limit.shapes_runner())
     }) {
         return None;
     }
@@ -514,6 +531,8 @@ pub(super) fn pool_from_row(row: &serde_json::Value) -> Option<HostPool> {
     if let Some(profiles) = fields.get("profiles") {
         pool.profiles = Some(super::profiles_from_row(profiles)?);
     }
+    let (chosen, refused) = Chosen::read_row(fields, PoolKind::Host, &pool.name);
+    (*pool.chosen, pool.refused_limits) = (chosen, refused);
     Some(pool)
 }
 

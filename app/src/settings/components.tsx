@@ -1,15 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  createContext,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { Ellipsis, ListFilter, Search } from "lucide-react";
 import { Select } from "../ui/select/Select";
 import { ViewNav, type ViewPage } from "../ui/panel/ViewNav";
@@ -31,6 +23,7 @@ import { Tooltip } from "../ui/tooltip/Tooltip";
 import { useReadOnlyReasonId } from "../readOnlyReason";
 import { Badge } from "../ui/badge/Badge";
 import { Disclosure } from "../ui/disclosure/Disclosure";
+import { OnPage } from "../ui/onPage";
 
 /**
  * **The house settings set** (SE-16, #1166; DS-3 #626; V89f, V89j): the six pieces every
@@ -50,14 +43,14 @@ import { Disclosure } from "../ui/disclosure/Disclosure";
  * once the last screen had moved (DS-3e, #1177), and `oldFormClasses.test.ts` keeps them gone.
  */
 
-/**
- * **Whether a row is drawn on a settings page** (#2919, prototype A, R50–R52): drawn by
+/*
+ * **Whether a row is drawn on a settings page** (`OnPage`; #2919, prototype A, R50–R52): drawn by
  * {@link SettingsLayout}, a row is the aligned form's, its label and the help line under it in
  * one column, its control in the next and its actions in the last, so every control starts at
- * the same x. A form elsewhere — a dialog's rows — keeps its label and control on one line and
- * its help under them, where a person filling it in reads it as they go.
+ * the same x. A form elsewhere — a dialog's rows, wherever it was opened from (#10937) — keeps its
+ * label and control on one line and its help under them, where a person filling it in reads it as
+ * they go.
  */
-const OnPage = createContext(false);
 
 /** The elements a `<label for>` focuses on its own. */
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
@@ -489,7 +482,10 @@ export type RowIds = {
 /** A row's way back to the value beneath it. */
 export type Reset = {
   label: string;
-  disabled: boolean;
+  /** Nothing to reset: the value is not set here, or may not be taken out. */
+  nothing: boolean;
+  /** The value is being written, by a Reset too. */
+  writing?: boolean;
   onReset: () => void;
   /** Its name where a page has many alike: it starts with `label`, which stays what is heard. */
   name?: string;
@@ -630,7 +626,9 @@ export function SettingRow({
       {control({ id, labelledBy, describedBy, name: label })}
       {reset && !onPage && (
         <Button
-          isDisabled={reset.disabled}
+          isDisabled={reset.nothing}
+          // Its own press starts the write: the keyboard stays.
+          unavailable={reset.writing}
           aria-label={reset.name}
           onPress={() => {
             reset.onReset();
@@ -767,7 +765,7 @@ function RowMenu({
       <MenuItem
         key="reset"
         id="reset"
-        isDisabled={reset.disabled}
+        isDisabled={reset.nothing || reset.writing}
         onAction={() => {
           resetting.current = true;
           reset.onReset();

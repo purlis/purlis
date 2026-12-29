@@ -477,3 +477,4 @@
 {"reply":{"re":304,"ok":"done"}}
 {"call":{"id":305,"command":"write","chat":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","bytes":"Z28gb24N","whose":"person_as_it_woke"}}
 {"reply":{"re":305,"ok":"done"}}
+{"call":{"id":306,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{},"masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}

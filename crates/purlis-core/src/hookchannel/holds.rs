@@ -29,7 +29,7 @@ use crate::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Stop};
 use crate::harness::asks::{Asks, Raised, Refused};
 use crate::harness::hooked::{Asker, HookAsks, Source};
 use crate::hookwire::permission::{Left, PermissionAsked, Permitting, held_told_or_given_up};
-use crate::hookwire::relay::HeldHere;
+use crate::hookwire::relay::{HeldHere, ValueLine};
 
 /// The asks of one held project's chats, in its home.
 pub(super) struct HomeAsks {
@@ -134,8 +134,23 @@ impl HomeAsks {
         Some(told)
     }
 
+    /// A line that may hand a chat a value is about to go: each ask is read again now, or, for one
+    /// that `only_waits`, as some of its answer goes back; and where no window took it, as what the
+    /// home relied on then stands as before.
+    pub(super) fn a_value_may_go(self: &Arc<Self>, only_waits: bool) -> Option<Box<dyn ValueLine>> {
+        let line = self.decider.get()?.a_value_may_go(only_waits)?;
+        if !only_waits {
+            self.may_have_moved();
+        }
+        Some(Box::new(Going {
+            line: Some(line),
+            asks: Arc::clone(self),
+            only_waits,
+        }))
+    }
+
     /// What an ask shows may read otherwise.
-    fn may_have_moved(&self) {
+    pub(super) fn may_have_moved(&self) {
         if !self.hooks.not_over(Instant::now()).is_empty() {
             tell(&self.moved);
         }
@@ -212,6 +227,11 @@ impl HomeAsks {
         let now = Instant::now();
         let unknown = |chat| self.unknown(chat);
         if let Err(outcome) = crate::askshown::may_carry(&self.hooks, now, answer, &unknown) {
+            // Nothing moves as the home's trust in its masks runs out by itself: whoever was shown
+            // the ask whole is shown it again as it is now.
+            if self.unknown(answer.chat) {
+                tell(&self.moved);
+            }
             return outcome;
         }
         let Ok(id) = answer.ask.parse() else {
@@ -273,6 +293,49 @@ impl HomeAsks {
     pub(super) fn chat_ended(&self, chat: u32) {
         if self.hooks.let_go_of(&chat.to_string()) {
             tell(&self.moved);
+        }
+    }
+}
+
+/// A line that may hand a chat a value, and the asks that read otherwise as it does.
+struct Going {
+    /// The decider's; none once it is over.
+    line: Option<Box<dyn purlis_host::ValueLine>>,
+    asks: Arc<HomeAsks>,
+    only_waits: bool,
+}
+
+impl ValueLine for Going {
+    fn handed_on(&self) {
+        if let Some(line) = &self.line {
+            line.handed_on();
+        }
+    }
+
+    fn answers_some(&self) {
+        if let Some(line) = &self.line {
+            line.answers_some();
+        }
+        if self.only_waits {
+            self.asks.may_have_moved();
+        }
+    }
+
+    fn nobody_took_it(mut self: Box<Self>) {
+        if let Some(line) = self.line.take() {
+            line.nobody_took_it();
+        }
+        self.asks.may_have_moved();
+    }
+}
+
+impl Drop for Going {
+    fn drop(&mut self) {
+        let over = self.line.take();
+        let ends_now = over.is_some() && self.only_waits;
+        drop(over);
+        if ends_now {
+            self.asks.may_have_moved();
         }
     }
 }

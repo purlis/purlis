@@ -137,7 +137,7 @@ function textSize(which: Which): Setting {
         ),
         reset: {
           label: `Reset to ${DEFAULT_TEXT[which]}px`,
-          disabled: size === DEFAULT_TEXT[which],
+          nothing: size === DEFAULT_TEXT[which],
           onReset: () => resetText(which),
         },
       };
@@ -204,7 +204,7 @@ function fontOverride(slot: FontSlot): Setting {
         ),
         reset: {
           label: "Use the theme's",
-          disabled: set === "",
+          nothing: set === "",
           onReset: () => setFontOverride(slot, ""),
         },
       };

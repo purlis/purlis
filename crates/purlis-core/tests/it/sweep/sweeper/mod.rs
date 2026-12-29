@@ -15,6 +15,8 @@ use purlis_core::sweep::{Heard, Limits, Pending, Swept};
 
 mod a_folder_purlis_may_not_touch_says_so;
 mod a_link_in_another_window_s_records_is_not_followed;
+#[cfg(unix)]
+mod a_list_the_person_said_yes_to;
 mod a_lock_failure_that_is_not_would_block_reads_state_unwritable;
 mod a_panicked_run_s_mark_is_settled_at_the_next_run;
 mod a_run_reads_every_workspace_s_open_marks_in_one_scan;

@@ -240,6 +240,10 @@ pub fn check_line(plane: &Path, ws: &str, entry: &Entry) -> Result<Line, Restore
     let untrusted = |why: &str| RestoreStop::Untrusted {
         why: why.to_owned(),
     };
+    // A clearing removed no folder: it has no Restore (R-241).
+    if matches!(entry.why, super::RemovedWhy::BuildOutputsCleared { .. }) {
+        return Err(RestoreStop::NoSuchRemoval);
+    }
     if !crate::contain::workspace_name_ok(ws) {
         return Err(untrusted("the workspace's name"));
     }

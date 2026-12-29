@@ -1731,6 +1731,9 @@ fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
         fn board(&self) -> serde_json::Value {
             serde_json::Value::Null
         }
+        fn connection(&self) -> u64 {
+            1
+        }
         fn still_waits(&self) -> bool {
             true
         }
@@ -1770,19 +1773,124 @@ fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
         .unwrap()
     };
 
-    channel.window_holds(1);
+    channel.link_takes(1);
     channel.home_told(1, every_chat()).unwrap();
-    channel.window_holds(2);
+    channel.link_takes(2);
     assert!(answers(), "the window that told it is there");
-    channel.link_let_go(1);
+    channel.link_leaves(1);
     assert!(!answers(), "and now it is not");
     channel.home_told(1, every_chat()).unwrap_err();
     channel.home_told(2, every_chat()).unwrap();
     assert!(answers());
     // The next takes over with the last one gone already.
-    channel.link_let_go(2);
-    channel.window_holds(3);
+    channel.link_leaves(2);
+    channel.link_takes(3);
     assert!(!answers());
+}
+
+/// #10619: the channel a host opens hands its project's home what the window masks, tells it as a
+/// chat starts and as a line that may hand a chat a value goes to the window, and names it each
+/// chat whose value no window took.
+#[test]
+fn a_channel_tells_its_home_what_its_window_masks_and_what_may_put_that_out_of_date() {
+    use crate::decider::word::Said;
+    use crate::decider::{ChatFacts, Decides, HomeHolds, Telling};
+    use crate::hookwire::relay::Replied;
+    use crate::hookwire::{Answer, Ask, Asking, ChatToken, VaultValueReadAsk};
+    use crate::secrets::seen::given::Masks;
+    use purlis_host::{Channel, Decide as _, Decider, Hear as _};
+    use std::sync::OnceLock;
+    const CHAT: u32 = 4;
+    const LINK: u64 = 1;
+
+    fn relied_on(home: &dyn Decider) -> bool {
+        let facts = home.chat(CHAT).expect("the home has it");
+        let facts: ChatFacts = serde_json::from_value(facts).unwrap();
+        facts.masks_know
+    }
+
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let home = Decides::as_the_app(|| {})
+        .open("project", &root)
+        .expect("a home");
+    // The window takes no value, and notes whether the home relied on its masks as each came.
+    let opened: Arc<OnceLock<Arc<dyn Channel>>> = Arc::default();
+    let as_it_came: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let hand_on: purlis_host::HandOn = {
+        let (home, opened) = (Arc::clone(&home), Arc::clone(&opened));
+        let as_it_came = Arc::clone(&as_it_came);
+        Arc::new(move |id, _| {
+            as_it_came.lock().unwrap().push(relied_on(&*home));
+            let channel = Arc::clone(opened.get().expect("it is open"));
+            std::thread::spawn(move || {
+                let why = "no room".to_owned();
+                let reply = Replied::Answer(Answer::No { why });
+                channel.replied(id, serde_json::to_value(reply).unwrap());
+            });
+            true
+        })
+    };
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .open("project", &root, hand_on)
+        .expect("it opens")
+        .expect("a channel");
+    assert!(opened.set(Arc::clone(&channel)).is_ok());
+    channel.decides_with(Arc::clone(&home));
+    let tells = |telling: Telling| -> HomeHolds {
+        let told = channel.home_told(LINK, serde_json::to_value(telling).unwrap());
+        serde_json::from_value(told.expect("it is taken")).unwrap()
+    };
+    let list = Masks::default().as_a_list(None);
+    let says_that_is_all = || {
+        let holds = tells(Telling::default());
+        let said = Said {
+            list: list.name.clone(),
+            ended: holds.lines_ended.expect("it takes masks"),
+            last: false,
+        };
+        tells(Telling {
+            word: Some(said),
+            ..Telling::default()
+        });
+        assert!(relied_on(&*home));
+    };
+
+    channel.link_takes(LINK);
+    tells(Telling {
+        whole: true,
+        chats: vec![ChatFacts {
+            chat: CHAT,
+            masks_know: true,
+            ..ChatFacts::default()
+        }],
+        ..Telling::default()
+    });
+    for part in &list.parts {
+        let part = serde_json::to_string(part).unwrap();
+        let taken = channel.home_takes_masks(LINK, &part);
+        taken.expect("the home has it");
+    }
+    says_that_is_all();
+
+    let reporting = channel.report_to(CHAT).unwrap();
+    channel.bind(CHAT, std::process::id());
+    assert!(!relied_on(&*home), "a chat started");
+    says_that_is_all();
+
+    let read = Ask::VaultValueRead(VaultValueReadAsk {
+        chat: CHAT,
+        value: "read-with-a-window-with-no-room-Hd6".to_owned(),
+        kept_at_home: None,
+    });
+    let token = ChatToken::from(reporting.token.as_str());
+    let answer = Asking::on(Path::new(&reporting.socket), Some(token))
+        .and_then(|mut asking| asking.ask(&read, std::time::Duration::from_secs(10)))
+        .expect("it is answered");
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    assert_eq!(*as_it_came.lock().unwrap(), [false]);
+    assert_eq!(tells(Telling::default()).untaken, [(CHAT, None)]);
 }
 
 /// #10601: what the host types into a chat reaches what it keeps of that chat's prompt, from the

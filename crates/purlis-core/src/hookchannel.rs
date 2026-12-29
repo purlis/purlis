@@ -1198,6 +1198,17 @@ impl HookChannels {
                 Box::new(move |asked| holds.a_window_took(asked))
             },
         });
+        // What an ask shows is read again as a line that may hand a value goes (#10619).
+        relaying.telling_as_a_value_goes({
+            let holds = Arc::clone(&holds);
+            Box::new(move |only_waits| holds.a_value_may_go(only_waits))
+        });
+        relaying.telling_of_values_untaken({
+            let holds = Arc::clone(&holds);
+            Box::new(move |chat| {
+                holds.telling(|decider| decider.no_window_took_the_value(chat));
+            })
+        });
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
         // (#2047).
         relaying.of_project_at(path);
@@ -1520,6 +1531,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn bind(&self, number: u32, pid: u32) {
+        self.holds.telling(|decider| decider.starts(number));
         shares_memory(self.sharing.as_ref(), number, pid);
         its_program_is(&self.tokens, &self.board, number, pid);
         self.prompts.starts_empty(number);
@@ -1662,6 +1674,12 @@ impl purlis_host::Channel for HookChannel {
             .unwrap_or(Ok(serde_json::Value::Null))
     }
 
+    fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
+        self.holds
+            .telling(|decider| decider.takes_masks(link, part))
+            .unwrap_or_else(|| Err("this host takes no masks".to_owned()))
+    }
+
     fn asks(&self) -> Vec<purlis_session_protocol::asks::AskShown> {
         self.holds.shown()
     }
@@ -1679,13 +1697,25 @@ impl purlis_host::Channel for HookChannel {
 
     /// A window holds the project: the logins and undeclared runs that waited for one are
     /// handed on to it now (#10009).
-    fn window_holds(&self, link: u64) {
-        self.holds.telling(|decider| decider.held_by(link));
+    fn window_holds(&self, _link: u64) {
+        self.holds.may_have_moved();
         self.relaying.a_window_holds();
     }
 
-    fn link_let_go(&self, link: u64) {
-        self.holds.telling(|decider| decider.let_go_by(link));
+    fn link_let_go(&self, _link: u64) {
+        self.holds.may_have_moved();
+    }
+
+    fn link_takes(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.held_by(link);
+        }
+    }
+
+    fn link_leaves(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.let_go_by(link);
+        }
     }
 
     /// Each slot a chat's server dials in on goes only to a window the host links now.
@@ -1697,6 +1727,8 @@ impl purlis_host::Channel for HookChannel {
         self.board.ended(number, exit);
         if let Some(decider) = self.decider.get() {
             decider.moved(number);
+            let board = serde_json::to_value(self.board.board().kept()).unwrap_or_default();
+            decider.ended_with_no_window(number, board);
         }
     }
 

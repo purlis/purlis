@@ -24,6 +24,7 @@ export type ShownKind =
   | "needs-you"
   | "task-failed"
   | "waiting-on-tasks"
+  | "waiting-on-request"
   | "waiting-on-own-work"
   | "asking"
   | "done"
@@ -169,6 +170,7 @@ const STATE_OF_KIND: Readonly<Record<ShownKind, ChatState>> = {
   working: "working",
   "waiting-on-own-work": "working",
   "waiting-on-tasks": "waiting",
+  "waiting-on-request": "waiting",
   asking: "waiting",
   "turn-ended-for-asker": "waiting",
   idle: "idle",
@@ -197,6 +199,9 @@ export type TaskFacts = {
   outcome: string | null;
   /** The chat it has a question open with, by name, while it has one. */
   asking: string | null;
+  /** The number of the request it waits on, once it has reported and while that request is open
+   *  (#10654). None for a task that waits on none. */
+  request: number | null;
 };
 
 /** Everything a chat's shown state is derived from. */
@@ -361,6 +366,19 @@ export function waitingOnTasks(tasks: number): Said {
   };
 }
 
+/**
+ * **A task that reported and waits on its request** (#10654): the wait on a chat's hourglass and
+ * colour, since its asking chat can still send it a fix. Never `done`: it ends with the request.
+ */
+export function waitingOnRequest(request: number): Said {
+  return {
+    kind: "waiting-on-request",
+    word: `waiting on request ${request}`,
+    shape: "hourglass",
+    token: "state.waiting",
+  };
+}
+
 /** `1 monitor`, `2 monitors`: one kind of a chat's own work, counted. */
 export function counted(n: number, one: string): string | undefined {
   if (n === 0) return undefined;
@@ -433,11 +451,12 @@ const BY_THE_PERSON: ReadonlyMap<string, Said> = new Map([
  * or cancelled however its turn then ends: that end is what made a finished task look like a
  * chat waiting on the person. One that is running again, on the person's word, is working.
  *
- * **The order, whole** (#1491, #5340, #6012): needs you; stuck?; a failed task not yet seen; a sent report (working while a turn runs, else how
- * it ended); a report written in its place; a program that ended; asking its asker; waiting on its
- * tasks; waiting on its own work; a task's turn ended owing its report; idle; working; not known. **A
- * record of how it ended is a program that has ended** (a task ends at its report), so nothing
- * live is true of it: its tasks at work leave it `done`.
+ * **The order, whole** (#1491, #5340, #6012): needs you; waiting on its request; stuck?; a failed
+ * task not yet seen; a sent report (working while a turn runs, else how it ended); a report
+ * written in its place; a program that ended; asking its asker; waiting on its tasks; waiting on
+ * its own work; a task's turn ended owing its report; idle; working; not known. **A record of how
+ * it ended is a program that has ended** (a task ends at its report), so nothing live is true of
+ * it: its tasks at work leave it `done`.
  */
 export function shownState(facts: Facts): Shown {
   const said = saidOf(facts);
@@ -471,6 +490,10 @@ function saidOf({
   hibernated = false,
 }: Facts): Said {
   if (needsYou) return NEEDS_YOU;
+  // **Before hibernated** (#10654): it is put to sleep while it waits, and what it waits on is
+  // what the person reads. One a fix woke is working.
+  if (task !== null && task.request !== null && board !== "running")
+    return waitingOnRequest(task.request);
   // **Hibernated reads over how its turn ended** (#7630): its program has gone, so nothing
   // else the board last said of it is so now. Only the person's next move is above it.
   if (hibernated) return HIBERNATED;
@@ -532,6 +555,7 @@ export function taskFactsOf(chat: Pick<OpenChat, "from">): TaskFacts | null {
     report: from.unreported ? "failed" : from.reported ? "sent" : "owed",
     outcome: from.outcome ?? null,
     asking: null,
+    request: from.request ?? null,
   };
 }
 
@@ -548,6 +572,9 @@ export type RowFacts = {
   outcome: string | null;
   /** The chat its question is with, by name, as the asks registry says (#4564). */
   asking: string | null;
+  /** The number of the request it waits on ({@link TaskFacts.request}); left out by a list that
+   *  says none. */
+  request?: number | null;
   harness: string | null;
 };
 
@@ -558,6 +585,7 @@ export function rowFactsOf(chat: Pick<OpenChat, "from" | "harness" | "card">): R
     report: task?.report ?? null,
     outcome: task?.outcome ?? null,
     asking: null,
+    request: task?.request ?? null,
     harness: harnessCalled(chat),
   };
 }

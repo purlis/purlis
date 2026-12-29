@@ -11,12 +11,17 @@ use crate::hookwire::relay::{Decides, Decision, Heard};
 /// The board the channel keeps, and whether the asker still waits, as a decider reads them.
 struct Asking<'a> {
     board: &'a KeptBoard,
+    connection: u64,
     still_waits: &'a dyn Fn() -> bool,
 }
 
 impl purlis_host::Asking for Asking<'_> {
     fn board(&self) -> serde_json::Value {
         serde_json::to_value(self.board.board().kept()).unwrap_or_default()
+    }
+
+    fn connection(&self) -> u64 {
+        self.connection
     }
 
     fn still_waits(&self) -> bool {
@@ -26,11 +31,12 @@ impl purlis_host::Asking for Asking<'_> {
 
 /// What asks `decider`, once there is one, over `board`.
 pub(super) fn asked_of(decider: TheDecider, board: KeptBoard) -> Decides {
-    Box::new(move |ask, still_waits| {
+    Box::new(move |ask, connection, still_waits| {
         let decider = decider.get()?;
         let ask = serde_json::to_value(ask).ok()?;
         let asking = Asking {
             board: &board,
+            connection,
             still_waits,
         };
         match decider.decide(&ask, &asking) {
@@ -40,6 +46,7 @@ pub(super) fn asked_of(decider: TheDecider, board: KeptBoard) -> Decides {
             purlis_host::Decided::WithNoWindow(answer) => serde_json::from_value(answer)
                 .ok()
                 .map(Decision::WithNoWindow),
+            purlis_host::Decided::KeptHere(since) => Some(Decision::KeptHere(since)),
             purlis_host::Decided::NotMine => None,
         }
     })

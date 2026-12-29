@@ -12,6 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::gitstate::Operation;
+
 /// The names git reads or writes as **state**, case-folded (git opens `orig_head` as `ORIG_HEAD`
 /// on a case-insensitive disk, so every name is compared folded): each must be a regular file,
 /// never a link, a folder or a device. Any `*_head` and `auto_merge` also must not hold `ref:`
@@ -114,7 +116,8 @@ pub fn refused(git_dir: &Path) -> Result<(), String> {
             }
             "logs" => below(&path, 0)?,
             "rebase-merge" => rebase_state(&path)?,
-            "rebase-apply" | "sequencer" if linked => return Err(left_over(&path)),
+            "sequencer" if linked => return Err(paused(git_dir, &path)),
+            "rebase-apply" if linked => return Err(left_over(&path)),
             "rebase-apply" | "sequencer" => below(&path, 0)?,
             "config.worktree" if linked => return Err(config_worktree(&path)),
             "refs" if linked => no_refs(&path, 0)?,
@@ -171,11 +174,26 @@ fn wrong_kind(path: &Path, is: &str, wanted: &str) -> String {
 
 /// `sequencer/` and `rebase-apply/` hold the state of a cherry-pick, a revert or an `--apply`
 /// rebase, which names programs (`sequencer/opts`) and which the app's own update never leaves.
+const LEFT_OVER: &str = "the state of a cherry-pick, a revert or a rebase the app did not start \
+    (it can name a program or a branch for git to act on)";
+
 fn left_over(path: &Path) -> String {
-    refusal(
+    refusal(path, LEFT_OVER)
+}
+
+/// [`left_over`] for `sequencer/`, naming the cherry-pick or revert it holds and git's own ways
+/// out of it (#10965): between two picks nothing else in the record says one is under way.
+fn paused(git_dir: &Path, path: &Path) -> String {
+    let what = Operation::sequence_in(git_dir);
+    refusal_with(
         path,
-        "the state of a cherry-pick, a revert or a rebase the app did not start (it can name a \
-         program or a branch for git to act on)",
+        LEFT_OVER,
+        &format!(
+            "What is there says a {} is stopped part-way: from your own terminal, {}. Then ask \
+             again",
+            what.word(),
+            what.way_out()
+        ),
     )
 }
 
@@ -512,9 +530,18 @@ fn below(dir: &Path, depth: u8) -> Result<(), String> {
 }
 
 fn refusal(path: &Path, what: &str) -> String {
+    refusal_with(
+        path,
+        what,
+        "Remove it from your own terminal, then ask again",
+    )
+}
+
+/// [`refusal`], ending in `remedy`, the sentence that says what to do about it.
+fn refusal_with(path: &Path, what: &str, remedy: &str) -> String {
     format!(
         "{} is {what}, so purlis runs no git in this branch folder for a chat. Nothing was run. \
-         Remove it from your own terminal, then ask again",
+         {remedy}",
         shown(path)
     )
 }

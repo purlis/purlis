@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Terminal } from "@xterm/xterm";
 import { letGoOfKeptTerminals } from "./keptTerminals";
@@ -442,6 +442,72 @@ describe("a list of pull requests' numbers in a chat's pane (#10155)", () => {
 
     await waitFor(() => expect(asked("pane_link_open")).toHaveLength(1));
     expect(asked("pane_link_open")[0].args.candidate).toEqual({ kind: "issue", text: "!7969" });
+  });
+});
+
+describe("a link's tooltip, dismissed", () => {
+  /** What the pane sent its program. */
+  const typed = () => asked("send_input").map((one) => one.args.text);
+  const tipUp = () => screen.findByRole("tooltip", {}, { timeout: 2000 });
+  /** A key pressed in the terminal. */
+  const press = (term: Terminal, key: string, keyCode: number) => {
+    if (!term.textarea) throw new Error("the terminal takes no keys");
+    fireEvent.keyDown(term.textarea, { key, code: key, keyCode });
+    fireEvent.keyUp(term.textarea, { key, code: key, keyCode });
+  };
+
+  it("goes on Escape, which the terminal does not get, and the next Escape is its (#10929)", async () => {
+    const { term } = await hovered();
+    await tipUp();
+
+    press(term, "Escape", 27);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await act(() => new Promise((settle) => setTimeout(settle, 50)));
+    expect(typed()).toEqual([]);
+
+    press(term, "Escape", 27);
+    await waitFor(() => expect(typed()).toEqual(["\u001b"]));
+  });
+
+  it("goes on a press on the link, and does not come back while the pointer stays (#10927)", async () => {
+    const { drawn } = await hovered();
+    await tipUp();
+
+    fireEvent.pointerDown(drawn, over(8, 0));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => click(drawn, 8, 0));
+    await act(() => new Promise((settle) => setTimeout(settle, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+
+    // Off the link and back to rest on it: it is there again.
+    act(() => void hover(drawn, 40, 3));
+    await act(() => new Promise((settle) => setTimeout(settle, 50)));
+    act(() => void hover(drawn, 8, 0));
+    await tipUp();
+  });
+
+  it("never comes for a press made before its delay ran out (#10826)", async () => {
+    const { drawn } = await hovered();
+    fireEvent.pointerDown(drawn, over(8, 0));
+    await act(() => new Promise((settle) => setTimeout(settle, 700)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("goes as the terminal scrolls its link away (#10927)", async () => {
+    const { term } = await hovered();
+    await tipUp();
+
+    await act(() => write(term, "\r\n".repeat(30)));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("stays while output comes in under a link that does not move", async () => {
+    const { term } = await hovered();
+    await tipUp();
+
+    await act(() => write(term, "\r\nmore output"));
+    await act(() => new Promise((settle) => setTimeout(settle, 400)));
+    expect(screen.queryByRole("tooltip")).not.toBeNull();
   });
 });
 

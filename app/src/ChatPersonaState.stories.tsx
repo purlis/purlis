@@ -47,6 +47,7 @@ const CHATS: ListedChat[] = [
   listed(6, "done"),
   listed(7, "idle"),
   listed(8, "terminal", { persona: null }),
+  listed(9, "waiting on a request", { report: "sent", request: 4123 }),
 ];
 
 /** What the board says of each. */
@@ -60,6 +61,7 @@ const STATES: ChatStates = {
     6: "done",
     7: "waiting",
     8: "running",
+    9: "waiting",
   },
   needsYou: [2],
 };
@@ -116,6 +118,7 @@ export const OneRowPerStateOfAChat: Story = {
       ["done", "ended"],
       ["idle", "idle"],
       ["terminal", "working"],
+      ["waiting on a request", "waiting"],
     ] as const) {
       const root = rootOf(name);
       await expect(root, name).toHaveAttribute("data-variant", state);

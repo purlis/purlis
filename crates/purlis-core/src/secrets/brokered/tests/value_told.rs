@@ -129,7 +129,7 @@ fn a_value_is_printed_in_a_chat_once_the_app_took_it_and_not_where_it_did_not() 
 }
 
 #[test]
-fn a_value_too_long_to_be_told_is_not_printed_in_a_chat() {
+fn a_value_the_app_does_not_take_is_not_printed_in_a_chat() {
     let project = project();
     let long = "Lw4 ".repeat(crate::hookwire::A_VALUE_TOLD_IS_AT_MOST / 4 + 1);
     let heard = Arc::new(Mutex::new(Vec::new()));
@@ -140,7 +140,8 @@ fn a_value_too_long_to_be_told_is_not_printed_in_a_chat() {
     );
     let ctx = chat_ctx(project.path(), &unsandboxed(&env));
     assert!(tells::before_it_is_printed(&ctx, &long).is_err());
-    assert!(heard.lock().unwrap().is_empty());
+    // The app hears that there was one, and none of it.
+    assert_eq!(*heard.lock().unwrap(), [(7, String::new())]);
     // One too short for any mask is printed as it is.
     assert!(tells::before_it_is_printed(&ctx, "q7z").is_ok());
 }
@@ -197,6 +198,7 @@ fn a_line_that_tells_a_value_never_says_it_in_a_log() {
     let ask = Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
         chat: 7,
         value: TOKEN.to_owned(),
+        kept_at_home: None,
     });
     let said = format!("{ask:?}");
     assert!(said.contains('7') && !said.contains(TOKEN), "{said}");
