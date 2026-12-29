@@ -483,8 +483,13 @@ fn a_pool_whose_chats_ran_without_the_sandbox_is_not_signed_in_on() {
     std::fs::create_dir_all(&machine).unwrap();
     std::fs::write(machine.join(purlis_core::runnertaint::FILE), "not this").unwrap();
 
+    // Not to remove the pool: a new runner would count as one too.
     let refused = may_sign_in_on(config.path(), "builds").unwrap_err();
-    assert!(refused.contains("Remove the pool"), "{refused}");
+    assert!(
+        refused.contains(purlis_core::runnertaint::FILE),
+        "{refused}"
+    );
+    assert!(!refused.contains("Remove the pool"), "{refused}");
 }
 
 /// **A forget refused asks a pool's runner again, whichever claim it was made by**.
@@ -1608,7 +1613,12 @@ fn a_native_ssh_host_is_sent_sign_ins_until_a_chat_runs_there_without_the_sandbo
     };
     assert!(still_that_host(config.path(), "box", &another).is_err());
 
-    purlis_core::runnertaint::mark_pool(config.path(), "box").unwrap();
+    purlis_core::runnertaint::mark_pool(
+        config.path(),
+        "box",
+        &purlis_core::runnertaint::Marked::now(purlis_core::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
 
     assert!(yours(config.path(), "box").is_err());
     assert!(still_that_host(config.path(), "box", &kept).is_err());

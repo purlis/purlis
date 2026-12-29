@@ -263,7 +263,7 @@ fn may_ask_the_person(config: &Path, pool: &str, code: &str, theirs: &Path) -> R
         ));
     }
     if crate::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(crate::runnertaint::signs_nothing_in_on(pool));
+        return Err(crate::runnertaint::signs_nothing_in_on(config, pool));
     }
     Ok(())
 }
