@@ -29,6 +29,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::createdbranches::HeadToMerge;
 
+pub mod comment;
+pub mod posting;
+
 /// How long a [`record`] waits for another to finish.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -105,6 +108,16 @@ impl fmt::Display for Unread {
 
 impl std::error::Error for Unread {}
 
+/// What [`record`] did with a vouch that stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recorded {
+    /// It is the record's last line.
+    Written,
+    /// The chat's vouch for that head already said this, of the same request into the same base:
+    /// nothing was written.
+    Stood,
+}
+
 /// Why a vouch was not recorded. The record is then as it was.
 #[derive(Debug)]
 pub enum NotRecorded {
@@ -124,8 +137,14 @@ impl fmt::Display for NotRecorded {
                 f,
                 "{unread}. Only the person can repair it; tell them to run `purlis doctor`."
             ),
-            Self::Incomplete(field) => write!(f, "the vouch has no usable {field}."),
-            Self::Write(why) => write!(f, "{why}."),
+            Self::Incomplete(field) => write!(
+                f,
+                "the vouch has no usable {field}. That is a fault in purlis; tell the person, who \
+                 can report it."
+            ),
+            Self::Write(why) => {
+                write!(f, "{why}. Vouch again; if it fails again, tell the person.")
+            }
         }
     }
 }
@@ -358,8 +377,9 @@ fn parsed(path: &Path, bytes: &[u8]) -> Result<(Vec<Vouch>, usize), Unread> {
 /// **Records `vouch`**, as the last line of the record. Writers take the file's lock in turn.
 /// A last line an earlier write left unfinished is removed first; it is never ended with a
 /// newline, which would make it a vouch nobody was told of, or a line that can't be read. A write
-/// that fails part way is taken back, so every finished line is as it was.
-pub fn record(config_root: &Path, vouch: &Vouch) -> Result<(), NotRecorded> {
+/// that fails part way is taken back, so every finished line is as it was. What the chat's last
+/// vouch for the same head already says is not written again ([`Recorded::Stood`]).
+pub fn record(config_root: &Path, vouch: &Vouch) -> Result<Recorded, NotRecorded> {
     for (field, usable) in [
         ("project", !vouch.project_id.is_empty()),
         ("repo", vouch.repo_id != 0),
@@ -375,19 +395,39 @@ pub fn record(config_root: &Path, vouch: &Vouch) -> Result<(), NotRecorded> {
         .map_err(io::Error::other)
         .map_err(NotRecorded::Write)?;
     line.push(b'\n');
-    append(&file_in(config_root), &line)
+    append(&file_in(config_root), vouch, &line)
 }
 
-fn append(path: &Path, line: &[u8]) -> Result<(), NotRecorded> {
+/// Whether two vouches are for one key of the record.
+fn same_head(one: &Vouch, other: &Vouch) -> bool {
+    one.project_id == other.project_id
+        && one.host == other.host
+        && one.repo_id == other.repo_id
+        && one.branch == other.branch
+        && one.sha.eq_ignore_ascii_case(&other.sha)
+}
+
+fn append(path: &Path, vouch: &Vouch, line: &[u8]) -> Result<Recorded, NotRecorded> {
     let (mut file, bytes) = opened(path).map_err(NotRecorded::Write)?;
-    let (_, finished) = parsed(path, &bytes).map_err(NotRecorded::Unread)?;
+    let (kept, finished) = parsed(path, &bytes).map_err(NotRecorded::Unread)?;
+    // Judged under the lock, against the chat's last word on this head alone.
+    if kept
+        .iter()
+        .rfind(|earlier| earlier.chat == vouch.chat && same_head(earlier, vouch))
+        .is_some_and(|last| {
+            (last.verdict, last.request, &last.base_ref)
+                == (vouch.verdict, vouch.request, &vouch.base_ref)
+        })
+    {
+        return Ok(Recorded::Stood);
+    }
     let finished = finished as u64;
     let written = file
         .set_len(finished)
         .and_then(|()| file.seek(SeekFrom::Start(finished)))
         .and_then(|_| file.write_all(line))
         .and_then(|()| file.sync_data());
-    written.map_err(|why| {
+    written.map(|()| Recorded::Written).map_err(|why| {
         NotRecorded::Write(match file.set_len(finished) {
             Ok(()) => why,
             Err(also) => io::Error::new(

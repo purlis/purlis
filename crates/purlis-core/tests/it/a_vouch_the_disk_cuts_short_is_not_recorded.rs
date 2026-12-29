@@ -48,7 +48,7 @@ fn child(config: &Path) {
     )
     .unwrap();
     match requestvouch::record(config, &vouch("second", Verdict::NotReady)) {
-        Ok(()) => println!("recorded"),
+        Ok(_) => println!("recorded"),
         Err(why) => println!("refused: {why}"),
     }
 }

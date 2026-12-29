@@ -78,7 +78,7 @@ mod schema;
 mod sentinel;
 
 pub use audit::{AuditLog, AuditRecord, Verdict};
-pub use commands::has_merge_command;
+pub use commands::{has_merge_command, vouch_comment};
 #[cfg(unix)]
 pub use endpoint::UnixEndpoint;
 pub use endpoint::{ChatEndpoint, EndpointKind, LoopbackEndpoint, pick_endpoint};
