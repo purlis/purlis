@@ -3,7 +3,7 @@
 
 //! The ID: random, made only on the yes, replaced after 13 months, deleted with a no.
 
-use purlis_usage_data::{Sends, UsageData};
+use purlis_usage_data::{FILE, Sends, UsageData};
 
 use crate::support::{ANSWERED, Rig, at, days};
 
@@ -63,6 +63,10 @@ fn it_is_replaced_after_thirteen_months_and_the_old_one_kept_while_its_data_can_
     device
         .send_due(&*rig.recording, at(NOTHING_LEFT_OF_IT))
         .unwrap();
+    // Deleted a day after it was first found too old: a wrong clock would be put right by then.
+    device
+        .send_due(&*rig.recording, at(NOTHING_LEFT_OF_IT) + days(1))
+        .unwrap();
     assert!(!rig.on_disk().contains(&first.to_string()));
 }
 
@@ -102,7 +106,7 @@ fn no_send_ever_holds_an_id_that_was_replaced() {
 }
 
 #[test]
-fn a_no_deletes_every_id_and_everything_waiting() {
+fn a_no_deletes_every_id_what_waits_and_the_sent_list_and_hands_the_ids_back_once() {
     let rig = Rig::new();
     let device = rig.device();
     device.say_yes(&[], at(YES)).unwrap();
@@ -114,17 +118,24 @@ fn a_no_deletes_every_id_and_everything_waiting() {
     assert_eq!(device.standing(now).unwrap().previous_ids, [first]);
     let second = device.standing(now).unwrap().id.unwrap();
 
-    device.say_no(now).unwrap();
+    let deleted = device.say_no(now).unwrap();
+    assert_eq!(deleted.ids, [first, second]);
+    assert!(deleted.sent_list_left.is_none());
+    assert!(device.say_no(now).unwrap().ids.is_empty(), "kept nowhere");
 
     let standing = device.standing(now).unwrap();
     assert_eq!((standing.id, standing.waiting), (None, None));
     assert!(standing.previous_ids.is_empty());
-    let kept = std::fs::read_to_string(rig.dir().join(purlis_usage_data::FILE)).unwrap();
+    let kept = rig.on_disk();
     for id in [first, second] {
         assert!(!kept.contains(&id.to_string()), "{id} is still here");
     }
-    // What was sent stays listed, exactly: it is the person's own record.
-    assert_eq!(standing.sent.len(), 1);
+    assert!(standing.sent.is_empty());
+    // What stops a repeat is all that stays.
+    let kept = rig.json(FILE);
+    assert_eq!(kept["answer"]["yes"], false);
+    assert_eq!(kept["once"], serde_json::json!(["first_chat_answered"]));
+    assert_eq!(kept["last_send"], "2026-12-27");
     assert_eq!(rig.run(&device, now, days(3)), 0);
 
     // A yes after it starts under an ID of its own.
