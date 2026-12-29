@@ -33,11 +33,12 @@ for (const v of versions) {
     holds("on it", (await page.evaluate(() => document.activeElement.id)) === "sf-workspace-control");
     await page.keyboard.press("Enter");
     await page.waitForSelector('[role="listbox"]');
+    await wait(250);
     await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
+    // Held as a person holds it.
+    await page.keyboard.press("Enter", { delay: 90 });
     await wait(300);
-    // Now and then a fresh headless browser never ends the shared Select's closing: said by name.
-    await page.waitForSelector('[role="listbox"]', { state: "detached" }).catch(() => { throw new Error("the Select's list never went away"); });
+    holds("the list gone, and not open again", (await page.locator('[role="listbox"]').count()) === 0);
     holds("picked", (await row("workspace").innerText()).includes("checkout-flow"));
     await row("workspace").getByRole("button", { name: /Undo/ }).click();
     holds("undone", (await row("workspace").innerText()).includes("Not set"));
@@ -94,6 +95,12 @@ for (const v of versions) {
   await check(v, "policy holds its switch, and says who", "page=project.sandbox", async () => {
     holds("off limits", await row("certificates").locator('input[role="switch"], [role="switch"]').first().isDisabled());
     holds("who", (await row("certificates").innerText()).includes("platform team"));
+  });
+  await check(v, "a view of the rail puts Settings away and stays open", "page=project.general", async () => {
+    await page.locator(".w-joined .w-view-icon[data-on]").first().click();
+    await wait(300);
+    holds("Settings away", (await page.locator(".sf-settings").count()) === 0);
+    holds("the view open", (await page.locator(".w-joined .w-view-icon[data-on]").count()) > 0);
   });
   await check(v, "the hand puts Settings away and opens the ask; its button opens the row", "page=project.general", async () => {
     const had = await asksLeft();

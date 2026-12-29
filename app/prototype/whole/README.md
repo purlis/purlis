@@ -9,20 +9,43 @@ In `app/`, with `node_modules` there (`npm ci`):
 npm run window
 ```
 
-It opens `http://localhost:4788/window.html?v=a`. The striped bar at the foot is not part of purlis.
+It opens `http://localhost:4788/window.html?v=d`, round two. To open the page already built, without building:
+`npm run window:built`. The striped bar at the foot is not part of purlis.
 
 | Press          | What it does                                                |
 | -------------- | ----------------------------------------------------------- |
-| ⌥1 ⌥2 ⌥3 ⌥4    | Today, A, B, C                                              |
+| ⌥1 … ⌥5        | Round two (D), Today, A, B, C                               |
 | ⌥0             | The striped bar away, and back                              |
 | Mix parts      | Any part of one version in another                          |
 | An ask arrives | The hand hops, and the pane in front gets its floating line |
 
-In the address: `v` (`a`, `b`, `c`), `scene` (`busy`, `calm`, `one`, `empty`), `theme` (`dark`, `light`,
+In the address: `v` (`d`, `a`, `b`, `c`; Today is `?look=today`), `scene` (`busy`, `calm`, `one`, `empty`), `theme` (`dark`, `light`,
 `dark-high-contrast`, `light-high-contrast`, `custom`), and any part by its key in `versions.ts`, as
 `?v=a&buttons=bar&accent=workspace`.
 
-## The versions
+## Round two (D)
+
+C with one bar for both, and the five faults of round one mended. Its switches, under Mix parts and in the address:
+
+| Switch  | Values (the first is what D shows)                                                    |
+| ------- | ------------------------------------------------------------------------------------- |
+| `frame` | `lifted`: panes apart, each with its line; `shared`: one frame, one line between two  |
+| `work`  | `none`: no block, only the lit mark; `quiet`: a grey block; `lit`: today's white      |
+| `count` | `true`: the hand's true number; `nine`: 9+                                            |
+| `marks` | `out`: letters whole beside every shape; `in`: round one's                            |
+
+Under 1200 px the pane in front keeps 60 columns, above it every pane keeps 40; a pane with no room is an icon at the
+side. Rest on a chat, or reach it by keyboard, for its card. ⌘K has Tile all, Hide the projects, Pin this tab and Clear
+finished.
+
+```
+node prototype/whole/second.mjs     what only D has, pressed, hovered, by keyboard, at three widths
+node prototype/whole/press.mjs d    the steps of round one, on D
+node prototype/whole/wcag.mjs       axe at WCAG 2.2 AA, five looks, four states each
+node prototype/whole/marks.mjs <folder>   that no letter loses ink to a shape
+```
+
+## The versions of round one
 
 |               | A Sheets                           | B Two floors                                          | C Stage                                        |
 | ------------- | ---------------------------------- | ----------------------------------------------------- | ---------------------------------------------- |

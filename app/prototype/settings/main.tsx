@@ -5,6 +5,7 @@ import "../../.storybook/handed";
 import "../../src/styles.css";
 import "../calm/calm.css";
 import "../whole/whole.css";
+import "../whole/two.css";
 import "./settings.css";
 import "./places.css";
 import { useEffect, useState } from "react";
@@ -16,7 +17,8 @@ import { LOOK_SWITCH } from "../calm/bar";
 import { lookOf, setCalm, themeOf, type Look as Drawn } from "../calm/themes";
 import { Shape } from "../calm/Shape";
 import { SCENES } from "../scenes";
-import { begin, get, set } from "../whole/store";
+import { begin, get, second, set } from "../whole/store";
+import { bridgeTips } from "../whole/tips";
 import { Shell } from "../whole/Shell";
 import { Look } from "../whole/ui";
 import { choicesOf as windowChoices } from "../whole/versions";
@@ -33,6 +35,11 @@ fetchFacesWith(async (asset) => {
 });
 const asked = new URLSearchParams(location.search);
 begin((SCENES[asked.get("scene") ?? "busy"] ?? SCENES.busy).size);
+// The window of the second round (#10905, version D): its asks, its tooltips, its lifted ground.
+second(true);
+bridgeTips();
+Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted" });
+Object.assign(globalThis, { purlisTipClose: 16 });
 Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() }, settings: { now, put }, whole: { get, set } });
 put({ page: asked.get("page") ?? "project.general", speed: (asked.get("speed") ?? "now") as Speed, words: asked.get("words") ?? "" });
 
@@ -70,17 +77,30 @@ function keepAsk() {
 keepAsk();
 onChange(keepAsk);
 
+// Enter on an option picks it, and the focus is back on the Select's button before the browser is done
+// with the key: it then presses that button, and the list opens again. So the key ends here.
+let picking = false;
+addEventListener("keydown", (event) => { picking = event.key === "Enter" && (event.target as Element).closest?.('[role="option"]') != null; }, true);
+addEventListener("keypress", (event) => { if (picking && event.key === "Enter") event.preventDefault(); }, true);
+addEventListener("keyup", () => { picking = false; }, true);
+
 /** The window under Settings takes no press and no key; its title bar and rail go on. */
 function useUnder(open: boolean) {
   useEffect(() => {
-    const under = [...document.querySelectorAll<HTMLElement>(".w-body > :not(.w-rail)")];
+    const under = [...document.querySelectorAll<HTMLElement>(".w-body > :not(.w-joined)")];
     for (const one of under) one.inert = open;
     return () => under.forEach((one) => (one.inert = false));
   }, [open]);
   useEffect(() => {
     // The hand is the way out to Asks: Settings goes first, then Asks opens.
+    let was: ReturnType<typeof get>["left"] | null = null;
+    const begins = (event: Event) => { was = (event.target as Element).closest?.(".w-joined .w-view-icon[data-on]") ? get().left : null; };
     const press = (event: Event) => {
-      if (now().open && (event.target as Element).closest?.(".w-hand")) put({ open: false });
+      const at = event.target as Element;
+      if (!now().open || at.closest?.(".sf-settings")) return;
+      if (at.closest?.(".w-hand, .w-title button:has(.w-unsaved), .w-status > button")) put({ open: false });
+      // A view of the rail: it is there again, and one that was already open is not put away.
+      if (at.closest?.(".w-joined .w-view-icon")) { put({ open: false }); const left = was; if (left) setTimeout(() => set({ left })); }
     };
     const key = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -88,8 +108,10 @@ function useUnder(open: boolean) {
       if (mod && event.key === ",") { event.preventDefault(); put({ open: !now().open }); }
     };
     addEventListener("click", press, true);
+    addEventListener("pointerdown", begins, true);
+    addEventListener("keydown", begins, true);
     addEventListener("keydown", key, true);
-    return () => { removeEventListener("click", press, true); removeEventListener("keydown", key, true); };
+    return () => { removeEventListener("click", press, true); removeEventListener("pointerdown", begins, true); removeEventListener("keydown", begins, true); removeEventListener("keydown", key, true); };
   }, []);
 }
 
@@ -129,7 +151,7 @@ function App() {
     <label key={says}>{says}<select value={value} onChange={(event) => change(event.target.value)}>{options.map(([one, name]) => <option key={one} value={one}>{name}</option>)}</select></label>
   );
   return (
-    <Look.Provider value={{ theme: themeOf(look), choices: windowChoices("a", new URLSearchParams()) }}>
+    <Look.Provider value={{ theme: themeOf(look), choices: windowChoices("d", new URLSearchParams()), two: true }}>
       <DrawnAs.Provider value={{ v, choices }}>
         {v === "today"
           ? <iframe className="sf-today" title="Today's Settings" src={`./today.html?look=today&bar=off&settings=${s.page}&theme=${look}`} />

@@ -1,8 +1,10 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { frontOf, get, moveView, openChat, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, toggleLow, workspacesOf } from "./store";
+import { clearFinished, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, tabOf, tabsOf, tileAll, toggleLow, workspacesOf } from "./store";
 import { VIEWS } from "./views";
+import { leastOf } from "./fold";
+import { useLook } from "./ui";
 
 export function Palette() {
   const [asked, setAsked] = useState("");
@@ -11,11 +13,18 @@ export function Palette() {
   const back = useRef(document.activeElement as HTMLElement | null);
   const s = get();
   const front = frontOf(s);
+  const { two } = useLook();
+  const tab = tabOf(s);
   const all: [string, string, () => void][] = [
     ["Open Asks", "⌘⇧I", showAsks],
     ["New chat", "", startChat],
     ...(front ? ([
       ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ["Stop this chat", "", () => stopChat(front)],
+    ] as [string, string, () => void][]) : []),
+    ...(two ? ([
+      ...(tabsOf(s).length > 1 ? [["Tile all", "", () => tileAll(Math.floor((document.querySelector(".w-panes")!.clientWidth + 8) / (leastOf(innerWidth < 1200 ? 60 : 40).width + 8)))]] : []),
+      [s.noRail ? "Show the projects" : "Hide the projects", "", () => set({ noRail: !s.noRail })],
+      ...(tab ? [[tab.pinned ? "Unpin this tab" : "Pin this tab", "", () => pinTab(tab.id)]] : []),
     ] as [string, string, () => void][]) : []),
     ["Show or hide the lower view", "⌘J", () => toggleLow("left")],
     ...VIEWS.flatMap((one): [string, string, () => void][] => [
@@ -23,7 +32,7 @@ export function Palette() {
       ...(one.id === "asks" ? [] : [[`Show ${one.name} below`, "", () => moveView(one.side, one.id, "low")] as [string, string, () => void]]),
     ]),
     ["Mark all updates read", "", () => say("All updates are read")], ["Snooze all asks", "", () => say("Snoozed for an hour")],
-    ["Clear finished chats", "", () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
+    ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
     [s.stopped === null ? "Stop everything" : "Start everything again", "", stopAll],
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => set({ ws: { ...s.ws, [s.project]: one } })]),
     ...Object.values(s.chats).filter((one) => one.project === s.project).map((one): [string, string, () => void] => [one.name, one.ws, () => openChat(one.id)]),

@@ -14,7 +14,7 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { answer, asksOf, moveView, openChat, say, set, type Scope, type Side } from "./store";
+import { answer, asksOf, moveView, openChat, saveAgain, say, set, type Scope, type Side } from "./store";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
@@ -73,7 +73,7 @@ const notDrawn = (what: string) => say(`${what} would open in a tab. Not drawn h
 const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
 function Asks({ groups }: Props) {
   const s = useAll();
-  const { theme } = useLook();
+  const { theme, two } = useLook();
   const here = asksOf(s, s.scope);
   const every = asksOf(s, "project");
   const open = here.find((one) => one.id === s.openAsk) ?? here[0];
@@ -98,9 +98,11 @@ function Asks({ groups }: Props) {
         {here.length === 0 && <div className="w-empty"><p>Nothing waits here.</p></div>}
         {here.map((one) => one === open ? <AskCard key={one.id} ask={one} /> : (
           <button type="button" className="w-row" key={one.id} onClick={() => set({ openAsk: one.id })}>
-            {one.draw ? <span className="w-icon"><Shape state="needs" alone /></span> : <Mark who={s.chats[one.chat].who} state="needs" theme={theme} />}
-            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{one.from ?? s.chats[one.chat].name}</span></span>
-            <span className="w-fact">{one.age}</span>
+            {one.draw ? <span className="w-icon"><Shape state="needs" alone /></span>
+              : one.kind === "save" ? <span className="w-icon" data-wrong=""><TriangleAlert aria-hidden="true" /></span>
+              : <Mark who={s.chats[one.chat].who} state="needs" theme={theme} />}
+            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{one.from ?? s.chats[one.chat]?.name ?? "This project"}</span></span>
+            <span className="w-fact">{ageOf(one.age, two)}</span>
           </button>
         ))}
         {rest > 0 && (
@@ -112,13 +114,25 @@ function Asks({ groups }: Props) {
     </>
   );
 }
+/** From an hour up, in hours. */
+const ageOf = (age: string, two: boolean) => (two && age.endsWith(" min") && parseInt(age, 10) >= 60 ? `${Math.floor(parseInt(age, 10) / 60)} h` : age);
 export const AskCard = ({ ask }: { ask: Ask }) => (ask.draw ? ask.draw() : <ChatAskCard ask={ask} />);
 function ChatAskCard({ ask }: { ask: Ask }) {
   const s = useAll();
-  const { theme } = useLook();
+  const { theme, two } = useLook();
   const chat = s.chats[ask.chat];
   const [reply, setReply] = useState("");
   const [sure, setSure] = useState(false);
+  if (ask.kind === "save") return (
+    <article className="w-ask" aria-label={ask.asks}>
+      <h3>{ask.asks}</h3>
+      <p>{ask.more}</p>
+      <div className="w-answers">
+        <Button onPress={saveAgain}>Save again</Button>
+        <Button variant="ghost" onPress={() => say("What the forge said is not drawn here")}>What it said</Button>
+      </div>
+    </article>
+  );
   return (
     <article className="w-ask" aria-label={ask.asks}>
       <div className="w-asker">
@@ -131,7 +145,7 @@ function ChatAskCard({ ask }: { ask: Ask }) {
             { id: "stop", says: "Stop the chat", act: () => answer(ask, "Stopped") },
           ] }]}
         />
-        <span className="w-fact">{ask.age}</span>
+        <span className="w-fact">{ageOf(ask.age, two)}</span>
       </div>
       <h3>{ask.asks}</h3>
       {ask.more && <p>{ask.more}</p>}
@@ -203,8 +217,10 @@ function Updates({ groups }: Props) {
 function Notices({ groups }: Props) {
   const s = useAll();
   const [gone, setGone] = useState<string[]>([]);
-  const [open, setOpen] = useState<string | null>("n1");
-  const rows = noticesIn(s.size).filter((one) => !gone.includes(one.id)).sort((a, b) => Number(b.wrong) - Number(a.wrong));
+  const { two } = useLook();
+  const [open, setOpen] = useState<string | null>(two ? "n0" : "n1");
+  // The refused save is an ask in the second round, so it is not said here too.
+  const rows = noticesIn(s.size).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
   const away = (id: string) => {
     setGone([...gone, id]);
     setOpen(rows.find((one) => one.id !== id)?.id ?? null);

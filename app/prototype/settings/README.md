@@ -1,7 +1,7 @@
 # PROTOTYPE: purlis's Settings (#10906)
 
 Throwaway, never merged. Three real pages of Settings (General, Dispatch, Sandbox) in the whole
-window of #10905, in two versions beside today's. Labels, help, keys and the list of pages are the
+window of #10905 (its second round, version D: `frame=lifted`), in two versions beside today's. Labels, help, keys and the list of pages are the
 app's own; every value, host, persona and workspace is invented. Everything is held in memory.
 
 ## Run it

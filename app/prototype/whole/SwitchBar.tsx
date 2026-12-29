@@ -6,7 +6,7 @@ import type { Look } from "../calm/themes";
 import { arrive } from "./store";
 import { CHOICES, VERSIONS, type Choices, type V } from "./versions";
 
-const KEYS = ["today", "a", "b", "c"] as const;
+const KEYS = ["d", "today", "a", "b", "c"] as const;
 export function SwitchBar({ v, look, choices, scene, onVersion, onLook, onChoice }: {
   v: V; look: Look; choices: Choices; scene: string; onVersion: (to: V) => void; onLook: (to: Look) => void; onChoice: (key: keyof Choices, to: string) => void;
 }) {
@@ -19,11 +19,11 @@ export function SwitchBar({ v, look, choices, scene, onVersion, onLook, onChoice
   };
   const pick = (one: (typeof KEYS)[number]) => (one === "today" ? leave({ v: null, look: "today" }) : onVersion(one));
   useEffect(() => {
-    // ⌥1 to ⌥4 from anywhere; ⌥0 puts the bar away and brings it back.
+    // ⌥1 to ⌥5 from anywhere; ⌥0 puts the bar away and brings it back.
     const down = (event: KeyboardEvent) => {
       if (!event.altKey || !event.code.startsWith("Digit")) return;
       const at = Number(event.code.slice(5));
-      if (at > 4) return;
+      if (at > 5) return;
       event.preventDefault();
       if (at === 0) setShut((was) => !was);
       else pick(KEYS[at - 1]);

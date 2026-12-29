@@ -7,7 +7,7 @@
 .sf-settings[data-v="b"] .sf-head { box-sizing: border-box; max-inline-size: 560px; padding-inline-start: 16px; }
 .sf-settings[data-v="b"] .sf-group-head { padding-inline-start: 16px; max-inline-size: 544px; }
 .sf-settings[data-v="b"] .sf-rows { position: relative; }
-.sf-settings[data-v="b"] .sf-group > .sf-rows::before { content: ""; position: absolute; inset: 0 auto 0 0; box-sizing: border-box; inline-size: var(--sheet); border: var(--pane-border-width) solid var(--border-subtle); border-radius: var(--panel-corner-radius); background: var(--surface-raised); }
+.sf-settings[data-v="b"] .sf-group > .sf-rows::before { content: ""; position: absolute; inset: 0 auto 0 0; box-sizing: border-box; inline-size: var(--sheet); border: 1px solid var(--edge); border-radius: var(--panel-corner-radius); background: var(--front); }
 .sf-settings[data-v="b"] .sf-group > .sf-rows:has(> .sf-block)::before { inline-size: 100%; }
 .sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px 24px var(--margin); padding-block: 8px; min-block-size: 44px; box-sizing: border-box; }
 .sf-settings[data-v="b"] .sf-words { display: contents; }

@@ -21,6 +21,25 @@
   --mark-box: 24px;
   --mark: 20px;
   --chats-mark: var(--mark-box);
+  /* Second round (#10905): the shape stands out of the corner, so no letter loses a part. The
+     bite is a circle in the mark: its centre, where it is clear, where it ends. */
+  --letters-up: -4px;
+  --shape-loud: 12px;
+  --shape-out-x: -1.5px;
+  --shape-out-y: -1px;
+  --bite: 19.5px 18px, transparent 6.6px, #000 7.1px;
+  --bite-loud: 19.5px 18.5px, transparent 7.4px, #000 7.9px;
+  --calm-working: var(--calm-grey);
+}
+/* The values of #10900 as the first round drew them. */
+[data-calm][data-marks="in"], [data-calm] [data-marks="in"] {
+  --letters-up: -3px;
+  --shape-loud: 13px;
+  --shape-out-x: 0px;
+  --shape-out-y: 0px;
+  --bite: 18.5px 17.5px, transparent 7.2px, #000 7.7px;
+  --bite-loud: 17.5px 16.5px, transparent 7.9px, #000 8.4px;
+  --calm-working: var(--text-primary);
 }
 [data-calm="light"] {
   --step-1: color-mix(in srgb, var(--text-primary) 8.5%, transparent);
@@ -84,18 +103,18 @@
   line-height: 1;
 }
 [data-calm] [data-scope="chat-mark"] .persona-mark[data-mark="initials"]::before,
-[data-calm] .calm-who::before { content: attr(data-initials); scale: 1; translate: -0.5px -3px; }
+[data-calm] .calm-who::before { content: attr(data-initials); scale: 1; translate: -0.5px var(--letters-up); }
 /* A pair wider than the mark. */
 [data-calm] :is(.calm-who, .persona-mark):is([data-initials="WW"], [data-initials="MM"], [data-initials="WM"], [data-initials="MW"]) { font-size: 8px; }
 [data-calm] [data-scope="chat-mark"] .persona-mark > svg { inline-size: 13px; block-size: 13px; stroke-width: 1.75; translate: -1.5px -2px; }
 /* The bite: 1.5 px round the shape. A real cut, so it works on every ground. */
 [data-calm] .calm-mark[data-state] .calm-who,
 [data-calm] [data-scope="chat-mark"][data-variant] .persona-mark {
-  mask-image: radial-gradient(circle at 18.5px 17.5px, transparent 7.2px, #000 7.7px);
+  mask-image: radial-gradient(circle at var(--bite));
 }
 [data-calm] .calm-mark:is([data-state="needs"], [data-state="stuck"], [data-state="failed"]) .calm-who,
 [data-calm] [data-scope="chat-mark"]:is([data-variant="needs"], [data-variant="stuck"], [data-variant="failed"]) .persona-mark {
-  mask-image: radial-gradient(circle at 17.5px 16.5px, transparent 7.9px, #000 8.4px);
+  mask-image: radial-gradient(circle at var(--bite-loud));
 }
 /* Lit: at work, or it needs you. */
 [data-calm] .calm-mark:is([data-state="needs"], [data-state="stuck"], [data-state="failed"], [data-state="working"]) .calm-who,
@@ -106,7 +125,7 @@
 }
 [data-calm] .calm-shape {
   position: absolute;
-  inset: auto 0 0 auto;
+  inset: auto var(--shape-out-x) var(--shape-out-y) auto;
   display: grid;
   place-items: center;
   inline-size: 11px;
@@ -115,11 +134,11 @@
   pointer-events: none;
 }
 [data-calm] .calm-shape > svg { inline-size: 100%; block-size: 100%; overflow: visible; }
-[data-calm] .calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"]) { inline-size: 13px; block-size: 13px; }
+[data-calm] .calm-shape:is([data-state="needs"], [data-state="stuck"], [data-state="failed"]) { inline-size: var(--shape-loud); block-size: var(--shape-loud); }
 [data-calm] .calm-shape[data-state="needs"] { color: var(--needs-you-base); }
 [data-calm] .calm-shape[data-state="stuck"] { color: var(--state-unreadable); }
 [data-calm] .calm-shape[data-state="failed"] { color: var(--state-failed); }
-[data-calm] .calm-shape[data-state="working"] { color: var(--text-primary); }
+[data-calm] .calm-shape[data-state="working"] { color: var(--calm-working); }
 [data-calm] .calm-shape .cut { stroke: var(--surface-base); }
 /* A shape on its own, in a line of words or at a row's end. */
 [data-calm] .calm-shape[data-alone] { position: static; flex: none; }

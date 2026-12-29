@@ -1,7 +1,7 @@
 /* PROTOTYPE (#10906), throwaway: never merged. Where the parts of Settings stand. Controls, rows,
    type and grounds are `calm.css`'s. Space is 4, 8, 12, 16, 24, 32. */
 /* The title bar, the rail and the status bar stay. */
-.sf-settings { position: fixed; inset: 40px 0 28px 52px; z-index: 10; display: flex; background: var(--window-background); color: var(--text-primary); font: 13px/20px var(--font-ui); user-select: none; animation: sf-in 150ms ease-out; }
+.sf-settings { position: fixed; inset: 40px 0 28px 52px; z-index: 10; display: flex; background: var(--ground-back); color: var(--text-primary); font: 13px/20px var(--font-ui); user-select: none; animation: sf-in 150ms ease-out; }
 .sf-settings :is(h1, h2, h3, p, ul, dl, dd) { margin: 0; padding: 0; }
 .sf-settings h3 { font: inherit; }
 .sf-settings h1:focus { outline: none; }
@@ -26,7 +26,7 @@
 
 /* ---- The page --------------------------------------------------------------------------------------- */
 .sf-page { flex: 1 1 0; min-inline-size: 0; display: flex; margin: 0 8px 0 0; box-sizing: border-box; border: var(--pane-border-width) solid transparent; border-radius: var(--panel-corner-radius); overflow: hidden; }
-.sf-settings[data-v="a"] .sf-page { border-color: var(--border-subtle); background: var(--surface-raised); }
+.sf-settings[data-v="a"] .sf-page { border: var(--edge-wide) solid var(--edge-front); background: var(--front); }
 .sf-scroll { flex: 1 1 0; min-inline-size: 0; overflow: hidden auto; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--step-2) transparent; }
 .sf-in { box-sizing: border-box; padding: 24px 32px 96px; container: sf-in / inline-size; }
 .sf-head { display: flex; align-items: flex-start; gap: 4px; margin-block-end: 32px; }

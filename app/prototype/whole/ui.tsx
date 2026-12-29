@@ -8,7 +8,7 @@ import { get, listen, type S } from "./store";
 import type { Choices } from "./versions";
 
 export const useAll = (): S => useSyncExternalStore(listen, get);
-export const Look = createContext<{ theme: Theme; choices: Choices }>(null as never);
+export const Look = createContext<{ theme: Theme; choices: Choices; two: boolean }>(null as never);
 export const useLook = () => useContext(Look);
 
 /** A quiet icon: 28 square, 16 drawn, its name in the shared tooltip. */
@@ -76,6 +76,8 @@ export function Handle({ label, dir, at, onMove, onReset, now }: {
     />
   );
 }
+/** The hand's own number: true, up to three figures' worth. */
+export const upTo99 = (n: number) => (n > 99 ? "99+" : String(n));
 export const nine = (n: number) => (n > 9 ? "9+" : String(n));
 export const Pick = ({ on, says, act }: { on: boolean; says: string; act: () => void }) => (
   <button type="button" className="w-pick" aria-pressed={on} onClick={act}>{says}</button>

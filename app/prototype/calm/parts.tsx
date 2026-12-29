@@ -66,6 +66,8 @@ export type CalmTreeProps = {
   /** ⋯'s rows; none draws no ⋯. */
   acts?: readonly string[];
   onAct?: (act: string, id: string) => void;
+  /** Other rows in ⋯ for one row, such as a group's; `undefined` leaves it `acts`. */
+  actsFor?: (id: string) => readonly string[] | undefined;
   /** Only the rows in sight are drawn. The tree then needs a height of its own. */
   inPart?: boolean;
   className?: string;
@@ -84,7 +86,7 @@ function loudest(node: Node): State | undefined {
 /** The rows of a tree on the app's own `Tree`, so its keys are the window's. */
 export function CalmTree({
   label, nodes, theme, open, onFold, chosen, onOpen, stateAt = "mark", chevron = "hover",
-  files = false, acts, onAct, inPart = false, className,
+  files = false, acts, onAct, actsFor, inPart = false, className,
 }: CalmTreeProps) {
   const lines = useMemo(() => {
     const ids: string[] = [];
@@ -151,7 +153,7 @@ export function CalmTree({
                 <MenuTrigger>
                   <IconButton size="sm" variant="ghost" excludeFromTabOrder aria-label={`More for ${node.name}`} icon={<Ellipsis aria-hidden="true" />} />
                   <Menu aria-label={`More for ${node.name}`} onAction={(key) => onAct?.(String(key), node.id)}>
-                    {acts.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
+                    {(actsFor?.(node.id) ?? acts).map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
                   </Menu>
                 </MenuTrigger>
               </span>
