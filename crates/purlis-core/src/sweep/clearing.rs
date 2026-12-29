@@ -66,11 +66,19 @@ pub struct OpenNow {
     pub chats: Vec<OpenChat>,
 }
 
-/// **The person's yes to purlis removing by itself**, as B1.2 (#8194) will write it. Nothing
-/// makes one yet, so [`may_clear`] is given none.
+/// **The yes to purlis clearing by itself.** On a person's computer it is the yes B1.2 (#8194)
+/// will write, which nothing makes yet, so there [`may_clear`] is given none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Consent {}
+
+impl Consent {
+    /// **A runner needs no yes** (D-DISK-5): clearing build outputs loses no work, and a runner has
+    /// no list to say yes on.
+    pub fn of_a_runner() -> Self {
+        Self {}
+    }
+}
 
 /// **What a clearing is asked with.**
 pub struct Clearing<'a> {
@@ -185,7 +193,7 @@ pub fn may_clear(consent: Option<&Consent>, pressure: &Pressure, because: Cleare
         (ClearedBecause::You, _) => true,
         (_, None) => *pressure == Pressure::Floor,
         (ClearedBecause::Pressure, Some(_)) => pressure.is_on(),
-        (ClearedBecause::ReachedBase, Some(_)) => true,
+        (ClearedBecause::ReachedBase | ClearedBecause::ChatEnded, Some(_)) => true,
     }
 }
 
@@ -195,9 +203,10 @@ pub fn may_clear(consent: Option<&Consent>, pressure: &Pressure, because: Cleare
 pub fn takes(because: ClearedBecause, reached_base: bool, kind: Kind) -> bool {
     match because {
         ClearedBecause::Pressure if !reached_base => kind == Kind::Target,
-        ClearedBecause::Pressure | ClearedBecause::ReachedBase | ClearedBecause::You => {
-            kind.clears()
-        }
+        ClearedBecause::Pressure
+        | ClearedBecause::ReachedBase
+        | ClearedBecause::ChatEnded
+        | ClearedBecause::You => kind.clears(),
     }
 }
 
@@ -470,7 +479,7 @@ fn judged(
 }
 
 /// The build outputs of `folder` as git lists them now.
-fn listed(
+pub(super) fn listed(
     plane: &Path,
     folder: &Folder,
     isolation: &git::Isolated,
@@ -642,6 +651,33 @@ fn again(plane: &Path, folder: &Folder, output: &Output) -> Result<Reached, NotC
     }
 }
 
+/// **When the output `at` was last used** (R-010; nanoseconds since the epoch): the latest change
+/// of it or of anything directly in it, one `stat` an entry.
+fn used_at(at: &Reached) -> io::Result<i128> {
+    let changed = |stat: &Stat| stat.ctime_ns.max(stat.mtime_ns);
+    let mut latest = changed(&at.stat);
+    let output = at.above.open_dir(&at.name)?;
+    for name in output.names()? {
+        latest = latest.max(changed(&output.stat(&name)?));
+    }
+    Ok(latest)
+}
+
+/// [`used_at`], of the output at `path` in `folder`, which is at `root`.
+pub(super) fn last_used(
+    plane: &Path,
+    folder: &Folder,
+    root: &Path,
+    path: &Path,
+) -> Result<i128, NotCleared> {
+    let below = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or(NotCleared::Outside)?;
+    used_at(&reach(plane, folder, below)?).map_err(|why| NotCleared::Unread(why.to_string()))
+}
+
 /// **Whether nobody uses the output `at`**: neither it nor anything directly in it changed later
 /// than `changed_after` (R-010; nanoseconds since the epoch), one `stat` an entry, and, for a
 /// `target/`, no build holds Cargo's locks in it, which are answered, held. What cannot be read
@@ -649,16 +685,10 @@ fn again(plane: &Path, folder: &Folder, output: &Output) -> Result<Reached, NotC
 fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, NotCleared> {
     let used = |why: InUse| NotCleared::InUse(why);
     let unread = |why: io::Error| used(InUse::NotKnown(format!("it could not be read: {why}")));
-    let late = |stat: &Stat| stat.ctime_ns.max(stat.mtime_ns) > changed_after;
-    if late(&at.stat) {
+    if used_at(at).map_err(unread)? > changed_after {
         return Err(used(InUse::Changed));
     }
     let output = at.above.open_dir(&at.name).map_err(unread)?;
-    for name in output.names().map_err(unread)? {
-        if late(&output.stat(&name).map_err(unread)?) {
-            return Err(used(InUse::Changed));
-        }
-    }
     match kind {
         Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
@@ -790,9 +820,9 @@ fn moved(
                 }
                 match asked.because {
                     ClearedBecause::You => recorded(true),
-                    ClearedBecause::Pressure | ClearedBecause::ReachedBase => {
-                        Err(NotCleared::OtherDisk)
-                    }
+                    ClearedBecause::Pressure
+                    | ClearedBecause::ReachedBase
+                    | ClearedBecause::ChatEnded => Err(NotCleared::OtherDisk),
                 }
             }),
         };

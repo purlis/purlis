@@ -53,6 +53,8 @@ mod asks;
 #[cfg(unix)]
 mod browsers;
 #[cfg(unix)]
+mod clearing;
+#[cfg(unix)]
 mod code;
 #[cfg(unix)]
 mod confining;
@@ -106,6 +108,8 @@ pub use browsers::{
     FrameSink, INPUT_MISSED, LINK_MOST_FRAME_WIDTH, LINK_MOST_FRAMES_A_SECOND, LoginEnded,
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
+#[cfg(unix)]
+pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, OpenHere};
 #[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
