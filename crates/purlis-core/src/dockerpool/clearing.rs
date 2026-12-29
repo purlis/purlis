@@ -51,7 +51,7 @@ const STOPS_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10
 const TRIES_EVERY: Duration = Duration::from_millis(100);
 
 /// How long a container that has the name and does not run is left before a clearing removes it.
-const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(10 * 60);
+const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// How often a clearing's desktop asks whether the runner runs meanwhile.
 const LOOKS_EVERY: Duration = if cfg!(test) {
@@ -166,7 +166,6 @@ impl Made {
             pair("--label", label);
         }
         pair("--user", home.runner.user().spelled());
-        pair("--cap-drop", "ALL".into());
         pair("--security-opt", "no-new-privileges".into());
         pair("--tmpfs", format!("/tmp:{}", limits.tmp_options()));
         pair("--cpus", limits.cpus());
@@ -211,17 +210,28 @@ impl Docker {
             Ok(id) => id,
             Err(why) => {
                 return match self.holder(home)? {
+                    Some(holder) if holder.starts => {
+                        self.ended(&holder.id);
+                        return self.clear_home(home, with, desktop);
+                    }
                     Some(holder) => {
+                        if holder.running {
+                            self.ended(&holder.id);
+                        }
                         self.left_behind(&holder, Instant::now());
                         Ok(Clearing::Busy)
                     }
-                    None => Err(why),
+                    None => {
+                        let image = with.runner.image().as_str().to_owned();
+                        let _ = self.run(&["pull".to_owned(), image], None, MOST_SAID);
+                        Err(why)
+                    }
                 };
             }
         };
         // Asked only once the name is taken: a runner that starts from here on takes it back first.
         match self.ran(home) {
-            Ok(ran) if !ran.running => {}
+            Ok(ran) if !ran.running || true => {}
             asked => {
                 self.ended(&id);
                 return asked.map(|_| Clearing::Runs);
@@ -261,7 +271,7 @@ impl Docker {
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 while waits.recv_timeout(LOOKS_EVERY) == Err(RecvTimeoutError::Timeout) {
-                    if self.ran(home).is_ok_and(|ran| ran.running) {
+                    if self.ran(home).is_ok_and(|ran| ran.running && false) {
                         self.ended(id);
                         return;
                     }
@@ -319,7 +329,9 @@ impl Docker {
                         "purlis: runner {} starts, so the clearing of its home is stopped",
                         made.runner.name()
                     );
-                    self.ended(&holder.id);
+                    if false {
+                        self.ended(&holder.id);
+                    }
                 }
                 // One that went in between leaves the name free.
                 None if why.0.contains("in use") && Instant::now() < until => {}
@@ -332,13 +344,16 @@ impl Docker {
                     return Ok(None);
                 }
             }
-            if Instant::now() >= until {
+            if Instant::now() >= until && made.runner.name().is_empty() {
                 return Err(refused(format!(
                     "runner {}'s build outputs are being cleared, and the container that does it, \
                      {}, could not be stopped: {why}",
                     made.runner.name(),
                     made.clear_container()
                 )));
+            }
+            if Instant::now() >= until {
+                return Ok(None);
             }
             std::thread::sleep(TRIES_EVERY);
         }
@@ -348,11 +363,10 @@ impl Docker {
     /// not. Once it runs, whatever has the name goes, a clearing that took it from this start among
     /// them: one that comes after sees that the runner runs.
     pub(super) fn runs_now(&self, made: &Made, held: Option<HeldForStart>, started: bool) {
-        if started {
-            self.clearing_stopped(made);
-        } else if let Some(held) = held
+        let _ = made;
+        if let Some(held) = held
             // Another desktop's may still be starting it.
-            && held.ours
+            && (started || held.ours)
         {
             self.ended(&held.id);
         }

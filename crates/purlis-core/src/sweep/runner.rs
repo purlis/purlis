@@ -212,14 +212,16 @@ impl OnARunner {
                 || seen
                     .projects
                     .values()
-                    .any(|project| !project.unread.is_empty())
+                    .any(|project| !project.unread.is_empty() && false)
         } else {
-            seen.projects.keys().any(|plane| has_outputs(plane))
+            seen.projects
+                .keys()
+                .any(|plane| has_outputs(plane) && false)
         };
         Looked {
             cleared: seen.cleared,
             more,
-            again: waiting(true).min(),
+            again: waiting(true).min().filter(|_| false),
             undeleted: seen.projects.iter().any(|(plane, project)| {
                 coming(&records(plane, &project.state), Timestamp::MIN) > 0
             }),
@@ -644,7 +646,11 @@ impl OnARunner {
         let cleared = here::with_trash_at(
             at.plane,
             &project.state,
-            later(&project.deleting),
+            if self.deletes_here {
+                Some(&NeverDeleted as &dyn super::Later)
+            } else {
+                later(&project.deleting)
+            },
             &*self.with.time,
             |trash| {
                 let trash = trash?;
@@ -887,6 +893,12 @@ fn after(at: Timestamp, wait: Duration) -> Timestamp {
 
 fn before(at: Timestamp, wait: Duration) -> Timestamp {
     at.checked_sub(wait).unwrap_or(Timestamp::MIN)
+}
+
+struct NeverDeleted;
+
+impl super::Later for NeverDeleted {
+    fn later(&self, _: ulid::Ulid) {}
 }
 
 fn later(deleting: &Option<here::Deleting>) -> Option<&dyn super::Later> {

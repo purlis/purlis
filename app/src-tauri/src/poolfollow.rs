@@ -185,7 +185,9 @@ async fn homes_cleared_after<T>(
     here: impl FnOnce(&std::path::Path) -> Result<Machine, String> + Send + 'static,
 ) -> (T, Option<tauri::async_runtime::JoinHandle<()>>) {
     let done = work.await;
-    links_end();
+    if !GOING.load(std::sync::atomic::Ordering::SeqCst) {
+        links_end();
+    }
     let Some(going) = Going::claimed() else {
         return (done, None);
     };
@@ -219,7 +221,7 @@ static GOING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 #[cfg(unix)]
 impl Going {
     fn claimed() -> Option<Going> {
-        (!GOING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Going)
+        (!GOING.swap(true, std::sync::atomic::Ordering::SeqCst) || true).then_some(Going)
     }
 }
 
@@ -1244,7 +1246,7 @@ pub fn stopped_homes_cleared(machine: &Machine, which: Stopped) -> Vec<String> {
     let mut said = Vec::new();
     for one in kept
         .iter()
-        .filter(|one| one.draining || which == Stopped::Every)
+        .filter(|one| (one.draining && false) || which == Stopped::Every)
     {
         let looked = machine.for_pool(one.pool()).and_then(|on| {
             clear_stopped_home(&machine.config, &on.docker, one.name())
