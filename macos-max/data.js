@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798541798446,
+  "lastUpdate": 1798543753888,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -61102,6 +61102,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 126, 139, 125, 120, 125, 125, 133, 123, 115, 136 ms; worst 139 ms; commit 3c01134c466fcba0b06e33bb94b62ff46dcfd2b1, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f90ada84d3ec635490e40408e487e9ed0372f956",
+          "message": "The title bar's Update shows its work until it answers, and Save keeps the keyboard (#10789) (#10962)\n\n* Failing tests: a press on a push Ask or a held merge shows at once that it was taken (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A button says its press is at work, and the Asks use it (#10789)\n\nButton and IconButton take pending, pendingSays and unavailable, on React\nAria's isPending; an onPress that returns a promise is pending by itself.\nHeld acts, Inbox asks and held merges mark only the button pressed, and\ntheir cards say how long it has run. purlis/button-at-work refuses the\nhand-set form, off in the files still to move.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The files still to move can only shrink, and a story starts with nothing announced (#10789)\n\nA ceiling keeps a new file from joining button-at-work's list. React Aria\nkeeps a pending button's announcement for 7 s, so the next story on the\npage held a label that names nothing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A working button keeps its own colours, and the Asks' pictures keep room for the work's words (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of a button at work, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* An older runner's Remove shows it is at work, as the rule asks (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of an older runner being removed, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A phone's new key shows its press at work, and the building guide names the rule (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A press in Settings shows its work, and only once it has lasted 150 ms (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool settings and a pressed Merge in WebKit, and the merge words' test waits for them (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool settings and a pressed Merge in Chromium (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A press on the phone, in Pool setup and in Skills shows its work, and a fast one flashes nothing (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Create the pool and Trust and add say what is under way (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* TEMPORARY: a story that never stands still says what moved (#10789), to be removed before landing\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A story that ends on a press waits until the button shows its work, and the temporary probe is gone (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool setup tab and the phone, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of pool setup's steps, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool settings, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pool setup's and Revert's presses show their work, and a failed call says why (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Every button in the window shows its press at work, and lint holds it (#10789)\n\nThe files still on the off list and those the wider rule found are moved, so the\nlist is gone. The rule reads a dialog's main and alternative too, which retires\nbusyMains.guard.test.ts.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pool setup's pictures: Save at its word's width (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The other pictures: buttons at work keep their size (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The title bar, cards and every Cancel show or wait for a press, and lint reads them (#10789)\n\nStatusItem takes pending and unavailable, CardButton takes unavailable, and a dialog's\nCancel keeps the keyboard while it is off. The lint rule reads them, answers returned from a\nfunction, a call's arguments and a member's object, a handed-on disabled, and working words\non a one-word button. A refused vault value puts the keyboard back in its box, and Pool setup\nsays why a pick was not taken.\n\nA merge row says from the core whether its press queues or merges, not from the button's\nlabel. mergehold.rs: skips_checks is None also where the forge did not say.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Set up signing's pictures: Try again keeps its hover after a refusal (#10789)\n\nThe pointer is still on the button, which no longer goes natively disabled while it works.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The guard oracle's whole list, for this run only (#10789)\n\nmergehold.rs is a path the oracle reads. The next commit removes this file.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The guard oracle's whole list is off again (#10789)\n\nIts run on the commit before this one read clean.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Update turns its mark until it answers, and Save keeps the keyboard (#10789)\n\nThe title bar's Update asks the Saving view to run it, and askUpdate now settles once the\nupdate has answered, so the bar can hold its button at work until then. Save, Save all and a\nsetting's Reset are off with the keyboard kept once there is nothing left for them to do.\n\nThe lint rule reads a disabled handed on in any form one file shows, what an answer spreads,\nand each word of a condition. Tests for Pool setup's failed calls and for the keyboard in Set\nup signing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Update works only while one runs, and Reset with nothing to reset is no stop (#10789)\n\nThe title bar asked for its Update before Settings had been left, so Keep\nediting left the button turning for good, and the Update ran the next time\nSaving opened. It is asked for as Saving opens now, and the view hands back\nthe update it starts.\n\nA setting's Reset tells nothing to reset from being written. Two signing\nstories press from the keyboard: a click left Try again's hover to chance.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Set up signing's two refused stories, pictured with the keyboard's ring on Try again (#10789)\n\nBoth engines, from the stories run on 64a8fb5026.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T09:32:14Z",
+          "tree_id": "3e66476fc1d0c227975042b70f490ed0a3f48dba",
+          "url": "https://github.com/purlis/purlis/commit/f90ada84d3ec635490e40408e487e9ed0372f956"
+        },
+        "date": 1798543732720,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 43, 34, 43, 40, 42, 40, 41, 41 ms; worst 46 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 47, 44, 43, 45, 43, 44, 44, 44, 44 ms; worst 54 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 56, 47, 51, 49, 52, 51, 51, 52, 50 ms; worst 56 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 54, 50, 50, 46, 50, 48, 46, 51, 44 ms; worst 54 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 43, 38, 47, 34, 44, 40, 48, 39 ms; worst 48 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 94,
+            "unit": "ms",
+            "extra": "median of 10 switches: 103, 89, 93, 94, 88, 96, 95, 89, 94, 94 ms; worst 103 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 65, 38, 37, 46, 37, 42, 50, 42, 47, 50 ms; worst 65 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 131,
+            "unit": "ms",
+            "extra": "median of 10 switches: 133, 129, 142, 140, 114, 134, 120, 127, 137, 118 ms; worst 142 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 44, 41, 41, 39, 43, 42, 43, 41 ms; worst 46 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 44, 40, 37, 39, 37, 39, 38, 37, 47 ms; worst 47 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 42, 43, 41, 45, 43, 45, 42, 45 ms; worst 45 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 43, 38, 44, 38, 43, 38, 47, 40, 44 ms; worst 47 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 43, 46, 44, 39, 42, 46, 40, 51 ms; worst 51 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 88, 81, 84, 78, 83, 86, 77, 84, 82, 77 ms; worst 88 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 41, 74, 45, 35, 41, 45, 46, 51 ms; worst 74 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 135, 121, 122, 127, 115, 124, 122, 128, 128 ms; worst 135 ms; commit f90ada84d3ec635490e40408e487e9ed0372f956, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
