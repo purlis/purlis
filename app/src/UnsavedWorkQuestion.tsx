@@ -158,6 +158,14 @@ export function UnsavedWorkQuestion({
     onAnswered();
     then();
   };
+  /** Taken away unanswered, by an error in it (#11011): a save under way then leaves nothing. */
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   return (
     <LeaveQuestion
       names={named.map((one) => one.name)}
@@ -179,6 +187,7 @@ export function UnsavedWorkQuestion({
             const said = await one.save().catch((err: unknown) => String(err));
             if (said !== undefined) why.push(live.length === 1 ? said : `${one.name}: ${said}`);
           }
+          if (gone.current) return;
           setBusy(false);
           if (why.length > 0) return setRefused(why.join(" "));
           answer(asked.then);

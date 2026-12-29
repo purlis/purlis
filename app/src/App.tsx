@@ -4255,6 +4255,8 @@ function App() {
           <DialogEdges>
             {approving[0] && (
               <ApprovePlane
+                // Each project's question is a new dialog, with a boundary of its own (#11011).
+                key={approving[0].path}
                 ask={approving[0]}
                 onApprove={(ask) => void approveProject(ask)}
                 onCancel={() =>
