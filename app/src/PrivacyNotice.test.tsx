@@ -54,6 +54,9 @@ describe("the privacy notice", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Privacy notice" });
     expect(within(dialog).getByText(/This is a draft/)).toBeInTheDocument();
+    // It is longer than a dialog may be: a stop of the keyboard's, so the arrows scroll it.
+    await userEvent.tab();
+    expect(within(dialog).getByRole("group", { name: "Privacy notice" })).toHaveFocus();
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledOnce();
   });

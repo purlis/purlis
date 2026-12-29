@@ -171,6 +171,12 @@ export const ReadingThePrivacyNotice: Story = {
       "Tab reaches the way back",
     );
     expectFocusInSight();
+    await userEvent.tab({ shift: true });
+    await untilFocused(
+      () => within(reading).getByRole("group", { name: "Privacy notice" }),
+      "Shift and Tab go back to the text",
+    );
+    expectFocusInSight();
   },
 };
 

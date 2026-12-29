@@ -5168,10 +5168,10 @@ body {
   color: var(--danger-text);
 }
 
-/* What is read before an answer about Usage data (`UsageDataQuestion.tsx`, #10707): the ways to
-   it under the choices, and what takes the choices' place. */
+/* The ways to read more before an answer about Usage data (`UsageDataQuestion.tsx`, #10707), and
+   what a dialog holds to be read (`ReadingPane.tsx`). */
 .usage-data-more,
-.usage-data-read {
+.reading-pane {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -5182,13 +5182,11 @@ body {
   margin-block-start: var(--space-5);
 }
 
-/* Held by the keyboard only so that it scrolls and is read from its start: no control. */
-.usage-data-read {
+.reading-pane {
   align-items: stretch;
-  outline: none;
 }
 
-:is(.usage-data-more, .usage-data-read) > p {
+:is(.usage-data-more, .reading-pane) > p {
   margin: 0;
 }
 

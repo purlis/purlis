@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PRIVACY } from "virtual:purlis-privacy";
+import { ReadingPane } from "./ReadingPane";
 import { ReleaseNotes } from "./ReleaseNotes";
 import { Dialog } from "./ui/dialog/Dialog";
 
@@ -36,7 +37,9 @@ export function PrivacyNoticeDialog({ onClose }: { onClose: () => void }) {
       initialFocus="dialog"
       cancel={{ children: "Close" }}
     >
-      <PrivacyNotice />
+      <ReadingPane title={PRIVACY_NOTICE}>
+        <PrivacyNotice />
+      </ReadingPane>
     </Dialog>
   );
 }

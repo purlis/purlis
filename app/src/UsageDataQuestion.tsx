@@ -1,9 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReportSamples, UsageDataQuestion, UsageDataTerms } from "./bindings";
 import { PRIVACY_NOTICE, PrivacyNotice, READ_PRIVACY_NOTICE } from "./PrivacyNotice";
+import { ReadingPane } from "./ReadingPane";
 import { NEVER_SENT } from "./ReportConsent";
 import { Choice, SettingRow, type RowIds } from "./settings/components";
 import { Button, ButtonRow } from "./ui/button/Button";
@@ -87,24 +88,6 @@ function useReading() {
   };
 }
 
-/**
- * What the dialog shows in the choices' place, named by its title: it takes the keyboard, so it is
- * announced and can be scrolled, and it is read from its start wherever the choices had scrolled.
- */
-function ReadingPane({ title, children }: { title: string; children: ReactNode }) {
-  const here = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    here.current?.focus();
-    // jsdom has no layout, and no such method.
-    here.current?.scrollIntoView?.({ block: "start" });
-  }, []);
-  return (
-    <div ref={here} role="group" aria-label={title} tabIndex={-1} className="usage-data-read">
-      {children}
-    </div>
-  );
-}
-
 /** What is never sent, and the two ways to read more before answering. */
 function ReadMore({ last, onOpen }: { last?: Reads; onOpen: (what: Reads) => void }) {
   const back = useRef<HTMLButtonElement>(null);
@@ -161,7 +144,7 @@ export function AskingDialog({
           : "What usage data sends";
     return (
       <Dialog title={read} onClose={reading.back} cancel={{ children: "Back to your choices" }}>
-        <ReadingPane key={reading.now} title={read}>
+        <ReadingPane key={reading.now} title={read} arrives>
           {reading.now === "privacy" ? (
             <PrivacyNotice />
           ) : (
