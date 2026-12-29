@@ -421,7 +421,7 @@ fn carried_of<'a>(
         repo,
         request: *request,
         head,
-        voucher: voucher.as_deref(),
+        voucher: Some(voucher),
     };
     Some((merge, pushed_by.as_deref()))
 }
@@ -533,7 +533,7 @@ mod tests {
         let carried = Merging::Carried {
             request: 7,
             head: "1".repeat(40),
-            voucher: None,
+            voucher: "01JB0000000000000000000009".to_owned(),
             pushed_by: None,
         };
         assert_eq!(
