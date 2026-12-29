@@ -1024,6 +1024,15 @@ mod a_window_started_again {
             1,
             "the old runner keeps its chat: {said:?}"
         );
+        // Its host ran on, so the link to the old runner is open still, and the pool's name reaches
+        // the new one (#10915).
+        step("the window's own link is made again, and the old runner's chat shows its screen");
+        target
+            .host
+            .as_ref()
+            .expect("the window's connection")
+            .links_again_as(&again.a_window());
+        Pane::on(&target, on_the_old).shows_within("on the old.", LONG);
         step("a chat starts on the runner the pool followed");
         let on_the_new = a_chat_that_answers("on the new");
 
@@ -1047,6 +1056,12 @@ mod a_window_started_again {
             back.input(id, b"hello\n").expect("typed to it");
             pane.shows_within(" got hello.", LONG);
         }
+        step("a chat starts after the restart");
+        let since = back
+            .open(None, &a_shell("printf 'since then.'; read line"), &|_| {})
+            .expect("it starts on the runner");
+        Pane::of(&back, since).shows_within("since then.", LONG);
+        back.close(since).expect("it closes");
         back.close(on_the_old).expect("it closes");
         let deadline = Instant::now() + LONG;
         while crate::poolfollow::waiting_on(&machine.config, &pool) > 0 {

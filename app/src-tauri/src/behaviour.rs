@@ -619,7 +619,7 @@ impl AWindowAgain {
 
     /// The project at `root` as the window started again routes it, as the settings say (#4590).
     pub(crate) fn routed_sessions_of(&self, root: &Path) -> crate::routedsessions::RoutedSessions {
-        let connection = (self.connection)();
+        let connection = self.a_window();
         crate::routedsessions::RoutedSessions::of_the_project(
             Box::new(HostedSessions::new(Arc::clone(&connection), root)),
             &connection,
@@ -632,6 +632,11 @@ impl AWindowAgain {
                 crate::runnerlinks::draining_to_ask_on(&docker, &config, pool)
             })
         })
+    }
+
+    /// A window's connection to its host, linked anew.
+    pub(crate) fn a_window(&self) -> Arc<Connection> {
+        (self.connection)()
     }
 }
 

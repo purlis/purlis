@@ -940,6 +940,14 @@ pub trait SessionHost: Send + Sync {
         Vec::new()
     }
 
+    /// **Whether the window has no open link to the runner session `id` runs on** (#10915): its
+    /// pool's link ended, or reaches another runner now. Never waits for a link, nor opens one.
+    /// No, for a chat on this machine.
+    fn out_of_reach(&self, id: u32) -> bool {
+        let _ = id;
+        false
+    }
+
     /// **Try now** (#7134): the host that relays these chats' link to their runner links to it
     /// again now, rather than once its pause between tries has passed. Nothing, where chats run
     /// in the window's own process.
@@ -1584,6 +1592,9 @@ pub(crate) mod pretend {
         /// The sessions reconnecting while the link to their runner is down
         /// ([`Pretend::link_down`], #2496).
         reconnecting: Mutex<Vec<u32>>,
+        /// The sessions whose runner the window has no open link to
+        /// ([`Pretend::goes_out_of_reach`], #10915).
+        out_of_reach: Mutex<Vec<u32>>,
         /// The sessions whose program ended with their host ([`Pretend::program_ends_with_its_host`]).
         lost: Mutex<Vec<u32>>,
         /// The chats left running from before this window, and the plan each ran in
@@ -2191,6 +2202,12 @@ pub(crate) mod pretend {
             lock(&self.seen.reconnecting).extend_from_slice(ids);
         }
 
+        /// The window has no open link to the runner session `id` runs on, and was told of none
+        /// that went down (#10915).
+        pub fn goes_out_of_reach(&self, id: u32) {
+            lock(&self.seen.out_of_reach).push(id);
+        }
+
         /// The link to the runner sessions `ids` run on is back: they are reconnecting no more.
         pub fn link_back(&self, ids: &[u32]) {
             lock(&self.seen.reconnecting).retain(|id| !ids.contains(id));
@@ -2706,6 +2723,9 @@ pub(crate) mod pretend {
         }
         fn reconnecting(&self) -> Vec<u32> {
             lock(&self.seen.reconnecting).clone()
+        }
+        fn out_of_reach(&self, id: u32) -> bool {
+            lock(&self.seen.out_of_reach).contains(&id)
         }
         fn running(&self) -> Vec<u32> {
             lock(&self.seen.running).clone()

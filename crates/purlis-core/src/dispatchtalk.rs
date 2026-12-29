@@ -475,11 +475,13 @@ pub struct Delivery {
     pub name: String,
     pub state: Delivered,
     /// **Why purlis could not say, as it was sent, that the chat would be handed its text**
-    /// (#9718), of a follow-up or an answer that was left for it. A field and no state of its own,
-    /// so an older purlis still reads the state it knows.
+    /// (#9718), of a follow-up or an answer that was left for it; or, in a list alone, why one still
+    /// waits (#10915). A field and no state of its own, so an older purlis still reads the state it
+    /// knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_handed: Option<String>,
-    /// The name of the file it waits in ([`leave`]), while `not_handed` stands: what says which
+    /// The name of the file it waits in ([`leave`]), while `not_handed` stands, or, for a chat on a
+    /// pool's runner, until it has the text: what says which
     /// message the chat has once its turn, or a command of its, has taken one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_in: Option<String>,

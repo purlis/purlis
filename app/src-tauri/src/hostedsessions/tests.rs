@@ -5206,6 +5206,7 @@ fn a_runner_gone_ends_its_chats_where_a_changed_key_leaves_them_dimmed() {
             chat,
             Program {
                 id: format!("p{chat}"),
+                on: None,
                 process: None,
                 views: Vec::new(),
                 chat: None,

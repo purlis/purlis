@@ -1,21 +1,26 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **Where each pool's link stands, as the window keeps it** (#7865): every link the window keeps
-//! to a pool's runner says where it stands ([`hostlink::Links::status`]), and this holds the
-//! latest of them by pool, in memory, so `purlis pool status` (from a chat over the hook socket,
+//! **Where each pool's link stands** (#7865): every link the window keeps to a pool's runner, as
+//! its checks do, says where it stands ([`hostlink::Links::status`]), and this holds the latest of
+//! them by pool, in memory, beside the links its chats run over, so `purlis pool status` (from a chat over the hook socket,
 //! from the person's terminal over the window line) and Pool setup's status bar read one answer.
 //!
-//! No store: what it holds goes with the window, and a pool with no link kept now is
+//! **A chat's link counts though the window does not keep it** (#10915): the session host does, in
+//! a process of its own, and the window's connection to it says whether one is open and up.
+//!
+//! No store: what it holds goes with the window, and a pool with no link now is
 //! [`purlis_core::poolstatus::State::NotLinked`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use purlis_core::poolstatus::Standing;
+use purlis_core::poolstatus::{Standing, State};
 use purlis_session_protocol::hostlink;
 use tokio::sync::watch;
+
+use crate::hostedsessions::Connection;
 
 /// What is kept of one pool's links.
 #[derive(Default)]
@@ -52,7 +57,12 @@ impl OfPool {
 
 /// The links kept now, by pool: each one's status, as long as its link is kept.
 #[derive(Default)]
-pub struct Kept(Mutex<BTreeMap<String, OfPool>>);
+pub struct Kept {
+    pools: Mutex<BTreeMap<String, OfPool>>,
+    /// The window's connection to its session host, which keeps the links the chats on a pool's
+    /// runner run over ([`Kept::with_the_chats_links_of`]).
+    chats: Mutex<Weak<Connection>>,
+}
 
 impl Kept {
     /// **`links`, kept for pool `pool`**: its status is read until it is let go of.
@@ -60,9 +70,17 @@ impl Kept {
         self.keeping_status(pool, links.status());
     }
 
+    /// **The links the window's chats run over count too** (#10915): the session host keeps those,
+    /// in a process of its own, so none of them is ever given to [`Kept::keeping`] here.
+    pub fn with_the_chats_links_of(&self, window: &Arc<Connection>) {
+        if let Ok(mut chats) = self.chats.lock() {
+            *chats = Arc::downgrade(window);
+        }
+    }
+
     /// [`Kept::keeping`], given the link's status alone.
     fn keeping_status(&self, pool: &str, status: watch::Receiver<hostlink::Status>) {
-        if let Ok(mut kept) = self.0.lock() {
+        if let Ok(mut kept) = self.pools.lock() {
             let of_pool = kept.entry(pool.to_owned()).or_default();
             of_pool.tidy();
             of_pool.links.push(status);
@@ -72,15 +90,16 @@ impl Kept {
     /// **Forgets pool `pool`**, removed from this machine: a pool made again under its name starts
     /// with no word of the old one's links.
     pub fn forget(&self, pool: &str) {
-        if let Ok(mut kept) = self.0.lock() {
+        if let Ok(mut kept) = self.pools.lock() {
             kept.remove(pool);
         }
     }
 
     /// **Where pool `pool`'s link stands**: a link that is up where one is, else the latest kept,
-    /// else the last word of one that stopped, else none. `None` for a name no pool could have.
+    /// else the last word of one that stopped, else none. The links the window's chats run over
+    /// come first, but for the cause a kept one that is down as well gives. `None` for a name no pool could have.
     pub fn standing(&self, pool: &str) -> Option<Standing> {
-        let status = self.0.lock().ok().and_then(|mut kept| {
+        let status = self.pools.lock().ok().and_then(|mut kept| {
             let of_pool = kept.get_mut(pool)?;
             of_pool.tidy();
             let now: Vec<hostlink::Status> = of_pool
@@ -94,7 +113,21 @@ impl Kept {
                 .cloned()
                 .or_else(|| of_pool.stopped.clone())
         });
-        Standing::of(pool, status.as_ref())
+        let standing = Standing::of(pool, status.as_ref())?;
+        let window = self.chats.lock().ok().and_then(|chats| chats.upgrade());
+        let Some(state) = window.and_then(|window| window.chats_links_to(pool)) else {
+            return Some(standing);
+        };
+        // A link of the window's own that is down says more of why than its chats' link does.
+        let says_more = !matches!(standing.state, State::Linked | State::NotLinked);
+        if state == standing.state || (state != State::Linked && says_more) {
+            return Some(standing);
+        }
+        // Nothing another link said goes beside it: a cause or a next try is not this one's.
+        Some(Standing {
+            state,
+            ..Standing::of(pool, None)?
+        })
     }
 }
 

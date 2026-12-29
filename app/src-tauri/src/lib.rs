@@ -4602,6 +4602,7 @@ fn where_chats_run(app: &tauri::App, planes: Planes) -> Planes {
         tracing::info!("purlis: chats run in the session host on this launch");
         let host = app.state::<sessionhost::SessionHost>();
         let connection = host.connection();
+        poolstatus::kept().with_the_chats_links_of(&connection);
         hold_the_switch_in_the_host(app.handle(), &planes, &connection);
         hostedsessions::chats_in_the_host(planes, &connection)
             // The host saves the projects too (#2002): a quit it does not answer in time ends

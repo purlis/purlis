@@ -1086,6 +1086,8 @@ fn record_with(
         .into_iter()
         .map(|(chat, name, state, waits_in)| {
             let not_handed = waits_in.as_ref().and_then(|_| why_not_handed(held, chat));
+            // Kept for a chat on a runner until it has the text, whose link may yet go (#10915).
+            let on_a_runner = held.chats().pool_of(chat).is_some();
             dispatchtalk::Delivery {
                 chat,
                 key: if chat == 0 {
@@ -1094,7 +1096,7 @@ fn record_with(
                     key(held, chat)
                 },
                 name,
-                waits_in: waits_in.filter(|_| not_handed.is_some()),
+                waits_in: waits_in.filter(|_| not_handed.is_some() || on_a_runner),
                 waits_for: None,
                 not_handed,
                 state,
@@ -1165,14 +1167,9 @@ fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> 
 /// never asked may be of a purlis too old to.
 fn why_not_handed(held: &Held, to: u32) -> Option<String> {
     let pool = held.chats().pool_of(to)?;
-    let down = held.chats().sessions().reconnecting().contains(&to);
+    let down = nothing_reaches(held, to);
     if ledger(held).talk.asks_for_messages(to) {
-        return down.then(|| {
-            format!(
-                "the link to pool {pool}'s runner, where it runs, is down. It is handed the \
-                 message at its next turn once the link is back"
-            )
-        });
+        return down.then(|| waits_for_the_link(&pool));
     }
     let link = if down { ", whose link is down" } else { "" };
     Some(format!(
@@ -1181,6 +1178,21 @@ fn why_not_handed(held: &Held, to: u32) -> Option<String> {
          told that a message came and never its text, for as long as it runs there. An answer \
          sent while it waits on a question of its own does reach it with its text"
     ))
+}
+
+/// Whether nothing left for chat `chat` reaches it now: the link to the runner it runs on is
+/// down, or the window has no open link to that runner (#10915).
+fn nothing_reaches(held: &Held, chat: u32) -> bool {
+    let sessions = held.chats().sessions();
+    sessions.reconnecting().contains(&chat) || sessions.out_of_reach(chat)
+}
+
+/// What a message for a chat on pool `pool` waits for while [`nothing_reaches`].
+fn waits_for_the_link(pool: &str) -> String {
+    format!(
+        "the link to pool {pool}'s runner, where it runs, is down. It is handed the message at \
+         its next turn once the link is back"
+    )
 }
 
 /// The tasks of chat `asker` a `tell --all` is for: listed under it, not finished, and not one
@@ -1704,12 +1716,25 @@ fn held_back(
     })
 }
 
-/// What chat `sender` sent lately, and what it still has queued (#3902, #3904).
-fn records(held: &Held, sender: u32) -> Vec<dispatchtalk::Record> {
+/// What chat `sender` sent lately, and what it still has queued (#3902, #3904). One that still
+/// waits for a chat whose link is down now is not listed as delivered, though the link was up as it was sent
+/// (#10915): said of the list alone, and never kept.
+pub(crate) fn records(held: &Held, sender: u32) -> Vec<dispatchtalk::Record> {
     use purlis_core::dispatchqueue::{self, Found};
     // The chats are asked before the ledger is taken.
     let sender_key = key(held, sender);
     let mut records = ledger(held).talk.records(&sender_key);
+    for to in records.iter_mut().flat_map(|record| &mut record.to) {
+        if to.state == dispatchtalk::Delivered::Delivered
+            && to.not_handed.is_none()
+            && to.waits_in.is_some()
+            && let Some(pool) = held.chats().pool_of(to.chat)
+            && nothing_reaches(held, to.chat)
+            && key(held, to.chat) == to.key
+        {
+            to.not_handed = Some(waits_for_the_link(&pool));
+        }
+    }
     let Some(socket) = held.hooks().socket() else {
         return records;
     };
@@ -2856,7 +2881,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
     };
     let limits = limits_between(held, asker, to);
     // A reply to a command on a runner goes over its link: with that down, none reaches it.
-    let link_down = held.chats().sessions().reconnecting().contains(&to);
+    let link_down = nothing_reaches(held, to);
     let (number, waits_in) = {
         // The hold the person's own answer is taken under ([`person_answers`]): of the two,
         // one is the answer and the other is told who gave it.
