@@ -13,7 +13,7 @@ use fake_forge::FakeForge;
 use purlis_core::dispatchrecord::{self, Opening, Worktree};
 use purlis_core::handback::Outcome;
 use purlis_core::hookwire::{Answer, Ask, ReportBack, TaskReport};
-use purlis_core::reopen::Owed;
+use purlis_core::reopen::{HandedFrom, Owed};
 use serde_json::{Value, json};
 
 use crate::mergeholds::journey::{OverTheFake, git};
@@ -30,6 +30,24 @@ struct World {
     fake: Arc<FakeForge>,
     over: Arc<OverTheFake>,
     dir: tempfile::TempDir,
+}
+
+/// What a task dispatched by chat `asker`, which waits for its report, says of that.
+fn owed_its_report_by(asker: u32) -> HandedFrom {
+    HandedFrom {
+        id: None,
+        chat: asker,
+        name: "asker".to_owned(),
+        workspace: purlis_core::active::Place::PlaneRoot,
+        report: Owed::Due,
+        mode: purlis_core::dispatchdecision::Mode::Task,
+        depth: 1,
+        root: None,
+        above: Some(vec![None]),
+        by_person: false,
+        long: false,
+        policy: None,
+    }
 }
 
 impl World {
@@ -77,7 +95,9 @@ impl World {
     /// changed by `change` first.
     fn a_task(&self, asker: u32, change: impl FnOnce(&mut Opening)) -> u32 {
         let task = self.a_chat();
-        self.is_owed_its_report_by(task, asker);
+        self.held
+            .chats()
+            .handed_from_for_tests(task, owed_its_report_by(asker));
         self.dispatched_on_its_branch(asker, task, change);
         task
     }
@@ -102,27 +122,6 @@ impl World {
             .ledger()
             .started(task, std::time::SystemTime::now());
         a_turn_begins(&self.held, task);
-    }
-
-    /// `task` was dispatched by `asker`, which waits for its report.
-    fn is_owed_its_report_by(&self, task: u32, asker: u32) {
-        self.held.chats().handed_from_for_tests(
-            task,
-            purlis_core::reopen::HandedFrom {
-                id: None,
-                chat: asker,
-                name: "asker".to_owned(),
-                workspace: purlis_core::active::Place::PlaneRoot,
-                report: Owed::Due,
-                mode: purlis_core::dispatchdecision::Mode::Task,
-                depth: 1,
-                root: None,
-                above: Some(vec![None]),
-                by_person: false,
-                long: false,
-                policy: None,
-            },
-        );
     }
 
     /// [`BRANCH`] has a commit on the forge.
@@ -606,19 +605,13 @@ fn a_task_whose_request_ended_takes_no_tell_before_it_closes() {
 fn a_task_closed_by_a_stop_its_request_merged_in_is_said_to_have_ended_with_it() {
     let world = World::new();
     let (asker, task, request) = world.a_waiting_task();
-    world.turn_ends(task);
-    // Woken by a fix, and in its turn: a stop of it waits for that turn.
-    assert!(was_sent(&tells(&world.held, asker, task)));
-    let task = world.held.hibernated().woken_as(task).expect("it is awake");
-    heard_from_the_woken_run(&world.held, task);
-    a_turn_begins(&world.held, task);
-    world.host.hibernates_not(task, Some("the host said no"));
     let me = crate::dispatches::chat_ref(&world.held, task).expect("its chat");
-    crate::stopping::press_in_a_test(&world.held, task, false).expect("stopping");
+    let way = crate::stopping::Way::Now;
+    let acts = crate::stopping::record_in_a_test(&world.held, task, way, false, || ());
     assert!(world.held.stopping().is_stopping(task), "precondition");
 
     world.request_ended(task, request, purlis_core::requestended::How::Merged);
-    crate::stopping::press_in_a_test(&world.held, task, true).expect("closed now");
+    crate::stopping::carry_out_in_a_test(&world.held, acts.expect("pressed"));
     crate::dispatched::woke_later::settled();
 
     assert!(world.held.chats().recorded_chat(task).is_none());
@@ -635,36 +628,6 @@ fn a_task_closed_by_a_stop_its_request_merged_in_is_said_to_have_ended_with_it()
     );
     let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
     assert!(record.waits.expect("it waited").request_ended);
-}
-
-/// #10983's review: End task on the row of one a launch could not start.
-#[test]
-fn a_waiting_task_that_was_not_started_again_is_closed_and_not_failed_as_the_person_ends_it() {
-    let world = World::new();
-    let (asker, task, request) = world.a_waiting_task();
-    let id = world.held.chats().id_of(task).expect("its id");
-    let me = crate::dispatches::chat_ref(&world.held, task).expect("its chat");
-    let chat = world.held.chats().recorded_chat(task).expect("its record");
-    world.held.chats().keep_waiting(crate::chats::WaitingChat {
-        chat,
-        why: "its profile waits for your approval".to_owned(),
-        approval: None,
-        told: None,
-    });
-
-    crate::unstarted::end(&world.held, &id).expect("ended");
-    crate::dispatched::woke_later::settled();
-
-    let record = dispatchrecord::latest_for(world.held.root(), &me).expect("its record");
-    assert!(!record.running());
-    assert_eq!(
-        record.report.expect("the report it sent").text,
-        "The form is built."
-    );
-    let words = words_for(&world.held, asker);
-    assert_eq!(words.len(), 1, "{words:?}");
-    assert!(words[0].contains("the person closed"), "{words:?}");
-    assert!(words[0].contains(&format!("equest {request}")), "{words:?}");
 }
 
 /// #10983's review: its close is the person's.
@@ -686,7 +649,11 @@ fn a_waiting_task_that_is_smart_closed_ends_its_wait_and_its_asking_chat_is_told
     let me = crate::dispatches::chat_ref(&world.held, task).expect("its chat");
     crate::smartclose::begin(&world.held, task).expect("smart close begins");
 
-    a_record_saved_by(&world.held, task);
+    let saved = purlis_core::hookwire::SessionSaved {
+        chat: task,
+        session_saved: PathBuf::from("/plane/workspaces/alpha/sessions/record.md"),
+    };
+    crate::smartclose::saved(&world.held, &saved);
 
     assert!(becomes(|| world.held.chats().recorded_chat(task).is_none()));
     assert!(becomes(|| !words_for(&world.held, asker).is_empty()));

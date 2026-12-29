@@ -110,16 +110,16 @@ fn with_its_asking_chat_ended_a_task_waits_on_and_the_nearest_chat_above_is_told
         )]
     );
     assert!(words_for(&held, top).is_empty(), "the nearest alone");
-    // Beside the line that its own task was ended.
-    let line = typed_as(&purlis_core::dispatched::nudge(&[
-        purlis_core::dispatched::Landed::Wait(task),
-    ]));
+    // That its own task was ended, and what became of the one below: each once, whether its line
+    // for the first was typed before the second was left for it, or one line says both (#11028).
     let typed = typed_lines(&host, middle);
-    assert_eq!(
-        typed.iter().filter(|one| **one == line).count(),
-        1,
-        "{typed:?}"
-    );
+    for said in [
+        format!("the person ended a task this chat dispatched (chat {asker})"),
+        format!("that waited on its request (chat {task})"),
+    ] {
+        let times: usize = typed.iter().map(|line| line.matches(&said).count()).sum();
+        assert_eq!(times, 1, "{said}: {typed:?}");
+    }
 
     // An unrelated chat's end tells nobody again.
     let other = a_chat(&held, dir.path());

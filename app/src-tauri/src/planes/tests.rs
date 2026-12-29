@@ -10053,12 +10053,15 @@ fn heard(
         .board()
         .conversation(session)
         .unwrap_or_else(|| format!("conversation-{session}"));
+    // Claude Code names its process, and a report of its that names none is not heard. The number
+    // is the one [`a_claude_chat_resting`] reports.
+    let claude = held.chats().harness(session) == Some(purlis_core::harness::Harness::ClaudeCode);
     held.hooks()
         .hear_as_the_socket_does(&purlis_core::hookwire::Report {
             chat: session,
             event,
             conversation: purlis_core::hookwire::Conversation::Named(conversation),
-            pid: None,
+            pid: claude.then_some(5000 + session),
             agent: None,
             detail,
         });
