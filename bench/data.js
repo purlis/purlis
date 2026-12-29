@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798518888255,
+  "lastUpdate": 1798519625782,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91350,6 +91350,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6750875,
             "unit": "ms",
             "extra": "median of 5 runs: 100.230, 100.461, 102.675, 102.976, 103.051 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c559f640e83b004bd897968ec9a643443c46e543",
+          "message": "No announcer timer outlives its test file (#10916) (#10921)\n\nReact Aria's live announcer waits 100 ms on a timer before its first\nannouncement. Where a file's environment was gone by then, the timer asked for\n`document`, threw, and failed a run whose every test had passed.\n\nThe shared test setup now ends the announcer after every test, and fails the\nfile that starts one after its last test.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T03:19:45Z",
+          "tree_id": "c0a24f8b3fcbe6ce7ca20fe4389d309af368fec6",
+          "url": "https://github.com/purlis/purlis/commit/c559f640e83b004bd897968ec9a643443c46e543"
+        },
+        "date": 1798519605094,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5058015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.479, 0.496, 0.506, 0.514, 0.529 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.325009,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.183, 16.204, 16.325, 16.361, 16.447 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.52588349999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.708, 102.030, 102.526, 102.615, 103.692 ms"
           }
         ]
       }
