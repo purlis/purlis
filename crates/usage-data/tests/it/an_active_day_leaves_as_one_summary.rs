@@ -423,14 +423,13 @@ fn counting_changes_neither_when_a_waiting_send_leaves_nor_what_is_told_once() {
     assert_eq!(kept["once"], json!(["first_chat_answered"]));
     let shown = device.standing(at(MORNING)).unwrap();
     assert!(!shown.waiting.unwrap().contains("daily_summary"));
-    assert_eq!(
-        device
+    assert!(
+        !device
             .record(
                 Fact::milestone(Milestone::FirstChatAnswered),
                 at(MORNING) + minutes(6)
             )
-            .unwrap(),
-        false
+            .unwrap()
     );
     assert_ne!(
         device

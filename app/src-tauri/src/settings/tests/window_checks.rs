@@ -1758,6 +1758,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
     ("usage.rs", "reads, and writes nothing", &["chat_usage"]),
     (
+        "usagedata.rs",
+        "tells Usage data that the person looks at changes, not a setting",
+        &["changes_looked_at"],
+    ),
+    (
         "useskill.rs",
         "a chat's own acts",
         &["chat_skills", "use_skill"],
