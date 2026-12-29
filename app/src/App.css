@@ -1449,6 +1449,17 @@ body {
   justify-content: flex-end;
   min-width: 0;
   overflow: hidden;
+  /* A way's ring is drawn inside its box: the path cuts whatever is past its words. */
+  --focus-ring-offset: var(--focus-ring-inset);
+}
+
+/* **While the keyboard is on a way in it, that way is on screen** (#10941, WCAG 2.4.7): the path
+   keeps room for one name at its least, taken from the end of the state, and starts at its start,
+   so what is past its edge can be scrolled to (`PaneCrumbs.tsx`); cut from its start, it cannot.
+   Only from the keyboard: a press never moves a name from under the pointer. */
+.pane-crumbs .crumb-path:has(:focus-visible) {
+  justify-content: flex-start;
+  min-width: 1.5em;
 }
 
 /* A name in the path, a way to that chat or not: its place in the line, and how it gives way.

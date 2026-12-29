@@ -28,6 +28,9 @@ import { Tooltip } from "./ui/tooltip/Tooltip";
  * **The state is the one its row says** (#1484), from the one function. In a narrow pane the
  * names give way before it does (`App.css`, `.pane-crumbs`, which says how far that holds).
  *
+ * **A way the narrow path has cut away comes back into it with the keyboard** (#10941), ring and
+ * all, for as long as it has the focus.
+ *
  * **To a screen reader it is a list called "Chat path"**: each name is read once, as the button
  * or the text it is, and the one on screen is `aria-current`. The whole path is the tooltip.
  *
@@ -62,7 +65,13 @@ export function PaneCrumbs({
   return (
     <Tooltip tip={crumbs.elsewhere === null ? said : `${said} in ${crumbs.elsewhere}`}>
       <nav {...rest} className="pane-crumbs ui-text-meta" aria-label="Chat path">
-        <span className="crumb-path">
+        <span
+          className="crumb-path"
+          // A name the path had cut away is scrolled into it as the keyboard reaches it (#10941).
+          onFocus={(event) =>
+            event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+          }
+        >
           {crumbs.path.map((chat, at) => (
             <Fragment key={chat.session}>
               {at === last ? (
