@@ -59,10 +59,11 @@ afterEach(() => {
   clearMocks();
 });
 
-/** A window with one tab in front, whose panes show the chats of `tab`. */
+/** A window with one tab in front, whose panes show the chats of `tab`. A tab that has lost or
+ *  gained a pane is the same tab, by its `name`: its other panes stay as they are. */
 function windowOn(first: readonly number[]) {
-  const drawn = (tab: readonly number[]) => (
-    <div key={tab.join()}>
+  const drawn = (tab: readonly number[], name = tab.join()) => (
+    <div key={name}>
       {tab.map((session) => (
         <SessionPane
           key={session}
@@ -85,8 +86,8 @@ function windowOn(first: readonly number[]) {
     });
   return {
     settled,
-    show: async (tab: readonly number[]) => {
-      view.rerender(drawn(tab));
+    show: async (tab: readonly number[], name?: string) => {
+      view.rerender(drawn(tab, name));
       await settled(tab);
     },
   };
@@ -133,5 +134,51 @@ describe("a tab of several panes, left for another tab and come back to", () => 
     await waitFor(() => expect(released).toEqual([1, 2, 3]));
     await window.show([8]);
     expect(started).toEqual([1, 2, 3, 8, 9]);
+  });
+
+  it("keeps the tab before while a pane of the one in front is off the screen", async () => {
+    const window = windowOn([1, 2, 3]);
+    await window.settled([1, 2, 3]);
+    await window.show([4, 5]);
+    // Zoomed: one pane fills the tab, and the other is back once it no longer does.
+    await window.show([4], "4,5");
+    await window.show([4, 5]);
+    await window.show([4], "4,5");
+    expect(released).toEqual([]);
+    await window.show([1, 2, 3]);
+
+    expect(started).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("keeps the last chat a pane showed, whatever its tab holds beside it", async () => {
+    const window = windowOn([1, 2, 3, 4]);
+    await window.settled([1, 2, 3, 4]);
+    await window.show([1, 2, 3, 5], "1,2,3,4");
+    await window.show([1, 2, 3, 4]);
+
+    expect(started).toEqual([1, 2, 3, 4, 5]);
+    expect(released).toEqual([]);
+  });
+
+  it("holds no more than the last tab and the last pane to leave, over many of both", async () => {
+    const window = windowOn([1, 2, 3]);
+    await window.settled([1, 2, 3]);
+    await window.show([4, 5, 6]);
+    for (const other of [7, 8, 9]) await window.show([4, 5, other], "4,5,6");
+
+    // On screen: 4, 5 and 9. Kept: the tab of 1, 2 and 3, and 8. Not 6 or 7.
+    await waitFor(() => expect(released).toEqual([6, 7]));
+  });
+
+  it("keeps a tab of one pane and a tab of three in turn, and lets go of the one before", async () => {
+    const window = windowOn([9]);
+    await window.settled([9]);
+    await window.show([1, 2, 3]);
+    await window.show([8]);
+    await window.show([1, 2, 3]);
+
+    // The tab of three on screen has room beside it for the tab just left alone.
+    await waitFor(() => expect(released).toEqual([9]));
+    expect(started).toEqual([9, 1, 2, 3, 8]);
   });
 });

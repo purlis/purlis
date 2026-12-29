@@ -102,7 +102,7 @@ import {
  * has held its terminal all along.
  *
  * **The last chats shown keep their terminal when the pane leaves them** (`keptTerminals.ts`,
- * #4735): every pane of the tab just left, and the last three chats where that is more, off the
+ * #4735): every pane of the tab just left, and older chats while they come to three at most, off the
  * window, with their view open, taking what the program writes. Switching back to one puts that
  * terminal in the pane as it is, so nothing is started and nothing is sent again. A chat further
  * back is let go of, and showing it starts a terminal.

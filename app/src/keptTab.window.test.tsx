@@ -75,6 +75,15 @@ const threePanes: LaidTab["tree"] = {
   },
 };
 
+/** 4 beside 5. */
+const twoPanes: LaidTab["tree"] = {
+  kind: "split",
+  direction: "row",
+  share: 500,
+  a: { kind: "chat", chat: 4 },
+  b: { kind: "chat", chat: 5 },
+};
+
 /** The chats whose terminal was started, in order, and the ones whose was let go of. */
 let started: number[] = [];
 let released: number[] = [];
@@ -87,11 +96,11 @@ beforeEach(() => {
     if (cmd === "plugin:event|listen") return 1;
     if (cmd === "plane_at_launch")
       return { plane: "/home/dev/plane", from: "/home/dev/plane", why: null };
-    if (cmd === "opened_chats") return [1, 2, 3, 4].map(chat);
+    if (cmd === "opened_chats") return [1, 2, 3, 4, 5].map(chat);
     if (cmd === "reopened_layout")
       return {
         strip: null,
-        tabs: [tab(threePanes, true), tab({ kind: "chat", chat: 4 }, false)],
+        tabs: [tab(threePanes, true), tab(twoPanes, false)],
       };
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
@@ -119,24 +128,43 @@ const drawn = (count: number) =>
     for (const pane of panes) expect(pane.querySelector(".xterm")).not.toBeNull();
   });
 
-it("keeps all three terminals of the tab over a press away and back", async () => {
+/** The window once the tab of three panes was shown and left for the tab of two. Strict mode
+ *  mounts each pane twice, so only what comes after is counted. */
+async function leftForTheTabOfTwo() {
   render(
     <StrictMode>
       <App />
     </StrictMode>,
   );
   await drawn(3);
-  const [panes, other] = within(stripNamed("Tabs")).getAllByRole("tab");
-  await userEvent.click(other);
-  await drawn(1);
-  await waitFor(() => expect(started).toContain(4));
-  // Strict mode mounts each pane twice, so only what the way back starts is counted.
+  const [three, two] = within(stripNamed("Tabs")).getAllByRole("tab");
+  await userEvent.click(two);
+  await drawn(2);
+  await waitFor(() => expect(started).toEqual(expect.arrayContaining([4, 5])));
   started.length = 0;
   released.length = 0;
+  return { three };
+}
 
-  await userEvent.click(panes);
+it("keeps all three terminals of the tab over a press away and back", async () => {
+  const { three } = await leftForTheTabOfTwo();
+
+  await userEvent.click(three);
   await drawn(3);
 
   expect(started).toEqual([]);
   expect(released).toEqual([]);
+});
+
+it("lets go of a closed pane's terminal, and of none of the tab before", async () => {
+  const { three } = await leftForTheTabOfTwo();
+
+  await userEvent.click(screen.getAllByRole("button", { name: "Close this pane" })[1]);
+  await drawn(1);
+  await waitFor(() => expect(released).toEqual([5]));
+  await userEvent.click(three);
+  await drawn(3);
+
+  expect(started).toEqual([]);
+  expect(released).toEqual([5]);
 });
