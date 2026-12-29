@@ -177,10 +177,11 @@ pub trait Compose: Send + Sync + 'static {
         let _ = (path, number, start);
     }
 
-    /// **Chat `number` of the project at `path`, whose home this host is, was closed** (#10618), and
-    /// its program has ended: what was kept of it goes. It may block.
-    fn is_over(&self, path: &Path, number: u32) {
-        let _ = (path, number);
+    /// **Run `run` of the chat whose id is `chat`, chat `number` of the project at `path`, whose home
+    /// this host is, is over** (#10618): the chat was closed, and that run's program has ended. What
+    /// was kept of that run goes, and nothing of another run or another chat. It may block.
+    fn is_over(&self, path: &Path, number: u32, chat: &str, run: Option<&str>) {
+        let _ = (path, number, chat, run);
     }
 
     /// **How the run of `spec` is sandboxed, as this host applies it** (#2636), where
@@ -995,6 +996,8 @@ struct State {
     /// Each held place's highest number dealt: it only rises, so a number names one chat of
     /// that clone, as the clone's own record keeps them.
     dealt: HashMap<HeldAt, u32>,
+    /// The number of each chat being started, until it is listed or has failed (#10618).
+    numbers_starting: HashSet<(HeldAt, u32)>,
     /// The profile and harness of each start under way (#4142).
     starting: Vec<(Option<String>, Option<String>)>,
     /// Each profile being forgotten now, and the harness whose own folders that deletes (#4142).
@@ -1248,6 +1251,7 @@ fn hand_on(state: &mut State, link: u64) {
 struct NotTakenBack {
     at: HeldAt,
     number: u32,
+    run: Option<String>,
     /// Where it worked.
     folder: PathBuf,
 }
@@ -3321,7 +3325,7 @@ impl Hosting {
             None
         };
         // The number and the id are taken under one hold, so two starts never share either.
-        let (program, number, at) = {
+        let (program, number, at, mut starting_as) = {
             let mut state = self.state();
             let at = at_home::place_for(&state, &start.project, asked)?;
             if numbered {
@@ -3338,12 +3342,16 @@ impl Hosting {
                 Some(id) => id.clone(),
                 None => ulid::Ulid::generate().to_string(),
             };
-            let in_use = |number: u32, state: &State| {
-                state
-                    .programs
-                    .values()
-                    .any(|hosted| hosted.at == at && hosted.number == number)
-            };
+            let in_use = |number: u32, state: &State| at_home::is_taken(state, &at, number);
+            // One number is one start's until its chat is listed or has failed (#10618).
+            if let Some(named) = start.number
+                && numbered
+                && state.numbers_starting.contains(&(at.clone(), named))
+            {
+                return Err(not_started(format!(
+                    "chat {named} is being started already"
+                )));
+            }
             // The confinement a start the host composes is to have, named to this link (#2407):
             // never one beside the window's own launch, nor an id the host already holds.
             // What the window allowed it alone is left out of the confinement composed for it,
@@ -3417,7 +3425,9 @@ impl Hosting {
                 state.dealt.insert(at.clone(), dealt.max(number));
                 number
             };
-            (program, number, at)
+            let starting_as =
+                numbered.then(|| at_home::StartingAs::taken(self, &mut state, &at, number));
+            (program, number, at, starting_as)
         };
         // Kept before anything is composed for it, so no home that starts again deals it twice.
         if let Some(home) = &home
@@ -3436,6 +3446,10 @@ impl Hosting {
         // of its own for a line, a token or an end to be kept under.
         let channel = self.channel(&at).filter(|_| !is_a_probe(start.kind));
         let mut start = start;
+        // A run of a home's own chat is always named: what is kept of it is that run's (#10618).
+        if home.is_some() && start.launch.is_none() && start.run.is_none() {
+            start.run = Some(ulid::Ulid::generate().to_string());
+        }
         // Whether that id is its chat's own, as the start named it, before it is set below.
         let named = start.program.is_some();
         // The id it runs under, as its composition names it.
@@ -3569,6 +3583,8 @@ impl Hosting {
             Err(why) => {
                 forget(&channel);
                 self.end_confinements_of(&program);
+                self.its_chat_did_not_start(home.as_ref(), &start, number)
+                    .await;
                 return Err(not_started(why));
             }
         };
@@ -3735,6 +3751,10 @@ impl Hosting {
                     }),
                 },
             );
+            // Its number is the listed chat's now, under the one hold.
+            if let Some(starting_as) = &mut starting_as {
+                starting_as.is_listed(&mut state);
+            }
             Some(windowless)
         };
         drop(is_starting);
@@ -4881,7 +4901,8 @@ impl Hosting {
                 // One an earlier host ran, or one hibernated, is over too (#10748).
                 self.note_closed(program);
                 if let Some(left) = &left {
-                    self.its_chat_is_over(left.at.clone(), left.number, || {});
+                    let run = left.run.clone();
+                    self.its_chat_is_over(left.at.clone(), left.number, program, run, || {});
                 }
                 // One the last host left and this one settled is closed too (#10514): what it
                 // recorded of its turns goes with it.
@@ -4905,7 +4926,8 @@ impl Hosting {
         {
             channel.forget(hosted.number);
         }
-        self.its_chat_is_over(hosted.at.clone(), hosted.number, move || {
+        let (at, run) = (hosted.at.clone(), hosted.run.clone());
+        self.its_chat_is_over(at, hosted.number, program, run, move || {
             hosted.running.stop();
             drop(hosted);
             drop(confinements);

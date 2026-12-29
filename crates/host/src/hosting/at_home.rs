@@ -410,24 +410,27 @@ impl Hosting {
         .await;
     }
 
-    /// Off the runtime, `ends` what is left of the closed chat `number` at `at`, and then, where this
-    /// host is the home there and no chat has that number again, what the binary kept of it goes.
+    /// Off the runtime, `ends` what is left of run `run` of the closed chat `chat`, chat `number` at
+    /// `at`, and then, where this host is the home there and no chat has that number again or is
+    /// being started under it, what the binary kept of that run goes.
     pub(super) fn its_chat_is_over(
         &self,
         at: HeldAt,
         number: u32,
+        chat: &str,
+        run: Option<String>,
         ends: impl FnOnce() + Send + 'static,
     ) {
-        let hosting = self.clone();
+        let (hosting, chat) = (self.clone(), chat.to_owned());
         tokio::task::spawn_blocking(move || {
             ends();
             let over = {
                 let state = hosting.state();
-                let again = |hosted: &super::Hosted| hosted.at == at && hosted.number == number;
-                is_home_at(&state, &at) && !state.programs.values().any(again)
+                is_home_at(&state, &at) && !is_taken(&state, &at, number)
             };
             if over {
-                hosting.inner.compose.is_over(&at.path, number);
+                let compose = &hosting.inner.compose;
+                compose.is_over(&at.path, number, &chat, run.as_deref());
             }
         });
     }
@@ -506,6 +509,45 @@ impl Hosting {
             ));
         }
         off_the_runtime(move || asks(homes.as_ref(), &path)).await
+    }
+}
+
+/// Whether a chat has `number` at `at`, or is being started under it.
+pub(super) fn is_taken(state: &State, at: &HeldAt, number: u32) -> bool {
+    let listed = |hosted: &super::Hosted| hosted.at == *at && hosted.number == number;
+    state.programs.values().any(listed) || state.numbers_starting.contains(&(at.clone(), number))
+}
+
+/// **A number, held by the one start it was given to** (#10618), from the hold it was given in
+/// until its chat is listed, or, once this is dropped, has failed.
+pub(super) struct StartingAs {
+    hosting: Hosting,
+    number: Option<(HeldAt, u32)>,
+}
+
+impl StartingAs {
+    pub(super) fn taken(hosting: &Hosting, state: &mut State, at: &HeldAt, number: u32) -> Self {
+        let number = (at.clone(), number);
+        state.numbers_starting.insert(number.clone());
+        Self {
+            hosting: hosting.clone(),
+            number: Some(number),
+        }
+    }
+
+    /// Its chat is on `state`'s list from now on, under the same hold.
+    pub(super) fn is_listed(&mut self, state: &mut State) {
+        if let Some(number) = self.number.take() {
+            state.numbers_starting.remove(&number);
+        }
+    }
+}
+
+impl Drop for StartingAs {
+    fn drop(&mut self) {
+        if let Some(number) = self.number.take() {
+            self.hosting.state().numbers_starting.remove(&number);
+        }
     }
 }
 

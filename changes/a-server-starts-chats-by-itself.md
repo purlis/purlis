@@ -9,4 +9,4 @@
 ### Fixed
 
 - **A chat's number is not used again after a home restarts.** `purlis serve` now keeps the last
-  number it gave, so a chat you closed and a new one never share a number (part of #10618).
+  number it gave, so a chat it starts later gets a new one (part of #10618).

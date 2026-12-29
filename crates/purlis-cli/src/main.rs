@@ -1675,9 +1675,9 @@ impl purlis_host::Compose for Composes {
         purlis_core::hoststart::did_not_start(path, number, start);
     }
 
-    /// What chat `number` was handed is known to the masks no more (#10618).
-    fn is_over(&self, path: &std::path::Path, number: u32) {
-        purlis_core::secrets::handedto::forget(path, number);
+    /// What that run of chat `number` was handed is known to the masks no more (#10618).
+    fn is_over(&self, path: &std::path::Path, number: u32, chat: &str, run: Option<&str>) {
+        purlis_core::secrets::handedto::forget_run(path, number, chat, run);
     }
 
     /// How the run of `spec` is sandboxed, read by the core from what is started (#2636).

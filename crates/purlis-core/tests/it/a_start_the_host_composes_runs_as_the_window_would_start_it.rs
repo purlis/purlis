@@ -2544,13 +2544,8 @@ fn a_home_hands_a_chats_program_its_profiles_key_and_keeps_it_nowhere() {
         assert!(!written_under(folder).contains(THE_KEY), "a file holds it");
     }
     assert_eq!(
-        purlis_core::secrets::handedto::masked_for(
-            project.root(),
-            3,
-            "01J9CHAT000000000000000000",
-            &format!("key {THE_KEY}")
-        )
-        .as_deref(),
+        purlis_core::secrets::handedto::masked_for(project.root(), 3, &format!("key {THE_KEY}"))
+            .as_deref(),
         Some("key ‹secret: work›"),
     );
 }
@@ -2635,8 +2630,8 @@ fn a_host_that_is_the_home_no_more_as_the_key_would_be_read_reads_none() {
 /// nothing. What the keyring said is this machine's to log: who asked is told which key.
 #[test]
 fn a_key_in_a_keyring_that_cannot_be_read_starts_nothing_and_its_words_stay_here() {
-    use purlis_core::secrets::{Ctx, Env, keyring};
     purlis_core::unsteered!();
+    use purlis_core::secrets::{Ctx, Env, keyring};
     let project = Project::on("codex");
     let ready = a_start_on_a_key(&project);
     let ctx = Ctx::new(project.root(), Env::of(&[]));
@@ -2678,9 +2673,7 @@ fn a_first_message_for_a_harness_with_no_route_is_refused() {
         ..a_sandboxed_opencode_start(&project)
     };
 
-    let refused = hoststart::told_first(no_route, Some("carry on"))
-        .err()
-        .expect("refused");
+    let refused = hoststart::told_first(no_route, Some("carry on")).expect_err("refused");
 
     assert!(refused.contains("takes no first message"), "{refused}");
 }
@@ -2707,18 +2700,38 @@ fn what_a_start_was_handed_is_forgotten_where_it_did_not_start() {
 
         hoststart::did_not_start(project.root(), 3, &start);
 
-        let drawn = purlis_core::secrets::handedto::masked_for(
-            project.root(),
-            3,
-            "01J9CHAT000000000000000000",
-            THE_KEY,
-        );
+        let drawn = purlis_core::secrets::handedto::masked_for(project.root(), 3, THE_KEY);
         assert_eq!(
             drawn.as_deref() == Some("‹secret: work›"),
             known,
             "{resume:?}: {drawn:?}"
         );
     }
+}
+
+/// A chat started again under its number while its earlier run was ending: that run's end leaves
+/// what the new one was handed known to the masks.
+#[test]
+fn the_end_of_a_chats_earlier_run_leaves_the_key_of_its_next_one_masked() {
+    purlis_core::unsteered!();
+    use purlis_core::secrets::handedto;
+    let project = Project::on("codex");
+    let runs = ["01J9RUN0000000000000000000", "01J9RUN0000000000000000001"];
+    for run in runs {
+        let start = asking(|start| {
+            start.number = Some(3);
+            start.run = Some(run.into());
+        });
+        let ready = a_start_on_a_key(&project);
+        spec_on_a_key(&project, &start, ready, &project.kit(), &Home::new()).expect("composed");
+    }
+    let over = |run| {
+        handedto::forget_run(project.root(), 3, "01J9CHAT000000000000000000", Some(run));
+        handedto::masked_for(project.root(), 3, THE_KEY)
+    };
+
+    assert_eq!(over(runs[0]).as_deref(), Some("‹secret: work›"));
+    assert_eq!(over(runs[1]).as_deref(), Some(THE_KEY));
 }
 
 /// A key that cannot be read starts nothing, and the refusal names the profile and the key.

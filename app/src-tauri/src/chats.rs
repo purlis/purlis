@@ -7633,16 +7633,12 @@ impl Chats {
                 let remembered = match named {
                     // Named for its id, which `named` was sealed with: one it had none for
                     // failed above.
-                    Ok(named) => match identity.id.as_deref() {
-                        Some(id) => purlis_core::secrets::handedto::remember_known(
-                            &self.project,
-                            session,
-                            id,
-                            named,
-                            known.clone(),
-                        ),
-                        None => Err(purlis_core::secrets::handedto::no_chat_id()),
-                    },
+                    Ok(named) => purlis_core::secrets::handedto::remember_known(
+                        &self.project,
+                        session,
+                        named,
+                        known.clone(),
+                    ),
                     Err(why) => Err(std::io::Error::new(why.kind(), why.to_string())),
                 };
                 if let Err(why) = remembered {
@@ -8246,6 +8242,7 @@ impl Chats {
                             .is_some_and(|cwd| folder(cwd) == closed)
                     })
             });
+        let its_id = gone.as_ref().and_then(|gone| gone.chat.identity.id.clone());
         self.project_settings.forget(session);
         lock(&self.sizes).remove(&session);
         lock(&self.owed).remove(&session);
@@ -8343,7 +8340,7 @@ impl Chats {
         // What it was handed is forgotten once its screen is kept (#6309). Not as the project is
         // let go of: the chat may come back to this process, and its screen be kept then.
         if !self.ending.load(Ordering::SeqCst) {
-            purlis_core::secrets::handedto::forget(&self.project, session);
+            purlis_core::secrets::handedto::forget(&self.project, session, its_id.as_deref());
         }
         let closed = self.sessions.close(session);
         // A task's branch that ran on a runner is moved at most once more now (#9608). Not as

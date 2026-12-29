@@ -784,6 +784,9 @@ pub fn spec(
         }
         Some(launch) => {
             not_a_probe_with_a_clone(starting.start)?;
+            if beside.is_its_home() {
+                its_run_begins(starting);
+            }
             // A launch by its words is in no sandbox of this host's making: a shell alone, then.
             if starting.start.kind != ProgramKind::Shell {
                 // The nearer reason first: a pool that mints says so.
@@ -817,6 +820,9 @@ pub fn spec_ready(
     if hands_credentials(&ready) && !home {
         return Err(NOT_HANDED.into());
     }
+    if home {
+        its_run_begins(starting);
+    }
     let (mut launch, handed) = composed(starting, ready, kit, beside)?;
     launch.reporting = starting.reporting.cloned();
     launch.prompt_key = starting.prompt_key.cloned();
@@ -835,8 +841,24 @@ pub fn spec_ready(
 /// handed; and what a window handed with a launch of its own is that window's to forget.
 pub fn did_not_start(root: &Path, number: u32, start: &StartProgram) {
     let is_its_first = start.number.is_none() || start.resume.is_none();
-    if start.launch.is_none() && is_its_first {
-        crate::secrets::handedto::forget(root, number);
+    if let Some(chat) = start.program.as_deref()
+        && start.launch.is_none()
+        && is_its_first
+    {
+        crate::secrets::handedto::forget_run(root, number, chat, start.run.as_deref());
+    }
+}
+
+/// What is held for `starting`'s number is its run's from now on
+/// ([`crate::secrets::handedto::begins`]): said at its home alone, before anything is read for it.
+fn its_run_begins(starting: &Starting<'_>) {
+    if let Some(chat) = starting.start.program.as_deref() {
+        crate::secrets::handedto::begins(
+            starting.root,
+            starting.number,
+            chat,
+            starting.start.run.as_deref(),
+        );
     }
 }
 
@@ -890,17 +912,9 @@ fn handed_at_home(
                 named.join(", ")
             )
         })?;
-    let remembered = chat
-        .ok_or_else(secrets::handedto::no_chat_id)
-        .and_then(|id| {
-            secrets::handedto::remember_known(
-                root,
-                starting.number,
-                id,
-                &handed.named(root, chat)?,
-                handed.known(),
-            )
-        });
+    let remembered = handed.named(root, chat).and_then(|named| {
+        secrets::handedto::remember_known(root, starting.number, &named, handed.known())
+    });
     remembered.map_err(|why| {
         did_not_start(root, starting.number, starting.start);
         secrets::brokered::not_named_said(&why)

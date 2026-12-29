@@ -775,7 +775,7 @@ fn keep_screen_taken(
     let mut unmasked = false;
     let fitted = hibernatedscreens::fitted(|history| {
         let screen = take(history)?;
-        let masked = purlis_core::secrets::handedto::masked_for(root, session, id, &screen);
+        let masked = purlis_core::secrets::handedto::masked_for(root, session, &screen);
         unmasked |= masked.is_none();
         masked
     });

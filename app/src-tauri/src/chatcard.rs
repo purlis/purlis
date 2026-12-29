@@ -339,8 +339,7 @@ fn keep_screen(
     };
     // Never one of purlis's own secrets (#6309): what the chat was handed is masked first, and
     // a screen whose secrets could not be known is not kept.
-    let Some(screen) = purlis_core::secrets::handedto::masked_for(root, session, id, &screen)
-    else {
+    let Some(screen) = purlis_core::secrets::handedto::masked_for(root, session, &screen) else {
         tracing::info!(
             "purlis: task chat {session}'s screen was not kept: what it was handed could not be \
              known to mask"
