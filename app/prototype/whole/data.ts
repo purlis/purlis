@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. The invented world of `world.ts`, as this window
 // reads it. Nothing real is in it.
+import type { ReactNode } from "react";
 import * as world from "../world";
 import type { Size } from "../world";
 import type { State } from "../calm/Shape";
@@ -15,6 +16,8 @@ export type Ask = {
   asks: string;
   /** The command or the file, as the machine wrote it. */
   exact?: string; more?: string; age: string;
+  /** About the project and no chat (#10906): who asks, and the card it draws itself. */
+  from?: string; draw?: () => ReactNode;
 };
 export const idOf = (project: number, session: number) => `${project}:${session}`;
 const REST: State[] = ["ended", "idle", "waiting", "ended", "ended", "hibernated", "waiting", "cant-tell"];

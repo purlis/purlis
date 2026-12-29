@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { Shape } from "../calm/Shape";
 import { useMemo, useState, type ReactNode } from "react";
 import {
   Archive, ArrowLeft, Bell, FileText, FolderTree, GitBranch, Hand, History, KeyRound, ListTodo, MessageSquare,
@@ -97,8 +98,8 @@ function Asks({ groups }: Props) {
         {here.length === 0 && <div className="w-empty"><p>Nothing waits here.</p></div>}
         {here.map((one) => one === open ? <AskCard key={one.id} ask={one} /> : (
           <button type="button" className="w-row" key={one.id} onClick={() => set({ openAsk: one.id })}>
-            <Mark who={s.chats[one.chat].who} state="needs" theme={theme} />
-            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{s.chats[one.chat].name}</span></span>
+            {one.draw ? <span className="w-icon"><Shape state="needs" alone /></span> : <Mark who={s.chats[one.chat].who} state="needs" theme={theme} />}
+            <span className="w-two"><span className="w-first">{one.asks}</span><span className="w-second">{one.from ?? s.chats[one.chat].name}</span></span>
             <span className="w-fact">{one.age}</span>
           </button>
         ))}
@@ -111,7 +112,8 @@ function Asks({ groups }: Props) {
     </>
   );
 }
-export function AskCard({ ask }: { ask: Ask }) {
+export const AskCard = ({ ask }: { ask: Ask }) => (ask.draw ? ask.draw() : <ChatAskCard ask={ask} />);
+function ChatAskCard({ ask }: { ask: Ask }) {
   const s = useAll();
   const { theme } = useLook();
   const chat = s.chats[ask.chat];

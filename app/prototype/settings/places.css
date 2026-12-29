@@ -1,0 +1,57 @@
+/* PROTOTYPE (#10906), throwaway: never merged. B's places, narrow windows and motion. */
+
+/* ==== B. Sheets and margin: a group is a sheet, one line a row, its control at the end, its help in
+        the margin beside it ================================================================================ */
+.sf-settings[data-v="b"] { --sheet: 560px; --margin: 256px; }
+.sf-settings[data-v="b"] .sf-in { inline-size: 100%; max-inline-size: 904px; margin-inline: auto; }
+.sf-settings[data-v="b"] .sf-head { max-inline-size: 560px; }
+.sf-settings[data-v="b"] .sf-group-head { padding-inline-start: 16px; max-inline-size: 544px; }
+.sf-settings[data-v="b"] .sf-rows { position: relative; }
+.sf-settings[data-v="b"] .sf-group > .sf-rows::before { content: ""; position: absolute; inset: 0 auto 0 0; box-sizing: border-box; inline-size: var(--sheet); border: var(--pane-border-width) solid var(--border-subtle); border-radius: var(--panel-corner-radius); background: var(--surface-raised); }
+.sf-settings[data-v="b"] .sf-group > .sf-rows:has(> .sf-block)::before { inline-size: 100%; }
+.sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px 24px var(--margin); padding-block: 8px; min-block-size: 44px; box-sizing: border-box; }
+.sf-settings[data-v="b"] .sf-words { display: contents; }
+.sf-settings[data-v="b"] .sf-words > :is(label, h3) { position: relative; grid-area: 1 / 1; align-self: start; padding-inline: 16px 12px; }
+.sf-settings[data-v="b"] .sf-words > .sf-help { position: relative; grid-area: 1 / 6 / span 2 / 6; padding-block: 6px; }
+.sf-settings[data-v="b"] .sf-after { grid-area: 1 / 2; justify-self: end; padding-inline-end: 8px; }
+.sf-settings[data-v="b"] .sf-control { grid-area: 1 / 3; align-items: flex-end; }
+.sf-settings[data-v="b"] .sf-dots { grid-area: 1 / 4; }
+.sf-settings[data-v="b"] .sf-control > .sf-select { max-inline-size: 240px; }
+.sf-settings[data-v="b"] .sf-control > .sf-field { inline-size: 200px; }
+.sf-settings[data-v="b"] .sf-control > :is(.sf-why, .sf-note) { max-inline-size: 240px; }
+/* What holds more than one thing goes under its name, inside the sheet. */
+.sf-settings[data-v="b"] .sf-row:is([data-kind="plain"], [data-kind="checks"]) > .sf-control { grid-area: 2 / 1 / 3 / 4; align-items: flex-start; padding-inline-start: 16px; }
+.sf-settings[data-v="b"] .sf-row[data-setting="status"] > .sf-control { grid-area: 1 / 3; }
+.sf-settings[data-v="b"] .sf-row[data-kind="plain"] > .sf-control > .sf-target:first-child { padding-block-start: 0; }
+.sf-settings[data-v="b"] :is(.sf-row, .sf-wide) + :is(.sf-row, .sf-wide)::after { content: ""; position: absolute; inset: 0 auto auto 16px; inline-size: calc(var(--sheet) - 32px); block-size: 1px; background: var(--border-subtle); }
+.sf-settings[data-v="b"] .sf-wide { position: relative; box-sizing: border-box; inline-size: var(--sheet); padding: 12px 16px; }
+.sf-settings[data-v="b"] .sf-wide.sf-block { inline-size: 100%; }
+/* The note of the row in hand reads a step stronger. */
+.sf-settings[data-v="b"] .sf-row:is(:hover, :focus-within) > .sf-words > .sf-help { color: var(--text-secondary); }
+
+/* ---- 700 px: the list floats over the page, a control goes under its name ------------------------------- */
+@media (max-width: 960px) {
+  .sf-side { position: absolute; z-index: 2; inset: 0 auto 8px 0; border-radius: var(--panel-corner-radius); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); transform: translateX(-16px); opacity: 0; visibility: hidden; transition: transform 150ms ease-out, opacity 150ms ease-out; }
+  .sf-settings[data-list] .sf-side { transform: none; opacity: 1; visibility: visible; }
+  .sf-settings[data-list] .sf-behind { display: block; position: absolute; inset: 0; z-index: 1; }
+  .sf-list-button { display: block; margin-inline-start: -8px; }
+  .sf-in { padding-inline: 24px; }
+}
+@container sf-in (width < 800px) {
+  .sf-settings[data-v="b"] .sf-group > .sf-rows::before { inline-size: 100%; }
+  .sf-settings[data-v="b"] .sf-wide { inline-size: 100%; }
+  .sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px; padding-inline-end: 8px; }
+  .sf-settings[data-v="b"] .sf-words > .sf-help { grid-area: 2 / 1 / 3 / 2; padding: 0 12px 4px 16px; max-inline-size: 380px; }
+  .sf-settings[data-v="b"] .sf-control { grid-row: 1 / span 2; }
+  .sf-settings[data-v="b"] .sf-row:is([data-kind="plain"], [data-kind="checks"]) > .sf-control { grid-area: 3 / 1 / 4 / 5; }
+  .sf-settings[data-v="b"] .sf-row[data-setting="status"] > .sf-control { grid-area: 1 / 3; }
+  .sf-settings[data-v="b"] :is(.sf-row, .sf-wide) + :is(.sf-row, .sf-wide)::after { inline-size: calc(100% - 32px); }
+}
+@container sf-in (width < 640px) {
+  .sf-settings[data-v="a"] .sf-row { grid-template-columns: 240px 28px minmax(0, 1fr); }
+  .sf-settings[data-v="a"] .sf-words { grid-column: 1 / -1; padding: 0 0 4px; max-inline-size: 420px; }
+}
+
+@keyframes sf-in { from { opacity: 0; } }
+@keyframes sf-aim { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .sf-settings, .sf-settings * { animation: none !important; transition: none !important; } .sf-row[data-aimed]::before { opacity: 1; } }

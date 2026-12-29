@@ -65,7 +65,7 @@ export const frontOf = (s: S): string | undefined => tabOf(s)?.focus;
 export const workspacesOf = (s: S) => WORKSPACES.slice(0, s.project === 0 ? s.size.workspaces : Math.min(3, s.size.workspaces));
 export const projectsOf = (s: S) => PROJECTS.slice(0, s.size.projects);
 export const asksOf = (s: S, scope: Scope): Ask[] => s.asks.filter((one) => one.project === s.project && (
-  scope === "project" || (scope === "workspace" ? s.chats[one.chat]?.ws === wsOf(s) : one.chat === frontOf(s) || (tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.chat)))));
+  scope === "project" || one.draw !== undefined || (scope === "workspace" ? s.chats[one.chat]?.ws === wsOf(s) : one.chat === frontOf(s) || (tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.chat)))));
 export const narrowest = (s: S): Scope => (["chat", "workspace"] as const).find((one) => asksOf(s, one).length > 0) ?? "project";
 
 /** One line, where the person acted or on the foot of the pane in front, for 8 s. */

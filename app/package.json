@@ -21,6 +21,7 @@
     "rows:shoot": "node prototype/rows/shoot.mjs",
     "window:shoot": "node prototype/shoot.mjs",
     "window:count": "node prototype/count.mjs",
+    "settings": "PAGE=today vite build --config prototype/settings/vite.config.ts && vite build --config prototype/settings/vite.config.ts",
     "storybook": "storybook dev --port 6006 --no-open",
     "e2e": "wdio run e2e/wdio.conf.ts",
     "e2e:relaunch": "node ../tools/relaunch.mjs",
