@@ -693,10 +693,12 @@ export const commands = {
 	 */
 	usageData: () => typedError<UsageDataStanding, string>(__TAURI_INVOKE("usage_data")),
 	/**
-	 *  Keeps the person's answer about Usage data. A no deletes the ID and everything waiting; a yes
-	 *  is refused by a build that has nobody to send it to. The window's alone.
+	 *  Keeps the person's answer about Usage data. A yes is refused by a build that has nobody to send
+	 *  it to. A no deletes everything of Usage data but what stops a repeat, and answers every ID it
+	 *  deleted: kept nowhere, so this is the one time the window can offer them for Delete my data. It
+	 *  answers them also where the sent list would not go, and says so. The window's alone.
 	 */
-	answerUsageData: (yes: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
+	answerUsageData: (yes: boolean) => typedError<UsageDataDeleted, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -24890,6 +24892,14 @@ export type UsageDataAnswer = {
 	day: string,
 	/**  The company, the recipient and the notice's version, or none where this build had none. */
 	terms: UsageDataTerms | null,
+};
+
+/**  What a no deleted. A yes deletes nothing: an empty list, and no error. */
+export type UsageDataDeleted = {
+	/**  Every ID, oldest first. Kept nowhere, so this is the one time they are told. */
+	ids: string[],
+	/**  Why the list of what was sent is still on the disk, or none where it is gone too. */
+	sent_list_left: string | null,
 };
 
 /**  What came of a send. */
