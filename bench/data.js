@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798523389613,
+  "lastUpdate": 1798524690555,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91434,6 +91434,48 @@ window.BENCHMARK_DATA = {
             "value": 101.60789700000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.040, 101.250, 101.608, 101.931, 102.154 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a1e4e1902ab4dc3cccc44ed1263c5fadd9b057ed",
+          "message": "C1-07b: A carried merge has its line in the enforcement log before it is sent (#10657) (#10924)\n\n* Tests: a carried merge has its line in the enforcement log before it is sent (#10657)\n\nRed on purpose: the line, its fields, the hold where it cannot be written, and the log page's row come next.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZGDEB7F5YETA7A3GYA6Z1T\nPurlis-Persona: steward\n\n* A carried merge has its line in the enforcement log before it is sent, or it is held (#10657)\n\nThe line names the request, the commit and the chat that vouched, under log and off alike. A log that is full or cannot be written holds the merge for the person. The window's log page lists and counts carried merges.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZGDEB7F5YETA7A3GYA6Z1T\nPurlis-Persona: steward\n\n* Stories: the pictures of the carried merges in the enforcement log (#10657)\n\nDrawn by the pull request's own stories run, both engines.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZGDEB7F5YETA7A3GYA6Z1T\nPurlis-Persona: steward\n\n* Guard oracle: draw the whole public list on this head (#10657)\n\nThe marker alone; the next commit removes it.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZGDEB7F5YETA7A3GYA6Z1T\nPurlis-Persona: steward\n\n* Guard oracle: remove the whole-list marker (#10657)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZGDEB7F5YETA7A3GYA6Z1T\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T04:53:51Z",
+          "tree_id": "6a4e174e528e5933df9ed3247d9f4a960072f4a5",
+          "url": "https://github.com/purlis/purlis/commit/a1e4e1902ab4dc3cccc44ed1263c5fadd9b057ed"
+        },
+        "date": 1798524667033,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7126950000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.673, 0.683, 0.713, 0.713, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.664493999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.319, 16.595, 16.664, 16.881, 16.909 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.683944,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.049, 101.260, 101.684, 101.720, 102.517 ms"
           }
         ]
       }
