@@ -459,6 +459,13 @@ mod tests {
             read(Kind::GitHub, invalid),
             MergeEnding::Refused("No x".into())
         );
+        // An error about a field of the payload comes after the merge: it says nothing of it.
+        let deeper = r#"{"data":{"m":null},"errors":[{"type":"FORBIDDEN",
+            "path":["m","pullRequest","title"],"message":"x"}]}"#;
+        assert_eq!(read(Kind::GitHub, deeper), MergeEnding::NoAnswer);
+        let itself = r#"{"data":{"m":null},"errors":[{"type":"FORBIDDEN","path":["m"],
+            "message":"x"}]}"#;
+        assert_eq!(read(Kind::GitHub, itself), MergeEnding::Refused("x".into()));
         let gitlab = r#"{"data":{"m":{"errors":["Not open"],"mergeRequest":null}}}"#;
         assert_eq!(
             read(Kind::GitLab, gitlab),

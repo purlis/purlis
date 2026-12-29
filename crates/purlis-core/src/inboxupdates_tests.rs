@@ -95,6 +95,19 @@ fn it_survives_a_new_store_on_the_same_data_home_as_a_relaunch_does() {
     assert_eq!(keys(&again.read(&root, NOW + HOUR)), ["resumed:4"]);
 }
 
+/// #10664: asked before every merge that goes without the person, so it writes over nothing.
+#[test]
+fn asking_whether_an_update_can_be_kept_leaves_what_cannot_be_read_as_it_is() {
+    let (_dir, root, store) = project();
+    let file = store.file(&root);
+    for unread in ["not JSON".to_owned(), "x".repeat(MOST_BYTES as usize + 1)] {
+        std::fs::create_dir_all(file.parent().expect("its folder")).expect("its folder");
+        std::fs::write(&file, &unread).expect("a file");
+        let _ = store.can_note(&root, NOW);
+        assert!(std::fs::read_to_string(&file).expect("the file") == unread);
+    }
+}
+
 #[test]
 fn an_update_is_kept_for_a_day_and_no_longer() {
     let (_dir, root, store) = project();

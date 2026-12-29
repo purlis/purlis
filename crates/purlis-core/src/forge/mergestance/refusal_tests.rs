@@ -169,3 +169,12 @@ pub(super) fn sent_by_its_owner(
         },
     )
 }
+
+/// #10664: a route nobody gave a teller tells nobody, so it carries no merge.
+#[test]
+fn a_route_with_nobody_to_tell_the_person_carries_no_merge() {
+    let (root, _home) = app_plane("[policy]\nguards.merge = \"off\"\n");
+    press(root.path());
+    let stance = PolicyMergeStance::for_chat(root.path(), ChatFloors::fixed(None));
+    assert!(!own_head_is_carried(stance));
+}

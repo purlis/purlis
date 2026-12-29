@@ -26,7 +26,7 @@ mod ended_unwatched;
 /// The lineage root a Resume and a Reopen carry (#10640).
 mod lineage_roots;
 
-const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
+pub(super) const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
     columns: 80,
     rows: 24,
 };

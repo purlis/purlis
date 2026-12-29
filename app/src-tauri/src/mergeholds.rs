@@ -739,6 +739,13 @@ impl MergeHolds {
         watched_once(held);
     }
 
+    /// The watch looks once, as every [`WATCH_EVERY`], for a test that drives the app's own project
+    /// over a fake forge.
+    #[cfg(test)]
+    pub(crate) fn watch_round_in_a_test(held: &Held) {
+        watched_once(held);
+    }
+
     /// The folder of the app's records of pushes and vouches.
     #[cfg(not(test))]
     fn records_in(&self) -> Option<PathBuf> {

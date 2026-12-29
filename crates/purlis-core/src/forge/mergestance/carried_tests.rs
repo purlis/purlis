@@ -164,6 +164,39 @@ fn no_other_line_takes_the_room_of_an_ending_that_has_not_come() {
     assert!(held(again.path()).contains("enforcement log is full"));
 }
 
+/// #10664: a queued merge's line ends twice, and its room is kept until the last.
+#[test]
+fn a_queued_merges_line_ends_again_when_it_leaves_the_queue() {
+    use crate::enforcement::{MOST_LINES, NotLogged, read_log, write_carried, write_ending};
+    let head = "1".repeat(40);
+    let merge = CarriedMerge {
+        repo: "github.com/acme/app",
+        request: 7,
+        head: &head,
+        voucher: None,
+    };
+    for last in ["merged", "left the queue"] {
+        let root = tempfile::tempdir().expect("a project");
+        let root = root.path();
+        a_log_of(root, MOST_LINES - 3);
+        write_carried(root, "chat-1", &merge).expect("its line");
+        write_ending(root, "chat-1", &merge, "queued").expect("its place in the queue");
+        enforcement::write_line(root, "chat-1", Family::Asks, "host-ask", None);
+        assert_eq!(on_disk(root).lines().count(), MOST_LINES - 1, "its room");
+        write_ending(root, "chat-1", &merge, last).expect("its last ending");
+        let endings: Vec<_> = read_log(root, "chat-1")
+            .into_iter()
+            .filter_map(|line| line.ending)
+            .collect();
+        assert_eq!(endings, [last]);
+        assert_eq!(
+            write_ending(root, "chat-1", &merge, last),
+            Err(NotLogged::Full),
+            "it ends once"
+        );
+    }
+}
+
 /// A teller that can tell of a merge or not, and keeps what it told or not.
 struct Tells {
     can: bool,

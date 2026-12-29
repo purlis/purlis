@@ -54,6 +54,9 @@ use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
 use crate::forgewiring::over_a_fake::{Folders, OverAFake};
 use crate::mergeholds::journey::OverTheFake;
 
+/// A merge carried without the person always gets its ending (#10664).
+mod completion;
+
 /// The Updates the app kept, oldest first.
 type Updates = Arc<Mutex<Vec<Update>>>;
 
@@ -446,22 +449,26 @@ impl Lineage {
     /// **The app quits and is launched again**: its chats end, the next window opens the project
     /// and puts each back under the number it had, on a run and a route of its own.
     fn restarts(self) -> Self {
+        let over = Arc::clone(&self.over) as Arc<_>;
+        self.restarts_asking(over)
+    }
+
+    /// [`Self::restarts`], the next launch asking the forge through `over`.
+    fn restarts_asking(self, over: Arc<dyn purlis_core::forge::transport::Transport>) -> Self {
         let at_quit = across_restart::quits(&self.held);
         self.held.chats().end_all();
         let host = Pretend::default();
         let planes = a_window(&host, &self.updates, &self.dir.path().join("queued"));
         self.sinks.window_is(&planes);
-        let (id, held, _) = across_restart::reopens(
-            &self.plane,
-            (self.host, self.planes, self.held),
-            &planes,
-            Ok(at_quit),
-            Choice::ReopenAll,
-        );
-        held.merge_holds()
-            .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        let quit = (self.host, self.planes, self.held);
+        bounded("the app that quit, closing its project", move || drop(quit));
+        let id = planes.open(&self.plane.root);
+        let held = planes.held(&id).expect("held");
+        // Before its chats are put back, since the launch reads the forge once they are.
+        held.merge_holds().forge_over_for_a_test(over);
         held.merge_holds()
             .records_in_for_a_test(&self.dir.path().join("config"));
+        held.reopen(across_restart::A_SIZE, Ok(at_quit), Choice::ReopenAll);
         Self {
             host,
             held,
