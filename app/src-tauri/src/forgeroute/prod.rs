@@ -527,8 +527,8 @@ impl<'a> Judged<'a> {
 
     /// **Whether every record says the person started `chat`** (#10661), so that no chat is above
     /// it: it is open, it came from no other chat by a dispatch, a Resume or a Reopen, no dispatch
-    /// names it, and its lineage root is its own id. **Any record that does not read is a no**: only
-    /// then is the person asked of a merge nobody vouched for.
+    /// names it, and its lineage root is its own id. **Any record that does not read is a no.** Only
+    /// a yes has the person asked of a merge nobody vouched for.
     fn the_person_started(&self, chat: &str) -> bool {
         let came_from_none = self.open(chat).is_some_and(|one| {
             one.from.is_none()

@@ -694,6 +694,16 @@ fn head_at(sha: &str) -> HeadToMerge<'_> {
 }
 
 impl World {
+    /// The project's record of open chats, as the app writes it behind the window, names `chats`.
+    fn on_disk(&self, chats: Vec<Chat>) {
+        let record = reopen::Record {
+            chats,
+            dealt: 40,
+            ..Default::default()
+        };
+        reopen::write(&self.project, &record).expect("the record of open chats");
+    }
+
     /// What the vouches come to at a merge of `head` the steward sends now, with the chats the
     /// window has open.
     fn at_a_merge_of(&self, head: &HeadToMerge<'_>) -> Vouched {
@@ -814,15 +824,7 @@ fn a_not_ready_stands_once_its_chat_has_closed_whatever_another_said_before_or_a
 fn a_ready_counts_by_the_chats_the_window_has_open_whatever_the_record_on_disk_says() {
     let mut world = World::with_a_task(vec![mine(ANOTHER)]);
     world.said(STEWARD, Verdict::Ready);
-    let on_disk = |world: &World, chats: Vec<Chat>| {
-        let record = reopen::Record {
-            chats,
-            dealt: 40,
-            ..Default::default()
-        };
-        reopen::write(&world.project, &record).expect("the record of open chats");
-    };
-    on_disk(&world, Vec::new());
+    world.on_disk(Vec::new());
     world.open[0].pid = Some(1);
     assert_eq!(world.at_the_merge(), ready(STEWARD), "running");
     world.open[0].hibernated = Some(Hibernation {
@@ -834,10 +836,10 @@ fn a_ready_counts_by_the_chats_the_window_has_open_whatever_the_record_on_disk_s
     world.open[0].pid = None;
     assert_eq!(world.at_the_merge(), ready(STEWARD), "waiting to start");
 
-    on_disk(&world, world.open.clone());
-    world.open.clear();
+    world.on_disk(world.open.clone());
+    let open = std::mem::take(&mut world.open);
     assert_eq!(world.at_the_merge(), Vouched::Nobody, "open on disk alone");
-    world.open.push(mine(ANOTHER));
+    world.open = open;
     world.said(ANOTHER, Verdict::NotReady);
     world.open.clear();
     assert_eq!(
@@ -921,6 +923,8 @@ fn a_copied_projects_chat_never_vouches_for_the_head_its_original_pushed() {
         earlier: vec![9],
         ..mine(STEWARD)
     });
+    // By which the copy is told from the project itself moved.
+    world.on_disk(world.open.clone());
 
     let mut copy = World::new(Vec::new());
     std::fs::write(copy.project.join("charter.toml"), toml).expect("its stored id");
