@@ -58,7 +58,8 @@ export function State({ of, label, children }: { of: string; label: string; chil
   const s = useSettings();
   const work = s.work[of];
   const says = work?.shown ? <><Shape state="working" alone />{work.long ? "Still saving" : "Saving"}</>
-    : s.undo?.id === of ? <Stays of={of}><Button size="sm" variant="ghost" onPress={takeBack} aria-label={`Undo: ${label}`}>Undo</Button></Stays>
+    // An Allow has Take back in its place, which is the same way back and stays.
+    : s.undo?.id === of && of !== "expects" && of !== "devops" ? <Stays of={of}><Button size="sm" variant="ghost" onPress={takeBack} aria-label={`Undo: ${label}`}>Undo</Button></Stays>
     : s.told?.id === of ? s.told.says
     : s.refused[of] !== undefined ? <span className="r2-strong">Not saved</span>
     : children;

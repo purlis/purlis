@@ -102,7 +102,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
     <header className="sf-head r2-head">
       <div className="r2-title">
         <span className="sf-list-button"><IconButton variant="ghost" aria-label="Pages of Settings" icon={<PanelLeft aria-hidden="true" />} onPress={onList} /></span>
-        {more.back && <IconButton variant="ghost" aria-label="All pools" icon={<ChevronLeft aria-hidden="true" />} onPress={() => { put({ inPool: false }); setTimeout(() => document.querySelector<HTMLElement>('.r2-pools [role="row"][aria-current], .r2-pools [role="row"]')?.focus(), 60); }} />}
+        {more.back && <IconButton variant="ghost" aria-label="All pools" icon={<ChevronLeft aria-hidden="true" />} onPress={() => { put({ inPool: false }); setTimeout(() => [...document.querySelectorAll<HTMLElement>('.r2-pools [role="row"]')].find((row) => row.textContent?.startsWith(s.pool))?.focus(), 60); }} />}
         <div><h1 className="calm-title" tabIndex={-1}>{title}</h1><p>{under}</p></div>
         {more.menu && <More label={`More for ${title}`} groups={[{ rows: [
           { id: "toml", says: "Edit as TOML", act: () => put({ said: "Editing as TOML is not drawn here" }) },
@@ -121,8 +121,8 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
       <div className="r2-in" data-beside={!one || undefined}>
         {!one && <div className="r2-beside"><p className="calm-heading">Pools</p><PoolList /><AddPool /></div>}
         <div className="r2-main">
-          <PageTabs label={`Pool ${pool.name}`} tabs={tabs} selected={tab} onSelect={(to) => put({ tab: to })}>{() => <Sheets sheets={poolSheets(s, pool.name, tab)} />}</PageTabs>
           {head(pool.name, pool.where, { back: one })}
+          <PageTabs label={`Pool ${pool.name}`} tabs={tabs} selected={tab} onSelect={(to) => put({ tab: to })}>{() => <Sheets sheets={poolSheets(s, pool.name, tab)} />}</PageTabs>
         </div>
       </div>
     );
@@ -166,26 +166,31 @@ function Results({ head }: { head: (title: string, under: string) => React.React
     if (place.under) put({ pool: place.under.pool, tab: place.under.tab, inPool: true });
     goTo(place.page.id, place.ids[0]);
   };
+  // In the order of the list beside it, whichever kind of page each is.
+  const order = (id: string) => LISTED.findIndex((one) => one.id === id);
+  const drawn = [
+    ...[...by.entries()].map(([at, some]) => [order(some[0].page.id), (
+          <section key={at} className="sf-group" aria-label={some[0].page.label}>
+            <div className="sf-group-head sf-on-page">
+              <h2 className="calm-heading">{some[0].page.label}</h2><p className="sf-help">{some[0].under?.says ?? LEVEL_SAYS[some[0].page.level].whose}</p>
+              <Button size="sm" variant="ghost" aria-label={`Go to page: ${some[0].page.label}${some[0].under ? `, ${some[0].under.says}` : ""}`} onPress={() => to(some[0])}>Go to page</Button>
+            </div>
+            <SheetIn sheet={{ title: "", rows: some.flatMap((one) => one.sheet.rows) }} only={some.flatMap((one) => one.ids)} />
+          </section>
+        )] as const),
+    ...others.map((one) => [order(one.id), (
+          <section key={one.id} className="sf-group" aria-label={one.label}>
+            <div className="sf-group-head sf-on-page"><h2 className="calm-heading">{one.label}</h2><p className="sf-help">{LEVEL_SAYS[one.level].whose}</p><Button size="sm" variant="ghost" aria-label={`Go to page: ${one.label}, ${LEVEL_SAYS[one.level].whose}`} onPress={() => goTo(one.id)}>Go to page</Button></div>
+            <Names other={one} />
+          </section>
+        )] as const),
+  ].sort((one, other) => one[0] - other[0]);
   return (
     <div className="r2-in">
       <div className="r2-main">
         {head(n === 1 ? "1 setting" : `${n} settings`, s.setHere ? `Set here, and not left to its default${words ? `, with “${words}” in its words` : ""}` : `With “${words}” in its words, or on a page of that name`)}
         {n === 0 && <div className="sf-empty"><p>{words ? `No setting has “${words}” in its words${s.setHere ? " and is set here" : ""}.` : "Nothing is set here."}</p><Button onPress={() => { put({ words: "", setHere: false }); lost(); }}>Clear</Button></div>}
-        {[...by.entries()].map(([at, some]) => (
-          <section key={at} className="sf-group" aria-label={some[0].page.label}>
-            <div className="sf-group-head sf-on-page">
-              <h2 className="calm-heading">{some[0].page.label}</h2><p className="sf-help">{some[0].under?.says ?? LEVEL_SAYS[some[0].page.level].whose}</p>
-              <Button size="sm" variant="ghost" aria-label={`Go to ${some[0].page.label}${some[0].under ? `, ${some[0].under.says}` : ""}`} onPress={() => to(some[0])}>Go to page</Button>
-            </div>
-            <SheetIn sheet={{ title: "", rows: some.flatMap((one) => one.sheet.rows) }} only={some.flatMap((one) => one.ids)} />
-          </section>
-        ))}
-        {others.map((one) => (
-          <section key={one.id} className="sf-group" aria-label={one.label}>
-            <div className="sf-group-head sf-on-page"><h2 className="calm-heading">{one.label}</h2><p className="sf-help">{LEVEL_SAYS[one.level].whose}</p><Button size="sm" variant="ghost" aria-label={`Go to ${one.label}, ${LEVEL_SAYS[one.level].whose}`} onPress={() => goTo(one.id)}>Go to page</Button></div>
-            <Names other={one} />
-          </section>
-        ))}
+        {drawn.map(([, one]) => one)}
       </div>
     </div>
   );
@@ -202,6 +207,7 @@ function PoolList() {
         return (
           <ListRow key={pool.name} id={pool.name} data-two="" textValue={`${pool.name}, ${need.says}`} current={!one && s.pool === pool.name ? "true" : undefined} onAction={() => { put({ pool: pool.name, tab: "overview", inPool: true }); if (one) lost(); }}>
             <RowLabel><span className="r2-two"><span>{pool.name}</span><small data-needs={need.needs || undefined}>{need.says}</small></span></RowLabel>
+            {one && <RowTrail>{pool.where}</RowTrail>}
           </ListRow>
         );
       })}
@@ -241,7 +247,7 @@ function Pages({ onPick }: { onPick: (id: string) => void }) {
     const waits = waitsOn(s, one.id);
     const wrong = refused.has(one.id);
     return (
-      <ListRow key={one.id} id={one.id} textValue={`${one.label}${wrong ? ", a value was not saved" : ""}${waits ? ", needs you" : ""}`} current={s.page === one.id && !finding ? "true" : undefined} onAction={() => onPick(one.id)} data-sub={one.sub || undefined}>
+      <ListRow key={one.id} id={one.id} textValue={`${one.label}${wrong ? ", a value was not saved" : ""}${waits ? ", needs you" : ""}`} current={s.page === one.id && !finding ? "true" : undefined} onAction={() => onPick(one.id)} data-sub={(one.sub && !finding) || undefined}>
         <RowLabel>{one.label}</RowLabel>
         {(waits || wrong || hits.has(one.id)) && <RowTrail>{wrong ? <span className="r2-strong">Not saved</span> : finding ? hits.get(one.id) : null}{waits && <Shape state="needs" alone />}</RowTrail>}
       </ListRow>

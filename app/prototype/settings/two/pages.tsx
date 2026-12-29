@@ -1,7 +1,7 @@
 // PROTOTYPE (#10906), throwaway: never merged. Round two's pages as one list of sheets and rows. The
 // search reads the same list, so a row that can be drawn can be found, of whatever kind it is.
 import { useState, type ReactNode } from "react";
-import { Lock, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button, IconButton } from "../../../src/ui/button/Button";
 import { TextField } from "../../../src/ui/field/Field";
 import { Select } from "../../../src/ui/select/Select";
@@ -41,16 +41,16 @@ const OWN: Record<string, (s: S) => RowDef[]> = {
   hosts: (s) => [{ id: "hosts", words: `The project's own hosts name port network ${s.hosts.join(" ")}`, set: () => s.hosts.length > 0, draw: () => <Hosts /> }],
   limits: () => [
     { id: "limits-for", words: "In force for whom project workspace persona chat", draw: () => <ForWhom /> },
-    ...LIMITS.map((one): RowDef => ({ id: `limits-${one.word}`, words: `${one.label} ${one.help} dispatch.limits.${one.word} ${one.ceiling ? "policy" : ""}`, set: (all) => levelsOf(all, one.word).length > 0, draw: () => <LimitRow limit={one} /> })),
+    ...LIMITS.map((one): RowDef => ({ id: `limits-${one.word}`, words: `${one.label} ${one.help} dispatch.limits.${one.word} ${one.ceiling ? `At most ${one.ceiling}. Locked by policy, set by ${BY}.` : ""}`, set: (all) => levelsOf(all, one.word).length > 0, draw: () => <LimitRow limit={one} /> })),
   ],
   grants: (s) => s.grants.filter((one) => !one.gone || s.undo?.id === `grants:${one.id}`).map((one): RowDef => ({ id: `grants:${one.id}`, table: "grants", words: `${one.from} may dispatch to ${one.to} ${one.where} ${comes(one)} grant`, set: () => true, draw: () => null })),
   profiles: () => [["devops", "claude"], ["writer", "claude or evenings"]].map(([who, on]): RowDef => ({ id: `profiles:${who}`, words: `${who} harness profiles starts on ${on}`, set: () => true, draw: () => <Row id={`profiles:${who}`} name={who} help={`A chat dispatched to ${who} starts on ${on}, or not at all.`}><span className="sf-said">{on}</span></Row> })),
-  locks: () => LIMITS.filter((one) => one.ceiling).map((one): RowDef => ({ id: `locks:${one.word}`, words: `${one.label} at most ${one.ceiling} policy lock`, draw: () => <Row id={`locks:${one.word}`} name={one.label} help={`At most ${one.ceiling}, whatever is set here. Locked by policy, set by ${BY}.`}><span className="sf-said"><Lock aria-hidden="true" />At most {one.ceiling}</span></Row> })),
   why: () => WHY.map((one): RowDef => ({ id: `why:${one.title}`, words: `${one.title} write ${one.rows.flat().join(" ")}`, draw: () => <Written title={one.title} rows={one.rows} /> })),
 };
 const drawn = PAGES.map((page): Page2 => ({
   id: page.id, label: page.label, level: page.level,
-  sheets: (s) => page.sections.map((one) => ({
+  // Every ceiling is on its own limit's row, so a list of them again says nothing.
+  sheets: (s) => page.sections.filter((one) => !one.blocks.some((block) => block.kind === "locks")).map((one) => ({
     title: one.title, says: one.says,
     rows: one.blocks.flatMap((block) => (block.kind === "setting" ? [setting(block.id)] : OWN[block.kind](s))),
     foot: one.blocks.some((block) => block.kind === "grants") ? () => <AddGrant /> : undefined,

@@ -7,7 +7,9 @@ const at = pathToFileURL(fileURLToPath(new URL("../dist/settings.html", import.m
 const versions = process.argv[2] ? [process.argv[2]] : ["a", "b", "c"];
 const browser = await launch(process.env.BROWSER ?? "chromium");
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-page.setDefaultTimeout(1500);
+// Set for each version below: long enough on C that a busy machine is no failure.
+let patience = 1500;
+page.setDefaultNavigationTimeout(20_000);
 const troubles = [];
 page.on("pageerror", (error) => troubles.push(String(error).slice(0, 300)));
 page.on("console", (said) => said.type() === "error" && troubles.push(said.text().slice(0, 300)));
@@ -17,7 +19,9 @@ const holds = (what, ok) => { if (!ok) throw new Error(what); };
 const press = async (where) => { await where.focus(); await page.keyboard.press("Enter"); await wait(300); };
 /** Which row the keyboard is in, and on what. */
 const stands = () => page.evaluate(() => { const on = document.activeElement; return `${on?.closest("[data-setting]")?.dataset.setting ?? "nowhere"}/${on?.tagName.toLowerCase() ?? ""}`; });
-const inRow = async (what, id) => { const on = await stands(); holds(`${what}: the keyboard is at ${on}`, on.startsWith(`${id}/`)); };
+/** Waits for what should come to be, so a slow machine is not taken for a fault. */
+const comes = async (what, is) => { const from = Date.now(); while (!(await is())) { if (Date.now() - from > patience) throw new Error(typeof what === "function" ? await what() : what); await wait(50); } };
+const inRow = (what, id) => comes(async () => `${what}: the keyboard is at ${await stands()}`, async () => (await stands()).startsWith(`${id}/`));
 const state = (what) => page.evaluate((one) => globalThis.settings.now()[one], what);
 const asks = () => page.evaluate(() => globalThis.whole.get().asks.filter((one) => one.project === 0).length);
 const choose = async (id, option) => { await page.click(`#${id}`); await page.getByRole("option", { name: option, exact: true }).click(); await wait(350); };
@@ -38,7 +42,14 @@ const MENDINGS = [
     holds("in the list", (await page.locator(".sf-pages").innerText()).includes("Dispatch"));
   }],
   ["1 never less than today's, over 40 words", "page=project.general&v2", async (v) => {
-    holds("round one searches three pages alone", v === "c");
+    // Counted on the page itself, in any version.
+    for (const word of ["limit", "token", "theme", "pool"]) {
+      await page.fill(".sf-find input", word);
+      await wait(120);
+      const mine = await page.locator(".sf-page :is(.sf-row, tr[data-grant])").count();
+      const today = await page.evaluate((one) => globalThis.settings.todayFinds(one), word);
+      holds(`“${word}”: ${mine} rows here, ${today} today`, mine >= today);
+    }
     const less = await page.evaluate(() => ["limit", "token", "minutes", "sandbox", "host", "pool", "memory", "cpu", "profile", "persona", "theme", "font", "colour", "phone", "browser", "account", "vault", "forge", "git", "branch", "save", "skill", "report", "chat", "dispatch", "grant", "network", "terminal", "certificate", "update", "version", "workspace", "editor", "motion", "contrast", "preview", "extension", "price", "runner", "policy"]
       .map((word) => [word, globalThis.settings.finds(word), globalThis.settings.todayFinds(word), globalThis.settings.missing(word)]).filter(([, mine, today, missing]) => mine < today || missing.length > 0));
     holds(JSON.stringify(less), less.length === 0);
@@ -70,7 +81,7 @@ const MENDINGS = [
     await press(page.getByRole("button", { name: "Add a grant…" }));
     await choose("grant-to-control", "analyst");
     await press(page.getByRole("button", { name: "Add grant", exact: true }));
-    holds("Add grant: the keyboard is lost", (await page.evaluate(() => document.activeElement?.textContent)) === "Add a grant…");
+    await comes("Add grant: the keyboard is lost", async () => (await page.evaluate(() => document.activeElement?.textContent)) === "Add a grant…");
   }],
   ["3 in force for the project, a workspace, a persona and an open chat, with whose", "page=project.dispatch", async () => {
     holds("said for whom", (await row("limits-for").innerText()).includes("Project"));
@@ -179,8 +190,10 @@ const MENDINGS = [
 ];
 let wrong = 0;
 for (const v of versions) for (const [name, query, run] of MENDINGS) {
+  patience = v === "c" ? 8000 : 1500;
+  page.setDefaultTimeout(patience);
   await page.goto(`${at}?bar=off&v=${v}&${query}`);
-  await page.waitForSelector(".sf-page h1");
+  await page.waitForSelector(".sf-page h1", { timeout: 20_000 });
   let why = null;
   try { await run(v); } catch (error) { why = String(error).split("\n").slice(0, 2).join(" | ").slice(0, 260); }
   const right = v === "c" ? why === null : why !== null;

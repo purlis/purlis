@@ -14,7 +14,7 @@ import { Changed, Counted, forget, Row, stand, Typed } from "./rows";
 
 /** One ceiling more than A and B have, so a policy is seen to win over the project's own number. */
 export const LIMITS: readonly Limit[] = ALL.map((one) => (one.word === "minutes-per-task" ? { ...one, ceiling: 60 } : one));
-export const BY = "the platform team in policy.toml";
+export const BY = "the platform team";
 const said = (n: number | null) => (n === null ? "no cap" : n.toLocaleString("en-US"));
 const levelOf = (s: S, id: string): Level => s.limits.find((one) => one.id === id) ?? { id, scope: id.split(":")[0] as "workspace", name: id.split(":")[1], values: {} };
 const says = (level: Level) => (level.scope === "mine" ? "Me on this machine" : level.scope === "project" ? "Project" : level.name);
@@ -169,7 +169,7 @@ export function ForWhom() {
       help={chat ? `What holds for this chat, as ${chat.who} in ${chat.ws}, and whose number each is.`
         : kind === "project" ? "The project's own numbers, with every other number under the limit it changes. The most specific one wins."
         : kind === "mine" ? "Kept on this machine only, and can only lower a limit."
-        : `An empty box takes the value shown in it.`}
+        : kind === "persona" ? "An empty box takes the value shown in it, or the number of the chat's workspace where that has one." : "An empty box takes the value shown in it."}
     >
       <Select id="sf-limits-for-control" aria-labelledby="sf-limits-for" aria-describedby="sf-limits-for-help" className="sf-select" value={s.view} options={options} onValueChange={(view) => put({ view })} />
     </Row>

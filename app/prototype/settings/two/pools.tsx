@@ -6,10 +6,12 @@ import { Button } from "../../../src/ui/button/Button";
 import { Radio, RadioGroup } from "../../../src/ui/choice/Radio";
 import { AlertDialog } from "../../../src/ui/dialog/Dialog";
 import { Menu, MenuItem, MenuTrigger } from "../../../src/ui/menu/Menu";
+import { TextField } from "../../../src/ui/field/Field";
 import { MORE, settingOf, type Setting } from "../data";
+import { Why } from "../parts";
 import { isSet, now, put, save, SET_LATER, useSettings, valueOf, type S } from "../state";
 import type { RowDef, Sheet } from "./pages";
-import { Row, SettingRow, stand, Stays } from "./rows";
+import { forget, Row, SettingRow, stand, Stays } from "./rows";
 
 export type PoolTab = { id: string; label: string; count?: number; countSaid?: string };
 export type Pool = { name: string; where: string; machine?: string; cluster?: boolean; tabs: PoolTab[]; profiles: { name: string; harness: string; signed: boolean }[]; newer?: boolean; older?: { runner: string; holds: string[] } };
@@ -204,13 +206,23 @@ function Kind({ pool }: { pool: Pool }) {
   const is = String(s.set[id] ?? (pool.name === "build-box" ? "dev_lane" : "runner"));
   const [picked, pick] = useState(is);
   const work = s.work[id] !== undefined;
+  const image = key(pool.name, "image");
   return (
     <Row
       id={id} name="What it runs" help={picked === is ? undefined : "New chats start on a new runner. Chats running now finish on the old one."}
-      across={<RadioGroup aria-labelledby={`sf-${id}`} value={picked} isDisabled={work} onChange={pick}>{Object.entries(RUNS).map(([value, [says, , more]]) => <Radio key={value} value={value} description={more}>{says}</Radio>)}</RadioGroup>}
+      across={<>
+        <RadioGroup aria-labelledby={`sf-${id}`} value={picked} isDisabled={work} onChange={pick}>{Object.entries(RUNS).map(([value, [says, , more]]) => <Radio key={value} value={value} description={more}>{says}</Radio>)}</RadioGroup>
+        {picked === "team" && (
+          <div className="r2-image">
+            <label htmlFor={`${id}-image`}>Image, by digest</label>
+            <TextField id={`${id}-image`} aria-describedby={`${id}-image-why`} placeholder="registry.example.com/team/runner@sha256:…" value={s.typed[image] ?? ""} isInvalid={s.refused[image] !== undefined} onChange={(words) => put((was) => ({ typed: { ...was.typed, [image]: words }, refused: Object.fromEntries(Object.entries(was.refused).filter(([each]) => each !== image)) }))} />
+            <Why id={`${id}-image-why`} for={image} />
+          </div>
+        )}
+      </>}
     >
       {picked === is ? null : (
-        <Stays of={id}><div className="r2-pair"><Button variant="primary" pending={work} pendingSays="Changing" onPress={() => void save({ id, now: (all) => ({ set: { ...all.set, [id]: picked } }), was: {}, says: "Runner changed", undoable: false }).then((ok) => ok || pick(is))}>Change runner</Button><Button onPress={() => pick(is)}>Put back</Button></div></Stays>
+        <Stays of={id}><div className="r2-pair"><Button variant="primary" pending={work} pendingSays="Changing" onPress={() => void (picked === "team" && !/@sha256:[0-9a-f]{8,}$/.test(s.typed[image] ?? "") ? save({ id: image, now: {}, was: {}, says: "", refusal: "Name the image by its digest, as registry.example.com/team/runner@sha256: and its sum." }) : save({ id, now: (all) => ({ set: { ...all.set, [id]: picked } }), was: {}, says: "Runner changed", undoable: false }).then((ok) => ok || pick(is)))}>Change runner</Button><Button onPress={() => { pick(is); forget(image); }}>Put back</Button></div></Stays>
       )}
     </Row>
   );
@@ -269,7 +281,7 @@ function Profile({ pool, name, harness }: { pool: Pool; name: string; harness: s
         <div className="r2-signin" role="group" aria-label={`Signing in ${name}`}>
           <p>{at === "browser" ? "Waiting for you in the browser. This goes on if you close Settings." : "Open the page and type this code there. It is good for 15 minutes."}</p>
           <p className="r2-code">QXRT-7MPL</p>
-          <div className="r2-pair"><Stays of={id}>{at === "opening" && <Button variant="primary" onPress={open}>Open the page</Button>}</Stays><Stays of={id}><Button onPress={() => to("out")}>Cancel</Button></Stays></div>
+          <div className="r2-pair">{at === "opening" && <Stays of={id}><Button variant="primary" onPress={open}>Open the page</Button></Stays>}<Stays of={id}><Button onPress={() => to("out")}>Cancel</Button></Stays></div>
         </div>
       ) : undefined}
     >

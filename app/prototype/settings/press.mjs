@@ -127,6 +127,23 @@ async function two() {
     await wait(300);
     holds(`back: ${await at()}`, /workbench/.test(await at()));
   });
+  await check(v, "at 700 the list of pages lies over the page, its head included", "page=project.general", async () => {
+    await page.locator(".sf-list-button button").click();
+    await wait(300);
+    const over = await page.evaluate(() => [...document.querySelectorAll(".sf-side :is(input, button, [role=row])")].filter((e) => e.checkVisibility()).filter((e) => { const r = e.getBoundingClientRect(); return !e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) && !document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest(".sf-side"); }).map((e) => e.getAttribute("aria-label") ?? e.textContent));
+    holds(`covered: ${over}`, over.length === 0);
+    await page.keyboard.press("Escape");
+    await wait(250);
+    holds("away, and Settings still open", (await page.locator(".sf-settings[data-list]").count()) === 0 && (await page.locator(".sf-settings").count()) === 1);
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await check(v, "with less motion asked for, nothing in it moves", "page=project.general", async () => {
+    await page.locator(".sf-list-button button").click();
+    await row("reports").evaluate((one) => one.querySelector('input[role="switch"], [role="switch"]').click());
+    const moving = await page.evaluate(async () => { const seen = new Set(); for (let n = 0; n < 20; n++) { await new Promise(requestAnimationFrame); for (const one of document.getAnimations()) if (one.effect.target?.closest(".sf-settings") && one.effect.getComputedTiming().duration > 1 && !one.effect.target.closest(".calm-shape")) seen.add(`${one.animationName ?? one.transitionProperty} on ${one.effect.target.className || one.effect.target.dataset.part}`); } return [...seen]; });
+    holds(moving.join("; "), moving.every((one) => /color|opacity|shadow/.test(one)));
+  });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   for (const tab of ["overview", "settings", "limits", "profiles", "older"])
     await check(v, `nothing is wider than the page at 700: a pool's ${tab}`, `${pools}&pool=build-box&tab=${tab}`, async () => {
       const over = await page.evaluate(() => { const s = document.querySelector(".sf-scroll"); const out = [...document.querySelectorAll(".sf-rows *")].filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > e.closest(".sf-rows").getBoundingClientRect().right + 1).map((e) => e.textContent.slice(0, 30)); return [s.scrollWidth - s.clientWidth, ...out]; });
