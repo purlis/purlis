@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798511402578,
+  "lastUpdate": 1798518888255,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91308,6 +91308,48 @@ window.BENCHMARK_DATA = {
             "value": 101.56301049999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.001, 101.041, 101.563, 101.710, 101.780 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b4d9cb1971b85adcba3e499711bcdde36d4e278d",
+          "message": "The title bar, cards and every Cancel show or wait for a press, and lint reads them (#10789) (#10920)\n\n* Failing tests: a press on a push Ask or a held merge shows at once that it was taken (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A button says its press is at work, and the Asks use it (#10789)\n\nButton and IconButton take pending, pendingSays and unavailable, on React\nAria's isPending; an onPress that returns a promise is pending by itself.\nHeld acts, Inbox asks and held merges mark only the button pressed, and\ntheir cards say how long it has run. purlis/button-at-work refuses the\nhand-set form, off in the files still to move.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The files still to move can only shrink, and a story starts with nothing announced (#10789)\n\nA ceiling keeps a new file from joining button-at-work's list. React Aria\nkeeps a pending button's announcement for 7 s, so the next story on the\npage held a label that names nothing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A working button keeps its own colours, and the Asks' pictures keep room for the work's words (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of a button at work, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* An older runner's Remove shows it is at work, as the rule asks (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of an older runner being removed, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A phone's new key shows its press at work, and the building guide names the rule (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A press in Settings shows its work, and only once it has lasted 150 ms (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool settings and a pressed Merge in WebKit, and the merge words' test waits for them (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool settings and a pressed Merge in Chromium (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A press on the phone, in Pool setup and in Skills shows its work, and a fast one flashes nothing (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Create the pool and Trust and add say what is under way (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* TEMPORARY: a story that never stands still says what moved (#10789), to be removed before landing\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* A story that ends on a press waits until the button shows its work, and the temporary probe is gone (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool setup tab and the phone, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of pool setup's steps, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pictures of the pool settings, in both engines (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pool setup's and Revert's presses show their work, and a failed call says why (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Every button in the window shows its press at work, and lint holds it (#10789)\n\nThe files still on the off list and those the wider rule found are moved, so the\nlist is gone. The rule reads a dialog's main and alternative too, which retires\nbusyMains.guard.test.ts.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Pool setup's pictures: Save at its word's width (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The other pictures: buttons at work keep their size (#10789)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The title bar, cards and every Cancel show or wait for a press, and lint reads them (#10789)\n\nStatusItem takes pending and unavailable, CardButton takes unavailable, and a dialog's\nCancel keeps the keyboard while it is off. The lint rule reads them, answers returned from a\nfunction, a call's arguments and a member's object, a handed-on disabled, and working words\non a one-word button. A refused vault value puts the keyboard back in its box, and Pool setup\nsays why a pick was not taken.\n\nA merge row says from the core whether its press queues or merges, not from the button's\nlabel. mergehold.rs: skips_checks is None also where the forge did not say.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* Set up signing's pictures: Try again keeps its hover after a refusal (#10789)\n\nThe pointer is still on the button, which no longer goes natively disabled while it works.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The guard oracle's whole list, for this run only (#10789)\n\nmergehold.rs is a path the oracle reads. The next commit removes this file.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n* The guard oracle's whole list is off again (#10789)\n\nIts run on the commit before this one read clean.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAW0B07S39XR0FQ6DJB87EZ1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T02:41:12Z",
+          "tree_id": "e5500f4b9e600044940df38493978021b9a7eec7",
+          "url": "https://github.com/purlis/purlis/commit/b4d9cb1971b85adcba3e499711bcdde36d4e278d"
+        },
+        "date": 1798518866208,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.564064,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.552, 0.564, 0.578, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.320287,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.261, 16.280, 16.320, 16.385, 16.456 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.6750875,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.230, 100.461, 102.675, 102.976, 103.051 ms"
           }
         ]
       }
