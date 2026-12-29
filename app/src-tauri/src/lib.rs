@@ -63,6 +63,7 @@ mod browserneedsyou;
 mod browserproof;
 mod browsers;
 mod buildslots;
+mod carriedmerges;
 mod changes;
 mod chatbrowsers;
 mod chatcard;
@@ -5850,6 +5851,7 @@ pub fn run() {
                     app.handle().clone(),
                     dispatched::keep_update,
                 ))
+                .asking_whether_updates_are_kept(std::sync::Arc::new(dispatched::can_keep_update))
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())

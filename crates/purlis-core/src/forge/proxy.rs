@@ -87,10 +87,10 @@ pub use held::{BranchAsk, Held, HeldSink};
 pub use merging::{MergeHeldBy, Merging};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
-    Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeldHeads,
-    HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef,
-    RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo, Unanswered,
-    WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
+    Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeadPusher,
+    HeldHeads, HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours, ObjectRepo,
+    PullHead, PullRef, RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo,
+    Unanswered, WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
     is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
@@ -105,6 +105,7 @@ use std::time::{Duration, Instant};
 
 use crate::enforcement::Mode;
 use crate::forge::createdbranches::CreatedBranch;
+use crate::forge::mergeending::{self, MergeEnding, SentAs};
 use crate::forge::{mergestance, pin};
 use crate::secrets::keyring::Secret;
 
@@ -318,6 +319,9 @@ pub struct Forwarded {
     /// Which forge's rules the request was decided under; `None` for a fetch the listener makes
     /// for itself (an LFS object). A redirect is followed by the rules of this one.
     pub kind: Option<Kind>,
+    /// What it came to as a merge: [`Merging::Carried`] for one that goes without the person,
+    /// whose answer is its ending ([`ForgeProxy::merge_answered`], #10662).
+    merging: Merging,
 }
 
 /// The credential a request was given, and what it was given for.
@@ -347,6 +351,7 @@ impl Forwarded {
             repo: String::new(),
             kind: None,
             given: None,
+            merging: Merging::NotAMerge,
         }
     }
 
@@ -371,6 +376,7 @@ impl Forwarded {
             repo: String::new(),
             kind: self.kind,
             given: None,
+            merging: Merging::NotAMerge,
         }
     }
 
@@ -395,6 +401,39 @@ impl Forwarded {
                 self.needles.push(zeroize::Zeroizing::new(needle.to_vec()));
             }
         }
+    }
+
+    /// Whether it is a merge that goes without the person.
+    pub(crate) fn is_carried_merge(&self) -> bool {
+        matches!(self.merging, Merging::Carried { .. })
+    }
+
+    /// **What the forge's answer says became of this merge** (#10662): its `status`, and its
+    /// `body` where that was read whole.
+    pub(crate) fn merge_ending(&self, status: u16, body: Option<&[u8]>) -> MergeEnding {
+        let Some(kind) = self.kind else {
+            return MergeEnding::NoAnswer;
+        };
+        let sent = match &self.class {
+            Class::GraphqlMutation(name) => match graphql::merge_act(kind, name) {
+                Some(act) => SentAs::Graphql(act),
+                None => return MergeEnding::NoAnswer,
+            },
+            _ => SentAs::Rest,
+        };
+        mergeending::read(kind, sent, status, body, |text| {
+            self.leak_needles().any(|needle| {
+                !needle.is_empty() && text.as_bytes().windows(needle.len()).any(|at| at == needle)
+            })
+        })
+    }
+
+    /// What the chat is told where the forge did not answer this merge.
+    pub(crate) fn no_answer_said(&self) -> Option<String> {
+        let Merging::Carried { request, head, .. } = &self.merging else {
+            return None;
+        };
+        Some(mergeending::no_answer_said(&self.repo, *request, head))
     }
 
     /// Whether this request and `other` carry the same credential: a retry that would send the
@@ -447,6 +486,7 @@ pub struct ForgeProxy {
     forge_rules: Option<ForgeRules>,
     /// Where a merge alone asks how its chat stands to the head it may delete (#10639).
     standing: Option<MergeStanding>,
+    pusher: Option<HeadPusher>,
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
@@ -503,6 +543,7 @@ impl ForgeProxy {
             held_names: None,
             forge_rules: None,
             standing: None,
+            pusher: None,
             dispatchable: None,
             ci_storage: None,
             refusals: None,
@@ -689,6 +730,13 @@ impl ForgeProxy {
         self
     }
 
+    /// Where a merge that is carried asks who pushed its head ([`HeadPusher`], #10662).
+    #[must_use]
+    pub fn with_pusher(mut self, pusher: HeadPusher) -> Self {
+        self.pusher = Some(pusher);
+        self
+    }
+
     /// Where each chat's policy lists the branches the record holds for it, asked when an
     /// advertisement is noted, so a recorded branch gone from the forge ends its record.
     #[must_use]
@@ -864,6 +912,9 @@ impl ForgeProxy {
         }
         if let Some(standing) = &self.standing {
             policy = policy.with_standing(standing.clone());
+        }
+        if let Some(pusher) = &self.pusher {
+            policy = policy.with_pusher(pusher.clone());
         }
         if let Some(held) = &self.held_names {
             policy = policy.with_held_names(held.clone());
@@ -1082,8 +1133,35 @@ impl ForgeProxy {
     /// to: a later request of the chat, or one beside it, never changes it. It is told to the chat
     /// only through [`Self::no_sign_in_said`].
     pub fn handle_told(&self, chat: &ChatId, inbound: &Inbound<'_>) -> (Outcome, Option<String>) {
+        self.told(chat, inbound, None)
+    }
+
+    /// [`Self::handle_told`] of a request that was sent as `refused` and that the forge answered
+    /// `401`. **A merge that is carried has its line already** (#10662), so this writes none.
+    pub(crate) fn handle_again(
+        &self,
+        chat: &ChatId,
+        inbound: &Inbound<'_>,
+        refused: &Forwarded,
+    ) -> (Outcome, Option<String>) {
+        self.told(chat, inbound, Some(&refused.merging))
+    }
+
+    /// **The forge answered the carried merge `sent`** (#10662), or did not: `ending` is told to
+    /// the person and written to the chat's log ([`MergeStance::answered`]).
+    pub(crate) fn merge_answered(&self, chat: &ChatId, sent: &Forwarded, ending: &MergeEnding) {
+        self.merges
+            .answered(chat.as_str(), &sent.host, &sent.repo, &sent.merging, ending);
+    }
+
+    fn told(
+        &self,
+        chat: &ChatId,
+        inbound: &Inbound<'_>,
+        sent_as: Option<&Merging>,
+    ) -> (Outcome, Option<String>) {
         let mut none_said = None;
-        let outcome = self.decide(chat, inbound, &mut none_said);
+        let outcome = self.decide(chat, inbound, sent_as, &mut none_said);
         let told = match outcome {
             Outcome::Refused(Refusal::NoCredential) => none_said,
             _ => None,
@@ -1095,6 +1173,7 @@ impl ForgeProxy {
         &self,
         chat: &ChatId,
         inbound: &Inbound<'_>,
+        sent_as: Option<&Merging>,
         none_said: &mut Option<String>,
     ) -> Outcome {
         let policy = self
@@ -1205,6 +1284,7 @@ impl ForgeProxy {
                 repo: allowed.repo,
                 kind: Some(allowed.kind),
                 given: None,
+                merging: Merging::NotAMerge,
             });
         }
         let request = |repo_id: Option<u64>, repo: &str| CredentialRequest {
@@ -1272,10 +1352,15 @@ impl ForgeProxy {
         else {
             return self.refuse(chat, inbound, Some(&allowed), Refusal::NoCredential);
         };
+        // A merge sent again is the merge its line names, or it is not sent.
+        if sent_as.is_some_and(|sent_as| *sent_as != merging) {
+            return self.refuse(chat, inbound, Some(&allowed), Refusal::CredentialRenewing);
+        }
         // One quiet line for a merge let through, once the credential is in and before it is sent.
         // **A merge that is carried goes only with its line** (#10657), under `off` too.
         let carried = matches!(merging, Merging::Carried { .. });
         if (carried || logged_merge)
+            && sent_as.is_none()
             && let Err(why) =
                 self.merges
                     .forwarded(chat.as_str(), &allowed.host, &allowed.repo, &merging)
@@ -1302,6 +1387,7 @@ impl ForgeProxy {
                 asked: credential_asked,
                 sent,
             })),
+            merging,
         })
     }
 

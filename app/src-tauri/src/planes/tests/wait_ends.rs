@@ -22,6 +22,7 @@ fn a_project(host: &Pretend, dir: &Path) -> (Planes, Arc<Held>, Updates) {
     let (planes, _logs, held) = hibernating_on_with(host, dir, |planes| {
         planes.telling_question_updates(Arc::new(move |_, update| {
             telling.lock().expect("the updates").push(update);
+            true
         }))
     });
     (planes, held, updates)

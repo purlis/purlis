@@ -9,6 +9,7 @@
 //! machine ([`purlis_core::enforcement::press`]). A chat can never accept it.
 
 use purlis_core::enforcement;
+use purlis_core::forge::mergeending::MergeEnding;
 pub use purlis_core::prerequisites::told::PolicyState;
 use purlis_core::prerequisites::told::state_of_standing;
 use tauri::Manager;
@@ -52,6 +53,33 @@ pub struct CarriedMerge {
     pub vouched: bool,
     /// The number of the chat that vouched, while it is open here.
     pub voucher: Option<u32>,
+    /// What became of it; `null` until the forge's answer is recorded.
+    pub ending: Option<CarriedEnding>,
+}
+
+/// What became of a merge carried without the person (#10662).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum CarriedEnding {
+    /// The forge merged it.
+    Merged,
+    /// The forge put it in its merge queue.
+    Queued,
+    /// The forge refused it, for this reason: its own words, as data.
+    Refused { reason: String },
+    /// The forge did not answer. It may have merged.
+    NoAnswer,
+}
+
+impl From<MergeEnding> for CarriedEnding {
+    fn from(ending: MergeEnding) -> Self {
+        match ending {
+            MergeEnding::Merged => Self::Merged,
+            MergeEnding::Queued => Self::Queued,
+            MergeEnding::Refused(reason) => Self::Refused { reason },
+            MergeEnding::NoAnswer => Self::NoAnswer,
+        }
+    }
 }
 
 /// The most lines the window is handed, newest first: the count says them all.
@@ -85,19 +113,17 @@ fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
             continue;
         };
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        // A chat's log is appended to, so its own lines are newest last: reversed, they keep
-        // their order through the sort below wherever two share a second.
-        for line in text.lines().rev() {
+        let mut written = Vec::new();
+        for line in text.lines() {
             match serde_json::from_str::<enforcement::Logged>(line) {
-                // What came of a merge is no line of its own: its first line counts it.
-                Ok(logged) if as_purlis_writes(&logged, &chat) => {
-                    if logged.ending.is_none() {
-                        lines.push(logged);
-                    }
-                }
+                Ok(logged) if as_purlis_writes(&logged, &chat) => written.push(logged),
                 _ => dropped += 1,
             }
         }
+        // What became of a merge is no line of its own: it is on the merge's. A chat's log is
+        // appended to, so its own lines are newest last: reversed, they keep their order through
+        // the sort below wherever two share a second.
+        lines.extend(enforcement::with_endings(written).into_iter().rev());
     }
     // RFC 3339 at one precision, UTC (checked above): the text sorts as the time does. Stable,
     // so lines of one second keep the order above.
@@ -158,6 +184,10 @@ fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
                     .voucher
                     .as_deref()
                     .is_none_or(|chat| purlis_core::contain::mintable(chat).is_ok())
+                && line
+                    .ending
+                    .as_deref()
+                    .is_none_or(|ending| MergeEnding::of_log(ending).is_some())
         }
         _ => false,
     }
@@ -180,6 +210,11 @@ fn carried_of(
             .collect(),
         vouched: line.voucher.is_some(),
         voucher: line.voucher.as_deref().and_then(session_of),
+        ending: line
+            .ending
+            .as_deref()
+            .and_then(MergeEnding::of_log)
+            .map(CarriedEnding::from),
     })
 }
 
@@ -942,14 +977,16 @@ mod tests {
         });
         assert_eq!((log.count, log.dropped), (2, 0));
         let lines = serde_json::to_value(&log.lines).expect("JSON");
-        let merge = |vouched: bool, voucher: Option<u32>| {
+        let merge = |vouched: bool, voucher: Option<u32>, ending: serde_json::Value| {
             serde_json::json!({
                 "repo": "acme/app", "request": 7, "head": "aaaaaaaaaaaa",
-                "vouched": vouched, "voucher": voucher,
+                "vouched": vouched, "voucher": voucher, "ending": ending,
             })
         };
-        assert_eq!(lines[0]["carried"], merge(true, Some(9)), "{lines}");
-        assert_eq!(lines[1]["carried"], merge(false, None), "{lines}");
+        let open = serde_json::Value::Null;
+        assert_eq!(lines[0]["carried"], merge(true, Some(9), open), "{lines}");
+        let merged = serde_json::json!({"is": "merged"});
+        assert_eq!(lines[1]["carried"], merge(false, None, merged), "{lines}");
         assert_eq!(lines[1]["session"], 12, "{lines}");
     }
 

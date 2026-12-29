@@ -154,7 +154,9 @@ fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
             .keeping_queued_merges(Some(purlis_core::mergequeued::Store::at(queued)))
             .telling_question_updates(Arc::new(move |_, update| {
                 updates.lock().unwrap().push(update);
-            })),
+                true
+            }))
+            .asking_whether_updates_are_kept(Arc::new(|_| true)),
     )
 }
 

@@ -4815,7 +4815,7 @@ fn a_forge_refusal_the_route_counts_is_one_line_of_guards_forge_in_the_chats_enf
     use purlis_core::enforcement::{self, Family};
     use purlis_core::forge::proxy::Refused;
     let project = tempfile::tempdir().expect("a project");
-    let sink = refusals_counted_in(project.path().to_owned());
+    let sink = refusals_counted_in(project.path().to_owned(), "chat-1".to_owned());
 
     sink(
         &ChatId::new("run-1"),
@@ -4825,12 +4825,14 @@ fn a_forge_refusal_the_route_counts_is_one_line_of_guards_forge_in_the_chats_enf
         },
     );
 
-    let lines = enforcement::read_log(project.path(), "run-1");
+    // Under the chat's own id, which every other line of its log is under, not its run's.
+    assert!(enforcement::read_log(project.path(), "run-1").is_empty());
+    let lines = enforcement::read_log(project.path(), "chat-1");
     assert_eq!(lines.len(), 1, "{lines:?}");
     let line = &lines[0];
     assert_eq!(line.rule, "forge.not-allowed.merge");
     assert_eq!(line.family, Family::GuardsForge.key());
-    assert_eq!(line.chat, "run-1");
+    assert_eq!(line.chat, "chat-1");
     assert_eq!(line.host.as_deref(), Some("api.github.com:443"));
     // It is a line the window puts on the page: a known rule of its family, about a `host:port`.
     assert!(enforcement::known_rule(Family::GuardsForge, &line.rule));
