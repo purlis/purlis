@@ -3001,6 +3001,8 @@ fn a_brief_and_a_report_carry_whether_a_chat_may_repeat_what_is_not_masked() {
     assert!(may_repeat(asking), "by the report");
     let (handed, _) = hand_off(&held, &id, &tickets, asking, None).expect("opened");
     assert!(may_repeat(handed), "by the brief");
+    let its_id = held.chats().logged_id_of(handed).expect("it has an id");
+    assert!(purlis_core::secrets::seen::is_marked(&its_id));
 }
 
 #[test]

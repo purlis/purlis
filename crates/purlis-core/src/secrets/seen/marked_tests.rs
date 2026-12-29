@@ -1,0 +1,116 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! Each test has marks of its own, so none shares the process's.
+
+use super::*;
+
+fn started(dir: &Path) -> Marks {
+    Marks::starts(Some(dir.to_path_buf()))
+}
+
+fn id(at: usize) -> String {
+    format!("{at:026}")
+}
+
+#[test]
+fn a_mark_is_on_the_disk_at_once_and_no_other_chat_has_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut marks = started(dir.path());
+    assert!(!marks.has_any());
+
+    marks.marks(&id(1));
+
+    // Not written again as the app ends: it is stopped here.
+    for start in 0..3 {
+        let marks = started(dir.path());
+        assert!(marks.has_any() && marks.has(&id(1)), "start {start}");
+        assert!(!marks.has(&id(2)), "start {start}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_marks_every_chat_but_those_that_begin_after() {
+    let another = serde_json::json!({ "v": V + 1, "chats": [] }).to_string();
+    for bad in ["", "{", "[]", another.as_str()] {
+        let dir = tempfile::tempdir().unwrap();
+        started(dir.path()).marks(&id(1));
+        std::fs::write(dir.path().join(FILE), bad).unwrap();
+
+        let mut marks = started(dir.path());
+        marks.begins(&id(3));
+
+        for start in 0..2 {
+            let marks = started(dir.path());
+            assert!(marks.has(&id(1)), "{bad:?}, start {start}");
+            assert!(marks.has(&id(2)), "{bad:?}, start {start}: from before");
+            assert!(!marks.has(&id(3)), "{bad:?}, start {start}: begun since");
+        }
+    }
+}
+
+#[test]
+fn past_the_most_marks_every_chat_from_before_has_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut marks = started(dir.path());
+    marks.file.chats = (0..MOST).map(id).collect();
+    marks.marks(&id(0));
+    assert!(!marks.has(&id(MOST + 7)), "one it has takes no room");
+
+    marks.marks(&id(MOST));
+
+    assert!(marks.has(&id(0)) && marks.has(&id(MOST + 7)));
+    let marks = started(dir.path());
+    assert!(marks.has(&id(0)) && marks.has(&id(MOST + 7)));
+}
+
+#[test]
+fn a_folder_that_takes_no_file_marks_every_chat_there_is() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file stands where the folder is to be.
+    let taken = dir.path().join("a-file");
+    std::fs::write(&taken, "").unwrap();
+
+    for start in 0..2 {
+        let mut marks = started(&taken);
+        assert!(marks.has(&id(1)), "start {start}");
+        marks.begins(&id(2));
+        assert!(marks.has(&id(2)), "start {start}: it could not be written");
+    }
+}
+
+#[test]
+fn with_no_folder_what_came_before_a_start_is_marked_and_what_begins_is_not() {
+    let mut marks = Marks::starts(None);
+    marks.begins(&id(2));
+    assert!(marks.has(&id(1)) && !marks.has(&id(2)));
+    marks.marks(&id(2));
+    assert!(marks.has(&id(2)));
+}
+
+/// A mark that could not be written is not forgotten by the next start.
+#[cfg(unix)]
+#[test]
+fn a_write_that_fails_leaves_a_file_the_next_start_cannot_read() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let may_change = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.path(), mode).unwrap();
+    };
+    let mut marks = started(dir.path());
+    // Nothing new can be made in it, while the file there can still be changed.
+    may_change(0o500);
+    if std::fs::write(dir.path().join("probe"), "").is_ok() {
+        // Root writes where it likes.
+        may_change(0o700);
+        return;
+    }
+
+    marks.marks(&id(1));
+
+    assert!(marks.has(&id(2)), "all of now count as marked");
+    may_change(0o700);
+    let marks = started(dir.path());
+    assert!(marks.has(&id(1)) && marks.has(&id(2)));
+}

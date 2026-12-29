@@ -2126,7 +2126,8 @@ fn start_on(
     if own && crate::stopping::refuses_a_start(held, opening.from.chat) {
         return Err(crate::stopping::STARTS_NOTHING.to_owned());
     }
-    // Its brief is the asking chat's words: by its number before it runs, and by its id once it has one.
+    // Its brief is the asking chat's words: marked by its number here, by its id before its program
+    // runs (`Chats::open_it`), and by the number it runs under.
     let is_handed = |chat| {
         held.chats().hands_words_to(opening.from.chat, chat, None);
     };

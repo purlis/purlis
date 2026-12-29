@@ -173,7 +173,7 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
             .and_then(|name| forphone::masked_for_a_phone(&name.to_string_lossy())),
         chats: named(
             open.iter()
-                .map(|one| (one.session, chats.shown_name(one.session))),
+                .map(|one| (one.session, name_for_a_phone(chats, one.session))),
         ),
         finished,
         quiet: quiet.then(QuietUntil::default),
@@ -236,7 +236,12 @@ fn about(
     let branch = cwd
         .and_then(|cwd| purlis_core::files::turns::place_of(held.root(), &cwd))
         .and_then(|place| place.piece)
-        .and_then(|piece| forphone::masked_for_a_phone(&piece));
+        .and_then(|piece| {
+            if chats.may_repeat_one_not_masked(one.session) {
+                return Some(forphone::MASK.to_owned());
+            }
+            forphone::masked_for_a_phone(&piece)
+        });
     ChatAbout {
         chat: one.session,
         // Its filed name, only where masking leaves it whole: a name a phone starts a chat in.
@@ -439,6 +444,25 @@ fn mark_in(
         }
     }
     AskOutcome::Done {}
+}
+
+/// The name chat `chat` is shown under on a phone, before the masks: a mask for one that may repeat a
+/// value that is not masked, as a name may too.
+fn name_for_a_phone(chats: &crate::chats::Chats, chat: u32) -> Option<String> {
+    if chats.may_repeat_one_not_masked(chat) {
+        return Some(forphone::MASK.to_owned());
+    }
+    chats.shown_name(chat)
+}
+
+/// Who asks in an ask of chat `chat`, as a phone is shown it: a chat that may repeat a value that is not
+/// masked by its number alone.
+pub(crate) fn chain(chats: &crate::chats::Chats, chat: u32) -> Vec<String> {
+    let name = |chat: u32| {
+        let is_shown = !chats.may_repeat_one_not_masked(chat);
+        is_shown.then(|| chats.shown_name(chat)).flatten()
+    };
+    crate::asking::chain(chat, &name, &|chat| crate::asking::asker_in(chats, chat))
 }
 
 /// **The names a phone is shown of the chats `open`**, each given as its number and the name the
@@ -1760,16 +1784,129 @@ mod tests {
 
         // The chat of that id, whose number is another's now.
         held.chats().handed_one_not_masked(task, Some(&first));
-        held.chats().handed_one_not_masked(999, None);
 
         assert!(is_kept_from_a_phone(&held, lead));
         assert!(is_kept_from_a_phone(&held, task));
         // By the first one's id: its own is not marked.
         let id = held.chats().id_of(lead).expect("it has an id");
-        assert!(purlis_core::secrets::seen::was_handed_one_not_masked(
-            &first
-        ));
-        assert!(!purlis_core::secrets::seen::was_handed_one_not_masked(&id));
+        assert!(purlis_core::secrets::seen::is_marked(&first));
+        assert!(!purlis_core::secrets::seen::is_marked(&id));
+
+        // Nor is it told apart once it is closed, or started again.
+        let again = two_chats_in(&held);
+        held.chats().followed(lead, again);
+        assert!(held.chats().may_repeat_one_not_masked(again));
+        held.chats().close(lead);
+        assert!(held.chats().may_repeat_one_not_masked(lead));
+    }
+
+    /// Another chat of the project, which goes on from none: its number.
+    fn two_chats_in(held: &Held) -> u32 {
+        let chat = purlis_core::reopen::Chat {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), "sleep 5".to_owned()],
+            name: "sh".to_owned(),
+            cwd: Some(held.root().join("workspaces").join("alpha")),
+            ..Default::default()
+        };
+        let size = purlis_core::engine::Size {
+            columns: 80,
+            rows: 24,
+        };
+        held.chats().start(&chat, size).expect("it runs")
+    }
+
+    #[test]
+    fn the_names_of_a_chat_that_may_repeat_what_is_not_masked_are_a_mask_on_a_phone() {
+        let (_dir, held, lead, task) = two_chats();
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        let branch = || {
+            let about = told_about(&held, &held.chats().open_now());
+            let its = about.into_iter().find(|one| one.chat == task);
+            its.and_then(|one| one.branch)
+        };
+        let name = |chat| name_for_a_phone(held.chats(), chat);
+        let shown = [lead, task].map(|chat| held.chats().shown_name(chat).expect("it has one"));
+        assert_eq!(branch().as_deref(), Some("fix-the-test"));
+        assert_eq!([lead, task].map(name), shown.clone().map(Some));
+        assert_eq!(chain(held.chats(), task), shown);
+
+        held.chats().handed_one_not_masked(task, None);
+
+        assert_eq!(branch().as_deref(), Some(forphone::MASK));
+        assert_eq!(name(task).as_deref(), Some(forphone::MASK));
+        assert_eq!(name(lead).as_ref(), Some(&shown[0]));
+        let by_number = [shown[0].clone(), format!("chat {task}")];
+        assert_eq!(chain(held.chats(), task), by_number);
+    }
+
+    /// Whether the calling test, `name` here, has this process to itself: where it has not, it was run
+    /// again in a child that is its own.
+    fn is_alone(name: &str) -> bool {
+        const ALONE: &str = "PHONEREADS_TEST_IS_ALONE";
+        if std::env::var_os(ALONE).is_some() {
+            return true;
+        }
+        let test = format!(
+            "{}::{name}",
+            module_path!().split_once("::").expect("in the crate").1
+        );
+        purlis_core::testrun::rerun(&[&test], &[(ALONE, "1".as_ref())]);
+        false
+    }
+
+    /// The marks have a file of their own, so what is read here turns on nothing the masks keep.
+    #[test]
+    fn a_phone_reads_nothing_of_such_a_chat_once_the_app_starts_again_whatever_became_of_the_marks()
+    {
+        use purlis_core::secrets::seen;
+        if !is_alone(
+            "a_phone_reads_nothing_of_such_a_chat_once_the_app_starts_again_whatever_became_of_the_marks",
+        ) {
+            return;
+        }
+        let full: Vec<String> = (0..4096).map(|at| format!("{at:026}")).collect();
+        let full = serde_json::json!({ "v": 1, "chats": full }).to_string();
+        // What stands in the file at the next start, and whether every chat from before is kept too.
+        let cases = [
+            ("as it was", None, false),
+            ("emptied", Some(""), true),
+            ("another version's", Some(r#"{"v":2}"#), true),
+            ("full", Some(full.as_str()), true),
+            ("no folder", None, true),
+        ];
+        for (how, stands, all_from_before) in cases {
+            let kept = tempfile::tempdir().expect("a folder");
+            let file = kept.path().join("marked-chats");
+            let folder = Some(kept.path().to_path_buf());
+            seen::starts_again_for_tests(folder.clone());
+            let (_dir, held, lead, task) = two_chats();
+            for chat in [lead, task] {
+                answered(&held, chat, "The build is fixed.");
+            }
+            // By its id alone: no number outlives a start.
+            let id = held.chats().id_of(lead).expect("it has an id");
+            if how != "full" {
+                seen::handed_one_not_masked(&id);
+            }
+
+            // Stopped here, with nothing written as it ends.
+            if let Some(stands) = stands {
+                std::fs::write(&file, stands).expect("written");
+            }
+            seen::starts_again_for_tests(folder.filter(|_| how != "no folder"));
+            if how == "full" {
+                seen::handed_one_not_masked(&id);
+            }
+
+            assert!(is_kept_from_a_phone(&held, lead), "{how}");
+            assert_eq!(is_kept_from_a_phone(&held, task), all_from_before, "{how}");
+            // One that begins now is read as before.
+            let next = two_chats_in(&held);
+            assert!(!held.chats().may_repeat_one_not_masked(next), "{how}");
+        }
     }
 
     #[test]
@@ -1780,9 +1917,9 @@ mod tests {
         }
         held.chats().runs_so_for_tests(lead, true, None);
         let is_kept = |chat| held.chats().may_repeat_one_not_masked(chat);
-        assert!(!is_kept(lead));
 
-        held.chats().handed_one_not_masked(999, None);
+        let another = purlis_core::reopen::mint();
+        held.chats().handed_one_not_masked(999, Some(&another));
 
         assert!(is_kept(lead), "its arguments name a session");
         assert!(!is_kept(task));

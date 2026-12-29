@@ -460,6 +460,14 @@ const MOST_GONE_ON_FROM: usize = 64;
 /// How long until a chat that was not found is looked for again ([`Chats::began_at`]).
 const ORIGIN_LOOKED_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The chat that words are given to, where they may hold a value that is not masked: by its number,
+/// and by its id ([`Chats::words_of`]). Neither where they may not.
+#[derive(Debug, Default)]
+pub(crate) struct Words {
+    number: Option<u32>,
+    id: Option<String>,
+}
+
 /// When the conversation of a chat another goes on from began, as it was looked up.
 #[derive(Clone)]
 struct Origin {
@@ -4147,62 +4155,76 @@ impl Chats {
     /// from now on no phone reads what it may repeat ([`Self::may_repeat_one_not_masked`]). Its
     /// number says so only where that is the same chat's here.
     pub(crate) fn handed_one_not_masked(&self, session: u32, id: Option<&str>) {
-        let its_own = self.logged_id_of(session);
-        if id.is_none() || id == its_own.as_deref() {
-            lock(&self.not_masked).insert(session);
+        self.is_handed_words(&self.words_for(session, id, true));
+    }
+
+    /// **Whether chat `session` may repeat a value that is not masked**: it was handed one, or a chat it
+    /// goes on from was, whether it is open or closed. Where any chat of this app was, so may one of
+    /// which it cannot be told who it is or what it goes on from.
+    pub(crate) fn may_repeat_one_not_masked(&self, session: u32) -> bool {
+        use purlis_core::secrets::seen;
+        {
+            let by_number = lock(&self.not_masked);
+            if by_number.contains(&session) {
+                return true;
+            }
+            if by_number.is_empty() && !seen::any_is_marked() {
+                return false;
+            }
         }
-        if let Some(id) = id.or(its_own.as_deref()) {
+        let is_open = lock(&self.open).contains_key(&session);
+        if is_open && self.that_names_no_session(session).is_none() {
+            return true;
+        }
+        let Some(id) = self.logged_id_of(session) else {
+            return true;
+        };
+        if seen::is_marked(&id) {
+            return true;
+        }
+        // One open here that goes on from none is known whole.
+        if is_open && self.goes_on_from(session).is_none() {
+            return false;
+        }
+        let origin = self.origin_of(id);
+        !origin.is_whole || origin.ids.iter().any(|id| seen::is_marked(id))
+    }
+
+    /// Words given to chat `to`, of id `id` where that is known, of a chat that may repeat a value that
+    /// is not masked, or not.
+    fn words_for(&self, to: u32, id: Option<&str>, may_hold_one: bool) -> Words {
+        if !may_hold_one {
+            return Words::default();
+        }
+        let its_own = self.logged_id_of(to);
+        Words {
+            number: (id.is_none() || id == its_own.as_deref()).then_some(to),
+            id: id.map(str::to_owned).or(its_own),
+        }
+    }
+
+    /// **Words of chat `from`, to be given to chat `to`**, of id `id` where that is known: a report, a
+    /// message or a brief. Asked before any lock of the talk is held, and told as they are given
+    /// ([`Self::is_handed_words`]).
+    pub(crate) fn words_of(&self, from: u32, to: u32, id: Option<&str>) -> Words {
+        self.words_for(to, id, self.may_repeat_one_not_masked(from))
+    }
+
+    /// **`words` are given now**: where the chat they are of may repeat a value that is not masked, so
+    /// may the one they are given to, from now on. Told once they are allowed, and before they are
+    /// there to be read. It takes no lock but its own.
+    pub(crate) fn is_handed_words(&self, words: &Words) {
+        if let Some(number) = words.number {
+            lock(&self.not_masked).insert(number);
+        }
+        if let Some(id) = &words.id {
             purlis_core::secrets::seen::handed_one_not_masked(id);
         }
     }
 
-    /// **Whether chat `session` may repeat a value that is not masked**: it was handed one, or a
-    /// chat it goes on from was. Where one was handed to any chat, so may a chat of which it cannot be
-    /// told what it goes on from.
-    pub(crate) fn may_repeat_one_not_masked(&self, session: u32) -> bool {
-        use purlis_core::secrets::seen;
-        if lock(&self.not_masked).contains(&session) {
-            return true;
-        }
-        // The tests of one process share what `seen` knows, so each goes by its own chats.
-        let any = if cfg!(test) {
-            !lock(&self.not_masked).is_empty()
-        } else {
-            seen::any_was_handed_one_not_masked()
-        };
-        if !any {
-            return false;
-        }
-        if !lock(&self.open).contains_key(&session) {
-            let closed = self.logged_id_of(session);
-            return closed.is_some_and(|id| seen::was_handed_one_not_masked(&id));
-        }
-        let Some(chat) = self.that_names_no_session(session) else {
-            return true;
-        };
-        let Some(id) = chat.identity.id else {
-            return true;
-        };
-        if seen::was_handed_one_not_masked(&id) {
-            return true;
-        }
-        chat.identity.resumed_from.is_some_and(|from| {
-            let origin = self.origin_of(from);
-            !origin.is_whole
-                || origin
-                    .ids
-                    .iter()
-                    .any(|id| seen::was_handed_one_not_masked(id))
-        })
-    }
-
-    /// **Words of chat `from` are given to chat `to`**, of id `id` where that is known: a report, a
-    /// message or a brief. Where `from` may repeat a value that is not masked, so may `to` from now on.
-    /// Told before they are given.
+    /// [`Self::words_of`], given at once.
     pub(crate) fn hands_words_to(&self, from: u32, to: u32, id: Option<&str>) {
-        if self.may_repeat_one_not_masked(from) {
-            self.handed_one_not_masked(to, id);
-        }
+        self.is_handed_words(&self.words_of(from, to, id));
     }
 
     /// What is known of the chat with id `from` and of those it goes on from, looked up again where it
@@ -6489,6 +6511,14 @@ impl Chats {
                 }
             }
         };
+        // **A chat whose brief may hold a value that is not masked is marked by its id before its
+        // program runs**: it was known by its number alone until now.
+        let by_number = chat
+            .number
+            .is_some_and(|number| lock(&self.not_masked).contains(&number));
+        if by_number && let Some(id) = identity.id.as_deref() {
+            purlis_core::secrets::seen::handed_one_not_masked(id);
+        }
         // The run's forge route (ADR 0128 J), held by a guard: stopped by any return below until
         // the chat is open, then by the session's close, its program's end or its project's.
         // Keyed by this run, so a restart's old run ending leaves the new run's route alone.
@@ -9411,7 +9441,7 @@ impl Chats {
         if session == started {
             return;
         }
-        if lock(&self.not_masked).contains(&session) {
+        if self.may_repeat_one_not_masked(session) {
             self.handed_one_not_masked(started, None);
         }
         let mut moved = false;

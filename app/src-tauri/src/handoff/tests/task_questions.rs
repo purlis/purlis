@@ -70,6 +70,23 @@ fn a_chat_given_words_of_one_that_may_repeat_what_is_not_masked_may_repeat_it_to
 }
 
 #[test]
+fn a_question_refused_gives_the_chat_that_asked_nothing() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    let asks_it = || {
+        let text = "Which one?".to_owned();
+        asks(&held, &id, task, What::Question { text })
+    };
+    asks_it();
+    held.chats().handed_one_not_masked(task, None);
+
+    // One is open already.
+    let said = asks_it();
+
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    assert!(!held.chats().may_repeat_one_not_masked(steward));
+}
+
+#[test]
 fn a_chat_refused_a_tasks_output_was_given_nothing_of_it() {
     let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
     held.chats().handed_one_not_masked(steward, None);

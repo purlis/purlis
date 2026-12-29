@@ -2203,8 +2203,7 @@ and its tab says so (#3787).
   (1); `epoch`, 32 hex digits made anew where more is known or unknown than the file says;
   `unknown_before`, where there is one, the time in milliseconds since 1970 before which a chat may
   have drawn a value that is not here; `begun_since`, where there are any, the ids of the chats the app
-  saw begin since that time, the newest 4,096; `not_masked`, where there are any, the ids of the chats
-  that were handed a value that is not here, the newest 4,096; `more_known`, true where the app knew
+  saw begin since that time, the newest 4,096; `more_known`, true where the app knew
   more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
   digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
   tell, each with `closed` (true where it was), `bytes`, `whole`, `short` (a length to digests) and
@@ -2232,13 +2231,32 @@ and its tab says so (#3787).
   may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
   began, and as one from before where that cannot be told. While there is an `unknown_before`, a chat
-  that is not in `begun_since` is from before it whatever time its id has. Of a chat in `not_masked`,
-  and of one that goes on from it, a phone is shown its asks as a mask and nothing else it may repeat.
+  that is not in `begun_since` is from before it whatever time its id has.
 - **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
   sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
   rebuilt whole. A value still in its vault is learned again as it is next read. One changed or
   removed since, and one a chat told, is not. Without the file a phone is shown less of the chats from
   before.
+- **Written by:** `purlis_core::secrets::seen`, in the app's own process.
+- **Read by:** the same, once, as the app starts.
+
+### `remembered/marked-chats` — the chats no phone reads
+
+- **Format:** `remembered/marked-chats` in purlis's data home on the machine ([ADR 0138 as amended
+  2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
+  one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
+  `some_missing`, true where there may be more; and `begun_since`, the ids of the chats the app saw
+  begin since then, the newest 4,096. It holds no value, and nothing of one.
+- **Platforms:** all. It has no key and no epoch.
+- **Access:** as `remembered/values`: no chat reads or writes the folder.
+- **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
+  is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
+  chat begins. One that cannot be written is emptied.
+- **Status:** **internal**. A missing file has no chat marked. One that is empty, past 1 MiB, of another
+  `v` or no JSON reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a
+  marked chat, and of one that goes on from it, a phone is shown a mask for its name, its branch and
+  its asks, and nothing else it may repeat.
+- **Tier:** Machine, never synced, and never in a plane.
 - **Written by:** `purlis_core::secrets::seen`, in the app's own process.
 - **Read by:** the same, once, as the app starts.
 

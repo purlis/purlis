@@ -5,23 +5,26 @@ Amends
 and *Where something is unknown* in
 [its amendment of 2026-12-26](2026-12-26-what-the-masks-know-outlives-a-restart.md).
 
-**The decision:** a phone reads of a chat only while this computer masks every value that chat was
-handed. Of any other chat it is told to open it on the computer.
+**The decision:** from this version on, a chat that is handed a value and tells the window of one it does
+not mask is marked, and a phone reads nothing of a marked chat. It is told to open it on the computer.
 
-- **What is not read:** its conversation, its screen and history, its report and its changes. The line a
-  list shows of it is a mask, and so are its asks: a phone may deny one, and one is allowed in the
-  window.
-- **Which chats:** one that was handed a value this computer does not mask; one started again in its
-  place; and one that goes on from it. Where there is such a chat, one of which it cannot be told what
-  it goes on from is taken as one too.
+- **What is not read:** its conversation, its screen and history, its report and its changes. What a
+  list shows of it is a mask: its name, its branch and its line. So are its asks, where it is named by
+  its number alone: a phone may deny one, and one is allowed in the window.
+- **Which chats:** one that told the window of a value the window does not mask, or that the project's
+  home names as such; one started again in its place; and one that goes on from it, open or closed.
+  Where there is such a chat, one of which it cannot be told what it goes on from is taken as one too.
 - **Words given to another chat carry it.** Where purlis gives a report, a message, a brief or a task's
   output of such a chat to another, that one is such a chat from then on.
 - **What the phone says** is what it says of any chat it can't read: that it may hold a secret purlis
   can't mask, and to open the chat on the computer.
-- **For how long:** for the chat's life, over restarts. `remembered/values` keeps the ids of these
-  chats and nothing else of them, the newest 4,096, and is marked and written as it is for a value
-  learned. Past that number, what came before is unknown, as it is past the file's other bounds. Where
-  no file is kept, each start is as the amendment of 2026-12-26 says.
+- **For how long:** for the chat's life, over restarts, on every platform. A file of their own,
+  `remembered/marked-chats`, keeps the ids of these chats and nothing else of them, the newest 4,096. It
+  has no key, as an id is no secret, and a mark is on the disk before anything that rests on it is
+  given.
+- **Where a mark may be missing** each chat that began before then is taken as marked: the file could
+  not be read or written, or there were more. That is this file's alone: what is unknown by the
+  amendment of 2026-12-26 is as it was.
 - **Other chats** are read as before.
 
 This is stricter than the rule for a chat from before a start, whose conversation is shown.
