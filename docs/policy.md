@@ -152,7 +152,7 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | Every carried merge needs a *ready* vouch | no: #10660, #10661 |
 | No merge into a branch another chat's record holds | no: #10663 |
 | `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
-| A task waits on its request | no: #10659 |
+| A task waits on its request | yes (#10659) |
 | No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
 | `[merge_lineage] reach = "any"` | no: read, and acted on nowhere until #10671 |
