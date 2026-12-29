@@ -169,8 +169,16 @@ fn a_world(free: u64, size: u64, wait: bool) -> World {
 
 /// [`a_world`] before its launch is answered, which asks for a sweep of its own.
 fn a_world_not_launched(free: u64, size: u64, wait: bool) -> World {
+    a_world_on_the_clock(model::a_clock(), free, size, wait)
+}
+
+/// [`a_world_not_launched`], on `clock`.
+fn a_world_on_the_clock(clock: Arc<VirtualClock>, free: u64, size: u64, wait: bool) -> World {
     let plane = a_plane_with_personas();
-    let disk = OneDisk::under(&plane, free, size, wait);
+    let disk = OneDisk {
+        clock,
+        ..OneDisk::under(&plane, free, size, wait)
+    };
     let host = Pretend::default();
     let planes = disk.app(&plane, &host);
     let id = planes.open(&plane.root);
@@ -904,6 +912,109 @@ fn a_waiting_task_triggers_one_full_sweep_and_the_unthrottled_deleter() {
     );
     world.disk.is_read();
     assert_eq!(runs(), 2, "one sweep for the wait, and none for a reading");
+}
+
+/// A project with the branch folder `mine` on a disk at its floor, whose sweeper has read it for the
+/// low disk and does not again for half an hour: the clock stands still, so what is cleared from
+/// here on is a waiting task's sweep's doing. The time is three hours on, so what a test builds now
+/// has not been used for longer than an hour.
+struct AtTheFloor {
+    world: World,
+    mine: PathBuf,
+}
+
+impl AtTheFloor {
+    fn new() -> AtTheFloor {
+        let three_hours_on = jiff::Timestamp::now().as_millisecond() + 3 * 60 * 60_000;
+        let wall = u64::try_from(three_hours_on).expect("after 1970");
+        let world = a_world_on_the_clock(Arc::new(VirtualClock::new(wall, 0)), 12 * GB, TB, true);
+        let mine = world
+            .held
+            .root()
+            .join("workspaces/alpha/.worktrees/api/mine");
+        let this = AtTheFloor { world, mine };
+        this.has_swept(1);
+        let clone = &this.world.clone;
+        std::fs::create_dir_all(clone.join(".git/info")).expect("git's own folder");
+        std::fs::write(clone.join(".git/info/exclude"), "target/\n").expect("what git ignores");
+        let at = this.mine.to_str().expect("a path");
+        git(clone, &["worktree", "add", "-q", "-b", "mine", at]);
+        this.world.held.hand_to_sweeper(
+            purlis_core::sweep::Trigger::ProjectOpened,
+            purlis_core::sweep::sweeper::every_folder(this.world.held.root()),
+        );
+        this.has_swept(2);
+        until("its disk is known to be at the floor", || {
+            this.pressure() == Pressure::Floor
+        });
+        // Nothing goes until the clocks have run together for half an hour.
+        this.world.disk.clock.advance(30 * A_MINUTE);
+        this.has_swept(3);
+        this
+    }
+
+    /// Looks until its sweeper has made `runs` runs: a run ends with its clearing.
+    fn has_swept(&self, runs: usize) {
+        until("its sweeper runs", || {
+            self.world
+                .held
+                .with_sweeper(|sweeper| sweeper.seen().runs)
+                .expect("its sweeper")
+                == runs
+        });
+    }
+
+    fn pressure(&self) -> Pressure {
+        let device = self.world.room(0).device;
+        self.world
+            .held
+            .with_sweeper(|sweeper| sweeper.measure().cloned())
+            .flatten()
+            .expect("its measure worker")
+            .pressure_on(device)
+    }
+
+    /// Builds in `mine`: the build output.
+    fn builds(&self) -> PathBuf {
+        let target = self.mine.join("target");
+        std::fs::create_dir_all(target.join("debug")).expect("a build output");
+        std::fs::write(target.join("debug/made"), "made").expect("a build output");
+        target
+    }
+}
+
+#[test]
+fn a_waiting_task_s_sweep_runs_the_clearing_pass() {
+    // R-266, with #8207's pass. Under the floor no yes of the person's is needed.
+    let at = AtTheFloor::new();
+    let target = at.builds();
+
+    let task = at.world.waits("tidy up");
+    at.has_swept(4);
+
+    assert!(!target.exists(), "the wait's sweep cleared it");
+    assert!(at.mine.join("README.md").is_file(), "the folder stays");
+    assert_eq!(waiting_in(&at.world.held), [task], "it waits for a reading");
+}
+
+#[test]
+fn a_waiting_task_s_sweep_clears_nothing_above_the_floor_without_the_person_s_yes() {
+    // 17 GB of 1 TB: over the floor of 15, short of the 20 a task resumes at.
+    let at = AtTheFloor::new();
+    let first = at.world.waits("one");
+    at.has_swept(4);
+    at.world.disk.has(17 * GB);
+    at.world.disk.is_read();
+    until("its disk is known to be over the floor", || {
+        matches!(at.pressure(), Pressure::On { .. })
+    });
+    let target = at.builds();
+
+    let second = at.world.waits("two");
+    at.has_swept(5);
+
+    assert!(target.exists(), "only the floor clears before the yes");
+    assert_eq!(waiting_in(&at.world.held), [first, second]);
 }
 
 #[test]

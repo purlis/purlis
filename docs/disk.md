@@ -69,7 +69,9 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   New chat and New branch. What was taken back meanwhile holds at the start: a grant, a lock, a start
   without the sandbox. One cancelled, or dropped by "Start fresh", reads as cancelled to the chat that
   asked. The waiting tasks take at most half of the record a launch reads, some 40 with the longest
-  briefs: past that a dispatch that would wait is refused, and says so. **It is switched off** (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
+  briefs: past that a dispatch that would wait is refused, and says so. One that begins to wait has
+  every folder swept at once, and the clearing below follows that sweep. **It is switched off**
+  (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,

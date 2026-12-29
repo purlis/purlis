@@ -14,4 +14,4 @@
 
 **A reading that fails** is never taken as a full disk. It holds no new task and starts no waiting one: those wait for the next reading, and the person can start one meanwhile.
 
-#8200 widens this exception to the sweep. Until it does, this is the whole of it.
+The reading of a low disk at the sweeper's half-hour timer, and the clearing it may start, are #8207's ([the amendment](2026-12-29-low-disk-clears-unused-build-outputs.md)) and no part of this exception. #8200 widens it to the sweep.
