@@ -4,6 +4,7 @@
 //! Usage data, tested at the crate's interface (#10706): facts, an answer and a time go in, and
 //! the exact bytes that would leave come out, or none.
 
+mod a_blocked_setup_step_leaves_once;
 mod a_milestone_leaves_once_with_its_exact_bytes;
 mod a_milestone_that_already_happened_is_never_sent;
 mod a_newer_builds_file_is_read_and_kept;

@@ -1434,7 +1434,7 @@ impl ForgeProxy {
             && let Some(named) = policy.held_graphql_merge(head, inbound.body, objects)
         {
             let said = match named {
-                Ok(requested) => sink.ask_held_by(chat, &requested, held_by(merging).as_deref()),
+                Ok(requested) => sink.ask_held_by(chat, &requested, held_by(merging)),
                 // Held only because this machine has not accepted the policy (#8647):
                 // said, so the chat can tell the person what to press.
                 Err(why) if self.merges.unaccepted() => format!(
@@ -1497,7 +1497,7 @@ impl ForgeProxy {
         let sink = self.held.as_ref()?;
         match policy.held_reading(head, body)? {
             Recognised::Hold(requested) => {
-                Some(sink.ask_held_by(chat, &requested, held_by(merging).as_deref()))
+                Some(sink.ask_held_by(chat, &requested, held_by(merging)))
             }
             Recognised::Refuse(why) => Some(said::refused_request(&why)),
             Recognised::Other => None,
@@ -1533,15 +1533,15 @@ struct Asked<'a> {
 /// lets merges through (#9745).
 fn saying_why(said: String, merging: &Merging) -> String {
     match held_by(merging) {
-        Some(why) => format!("{said} {why}"),
+        Some(why) => format!("{said} {}", why.said()),
         None => said,
     }
 }
 
-/// The rule that held a merge, in its sentence, where one did.
-fn held_by(merging: &Merging) -> Option<String> {
+/// The rule that held a merge, where one did.
+fn held_by(merging: &Merging) -> Option<&MergeHeldBy> {
     match merging {
-        Merging::Held(why) => Some(why.said()),
+        Merging::Held(why) => Some(why),
         _ => None,
     }
 }

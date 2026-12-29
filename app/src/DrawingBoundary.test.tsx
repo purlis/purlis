@@ -171,6 +171,32 @@ describe("a boundary around several parts (`redraws`)", () => {
     expect(handed).toHaveLength(1);
   });
 
+  it("keeps it each time one goes, when what is inside is the same again", () => {
+    const { rerender } = render(drawn(true));
+    for (let time = 1; time <= 3; time += 1) {
+      rerender(drawn(false));
+      expect(screen.getByText("the one that stays"), `time ${time}`).toBeInTheDocument();
+      expect(screen.queryByText("This tab's split hit an error")).toBeNull();
+      rerender(drawn(true));
+      expect(screen.getByText("the one that goes")).toBeInTheDocument();
+    }
+    // Nothing that throws as it goes is left for the test's own clean-up.
+    rerender(drawn(false));
+  });
+
+  it("is tried once for each change of what is inside, and never goes round", async () => {
+    const { rerender } = render(drawn(false, true));
+    for (const both of [true, false, true]) {
+      drew.mockClear();
+      rerender(drawn(both, true));
+      const settled = drew.mock.calls.length;
+      await new Promise((later) => setTimeout(later, 50));
+      expect(drew).toHaveBeenCalledTimes(settled);
+      expect(settled).toBeLessThan(10);
+      expect(screen.getByText("This tab's split hit an error")).toBeInTheDocument();
+    }
+  });
+
   it("says so when it breaks again, and does not go round", async () => {
     drew.mockClear();
     render(drawn(false, true));

@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { listed } from "./taskAsks";
-import { useUnsavedWork, type UnsavedWork } from "./unsavedWork";
+import { keepEditing, useUnsavedWork, type UnsavedWork } from "./unsavedWork";
 
 /**
  * **The question, as it is drawn**: about the work named `names`; Save and leave waits while what
@@ -167,13 +167,7 @@ export function UnsavedWorkQuestion({
       moved={checks === "moved"}
       runs={named.some((one) => one.save === undefined)}
       refused={refused}
-      onKeep={() =>
-        answer(() => {
-          asked.kept?.();
-          // Work that is not on screen is shown, to be kept editing (a Settings draft, #10005).
-          named.find((one) => one.keep !== undefined)?.keep?.();
-        })
-      }
+      onKeep={() => answer(() => keepEditing(named, asked.kept))}
       onDiscard={() => answer(asked.then)}
       onSave={() => {
         setBusy(true);

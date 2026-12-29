@@ -24,11 +24,34 @@ const faults = vi.hoisted(() => ({
   dialog: false,
   settings: false,
   page: false,
+  /** The palette, once it is open. */
+  palette: false,
 }));
+/** What the window was last told of the palette: open or not. */
+const paletteSaid = vi.hoisted(() => ({ open: undefined as boolean | undefined }));
 
 vi.mock("./SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => <div data-testid="pane">chat {session}</div>,
 }));
+
+vi.mock("./Palette", async (original) => {
+  const { useCallback, useState } = await import("react");
+  const real = await original<typeof import("./Palette")>();
+  function Palette({ onOpened, ...props }: Parameters<typeof real.Palette>[0]) {
+    const [open, setOpen] = useState(false);
+    const told = useCallback(
+      (is: boolean) => {
+        setOpen(is);
+        paletteSaid.open = is;
+        onOpened?.(is);
+      },
+      [onOpened],
+    );
+    if (open && faults.palette) throw new Error("the palette broke");
+    return <real.Palette {...props} onOpened={told} />;
+  }
+  return { ...real, Palette };
+});
 
 vi.mock("./PlaneView", async (original) => {
   const real = await original<typeof import("./PlaneView")>();
@@ -85,12 +108,24 @@ const SHAPE = { projects: 2, chats: 1, workspaces: 1 };
 beforeEach(() => {
   forgetEntering();
   forgetGroups();
-  Object.assign(faults, { project: undefined, dialog: false, settings: false, page: false });
+  Object.assign(faults, {
+    project: undefined,
+    dialog: false,
+    settings: false,
+    page: false,
+    palette: false,
+  });
   // React says each caught error on the console, by design.
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(() => {
-  Object.assign(faults, { project: undefined, dialog: false, settings: false, page: false });
+  Object.assign(faults, {
+    project: undefined,
+    dialog: false,
+    settings: false,
+    page: false,
+    palette: false,
+  });
   cleanup();
   clearMocks();
   forgetRailMode();
@@ -136,6 +171,25 @@ describe("a project's dialog that cannot be drawn", () => {
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByTestId("pane")).toBeInTheDocument();
+  }, 60_000);
+});
+
+describe("the palette", () => {
+  it("opens again on its key after it could not be drawn and was closed", async () => {
+    await aWindow(SHAPE, ANSWERS);
+    faults.palette = true;
+    for (const time of [1, 2]) {
+      await userEvent.keyboard("{F2}");
+      const broke = await screen.findByRole("dialog", { name: "This dialog hit an error" });
+      // The window is not left thinking it is open, which would hide what a row answered.
+      expect(paletteSaid.open, `time ${time}`).toBe(false);
+      await userEvent.click(within(broke).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    }
+    faults.palette = false;
+    await userEvent.keyboard("{F2}");
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeInTheDocument();
   }, 60_000);
 });
 

@@ -3638,18 +3638,18 @@ fn a_held_merges_row_says_its_reason_its_owner_and_its_vouch() {
     use crate::asking::VouchShown;
     let project = Fake::new();
     *project.says.lock().unwrap() = said(mergehold::Vouch::Ready("chat-gone".to_owned()));
-    let why = "Held whatever `guards.merge` says: purlis could not read that head from the forge.";
+    let why = purlis_core::forge::proxy::MergeHeldBy::HeadUnread;
     assert!(matches!(
         answer_within(
             &project,
             &project.ask(12),
             mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
-            Some(why)
+            Some(&why)
         ),
         Answer::MergeHeld { .. }
     ));
     let shown = row(&project);
-    assert_eq!(shown.reason.as_deref(), Some(why));
+    assert_eq!(shown.reason, Some(why.said()));
     assert_eq!(shown.owner.as_deref(), Some("`Fix 'login'`"));
     assert_eq!(
         shown.vouch,

@@ -621,7 +621,13 @@ import {
 import { forgetViewHistory, openViewAt } from "./ui/panel/viewHistory";
 import { readStudioAhead } from "./studioReadAhead";
 import { forgetSkillEdit } from "./skillEdit";
-import { discardGone, discardRemoved, unsavedClosedBy, unsavedIn } from "./unsavedWork";
+import {
+  discardGone,
+  discardRemoved,
+  keepEditing,
+  unsavedClosedBy,
+  unsavedIn,
+} from "./unsavedWork";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { SkillRunsHere, aPersonasOwn, useSkillRuns, type RunsOf } from "./skillRuns";
 import { CHAT_SKILLS_ASKED, askChatSkills, type ChatSkillsAsk } from "./chatSkillsAsk";
@@ -2925,7 +2931,9 @@ export const PlaneView = memo(function PlaneView({
   const [savedNotice, setSavedNotice] = useState<{ record: SavedRecord | null }>();
   /** The chats that finished a Smart close with no pass, by session: their record is saved and
    *  their tab stayed open, so each has a Notice with Close tab (#1361, D-1361-7). */
-  const [keptOpen, setKeptOpen] = useState<readonly { session: number; name: string }[]>([]);
+  const [keptOpen, setKeptOpen] = useState<
+    readonly { session: number; name: string; refused?: string }[]
+  >([]);
   const settle = useCallback((session: number) => {
     setLeaving((was) => {
       if (!was.has(session)) return was;
@@ -3290,16 +3298,40 @@ export const PlaneView = memo(function PlaneView({
     (session: number) => setKeptOpen((was) => was.filter((one) => one.session !== session)),
     [],
   );
-  /** **End chat** on a kept-open chat's Notice: the person's own press, ending the chat as
-   *  End…'s Close does, and granting nothing. Named End, since a close ends nothing (#4756). */
-  const closeKeptOpen = useCallback(
-    (session: number) => {
-      forgetKeptOpen(session);
+  /**
+   * **The core ends chat `session`, or says why not** (#10931). Its pane is marked before the
+   * core is asked, since the end can reach the window before the answer does, and the mark is
+   * taken back where the core refuses: nothing here says a chat ended that did not.
+   */
+  const endNow = useCallback(
+    async (session: number): Promise<string | undefined> => {
+      // **Its pane keeps it, under the ended band** (#5019), with Clear pane to take it away.
       leavesItsBand(session);
+      const ended = await commands
+        .closeSession(plane, session)
+        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      if (ended.status === "error") {
+        forgetEndedHere(session);
+        return ended.error;
+      }
       change((tabs) => closeChat(tabs, session, filedIn, isPinned, keepsItsPane));
-      void commands.closeSession(plane, session);
+      return undefined;
     },
-    [keepsItsPane, change, filedIn, forgetKeptOpen, isPinned, leavesItsBand, plane],
+    [keepsItsPane, change, filedIn, forgetEndedHere, isPinned, leavesItsBand, plane],
+  );
+  /** **End chat** on a kept-open chat's Notice: the person's own press, ending the chat as
+   *  End…'s Close does, and granting nothing. Named End, since a close ends nothing (#4756). A
+   *  refusal is said in the Notice, which stays (#10931). */
+  const closeKeptOpen = useCallback(
+    async (session: number) => {
+      const refused = await endNow(session);
+      if (refused === undefined) forgetKeptOpen(session);
+      else
+        setKeptOpen((was) =>
+          was.map((one) => (one.session === session ? { ...one, refused } : one)),
+        );
+    },
+    [endNow, forgetKeptOpen],
   );
   /**
    * **End…, a chat's own row, once it is answered** (#4753): the core ends its program, and the
@@ -3307,13 +3339,11 @@ export const PlaneView = memo(function PlaneView({
    * tasks stay wherever they are shown (#4757). Asked first (`EndingChat`), as every row that ends a chat is.
    */
   const endChat = useCallback(
-    (session: number) => {
-      // **Its pane keeps it, under the ended band** (#5019), with Clear pane to take it away.
-      leavesItsBand(session);
-      change((tabs) => closeChat(tabs, session, filedIn, isPinned, keepsItsPane));
-      void commands.closeSession(plane, session);
+    async (session: number): Promise<Ran> => {
+      const refused = await endNow(session);
+      return refused === undefined ? { ok: true } : { ok: false, refused };
     },
-    [keepsItsPane, change, filedIn, isPinned, leavesItsBand, plane],
+    [endNow],
   );
   /** …and the ones just pressed: their tabs, their explorer rows and their menus say so. */
   const wrapping = useMemo<ReadonlySet<number>>(
@@ -4082,10 +4112,11 @@ export const PlaneView = memo(function PlaneView({
       named = false,
       oneJob = false,
       ownTab = false,
-    ) => {
+    ): Promise<void> => {
       const name =
         oneJob && typed?.line !== undefined ? loginName(typed.line) : `shell ${takeChatNumber()}`;
-      void start(name)
+      // Handed back, so the button that asked holds until it has started (#10930).
+      return start(name)
         .then((opened) => {
           if (opened.status === "error") {
             refusedBy("shell", opened.error);
@@ -7597,13 +7628,15 @@ export const PlaneView = memo(function PlaneView({
   useEffect(() => {
     branchActs.current = taskBranchActs;
   });
-  /** Clear finished: the rows go, and nothing else does. */
+  /** Clear finished: the rows go, and nothing else does. Answers why not, where the core
+   *  refused, for the row it was pressed on to say (#10931). */
   const clearFinished = useCallback(
-    (ids: string[]) => {
-      void commands
+    async (ids: string[]): Promise<string | undefined> => {
+      const cleared = await commands
         .clearFinishedTasks(plane, ids)
-        .catch(() => undefined)
-        .then(rereadFinished);
+        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+      rereadFinished();
+      return cleared.status === "error" ? cleared.error : undefined;
     },
     [plane, rereadFinished],
   );
@@ -10795,7 +10828,7 @@ export const PlaneView = memo(function PlaneView({
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
       if (stopped.status === "error") {
         setReport({ from: `close-stopping:${session}`, refused: true, words: stopped.error });
-        return false;
+        return stopped.error;
       }
       const gone = Array.isArray(stopped.data) ? stopped.data : [];
       // The chat End… was answered for keeps its pane, as ended (#5019). What the core stopped
@@ -10807,7 +10840,7 @@ export const PlaneView = memo(function PlaneView({
         );
         // Whatever below them the core did not end (it ends what is at work) has no tab left.
       }
-      return true;
+      return undefined;
     },
     [keepsItsPane, change, filedIn, isPinned, leavesItsBand, plane],
   );
@@ -11789,8 +11822,8 @@ export const PlaneView = memo(function PlaneView({
         });
       },
       // "Start a chat here" from a file's preview, with its lines (#1151): the row's own act.
-      start: (r) => {
-        void startChatHere(
+      start: (r) =>
+        startChatHere(
           { workspace: r.workspace, repo: r.repo, piece: r.piece, path: r.path },
           r.lines,
         ).then((ran) => {
@@ -11798,8 +11831,7 @@ export const PlaneView = memo(function PlaneView({
           // Approve and start… (#3968).
           if (ran.ok && ran.said === undefined) return;
           setReport(saidOf("file.chat", ran));
-        });
-      },
+        }),
     };
   }, [chatsByNumber, nameOf, nameOfListed, plane, showChat, sidebar, startChatHere, tabs]);
 
@@ -13643,7 +13675,7 @@ export const PlaneView = memo(function PlaneView({
                   <DialogEdge
                     onClose={() => {
                       askUnsaved(undefined);
-                      unsavedAsk.kept?.();
+                      keepEditing(unsavedAsk.work, unsavedAsk.kept);
                     }}
                   >
                     <UnsavedWorkQuestion
@@ -13832,17 +13864,31 @@ export const PlaneView = memo(function PlaneView({
                     drafts={endingChat.drafts}
                     fromALink={endingChat.fromALink}
                     shell={endingChat.shell}
-                    onEnd={(stop, keepDrafts) => {
+                    // The dialog stays until the core has answered, so a refusal is said
+                    // where the end was pressed (#10931).
+                    onEnd={async (stop, keepDrafts) => {
                       const { offer: ending, session, drafts } = endingChat;
-                      setEndingChat(undefined);
-                      void (async () => {
-                        // The drafts first: they are the chat's, and go with it.
-                        if (!(await settleDrafts(drafts, keepDrafts))) return;
-                        // Stop them: the core closes the chat too, in the one step. Keep them: the
-                        // ordinary close.
-                        if (stop && session !== undefined) void closeStopping(session, "close");
-                        else void carryOut(ending);
-                      })();
+                      // The drafts first: they are the chat's, and go with it.
+                      if (!(await settleDrafts(drafts, keepDrafts))) {
+                        setEndingChat(undefined);
+                        return undefined;
+                      }
+                      // Stop them: the core closes the chat too, in the one step. Keep them: the
+                      // ordinary close.
+                      let refused: string | undefined;
+                      if (stop && session !== undefined)
+                        refused = await closeStopping(session, "close");
+                      else {
+                        const ran = await carryOut(ending);
+                        if (!ran.ok) refused = ran.refused;
+                      }
+                      // Refused, its drafts are settled all the same, and are not asked about again.
+                      setEndingChat((was) =>
+                        refused === undefined || was === undefined
+                          ? undefined
+                          : { ...was, drafts: [] },
+                      );
+                      return refused;
                     }}
                     onSmartClose={(stop, keepDrafts) => {
                       const { session, drafts } = endingChat;
@@ -13850,7 +13896,8 @@ export const PlaneView = memo(function PlaneView({
                       if (session === undefined) return;
                       void (async () => {
                         if (!(await settleDrafts(drafts, keepDrafts))) return;
-                        if (stop && !(await closeStopping(session, "smart_close"))) return;
+                        if (stop && (await closeStopping(session, "smart_close")) !== undefined)
+                          return;
                         await beginSmartClose(session);
                       })();
                     }}
@@ -13858,7 +13905,8 @@ export const PlaneView = memo(function PlaneView({
                   />
                 )}
 
-                {keptOnClose.length > 0 && (
+                {/* Once the end's own dialog has gone: no dialog opens another. */}
+                {endingChat === undefined && keptOnClose.length > 0 && (
                   <DialogEdge
                     key={`${keptOnClose[0].folder} ${keptOnClose.length}`}
                     onClose={() => setKeptOnClose((was) => was.slice(1))}

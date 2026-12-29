@@ -363,7 +363,8 @@ again.
   them all. `app/src/edges.guard.test.tsx` fails on one drawn anywhere else.
 - **A dialog goes in `DialogsInFront` (a project's) or `DialogEdges` (the window's)**. One whose way
   out is not its `onCancel` or `onClose` gets a `DialogEdge` that names it, so an answer something
-  waits on is still given.
+  waits on is still given. Its Close mounts the part anew, so one that is always there and opens
+  itself (the palette) goes on listening.
 - **Add none for a smaller part.** A part gets one only where the rest can be used without it.
 
 ## Tables, list rows and tree rows share one style each (DS-3)

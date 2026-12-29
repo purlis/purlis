@@ -5,6 +5,8 @@ import {
   Children,
   Fragment,
   isValidElement,
+  useEffect,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -19,7 +21,9 @@ type WaysOut = { onCancel?: () => void; onClose?: () => void };
 /**
  * **One dialog's boundary** (#10944): a dialog that cannot be drawn is one that says so in its
  * place, and what is under it stays. Its Close is the part's own way out, so what opened it, or
- * waits on its answer, is told.
+ * waits on its answer, is told. Close also mounts the part anew: one that is always there and
+ * opens its dialog itself (the palette, a proposed pin's review) goes on listening. If that fails
+ * at once too, nothing more is said, so Close always closes.
  */
 export function DialogEdge({
   of = "dialog",
@@ -32,31 +36,59 @@ export function DialogEdge({
   onClose?: () => void;
   children: ReactNode;
 }) {
-  /** The `of` it was closed at: nothing is said of that one again. */
-  const [away, setAway] = useState<string>();
+  /** It was closed, and what it holds has not been drawn since. */
+  const [closed, setClosed] = useState(false);
   return (
     <DrawingBoundary
       of={of}
       redraws={redraws}
       instead={(again) =>
-        away === of ? null : (
-          <Dialog
-            title="This dialog hit an error"
-            description="purlis could not draw it. The rest of the window goes on."
+        closed ? null : (
+          <DialogBroke
+            onAgain={again}
             onClose={() => {
-              setAway(of);
+              setClosed(true);
               onClose?.();
+              again();
             }}
-            initialFocus="cancel"
-            cancel={{ children: "Close" }}
-            main={{ children: "Show it again", onPress: again }}
           />
         )
       }
     >
       {children}
+      {closed && <Drawn onDrawn={() => setClosed(false)} />}
     </DrawingBoundary>
   );
+}
+
+/** What stands where a dialog could not be drawn. Closed once: what its close shows (Settings, for
+ *  a draft kept) closes the dialog it was pressed in, which is this one, still up. */
+function DialogBroke({ onAgain, onClose }: { onAgain: () => void; onClose: () => void }) {
+  const closed = useRef(false);
+  return (
+    <Dialog
+      title="This dialog hit an error"
+      description="purlis could not draw it. The rest of the window goes on."
+      onClose={() => {
+        if (closed.current) return;
+        closed.current = true;
+        onClose();
+      }}
+      initialFocus="cancel"
+      cancel={{ children: "Close" }}
+      main={{ children: "Show it again", onPress: onAgain }}
+    />
+  );
+}
+
+/** Says once that what is beside it was drawn, its effects run: one that threw in them has taken
+ *  this away with it first. */
+function Drawn({ onDrawn }: { onDrawn: () => void }) {
+  useEffect(() => {
+    const said = setTimeout(onDrawn, 0);
+    return () => clearTimeout(said);
+  });
+  return null;
 }
 
 /**

@@ -3,7 +3,7 @@
 
 import { forgetDismissed } from "./SetAsideLines";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
-import { goOnSettingUpAPool, showPool } from "./pools";
+import { doneWithTheAddedPool, goOnSettingUpAPool, showPool, stopAddingAPool } from "./pools";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
 import {
   useCallback,
@@ -164,7 +164,13 @@ import { placeOf, scopeLadder } from "./fileFind";
 import { useJumpAsks, type Pending } from "./fileJump";
 import type { Place } from "./pieceViews";
 import { ClosingProject } from "./ClosingProject";
-import { discardGoingWithSettings, discardUnsavedIn, unsavedIn, unsavedNow } from "./unsavedWork";
+import {
+  discardGoingWithSettings,
+  discardUnsavedIn,
+  keepEditing,
+  unsavedIn,
+  unsavedNow,
+} from "./unsavedWork";
 import { carriedBack, carryOut, useUnsavedAcrossWindows } from "./unsavedWindows";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { QuitWarning, type Ending } from "./QuitWarning";
@@ -2683,7 +2689,7 @@ function App() {
       restartWithoutSandbox: () => undefined,
       restartInSandbox: () => undefined,
       moveChat: () => undefined,
-      endChat: () => undefined,
+      endChat: async () => nowhere(),
       askPersona: () => undefined,
       useSkill: () => undefined,
       listLinks: () => undefined,
@@ -4049,7 +4055,14 @@ function App() {
                 />
                 {/* Add a pool… (#2679): its setup in Settings › Pools, for the project in front
                 (#10265), else a dialog, opened from the palette or the Pools group. */}
-                <AddDockerPoolHost plane={inFront} />
+                <DialogEdge
+                  onClose={() => {
+                    stopAddingAPool();
+                    doneWithTheAddedPool();
+                  }}
+                >
+                  <AddDockerPoolHost plane={inFront} />
+                </DialogEdge>
                 {/* An entry the store itself would not take back, said the same way. */}
                 {notRestored.map((line) => (
                   <Notice
@@ -4308,7 +4321,7 @@ function App() {
               <DialogEdge
                 onClose={() => {
                   unsavedAnswered();
-                  unsavedAsk.kept?.();
+                  keepEditing(unsavedAsk.work, unsavedAsk.kept);
                 }}
               >
                 <UnsavedWorkQuestion asked={unsavedAsk} onAnswered={unsavedAnswered} />

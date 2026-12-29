@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { commands } from "./bindings";
 import { DialogEdges } from "./DialogEdges";
 import { Dialog } from "./ui/dialog/Dialog";
@@ -102,5 +102,58 @@ describe("a dialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("that fails as it closes leaves the window as it was, the second time and the third", async () => {
+    fault.when = "never";
+    render(<Window />);
+    fault.when = "clean-up";
+    for (let time = 1; time <= 3; time += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(await screen.findByRole("button", { name: "Ask" })).toBeInTheDocument();
+      expect(screen.queryByRole("dialog"), `time ${time}`).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+      expect(screen.getByRole("dialog", { name: "New branch" })).toBeInTheDocument();
+    }
+  });
+});
+
+describe("a part that is always there, and opens its dialog itself", () => {
+  /** As the palette is, and a proposed pin's review. */
+  function Host() {
+    const [open, setOpen] = useState(false);
+    useEffect(() => {
+      const heard = () => setOpen(true);
+      window.addEventListener("open-it", heard);
+      return () => window.removeEventListener("open-it", heard);
+    }, []);
+    if (!open) return null;
+    fail("draw");
+    return <Dialog title="Opened" onClose={() => setOpen(false)} />;
+  }
+  const open = () => fireEvent(window, new Event("open-it"));
+  const close = () => fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  it("opens again after an error and Close, however often", async () => {
+    render(
+      <DialogEdges>
+        <Host />
+      </DialogEdges>,
+    );
+    fault.when = "draw";
+    for (let time = 1; time <= 3; time += 1) {
+      open();
+      expect(
+        screen.getByRole("dialog", { name: "This dialog hit an error" }),
+        `time ${time}`,
+      ).toBeInTheDocument();
+      close();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await act(() => new Promise((later) => setTimeout(later, 10)));
+    }
+    fault.when = "never";
+    open();
+
+    expect(screen.getByRole("dialog", { name: "Opened" })).toBeInTheDocument();
   });
 });

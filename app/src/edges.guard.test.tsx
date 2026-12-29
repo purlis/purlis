@@ -3,6 +3,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { LayoutPanes } from "./LayoutPanes";
@@ -18,12 +19,28 @@ import { type Content, type Layout } from "./tabs";
  * the edges, fails.
  */
 
+/** Whether a view's pane throws in its clean-up. */
+const going = vi.hoisted(() => ({ throws: false }));
+vi.mock("./Views", async (original) => ({
+  ...(await original<typeof import("./Views")>()),
+  ViewPane: () => {
+    useEffect(
+      () => () => {
+        if (going.throws) throw new Error("it failed as it went");
+      },
+      [],
+    );
+    return <p>a view</p>;
+  },
+}));
+
 beforeEach(() => {
   // React says each error it caught on the console too: expected here, and only noise.
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
+  going.throws = false;
   cleanup();
   vi.restoreAllMocks();
 });
@@ -96,6 +113,19 @@ describe("every kind of pane", () => {
     },
   );
 
+  it("that fails as it is closed leaves the pane beside it, the first time and the third", () => {
+    going.throws = true;
+    const split = <LayoutPanes {...propsFor(beside(KINDS.view.content))} />;
+    const { rerender } = render(split);
+    for (let time = 1; time <= 3; time += 1) {
+      rerender(<LayoutPanes {...propsFor(BESIDE)} />);
+      expect(screen.getByText("Nothing in this pane yet"), `time ${time}`).toBeInTheDocument();
+      expect(screen.queryByText(/hit an error/)).toBeNull();
+      rerender(split);
+      expect(screen.getByText("a view")).toBeInTheDocument();
+    }
+  });
+
   it("is drawn as ever when another tab's pane takes a fallen one's place", () => {
     const one = (content: Content, tab: number) => (
       <LayoutPanes {...propsFor({ kind: "pane", pane: 1, content }, { tab })} />
@@ -157,6 +187,12 @@ describe("the source", () => {
 
   it("asks a project's dialogs only through the part that gives each an edge", () => {
     expect(written(/<OnlyInFront\b/g)).toEqual({ "DialogEdges.tsx": 1 });
+  });
+
+  it("draws the one dialog among the window's notices inside a boundary of its own", () => {
+    const app = SOURCE.find(({ file }) => file === "App.tsx")?.text;
+    expect(written(/<AddDockerPoolHost\b/g)).toEqual({ "App.tsx": 1 });
+    expect(app).toMatch(/<DialogEdge\b[^<]*>\s*<AddDockerPoolHost\b/);
   });
 
   it("starts the window under its last boundary, and nothing else starts one", () => {

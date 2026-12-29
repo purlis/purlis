@@ -43,7 +43,8 @@ export class DrawingBoundary extends Component<
   private at = createRef<HTMLButtonElement>();
   /** The last commit drew the part afresh, and took the keyboard's Show it again away. */
   private pressed = false;
-  /** The `of` the children were last drawn afresh for, unpressed. */
+  /** The `of` the children were last drawn afresh for, unpressed. Forgotten as `of` changes, so the
+   *  same one later has its own; only what is around the boundary changes `of`, never a redraw. */
   private redrawn: string | undefined;
   /** What stood around Show it again as it went with the keyboard, nearest first: the keyboard goes
    *  back into the nearest that is still there. */
@@ -73,6 +74,7 @@ export class DrawingBoundary extends Component<
     had: Element | null,
   ) {
     const { broke } = this.state;
+    if (was.of !== this.props.of) this.redrawn = undefined;
     const taken = had !== null && !had.isConnected;
     // What breaks in an effect breaks a commit after Show it again went, from the body.
     const fell = this.pressed && document.activeElement === document.body;

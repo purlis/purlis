@@ -19,15 +19,17 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::createdbranches::{NotOwned, OwnedTip, Standing};
+use purlis_core::forge::createdbranches::{AtMerge, NotOwned, OwnedTip, Standing};
 use purlis_core::forge::mergestance::{MergeStance, PolicyMergeStance};
 use purlis_core::forge::proxy::{
-    AllowedRepo, ChatId, ChatPolicy, Decision, HeldSink, Kind, MergeHeldBy, Merging, Outcome,
-    Refusal, RequestHead, TipSource,
+    AllowedRepo, ChatId, ChatPolicy, Decision, ForgeRepoId, HeldSink, Kind, MergeHeldBy, Merging,
+    Outcome, Refusal, RequestHead, TipSource,
 };
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql, push_body};
+use crate::support::forge_proxy::{
+    ObjectsWithHeads, Scene, VOUCHER, graphql, own_and_vouched, push_body,
+};
 
 const ID: u64 = 4242;
 const TIP: &str = "1111111111111111111111111111111111111111";
@@ -111,8 +113,9 @@ fn scene_told(
         proxy
             .with_tips(tips)
             .with_standing(Arc::new(move |head| {
-                stands(head.host, head.repo_id, head.branch)
-                    .map_or_else(|| Standing::Not(why.clone()), Standing::Own)
+                let standing = stands(head.host, head.repo_id, head.branch)
+                    .map_or_else(|| Standing::Not(why.clone()), Standing::Own);
+                AtMerge::vouched_by(standing, VOUCHER)
             }))
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
@@ -271,7 +274,7 @@ fn a_running_tasks_tip_carries_a_merge_pinned_to_it_and_no_other_write_ever_sees
                 .with_standing(Arc::new(move |head| {
                     *asks.lock().unwrap() += 1;
                     assert_eq!((head.branch, head.sha), ("theirs", TIP));
-                    Standing::RunningTask(tip.to_owned())
+                    AtMerge::vouched_by(Standing::RunningTask(tip.to_owned()), VOUCHER)
                 }))
                 .with_held(Box::new(Asks(Arc::default())))
                 .with_merge_stance(Arc::new(stance))
@@ -391,7 +394,7 @@ fn a_held_merge_says_which_rule_held_it() {
 #[test]
 fn the_decision_on_a_merge_says_what_it_came_to() {
     purlis_core::unsteered!();
-    let decide = |own: bool, query: &str| {
+    let decide = |own: bool, vouched: bool, query: &str| {
         let objects = ObjectsWithHeads::default()
             .pull_at("acme/app", "PR_7", 7, "acme/app", "theirs", TIP)
             .deleting("acme/app", "PR_7", 7, false);
@@ -400,7 +403,11 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
         if own {
             repo = repo.with_own_branches(&[("theirs", TIP)]);
         }
-        ChatPolicy::new(vec![repo]).decide_merging(
+        let mut policy = ChatPolicy::new(vec![repo.with_forge_id(ForgeRepoId::for_a_test(ID))]);
+        if vouched {
+            policy = policy.with_standing(Arc::new(own_and_vouched(TIP)));
+        }
+        policy.decide_merging(
             &RequestHead::new("POST", "api.github.com", 443, "/graphql")
                 .with_content_type(Some("application/json")),
             &graphql(query, serde_json::json!({})),
@@ -413,16 +420,23 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
         )
     };
     let pinned = merge(&format!(", expectedHeadOid:\"{}\"", TIP.to_uppercase()));
-    let (decision, merging) = decide(true, &pinned);
+    let (decision, merging) = decide(true, true, &pinned);
     assert!(matches!(decision, Decision::Allow(_)), "{decision:?}");
     assert_eq!(
         merging,
         Merging::Carried {
             request: 7,
             head: TIP.to_owned(),
-            voucher: None,
+            voucher: VOUCHER.to_owned(),
             pushed_by: None,
         }
+    );
+    // The same merge, with nothing that says a vouch counts: refused, and never carried.
+    let (decision, merging) = decide(true, false, &pinned);
+    assert_eq!(decision, Decision::Refuse(Refusal::Merge));
+    assert!(
+        matches!(&merging, Merging::Refused(said) if said.contains("has no ready vouch")),
+        "{merging:?}"
     );
     let refused = Decision::Refuse(Refusal::Merge);
     let not_owned = MergeHeldBy::NotOwned {
@@ -430,10 +444,10 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
         request: 7,
     };
     assert_eq!(
-        decide(false, &pinned),
+        decide(false, false, &pinned),
         (refused.clone(), Merging::Held(not_owned))
     );
-    let (decision, merging) = decide(false, &merge(""));
+    let (decision, merging) = decide(false, false, &merge(""));
     assert_eq!(decision, refused);
     assert!(
         matches!(&merging, Merging::Refused(said) if said.contains("Nobody was asked")
@@ -441,6 +455,7 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
         "{merging:?}"
     );
     let (decision, merging) = decide(
+        false,
         false,
         "mutation{ dequeuePullRequest(input:{id:\"PR_7\"}){ clientMutationId } }",
     );
@@ -476,7 +491,9 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
     let (stance, sink) = (Told(sent.clone()), Asks(asked.clone()));
     let s = Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
         proxy
-            .with_standing(Arc::new(|_| Standing::RunningTask(TIP.to_owned())))
+            .with_standing(Arc::new(|_| {
+                AtMerge::vouched_by(Standing::RunningTask(TIP.to_owned()), VOUCHER)
+            }))
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
     });
@@ -492,7 +509,7 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
             [Merging::Carried {
                 request: 7,
                 head: TIP.to_owned(),
-                voucher: None,
+                voucher: VOUCHER.to_owned(),
                 pushed_by: None,
             }],
             "{}",
