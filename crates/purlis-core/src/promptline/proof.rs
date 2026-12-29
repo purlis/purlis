@@ -291,6 +291,9 @@ mod tests {
         PromptSalt::of_key(&"5f".repeat(32)).expect("a key")
     }
 
+    /// What happens to a chat's line in one row of a test.
+    type Does = fn(&mut Followed);
+
     const WITHIN: Duration = Duration::from_secs(60);
 
     /// A chat's line, followed and proven from its start, once its session's start was heard.
@@ -387,10 +390,7 @@ mod tests {
 
     #[test]
     fn what_purlis_types_or_stops_after_the_enter_proves_nothing() {
-        for does in [
-            Followed::purlis_sent as fn(&mut Followed),
-            Followed::interrupted,
-        ] {
+        for does in [Followed::purlis_sent as Does, Followed::interrupted] {
             let mut line = proving();
             sent_in_a_turn(&mut line, "go on");
             does(&mut line);
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn a_key_nobody_said_is_theirs_or_that_never_arrived_ends_proof_for_the_run() {
-        let missed: [fn(&mut Followed); 2] = [
+        let missed: [Does; 2] = [
             |line| line.typed_by_no_one_said(b"x"),
             Followed::no_longer_known,
         ];
@@ -564,7 +564,7 @@ mod tests {
 
     #[test]
     fn after_ctrl_s_a_line_sent_before_the_first_ones_turn_was_over_does_not_count() {
-        let too_soon: [(&str, ChatIs, fn(&mut Followed)); 3] = [
+        let too_soon: [(&str, ChatIs, Does); 3] = [
             ("in its turn", ChatIs::InATurn, |_| {}),
             // A hook may have stopped it from ending, and nothing says so.
             ("as it may go on", ChatIs::AtRest, |line| {
@@ -630,7 +630,7 @@ mod tests {
         let mut line = proving();
         types(&mut line, ChatIs::AtRest, b"made-up");
         assert!(line.holds_words());
-        let gone: [(&str, fn(&mut Followed)); 5] = [
+        let gone: [(&str, Does); 5] = [
             ("sent", |line| types(line, ChatIs::AtRest, b"\r")),
             ("cleared", |line| types(line, ChatIs::AtRest, b"\x03")),
             ("not followed", |line| {
