@@ -12,6 +12,7 @@ import type { Plugin } from "vite";
 import { generate, NOTICES_FILE, render } from "../tools/third-party-notices.mjs";
 import { withTheFamilies } from "./src/ui/stylesheets.ts";
 import { keyedOnClasses } from "./src/ui/partClasses.ts";
+import { privacyNotice } from "./privacyNotice.plugin.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -38,24 +39,6 @@ function ownLicence(): Plugin {
       for (const file of files) this.addWatchFile(file);
       const [licence, notice] = files.map((file) => readFileSync(file, "utf8"));
       return `export const LICENSE = ${JSON.stringify(licence)};\nexport const NOTICE = ${JSON.stringify(notice)};\n`;
-    },
-  };
-}
-
-/**
- * **The privacy notice, as `virtual:purlis-privacy`** (#10707): `PRIVACY.md` at the repository's
- * root, read here for the reason `ownLicence` is.
- */
-function privacyNotice(): Plugin {
-  const id = "virtual:purlis-privacy";
-  const file = fileURLToPath(new URL("../PRIVACY.md", import.meta.url));
-  return {
-    name: "purlis-privacy-notice",
-    resolveId: (asked) => (asked === id ? `\0${id}` : undefined),
-    load(loading) {
-      if (loading !== `\0${id}`) return undefined;
-      this.addWatchFile(file);
-      return `export const PRIVACY = ${JSON.stringify(readFileSync(file, "utf8"))};\n`;
     },
   };
 }

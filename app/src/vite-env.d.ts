@@ -8,8 +8,3 @@ declare module "virtual:purlis-licence" {
   export const LICENSE: string;
   export const NOTICE: string;
 }
-
-/** The privacy notice, `PRIVACY.md` at the repository's root, as `vite.config.ts` reads it. */
-declare module "virtual:purlis-privacy" {
-  export const PRIVACY: string;
-}
