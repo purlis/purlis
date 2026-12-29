@@ -188,7 +188,15 @@ fn a_report_whose_asker_is_not_there_is_kept_for_its_workspace_and_owed() {
     );
     assert!(handback::take(root, For::Chat(ASKER)).is_empty());
     let record = dispatchrecord::read(root, &id).expect("its record");
-    assert!(record.undelivered.expect("owed").kept.is_some());
+    let kept = record.undelivered.expect("owed").kept.expect("kept");
+    let (folder, file) = kept.split_once('/').expect("a folder and a file");
+    // It says whose it is, for the window that hands it on.
+    assert_eq!(
+        handback::whose_words(root, folder, &[file.to_owned()]),
+        [handback::Whose::Chat(
+            a_task(Owed::Due).id.expect("it has an id")
+        )]
+    );
     // So the window that comes back tells the person.
     assert!(record.settled_at_home.expect("settled at home").unread);
 }
@@ -581,7 +589,7 @@ fn a_report_left_before_its_home_stopped_and_sent_again_is_read_once() {
         its, again,
         "another dispatch's report is another settlement"
     );
-    handback::leave_settling(root, For::Chat(ASKER), &left, &again).expect("left");
+    handback::leave_settling(root, For::Chat(ASKER), &left, None, &again).expect("left");
 
     let home = a_home(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
     assert!(!refused(reports(&*home, Outcome::Done)));

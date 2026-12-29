@@ -18,6 +18,12 @@ not mask is marked, and a phone reads nothing of a marked chat. It is told to op
 - **Words given to another chat carry it.** Where purlis gives a report, a message, a brief or a task's
   output of such a chat to another, that one is such a chat from then on. These are the ways this rule
   covers.
+- **A report that waits keeps whose it is.** One kept for a workspace has its chat's id in its file, and
+  the chat that starts there and reads it is judged by that, before it is handed over. Of a file that
+  does not say, or whose seal does not hold, it is taken as one of such a chat where there is any. With
+  no app there to judge it, it waits, and that chat's next turn asks again. One that a project's home
+  handed over is judged as a window is back, by the dispatch's record. Until the home has answered the
+  window that is back, either is taken as one of such a chat.
 - **What the phone says** is what it says of any chat it can't read: that it may hold a secret purlis
   can't mask, and to open the chat on the computer.
 - **For how long:** for the chat's life, over restarts, on every platform. A file of their own,
