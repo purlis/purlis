@@ -515,7 +515,8 @@ pub(crate) fn let_go(held: &Held, chat: &Chat) {
 
 /// **Forget on a chat a launch could not start** (#1513): `forget` lets it go, and where it was
 /// a task still owing its report, it has ended by itself and the chat that asked is told,
-/// once. Anything else is forgotten as it always was. Either keeps its closed record (#6487).
+/// once. One that waited on its request had reported, and ends with that report. Anything else is
+/// forgotten as it always was. Either keeps its closed record (#6487).
 pub(crate) fn forgetting(
     held: &Held,
     id: &str,
@@ -534,11 +535,13 @@ pub(crate) fn forgetting(
         std::iter::once(&chat),
         "forgotten after it did not start",
     );
-    let told = {
-        let _deciding = held.chats().deciding();
-        end_it(held, &chat, NotBack::LetGo, jiff::Timestamp::now())
-    };
-    tell_the_ledger(held, told.into_iter().collect());
+    if !crate::waitback::let_go_unopened(held, &chat) {
+        let told = {
+            let _deciding = held.chats().deciding();
+            end_it(held, &chat, NotBack::LetGo, jiff::Timestamp::now())
+        };
+        tell_the_ledger(held, told.into_iter().collect());
+    }
     held.rows_changed();
     let_go(held, &chat);
     Ok(())

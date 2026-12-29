@@ -169,9 +169,11 @@ pub struct Tasks {
     /// The requests of the waiting tasks that ended with a chat, by its id, whichever look ended
     /// them, until that chat comes back: its one Update names them all (#10653).
     ended_with: Mutex<HashMap<String, crate::waitends::Requests>>,
-    /// The dispatches whose wait ended as the app went and is not said yet, since the chats above
+    /// The dispatches whose wait a launch found ended and has not said yet, since the chats above
     /// them have not started (#10653).
-    unsaid: Mutex<Vec<String>>,
+    unsaid: Mutex<Vec<crate::waitback::Unsaid>>,
+    /// The waits that ended in this app and are not written down as said (#10653).
+    waits_over: Mutex<crate::waitback::WaitsOver>,
     /// The waiting tasks a launch brought back, by id: the request of each is asked of once,
     /// whatever its repo's list says (#10653).
     waited_before: Mutex<std::collections::HashSet<String>>,
@@ -287,16 +289,24 @@ impl Tasks {
             .remove(id);
     }
 
-    /// Dispatches `ids` ended with nothing said of it, which is left for later.
-    pub(crate) fn unsaid(&self, ids: Vec<String>) {
+    /// The waits that ended in this app and are not written down as said. Never held while another
+    /// lock is taken.
+    pub(crate) fn waits_over(&self) -> MutexGuard<'_, crate::waitback::WaitsOver> {
+        self.waits_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The waits of `later` ended with nothing said of it, which is left for later.
+    pub(crate) fn unsaid(&self, later: Vec<crate::waitback::Unsaid>) {
         self.unsaid
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .extend(ids);
+            .extend(later);
     }
 
     /// What [`Self::unsaid`] kept, taken.
-    pub(crate) fn take_unsaid(&self) -> Vec<String> {
+    pub(crate) fn take_unsaid(&self) -> Vec<crate::waitback::Unsaid> {
         std::mem::take(&mut *self.unsaid.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -2166,7 +2176,7 @@ enum Wake {
     Waits {
         launch: bool,
     },
-    /// The person closed a task that waited on its request (#10649).
+    /// The person closed a task that waited on its request (#10649), or a limit of theirs did.
     WaitClosed(crate::waitends::Closing),
     /// The merge watch is told which requests tasks wait on now (#10650).
     Requests,
@@ -2238,8 +2248,8 @@ pub(crate) fn look_at_waits(held: &Held, launch: bool) {
     }
 }
 
-/// The person closed `waited`, a task that waited on its request, where it was one: the chat above
-/// it is told, on a thread of its own.
+/// The person closed `waited`, a task that waited on its request, where it was one, or purlis did at
+/// a limit of theirs: the chat above it is told, on a thread of its own.
 pub(crate) fn waiting_task_closed(held: &Held, waited: Option<crate::waitends::Closing>) {
     if let Some(closed) = waited {
         woken_later(held, Wake::WaitClosed(closed));
@@ -4277,6 +4287,8 @@ pub(crate) fn cancelled_without_a_report(held: &Held, task: u32) {
             _ => false,
         }
     };
+    // Whoever cancelled it knows that its wait ended.
+    crate::waitback::write_told(held);
     if ends {
         end_look_after(
             held,
@@ -4309,10 +4321,6 @@ fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
         None,
     );
     held.chats().owes(task, Owed::Sent);
-    // Whoever cancelled it knows that it ends.
-    if let Some(me) = crate::dispatches::chat_ref(held, task) {
-        crate::waitback::end_told_of(held, &me, false);
-    }
     true
 }
 
@@ -5507,9 +5515,10 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         crate::finished::clear_asked_by(held, asker, &record.id);
     }
     let left = waited.map(|closed| {
+        let left = closed.left(held, held.chats().id_of(asker).as_deref());
         // The answer below says it.
-        crate::waitback::end_told_of(held, closed.me(), false);
-        closed.left(held, held.chats().id_of(asker).as_deref())
+        closed.told(held);
+        left
     });
     steps.row = clearing.elapsed();
     Ok(task(Answered::Closed { of, name, left }))

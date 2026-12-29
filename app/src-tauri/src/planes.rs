@@ -2289,13 +2289,15 @@ impl Held {
     /// is let go (`crate::stopping::carry_pending`): ending the next chat takes that lock.
     ///
     /// **And first, what each close under that hold left to do to files** ([`AfterClose`],
-    /// #8558), in the order the chats closed.
+    /// #8558), in the order the chats closed, and to the dispatch records of the tasks that waited
+    /// on their requests ([`crate::waitback::write_told`]).
     pub(crate) fn stops_carry_on(&self) {
         let mut ended = Vec::new();
         for mut after in self.stopping.closed_since() {
             ended.extend(after.ended.take());
             self.closed_after(after);
         }
+        crate::waitback::write_told(self);
         crate::waitends::chats_ended(self, ended);
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::stopping::carry_pending(&me);

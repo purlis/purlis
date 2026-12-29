@@ -3118,9 +3118,13 @@ pub fn listed_on(root: &Path, path: &str) -> Vec<Record> {
     made
 }
 
-/// Whether `record`'s task reported and waits on its request ([`Waits`]).
+/// Whether `record`'s task reported and waits on its request ([`Waits`]). A running task that keeps
+/// a report it sent does too: `waits` may not have been written, or an older build dropped it, and
+/// reading that as a task that owes its report would fail one that had sent it.
 fn waits_on_its_request(record: &Record) -> bool {
-    record.mode == Mode::Task && record.running() && record.waits.is_some()
+    record.mode == Mode::Task
+        && record.running()
+        && (record.waits.is_some() || !record.earlier.is_empty())
 }
 
 /// Ends every running dispatch whose persona chat `still_open` does not answer for, at `now`:

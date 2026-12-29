@@ -1945,6 +1945,7 @@ fn the_word_that_a_request_ended_replaces_the_way_to_start_its_task_and_outlives
         ASKER,
         crate::requestended::Word {
             chat: TASK,
+            id: None,
             task: "check the queue".to_owned(),
             request: 12,
             repo: "acme/app".to_owned(),
@@ -1969,6 +1970,7 @@ fn a_chat_is_told_the_latest_of_a_waiting_task_alone_by_the_number_it_has_now() 
     let mut talk = Talk::default();
     let word = |became: Became| WaitWord {
         chat: TASK,
+        id: Some("the-task".to_owned()),
         task: "check the queue".to_owned(),
         request: 12,
         repo: Some("app".to_owned()),
@@ -2060,6 +2062,7 @@ fn a_tell_said_to_be_sent_is_queued_after_all_where_its_task_fell_asleep_first()
 fn a_wait_word(request: u64) -> crate::waitingwords::WaitWord {
     crate::waitingwords::WaitWord {
         chat: 9,
+        id: Some("the-task".to_owned()),
         task: "check prod".to_owned(),
         request,
         repo: Some("app".to_owned()),
@@ -2085,9 +2088,12 @@ fn a_word_of_a_waiting_task_outlives_a_restart_until_its_chat_has_read_it() {
     let back = after.words_restored(5, "the-steward");
     assert_eq!(back.len(), 1);
     assert_eq!(after.from_person(5).len(), 1);
-    assert!(after.says_wait_over(5, 9, "another name", 12));
-    assert!(after.says_wait_over(5, 40, "check prod", 12), "woken since");
-    assert!(!after.says_wait_over(5, 9, "check prod", 13));
+    assert!(after.says_wait_over(5, "the-task", 12));
+    assert!(!after.says_wait_over(5, "the-task", 13));
+    assert!(
+        !after.says_wait_over(5, "another-task", 12),
+        "never another's"
+    );
     assert!(after.words_restored(5, "the-steward").is_empty(), "once");
 
     let numbers: Vec<u32> = after
@@ -2121,6 +2127,49 @@ fn a_word_kept_for_a_chat_not_back_yet_stays_kept_until_a_launch_says_it_is_gone
     let mut last = run();
     assert!(last.words_restored(3, "the-steward").is_empty());
     assert_eq!(last.words_restored(4, "another").len(), 1);
+}
+
+/// A number is dealt again in another launch, and a word of an older one may still wait (#10653).
+#[test]
+fn a_word_of_a_waiting_task_replaces_that_tasks_alone_and_a_request_left_open_replaces_none() {
+    use crate::waitingwords::{Became, WaitWord};
+    let word = |id: Option<&str>, request, became| WaitWord {
+        id: id.map(str::to_owned),
+        became,
+        ..a_wait_word(request)
+    };
+    let told = |words: &[WaitWord]| {
+        let mut talk = Talk::default();
+        for word in words {
+            talk.wait_word(3, word.clone());
+        }
+        talk.from_person(3).len()
+    };
+    let ended = || Became::EndedAtARestart;
+    let left = || Became::LeftOpen { waits: false };
+    assert_eq!(
+        told(&[word(Some("a"), 12, ended()), word(Some("a"), 12, ended())]),
+        1
+    );
+    assert_eq!(
+        told(&[word(Some("a"), 12, ended()), word(Some("b"), 12, ended())]),
+        2
+    );
+    // A word of an older build names no id.
+    assert_eq!(
+        told(&[word(None, 12, ended()), word(Some("a"), 12, ended())]),
+        2
+    );
+    assert_eq!(told(&[word(None, 12, ended()), word(None, 12, ended())]), 1);
+    assert_eq!(told(&[word(None, 12, ended()), word(None, 13, ended())]), 2);
+    assert_eq!(
+        told(&[word(Some("a"), 12, left()), word(Some("a"), 13, left())]),
+        2
+    );
+    assert_eq!(
+        told(&[word(Some("a"), 12, left()), word(Some("a"), 12, ended())]),
+        2
+    );
 }
 
 /// A key this build does not know is kept (#10653), so what a newer one keeps there outlives a

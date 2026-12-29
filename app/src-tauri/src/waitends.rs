@@ -10,11 +10,13 @@
 //! with one chat. A close by the person or by the asking chat ends it too, and says who can still
 //! merge its request.
 //!
-//! **The dispatch records are read here, and never under the lock a close is made under** (#8558):
-//! a close hands over what it ended ([`chats_ended`]) once that lock is let go, and it is looked at
-//! on a thread of its own. **While a launch is still putting chats back nothing is decided**: what
-//! ended meanwhile is kept for the look its settling makes ([`put_back_settled`]). A record that
-//! does not read ends nothing.
+//! **Which chats are above a task is read here, and never under the lock a close is made under**
+//! (#8558): a close hands over what it ended ([`chats_ended`]) once that lock is let go, and it is
+//! looked at on a thread of its own. The close of a waiting task does end that task's own dispatch
+//! record under the lock, as every close does; that its end was said is written once the lock is let
+//! go ([`crate::waitback::write_told`]). **While a launch is still putting chats back nothing is
+//! decided**: what ended meanwhile is kept for the look its settling makes ([`put_back_settled`]).
+//! A record that does not read ends nothing.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -329,12 +331,6 @@ fn close_one(held: &Held, one: &Waiting, gone: &HashSet<&str>, ended: &[Ended]) 
             );
             told
         });
-    let me = ChatRef {
-        chat,
-        id: Some(one.id.clone()),
-        ..ChatRef::default()
-    };
-    crate::waitback::end_told_of(held, &me, false);
     Some(Closed {
         chat,
         asker: one.asker,
@@ -421,6 +417,7 @@ fn cause(one: &Waiting, ended: &[Ended]) -> Option<Ended> {
 fn word(one: &Waiting, became: Became) -> WaitWord {
     WaitWord {
         chat: one.chat,
+        id: Some(one.id.clone()),
         task: one.name.clone(),
         request: one.request,
         repo: one.repo.clone(),
@@ -451,11 +448,16 @@ pub(crate) fn leave_word(held: &Held, to: u32, word: WaitWord) {
 // ---- a close by the person or by the asking chat ------------------------------------------------
 
 /// A waiting task as it is about to be closed: read from the app alone, while it still knows it.
+/// **What closes it says so once the lock is let go**, and then [`Closing::told`]: until that, no
+/// launch takes its end for one that was said.
 #[derive(Debug, Clone)]
+#[must_use = "its end is written down as said only once `told` is called"]
 pub(crate) struct Closing {
     chat: u32,
     me: ChatRef,
     request: u64,
+    /// The limit of the person's purlis stopped it at, where they did not close it themselves.
+    limit: Option<purlis_core::dispatchlimits::Reached>,
 }
 
 impl Closing {
@@ -464,11 +466,51 @@ impl Closing {
     /// the chat that asked is told the one or the other.
     pub(crate) fn of(held: &Held, task: u32) -> Option<Self> {
         let (_, request) = crate::dispatched::waiting_on_its_request(held, task)?;
+        let me = crate::dispatches::chat_ref(held, task)?;
+        if let Some(id) = me.id.as_deref() {
+            crate::waitback::said_after(held, id);
+        }
         Some(Self {
             chat: task,
-            me: crate::dispatches::chat_ref(held, task)?,
+            me,
             request,
+            limit: None,
         })
+    }
+
+    /// This one, where its stop at a limit of the person's closes it, `limit`: a close of their own
+    /// is theirs, whatever stop it was in.
+    pub(crate) fn stopped_at(self, limit: Option<purlis_core::dispatchlimits::Reached>) -> Self {
+        Self { limit, ..self }
+    }
+
+    /// `chat`, which a launch could not start, where it is a task that waits on its request.
+    pub(crate) fn unopened(chat: &purlis_core::reopen::Chat) -> Option<Self> {
+        let request = chat.from.as_ref()?.report.request()?;
+        let number = chat.number.unwrap_or_default();
+        Some(Self {
+            chat: number,
+            me: ChatRef {
+                chat: number,
+                id: Some(chat.identity.id.clone()?),
+                name: purlis_core::reopen::shown_name(chat, None),
+                ..ChatRef::default()
+            },
+            request,
+            limit: None,
+        })
+    }
+
+    /// Whether purlis closes it at a limit of the person's.
+    pub(crate) fn at_a_limit(&self) -> bool {
+        self.limit.is_some()
+    }
+
+    /// Its end has been said, or there is nobody to say it to. Never under a lock.
+    pub(crate) fn told(&self, held: &Held) {
+        if let Some(id) = self.me.id.as_deref() {
+            crate::waitback::told(held, id);
+        }
     }
 
     /// The task, as its dispatch record names it.
@@ -493,30 +535,38 @@ impl Closing {
     }
 }
 
-/// **The person closed waiting task `closed`**: the nearest open chat on its plain chain is told,
-/// with who can still merge its request. Its dispatch records are read here, never on the thread
-/// that closed it.
+/// **The person closed waiting task `closed`, or purlis did at a limit of theirs**: the nearest open
+/// chat on its plain chain is told, with who can still merge its request, and not one that ends in
+/// the same stop. Its dispatch records are read here, never on the thread that closed it.
 pub(crate) fn closed_by_the_person(held: &Held, closed: &Closing) {
     let Some(id) = closed.me.id.as_deref() else {
         return;
     };
     let chain = lineage_of(held.root(), id, ABOVE_MAX_HOPS).asked_by();
-    let Some(told) = chain.iter().find(|one| held.chats().id_is_open(&one.id)) else {
-        // The person closed it, and knows.
-        crate::waitback::end_told_of(held, &closed.me, false);
-        return;
+    let stays = |one: &&Asked| {
+        let open = held.chats().session_of_id(&one.id);
+        open.is_some_and(|chat| !in_a_stop(held, chat))
     };
-    let word = WaitWord {
-        chat: closed.chat,
-        task: closed.me.name.clone(),
-        request: closed.request,
-        repo: repo_of(held, &closed.me),
-        became: Became::ClosedByThePerson {
-            merges: closed.merges(held, Some(&told.id)),
-        },
-    };
-    tell(held, &told.id, word);
-    crate::waitback::end_told_of(held, &closed.me, false);
+    // With nobody above it, the person closed it, or set the limit, and sees it.
+    if let Some(told) = chain.iter().find(stays) {
+        let merges = closed.merges(held, Some(&told.id));
+        let word = WaitWord {
+            chat: closed.chat,
+            id: Some(id.to_owned()),
+            task: closed.me.name.clone(),
+            request: closed.request,
+            repo: repo_of(held, &closed.me),
+            became: match closed.limit {
+                Some(limit) => Became::StoppedAtALimit {
+                    limit: limit.named().to_owned(),
+                    merges,
+                },
+                None => Became::ClosedByThePerson { merges },
+            },
+        };
+        tell(held, &told.id, word);
+    }
+    closed.told(held);
 }
 
 /// **The open chat that can still merge the request of the task whose id is `task`** once that task

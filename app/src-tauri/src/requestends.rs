@@ -13,10 +13,10 @@
 //!   says the request is open leave the task waiting, and the confirmation is made again at the
 //!   repo's next read. A request that left its merge queue is on no closed list, and one put in
 //!   it is not either.
-//! - **One named once is asked of until no task waits on it** (#10653): a confirmation may be older
-//!   than the list, and a later list, of a page alone, may name the request no more. **At a launch
-//!   each request a task already waited on is asked of once**, whatever the list says: it may have
-//!   ended while the app was off.
+//! - **One a list named once is asked of until no task waits on it** (#10653): a confirmation may be
+//!   older than the list, and a later list, of a page alone, may name the request no more. **At a
+//!   launch each request a task already waited on is asked of once**, whatever the list says: it may
+//!   have ended while the app was off. One that is open then is asked of again once a list names it.
 //! - **The list is kept by number between reads**, so a task that starts to wait just after the
 //!   read that named its request, whose next is `304`, is not left waiting.
 //! - **The end** ([`ended`]): the task's record ends with its last report, its program is not
@@ -90,10 +90,12 @@ struct Listed {
     /// The ones a list named that are not settled: read again though a later list, of a page
     /// alone, names them no more.
     unsettled: BTreeSet<u64>,
-    /// The ones a list named, or that waited before the app started, that a confirmation said are
-    /// open: asked of again while a task waits on them, since a later list may name them no more
-    /// (#10653). Not counted as left: the repo's next read is soon enough.
-    open: BTreeSet<u64>,
+    /// The ones a list named, or a confirmation said ended, while a task waited on them: asked of
+    /// again until none does, since a confirmation may be older than the list and a later list may
+    /// name them no more (#10653). Never one asked of only because it waited before the app
+    /// started, which no list named: open, it waits for a list (Q-M14). Not counted as left: the
+    /// repo's next read is soon enough.
+    named: BTreeSet<u64>,
     /// The ones that waited before the app started and have been asked of.
     asked_since: BTreeSet<u64>,
 }
@@ -109,28 +111,31 @@ impl Reader {
         waiting: Vec<(Arc<dyn Waiting>, Waits)>,
         confirm: &dyn Fn(u64) -> Result<State, ForgeError>,
     ) -> u32 {
-        let named: BTreeSet<u64> = {
+        let asked: BTreeSet<u64> = {
             let mut repos = lock(&self.repos);
             let listed = repos.entry(key.clone()).or_default();
             if let Polled::Changed(list) = polled {
                 listed.closed = list.iter().map(|one| one.number).collect();
             }
+            listed.named = waiting
+                .iter()
+                .map(|(_, one)| one.request)
+                .filter(|number| listed.closed.contains(number) || listed.named.contains(number))
+                .collect();
             waiting
                 .iter()
                 .filter(|(project, one)| {
                     let number = &one.request;
-                    listed.closed.contains(number)
+                    listed.named.contains(number)
                         || listed.unsettled.contains(number)
-                        || listed.open.contains(number)
                         || (!listed.asked_since.contains(number) && project.waited_before(one))
                 })
                 .map(|(_, one)| one.request)
                 .collect()
         };
         let mut unsettled = BTreeSet::new();
-        let mut open = BTreeSet::new();
-        let asked = named.clone();
-        for number in named {
+        let mut said_ended = BTreeSet::new();
+        for &number in &asked {
             // Asked outside the lock: it reaches the forge.
             let how = match confirm(number) {
                 Ok(state) => How::of(&state),
@@ -146,21 +151,21 @@ impl Reader {
                 }
             };
             let Some(how) = how else {
-                // Opened again since the list was read, or an answer older than the list.
-                open.insert(number);
+                // Opened again since a list named it, an answer older than that list, or one no
+                // list has named.
                 continue;
             };
             for (project, one) in waiting.iter().filter(|(_, one)| one.request == number) {
                 project.ended(one, &key.path, how);
             }
             // One in a stop does not end now: kept until no task waits on it.
-            open.insert(number);
+            said_ended.insert(number);
         }
         let left = u32::try_from(unsettled.len()).unwrap_or(u32::MAX);
         if let Some(listed) = lock(&self.repos).get_mut(key) {
             listed.asked_since.extend(asked.difference(&unsettled));
             listed.unsettled = unsettled;
-            listed.open = open;
+            listed.named.extend(said_ended);
         }
         left
     }
@@ -297,6 +302,7 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         crate::dispatches::wait_over(held, one.task, &otherwise);
         let word = requestended::Word {
             chat: one.task,
+            id: held.chats().id_of(one.task),
             task: held
                 .chats()
                 .shown_name(one.task)
@@ -308,11 +314,9 @@ fn ended(held: &Held, one: &Waits, path: &str, how: How) {
         crate::dispatched::request_ended_word(held, &from, word);
         let owed = if in_a_turn { Owed::Again } else { Owed::Sent };
         held.chats().owes(one.task, owed);
-        if let Some(me) = crate::dispatches::chat_ref(held, one.task) {
-            crate::waitback::end_told_of(held, &me, true);
-        }
         (from, in_a_turn)
     };
+    crate::waitback::write_told(held);
     tracing::info!(
         "purlis: request {} of {} ended, and with it the wait of task {}",
         one.request,
