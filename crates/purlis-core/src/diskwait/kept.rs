@@ -53,7 +53,9 @@ struct RepoOnDisk {
 /// `task`, as the record keeps it. The answer that passed it a start without the sandbox is left
 /// out ([`Waiting::passed`]).
 pub fn to_json(task: &Waiting) -> serde_json::Value {
-    let stamp = task.message.strip_suffix(&task.brief);
+    let stamp = task.message.strip_suffix(&task.brief).filter(|_| {
+        !super::broken("a_waiting_task_s_brief_is_written_once_and_its_message_comes_back_whole")
+    });
     serde_json::to_value(OnDisk {
         chat: chat_to_json(&task.chat),
         id: task.id.clone(),
