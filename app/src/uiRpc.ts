@@ -6041,6 +6041,13 @@ export type ClosingChat = {
 	 *  any, the close asks once: keep them running, or stop them.
 	 */
 	running: string[],
+	/**
+	 *  How many tasks that wait on their requests end with it (#10654): those no chat is left
+	 *  above to send a fix. One a chat further up can still wake waits on, and is not counted.
+	 */
+	waiting: number,
+	/**  The same, where the chats of `running` are stopped with it. */
+	waiting_if_stopped: number,
 };
 
 /**  The contexts of a kubeconfig, as the Add a pool dialog offers them. */
@@ -8933,6 +8940,11 @@ export type HandedFromNote = {
 	 *  open (`Owed::Waiting`). Absent for every other chat.
 	 */
 	request?: number | null,
+	/**
+	 *  What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+	 *  chat that waits on no request.
+	 */
+	waiting?: WaitingNote | null,
 };
 
 /**
@@ -20325,6 +20337,8 @@ export type TaskEnding = {
 	 *  on no request.
 	 */
 	any_can_merge: boolean | null,
+	/**  The number of that request (#10654). Absent where it waits on none. */
+	request?: number | null,
 };
 
 /**  One file a task changed. */
@@ -21347,6 +21361,19 @@ export type ViewTab = {
 	 *  moved.
 	 */
 	split?: number | null,
+};
+
+/**
+ *  What a waiting task's dispatch record says of its wait, as its row and its Update say it
+ *  (#10654).
+ */
+export type WaitingNote = {
+	/**  The dispatch record's id: what its finished row is keyed by once it ends. */
+	id: string,
+	/**  The repo its request is in, or `null` where the record says none. */
+	repo: string | null,
+	/**  When it last reported, UTC, or `null` where the record keeps no report of it. */
+	reported: string | null,
 };
 
 /**  One project's share of the question: which, and how much of it would come back. */

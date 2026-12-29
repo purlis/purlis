@@ -1568,6 +1568,7 @@ fn a_handoff_opens_a_chat_on_the_asking_chats_profile_with_the_brief_as_its_firs
                 by_person: None,
                 asker_waiting: None,
                 request: None,
+                waiting: None,
             }),
             workspace: Some("alpha".to_owned()),
             persona: None,
@@ -2801,6 +2802,7 @@ fn the_new_chat_knows_its_parent_by_the_name_the_operator_gave_it() {
             by_person: None,
             asker_waiting: None,
             request: None,
+            waiting: None,
         })
     );
     assert!(first_message_of(&plane).contains("⟨handoff from platform steward · workspace"));
@@ -4321,6 +4323,7 @@ fn a_task_for_the_asking_chats_own_persona_starts_one_chat_beside_it_on_the_stam
             by_person: None,
             asker_waiting: None,
             request: None,
+            waiting: None,
         })
     );
     // Its lineage is on its own record: who asked, that it is a task, and what it owes.

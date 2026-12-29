@@ -456,7 +456,6 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "start_chat_step",
             "take_up_sandbox_block",
             "task_question",
-            "persona_chats_of",
             "chats_that_would_not_start",
             "skill_move_needs_grant",
             "chat_states",
