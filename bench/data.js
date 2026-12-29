@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798552665971,
+  "lastUpdate": 1798553910359,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92064,6 +92064,48 @@ window.BENCHMARK_DATA = {
             "value": 101.21615449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.404, 100.886, 101.216, 101.663, 101.905 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "023416af865d67d9c67c3d1b231b589b7c923a56",
+          "message": "A runner clears an ended chat's build outputs by itself (#10748) (#10974)\n\n* A runner clears an ended chat's build outputs by itself (#10748)\n\nThe session host looks at the project copies it keeps, with no desktop linked, and\nclears an ended chat's build outputs once they are unused for an hour, and the longest\nunused first while the disk is low. The rule is a pure function beside sweep::clear.\nA chat's start waits while its folder is being cleared.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Use the field's shorthand in the runner's clearing (#10748)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Fix what the review found in the runner's clearing (#10748)\n\nAn exited program is not open; a failed deletion is tried again and stops counting as\nspace to come; a claim of a chat this host never knew keeps its folder; sizes are\nmeasured again when the outputs change; a chat open for longer than the event log is\nkept is idle; and the log is read once, then only what is new.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A branch with no commit of its own has not reached its base (#10748)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Date the test's half done clearing within what Removed reads (#10748)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, one break a test, reverted by the next commit (#10748)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert \"DO NOT MERGE: mutations\", each red was read in CI (#10748)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T12:56:45Z",
+          "tree_id": "c80e9812246d6a3a56909bee62808c08a21f7752",
+          "url": "https://github.com/purlis/purlis/commit/023416af865d67d9c67c3d1b231b589b7c923a56"
+        },
+        "date": 1798553888059,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4454605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.420, 0.441, 0.445, 0.448, 0.455 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.621957000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.521, 16.536, 16.622, 16.625, 16.878 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.428596,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.886, 101.970, 102.429, 102.863, 103.854 ms"
           }
         ]
       }
