@@ -1329,7 +1329,7 @@ const DIALOGS: Opened[] = [
               changed: false,
             },
           ]}
-          onEnd={nothing}
+          onEnd={() => undefined}
           onSmartClose={nothing}
           onCancel={nothing}
         />,

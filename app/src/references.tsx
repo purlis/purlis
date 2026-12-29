@@ -145,8 +145,9 @@ export type ChatsForReferences = {
   /** Hand `r` to chat `session`; `ask` also brings the chat to the front. */
   hand: (r: Referenced, session: number, how: "ask" | "add") => void;
   /** Start a chat on `r`'s branch with a reference to it typed as its first prompt, its lines
-   *  with it (FM-9, #1151); its answer is said where every row's answer is. */
-  start?: (r: Referenced) => void;
+   *  with it (FM-9, #1151); its answer is said where every row's answer is. Settles once it
+   *  has started or was refused, so the button that asked holds until then (#10930). */
+  start?: (r: Referenced) => Promise<void>;
 };
 
 /** Lent by `PlaneView`; none in a test or a window with no chats to lend. */

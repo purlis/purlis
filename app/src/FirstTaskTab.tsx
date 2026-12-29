@@ -40,7 +40,7 @@ export interface FirstTaskDoes {
   ) => Promise<FirstTaskRun | string>;
   /** Show a run's diff: a shell tab in its branch's folder with its diff command run. A run
    *  this launch started, or one read back from the clone (#945). */
-  showDiff: (run: Pick<FirstTaskRun, "folder" | "workspace" | "diff">) => void;
+  showDiff: (run: Pick<FirstTaskRun, "folder" | "workspace" | "diff">) => Promise<void>;
   /** The press that opens a tour of `repo` in `workspace` (#616), where one is offered. */
   explains?: (workspace: string, repo: string) => (() => void) | undefined;
   /** The runs started so far, by clone and then by number. The plane's, not the tab's: a run's

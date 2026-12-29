@@ -496,7 +496,10 @@ describe("an action on an extension's row (charter-app#341)", () => {
   const PROBE: ViewRef = { from: "extension-probe", view: "probe", key: "" };
 
   /** The core, answering the view with `actions` on its row and each action with `acted`. */
-  function acting(actions: RowAction[], acted: (asked: Record<string, unknown>) => ActionAnswer) {
+  function acting(
+    actions: RowAction[],
+    acted: (asked: Record<string, unknown>) => ActionAnswer | Promise<ActionAnswer>,
+  ) {
     const ran: Record<string, unknown>[] = [];
     mockIPC((cmd, args) => {
       const given = (args ?? {}) as Record<string, unknown>;
@@ -535,6 +538,25 @@ describe("an action on an extension's row (charter-app#341)", () => {
         confirmed: false,
       },
     ]);
+  });
+
+  it("runs once when it is pressed again while the first run is out (#10930)", async () => {
+    let answered: (answer: ActionAnswer) => void = () => {};
+    const running = new Promise<ActionAnswer>((resolve) => {
+      answered = resolve;
+    });
+    const { ran } = acting([JOT], () => running);
+    draw(PROBE, { title: "Probe" });
+    const jot = await screen.findByRole("button", { name: "Jot a note" });
+
+    await userEvent.click(jot);
+    await userEvent.click(jot);
+
+    expect(ran).toHaveLength(1);
+    expect(jot).toHaveAttribute("aria-busy", "true");
+    answered({ blocks: counted(1, [JOT]), took_ms: 3, overreach: null });
+    expect(await screen.findByText("1 notes")).toBeInTheDocument();
+    expect(ran).toHaveLength(1);
   });
 
   it("asks first when the action says so, and runs only once said yes to", async () => {

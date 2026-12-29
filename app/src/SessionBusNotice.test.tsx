@@ -37,12 +37,13 @@ const MID_TURN: Ending = {
   state: "running",
 };
 
-function core(notice: BusNotice | null): { asked: string[] } {
+function core(notice: BusNotice | null, refuses?: string): { asked: string[] } {
   const asked: string[] = [];
   mockIPC(
     (cmd) => {
       asked.push(cmd);
       if (cmd === "session_bus") return notice;
+      if (cmd === "restart_on_the_session_bus" && refuses !== undefined) throw refuses;
       return null;
     },
     { shouldMockEvents: true },
@@ -94,6 +95,17 @@ describe("the notice about a launch without the session bus", () => {
     expect(asked).not.toContain("restart_on_the_session_bus");
     await userEvent.click(restart);
     await waitFor(() => expect(asked).toContain("restart_on_the_session_bus"));
+  });
+
+  it("says in the notice why the restart was refused (#10931)", async () => {
+    const why = "The session bus stopped answering, so purlis did not restart.";
+    core(ANSWERS, why);
+    render(<SessionBusNotice />);
+
+    await userEvent.click(await screen.findByRole("button", { name: RESTART }));
+
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(why));
+    expect(screen.getByRole("button", { name: RESTART })).toBeInTheDocument();
   });
 
   it("asks first when a chat could be mid-turn, and waiting restarts nothing", async () => {
