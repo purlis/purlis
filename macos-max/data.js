@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798534856738,
+  "lastUpdate": 1798536187516,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -60742,6 +60742,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 133, 127, 142, 131, 129, 115, 122, 141, 125, 127 ms; worst 142 ms; commit 07f45cb0f7cb63e050c2d1f54d20419b8e9ff050, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "44adb36a11219dd0690aeb5893108776fee8a302",
+          "message": "Three broken drawings: Settings' dialogs, a short pane's waiting line, Go in Chats (#10937, #10933, #10926) (#10949)\n\n* A dialog opened from Settings is drawn as from anywhere (#10937)\n\nReact hands a dialog the contexts of where it was opened, so its rows read\nthat they stand on a settings page and took the page's columns, while the\npage's styles stop at the page. The two places that draw every dialog,\npopover and menu now say that what is in them stands on no page.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* A short pane keeps its folded waiting line whole (#10933)\n\nThe pane's top and its band could both shrink to nothing while the terminal\nkept three lines, so in the shortest pane a split allows the line had 8px of\nits 24. The folded line now never gives way, and the terminal does. An open\nband still gives way and scrolls (#5215).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* Go in Chats stands beside the filter, where it is seen (#10926)\n\nThe button stood in the notes on the title's line, a box one line high that\nhides what runs over: its ring was always cut away, and in a panel of a\ncommon width the box is 0px wide, so the button itself was never seen. It\nnow stands on the filter's line, whose box gives way to it, so no line\nchanges height as it comes and goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* Say in the docs that the folded line never gives way (#10933)\n\nAnd the import list of settings/components.tsx as Prettier writes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* Go's story names the button by its whole name (#10926)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* The shortest pane's story is pictured before its band opens (#10933)\n\nOnce a band that short had been opened and folded, WebKit gave no two\npictures alike in the Purlis themes, so no baseline could be drawn.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n* The pictures of the two new stories, as CI drew them (#10933, #10926)\n\nTaken from stories run 52443879535: 24 of Go beside the filter, 24 of the\nshortest pane with its line folded. No existing picture changed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZT8SA3KRACMVS2PVH0PDNH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T08:01:29Z",
+          "tree_id": "3283983c0321f0c62bb5072be8a78518e88158b5",
+          "url": "https://github.com/purlis/purlis/commit/44adb36a11219dd0690aeb5893108776fee8a302"
+        },
+        "date": 1798536165298,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 41, 40, 43, 42, 39, 40, 42, 50 ms; worst 50 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 46, 44, 46, 43, 42, 42, 42, 42, 50 ms; worst 56 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 51, 51, 50, 50, 51, 52, 51, 52, 50 ms; worst 56 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 55, 51, 48, 51, 49, 49, 46, 51, 48 ms; worst 55 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 51, 39, 47, 36, 45, 43, 41, 41 ms; worst 51 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 92,
+            "unit": "ms",
+            "extra": "median of 10 switches: 104, 90, 92, 88, 91, 93, 95, 92, 92, 88 ms; worst 104 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 45, 46, 42, 53, 45, 46, 54, 52, 37 ms; worst 54 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 118.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 116, 131, 113, 153, 118, 119, 122, 114, 114 ms; worst 153 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 44, 41, 38, 41, 39, 41, 40, 38 ms; worst 45 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 40, 38, 40, 39, 39, 39, 51, 42 ms; worst 51 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 34, 41, 45, 42, 45, 43, 43, 43, 44 ms; worst 45 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 42, 38, 44, 40, 44, 41, 42, 40, 43 ms; worst 44 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 44, 46, 43, 41, 40, 46, 41, 51 ms; worst 51 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 95, 79, 83, 80, 80, 82, 81, 84, 85, 83 ms; worst 95 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 52, 40, 51, 53, 40, 41, 50, 43, 54 ms; worst 54 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 131.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 145, 119, 129, 126, 112, 136, 121, 134, 142 ms; worst 145 ms; commit 44adb36a11219dd0690aeb5893108776fee8a302, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
