@@ -7,7 +7,7 @@ import App from "./App";
 import { menuRowKey } from "./keys/registry";
 import { MenuShortcuts } from "./ui/menu/Menu";
 import { attach } from "./bench";
-import { settleLayout } from "./regions";
+import { listenForLayoutChanges, settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
 import { watchTheAnswers } from "./answerWatch";
@@ -68,6 +68,10 @@ sayAppearance(personInForce().complaints);
 drawWindowText(textSizes().window);
 onTextSizes((sizes) => drawWindowText(sizes.window));
 listenForSizeKeys(window);
+
+// What another window writes to the layout file is put in force here too (#9988): each window
+// writes only the keys it changed and tells every window so.
+listenForLayoutChanges();
 
 // In a scenario-test build only, WebdriverIO's window-side plugin, which its Tauri service
 // looks for. `vite build --mode e2e` is the only build that sets this.

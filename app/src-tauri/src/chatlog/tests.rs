@@ -101,7 +101,8 @@ fn the_chat_log_hands_the_window_its_rows_and_what_heads_it() {
     );
     write(
         "trust.sandbox.off",
-        serde_json::json!({"actor_kind": "human", "actor": "operator", "scope": "local-ui"}),
+        serde_json::json!({"actor_kind": "human", "actor": "operator", "scope": "local-ui",
+        "reason": "<b>to build</b> the docs"}),
     );
     write("ask.raised", serde_json::json!({"ask": "harness_prompt"}));
     write(
@@ -137,12 +138,14 @@ fn the_chat_log_hands_the_window_its_rows_and_what_heads_it() {
                 change,
                 actor_kind,
                 actor,
+                reason,
                 ..
             } => ChatLogRow::ProtectionChanged {
                 at: None,
                 change,
                 actor_kind,
                 actor,
+                reason,
             },
             ChatLogRow::AskRaised { ask, .. } => ChatLogRow::AskRaised { at: None, ask },
             ChatLogRow::AskAnswered {
@@ -181,6 +184,8 @@ fn the_chat_log_hands_the_window_its_rows_and_what_heads_it() {
                 change: word("off"),
                 actor_kind: word("human"),
                 actor: word("operator"),
+                // The person's reason, as they typed it (#9813): drawn inertly by the window.
+                reason: Some(word("<b>to build</b> the docs")),
             },
             ChatLogRow::AskRaised {
                 at: None,

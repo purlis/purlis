@@ -401,10 +401,19 @@ export function SigningSetupDialog({
   const current = STEP_IDS[Math.min(at, 2)];
   const lookingBack = showing !== null && showing !== current && at < 3;
 
+  // Unavailable while it works, never disabled, so a refusal finds the keyboard on it (#9835).
+  const atWork = (busy: boolean, working: string) => ({
+    "aria-disabled": busy || undefined,
+    "aria-busy": busy,
+    working,
+  });
   const main = (): {
     children: string;
     onPress: () => void;
     isDisabled?: boolean;
+    "aria-disabled"?: boolean;
+    "aria-busy"?: boolean;
+    working?: string;
     reserve?: string[];
   } => {
     if (lookingBack) return { children: "Back to where you were", onPress: () => setShowing(null) };
@@ -417,7 +426,7 @@ export function SigningSetupDialog({
         return {
           children: now.key.at === "refused" ? "Try again" : "Make my key",
           reserve: ["Make my key", "Try again"],
-          isDisabled: now.key.at === "making",
+          ...atWork(now.key.at === "making", "Making your key…"),
           onPress: makeKey,
         };
       case "add":
@@ -461,7 +470,7 @@ export function SigningSetupDialog({
         }
         return {
           children: "Check again",
-          isDisabled: now.check.at === "checking",
+          ...atWork(now.check.at === "checking", "Checking…"),
           onPress: () => check({ kind, host }),
         };
       case "done":

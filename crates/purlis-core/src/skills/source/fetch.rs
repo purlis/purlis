@@ -87,6 +87,9 @@ pub(super) fn handing(plane: &Path, source: &Source) -> Result<Handing, String> 
     let Some(sign_in) = &source.sign_in else {
         return Ok(Handing::default());
     };
+    if let Some(why) = sign_in.pasted() {
+        return Err(why);
+    }
     let host = crate::savefix::https_host(&source.remote.url).ok_or_else(|| {
         format!("{source} signs in, and only an https:// source with a plain host may")
     })?;

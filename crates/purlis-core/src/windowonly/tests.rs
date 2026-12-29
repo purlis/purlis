@@ -364,3 +364,605 @@ fn pushes_served_at_once_never_raise_more_push_asks_than_the_cap() {
     assert_eq!(every(root.path()).len(), MAX_PUSH_ASKS_WAITING);
     forget(root.path(), 9);
 }
+
+// ---- the push asks outlive the run (#10507) ----
+
+/// A project at a folder of its own whose push asks are kept in a store beside it, as the app
+/// keeps them in the data home.
+struct KeptProject {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    store: pushasks::Store,
+}
+
+impl KeptProject {
+    /// The project before its first launch: nothing follows its asks yet.
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        Self {
+            store: pushasks::Store::at(dir.path().join(pushasks::DIR)),
+            root,
+            _dir: dir,
+        }
+    }
+
+    /// A launch that put back `open`, each a chat's lasting id and its session now.
+    fn launched(&self, open: &[(&str, u32)]) -> Restored {
+        self.launched_short_of(open, &[])
+    }
+
+    /// A launch that put back `open`, and could not start the chats `not_back` yet.
+    fn launched_short_of(&self, open: &[(&str, u32)], not_back: &[&str]) -> Restored {
+        restore_push_asks(
+            &self.root,
+            &self.store,
+            &|| false,
+            &|id| {
+                open.iter()
+                    .find(|(chat, _)| *chat == id)
+                    .map(|(_, session)| *session)
+            },
+            &|id| not_back.contains(&id),
+        )
+    }
+
+    /// The last run left chat `chat`'s ask for `branch` waiting, raised at `since`.
+    fn left_waiting(&self, chat: &str, branch: &str, since: u64) {
+        let mut kept = self.store.read(&self.root).expect("it reads");
+        kept.waiting.push(pushasks::Waiting {
+            push: pushasks::Push::of(&let_push(chat, branch)).expect("a push ask"),
+            since,
+            owner: None,
+        });
+        self.store.write(&self.root, &kept).expect("written");
+    }
+
+    /// What the chats are told, from now on, of push asks that went unanswered.
+    fn told_of_unanswered(&self) -> Arc<Mutex<Vec<(u32, String)>>> {
+        let told = Arc::<Mutex<Vec<(u32, String)>>>::default();
+        tell_unanswered_to(&self.root, {
+            let told = Arc::clone(&told);
+            Arc::new(move |session, outcome| told.lock().unwrap().push((session, outcome.line())))
+        });
+        told
+    }
+
+    /// The person's Allow of `chat-1`'s ask for `theirs`, where the forge's read is `read`.
+    fn allows(
+        &self,
+        session: u32,
+        read: &dyn Fn() -> Result<String, String>,
+    ) -> Result<String, String> {
+        let_chat_push(
+            &HostScope::for_a_test(),
+            &self.config(),
+            &self.root,
+            session,
+            &let_push("chat-1", "theirs"),
+            &|_, _, _| read(),
+        )
+    }
+
+    fn config(&self) -> PathBuf {
+        self.root.parent().expect("its folder").join("config")
+    }
+
+    /// Whether anyone was recorded as the owner of any branch.
+    fn records_an_owner(&self) -> bool {
+        crate::forge::createdbranches::file_in(&self.config()).exists()
+    }
+
+    /// Chat `chat`, session `session`, pushes `branch`, which it has no record of: what git says.
+    fn pushes(&self, chat: &str, session: u32, branch: &str) -> String {
+        use crate::forge::proxy::{BranchAsk, ChatId};
+        PushAsks {
+            root: self.root.clone(),
+            chat: chat.to_owned(),
+            session: Box::new(move || Some(session)),
+            owner_of: Box::new(|_, _, _| None),
+        }
+        .ask(&ChatId::new(chat), &[unowned(branch)])
+        .expect("the chat is open")
+    }
+
+    /// The branches asked about, each with its chat's session.
+    fn listed(&self) -> Vec<(u32, String)> {
+        every(&self.root)
+            .into_iter()
+            .map(|one| match one.control {
+                Control::LetChatPush { branch, .. } => (one.session, branch),
+                other => panic!("a push ask, not {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The branches the file says wait.
+    fn on_disk(&self) -> Vec<String> {
+        let kept = self.store.read(&self.root).expect("it reads");
+        kept.waiting
+            .into_iter()
+            .map(|one| one.push.branch)
+            .collect()
+    }
+}
+
+impl Drop for KeptProject {
+    fn drop(&mut self) {
+        project_ended(&self.root);
+    }
+}
+
+fn let_push(chat: &str, branch: &str) -> Control {
+    Control::LetChatPush {
+        chat: chat.to_owned(),
+        host: "github.com".to_owned(),
+        repo: "acme/app".to_owned(),
+        repo_id: 41,
+        branch: branch.to_owned(),
+    }
+}
+
+/// What git's reason says, once, of an ask that was lost.
+const WAS_LOST: &str = "was lost before anyone answered it";
+
+/// #10435's second defect (R-275): in a project that keeps no file, an ask gone with the run was
+/// raised again in the first one's very words.
+#[test]
+fn after_a_lost_push_ask_the_chat_s_next_push_says_once_that_the_earlier_ask_was_lost() {
+    let project = KeptProject::new();
+    let first = project.pushes("chat-1", 5, "theirs");
+    assert!(!first.contains(WAS_LOST), "{first}");
+
+    project_ended(&project.root);
+
+    let again = project.pushes("chat-1", 5, "theirs");
+    assert!(
+        again.contains(&format!(
+            "the earlier ask for theirs in acme/app {WAS_LOST}"
+        )),
+        "{again}"
+    );
+    assert!(
+        again.contains("Let this chat push it is waiting in the window"),
+        "{again}"
+    );
+    assert_eq!(project.pushes("chat-1", 5, "theirs"), first, "said once");
+}
+
+/// R-274, P-E1.
+#[test]
+fn a_push_ask_is_listed_after_a_relaunch_under_its_own_chat_and_never_the_one_with_its_number() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "theirs");
+    let since = every(&project.root)[0].since;
+
+    project_ended(&project.root);
+    assert_eq!(project.on_disk(), ["theirs"], "a close writes nothing");
+    assert!(project.listed().is_empty());
+
+    // Another chat has session 5 now, and the one that asked has session 9.
+    let restored = project.launched(&[("chat-2", 5), ("chat-1", 9)]);
+    assert_eq!(restored, Restored::default());
+    assert_eq!(project.listed(), [(9, "theirs".to_owned())]);
+    assert_eq!(every(&project.root)[0].since, since, "as old as it was");
+    // It is the ask the person may answer, and the chat is not told it was lost.
+    let said = project.pushes("chat-1", 9, "theirs");
+    assert!(!said.contains(WAS_LOST), "{said}");
+    assert_eq!(project.listed().len(), 1);
+    keep_push_blocked(&project.root, 9, &let_push("chat-1", "theirs")).expect("it waits");
+}
+
+/// R-124.
+#[test]
+fn a_push_ask_whose_chat_did_not_come_back_is_dropped_once_and_its_next_push_says_so() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "theirs");
+    project_ended(&project.root);
+
+    let restored = project.launched(&[("chat-2", 5)]);
+    assert_eq!(restored.lost, [let_push("chat-1", "theirs")]);
+    assert_eq!(restored.unread, None);
+    assert!(project.listed().is_empty());
+    assert!(
+        project.on_disk().is_empty(),
+        "the next launch loses it no more"
+    );
+
+    // Started again later in this run, the chat pushes the branch again.
+    let said = project.pushes("chat-1", 6, "theirs");
+    assert!(said.contains(WAS_LOST), "{said}");
+}
+
+/// R-250.
+#[test]
+fn a_keep_blocked_survives_a_relaunch_and_ends_with_its_chat() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "theirs");
+    keep_push_blocked(&project.root, 5, &let_push("chat-1", "theirs")).expect("it waits");
+    project_ended(&project.root);
+
+    project.launched(&[("chat-1", 9)]);
+    let said = project.pushes("chat-1", 9, "theirs");
+    assert!(said.contains("the person kept theirs"), "{said}");
+    assert!(project.listed().is_empty(), "and nobody is asked again");
+
+    assert_eq!(forget(&project.root, 9), [], "it was answered, not lost");
+    let kept = project.store.read(&project.root).expect("it reads");
+    assert_eq!(kept, pushasks::Kept::default());
+}
+
+/// R-249.
+#[test]
+fn a_push_asks_file_that_does_not_read_is_answered_by_its_path_and_the_next_ask_is_kept() {
+    let project = KeptProject::new();
+    let file = project.store.file(&project.root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "not json").unwrap();
+
+    let restored = project.launched(&[("chat-1", 5)]);
+    assert_eq!(restored.unread, Some(file));
+    assert_eq!(restored.lost, []);
+
+    project.pushes("chat-1", 5, "theirs");
+    assert_eq!(project.on_disk(), ["theirs"]);
+}
+
+#[test]
+fn nothing_is_written_before_the_launch_has_read_the_file_nor_read_where_the_project_ends() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "theirs");
+    project_ended(&project.root);
+
+    // A chat put back pushes before the asks are: what the file holds stands.
+    project.pushes("chat-2", 6, "other");
+    assert_eq!(project.on_disk(), ["theirs"]);
+    // A quit that began meanwhile has taken the chats away: none of the asks is lost for it.
+    let cut_short = restore_push_asks(&project.root, &project.store, &|| true, &|_| None, &|_| {
+        false
+    });
+    assert_eq!(cut_short, Restored::default());
+    assert_eq!(project.on_disk(), ["theirs"]);
+
+    // Then both wait, the older first, and both are kept.
+    project.launched(&[("chat-1", 5), ("chat-2", 6)]);
+    assert_eq!(
+        project.listed(),
+        [(5, "theirs".to_owned()), (6, "other".to_owned())]
+    );
+    assert_eq!(project.on_disk(), ["theirs", "other"]);
+}
+
+#[test]
+fn a_push_ask_whose_file_cannot_be_written_is_raised_all_the_same() {
+    let project = KeptProject::new();
+    // A file where the store's folder should be.
+    std::fs::write(project.root.parent().unwrap().join(pushasks::DIR), "").unwrap();
+    // Unread too: there is a file where its folder should be.
+    project.launched(&[]);
+
+    let said = project.pushes("chat-1", 5, "theirs");
+    assert!(said.contains("is waiting in the window"), "{said}");
+    assert_eq!(project.listed(), [(5, "theirs".to_owned())]);
+}
+
+#[test]
+fn a_chat_that_ends_answers_the_push_asks_lost_with_it_and_they_leave_the_file() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "theirs");
+    project.pushes("chat-2", 6, "other");
+    raise(&project.root, 5, trust_api());
+
+    assert_eq!(
+        forget(&project.root, 5),
+        [let_push("chat-1", "theirs")],
+        "its Trust this clone is no push ask"
+    );
+    assert_eq!(project.listed(), [(6, "other".to_owned())]);
+    assert_eq!(project.on_disk(), ["other"]);
+    let said = project.pushes("chat-1", 7, "theirs");
+    assert!(said.contains(WAS_LOST), "{said}");
+}
+
+/// A restart in place is the same chat going on (R-122: only a real end ends its asks).
+#[test]
+fn a_chat_started_again_in_its_place_keeps_its_push_asks_and_what_was_kept_blocked() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "no");
+    keep_push_blocked(&project.root, 5, &let_push("chat-1", "no")).expect("it waits");
+    project.pushes("chat-1", 5, "theirs");
+
+    followed(&project.root, 5, 8);
+    assert_eq!(forget(&project.root, 5), [], "the old run's end loses none");
+
+    assert_eq!(project.listed(), [(8, "theirs".to_owned())]);
+    assert!(is_kept_blocked(&project.root, 8, &let_push("chat-1", "no")));
+    assert_eq!(project.on_disk(), ["theirs"]);
+}
+
+// ---- a push ask waits 4 hours at most (#10508) ----
+
+/// 4 hours, as decided (R-123): never read from the code under test.
+const FOUR_HOURS: u64 = 14_400;
+
+/// What the chat is told of an ask for `theirs` that nobody answered.
+const NOBODY_ANSWERED: &str = "⬢ purlis: pushing to branch `theirs` in `acme/app` — Nobody \
+                               answered in time, so nothing was allowed and the ask went — tell \
+                               the person what needs it, or ask again when they're back.";
+
+/// R-123.
+#[test]
+fn a_push_ask_waits_four_hours_to_the_second_then_goes_and_its_chat_is_told_once() {
+    let project = KeptProject::new();
+    let raised_at = 1_000_000;
+    project.left_waiting("chat-1", "theirs", raised_at);
+    project.left_waiting("chat-2", "newer", raised_at + 60);
+    project.launched(&[("chat-1", 5), ("chat-2", 6)]);
+    raise(&project.root, 5, trust_api());
+    let told = project.told_of_unanswered();
+
+    expire(&project.root, raised_at + FOUR_HOURS - 1);
+    assert_eq!(every(&project.root).len(), 3, "a second is left");
+    assert!(told.lock().unwrap().is_empty());
+
+    expire(&project.root, raised_at + FOUR_HOURS);
+    expire(&project.root, raised_at + FOUR_HOURS + 1);
+    let left: Vec<Control> = every(&project.root)
+        .into_iter()
+        .map(|one| one.control)
+        .collect();
+    assert_eq!(
+        left,
+        [let_push("chat-2", "newer"), trust_api()],
+        "only the push ask that waited its time goes, never another kind"
+    );
+    assert_eq!(*told.lock().unwrap(), [(5, NOBODY_ANSWERED.to_owned())]);
+    assert_eq!(project.on_disk(), ["newer"]);
+}
+
+/// R-123: wall clock, which a relaunch does not start again.
+#[test]
+fn a_relaunch_three_hours_in_does_not_give_a_push_ask_four_more() {
+    let project = KeptProject::new();
+    let raised_at = 1_000_000;
+    project.left_waiting("chat-1", "theirs", raised_at);
+    project.launched(&[("chat-1", 5)]);
+    expire(&project.root, raised_at + 3 * 60 * 60);
+    project_ended(&project.root);
+
+    project.launched(&[("chat-1", 9)]);
+    let told = project.told_of_unanswered();
+    expire(&project.root, raised_at + FOUR_HOURS - 1);
+    assert_eq!(project.listed(), [(9, "theirs".to_owned())]);
+    expire(&project.root, raised_at + FOUR_HOURS);
+
+    assert!(project.listed().is_empty());
+    assert_eq!(*told.lock().unwrap(), [(9, NOBODY_ANSWERED.to_owned())]);
+}
+
+/// R-123: the chat's own next push, which asks anew and says why.
+#[test]
+fn a_push_after_the_ask_went_unanswered_asks_again_and_says_so_once() {
+    let project = KeptProject::new();
+    project.left_waiting("chat-1", "theirs", now() - FOUR_HOURS);
+    project.launched(&[("chat-1", 5)]);
+    let told = project.told_of_unanswered();
+
+    let again = project.pushes("chat-1", 5, "theirs");
+    assert!(
+        again.contains("nobody answered the earlier ask for theirs in acme/app within 4 hours"),
+        "{again}"
+    );
+    assert!(
+        again.contains("Let this chat push it is waiting in the window"),
+        "{again}"
+    );
+    assert_eq!(*told.lock().unwrap(), [(5, NOBODY_ANSWERED.to_owned())]);
+    let waiting = every(&project.root);
+    assert_eq!(waiting.len(), 1);
+    assert!(
+        waiting[0].since + 60 > now(),
+        "the new ask has its own 4 hours"
+    );
+    let third = project.pushes("chat-1", 5, "theirs");
+    assert!(!third.contains("nobody answered"), "said once: {third}");
+}
+
+/// R-123: a row left on screen past 4 hours allows nothing, and keeps nothing blocked.
+#[test]
+fn a_press_on_a_push_ask_that_waited_four_hours_finds_it_gone() {
+    for allow in [true, false] {
+        let project = KeptProject::new();
+        project.left_waiting("chat-1", "theirs", now() - FOUR_HOURS);
+        project.launched(&[("chat-1", 5)]);
+        let told = project.told_of_unanswered();
+        let control = let_push("chat-1", "theirs");
+        let read = std::cell::Cell::new(false);
+
+        let refused = if allow {
+            project
+                .allows(5, &|| {
+                    read.set(true);
+                    Ok("4".repeat(40))
+                })
+                .map(drop)
+        } else {
+            keep_push_blocked(&project.root, 5, &control)
+        };
+
+        assert_eq!(
+            refused,
+            Err("This ask is not waiting any more.".to_owned()),
+            "allow: {allow}"
+        );
+        assert!(!read.get(), "the forge is not read for it");
+        assert!(!project.records_an_owner());
+        assert!(!is_kept_blocked(&project.root, 5, &control));
+        assert!(project.listed().is_empty());
+        assert_eq!(*told.lock().unwrap(), [(5, NOBODY_ANSWERED.to_owned())]);
+    }
+}
+
+/// The review of #10517: two presses in flight together each answered the one ask. The first has
+/// it from before it reads the forge, and it does not go unanswered under it either.
+#[test]
+fn while_an_allow_reads_the_forge_no_other_press_answers_the_ask_nor_does_it_go_unanswered() {
+    let project = KeptProject::new();
+    project.pushes("chat-1", 5, "theirs");
+    let told = project.told_of_unanswered();
+    let control = let_push("chat-1", "theirs");
+
+    let first = project.allows(5, &|| {
+        project
+            .allows(5, &|| Ok("5".repeat(40)))
+            .expect_err("a second Allow");
+        keep_push_blocked(&project.root, 5, &control).expect_err("a Keep blocked");
+        expire(&project.root, now() + FOUR_HOURS);
+        Ok("4".repeat(40))
+    });
+
+    assert_eq!(first, Ok("4".repeat(40)));
+    assert!(project.listed().is_empty(), "answered");
+    assert!(!is_kept_blocked(&project.root, 5, &control));
+    assert!(told.lock().unwrap().is_empty(), "it was answered");
+}
+
+/// A press the forge failed lets go of the ask, which waits on.
+#[test]
+fn an_allow_the_forge_failed_can_be_pressed_again() {
+    let project = KeptProject::new();
+    project.pushes("chat-1", 5, "theirs");
+    project
+        .allows(5, &|| Err("the forge did not answer".to_owned()))
+        .expect_err("not read");
+    assert_eq!(project.listed(), [(5, "theirs".to_owned())]);
+    assert_eq!(
+        project.allows(5, &|| Ok("4".repeat(40))),
+        Ok("4".repeat(40))
+    );
+}
+
+/// The ask was told as lost with its chat, so the Allow that was reading records nothing.
+#[test]
+fn an_allow_whose_chat_ended_while_it_read_the_forge_records_nothing() {
+    let project = KeptProject::new();
+    project.pushes("chat-1", 5, "theirs");
+
+    let said = project.allows(5, &|| {
+        assert_eq!(forget(&project.root, 5), [let_push("chat-1", "theirs")]);
+        Ok("4".repeat(40))
+    });
+
+    assert_eq!(said, Err("This ask is not waiting any more.".to_owned()));
+    assert!(!project.records_an_owner());
+}
+
+// ---- a chat that waits to start is not gone (R-250, the review of #10533) ----
+
+/// `chat-1` left `theirs` waiting and `no` kept blocked, and the launch could not start it.
+fn a_chat_that_waits_to_start() -> KeptProject {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "no");
+    keep_push_blocked(&project.root, 5, &let_push("chat-1", "no")).expect("it waits");
+    project.pushes("chat-1", 5, "theirs");
+    project_ended(&project.root);
+    let restored = project.launched_short_of(&[("chat-2", 5)], &["chat-1"]);
+    assert_eq!(restored, Restored::default(), "nothing is lost");
+    assert!(project.listed().is_empty(), "nor listed under another chat");
+    project
+}
+
+#[test]
+fn a_chat_that_waits_to_start_has_its_push_ask_and_keep_blocked_back_when_it_does() {
+    let project = a_chat_that_waits_to_start();
+    // What another chat does meanwhile writes the file, and takes neither from it.
+    project.pushes("chat-2", 5, "other");
+    assert_eq!(project.on_disk(), ["theirs", "other"]);
+
+    came_back(&project.root, "chat-1", 9);
+
+    assert_eq!(
+        project.listed(),
+        [(9, "theirs".to_owned()), (5, "other".to_owned())]
+    );
+    assert!(is_kept_blocked(&project.root, 9, &let_push("chat-1", "no")));
+    assert_eq!(project.on_disk(), ["theirs", "other"]);
+}
+
+#[test]
+fn a_chat_that_waits_to_start_over_two_launches_loses_nothing() {
+    let project = a_chat_that_waits_to_start();
+    project_ended(&project.root);
+
+    assert_eq!(project.launched(&[("chat-1", 7)]), Restored::default());
+
+    assert_eq!(project.listed(), [(7, "theirs".to_owned())]);
+    assert!(is_kept_blocked(&project.root, 7, &let_push("chat-1", "no")));
+}
+
+#[test]
+fn a_chat_that_starts_after_its_push_ask_waited_four_hours_is_told_and_lists_none() {
+    let project = KeptProject::new();
+    project.left_waiting("chat-1", "theirs", now() - FOUR_HOURS);
+    project.launched_short_of(&[], &["chat-1"]);
+    let told = project.told_of_unanswered();
+
+    came_back(&project.root, "chat-1", 9);
+
+    assert!(project.listed().is_empty());
+    assert_eq!(*told.lock().unwrap(), [(9, NOBODY_ANSWERED.to_owned())]);
+    assert!(project.on_disk().is_empty());
+}
+
+#[test]
+fn a_chat_let_go_of_before_it_started_answers_the_push_asks_lost_with_it() {
+    let project = a_chat_that_waits_to_start();
+
+    assert_eq!(
+        let_go(&project.root, "chat-1"),
+        [let_push("chat-1", "theirs")]
+    );
+    assert!(let_go(&project.root, "chat-1").is_empty(), "once");
+
+    let kept = project.store.read(&project.root).expect("it reads");
+    assert_eq!(kept, pushasks::Kept::default());
+}
+
+/// A chat that ended because it could not be started again in place waits to start too.
+#[test]
+fn a_chat_that_ends_to_wait_for_a_new_start_loses_no_push_ask() {
+    let project = KeptProject::new();
+    project.launched(&[]);
+    project.pushes("chat-1", 5, "no");
+    keep_push_blocked(&project.root, 5, &let_push("chat-1", "no")).expect("it waits");
+    project.pushes("chat-1", 5, "theirs");
+
+    assert!(set_aside(&project.root, 5).is_empty());
+    assert!(project.listed().is_empty());
+    assert_eq!(project.on_disk(), ["theirs"]);
+
+    came_back(&project.root, "chat-1", 9);
+    assert_eq!(project.listed(), [(9, "theirs".to_owned())]);
+    assert!(is_kept_blocked(&project.root, 9, &let_push("chat-1", "no")));
+}
+
+/// R-249, the review of #10533: it was told again at each launch until an ask was raised.
+#[test]
+fn a_push_asks_file_that_does_not_read_is_answered_at_one_launch_only() {
+    let project = KeptProject::new();
+    let file = project.store.file(&project.root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(project.launched(&[]).unread, Some(file));
+    project_ended(&project.root);
+
+    assert_eq!(project.launched(&[]), Restored::default());
+}

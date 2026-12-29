@@ -21,10 +21,13 @@ import {
   commands,
   type ChildAgent,
   type ChatNoticed,
+  type DiskFullShown,
   type ModeDiffers,
   type RepoLockUnread,
   type RepoUnlocked,
   type SignInNeeded,
+  type MemoryEndedShown,
+  type UndeclaredProgram,
   type HowFailed,
   type Moved,
   type Need,
@@ -161,6 +164,13 @@ export type Noticed = {
   readonly unlocked: readonly RepoUnlocked[];
   /** The repos its route was given whose lock was not read, each with why (#9507). */
   readonly lockUnread: readonly RepoLockUnread[];
+  /** The newest run its runner refused of a program its persona declares no tool for, with the
+   *  line that would declare it (#9736), or `null`. */
+  readonly undeclared: UndeclaredProgram | null;
+  /** The last process of its its runner ended for want of memory (#10429), or `null`. */
+  readonly memoryEnded: MemoryEndedShown | null;
+  /** The disk this task works on, where it is almost full (#9010), or `null`. */
+  readonly diskFull: DiskFullShown | null;
 };
 
 /** One task that came to nothing, as its asking chat's item is told it (`Need`'s
@@ -975,6 +985,23 @@ export function unlockedOf(states: ChatStates, session: number): readonly RepoUn
 
 const NO_LOCK_UNREAD: readonly RepoLockUnread[] = [];
 
+/** **The newest run chat `session`'s runner refused of a program its persona declares no tool
+ *  for** (#9736), with the line the core built from the runner's report, or nothing. */
+export function undeclaredOf(states: ChatStates, session: number): UndeclaredProgram | undefined {
+  return states.noticed?.[session]?.undeclared ?? undefined;
+}
+
+/** **The last process of chat `session`'s its runner ended for want of memory** (#10429), or
+ *  nothing. */
+export function memoryEndedOf(states: ChatStates, session: number): MemoryEndedShown | undefined {
+  return states.noticed?.[session]?.memoryEnded ?? undefined;
+}
+
+/** **The disk task `session` works on, where it is almost full** (#9010), or nothing. */
+export function diskFullOf(states: ChatStates, session: number): DiskFullShown | undefined {
+  return states.noticed?.[session]?.diskFull ?? undefined;
+}
+
 /** **The repos chat `session`'s route was given whose lock was not read** (#9507), each with
  *  why. Empty when none. */
 export function lockUnreadOf(states: ChatStates, session: number): readonly RepoLockUnread[] {
@@ -1010,6 +1037,12 @@ export function noticed(states: ChatStates, told: ChatNoticed): ChatStates {
     unlocked: told.unlocked ?? NO_UNLOCKED,
     // A core older than #9507 tells no lock not read.
     lockUnread: told.lock_unread ?? NO_LOCK_UNREAD,
+    // A core older than #9736 tells no undeclared run.
+    undeclared: told.undeclared ?? null,
+    // A core older than #10429 tells none ended for want of memory.
+    memoryEnded: told.memory_ended ?? null,
+    // A core older than #9010 tells no full disk.
+    diskFull: told.disk_full ?? null,
   };
   if (
     was !== undefined &&
@@ -1018,7 +1051,10 @@ export function noticed(states: ChatStates, told: ChatNoticed): ChatStates {
     sameMode(was.mode, now.mode) &&
     sameSignIns(was.signIn, now.signIn) &&
     sameUnlocked(was.unlocked, now.unlocked) &&
-    sameUnlocked(was.lockUnread, now.lockUnread)
+    sameUnlocked(was.lockUnread, now.lockUnread) &&
+    JSON.stringify(was.undeclared) === JSON.stringify(now.undeclared) &&
+    JSON.stringify(was.memoryEnded) === JSON.stringify(now.memoryEnded) &&
+    JSON.stringify(was.diskFull) === JSON.stringify(now.diskFull)
   )
     return states;
   return { ...states, noticed: { ...states.noticed, [told.session]: now } };

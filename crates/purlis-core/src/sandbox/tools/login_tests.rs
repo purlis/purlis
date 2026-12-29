@@ -41,6 +41,7 @@ fn file(var: &str, key: &str) -> Value {
 fn shop_login_with(user: Option<&str>, key: &str) -> Tool {
     Tool {
         name: "shop-login".to_owned(),
+        program: None,
         vault: "qa".to_owned(),
         values: std::iter::once(file(login::PASS_VAR, key))
             .chain(user.map(|user| file(login::USER_VAR, user)))

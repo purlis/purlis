@@ -84,8 +84,8 @@ impl Io for Said {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> crate::secrets::Zeroizing<String> {
+        crate::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _prompt: &str) -> String {
         String::new()
@@ -440,6 +440,41 @@ fn the_picker_leaves_out_the_key_being_linked_and_a_github_apps_key() {
     assert!(keys.contains(&"STRIPE".to_owned()), "{keys:?}");
     assert!(!keys.contains(&"MISSING".to_owned()), "{keys:?}");
     assert_eq!(keys, &["STRIPE"], "a GitHub App's key is never offered");
+}
+
+/// What a Settings field may name (#3186): a linked entry too, and never a key a raw read
+/// refuses, whether by its reserved name, by a persona's `mint` line or through a link to one.
+#[test]
+fn a_field_may_name_a_linked_entry_and_never_a_github_apps_key() {
+    let plane = Plane::new();
+    plane.plain(
+        "team",
+        json!({"STRIPE": STRIPE, "APP": "x", "agent-identity-github-key": "k"}),
+    );
+    let ops = plane.plain("ops", json!({"OWN": "v"}));
+    link(&plane.ctx, &ops, "STRIPE_KEY", "team", "STRIPE").unwrap();
+    link(&plane.ctx, &ops, "APP_KEY", "team", "APP").unwrap();
+    std::fs::write(
+        crate::names::manifest(&plane.ctx.root),
+        r#"
+[sandbox.personas.devops]
+tools = { gh = { vault = "team", mint = "github-app", app = "Iv1.abc", key = "APP" } }
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        nameable(&plane.ctx).unwrap(),
+        [
+            Pickable {
+                vault: "ops".into(),
+                keys: Ok(vec!["OWN".into(), "STRIPE_KEY".into()]),
+            },
+            Pickable {
+                vault: "team".into(),
+                keys: Ok(vec!["STRIPE".into()]),
+            },
+        ]
+    );
 }
 
 #[test]

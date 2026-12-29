@@ -143,6 +143,14 @@ async function theDialog(): Promise<HTMLElement> {
   return waitFor(() => within(document.body).getByRole("dialog", { name: "Set up signing" }));
 }
 
+/** Presses the button named `name` from the keyboard. A click would leave the pointer where Try again
+ *  is drawn next, and whether that shows its hover is the engine's to say, from run to run. */
+async function press(dialog: HTMLElement, name: string): Promise<void> {
+  const button = await within(dialog).findByRole("button", { name });
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+}
+
 /** **Make your key**: the sentence before macOS asks, and Make my key. */
 export const MakeYourKey: Story = {
   beforeEach: () => {
@@ -171,7 +179,7 @@ export const KeychainDenied: Story = {
   },
   play: async () => {
     const dialog = await theDialog();
-    await userEvent.click(await within(dialog).findByRole("button", { name: "Make my key" }));
+    await press(dialog, "Make my key");
     await within(dialog).findByRole("alert");
     const again = within(dialog).getByRole("button", { name: "Try again" });
     await expect(again).toBeEnabled();
@@ -254,12 +262,8 @@ export const ByHandKeyUnread: Story = {
   },
   play: async () => {
     const dialog = await theDialog();
-    await userEvent.click(
-      await within(dialog).findByRole("button", { name: "Continue to GitHub" }),
-    );
-    await userEvent.click(
-      await within(dialog).findByRole("button", { name: "I'll add it myself" }),
-    );
+    await press(dialog, "Continue to GitHub");
+    await press(dialog, "I'll add it myself");
     await within(dialog).findByText(/couldn't read the key from the Keychain/);
     const again = within(dialog).getByRole("button", { name: "Try again" });
     again.focus();

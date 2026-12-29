@@ -178,6 +178,26 @@ fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
     }
 }
 
+/// **A sign-out in the window ends the Notice that asks to sign in again** (#10438), and only of
+/// that profile, whatever its runner then answers: here its pool went since it was judged.
+#[test]
+fn a_sign_out_in_the_window_ends_the_notice_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let pool = "sign-out-in-the-window";
+    let judged = Yours::Native(Box::new(crate::nativehosts::kept_for_a_test(config.path())));
+    let work = record("work", "claude");
+    profilestore::update(config.path(), |store| store.profiles.push(work)).unwrap();
+    for name in ["spare", "work"] {
+        crate::signinsended::refused_on(pool, name);
+    }
+
+    let why = signed_out_on(config.path(), &judged, pool, "work").unwrap_err();
+
+    assert!(why.contains("no longer on this machine"), "{why}");
+    let named = crate::signinsended::on([(pool, None)]).remove(pool);
+    assert_eq!(named.unwrap(), ["spare"]);
+}
+
 /// **A pool offers only the profiles chosen for it** (#4047), in their order, and Add a
 /// profile… offers this machine's others that go to a runner: never one already on it, nor one
 /// no runner keeps.
@@ -653,6 +673,7 @@ fn a_runner_in(container: char, device: &str) -> purlis_core::runners::Kept {
         carry_failed: false,
         unpaired: false,
         signed_out: Vec::new(),
+        sign_in_again: Vec::new(),
         last_stop: None,
         held: false,
         engine: None,
@@ -1179,31 +1200,8 @@ fn only_a_docker_pools_page_lists_the_limits_shaping_its_runner_and_what_waits()
 #[cfg(unix)]
 #[test]
 fn a_stop_between_two_asks_says_its_reason() {
-    let login = purlis_core::profilestore::sign_in::Login {
-        program: "/bin/sh".to_owned(),
-        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
-        env: Vec::new(),
-        cleared: Vec::new(),
-        pin: None,
-    };
-    let driving = driven::drive_with(&login, "claude", None, None, driven::LONGEST, || {
-        Standing::SignedOut
-    })
-    .unwrap();
-    let flow = NEXT_SIGN_IN.fetch_add(1, Ordering::SeqCst);
     let pool = "a-stop-between-two-asks";
-    SIGN_INS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(SignIn {
-            flow,
-            pool: pool.to_owned(),
-            name: "work".to_owned(),
-            wait: 1,
-            driving: Arc::new(driving),
-            judged: None,
-            timed: driven::Timed::started(pool, true),
-        });
+    let flow = a_sign_in_held_on(pool);
 
     cancel_sign_ins_on(pool);
 
@@ -1588,4 +1586,26 @@ fn the_code_groups_control_sets_and_resets_a_code_setting() {
     assert_eq!(in_force().value, serde_json::json!(6));
     code_setting_set_on(config.path(), "builds", "codeTries", None).unwrap();
     assert_eq!(in_force().from, purlis_core::poolcode::Source::Default);
+}
+
+/// **A native SSH host is sent sign-ins as a person's own Docker pool is** (#10267): once it is
+/// paired, and not after a chat ran there without the sandbox, nor through a runner paired since.
+#[test]
+fn a_native_ssh_host_is_sent_sign_ins_until_a_chat_runs_there_without_the_sandbox() {
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+    let config = tempfile::tempdir().unwrap();
+    let kept = crate::nativehosts::kept_for_a_test(config.path());
+    let judged = yours(config.path(), "box").unwrap();
+    assert_eq!(judged, Yours::Native(Box::new(kept.clone())));
+    let mut another = kept.clone();
+    another.pinned = Pinned {
+        device: "01JB0RUNNER0000000000000001".to_owned(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    assert!(still_that_host(config.path(), "box", &another).is_err());
+
+    purlis_core::runnertaint::mark_pool(config.path(), "box").unwrap();
+
+    assert!(yours(config.path(), "box").is_err());
+    assert!(still_that_host(config.path(), "box", &kept).is_err());
 }

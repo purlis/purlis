@@ -232,6 +232,9 @@ pub const FETCH_WITH_CLI: &str = "net.git-fetch-with-cli";
 /// The variable cargo reads that setting from.
 const FETCH_WITH_CLI_ENV: &str = "CARGO_NET_GIT_FETCH_WITH_CLI";
 
+/// The variable `glab` reads the chat's copy of its CA from.
+pub const GLAB_CA_ENV: &str = "GLAB_CA_CERT";
+
 /// The name of the chat's copy of its CA, in its wire folder.
 pub const CA_COPY: &str = "ca.pem";
 
@@ -609,6 +612,151 @@ pub fn route_root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
     )
 }
 
+/// The file in a run's folder that says which process holds it, where that is not the one its name
+/// says made it (#10465): a host that took its chat over from the one before.
+const HELD_BY: &str = "held-by";
+
+/// The file in a run's folder that says which process is its chat's program, on a host whose chats
+/// outlive it (#10603): what runs still between that host's crash and the next one's start.
+const USED_BY: &str = "used-by";
+
+/// Notes that this process holds the run's folder at `folder` from now on, so no sweep takes it for
+/// a gone one's ([`held_by_a_running`]).
+pub fn note_held(folder: &Path) -> io::Result<()> {
+    put_note(folder, HELD_BY, &std::process::id().to_string())
+}
+
+/// Notes that `process`, a chat's program, uses the run's folder at `folder` for as long as it runs,
+/// whichever host holds it: no sweep takes it meanwhile ([`held_by_a_running`]).
+pub fn note_used(folder: &Path, process: u32) -> io::Result<()> {
+    let user = User {
+        process,
+        process_started: purlis_same_user::Parents::started(process),
+        boot: purlis_host::this_boot(),
+    };
+    put_note(folder, USED_BY, &serde_json::to_string(&user)?)
+}
+
+/// What [`USED_BY`] says: a chat's program, and what tells it from a later process given its number
+/// (#10781), as the host record does ([`purlis_host::Started`]).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct User {
+    process: u32,
+    /// When it started, where the kernel said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    process_started: Option<String>,
+    /// The boot of the machine that was in, where the system names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boot: Option<String>,
+}
+
+impl User {
+    /// Whether the process with its number now, if any, is the one noted. One noted with no start
+    /// is told by its number and boot alone, so no folder goes too early.
+    fn is_the_same(&self) -> bool {
+        self.boot == purlis_host::this_boot()
+            && (self.process_started.is_none()
+                || self.process_started == purlis_same_user::Parents::started(self.process))
+    }
+}
+
+fn put_note(folder: &Path, name: &str, text: &str) -> io::Result<()> {
+    // Made new and then put in its place, so it is never written through a link, and a sweep finds
+    // the last host's note or this one's.
+    let new = folder.join(format!("{name}.new"));
+    match std::fs::remove_file(&new) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+        _ => {}
+    }
+    write_new(&new, text, 0o600)?;
+    std::fs::rename(&new, folder.join(name))
+}
+
+/// Whether [`note_held`] or [`note_used`] noted a process that `may_run` on `folder`, a real folder.
+/// A chat's program among `ended` uses it no more, though it may still be going (#10603), and
+/// neither does another process that has its number now (#10781). Who holds it is never one of
+/// `ended`.
+pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool, ended: &[u32]) -> bool {
+    let runs = |pid: u32| pid == std::process::id() || may_run(pid);
+    let noted = |name: &str| noted_at(&folder.join(name));
+    let is_held = noted(HELD_BY)
+        .and_then(|pid| pid.trim().parse().ok())
+        .is_some_and(runs);
+    is_held
+        || noted(USED_BY)
+            .and_then(|user| serde_json::from_str::<User>(&user).ok())
+            .is_some_and(|user| {
+                !ended.contains(&user.process) && runs(user.process) && user.is_the_same()
+            })
+}
+
+/// What the note at `at` says: a file of its own and never what a link names, opened without
+/// waiting for a writer, and read no further than a note goes.
+fn noted_at(at: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        options.custom_flags(flags.bits().cast_signed());
+    }
+    let file = options.open(at).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut said = String::new();
+    file.take(512).read_to_string(&mut said).ok()?;
+    Some(said)
+}
+
+/// The pid a run's folder in the forge route's root ([`route_root`]) says made it, where `name` is
+/// one purlis gives such a folder: `<pid>-<8 hex>`.
+pub fn pid_of_route_folder(name: &str) -> Option<u32> {
+    let (pid, id) = name.split_once('-')?;
+    let is_id = id.len() == 8
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !is_id || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// **Removes the runs' folders in `root` that a process gone since made and none running holds or
+/// uses**: a real directory (never a link, never followed) owned by this user, named as
+/// [`pid_of_route_folder`] reads. Anything else in `root` is left alone. `ended` are chats' programs
+/// that use none of them any more ([`held_by_a_running`]).
+#[cfg(unix)]
+pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool, ended: &[u32]) {
+    use std::os::unix::fs::MetadataExt;
+    let mine = purlis_same_user::Uid::effective().as_raw();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(pid) = pid_of_route_folder(&name) else {
+            continue;
+        };
+        let path = entry.path();
+        if pid == std::process::id() || may_run(pid) {
+            continue;
+        }
+        let Ok(found) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let is_a_run = found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine;
+        if is_a_run && !held_by_a_running(&path, may_run, ended) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
 /// **Where the forge repos' object caches are kept on `machine`** (ADR 0128, amended 2026-11-24):
 /// `object-cache` in purlis's data home, which a reboot does not clear. Held out of every chat by
 /// the sandbox, reading and writing ([`crate::sandbox`]), under every spelling of the data home.
@@ -618,6 +766,11 @@ pub fn object_cache_root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
 
 /// The folder of [`object_cache_root`], in a data home.
 pub const OBJECT_CACHE_DIR: &str = "object-cache";
+
+/// Whether `name` is one [`compose`] gives a chat's wire folder.
+pub fn is_a_wire_folder(name: &str) -> bool {
+    crate::sandbox::tunnel::route_maker(name).is_some()
+}
 
 /// **Composes and writes** the wiring for `route`, in a folder made new inside the project's
 /// [`wire_folder`], which must be a folder of its own with no link on the way to it from `root`
@@ -708,7 +861,7 @@ pub fn compose_at(route: &Route, folder: &Path) -> io::Result<Wiring> {
         ("GH_TOKEN".to_owned(), sentinel.to_owned()),
         ("GH_ENTERPRISE_TOKEN".to_owned(), sentinel.to_owned()),
         ("GITLAB_TOKEN".to_owned(), sentinel.to_owned()),
-        ("GLAB_CA_CERT".to_owned(), ca.to_owned()),
+        (GLAB_CA_ENV.to_owned(), ca.to_owned()),
         ("HTTPS_PROXY".to_owned(), route.egress_url.clone()),
         ("https_proxy".to_owned(), route.egress_url.clone()),
         (FETCH_WITH_CLI_ENV.to_owned(), "true".to_owned()),

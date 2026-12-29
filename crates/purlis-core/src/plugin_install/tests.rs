@@ -66,7 +66,7 @@ fn claude_code_gets_a_copy_whose_hooks_run_this_charter_enabled_in_the_user_sett
     let hooks = std::fs::read_to_string(dir.join("hooks/hooks.json")).unwrap();
     // The app's variable is unset in a terminal, and a hook that cannot start lets the tool
     // run: the copy names the binary itself.
-    assert!(!hooks.contains("CHARTER_HOOK_BINARY"), "{hooks}");
+    assert!(!hooks.contains("HOOK_BINARY"), "{hooks}");
     let guard = &serde_json::from_str::<Value>(&hooks).unwrap()["hooks"]["PreToolUse"][0];
     assert_eq!(guard["matcher"], "Bash");
     assert_eq!(
@@ -985,6 +985,50 @@ fn linux_usr(folders: &[&str]) -> (tempfile::TempDir, PathBuf) {
         std::fs::write(manifest.join("plugin.json"), "{}").unwrap();
     }
     (dir, usr)
+}
+
+/// A purlis installed over SSH is one version of several, and goes once later ones have taken its
+/// place: a hook that named it would then let every tool call through.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_sets_up_no_hooks_that_name_it() {
+    let (dir, mut m) = machine();
+    let version = dir.path().join("config/purlis/server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("purlis"), "").unwrap();
+    m.binary = version.join("purlis");
+    let out = run(&m, Verb::Install, &[], false);
+    assert_eq!(out.len(), HARNESSES.len());
+    for outcome in &out {
+        let why = outcome.plan.as_ref().unwrap_err();
+        assert!(why.contains("a later version takes its place"), "{why}");
+    }
+    assert!(!m.claude_config.join("settings.json").exists());
+    let gone = run(&m, Verb::Uninstall, &[], false);
+    assert!(!failed(&gone), "{}", render(&gone, false));
+}
+
+/// Neither does moving to the new names, which `purlis migrate` and `purlis doctor --fix` do, nor
+/// bringing an install up to date: each writes the hooks again.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_rewrites_no_hooks_to_name_it() {
+    let (dir, mut m) = installed_before_the_rename();
+    let version = dir.path().join("config/purlis/server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("purlis"), "").unwrap();
+    m.binary = version.join("purlis");
+    let ran = || -> Vec<_> { adapters().map(|a| a.runs(&m)).collect() };
+    let before = ran();
+    for ids in [&NOW, &BEFORE] {
+        let moved = move_ids(&m, ids);
+        assert!(!moved.is_empty());
+        for outcome in &moved {
+            let why = outcome.plan.as_ref().unwrap_err();
+            assert!(why.contains("a later version takes its place"), "{why}");
+        }
+    }
+    refresh(&m);
+    assert_eq!(ran(), before);
+    assert_eq!(enabled(&m), ["charter@charter-app"]);
 }
 
 #[test]

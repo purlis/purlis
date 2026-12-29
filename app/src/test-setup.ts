@@ -10,7 +10,7 @@ import "./theme/handed.testkit";
 import "@testing-library/jest-dom/vitest";
 import { toHaveValue } from "@testing-library/jest-dom/matchers";
 import { configure } from "@testing-library/react";
-import { afterEach, beforeEach, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, vi } from "vitest";
 import { forgetKeptScopes } from "./chatsScope";
 import { forgetExtensionThemes } from "./Extensions";
 import { forgetEntering } from "./settings/entering";
@@ -21,9 +21,11 @@ import { forgetUnappliedRepos } from "./unappliedRepos";
 import { forgetPaneBands } from "./noticeSettle";
 import { letGoOfKeptTerminals } from "./keptTerminals";
 import { PANE_NOTICES } from "./paneNoticesPref";
+import { endAnnouncer, noAnnouncerOutlivesItsFile } from "./liveAnnouncer.testkit";
 import { forgetStandIn, whyNoPane } from "./storedLayoutGuard.testkit";
 import { isQuarantined } from "./quarantine.testkit";
 import { forgetTheReads } from "./reads";
+import { forgetDrafts } from "./settings/drafts";
 
 // **Every stand-in core is watched** (#4758, `storedLayoutGuard.testkit.ts`): a test that fails
 // after its stand-in reopened chats and laid none of them out is told why no pane came, and the
@@ -37,6 +39,13 @@ vi.mock("@tauri-apps/api/mocks", async (original) => {
       mocks.mockIPC(watched(handler), options)) as typeof mocks.mockIPC,
   };
 });
+// **No announcer timer outlives its file** (#10916, `liveAnnouncer.testkit.ts`): React Aria's
+// announcer is ended after every test, and one started after the last fails the file that
+// started it. The first of the hooks here, because the last registered runs first: what a file's
+// own hooks unmount is gone by then.
+afterEach(endAnnouncer);
+afterAll(noAnnouncerOutlivesItsFile);
+
 // **The quarantine** (`ci/quarantine.toml`, ADR 0127): a test that flaked three times in seven
 // days is skipped by every run but the nightly's, until its fix removes its entry.
 beforeEach((context) => {
@@ -62,6 +71,8 @@ afterEach(() => {
   forgetProjectThemes();
   // Settings › Repos' unapplied ticks are held per workspace for the window's life (#1192).
   forgetUnappliedRepos();
+  // Raw drafts are the window's, kept in memory (#10005); every test's window is a new one.
+  forgetDrafts();
   // A reload keeps the window's session storage (the Chats list's folds, `chatFolds.ts`); a
   // new window, as every test's is, starts without it.
   globalThis.sessionStorage?.clear();

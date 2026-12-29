@@ -272,9 +272,9 @@ pub struct Grants {
     /// a scope of its own, so a start can judge each against the scopes policy leaves open.
     pub once: Vec<What>,
     /// **On a runner, what the start from its desktop says its person allowed of the chat's
-    /// persona** (#4071, [`super::persona::tools_its_desktop_allowed`]), as its digest: for this
+    /// persona** (#4071, #10140, [`super::persona::tools_its_desktop_allowed`]): for this
     /// start alone, set only for a start a link made, and it arms tools and grants nothing else.
-    pub tools_allowed_by_desktop: Option<String>,
+    pub tools_allowed_by_desktop: Option<super::persona::DesktopAllowed>,
 }
 
 impl Grants {
@@ -949,12 +949,18 @@ pub fn still_lifted(chat: &Grants, locks: &super::policy::Locks, ground: &Ground
         .collect()
 }
 
-/// Whether any part of `path` is a project manifest's name ([`super::MANIFESTS`]).
+/// Whether any part of `path` is a project manifest's name ([`super::MANIFESTS`]), as a disk that
+/// folds case compares names.
 fn names_a_manifest(path: &Path) -> bool {
     path.components().any(|part| match part {
         std::path::Component::Normal(name) => name
             .to_str()
-            .is_some_and(|name| super::MANIFESTS.contains(&name)),
+            .map(crate::casefold::folded)
+            .is_some_and(|name| {
+                super::MANIFESTS
+                    .iter()
+                    .any(|manifest| crate::casefold::folded(manifest) == name)
+            }),
         _ => false,
     })
 }

@@ -11,7 +11,7 @@ import { createElement, useEffect, useRef, type ReactNode } from "react";
 import { expect, userEvent, waitFor } from "storybook/test";
 import { cellInTest } from "../.storybook/matrix";
 import { clockNow, clockPinned, pinClock } from "./rowClock";
-import { DEFAULT_TEXT, drawWindowText } from "./textDefaults";
+import { DEFAULT_TEXT, PHONE_TEXT, drawWindowText } from "./textDefaults";
 
 /** The global the screenshot gate puts its picture-taker on (`.storybook/screenshots.setup.ts`),
  *  only where pictures are taken. */
@@ -136,6 +136,26 @@ export async function inAWindow(width: number, height: number): Promise<boolean>
   return true;
 }
 
+/**
+ * **A story taller than its window is pictured whole** (#10265): a component's `afterEach`, which
+ * runs after the story's `play` and before its picture. The browser draws only what its window
+ * holds, so the rest of a taller frame came out blank and its baseline checked nothing there. The
+ * window grows to the frame only here, so `play` checks the focus in the window a person has.
+ *
+ * **And with no pointer on it.** `userEvent.click` leaves a pointer that is not there on what it
+ * pressed, drawn hovered until the engine's own pointer moves, which WebKit does when it will
+ * (#7853): the same story was pictured with the shade on one run and without it on the next.
+ */
+export async function picturedWhole(): Promise<void> {
+  for (const hovered of document.querySelectorAll("[data-hovered]"))
+    await userEvent.unhover(hovered, { pointerEventsCheck: 0 });
+  const frames = document.querySelectorAll("[data-story-frame]");
+  const frame = frames[frames.length - 1];
+  if (frame === undefined) return;
+  const foot = Math.ceil(frame.getBoundingClientRect().bottom + window.scrollY);
+  if (foot > window.innerHeight) await inAWindow(window.innerWidth, foot);
+}
+
 /** The share of the window's height a dialog's top sits below the window's top (R2, 6vh). */
 const DIALOG_TOP_SHARE = 0.06;
 
@@ -190,6 +210,15 @@ const LANDS_WITHIN_MS = 3_000;
  */
 export async function untilFocused(target: () => Element | null, step: string): Promise<void> {
   await untilTheKeyboard(target, step, "on", (wanted, at) => at === wanted);
+}
+
+/**
+ * **The button pressed shows its work** (#10789), which it does 150 ms after the press. A story that
+ * ends on a press still under way waits for it: the browser's picture of a page whose mark starts
+ * turning while the picture is taken never comes back.
+ */
+export async function untilAtWork(button: () => Element): Promise<void> {
+  await waitFor(() => expect(button()).toHaveAttribute("data-pending"));
 }
 
 /**
@@ -488,12 +517,34 @@ export async function untilFocusInSight(step: string): Promise<void> {
  * For a story that pictures what sits under its pane's fold.
  */
 export function scrollIntoItsPane(element: Element): void {
-  let pane = element.parentElement;
-  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
-  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  const pane = paneOf(element);
   // A pane with nothing under its fold stays as it is: the browser holds `scrollTop` at 0.
   const [box, room] = [element.getBoundingClientRect(), pane.getBoundingClientRect()];
   pane.scrollTop += box.top - room.top - (room.height - box.height) / 2;
+}
+
+/**
+ * **The pane `element` scrolls in, at its end** (`step` names where in the story), and still there
+ * a frame later. For a story whose walk by Tab leaves a pane where the route left it (#8468): the
+ * end is one place whatever scrolled it before. Throws, saying where the pane is, when something
+ * scrolls it away.
+ */
+export async function scrolledToItsEnd(element: Element, step: string): Promise<void> {
+  const pane = paneOf(element);
+  // A scroll asked for as the keyboard moved runs first, so it is not left to run after.
+  await nextFrame();
+  pane.scrollTop = pane.scrollHeight;
+  await nextFrame();
+  const left = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  if (left > 1) throw new Error(`${step}: scrolled away from its end, by ${Math.round(left)} px`);
+}
+
+/** The nearest ancestor of `element` that scrolls. */
+function paneOf(element: Element): Element {
+  let pane = element.parentElement;
+  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
+  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  return pane;
 }
 
 /** Whether `element` is a pane its content scrolls up and down in, overflowing now or not. */
@@ -643,25 +694,48 @@ export function advance(ms: number): void {
   pinClock(clockNow() + ms);
 }
 
+/** A decorator that draws the root's text at `px` for its story, and puts back what it was. */
+export const atText =
+  (px: number): Decorator =>
+  (Story) =>
+    createElement(ForItsStory, {
+      hold: () => {
+        const root = document.documentElement;
+        const was = parseFloat(root.style.fontSize);
+        drawWindowText(px, root);
+        return () => {
+          if (Number.isNaN(was)) root.style.removeProperty("font-size");
+          else drawWindowText(was, root);
+        };
+      },
+      children: createElement(Story),
+    });
+
 /**
  * **The story at 200% text** (R-464's stand-in, G-6): a decorator that draws the root's text at
  * 28 px, twice the window's 14 px (`textDefaults.ts`), for its story, and puts back what it was
  * after. The window's sizes are rem on that root (`theme/geometry.css`), so text and controls
  * double together. Check it with `expectReadableAtTwiceTheText`.
  */
-export const atTwiceTheText: Decorator = (Story) =>
-  createElement(ForItsStory, {
-    hold: () => {
-      const root = document.documentElement;
-      const was = parseFloat(root.style.fontSize);
-      drawWindowText(DEFAULT_TEXT.window * 2, root);
-      return () => {
-        if (Number.isNaN(was)) root.style.removeProperty("font-size");
-        else drawWindowText(was, root);
-      };
-    },
-    children: createElement(Story),
-  });
+export const atTwiceTheText: Decorator = atText(DEFAULT_TEXT.window * 2);
+
+/** **The story at a phone's text** (#9763): the root at 17 px, what a phone draws body text in. */
+export const atAPhonesText: Decorator = atText(PHONE_TEXT);
+
+/** **The phone's three text sizes** (#10099, the phone design's "Type sizes"): what iOS's body
+ *  style is at its default size, at the larger sizes and at the accessibility sizes, in px. */
+export const PHONE_BODIES = { default: 17, larger: 21, accessibility: 28 } as const;
+
+/** The window's body role, in px at its own root (`--font-size-md`, 13 on a root of 14). */
+const BODY_ON_THE_WINDOW = 13;
+
+/**
+ * **The story at one of the phone's text sizes** (#10099): the root drawn so that the body role
+ * is `body` px, as the phone design sets it from the iPhone's text size: 17 × 14 / 13 ≈ 18.3 at
+ * the default size. Every role is rem on that root, so all of them follow.
+ */
+export const atAPhonesTextSize = (body: number): Decorator =>
+  atText((body * DEFAULT_TEXT.window) / BODY_ON_THE_WINDOW);
 
 const scrollsSideways = (element: Element): boolean => {
   const { overflowX } = getComputedStyle(element);

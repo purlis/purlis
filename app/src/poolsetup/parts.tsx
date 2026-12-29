@@ -16,7 +16,7 @@ import { Disclosure } from "../ui/disclosure/Disclosure";
 import { Reserved } from "../ui/dialog/Reserved";
 import { NoticeBox, NoticeMark, NoticeMessage, NoticeTitle } from "../ui/notice/Notice";
 import { goToPlaced, goToPlacedSays, placedControlsNamedIn } from "../placedControls";
-import { askSettingsLink } from "../settings/links";
+import { showSettingsLink } from "../settings/show";
 
 /** A step's heading and its plain sentences. Takes the focus as a step opens. */
 export function StepHead({
@@ -36,9 +36,9 @@ export function StepHead({
   return (
     <header className="pool-setup-head">
       <div className="pool-setup-title-row">
-        <h1 ref={ref} tabIndex={-1} className="pool-setup-title ui-text-title">
+        <h4 ref={ref} tabIndex={-1} className="pool-setup-title ui-text-title">
           {title}
-        </h1>
+        </h4>
         {tag}
       </div>
       {lead && <p className="pool-setup-lead">{lead}</p>}
@@ -51,8 +51,10 @@ export function Action({
   does,
   main,
   onMain,
-  busy,
+  lacks,
   pressing,
+  pressingSays,
+  unavailable,
   icon,
   reserve,
   children,
@@ -62,13 +64,15 @@ export function Action({
   /** Every word the main button can say, so changing them moves nothing beside it. */
   reserve?: readonly string[];
   onMain?: () => void;
-  /** Unavailable: natively disabled, out of the tab sequence. */
-  busy?: boolean;
-  /**
-   * Its own press is running: unavailable by hand (`aria-disabled`), so the button keeps the
-   * focus it was pressed with (#3522). WebKit takes the focus from a natively disabled one.
-   */
+  /** Something it needs is not given yet: natively disabled, out of the tab sequence. */
+  lacks?: boolean;
+  /** Its own press is running, which it says, keeping the focus it was pressed with (#10789). */
   pressing?: boolean;
+  /** What it says meanwhile, its room kept at rest. */
+  pressingSays?: string;
+  /** Something is running, its own press or another's beside it: off, keeping the focus. An
+   *  `onMain` that answers with a promise says by itself that it is the one. */
+  unavailable?: boolean;
   icon?: ReactNode;
   /** What stands beside it: Skip for now. */
   children?: ReactNode;
@@ -82,9 +86,10 @@ export function Action({
             <Button
               variant="primary"
               onPress={onMain}
-              isDisabled={busy}
-              aria-disabled={pressing || undefined}
-              aria-busy={busy || pressing}
+              isDisabled={lacks}
+              pending={pressing}
+              pendingSays={pressingSays}
+              unavailable={unavailable}
               icon={icon}
             >
               {reserve ? <Reserved texts={reserve}>{main}</Reserved> : main}
@@ -113,7 +118,7 @@ export const Recommended = () => <Badge variant="accent">Recommended</Badge>;
 /** **Everything that can be set**, each with the recommended value marked (Q30). */
 export function Options({ open, children }: { open?: boolean; children: ReactNode }) {
   return (
-    <Disclosure label="Options" level={2} defaultExpanded={open} className="pool-setup-fold">
+    <Disclosure label="Options" level={5} defaultExpanded={open} className="pool-setup-fold">
       <div className="pool-setup-fold-body">{children}</div>
     </Disclosure>
   );
@@ -145,7 +150,7 @@ export function SeeWhat({
   return (
     <Disclosure
       label="See what this does"
-      level={2}
+      level={5}
       defaultExpanded={open}
       className="pool-setup-fold"
     >
@@ -157,7 +162,7 @@ export function SeeWhat({
               <Button
                 key={control.words}
                 onPress={() =>
-                  goToPlaced(control, plane, note, (link) => askSettingsLink(plane, link))
+                  goToPlaced(control, plane, note, (link) => showSettingsLink(link, plane))
                 }
               >
                 {goToPlacedSays(control)}

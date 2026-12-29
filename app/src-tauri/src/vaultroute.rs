@@ -577,6 +577,7 @@ fn allow(
         return Ok(Allowed::Already(sandbox::local::VaultGrant {
             vault: vault.to_owned(),
             persona: persona.to_owned(),
+            rest: Default::default(),
         }));
     }
     if !refusals.holds(session, vault) {
@@ -601,6 +602,7 @@ fn allow(
     let grant = sandbox::local::VaultGrant {
         vault: not.vault,
         persona: not.persona,
+        rest: Default::default(),
     };
     let target = grant.target();
     audit(
@@ -640,6 +642,7 @@ fn allow(
             level: sandbox::grant::Level::You.word().to_owned(),
             at,
             chat: chat.name.clone(),
+            rest: Default::default(),
         },
     ) {
         // The grant stands, and is audited; only the Granted list's "when" is lost.

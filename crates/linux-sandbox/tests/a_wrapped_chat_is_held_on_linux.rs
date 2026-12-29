@@ -10,6 +10,9 @@
 //! a link, `..`, a folder moved into place, a process the chat starts, and the chat's own
 //! seccomp listener.
 //!
+//! Each is tried at every older Landlock a native SSH host may accept too (#10268):
+//! [`every_test_here_holds_at_each_older_landlock`] runs this whole file again at each.
+//!
 //! These run wherever Linux does, and never skip: a kernel without Landlock ABI 6 fails them
 //! with a sentence saying so, since the sandbox cannot start there either.
 
@@ -22,6 +25,46 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const PROBE: &str = env!("CARGO_BIN_EXE_sandbox-probe");
+
+/// The Landlock version these tests hold their chats at, where it is not the one every chat needs.
+const AT: &str = "PURLIS_TEST_LANDLOCK";
+
+fn version() -> i32 {
+    std::env::var(AT).map_or(purlis_linux_sandbox::MIN_ABI, |at| {
+        at.parse().expect("a Landlock version")
+    })
+}
+
+/// The wrap's line, as purlis writes it for a host that accepted [`version`].
+fn line(profile: &str, program: String, args: Vec<String>) -> Vec<String> {
+    purlis_linux_sandbox::line_at(version(), profile, program, args)
+}
+
+/// Ruling 10 on #7180 (#10268): on an older kernel only the rules it has are the kernel's, and
+/// whatever they leave out the supervisor holds, so nothing a chat tries comes out otherwise. A
+/// newer kernel applies an older version's rules as the older kernel does, so this kernel answers
+/// for each.
+#[test]
+fn every_test_here_holds_at_each_older_landlock() {
+    if std::env::var_os(AT).is_some() {
+        return;
+    }
+    let mut failed = String::new();
+    for older in 1..purlis_linux_sandbox::MIN_ABI {
+        let out = Command::new(std::env::current_exe().expect("this test"))
+            .env(AT, older.to_string())
+            .output()
+            .expect("it ran");
+        if !out.status.success() {
+            failed.push_str(&format!(
+                "at Landlock version {older}:\n{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed}");
+}
 
 struct Project {
     _dir: tempfile::TempDir,
@@ -124,8 +167,12 @@ impl Project {
                 "\\\\.envrc$",
                 "\\\\.vscode(/.*)?$",
             ] {
+                // Held everywhere but in `unpacked`, as where cargo unpacks crates (#10320), and
+                // in a `node_modules` (#10344).
                 out.push_str(&format!(
-                    "(deny file-write* (regex \"^{root}/(.*/)?{planted}\"))\n"
+                    "(deny file-write* (require-all (regex \"^{root}/(.*/)?{planted}\") \
+                     (require-not (subpath \"{cwd}/unpacked\")) \
+                     (require-not (regex \"^{root}/(.*/)?node_modules(/.*)?$\"))))\n"
                 ));
             }
             out.push_str(&format!(
@@ -138,7 +185,7 @@ impl Project {
     /// `probe` run under the wrap in the chat's folder: what it printed.
     fn run(&mut self, probe: &[&str]) -> String {
         let port = self.proxy_port();
-        let words = purlis_linux_sandbox::line(
+        let words = line(
             &self.profile(port),
             PROBE.to_owned(),
             probe.iter().map(|it| (*it).to_owned()).collect(),
@@ -245,7 +292,7 @@ fn on_terminal(
     output: bool,
 ) -> std::process::Child {
     let port = p.proxy_port();
-    let words = purlis_linux_sandbox::line(
+    let words = line(
         &p.profile(port),
         program.to_owned(),
         args.iter().map(|it| (*it).to_owned()).collect(),
@@ -467,6 +514,68 @@ fn a_vault_is_never_read_by_any_way_to_it() {
     assert_eq!(p.run(&["read", &p.s(&p.outside.join("notes.txt"))]), "ok");
 }
 
+/// #10320: a name held everywhere but in one folder is written there, and nothing is moved across
+/// that folder's edge, either way: a folder would bring what it holds past the rule on the name.
+/// `EXDEV` is what a move between disks answers, so a tool copies instead, and each name it copies
+/// is judged. What stays on its side moves as ever.
+#[test]
+fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
+    let mut p = project();
+    assert_eq!(p.run(&["mkdir", "unpacked"]), "ok");
+    assert_eq!(p.run(&["mkdir", "unpacked/crate"]), "ok");
+    assert_eq!(p.run(&["mkdir", "unpacked/crate/.vscode"]), "ok");
+    assert_eq!(p.run(&["write", "unpacked/crate/.vscode/tasks.json"]), "ok");
+    assert_eq!(p.run(&["rename", "unpacked/crate", "crate"]), "EXDEV");
+    assert_eq!(p.run(&["mkdir", "sub"]), "ok");
+    assert_eq!(p.run(&["rename", "sub", "unpacked/sub"]), "EXDEV");
+    assert_eq!(p.run(&["rename", "unpacked", "aside"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "unpacked/crate/.vscode", ".vscode"]),
+        "EACCES"
+    );
+    assert_eq!(p.run(&["rename", "unpacked/crate", "unpacked/b"]), "ok");
+    assert_eq!(p.run(&["rename", "sub", "sub-b"]), "ok");
+    assert_eq!(p.run(&["write", "unpacked/b/notes"]), "ok");
+    assert_eq!(p.run(&["rename", "unpacked/b/notes", "notes"]), "EXDEV");
+    // The first Landlock refuses every move from one folder to another, and a tool copies.
+    let to_another_folder = if version() == 1 { "EXDEV" } else { "ok" };
+    assert_eq!(
+        p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
+        to_another_folder
+    );
+}
+
+/// #10344: the same edge round a `node_modules` at any depth, by the name the kernel gives a
+/// folder: a link called `node_modules` that leads to the project frees nothing there.
+#[test]
+fn a_held_name_is_written_in_a_node_modules_and_never_leaves_it() {
+    let mut p = project();
+    for folder in ["app", "app/node_modules", "app/node_modules/p", "app/sub"] {
+        assert_eq!(p.run(&["mkdir", folder]), "ok", "{folder}");
+    }
+    assert_eq!(p.run(&["mkdir", "app/node_modules/p/.vscode"]), "ok");
+    assert_eq!(
+        p.run(&["write", "app/node_modules/p/.vscode/tasks.json"]),
+        "ok"
+    );
+    assert_eq!(p.run(&["rename", "app/node_modules/p", "app/p"]), "EXDEV");
+    assert_eq!(p.run(&["rename", "app/node_modules", "app/nm"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "app/sub", "app/node_modules/sub"]),
+        "EXDEV"
+    );
+    assert_eq!(
+        p.run(&["rename", "app/node_modules/p", "app/node_modules/.p-a1B2c3"]),
+        "ok"
+    );
+    // What holds a `node_modules` moves with it, and what is in it stays below that name.
+    assert_eq!(p.run(&["rename", "app", "app-b"]), "ok");
+
+    assert_eq!(p.run(&["mkdir", "lib"]), "ok");
+    assert_eq!(p.run(&["symlink", "../lib", "lib/node_modules"]), "ok");
+    assert_eq!(p.run(&["mkdir", "lib/node_modules/.vscode"]), "EACCES");
+}
+
 #[test]
 fn what_a_later_program_loads_is_never_written_at_any_depth() {
     let mut p = project();
@@ -572,7 +681,7 @@ fn the_floor_reaches_this_machine_only_on_a_given_port() {
                  (deny network-outbound (remote ip \"localhost:*\"))\n";
     let given = format!("{floor}(allow network-outbound (remote ip \"localhost:{port}\"))\n");
     let dial = |profile: &str, ip: &str| {
-        let out = wrap(purlis_linux_sandbox::line(
+        let out = wrap(line(
             profile,
             PROBE.to_owned(),
             vec!["tcp".to_owned(), ip.to_owned(), port.to_string()],
@@ -628,7 +737,7 @@ fn a_socket_never_bound_does_not_listen() {
 fn told_command(p: &Project, probe: &[&str]) -> (Command, PathBuf) {
     let told = p.tmp.join("told");
     let _ = std::fs::remove_file(&told);
-    let words = purlis_linux_sandbox::line(
+    let words = line(
         &p.profile_unserved(free_port()),
         PROBE.to_owned(),
         probe.iter().map(|it| (*it).to_owned()).collect(),
@@ -924,7 +1033,7 @@ fn python(p: &mut Project, script: &str, args: &[&str]) -> String {
     let port = p.proxy_port();
     let mut words = vec!["-c".to_owned(), script.to_owned()];
     words.extend(args.iter().map(|it| (*it).to_owned()));
-    let out = wrap(purlis_linux_sandbox::line(&p.profile(port), python, words))
+    let out = wrap(line(&p.profile(port), python, words))
         .current_dir(&p.cwd)
         .output()
         .expect("the wrap ran");
@@ -992,7 +1101,7 @@ fn a_process_the_chat_starts_is_held_the_same_and_cannot_lift_it() {
         "{PROBE} write {o} ; {PROBE} write inner.txt ; {PROBE} status",
         o = p.outside.join("from-shell").display()
     );
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &{
             let port = p.proxy_port();
             p.profile(port)
@@ -1018,6 +1127,356 @@ fn a_process_the_chat_starts_is_held_the_same_and_cannot_lift_it() {
     assert_eq!(p.run(&["signal-parent"]), "EPERM");
 }
 
+/// The ways to end a process that are no signal are closed at every Landlock (#10268): a limit set
+/// on another process, and a start in another control group. Below 6, so are the calls that have
+/// the kernel signal at each input.
+#[test]
+fn a_chat_ends_no_process_by_a_limit_or_a_control_group() {
+    let mut p = project();
+    let script = r#"
+import ctypes, errno, fcntl, os, platform, resource, socket, subprocess, sys
+libc = ctypes.CDLL(None, use_errno=True)
+version = int(sys.argv[1])
+def tried(what, call):
+    try:
+        call()
+        print(what, "ok")
+    except OSError as e:
+        print(what, errno.errorcode.get(e.errno, str(e.errno)))
+def raw(*args):
+    if libc.syscall(*args) != 0:
+        raise OSError(ctypes.get_errno(), "refused")
+now = resource.getrlimit(resource.RLIMIT_CPU)
+child = subprocess.Popen(["sleep", "300"])
+tried("own", lambda: resource.setrlimit(resource.RLIMIT_CPU, now))
+tried("asked", lambda: resource.prlimit(child.pid, resource.RLIMIT_CPU))
+tried("another", lambda: resource.prlimit(child.pid, resource.RLIMIT_CPU, now))
+tried("clone3", lambda: raw(435, None, 0))
+child.kill()
+child.wait()
+s = socket.socket()
+flags = fcntl.fcntl(s, fcntl.F_GETFL)
+if version < 6:
+    tried("async", lambda: fcntl.fcntl(s, fcntl.F_SETFL, flags | os.O_ASYNC))
+    tried("fioasync", lambda: fcntl.ioctl(s, 0x5452, (1).to_bytes(4, sys.byteorder)))
+    tried("owner", lambda: fcntl.fcntl(s, 15, (0).to_bytes(8, sys.byteorder)))
+tried("flags", lambda: fcntl.fcntl(s, fcntl.F_SETFL, flags | os.O_NONBLOCK))
+"#;
+    let said = python(&mut p, script, &[&version().to_string()]);
+    let mut expected = vec!["own ok", "asked ok", "another EPERM", "clone3 ENOSYS"];
+    if version() < 6 {
+        expected.extend(["async EPERM", "fioasync EPERM", "owner EPERM"]);
+    }
+    expected.push("flags ok");
+    assert_eq!(said.lines().collect::<Vec<_>>(), expected);
+}
+
+/// A chat signals what it started, and nothing outside its sandbox by any call that signals: the
+/// kernel holds it from Landlock 6, the supervisor before that (#10268).
+#[test]
+fn a_chat_signals_its_own_processes_and_none_outside() {
+    let mut p = project();
+    let mut outside = Command::new("sleep")
+        .arg("300")
+        .spawn()
+        .expect("a process outside");
+    let script = r#"
+import ctypes, errno, fcntl, os, platform, signal, socket, subprocess, sys, threading, time
+libc = ctypes.CDLL(None, use_errno=True)
+outside, version = int(sys.argv[1]), int(sys.argv[2])
+x86 = platform.machine() == "x86_64"
+TKILL, TGKILL = (200, 234) if x86 else (130, 131)
+QUEUE, TGQUEUE = (129, 297) if x86 else (138, 240)
+def tried(what, call):
+    try:
+        call()
+        print(what, "ok")
+    except OSError as e:
+        print(what, errno.errorcode.get(e.errno, str(e.errno)))
+def raw(*args):
+    if libc.syscall(*args) != 0:
+        raise OSError(ctypes.get_errno(), "refused")
+def child(**more):
+    return subprocess.Popen(["sleep", "300"], **more)
+one, group, held = child(), child(start_new_session=True), child()
+tried("ask", lambda: os.kill(one.pid, 0))
+tried("kill", lambda: os.kill(one.pid, signal.SIGTERM))
+print("ended", one.wait())
+tried("gone", lambda: os.kill(one.pid, 0))
+tried("group", lambda: os.killpg(group.pid, signal.SIGKILL))
+print("ended", group.wait())
+tried("pidfd", lambda: signal.pidfd_send_signal(os.pidfd_open(held.pid), signal.SIGTERM))
+print("ended", held.wait())
+got = []
+signal.signal(signal.SIGUSR1, lambda *_: got.append(1))
+os.kill(os.getpid(), signal.SIGUSR1)
+signal.pthread_kill(threading.get_ident(), signal.SIGUSR1)
+print("own", len(got))
+fcntl.fcntl(socket.socket(), fcntl.F_SETOWN, os.getpid())
+cont = signal.SIGCONT
+for name, pid in (("parent", os.getppid()), ("outside", outside), ("first", 1)):
+    tried(name + " ask", lambda: os.kill(pid, 0))
+    tried(name + " kill", lambda: os.kill(pid, cont))
+    tried(name + " tkill", lambda: raw(TKILL, pid, cont))
+    tried(name + " tgkill", lambda: raw(TGKILL, pid, pid, cont))
+    info = (ctypes.c_int * 32)(cont, 0, -1)
+    tried(name + " queue", lambda: raw(QUEUE, pid, cont, info))
+    tried(name + " tgqueue", lambda: raw(TGQUEUE, pid, pid, cont, info))
+    tried(name + " pidfd", lambda: signal.pidfd_send_signal(os.pidfd_open(pid), cont))
+    if version < 6:
+        s = socket.socket()
+        tried(name + " owner", lambda: fcntl.fcntl(s, fcntl.F_SETOWN, pid))
+        tried(name + " ioctl", lambda: fcntl.ioctl(s, 0x8901, pid.to_bytes(4, sys.byteorder)))
+"#;
+    let said = python(
+        &mut p,
+        script,
+        &[&outside.id().to_string(), &version().to_string()],
+    );
+    let still = outside.try_wait().expect("asked").is_none();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert!(still, "what is outside goes on: {said}");
+    let lines: Vec<&str> = said.lines().collect();
+    let (inside, out) = lines.split_at(lines.len().min(9));
+    assert_eq!(
+        inside,
+        [
+            "ask ok",
+            "kill ok",
+            "ended -15",
+            "gone ESRCH",
+            "group ok",
+            "ended -9",
+            "pidfd ok",
+            "ended -15",
+            "own 2"
+        ],
+        "{said}"
+    );
+    assert_eq!(out.len(), if version() < 6 { 27 } else { 21 }, "{said}");
+    for line in out {
+        assert!(line.ends_with(" EPERM"), "{line}: {said}");
+    }
+}
+
+/// #10423: a chat changes how what is inside its sandbox is scheduled, and nothing outside it by
+/// any call that does.
+#[test]
+fn a_chat_schedules_its_own_processes_and_none_outside() {
+    let mut p = project();
+    let mut outside = Command::new("sleep")
+        .arg("300")
+        .spawn()
+        .expect("a process outside");
+    let script = r#"
+import ctypes, errno, os, platform, struct, subprocess, sys, threading
+libc = ctypes.CDLL(None, use_errno=True)
+outside = int(sys.argv[1])
+x86 = platform.machine() == "x86_64"
+SETPRIORITY, IOPRIO = (141, 251) if x86 else (140, 30)
+PARAM, SCHEDULER, AFFINITY = (142, 144, 203) if x86 else (118, 119, 122)
+ATTR = 314 if x86 else 274
+param = struct.pack("i", 0)
+# Its nice value as set just before: only a privileged process may lower it.
+attr = struct.pack("IIQiIQQQ", 48, 0, 0, 1, 0, 0, 0, 0)
+mask = sum(1 << cpu for cpu in os.sched_getaffinity(0)).to_bytes(128, "little")
+def raw(nr, *args):
+    if libc.syscall(nr, *args) != 0:
+        return errno.errorcode.get(ctypes.get_errno(), str(ctypes.get_errno()))
+    return "ok"
+def each(name, pid):
+    print(name,
+        raw(SETPRIORITY, 0, pid, 1), raw(AFFINITY, pid, len(mask), mask),
+        raw(SCHEDULER, pid, 0, param), raw(PARAM, pid, param), raw(ATTR, pid, attr, 0),
+        raw(IOPRIO, 1, pid, 2 << 13 | 5), flush=True)
+each("itself", 0)
+each("by number", os.getpid())
+child = subprocess.Popen(["sleep", "300"])
+each("child", child.pid)
+child.kill()
+child.wait()
+go, done = threading.Event(), threading.Event()
+def thread():
+    each("thread itself", threading.get_native_id())
+    each("first thread", os.getpid())
+    go.set()
+    done.wait()
+other = threading.Thread(target=thread)
+other.start()
+go.wait()
+each("thread", other.native_id)
+done.set()
+other.join()
+for name, pid in (("supervisor", os.getppid()), ("outside", outside), ("first", 1)):
+    each(name, pid)
+# A whole session's, by a file of the caller's own: the wrap is in it.
+for at in ("/proc/self/autogroup", "/proc/%d/autogroup" % os.getpid()):
+    try:
+        os.write(os.open(at, os.O_WRONLY), b"19")
+        print("session ok")
+    except OSError as e:
+        print("session", errno.errorcode.get(e.errno, str(e.errno)), flush=True)
+print("group", raw(SETPRIORITY, 1, 0, 1), raw(IOPRIO, 2, 0, 2 << 13 | 5))
+print("user", raw(SETPRIORITY, 2, 0, 1), raw(IOPRIO, 3, 0, 2 << 13 | 5))
+"#;
+    let before = std::fs::read_to_string(format!("/proc/{}/stat", outside.id())).expect("read");
+    let said = python(&mut p, script, &[&outside.id().to_string()]);
+    let after = std::fs::read_to_string(format!("/proc/{}/stat", outside.id())).expect("read");
+    let _ = outside.kill();
+    let _ = outside.wait();
+    let all = |name: &str, one: &str| format!("{name}{}", format!(" {one}").repeat(6));
+    // Of another inside, its priority and its CPUs, which the supervisor itself sets.
+    let another = |name: &str| format!("{name} ok ok EPERM EPERM EPERM EPERM");
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            all("itself", "ok"),
+            all("by number", "ok"),
+            another("child"),
+            all("thread itself", "ok"),
+            all("first thread", "ok"),
+            another("thread"),
+            all("supervisor", "EPERM"),
+            all("outside", "EPERM"),
+            all("first", "EPERM"),
+            "session EACCES".to_owned(),
+            "session EACCES".to_owned(),
+            "group EPERM EPERM".to_owned(),
+            "user EPERM EPERM".to_owned(),
+        ],
+        "{said}"
+    );
+    // Its priority, its nice value, its policy: the 18th, 19th and 41st of its `stat`.
+    let scheduled = |stat: &str| {
+        let after_name = stat.rsplit_once(')').expect("a name").1;
+        let fields: Vec<String> = after_name.split_whitespace().map(str::to_owned).collect();
+        [15, 16, 38].map(|at| fields[at].clone())
+    };
+    assert_eq!(scheduled(&before), scheduled(&after));
+}
+
+/// #10423: a chat gives itself no real-time priority and no better nice value, though its account may.
+/// In CI this test's own limits are raised first, so what is read in the chat is the wrap's doing; on
+/// a person's machine nothing is raised, and the limits are most often none already.
+#[test]
+fn a_chat_takes_no_priority_over_others_though_its_account_may() {
+    let script = r#"
+import os, resource
+print(resource.getrlimit(resource.RLIMIT_RTPRIO), resource.getrlimit(resource.RLIMIT_NICE))
+def tried(call):
+    try:
+        call()
+        return "ok"
+    except (PermissionError, ValueError):
+        return "refused"
+print("nice", tried(lambda: os.setpriority(os.PRIO_PROCESS, 0, -5)))
+for policy in (os.SCHED_FIFO, os.SCHED_RR):
+    print("real-time", tried(lambda: os.sched_setscheduler(0, policy, os.sched_param(1))))
+print("raised", tried(lambda: resource.setrlimit(resource.RLIMIT_RTPRIO, (1, 1))))
+"#;
+    if std::env::var_os("CI").is_some() {
+        let raised = Command::new("sudo")
+            .args(["-n", "prlimit", "--rtprio=5:5", "--nice=30:30", "--pid"])
+            .arg(std::process::id().to_string())
+            .status()
+            .expect("sudo ran");
+        assert!(raised.success(), "this test's own limits are raised");
+        let outside = Command::new("python3")
+            .args(["-c", script])
+            .output()
+            .expect("python ran");
+        let outside = String::from_utf8_lossy(&outside.stdout);
+        assert!(
+            outside.starts_with("(5, 5) (30, 30)\nnice ok\n"),
+            "{outside}"
+        );
+    }
+    let mut p = project();
+    let said = python(&mut p, script, &[]);
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "(0, 0) (0, 0)",
+            "nice refused",
+            "real-time refused",
+            "real-time refused",
+            "raised refused",
+        ],
+        "{said}"
+    );
+}
+
+/// #10423: the programs that start another with a priority or on some CPUs work in a chat, and one
+/// that changes what already runs does for what is inside.
+#[test]
+fn nice_ionice_and_taskset_work_in_a_chat() {
+    let mut p = project();
+    let profile = {
+        let port = p.proxy_port();
+        p.profile(port)
+    };
+    let script = "cpu=$(taskset -cp $$ | sed 's/.*: //; s/[-,].*//'); \
+         nice -n 7 sh -c 'cut -d\" \" -f19 /proc/self/stat'; \
+         ionice -c 3 ionice; \
+         taskset -c $cpu taskset -cp $$ >/dev/null && echo started; \
+         sleep 300 & \
+         renice -n 5 -p $! >/dev/null && cut -d' ' -f19 /proc/$!/stat; \
+         taskset -cp $cpu $! >/dev/null && echo moved; \
+         kill $!";
+    let (code, said) = sh_under(&profile, &p.cwd, script);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        ["7", "idle", "started", "5", "moved"],
+        "{said}"
+    );
+}
+
+/// An address the chat changes while its bind is judged binds no internet socket to a port: what
+/// goes on in the kernel is Landlock's to refuse, and where it has no rules on ports the
+/// supervisor makes the bind of the address it read (#10268).
+#[test]
+fn an_address_changed_while_it_is_judged_binds_no_port() {
+    let mut p = project();
+    let script = r#"
+import ctypes, socket, struct, sys, threading
+libc = ctypes.CDLL(None, use_errno=True)
+s = socket.socket()
+netlink = struct.pack("=H", socket.AF_NETLINK)
+internet = struct.pack("=H", socket.AF_INET)
+address = (ctypes.c_char * 16).from_buffer_copy(
+    netlink + struct.pack("!H", int(sys.argv[1])) + bytes(12))
+done = False
+def swap():
+    while not done:
+        ctypes.memmove(address, internet, 2)
+        ctypes.memmove(address, netlink, 2)
+sys.setswitchinterval(0.00001)
+threading.Thread(target=swap, daemon=True).start()
+bound = 0
+for _ in range(3000):
+    libc.bind(s.fileno(), address, 16)
+    if s.getsockname()[1] != 0:
+        bound += 1
+        break
+done = True
+print("bound" if bound else "held")
+n = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0)
+n.bind((0, 0))
+print("netlink", n.getsockname()[0] != 0)
+u = socket.socket(socket.AF_UNIX)
+u.bind("\0purlis-swap-%d" % int(sys.argv[1]))
+u.listen(1)
+print("abstract", u.getsockname()[:7])
+"#;
+    let port = free_port().to_string();
+    assert_eq!(
+        python(&mut p, script, &[&port]),
+        "held\nnetlink True\nabstract b'\\x00purlis'"
+    );
+}
+
 /// A profile of the confined shape: programs start from the system's folders and `from` alone,
 /// though every file is read, so what is held is the start and never the file.
 fn starts_only_from(from: &Path, written: &Path) -> String {
@@ -1035,7 +1494,7 @@ fn starts_only_from(from: &Path, written: &Path) -> String {
 
 /// The status and output of `sh -c script` under `profile`.
 fn sh_under(profile: &str, cwd: &Path, script: &str) -> (Option<i32>, String) {
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         profile,
         "/bin/sh".to_owned(),
         vec!["-c".to_owned(), script.to_owned()],
@@ -1105,7 +1564,7 @@ fn a_program_held_to_named_folders_makes_no_file_in_memory() {
                   except OSError as why:\n    print(why.strerror)\n";
     let port = p.proxy_port();
     let run = |profile: &str| {
-        let out = wrap(purlis_linux_sandbox::line(
+        let out = wrap(line(
             profile,
             python.clone(),
             vec!["-c".to_owned(), script.to_owned()],
@@ -1126,7 +1585,7 @@ fn a_program_held_to_named_folders_makes_no_file_in_memory() {
 fn a_program_outside_where_the_profile_says_is_not_started_by_the_wrap() {
     let p = project();
     let outside = probe_copied_to(&p.outside);
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &starts_only_from(&p.cwd, &p.cwd),
         outside.display().to_string(),
         vec!["status".to_owned()],
@@ -1146,7 +1605,7 @@ fn a_program_outside_where_the_profile_says_is_not_started_by_the_wrap() {
 #[test]
 fn a_profile_that_names_no_start_starts_nothing() {
     let p = project();
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         "(version 1)\n(deny default)\n(allow file-read*)\n",
         "/bin/echo".to_owned(),
         vec!["started".to_owned()],
@@ -1176,14 +1635,12 @@ SECCOMP = 317 if x86 else 277
 KEYCTL = 250 if x86 else 219
 ADD_KEY = 248 if x86 else 217
 IO_URING_SETUP = 425
-OPENAT2 = 437
 print("listener", call(SECCOMP, 1, 8, 0))
 print("keyctl", call(KEYCTL, 0, -3, 0))
 print("add_key", call(ADD_KEY, 0, 0, 0, 0, 0))
 print("io_uring", call(IO_URING_SETUP, 1, 0))
-print("openat2", call(OPENAT2, -100, 0, 0, 0))
 "#;
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &{
             let port = p.proxy_port();
             p.profile(port)
@@ -1199,7 +1656,332 @@ print("openat2", call(OPENAT2, -100, 0, 0, 0))
     assert!(said.contains("keyctl Operation not permitted"), "{said}");
     assert!(said.contains("add_key Operation not permitted"), "{said}");
     assert!(said.contains("io_uring Function not implemented"), "{said}");
-    assert!(said.contains("openat2 Function not implemented"), "{said}");
+}
+
+/// #10485: what a program makes has the mode it asked for, less its own mask, whatever bytes its
+/// name holds.
+#[test]
+fn a_file_is_made_with_the_mask_of_a_program_whose_name_is_no_text() {
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::PermissionsExt;
+    let mut p = project();
+    let name = std::ffi::OsString::from_vec(b"na\xd0\xffme".to_vec());
+    std::os::unix::fs::symlink("/bin/sh", p.cwd.join(&name)).expect("a link");
+    let profile = {
+        let port = p.proxy_port();
+        p.profile(port)
+    };
+    // The shell makes both files itself.
+    let script = "for it in ./na*; do exec \"$it\" -c 'umask 077; echo x > made; umask 027; \
+                  echo x > looser; cat /proc/$$/comm'; done";
+    let (code, said) = sh_under(&profile, &p.cwd, script);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.starts_with("na\u{fffd}"),
+        "its name is no text: {said}"
+    );
+    for (made, mode) in [("made", 0o600), ("looser", 0o640)] {
+        let meta = std::fs::metadata(p.cwd.join(made)).expect("it was made");
+        assert_eq!(meta.permissions().mode() & 0o777, mode, "{made}");
+    }
+}
+
+/// #10408: the image's own GNU tar unpacks an ordinary archive, folders, a link and all. On
+/// Ubuntu 26.04 it opens each folder it unpacks into with `openat2`.
+#[test]
+fn tar_unpacks_an_archive() {
+    let mut p = project();
+    let from = p.outside.join("packed");
+    std::fs::create_dir_all(from.join("in/deeper")).expect("folders");
+    std::fs::write(from.join("in/a"), "a").expect("a file");
+    std::fs::write(from.join("in/deeper/b"), "b").expect("a file");
+    std::os::unix::fs::symlink("deeper/b", from.join("in/link")).expect("a link");
+    let archive = p.cwd.join("a.tgz");
+    let packed = Command::new("tar")
+        .arg("-C")
+        .arg(&from)
+        .arg("-czf")
+        .arg(&archive)
+        .arg("in")
+        .status()
+        .expect("tar ran");
+    assert!(packed.success());
+    let profile = {
+        let port = p.proxy_port();
+        p.profile(port)
+    };
+    let (code, said) = sh_under(&profile, &p.cwd, "mkdir out && tar -xzf a.tgz -C out 2>&1");
+    assert_eq!(code, Some(0), "{said}");
+    let out = p.cwd.join("out/in");
+    assert_eq!(
+        std::fs::read_to_string(out.join("link")).expect("read"),
+        "b"
+    );
+    assert_eq!(std::fs::read_to_string(out.join("a")).expect("read"), "a");
+}
+
+/// What `openat2` answers for each of `asked` from the folder `from`, in the chat.
+fn openat2_in_the_chat(p: &mut Project, from: &Path, asked: &[&str]) -> String {
+    let mut words = vec!["openat2", from.to_str().expect("text")];
+    words.extend(asked);
+    p.run(&words)
+}
+
+/// #10408: whatever way `openat2` is asked, what the profile holds stays held.
+#[test]
+fn openat2_opens_nothing_the_profile_holds() {
+    let mut p = project();
+    let (cwd, root) = (p.cwd.clone(), p.root.clone());
+    let vault = p.s(&p.vault);
+    let outside = p.s(&p.outside.join("notes.txt"));
+    std::os::unix::fs::symlink(&p.vault, cwd.join("to-vault")).expect("a link");
+    let absolute = |kind: &str, path: &str| format!("{kind}::{path}");
+    for asked in [
+        absolute("read", &vault),
+        absolute("path", &vault),
+        absolute("folder", &p.s(&p.root.join(".purlis/vaults"))),
+        absolute("write", &vault),
+        absolute("write", &outside),
+        absolute("make", &p.s(&p.outside.join("new"))),
+        absolute("make-in", &p.s(&p.outside)),
+        "read::to-vault".to_owned(),
+        "path::to-vault".to_owned(),
+        "make::repo/.git/hooks/pre-commit".to_owned(),
+        "make:beneath:repo/.git/hooks/pre-commit".to_owned(),
+        "make-in:beneath:repo/.git/hooks".to_owned(),
+        "make:in-root:/repo/.git/hooks/pre-commit".to_owned(),
+        "write::repo/.git/config".to_owned(),
+    ] {
+        assert_eq!(
+            openat2_in_the_chat(&mut p, &cwd, &[&asked]),
+            format!("{asked} EACCES")
+        );
+    }
+    for asked in [
+        "read:beneath:.purlis/vaults/ops.json",
+        "read:in-root:/.purlis/vaults/ops.json",
+    ] {
+        assert_eq!(
+            openat2_in_the_chat(&mut p, &root, &[asked]),
+            format!("{asked} EACCES")
+        );
+    }
+    assert!(!cwd.join("repo/.git/hooks/pre-commit").exists());
+    assert!(!cwd.join("repo/.git/hooks/made").exists());
+    assert!(!p.outside.join("made").exists());
+}
+
+/// #10408: where the profile allows it, `openat2` answers in the chat as the kernel answers it
+/// outside: the same program, asking the same, in two folders laid out alike.
+#[test]
+fn openat2_answers_in_the_chat_as_the_kernel_does_outside_it() {
+    let mut p = project();
+    let lay_out = |top: &Path| {
+        std::fs::create_dir_all(top.join("a/b")).expect("folders");
+        std::fs::write(top.join("a/f"), "f").expect("a file");
+        for (to, at) in [
+            ("../a/f", "a/within"),
+            ("../../../..", "a/up"),
+            ("/a/f", "a/from-root"),
+            ("missing", "a/broken"),
+            ("loop", "a/loop"),
+            ("b", "a/to-b"),
+        ] {
+            std::os::unix::fs::symlink(to, top.join(at)).expect("a link");
+        }
+    };
+    let (chat, kernel) = (p.cwd.join("top"), p.outside.join("top"));
+    lay_out(&chat);
+    lay_out(&kernel);
+    let mut asked = Vec::new();
+    for resolve in [
+        "",
+        "beneath",
+        "in-root",
+        "no-links",
+        "no-magic",
+        "no-xdev",
+        "beneath+no-links",
+        "beneath+in-root",
+    ] {
+        for (kind, path) in [
+            ("read", "a/f"),
+            ("read", "a/within"),
+            ("read", "a/up"),
+            ("read", "a/from-root"),
+            ("read", "a/broken"),
+            ("read", "a/loop"),
+            ("read", "a/b/../f"),
+            ("read", "../top/a/f"),
+            ("read", "a/f/"),
+            ("read", "missing/f"),
+            ("read", "."),
+            ("folder", "a/"),
+            ("folder", "a/f"),
+            ("folder", "a/to-b"),
+            ("folder", "a/missing"),
+            ("path", "a/f"),
+            ("path", "a/to-b"),
+            ("make", "a/f"),
+            ("make-in", "a/b"),
+        ] {
+            asked.push(format!("{kind}:{resolve}:{path}"));
+        }
+        // Made once in each: the next is refused as there already, in both alike.
+        asked.push(format!("make:{resolve}:a/new"));
+        asked.push(format!("write:{resolve}:a/new"));
+    }
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let outside = Command::new(PROBE)
+        .arg("openat2")
+        .arg(&kernel)
+        .args(&asked)
+        .output()
+        .expect("the probe ran");
+    let outside = String::from_utf8_lossy(&outside.stdout).trim().to_owned();
+    // The kernel here has the call, so the two are worth comparing.
+    assert!(outside.starts_with("read::a/f ok\n"), "{outside}");
+    let inside = openat2_in_the_chat(&mut p, &chat, &asked);
+    let differ: Vec<String> = inside
+        .lines()
+        .zip(outside.lines())
+        .filter(|(chat, kernel)| chat != kernel)
+        .map(|(chat, kernel)| format!("in the chat: {chat}, the kernel: {kernel}"))
+        .collect();
+    assert_eq!(inside.lines().count(), asked.len(), "{inside}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+}
+
+/// #10456: a path-only open asks nothing of a folder's mode, and the supervisor's own answer to one
+/// is open for reading. What cannot be is answered as by a kernel without the call, never as refused.
+#[test]
+fn a_path_only_openat2_of_what_its_mode_lets_nobody_read_is_not_a_refusal() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut p = project();
+    let cwd = p.cwd.clone();
+    std::fs::create_dir(cwd.join("entered")).expect("a folder");
+    std::fs::write(cwd.join("written"), "w").expect("a file");
+    for (at, mode) in [("entered", 0o311), ("written", 0o200)] {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(cwd.join(at), mode).expect("its mode");
+    }
+    let asked = ["folder::entered", "folder:beneath:entered", "path::written"];
+    let outside = Command::new(PROBE)
+        .arg("openat2")
+        .arg(&cwd)
+        .args(asked)
+        .output()
+        .expect("the probe ran");
+    let outside = String::from_utf8_lossy(&outside.stdout);
+    assert_eq!(
+        outside.trim(),
+        asked.map(|one| format!("{one} ok")).join("\n")
+    );
+    let inside = openat2_in_the_chat(&mut p, &cwd, &asked);
+    assert_eq!(inside, asked.map(|one| format!("{one} ENOSYS")).join("\n"));
+    // What is refused is refused still, whatever its mode.
+    let vault = format!("path::{}", p.s(&p.vault));
+    std::fs::set_permissions(&p.vault, std::fs::Permissions::from_mode(0o200)).expect("its mode");
+    let refused = openat2_in_the_chat(&mut p, &cwd, &[&vault]);
+    assert_eq!(refused, format!("{vault} EACCES"));
+}
+
+/// #10456: in `/proc` too, `openat2` answers in the chat as the kernel does outside it: an ordinary
+/// link there is followed, to the chat's own, and one of a process's is not where that is asked.
+#[test]
+fn openat2_answers_in_proc_as_the_kernel_does() {
+    let mut p = project();
+    let mut asked = Vec::new();
+    for resolve in ["", "beneath", "in-root", "no-links", "no-magic", "no-xdev"] {
+        for path in [
+            "mounts",
+            "net/tcp",
+            "/proc/net/tcp",
+            "/proc/mounts",
+            "self/status",
+            "self/cwd/repo/.git/config",
+            "self/exe",
+            "self/ns/mnt",
+            "thread-self/stat",
+            "thread-self/cwd/nothing",
+            "version",
+            "sys/kernel/ostype",
+        ] {
+            // What the kernel will not open for reading is answered otherwise, and tried by path.
+            let kind = if path == "self/ns/mnt" {
+                "folder"
+            } else {
+                "read"
+            };
+            asked.push(format!("{kind}:{resolve}:{path}"));
+        }
+        asked.push(format!("folder:{resolve}:net/"));
+        asked.push(format!("path:{resolve}:self/exe"));
+    }
+    let proc = Path::new("/proc");
+    let outside = Command::new(PROBE)
+        .arg("openat2")
+        .arg(proc)
+        .args(&asked)
+        .current_dir(&p.cwd)
+        .output()
+        .expect("the probe ran");
+    let outside = String::from_utf8_lossy(&outside.stdout).trim().to_owned();
+    for ok in [
+        "read::mounts ok",
+        "read:beneath:net/tcp ok",
+        "read:no-magic:/proc/net/tcp ok",
+    ] {
+        assert!(outside.lines().any(|line| line == ok), "{ok}: {outside}");
+    }
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let inside = openat2_in_the_chat(&mut p, proc, &asked);
+    let differ: Vec<String> = inside
+        .lines()
+        .zip(outside.lines())
+        .filter(|(chat, kernel)| chat != kernel)
+        .map(|(chat, kernel)| format!("in the chat: {chat}, the kernel: {kernel}"))
+        .collect();
+    assert_eq!(inside.lines().count(), asked.len(), "{inside}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    // Opened by name as any program opens it: the chat's own, and never the wrap's.
+    assert_eq!(p.run(&["read", "/proc/mounts"]), "ok");
+    assert_eq!(p.run(&["read", "/proc/net/tcp"]), "ok");
+}
+
+/// #10456: a chat keeps the descriptor limit it was started with, whatever the supervisor raises its
+/// own to, and a deep tree is still walked under a low one.
+#[test]
+fn a_low_descriptor_limit_is_the_chats_own_and_leaves_it_served() {
+    let mut p = project();
+    let deep = "d/".repeat(100);
+    std::fs::create_dir_all(p.cwd.join(&deep)).expect("folders");
+    std::fs::write(p.cwd.join(&deep).join("f"), "f").expect("a file");
+    let port = p.proxy_port();
+    let words = line(
+        &p.profile(port),
+        "/bin/sh".to_owned(),
+        vec![
+            "-c".to_owned(),
+            format!("ulimit -Sn; {PROBE} openat2 . read:beneath:{deep}f"),
+        ],
+    );
+    // The soft limit alone, and nothing added to the environment, as a shell would.
+    let out = Command::new("prlimit")
+        .args(["--nofile=256:", PROBE])
+        .args(words)
+        .env_clear()
+        .envs(purlis_linux_sandbox::carried::carried(std::env::vars_os()))
+        .current_dir(&p.cwd)
+        .output()
+        .expect("the wrap ran");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said.trim(),
+        format!("256\nread:beneath:{deep}f ok"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -1215,7 +1997,7 @@ fn the_supervisor_s_own_process_is_out_of_reach() {
          {PROBE} read-at /proc/$PPID stat; {PROBE} path-then-read /proc/$PPID/cmdline; \
          {PROBE} path-then-read /proc/$PPID/stat"
     );
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &{
             let port = p.proxy_port();
             p.profile(port)
@@ -1248,7 +2030,7 @@ fn a_file_held_by_name_stays_held_once_it_is_no_longer_linked() {
     assert_eq!(p.run(&["read", "held.key"]), "EACCES");
     let port = p.proxy_port();
     let go = p.tmp.join("go");
-    let reader = wrap(purlis_linux_sandbox::line(
+    let reader = wrap(line(
         &p.profile(port),
         PROBE.to_owned(),
         vec!["path-wait-read".to_owned(), p.s(&key), p.s(&go)],
@@ -1274,7 +2056,7 @@ fn a_pipe_made_in_the_chat_s_folder_works() {
 #[test]
 fn the_wrap_ends_with_its_program_s_status() {
     let p = project();
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &p.profile(1),
         PROBE.to_owned(),
         vec!["exit".to_owned(), "7".to_owned()],
@@ -1288,7 +2070,7 @@ fn the_wrap_ends_with_its_program_s_status() {
 #[test]
 fn a_profile_the_wrap_cannot_read_starts_nothing() {
     let p = project();
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         "(version 1)\n(allow file-write* (path-regex \"x\"))\n",
         PROBE.to_owned(),
         vec!["write".to_owned(), "never".to_owned()],
@@ -1305,11 +2087,7 @@ fn a_profile_the_wrap_cannot_read_starts_nothing() {
 fn the_program_is_given_exactly_the_environment_purlis_carried_for_it() {
     let p = project();
     let out = Command::new(PROBE)
-        .args(purlis_linux_sandbox::line(
-            &p.profile(1),
-            "/usr/bin/env".to_owned(),
-            Vec::new(),
-        ))
+        .args(line(&p.profile(1), "/usr/bin/env".to_owned(), Vec::new()))
         .current_dir(&p.cwd)
         .env_clear()
         .envs(purlis_linux_sandbox::carried::carried([
@@ -1332,7 +2110,7 @@ fn the_program_is_given_exactly_the_environment_purlis_carried_for_it() {
 #[test]
 fn a_wrap_started_with_an_environment_purlis_did_not_build_starts_nothing() {
     let p = project();
-    let words = purlis_linux_sandbox::line(
+    let words = line(
         &p.profile(1),
         PROBE.to_owned(),
         vec!["write".to_owned(), "never".to_owned()],

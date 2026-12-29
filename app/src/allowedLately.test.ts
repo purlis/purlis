@@ -42,6 +42,7 @@ const dispatch = (id: string, at: number, more: Partial<DispatchGrant> = {}): Di
   declined: false,
   workspace: null,
   nowhere: null,
+  pool: null,
   ...more,
 });
 

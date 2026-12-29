@@ -19,10 +19,10 @@ import {
   unsavedNow,
   type UnsavedWork,
 } from "./unsavedWork";
-import { focusPane, noTabs, openView, settingsView, splitFocusedPane, type ViewRef } from "./tabs";
+import { focusPane, noTabs, openView, splitFocusedPane, type ViewRef } from "./tabs";
 
 const STUDIO: ViewRef = { from: null, view: "skill-studio", key: "" };
-const SETTINGS = settingsView("project");
+const VAULT: ViewRef = { from: null, view: "vault", key: "ops" };
 
 function work(key: string, over: Partial<UnsavedWork> = {}): UnsavedWork {
   const one: UnsavedWork = {
@@ -83,9 +83,9 @@ describe("what goes with what holds it", () => {
   it("is the work of a view no tab shows any more, once its tab has closed", () => {
     const before = openView(noTabs(), STUDIO, "Skill studio", "ops");
     const deploy = work("deploy");
-    const notShown = work("settings", { view: SETTINGS });
+    const notShown = work("vault", { view: VAULT });
     discardGone("p", before, before);
-    discardGone("p", before, openView(before, SETTINGS, "Settings", "ops"));
+    discardGone("p", before, openView(before, VAULT, "ops", "ops"));
     expect(deploy.discard).not.toHaveBeenCalled();
 
     discardGone("p", before, noTabs());
@@ -123,7 +123,7 @@ describe("which close would lose it", () => {
     expect(unsavedClosedBy("q", tabs, close)).toBeUndefined();
     // Work in a view no tab of the close shows is not lost by it.
     keepUnsaved("deploy", undefined);
-    work("settings", { view: SETTINGS });
+    work("vault", { view: VAULT });
     expect(unsavedClosedBy("p", tabs, close)).toBeUndefined();
   });
 

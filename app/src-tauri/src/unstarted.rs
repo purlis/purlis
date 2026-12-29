@@ -108,6 +108,7 @@ pub(crate) fn recorded_as(
             workspace: works_in(held, task.asker),
             by_person: task.by_person,
             session_record: None,
+            rest: Default::default(),
         },
         persona: task.persona.clone(),
         // The chat it would have been: a number and no id for one no chat ever was, so the
@@ -122,6 +123,7 @@ pub(crate) fn recorded_as(
             harness: None,
             profile: task.profile.clone(),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some(task.name.clone()),
         place: dispatchrecord::Place {
@@ -132,6 +134,7 @@ pub(crate) fn recorded_as(
                 .map(|folder| crate::dispatches::folder(root, folder)),
             // Named only where it is still there: one taken back whole is nothing to find.
             worktree: task.worktree.clone(),
+            rest: Default::default(),
         },
         brief: task.brief.clone(),
         report_owed: mode == dispatchrecord::Mode::Task,
@@ -445,21 +448,14 @@ pub(crate) fn listed_for(
             long: false,
             last_note: None,
             noted_secs: None,
+            waits_to_start: false,
+            was: None,
+            waiting: None,
             finished: false,
             // A launch could not start it again: no program of it runs, and this app cannot
             // reach it until the person starts it (#3900).
             liveness: Some(purlis_core::dispatchliveness::Liveness::orphaned()),
         })
-        .collect()
-}
-
-/// The tasks of chat `asker` a launch could not start again, by number and name (#3900): what
-/// its turn's roster marks as orphaned by the restart.
-pub(crate) fn orphans_of(held: &Held, asker: u32) -> Vec<(u32, String)> {
-    waiting(held)
-        .into_iter()
-        .filter(|task| task.asker == asker)
-        .map(|task| (task.number, task.name))
         .collect()
 }
 
@@ -512,7 +508,9 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
             root,
             record,
             &task.why,
-            conversation.as_deref(),
+            conversation
+                .as_deref()
+                .map(|conversation| (conversation, chat.runs_on.as_ref())),
             jiff::Timestamp::now(),
         )
         .map_err(|kept| kept.to_string())
@@ -546,7 +544,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
             // It has ended either way: a conversation that could not be written costs the
             // row its Reopen, and never the ending.
             if let Some(conversation) = conversation.as_deref() {
-                let _ = dispatchrecord::ended_in(root, &record.id, conversation);
+                let _ =
+                    dispatchrecord::ended_in(root, &record.id, conversation, chat.runs_on.as_ref());
             }
             record.id
         }),
@@ -570,6 +569,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         task.name,
         task.why
     );
+    // Its push asks, set aside while it waited to start, go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, chat);
     held.rows_changed();
     told(
         held,
@@ -582,6 +583,7 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         },
         &task.why,
     );
+    crate::restored::let_go(held, chat);
     // The chat that asked is flagged for nothing (#1491): the person pressed End task
     // themselves, and has just seen its row.
     Ok(())

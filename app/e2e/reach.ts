@@ -3,6 +3,7 @@
 
 import { $, $$, browser } from "@wdio/globals";
 import { projectInFront, runningIn } from "./running.js";
+import { leaveSettings } from "./settings.js";
 import { endChatsStartedHere } from "./started.js";
 import { goToWorkspaceAt, workspacesListed } from "./titleBarWorkspaces.js";
 
@@ -246,7 +247,8 @@ export async function untilTheStripIsBare(spec: string): Promise<void> {
  * its specs and closes what is new after them, by {@link closeTheViewTabsOpenedSince}. A `before`
  * and an `after` registered where it is called, and hooks run in the order they are registered,
  * so call it below any `after` that has to come first, such as one ending the file's chats. A
- * strip never read, because a `before` above failed, is not closed.
+ * strip never read, because a `before` above failed, is not closed. Settings, when a test left
+ * it covering the window, is left with Done first (#9998).
  */
 export function closesTheTabsItOpens(): void {
   // `null` until the strip is read: a `before` above that failed skips this one, and its `after`
@@ -256,6 +258,8 @@ export function closesTheTabsItOpens(): void {
     wereOpen = await tabNames();
   });
   after(async () => {
+    // Settings covers the strip (#9998): left first, so the tabs under it can be closed.
+    await leaveSettings();
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
   });
 }

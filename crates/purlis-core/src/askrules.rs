@@ -185,6 +185,8 @@ pub struct Offer {
 /// it, and no other answer came between.
 pub fn offer(record: &Record, asked: &Asked, now: u64) -> Option<Offer> {
     // A rule made for the request starts the count again: what asks after it is another need.
+    // A rule with an empty request matches only an ask with none, which the answers below
+    // never count, so it can't hold an offer back: no filter is needed for it here.
     let since = record
         .rules
         .iter()
@@ -379,6 +381,22 @@ impl Store {
             if let Some(at) = record.rules.iter().position(|one| one.id == id) {
                 gone = Some(record.rules.remove(at));
             }
+        })?;
+        Ok(gone)
+    }
+
+    /// **Lets go of every rule whose grant is one of `grants`** (#9922 review): grants that end
+    /// on their own, as a chat's keep ends with the chat. How many went.
+    pub fn let_go_granting(&self, grants: &[String]) -> io::Result<usize> {
+        let mut gone = 0;
+        self.change(0, |record| {
+            let before = record.rules.len();
+            record.rules.retain(|one| {
+                !one.grant
+                    .as_ref()
+                    .is_some_and(|grant| grants.contains(grant))
+            });
+            gone = before - record.rules.len();
         })?;
         Ok(gone)
     }

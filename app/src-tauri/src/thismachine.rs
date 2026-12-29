@@ -124,8 +124,10 @@ fn listed(loaded: machine::Loaded) -> ThisMachine {
 #[specta::specta]
 pub async fn forget_project(planes: tauri::State<'_, Planes>, path: String) -> Result<(), String> {
     let store = planes.machine_store();
+    // An open project's tools' Allows go through its own holder (#9840).
+    let open = planes.held_at(Path::new(&path));
     crate::answer("forget_project", WRITING, move || {
-        store.forget(Path::new(&path))
+        store.forget(Path::new(&path), open.as_deref())
     })
     .await
 }

@@ -443,7 +443,7 @@ export function UpdateItem({
           {picked !== undefined && picked !== channel && (
             <SettingActions>
               <Button
-                isDisabled={writing !== undefined}
+                pending={writing !== undefined}
                 onPress={() => {
                   if (writing !== undefined) return;
                   setWriting({ to: picked, from: state });

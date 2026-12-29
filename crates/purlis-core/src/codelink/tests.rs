@@ -507,6 +507,78 @@ fn a_bundle_that_carries_a_ref_it_did_not_name_is_refused_and_nothing_moves() {
     assert_eq!(held_refs(&world.runner_repo()).unwrap(), Vec::new());
 }
 
+/// A file's, a folder's and a tag's object, made in `dir` alone, the tag of the commit `at`.
+fn what_is_no_commit(dir: &Path, at: &str) -> [String; 3] {
+    let file = dir.join("no-commit");
+    std::fs::write(&file, "a file, and no commit\n").unwrap();
+    let blob = git(dir, &["hash-object", "-w", file.to_str().unwrap()]);
+    std::fs::remove_file(&file).unwrap();
+    let tree = git(dir, &["hash-object", "-w", "-t", "tree", "/dev/null"]);
+    [blob, tree, a_tag_object(dir, at)]
+}
+
+/// #10490: a runner's bundle that itself carries a branch at a file, a folder or a tag is refused,
+/// and none of the branches beside it is kept. git refuses such a ref under `refs/heads/` alone.
+#[test]
+fn a_runners_bundle_that_carries_a_branch_at_no_commit_is_refused_and_nothing_is_kept() {
+    let world = World::new();
+    world.push_fix(&[]);
+    let runner = world.runner_repo();
+    let fix = git(&runner, &["rev-parse", "refs/heads/fix"]);
+    let into = world.bundle_path("odd.bundle");
+    for other in what_is_no_commit(&runner, &fix) {
+        let heads = [
+            (fix.as_str(), "refs/heads/fix"),
+            (other.as_str(), "refs/heads/odd"),
+        ];
+        let listed = format!("{fix}\n{other}\n");
+        a_bundle_by_hand(&runner, &into, &[], &heads, &["--revs"], &listed);
+        let heads = heads.map(|(oid, name)| Ref {
+            name: name.into(),
+            oid: oid.into(),
+        });
+
+        let refused = take_back(&world.desktop, "builds", Some(&into), &heads);
+
+        assert!(
+            matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains("refs/heads/odd")),
+            "{other}: {refused:?}"
+        );
+        assert_eq!(git(&world.desktop, &["for-each-ref", "refs/remotes"]), "");
+    }
+}
+
+/// #10490: a bundle sent to a runner that carries a snapshot at a file, a folder or a tag is
+/// refused, and the branch beside it does not move either.
+#[test]
+fn a_bundle_that_carries_a_snapshot_at_no_commit_is_refused_by_the_runner_and_nothing_moves() {
+    let world = World::new();
+    let desktop = &world.desktop;
+    let fix = git(desktop, &["rev-parse", "fix"]);
+    let into = world.bundle_path("odd.bundle");
+    let runner = world.runner_repo();
+    for other in what_is_no_commit(desktop, &fix) {
+        let heads = [
+            (fix.as_str(), "refs/heads/fix"),
+            (other.as_str(), "refs/purlis/snapshots/fix"),
+        ];
+        let listed = format!("{fix}\n{other}\n");
+        a_bundle_by_hand(desktop, &into, &[], &heads, &["--revs"], &listed);
+        let refs = heads.map(|(oid, name)| Ref {
+            name: name.into(),
+            oid: oid.into(),
+        });
+
+        let refused = receive(&runner, Some(&into), &refs, None);
+
+        assert!(
+            matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains("snapshots/fix")),
+            "{other}: {refused:?}"
+        );
+        assert_eq!(held_refs(&runner).unwrap(), Vec::new());
+    }
+}
+
 #[test]
 fn a_bundle_naming_a_ref_at_another_commit_than_the_bundle_carries_is_refused() {
     let world = World::new();
@@ -1146,6 +1218,48 @@ fn a_fresh_repository_is_checked_out_at_the_branch_with_its_uncommitted_work_and
     assert_eq!(git(&runner, &["rev-parse", "HEAD"]), fix);
 }
 
+/// #10542: a chat's look on a runner does not name what its desktop sent beside it, and does name
+/// what appears in it afterwards.
+#[cfg(unix)]
+#[test]
+fn a_look_on_the_runner_does_not_name_what_the_desktop_sent() {
+    use crate::sandbox::arrived;
+    use purlis_host::Code as _;
+    const CHAT: &str = "01M6M3VNN8GNE85XEV3194WJE6";
+    let world = World::new();
+    std::fs::create_dir_all(world.desktop.join(".vscode")).unwrap();
+    commit(&world.desktop, ".vscode/tasks.json", "{}\n");
+    let watched = arrived::Watched {
+        folders: vec![world.project.clone()],
+        ..arrived::Watched::default()
+    };
+    arrived::begin(&world.project, CHAT, None, &watched).unwrap();
+    let into = world.bundle_path("fix.bundle");
+    let sent = bundle_branch(&world.desktop, None, "fix", &[], &into, &world.scratch()).unwrap();
+
+    Moves::in_home(world.top.join("home"))
+        .take(
+            &world.project,
+            "workspaces/app/web",
+            Some(&into),
+            &wire_refs(sent.refs),
+            Some("refs/heads/fix"),
+        )
+        .expect("taken");
+
+    let repo = world.runner_repo();
+    assert!(repo.join(".vscode/tasks.json").is_file(), "checked out");
+    let look = || {
+        arrived::look(&world.project, CHAT, None)
+            .unwrap()
+            .expect("a record")
+            .new
+    };
+    assert_eq!(look(), Vec::<String>::new());
+    std::fs::write(repo.join(".envrc"), "x\n").unwrap();
+    assert_eq!(look(), [repo.join(".envrc").display().to_string()]);
+}
+
 /// **The desktop sends `fix` whole, with its uncommitted work, naming it to check out**, as a
 /// chat's start does into a runner that holds nothing.
 fn send_fix_checked_out(world: &World) -> Result<Vec<Ref>, Refused> {
@@ -1410,8 +1524,15 @@ fn a_clone_is_sent_on_its_branch_with_its_work_and_its_runner_commits_come_back(
     std::fs::write(world.desktop.join("fix.txt"), "half done\n").unwrap();
     let runner = world.runner_repo();
 
-    let (held, left_out) =
-        send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    let (held, left_out) = send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     assert_eq!(left_out, Vec::<String>::new());
     assert!(named(&held, "refs/heads/fix").is_some());
     assert_eq!(
@@ -1462,7 +1583,15 @@ fn a_clone_is_sent_on_its_branch_with_its_work_and_its_runner_commits_come_back(
 fn a_pool_a_workspace_left_is_told_only_what_came_back_from_it() {
     let world = World::new();
     let runner = world.runner_repo();
-    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     let back = commit(&runner, "fix.txt", "done on the runner\n");
     let scratch = world.scratch();
     fetch_back(&world.desktop, "builds", &scratch, |have, into| {
@@ -1517,7 +1646,15 @@ fn a_large_history_sent(world: &World) -> (PathBuf, Vec<Ref>, String) {
     git(&world.desktop, &["add", "noise.bin"]);
     commit(&world.desktop, "fix.txt", "fixed again\n");
     let runner = world.runner_repo();
-    let (held, _) = send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    let (held, _) = send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     let made = commit(&runner, "fix.txt", "done on the runner\n");
     (runner, held, made)
 }
@@ -1632,7 +1769,15 @@ fn a_pools_branch_at_an_earlier_commit_than_was_sent_is_kept() {
 /// What was sent is the desktop's `fix~1` after it, never its `fix`.
 fn sent_and_moved_on(world: &World) -> (String, PathBuf) {
     let runner = world.runner_repo();
-    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     let sent = git(&world.desktop, &["rev-parse", "fix"]);
     note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
     let since = commit(&world.desktop, "since.txt", "made here since\n");
@@ -1964,7 +2109,15 @@ fn a_runners_merge_of_two_branches_sent_comes_home_from_a_pool_left() {
     git(&world.desktop, &["checkout", "-q", "-b", "two", "main"]);
     let two = commit(&world.desktop, "two.txt", "the second\n");
     git(&world.desktop, &["checkout", "-q", "fix"]);
-    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     git(
         &runner,
         &["fetch", "-q", &world.desktop.to_string_lossy(), "two"],
@@ -2074,7 +2227,15 @@ fn a_bundle_naming_a_branch_its_pack_does_not_hold_is_refused_on_a_pool_run_on()
     let refused = |held_here: bool| {
         let world = World::new();
         let runner = world.runner_repo();
-        send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+        send(
+            &world.desktop,
+            &[],
+            &[],
+            &world.scratch(),
+            Cut::Whole,
+            sent_to(&runner),
+        )
+        .unwrap();
         // A commit this machine holds that no branch reaches: the branch it was made on is gone.
         git(&world.desktop, &["checkout", "-q", "-b", "gone"]);
         let held = commit(&world.desktop, "gone.txt", "gone\n");
@@ -2127,7 +2288,15 @@ fn ref_names(repo: &Path, prefix: &str) -> Vec<String> {
 fn a_forgotten_pools_branches_are_kept_apart_where_nothing_here_has_them_and_never_offered() {
     let world = World::new();
     let runner = world.runner_repo();
-    send(&world.desktop, &[], &[], &world.scratch(), sent_to(&runner)).unwrap();
+    send(
+        &world.desktop,
+        &[],
+        &[],
+        &world.scratch(),
+        Cut::Whole,
+        sent_to(&runner),
+    )
+    .unwrap();
     let sent = git(&world.desktop, &["rev-parse", "fix"]);
     note_sent(&world.desktop, "builds", &[branch_at("fix", &sent)]).unwrap();
     note_sent(&world.desktop, "tests", &[branch_at("fix", &sent)]).unwrap();
@@ -2408,7 +2577,7 @@ fn a_folder_that_is_not_a_repository_sends_and_fetches_nothing_and_one_on_no_bra
     let plain = world.top.join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     assert_eq!(
-        send(&plain, &[], &[], &world.scratch(), |_| panic!(
+        send(&plain, &[], &[], &world.scratch(), Cut::Whole, |_| panic!(
             "nothing is sent"
         ))
         .unwrap(),
@@ -2424,9 +2593,14 @@ fn a_folder_that_is_not_a_repository_sends_and_fetches_nothing_and_one_on_no_bra
     let main = git(&world.desktop, &["rev-parse", "main"]);
     git(&world.desktop, &["checkout", "-q", "--detach", &main]);
     assert!(matches!(
-        send(&world.desktop, &[], &[], &world.scratch(), |_| panic!(
-            "nothing is sent"
-        )),
+        send(
+            &world.desktop,
+            &[],
+            &[],
+            &world.scratch(),
+            Cut::Whole,
+            |_| panic!("nothing is sent")
+        ),
         Err(Refused::NotAllowed(_))
     ));
 }

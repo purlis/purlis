@@ -16,16 +16,6 @@ use purlis_core::handback::{Handback, PERSON_ENDED};
 use super::*;
 use crate::stopping::Way;
 
-/// A steward chat and the one task it dispatched, on a pretend host.
-fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    (plane, host, planes, id, held, steward, task)
-}
-
 /// The person ends task `task` the way `way`, with the tasks at work below it or without.
 fn ends(held: &Held, task: u32, way: Way, below: bool) -> Result<(), String> {
     let held = kept(held);

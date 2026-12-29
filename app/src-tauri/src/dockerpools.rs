@@ -66,6 +66,66 @@ pub struct PoolRow {
     /// has it; left out for the rest, which have no forward to open.
     #[specta(optional)]
     pub warms_on_open: Option<bool>,
+    /// **Its setup is unfinished** (#9925): no chat was seen to start on it, so its
+    /// Overview says so. Left out once one has.
+    #[specta(optional)]
+    pub unfinished: Option<bool>,
+    /// **Which of purlis's two images it uses** (#9610): left out for the runner image, which
+    /// runs chats, as a team's own image is.
+    #[specta(optional)]
+    pub image_kind: Option<PoolImageKind>,
+    /// **The change of its runner that runs now, or how the last one ended** (#10241): left out
+    /// where there was none since the app started.
+    #[specta(optional)]
+    pub changing: Option<crate::poolchange::PoolChange>,
+    /// **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+    /// where they declared none.
+    #[specta(optional)]
+    pub price: Option<PoolPrice>,
+    /// The most frames a second its runner's browsers are watched at over the link (#3297).
+    #[specta(optional)]
+    pub frames: Option<u32>,
+    /// The widest frame its runner's browsers are watched at over the link, in pixels (#3297).
+    #[specta(optional)]
+    pub width: Option<u32>,
+}
+
+/// **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, and an ISO 4217
+/// currency code.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub struct PoolPrice {
+    pub amount: String,
+    pub currency: String,
+}
+
+/// **Which of purlis's two images a pool uses** (#9610), as the window says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PoolImageKind {
+    /// purlis's runner image: it runs chats.
+    Runner,
+    /// purlis's dev-lane image: it runs chats and builds code.
+    DevLane,
+}
+
+#[cfg(unix)]
+impl From<purlis_core::runnerimage::Kind> for PoolImageKind {
+    fn from(kind: purlis_core::runnerimage::Kind) -> Self {
+        match kind {
+            purlis_core::runnerimage::Kind::Runner => Self::Runner,
+            purlis_core::runnerimage::Kind::DevLane => Self::DevLane,
+        }
+    }
+}
+
+#[cfg(unix)]
+impl From<PoolImageKind> for purlis_core::runnerimage::Kind {
+    fn from(kind: PoolImageKind) -> Self {
+        match kind {
+            PoolImageKind::Runner => Self::Runner,
+            PoolImageKind::DevLane => Self::DevLane,
+        }
+    }
 }
 
 /// What the Pools group draws: the pools, and the limits a new pool gets by default.
@@ -91,6 +151,89 @@ pub struct PoolsShown {
     /// This machine's cluster pools (#3292), each with its runner in a team's cluster.
     #[specta(optional)]
     pub clusters: Option<Vec<crate::clusterpools::ClusterPoolRow>>,
+    /// This machine's native SSH hosts (#10266), each a machine that runs chats without Docker.
+    #[specta(optional)]
+    pub native: Option<Vec<NativeHostRow>>,
+}
+
+/// One native SSH host, as its row draws it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeHostRow {
+    pub name: String,
+    /// The machine, spelled `ssh://[user@]host[:port]`.
+    pub route: String,
+    /// The fingerprint of the host key confirmed for it.
+    pub fingerprint: String,
+    /// Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268).
+    #[specta(optional)]
+    pub rules_off: Option<String>,
+    /// The older versions of purlis that still run there until their chats end (#10451), in the
+    /// order they were followed by a newer one; none where there are none.
+    #[specta(optional)]
+    pub older: Option<Vec<NativeOlder>>,
+}
+
+/// An older version of purlis on a native SSH host, kept there until its chats end (#10451).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeOlder {
+    pub version: String,
+    /// How many chats it waits for, as purlis last found them; none where it has not yet.
+    pub chats: Option<u32>,
+}
+
+/// A native SSH host as the person typed it (#10266).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, specta::Type)]
+pub struct NativeHostAdding {
+    pub name: String,
+    /// `ssh://[user@]host[:port]`.
+    pub on: String,
+    /// The fingerprint of its host key, as the person checked it there.
+    pub trust: String,
+}
+
+/// The key a machine shows, for the person to check there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeHostKey {
+    pub fingerprint: String,
+    pub algorithm: String,
+}
+
+/// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+/// window's alone, as a pool's add is.
+#[tauri::command]
+#[specta::specta]
+pub async fn native_host_key(on: String) -> Result<NativeHostKey, String> {
+    #[cfg(unix)]
+    {
+        crate::answer("native_host_key", "reading a machine's key", move || {
+            crate::nativehosts::key_shown(&on)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = on;
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
+/// installed there, paired with this desktop and kept by the machine's service manager.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_native_host(adding: NativeHostAdding) -> Result<NativeHostRow, String> {
+    #[cfg(unix)]
+    {
+        crate::answer("add_native_host", "adding a machine", move || {
+            crate::nativehosts::add_on(&config_root()?, &adding)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = adding;
+        Err(NOT_HERE.to_owned())
+    }
 }
 
 /// A pool as the person typed it: each limit left empty takes the default.
@@ -115,6 +258,9 @@ pub struct PoolAdding {
     /// The fingerprint of the host key trusted at Connect for that machine (#6266).
     #[serde(default)]
     pub trust: Option<String>,
+    /// **Which of purlis's two images it is of** (#9610): none is the runner image.
+    #[serde(default)]
+    pub image_kind: Option<PoolImageKind>,
 }
 
 impl PoolAdding {
@@ -139,6 +285,7 @@ impl PoolAdding {
             tls: None,
             // The Docker context Connect read the machine from is the one it kept (#6268).
             docker_context: None,
+            kind: self.image_kind.map(Into::into).unwrap_or_default(),
         }
     }
 }
@@ -249,6 +396,84 @@ pub async fn pools_pin_changed() -> Result<Vec<PoolPinChanged>, String> {
         .collect())
 }
 
+/// The event [`pools_sign_in_again`] may answer otherwise on (#10174).
+pub const POOL_SIGN_INS_WANTED: &str = "pool-sign-ins-wanted";
+
+/// **The profiles to sign in again on a pool's runner**, by name: since it took another's place
+/// (#10174), or since their sign-in there ended (#10438).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSignInAgain {
+    pub pool: String,
+    /// The profiles signed in on the runner it replaced.
+    pub profiles: Vec<String>,
+    /// The profiles whose sign-in on it ended, and none of `profiles`.
+    pub ended: Vec<String>,
+}
+
+/// **The pools with profiles to sign in again on their runner**: since it took another's place
+/// (#10174), as this machine keeps them, or since a sign-in there ended
+/// ([`crate::signinsended`], #10438). No runner is asked. The window's alone
+/// (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn pools_sign_in_again() -> Result<Vec<PoolSignInAgain>, String> {
+    crate::answer(
+        "pools_sign_in_again",
+        "reading the profiles to sign in again",
+        move || {
+            let config = purlis_core::machine::config_root()
+                .ok_or_else(|| "this machine has no config folder".to_owned())?;
+            let wanted =
+                purlis_core::runners::sign_ins_wanted(&config).map_err(|why| why.to_string())?;
+            let pools = purlis_core::runners::pools(&config).map_err(|why| why.to_string())?;
+            let clusters =
+                purlis_core::runners::cluster_pools(&config).map_err(|why| why.to_string())?;
+            let hosts = purlis_core::runners::host_pools(&config).map_err(|why| why.to_string())?;
+            let ended = crate::signinsended::on(kept_pools(&pools, &clusters, &hosts));
+            Ok(sign_in_again(wanted, ended))
+        },
+    )
+    .await
+}
+
+/// Every pool on this machine, of each kind, with the profiles chosen for it where some were.
+fn kept_pools<'a>(
+    pools: &'a [purlis_core::runners::Pool],
+    clusters: &'a [purlis_core::runners::ClusterPool],
+    hosts: &'a [purlis_core::runners::HostPool],
+) -> impl Iterator<Item = (&'a str, Option<&'a [String]>)> {
+    let docker = pools.iter().map(|pool| (pool.name(), pool.profiles()));
+    let clusters = clusters.iter().map(|pool| (pool.name(), pool.profiles()));
+    let hosts = hosts.iter().map(|pool| (pool.name(), pool.profiles()));
+    docker.chain(clusters).chain(hosts)
+}
+
+/// One answer for each pool of either: a profile the pool's new runner has yet to be signed in with
+/// is named as that alone.
+fn sign_in_again(
+    wanted: Vec<(String, Vec<String>)>,
+    mut ended: std::collections::BTreeMap<String, Vec<String>>,
+) -> Vec<PoolSignInAgain> {
+    let mut again: Vec<PoolSignInAgain> = wanted
+        .into_iter()
+        .map(|(pool, profiles)| {
+            let mut ended = ended.remove(&pool).unwrap_or_default();
+            ended.retain(|name| !profiles.contains(name));
+            PoolSignInAgain {
+                pool,
+                profiles,
+                ended,
+            }
+        })
+        .collect();
+    again.extend(ended.into_iter().map(|(pool, ended)| PoolSignInAgain {
+        pool,
+        profiles: Vec::new(),
+        ended,
+    }));
+    again
+}
+
 /// **Pool `name`'s pin change, where its machine's pin no longer holds** (#6270): reached as a
 /// run for it is, so what it finds is kept for the window too.
 #[cfg(unix)]
@@ -313,13 +538,18 @@ pub struct PoolVersion {
     /// How many of its older runners drain: each keeps its chats until they end, then is
     /// removed.
     pub draining: u32,
-    /// How many of its older runners are held: each stopped with what its chats left, and stays with
-    /// its home until the person brings their conversations back or discards them.
+    /// How many of its older runners are held: each has what its chats left in its home, and stays
+    /// with it until the person brings their conversations back or discards them.
     pub held: u32,
     /// Whether this version's release named a runner image, as purlis last found it (#2880):
     /// one that named none leaves the pool where it is, not moving to this version; `None` until purlis has
     /// looked.
     pub named: Option<bool>,
+    /// **A newer runner image is available** (#10066): this version's release names an image of
+    /// purlis's own other than the pool's. An update keeps a runner that still keeps this build's
+    /// runner contract, with its sign-ins, so the pool stays on it until the person presses
+    /// Update runner.
+    pub newer: bool,
     /// How many chats those older runners still keep, as purlis last found them (#2865).
     pub waiting: u32,
     /// How its runner was made to suspend itself, as its container's command says (#3717): a
@@ -341,6 +571,9 @@ pub struct PoolVersion {
     /// **Its older runners kept as they could not be checked for such work** (ruled 2026-11-08),
     /// each by name with what is left of it: the Pools group names each in a line of its own.
     pub not_checked: Vec<PoolNotChecked>,
+    /// **Its older runners, each with how it stands** (#10184): the pool's page lists them, and
+    /// removes one by hand.
+    pub older: Vec<PoolOlder>,
     /// **How many runners on its engine belong to another desktop** (#7192), as a line ("2
     /// runners belong to another desktop"): two desktops can share one remote engine, each with
     /// its own runner of a pool. Only said, never acted on. Left out where there are none or the
@@ -355,6 +588,16 @@ pub struct PoolVersion {
 pub struct PoolNotChecked {
     pub runner: String,
     pub left: crate::poolfollow::NotChecked,
+}
+
+/// **An older runner of a pool, as its page lists it** (#10184).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolOlder {
+    pub runner: String,
+    pub standing: crate::poolfollow::OlderStanding,
+    /// The work it holds that no fetch brings, as the last look found it, a sentence each, shown
+    /// safely: what removing it by hand names as lost.
+    pub left: Vec<String>,
 }
 
 /// **A project an older runner of a pool waits on** (#5461): it still has to bring back what its
@@ -416,8 +659,9 @@ pub(crate) fn shown(limits: Limits) -> PoolLimitsShown {
 }
 
 #[cfg(unix)]
-fn row(pool: &Pool) -> PoolRow {
+fn row(pool: &Pool, unfinished: &std::collections::BTreeSet<String>) -> PoolRow {
     PoolRow {
+        unfinished: unfinished.contains(pool.name()).then_some(true),
         name: pool.name().to_owned(),
         image: pool.image().as_str().to_owned(),
         limits: shown(pool.limits()),
@@ -435,6 +679,15 @@ fn row(pool: &Pool) -> PoolRow {
             .remote_engine()
             .map(|remote| remote.pin_json().to_string()),
         warms_on_open: pool.over_ssh().then(|| pool.warms_on_open()),
+        image_kind: (pool.image_kind() == purlis_core::runnerimage::Kind::DevLane)
+            .then_some(PoolImageKind::DevLane),
+        changing: None,
+        price: pool.price().map(|price| PoolPrice {
+            amount: price.amount().to_owned(),
+            currency: price.currency().to_owned(),
+        }),
+        frames: Some(pool.link_frames().frames),
+        width: Some(u32::from(pool.link_frames().width)),
     }
 }
 
@@ -497,6 +750,60 @@ pub async fn set_pool_warms_on_open(name: String, on: bool) -> Result<(), String
     }
 }
 
+/// **The person declares what an hour of pool `name`'s runner costs, or that they declare none**
+/// (#10265, #3491). The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_price(name: String, price: Option<PoolPrice>) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer("set_pool_price", "keeping your pool's price", move || {
+            let price = match price {
+                Some(price) => Some(
+                    purlis_core::runners::Price::new(&price.amount, &price.currency)
+                        .map_err(|why| why.to_string())?,
+                ),
+                None => None,
+            };
+            purlis_core::runners::set_pool_price(&config_root()?, &name, price)
+                .map_err(|why| why.to_string())
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, price);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **The person sets how pool `name`'s browsers are watched over the link** (#10265, #3297): the
+/// most frames a second and the widest frame, each back to its default where it is left out. The
+/// window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_pool_link_frames(
+    name: String,
+    frames: Option<u32>,
+    width: Option<u32>,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::answer("set_pool_link_frames", "keeping your setting", move || {
+            // One too wide for the store is out of bounds there too, and is refused in its words.
+            let width = width.map(|width| u16::try_from(width).unwrap_or(u16::MAX));
+            purlis_core::runners::set_pool_link_frames(&config_root()?, &name, frames, width)
+                .map_err(|why| why.to_string())
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (name, frames, width);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
 /// How long a runner is left without a link before it suspends, as `runners.json` spells it.
 #[cfg(unix)]
 fn after_shown(after: std::time::Duration) -> String {
@@ -519,11 +826,16 @@ fn config_root() -> Result<std::path::PathBuf, String> {
 #[cfg(unix)]
 /// The pools on `config`.
 pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
+    // What can't be read offers no Finish: the rows still draw.
+    let unfinished = purlis_core::poolsetup::unfinished(config).unwrap_or_default();
     Ok(PoolsShown {
         pools: purlis_core::runners::pools(config)
             .map_err(|why| why.to_string())?
             .iter()
-            .map(row)
+            .map(|pool| PoolRow {
+                changing: crate::poolchange::of(config, pool.name()),
+                ..row(pool, &unfinished)
+            })
             .collect(),
         defaults: shown(Limits::default()),
         suspend_after: after_shown(purlis_core::dockerpool::SUSPEND_AFTER),
@@ -537,6 +849,7 @@ pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
                 .map(crate::clusterpools::row)
                 .collect(),
         ),
+        native: Some(crate::nativehosts::rows(config)?),
     })
 }
 
@@ -580,13 +893,21 @@ pub async fn add_docker_pool(adding: PoolAdding) -> Result<PoolRow, String> {
 #[cfg(unix)]
 /// [`add_docker_pool`], on `machine`.
 pub fn add_on(machine: &Machine, pool: &Pool) -> Result<PoolRow, String> {
+    use purlis_core::driver::{Driver as _, OnDocker};
+
     let desktop = machine.desktop_made()?.pinned();
-    // A pool on another machine is made there, through its own forward (#6266).
-    let docker = purlis_core::sshroute::pool::docker_of(&machine.docker, pool)
+    // A pool on another machine is made there, through its own forward (#6266): one that is not
+    // reached is said in Pool setup's own words, whole.
+    let engine = purlis_core::sshroute::pool::docker_of(&machine.docker, pool)
         .map_err(|finding| purlis_core::poolsetup::connect_said(&finding))?;
-    purlis_core::pools::add(&machine.config, &docker, pool, &desktop)
+    OnDocker::adding(machine.for_drivers(), pool.clone(), engine)
+        .prepare(&desktop)
         .map_err(|why| refused_said(&why.to_string()))?;
-    Ok(row(pool))
+    // A pool just added has had no chat yet: its setup is unfinished.
+    Ok(row(
+        pool,
+        &std::collections::BTreeSet::from([pool.name().to_owned()]),
+    ))
 }
 
 /// **What a pool's Remove came to**: removed, with what could not be removed where something
@@ -637,6 +958,8 @@ pub async fn remove_docker_pool(
             // A cluster pool's runner is its claim, deleted through kubectl (#3292).
             let removed = if is_a_cluster_pool(&config, &name)? {
                 crate::clusterpools::remove_on(&config, &name)
+            } else if crate::nativehosts::is_one(&config, &name)? {
+                crate::nativehosts::remove_on(&config, &name)
             } else {
                 // On a machine no longer trusted, nothing is sent there: the pool is forgotten
                 // here, as the person was told, and its runner stays there (#6270). Whether it
@@ -935,12 +1258,8 @@ fn links_end_once_gone(
     name: &str,
     forgotten: bool,
 ) {
-    let read = purlis_core::runners::pools(config)
-        .map(|pools| pools.iter().any(|pool| pool.name() == name))
-        .and_then(|docker| {
-            purlis_core::runners::cluster_pools(config)
-                .map(|clusters| docker || clusters.iter().any(|pool| pool.name() == name))
-        });
+    let read =
+        purlis_core::runners::pool_names(config).map(|pools| pools.iter().any(|pool| pool == name));
     match read {
         Ok(true) => {}
         Ok(false) => {
@@ -981,6 +1300,8 @@ pub fn remove_on(
     crate::notheld::recheck(&machine.config);
     // Nothing of it waits on chats any more (#2865).
     crate::poolfollow::forget_waiting(&machine.config, name);
+    // Its engine may be reached through no other pool, so its image goes now (#10755).
+    crate::poolfollow::unused_images_go(&machine.config, &docker);
     Ok(left_said(removed.and_then(|removed| removed.left())))
 }
 
@@ -995,6 +1316,9 @@ pub async fn docker_pool_link(name: String) -> Result<PoolLink, String> {
             let config = config_root()?;
             if is_a_cluster_pool(&config, &name)? {
                 return crate::clusterpools::link_on(&config, &name);
+            }
+            if crate::nativehosts::is_one(&config, &name)? {
+                return crate::nativehosts::link_on(&config, &name);
             }
             let machine = Machine::here(&config)?;
             let kept = purlis_core::runners::runner_for(&machine.config, &name)
@@ -1108,6 +1432,7 @@ pub async fn docker_pool_make_again(
             "making a pool's runner again",
             move || {
                 let config = config_root()?;
+                let _changing = being_remade(&config, &name)?;
                 let made = make_again_on(&Machine::here(&config)?, &name)?;
                 if let Some(host) =
                     tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
@@ -1144,38 +1469,76 @@ pub fn make_again_on(machine: &Machine, name: &str) -> Result<MadeAgain, String>
     })
 }
 
+/// **Pool `name`'s runner is being made again, of the image it is of**, for as long as this is
+/// held, so no kind change and no update runs over it (#10241). Refused while one of those runs.
+#[cfg(unix)]
+fn being_remade(
+    config: &std::path::Path,
+    name: &str,
+) -> Result<crate::poolchange::Changing, String> {
+    use crate::poolchange::{Changing, Told};
+    let kind = crate::poolsetuptab::kind_of(config, name);
+    let changing = Changing::begin(config, name, kind.into(), Told::Caller)?;
+    changing.making();
+    Ok(changing)
+}
+
 /// **Replaces pool `name`'s runner, as the person pressed** (#4286, Q13): one of the pool's limits
 /// as they stand is made beside it, new chats start there, and the old one's chats carry on on it
 /// until they end. Nothing happens where no change waits. The window's alone: a chat only proposes
 /// a limit, through the edit ask (Q6), and never replaces a runner.
 #[tauri::command]
 #[specta::specta]
-pub async fn docker_pool_replace_runner(name: String) -> Result<(), String> {
+pub async fn docker_pool_replace_runner(app: tauri::AppHandle, name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer(
             "docker_pool_replace_runner",
             "replacing a pool's runner",
             move || {
-                let machine = Machine::here(&config_root()?)?;
-                let desktop = machine.desktop()?.pinned();
-                let docker = machine.for_pool(&name)?.docker;
-                purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
-                    .map(drop)
-                    .map_err(|why| refused_said(&why.to_string()))
+                let config = config_root()?;
+                let _changing = being_remade(&config, &name)?;
+                let machine = Machine::here(&config)?;
+                let replaced = replace_on(
+                    &machine,
+                    &name,
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                    &crate::runnerlinks::repos_held_on,
+                );
+                crate::poolfollow::links_to_gone_runners_end(&app, &config);
+                replaced
             },
         )
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = name;
+        let _ = (app, name);
         Err(NOT_HERE.to_owned())
     }
 }
 
-/// **Removes the held runner `runner`, as the person pressed**: a draining runner that stopped
-/// during its drain, and what its chats left in its home with it
+/// [`docker_pool_replace_runner`]'s work on `machine`. The old runner is asked what keeps it
+/// through `chats_on`, `left_on` and `held_on`, as [`crate::poolfollow::drain_pool`] asks it.
+#[cfg(unix)]
+fn replace_on(
+    machine: &Machine,
+    name: &str,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Result<(), String> {
+    let desktop = machine.desktop()?.pinned();
+    let docker = machine.for_pool(name)?.docker;
+    purlis_core::pools::replace(&machine.config, &docker, name, &desktop)
+        .map_err(|why| refused_said(&why.to_string()))?;
+    crate::poolfollow::drain_as_the_change_ends(machine, name, chats_on, left_on, held_on);
+    Ok(())
+}
+
+/// **Removes the held runner `runner`, as the person pressed**: a draining runner kept for its
+/// chats' conversations, and what its chats left in its home with it
 /// ([`purlis_core::pools::remove_held`]). The window's alone: nothing else ends what a held runner
 /// keeps. What is left of it is said.
 #[tauri::command]
@@ -1197,6 +1560,10 @@ pub async fn docker_pool_remove_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let removed = purlis_core::pools::remove_held(
                     &machine.config,
                     &docker,
@@ -1212,6 +1579,7 @@ pub async fn docker_pool_remove_held_runner(
                         host.connection().links_to_gone_runners_end(&machine.config);
                     }
                 }
+                crate::poolfollow::unused_images_go(&machine.config, &docker);
                 removed.left().map_or(Ok(()), Err)
             },
         )
@@ -1267,6 +1635,57 @@ pub async fn docker_pool_let_runner_go(
     }
 }
 
+/// **Removes the older runner `runner`, as the person pressed Remove… on its pool's page**
+/// (#10184), whatever its state ([`crate::poolfollow::remove_older`]): with the work in `shown`
+/// that no fetch brings, and, where the ask said it could not be checked (`unchecked`), with
+/// whatever it holds. Where its home holds its chats' conversations nothing is removed until it is
+/// asked again, `discarding` them. The window's alone, as removing a held runner is. Why not,
+/// where it stays.
+#[tauri::command]
+#[specta::specta]
+pub async fn docker_pool_remove_older_runner(
+    app: tauri::AppHandle,
+    runner: String,
+    shown: Vec<String>,
+    unchecked: bool,
+    discarding: bool,
+) -> Result<crate::poolfollow::OlderRemoval, String> {
+    #[cfg(unix)]
+    {
+        crate::answer(
+            "docker_pool_remove_older_runner",
+            "removing an older runner",
+            move || {
+                let machine = Machine::here(&config_root()?)?;
+                let came = crate::poolfollow::remove_older(
+                    &machine,
+                    &runner,
+                    &crate::poolfollow::Asked {
+                        shown: &shown,
+                        unchecked,
+                        discarding,
+                    },
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                    &crate::runnerlinks::unpair,
+                )?;
+                if let Some(host) =
+                    tauri::Manager::try_state::<crate::sessionhost::SessionHost>(&app)
+                {
+                    host.connection().links_to_gone_runners_end(&machine.config);
+                }
+                Ok(came)
+            },
+        )
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, runner, shown, unchecked, discarding);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
 /// **Brings back the held runner `runner`'s conversations to its pool's runner, as the person
 /// pressed** (#4633, ruled 2026-11-02), and then removes it, once none is left behind
 /// ([`purlis_core::pools::bring_back`]). The window's alone, as removing one is. What stopped
@@ -1290,13 +1709,29 @@ pub async fn docker_pool_bring_back_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
-                let brought = purlis_core::pools::bring_back(
-                    &machine.config,
-                    &docker,
-                    &runner,
-                    Some(&unpair),
-                )
-                .map_err(|why| refused_said(&why.to_string()))?;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A look carried them while this waited its turn (#10753): that is what was asked.
+                if !still_held(&machine, &runner)? {
+                    return Ok(());
+                }
+                let bring_back = || {
+                    purlis_core::pools::bring_back(&machine.config, &docker, &runner, Some(&unpair))
+                        .map_err(|why| refused_said(&why.to_string()))
+                };
+                let mut brought = bring_back()?;
+                // The pool's runner may not keep their profile yet: it does now, where it can.
+                if !brought.no_place.is_empty()
+                    && crate::poolprofiles::kept_for_a_carry(
+                        &machine.config,
+                        kept.pool(),
+                        &brought.no_place,
+                    )
+                {
+                    brought = bring_back()?;
+                }
                 let Some(removed) = brought.removed else {
                     return Err(left_behind_said(
                         &runner,
@@ -1313,6 +1748,7 @@ pub async fn docker_pool_bring_back_held_runner(
                         host.connection().links_to_gone_runners_end(&machine.config);
                     }
                 }
+                crate::poolfollow::unused_images_go(&machine.config, &docker);
                 removed.left().map_or(Ok(()), Err)
             },
         )
@@ -1323,6 +1759,21 @@ pub async fn docker_pool_bring_back_held_runner(
         let _ = (app, runner);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// Whether `runner` is still a draining runner that waits for its conversations, as Devices shows
+/// it: noted held, or as a look will note it. One Docker says nothing of may be.
+#[cfg(unix)]
+fn still_held(machine: &Machine, runner: &str) -> Result<bool, String> {
+    let kept = purlis_core::runners::named(&machine.config, runner)
+        .map_err(|why| refused_said(&why.to_string()))?
+        .filter(|kept| kept.draining);
+    Ok(kept.is_some_and(|kept| {
+        kept.held
+            || machine.ran(&kept).map_or(true, |ran| {
+                purlis_core::pools::drain_look(&kept, ran) == purlis_core::pools::DrainLook::Held
+            })
+    }))
 }
 
 /// What the window says when `left` of the `found` files of the held runner `runner`'s
@@ -1381,20 +1832,288 @@ pub async fn docker_pool_version(
 /// a pool dialog's Image box shows, and what a pool added with the box empty is made from.
 /// Refused, in the updater's words, where it could not be read or was not signed as a release
 /// signs it.
+/// `kind` is which of purlis's two images (#9610): a pool that builds code is offered the dev-lane
+/// image, and none where the release names none.
 #[tauri::command]
 #[specta::specta]
 pub async fn runner_image_of_this_version(
     app: tauri::AppHandle,
+    kind: PoolImageKind,
 ) -> Result<RunnerImageOffered, String> {
     #[cfg(unix)]
     {
-        crate::poolfollow::image_offered(&app).await
+        crate::poolfollow::image_offered_as(&app, kind.into()).await
     }
     #[cfg(not(unix))]
     {
-        let _ = app;
+        let _ = (app, kind);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
+/// this version's image of `kind` is made beside its runner, new chats start there, and the old
+/// runner keeps its chats until they end, then drains as after an update
+/// ([`purlis_core::pools::change_kind`]). Not made where the release names no such image, nor
+/// for a team's own image. The window's alone: no chat reaches it.
+///
+/// **It answers once the change has begun** (#10241): the image's download can take minutes on
+/// another machine's engine, so it goes on in the background, and the pool's row says where it
+/// has got to and how it ended ([`PoolRow::changing`]). Refused while another change of the
+/// pool's runner runs.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_docker_pool_image_kind(
+    app: tauri::AppHandle,
+    name: String,
+    kind: PoolImageKind,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use crate::poolchange::{Changing, Told};
+        let pool = name.clone();
+        let (config, changing) = crate::answer(
+            "set_docker_pool_image_kind",
+            "beginning the change of the pool's image",
+            move || {
+                let config = config_root()?;
+                let changing = Changing::begin(&config, &pool, kind, Told::Row)?;
+                Ok((config, changing))
+            },
+        )
+        .await?;
+        tauri::async_runtime::spawn(kind_changed(app, config, name, kind, changing));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, name, kind);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **The person changes pool `name` to a team's own image, `image`, named by its digest**
+/// (#10265): made as [`set_docker_pool_image_kind`] makes one, and answered as it answers. The image
+/// is held to what a runner needs first, as Pool setup holds one, and where it breaks that the pool
+/// stays as it is and its row says what is missing. The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_docker_pool_own_image(
+    app: tauri::AppHandle,
+    name: String,
+    image: String,
+) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use crate::poolchange::{Changing, Told};
+        let (pool, wanted) = (name.clone(), image.trim().to_owned());
+        let (config, changing, image) = crate::answer(
+            "set_docker_pool_own_image",
+            "beginning the change of the pool's image",
+            move || {
+                let image = teams_image(&wanted)?;
+                let config = config_root()?;
+                let changing = Changing::begin(&config, &pool, PoolImageKind::Runner, Told::Row)?;
+                changing.to_own_image(image.as_str());
+                Ok((config, changing, image))
+            },
+        )
+        .await?;
+        tauri::async_runtime::spawn(own_image_changed(app, config, name, image, changing));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, name, image);
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// `typed` as a team's own image, by its digest. purlis's own is refused: a digest does not say
+/// which of its two kinds it is, and one of them chosen by name is kept up to date.
+#[cfg(unix)]
+fn teams_image(typed: &str) -> Result<purlis_core::dockerpool::Image, String> {
+    let image = purlis_core::dockerpool::Image::pinned(typed).map_err(|why| why.0)?;
+    if image.is_purlis_own() {
+        return Err(
+            "That is purlis's own image. Choose Runs chats, or Runs chats and builds code, and \
+             purlis picks the one this version works with."
+                .to_owned(),
+        );
+    }
+    Ok(image)
+}
+
+/// **The change [`set_docker_pool_own_image`] began, carried out**: no command answers with it,
+/// and the pool's row says how it ended.
+#[cfg(unix)]
+async fn own_image_changed(
+    app: tauri::AppHandle,
+    config: std::path::PathBuf,
+    name: String,
+    image: purlis_core::dockerpool::Image,
+    changing: crate::poolchange::Changing,
+) {
+    let changing = std::sync::Arc::new(changing);
+    let (on, pool, root) = (changing.clone(), name.clone(), config.clone());
+    let done = crate::off_the_window_background(
+        "pool_image_changed",
+        "changing the pool's image",
+        move || {
+            let machine = Machine::here(&root)?;
+            own_image_on(
+                &machine,
+                &pool,
+                &image,
+                &on,
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+                &crate::runnerlinks::repos_held_on,
+            )
+        },
+    )
+    .await;
+    if let Err(why) = &done {
+        tracing::warn!("purlis: pool {name} was not moved to a team's image: {why}");
+    }
+    crate::poolfollow::links_to_gone_runners_end(&app, &config);
+    changing.ended(done);
+}
+
+/// [`set_docker_pool_own_image`]'s work on `machine`: `image` is held to the runner contract, then
+/// the pool is moved to it as [`change_kind_on`] moves one, its old runner drained the same way.
+#[cfg(unix)]
+fn own_image_on(
+    machine: &Machine,
+    name: &str,
+    image: &purlis_core::dockerpool::Image,
+    changing: &crate::poolchange::Changing,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Result<(), String> {
+    let problems = machine
+        .for_pool(name)?
+        .docker
+        .contract_problems(image)
+        .map_err(|why| refused_said(&why.0))?;
+    if !problems.is_empty() {
+        return Err(format!(
+            "the image is missing what a runner needs. {}",
+            problems.join(" ")
+        ));
+    }
+    change_kind_on(
+        machine,
+        name,
+        PoolImageKind::Runner,
+        image.as_str(),
+        changing,
+        chats_on,
+        left_on,
+        held_on,
+    )
+}
+
+/// **The change [`set_docker_pool_image_kind`] began, carried out**: no command answers with it,
+/// and how it ends is told to `changing`, for the pool's row.
+#[cfg(unix)]
+async fn kind_changed(
+    app: tauri::AppHandle,
+    config: std::path::PathBuf,
+    name: String,
+    kind: PoolImageKind,
+    changing: crate::poolchange::Changing,
+) {
+    let changing = std::sync::Arc::new(changing);
+    let done = match image_of_kind(&app, kind).await {
+        Ok(image) => {
+            let (on, pool, config) = (changing.clone(), name.clone(), config.clone());
+            crate::off_the_window_background(
+                "pool_kind_changed",
+                "changing the pool's image",
+                move || {
+                    let machine = Machine::here(&config)?;
+                    change_kind_on(
+                        &machine,
+                        &pool,
+                        kind,
+                        &image,
+                        &on,
+                        &|to| crate::runnerlinks::chats_on(to),
+                        &|to| crate::runnerlinks::left_on(to, &machine.config),
+                        &crate::runnerlinks::repos_held_on,
+                    )
+                },
+            )
+            .await
+        }
+        Err(why) => Err(why),
+    };
+    if let Err(why) = &done {
+        tracing::warn!("purlis: what pool {name} runs was not changed: {why}");
+    }
+    crate::poolfollow::links_to_gone_runners_end(&app, &config);
+    changing.ended(done);
+}
+
+/// The image of `kind` a pool is changed to, or why there is none.
+#[cfg(unix)]
+async fn image_of_kind(app: &tauri::AppHandle, kind: PoolImageKind) -> Result<String, String> {
+    match crate::poolfollow::image_offered_as(app, kind.into()).await? {
+        RunnerImageOffered::Ours { image } | RunnerImageOffered::Newer { image, .. } => Ok(image),
+        RunnerImageOffered::NoneNamed | RunnerImageOffered::LocalBuild => {
+            Err(image_kind_not_named(kind))
+        }
+    }
+}
+
+/// [`set_docker_pool_image_kind`]'s work on `machine`, to `image`, each step told to `changing`.
+/// The old runner is asked what keeps it through `chats_on`, `left_on` and `held_on`, as
+/// [`crate::poolfollow::drain_pool`] asks it.
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+fn change_kind_on(
+    machine: &Machine,
+    name: &str,
+    kind: PoolImageKind,
+    image: &str,
+    changing: &crate::poolchange::Changing,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Result<(), String> {
+    let image = purlis_core::dockerpool::Image::pinned(image).map_err(|why| why.0)?;
+    let desktop = machine.desktop()?.pinned();
+    let docker = machine.for_pool(name)?.docker;
+    // Pulled before the pools' lock is taken, which a pull would hold for minutes.
+    if let Err(why) = docker.declared(&image) {
+        return Err(refused_said(&why.0));
+    }
+    changing.making();
+    purlis_core::pools::change_kind(
+        &machine.config,
+        &docker,
+        name,
+        kind.into(),
+        &image,
+        &desktop,
+    )
+    .map_err(|why| refused_said(&why.to_string()))?;
+    crate::poolfollow::drain_as_the_change_ends(machine, name, chats_on, left_on, held_on);
+    Ok(())
+}
+
+/// Why a pool can't be moved to the image of `kind`: this build's release names none.
+#[cfg(unix)]
+fn image_kind_not_named(kind: PoolImageKind) -> String {
+    let said = match kind {
+        PoolImageKind::Runner => "This release has no runner image, so the pool stays as it is.",
+        PoolImageKind::DevLane => {
+            "This release has no image that builds code, so the pool stays as it is."
+        }
+    };
+    said.to_owned()
 }
 
 #[cfg(unix)]
@@ -1437,7 +2156,11 @@ pub fn version_on(
         follows: pool.image().is_purlis_own(),
         draining: u32::try_from(draining).unwrap_or(u32::MAX),
         held: u32::try_from(held).unwrap_or(u32::MAX),
-        named: crate::poolfollow::this_versions_image_named(),
+        // Of the image of its own kind (#9610): one that builds code follows the dev-lane image.
+        named: crate::poolfollow::this_versions_image_named_as(pool.image_kind()),
+        newer: pool.image().is_purlis_own()
+            && crate::poolfollow::this_versions_image_noted_as(pool.image_kind())
+                .is_some_and(|image| &image != pool.image()),
         waiting: crate::poolfollow::waiting_on(&machine.config, name),
         suspends: machine
             .for_pool(name)
@@ -1454,6 +2177,17 @@ pub fn version_on(
         not_checked: crate::poolfollow::not_checked_on(&machine.config, name)
             .into_iter()
             .map(|(runner, left)| PoolNotChecked { runner, left })
+            .collect(),
+        older: older
+            .iter()
+            .map(|one| PoolOlder {
+                runner: one.name().to_owned(),
+                standing: crate::poolfollow::older_standing(machine, one),
+                left: crate::poolfollow::left_by(&machine.config, name, one.name())
+                    .iter()
+                    .map(|said| crate::devices::shown_safely(said))
+                    .collect(),
+            })
             .collect(),
         other_desktops: machine.for_pool(name).ok().and_then(|on| {
             let device = purlis_core::machine::device_id(&machine.config).ok()?;
@@ -1839,14 +2573,19 @@ pub async fn send_leaves_out(
 
 /// **Sets what a workspace's sends to a pool's runner leave out** (#2046): the person's list in
 /// its settings, one file or folder in a clone per entry. Answers what it holds after.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_send_leaves_out(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     entries: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "set_send_leaves_out",
@@ -1883,14 +2622,19 @@ pub async fn send_from_forge(
 
 /// **Sets whether a pool's runners may take a workspace's history from the forge** (#9364): the
 /// person's choice in its settings, which only ever asks for less. Answers what it holds after.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_send_from_forge(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     allow: bool,
 ) -> Result<bool, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer(
         "set_send_from_forge",
@@ -1901,13 +2645,18 @@ pub async fn set_send_from_forge(
 }
 
 /// **Sets a workspace to follow its project** (#4536): the person's choice in its settings.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn follow_project_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
 ) -> Result<ChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
@@ -1950,13 +2699,18 @@ pub async fn project_chats_run_on(
 }
 
 /// **Sets where a project's workspaces run their chats by default** (#4536).
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_project_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     pool: Option<String>,
 ) -> Result<ProjectChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {
@@ -2053,14 +2807,19 @@ pub async fn pool_held_runners(name: String) -> Result<Vec<String>, String> {
 }
 
 /// **Sets where a workspace's chats run** (#2046): the person's choice in its settings.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_chats_run_on(
+    window: tauri::Window,
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: crate::planes::PlaneId,
     workspace: String,
     pool: Option<String>,
 ) -> Result<ChatsRunOn, String> {
+    crate::settings::written_from(&window, &plane)?;
     let root = planes.held(&plane)?.root().to_path_buf();
     #[cfg(unix)]
     {

@@ -342,7 +342,9 @@ fn sent_by(
             Outcome::Refused,
             Some("held back: the account's hourly budget is spent".to_string()),
         ),
-        Err(NoAnswer::Timeout(_) | NoAnswer::Missing(_)) => (Outcome::Failed, None),
+        Err(NoAnswer::Timeout(_) | NoAnswer::Missing(_) | NoAnswer::Unsent(_)) => {
+            (Outcome::Failed, None)
+        }
     };
     record(&line_by(by, chat, forge, call, outcome, why));
 }

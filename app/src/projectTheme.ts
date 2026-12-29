@@ -27,10 +27,10 @@ import {
  *
  * **Only what something mounted asks about is kept.** The window asks for the workspace in
  * front, each project the window holds for the workspace it is on, in front or not (so a
- * project switch finds its answer already here, FR-27), and a settings tab for its own. The
+ * project switch finds its answer already here, FR-27), and Settings for its own. The
  * pairs change with every workspace switch, and a workspace can be deleted. Each hook says it
  * is interested while it is mounted; a pair nothing is interested in any more is forgotten, so a
- * change on disk re-asks at most one pair per open project and settings tab, and not every
+ * change on disk re-asks at most one pair per open project and Settings view, and not every
  * workspace ever focused.
  */
 
@@ -52,8 +52,8 @@ function pickStore(askCore: Asked) {
   const known = new Map<string, string | null>();
   /** The newest question out per project and workspace: an answer to an older one is dropped. */
   const latest = new Map<string, number>();
-  /** How many answers each pair has had: what a settings tab re-reads its own sentence on, since
-   *  an approval in the Extensions dialog tells this store and not the tab. */
+  /** How many answers each pair has had: what Settings re-reads its own sentence on, since
+   *  an approval in the Extensions dialog tells this store and not Settings. */
   const answers = new Map<string, number>();
   /** How many mounted hooks are asking about each pair. */
   const interest = new Map<string, number>();

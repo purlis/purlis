@@ -1,0 +1,43 @@
+{
+  "source": "GitLab 19.4 REST API docs (gitlab-org/gitlab 19-4-stable-ee, doc/api), protected_branches.md: List protected branches, for task/x, which no rule covers, and projects.md: Get a single project, a user's own (#10046: a project in a group may answer to its group's rules)",
+  "exchanges": [
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi/protected_branches?per_page=100&page=1"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "[{\"id\": 1, \"name\": \"main\", \"push_access_levels\": [{\"id\": 10, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 11, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"allow_force_push\": false, \"code_owner_approval_required\": false}, {\"id\": 2, \"name\": \"hotfix/*\", \"push_access_levels\": [{\"id\": 20, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"deploy_key_id\": null, \"user_id\": null, \"group_id\": null}], \"merge_access_levels\": [{\"id\": 21, \"access_level\": 40, \"access_level_description\": \"Maintainers\", \"user_id\": null, \"group_id\": null}], \"allow_force_push\": false, \"code_owner_approval_required\": false, \"inherited\": true}]",
+        "err": "",
+        "headers": [
+          [
+            "x-next-page",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "call": {
+        "endpoint": {
+          "rest": {
+            "method": null,
+            "path": "projects/acme%2Fapi"
+          }
+        },
+        "fields": []
+      },
+      "reply": {
+        "code": 0,
+        "out": "{\"id\":3,\"path_with_namespace\":\"acme/api\",\"default_branch\":\"main\",\"visibility\":\"private\",\"namespace\":{\"id\":5,\"name\":\"acme\",\"path\":\"acme\",\"kind\":\"user\",\"full_path\":\"acme\"}}",
+        "err": ""
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::forge::accounts::Method;
+use crate::forge::transport::Reply;
 
 fn scope() -> HostScope {
     HostScope::for_a_test()
@@ -729,6 +730,7 @@ fn the_window_reads_a_repos_number_from_the_forge_as_the_account_with_its_own_to
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     };
     assert_eq!(lookup.repo_id(&who, "octocat/hello"), Ok(1001));
     let answers = seen.lock().unwrap().clone().unwrap();
@@ -767,6 +769,7 @@ fn a_gitlab_project_is_asked_by_its_encoded_path_and_a_signed_out_account_asks_n
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     };
     // No token in the keyring: signed out, and the forge is never reached.
     assert!(
@@ -951,6 +954,7 @@ fn a_starts_repos_are_read_side_by_side_no_more_than_reads_at_once_each_answered
     let lookup = AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     };
     // Repos the forge shows, one it does not, and one of a signed-out account.
     let mut wanted: Vec<(&ForgeAccount, String)> = (1..=many)
@@ -1019,6 +1023,7 @@ fn listed_of(
     AsThePerson {
         keyring: keyring.as_ref(),
         reach: &reach,
+        reads: &HostReads::new(READS_PER_HOST),
     }
     .branch_listed(
         &mut SeenRepos::default(),
@@ -1129,4 +1134,575 @@ fn a_listing_that_fails_or_does_not_read_says_nothing_of_the_branch() {
         let answered = listed_over(&who, THE_REPO, (0, &full));
         assert!(answered.is_err(), "{:?}: a full page", who.kind);
     }
+}
+
+/// A slow forge host that holds each read until `gate` reads have been in flight together, so
+/// the most a limit lets through is reached however the threads are scheduled, then keeps it a
+/// little longer for any read the limit failed to hold back to pile on. It keeps the most reads
+/// there ever were at once in `peak`.
+struct Crowded {
+    gate: usize,
+    in_flight: std::sync::Mutex<usize>,
+    reached: std::sync::Condvar,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::forge::transport::Transport for Crowded {
+    fn send(
+        &self,
+        _forge: &Forge,
+        call: &Call,
+    ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+        use std::sync::atomic::Ordering::SeqCst;
+        {
+            let mut now = self.in_flight.lock().unwrap();
+            *now += 1;
+            self.peak.fetch_max(*now, SeqCst);
+            self.reached.notify_all();
+            // A safety net only: no assertion rests on how long anything takes.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while self.peak.load(SeqCst) < self.gate && std::time::Instant::now() < deadline {
+                now = self
+                    .reached
+                    .wait_timeout(now, std::time::Duration::from_millis(50))
+                    .unwrap()
+                    .0;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        *self.in_flight.lock().unwrap() -= 1;
+        let n = call.path().rsplit('r').next().unwrap_or("1").to_string();
+        Ok(crate::forge::transport::Reply::of(
+            0,
+            format!(r#"{{"id": {n}, "default_branch": "main"}}"#),
+            String::new(),
+        ))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn many_starts_at_once_ask_one_host_no_more_than_its_limit_between_them() {
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    let who = account("01SLOW", Kind::GitHub, "forge.slow.example", "octocat");
+    keyring
+        .set(&accounts::service(&who), "token", "canarySLOWtoken")
+        .unwrap();
+    // Fewer than one start reads at once, so only a limit shared across starts holds the peak.
+    let limit = 3;
+    let host = Arc::new(Crowded {
+        gate: limit,
+        in_flight: Default::default(),
+        reached: Default::default(),
+        peak: Default::default(),
+    });
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let reads = HostReads::new(limit);
+    let paths: Vec<String> = (1..=6).map(|n| format!("octocat/r{n}")).collect();
+    let wanted: Vec<(&ForgeAccount, &str)> = paths.iter().map(|p| (&who, p.as_str())).collect();
+
+    // Five chats put back at once, each reading its six repos side by side with its own lookup,
+    // as each start of the app builds its own, under the one limit they share.
+    let all: Vec<Vec<Result<RepoRead, String>>> = std::thread::scope(|scope| {
+        let starts: Vec<_> = (0..5)
+            .map(|_| {
+                scope.spawn(|| {
+                    let keyring = accounts::keyring_at(home.path());
+                    AsThePerson {
+                        keyring: keyring.as_ref(),
+                        reach: &reach,
+                        reads: &reads,
+                    }
+                    .read_all(&wanted)
+                })
+            })
+            .collect();
+        starts.into_iter().map(|s| s.join().unwrap()).collect()
+    });
+
+    assert_eq!(host.peak.load(std::sync::atomic::Ordering::SeqCst), limit);
+    for answers in all {
+        let ids: Vec<u64> = answers.into_iter().map(|a| a.unwrap().id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
+    }
+}
+
+/// What a host answers each ask of a path, in turn: a reply or no answer at all. It logs every
+/// path asked, in the order asked. A path in `after_dead` is held until `reads` has marked its
+/// host as not answering, as a read still in flight when another one times out is.
+struct Scripted {
+    script: std::sync::Mutex<HashMap<String, std::collections::VecDeque<Result<Reply, NoAnswer>>>>,
+    asked: std::sync::Mutex<Vec<String>>,
+    after_dead: Option<(String, Arc<HostReads>)>,
+}
+
+impl Scripted {
+    fn new(script: &[(&str, Vec<Result<Reply, NoAnswer>>)]) -> Self {
+        Self {
+            script: std::sync::Mutex::new(
+                script
+                    .iter()
+                    .map(|(path, answers)| {
+                        (format!("repos/{path}"), answers.iter().cloned().collect())
+                    })
+                    .collect(),
+            ),
+            asked: Default::default(),
+            after_dead: None,
+        }
+    }
+
+    fn times(&self, path: &str) -> usize {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|a| a.ends_with(path)).count()
+    }
+}
+
+/// A reply with HTTP status `status`, and `retry_after` as its `Retry-After` header.
+fn status(status: u16, retry_after: Option<&str>) -> Result<Reply, NoAnswer> {
+    let ok = status == 200;
+    Ok(Reply {
+        code: if ok { 0 } else { 1 },
+        out: if ok {
+            r#"{"id": 9, "default_branch": "main"}"#.to_string()
+        } else {
+            String::new()
+        },
+        err: String::new(),
+        status: Some(status),
+        headers: retry_after
+            .map(|after| vec![("retry-after".to_string(), after.to_string())])
+            .unwrap_or_default(),
+    })
+}
+
+fn answered() -> Result<Reply, NoAnswer> {
+    status(200, None)
+}
+
+fn timed_out() -> Result<Reply, NoAnswer> {
+    Err(NoAnswer::Timeout("timed out after 10s".to_string()))
+}
+
+impl crate::forge::transport::Transport for Scripted {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        self.asked.lock().unwrap().push(call.path().to_string());
+        if let Some((held, reads)) = &self.after_dead
+            && call.path().ends_with(held.as_str())
+        {
+            // A safety net only: no assertion rests on how long anything takes.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !reads.is_dead(&forge.host) && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+        }
+        self.script
+            .lock()
+            .unwrap()
+            .get_mut(call.path())
+            .and_then(|answers| answers.pop_front())
+            .expect("asked more often than scripted")
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+/// A lookup of `who`, signed in, whose every read goes to `host`, under `reads`.
+fn reading<R>(
+    who: &ForgeAccount,
+    host: &Arc<Scripted>,
+    reads: &HostReads,
+    then: impl FnOnce(&AsThePerson) -> R,
+) -> R {
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    keyring
+        .set(&accounts::service(who), "token", "canarySCRIPTEDtoken")
+        .unwrap();
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    then(&AsThePerson {
+        keyring: keyring.as_ref(),
+        reach: &reach,
+        reads,
+    })
+}
+
+/// A [`HostReads`] that keeps every pause asked of it instead of sleeping.
+fn pausing_into(paused: &Arc<std::sync::Mutex<Vec<std::time::Duration>>>) -> HostReads {
+    let paused = paused.clone();
+    HostReads::new(READS_PER_HOST).pausing(move |pause| paused.lock().unwrap().push(pause))
+}
+
+#[test]
+fn a_read_answered_429_is_asked_once_more_after_the_others_and_one_answered_for_good_is_not() {
+    let who = personal();
+    let script: Vec<(&str, Vec<Result<Reply, NoAnswer>>)> = vec![
+        ("o/limited", vec![status(429, None), answered()]),
+        ("o/fine", vec![answered()]),
+        ("o/gone", vec![status(404, None)]),
+        ("o/refused", vec![Err(NoAnswer::Refused("no".into()))]),
+        ("o/busy", vec![status(429, None), status(429, None)]),
+    ];
+    let host = Arc::new(Scripted::new(&script));
+    let paused = Arc::default();
+    let wanted: Vec<(&ForgeAccount, &str)> = script.iter().map(|(p, _)| (&who, *p)).collect();
+
+    let all = reading(&who, &host, &pausing_into(&paused), |lookup| {
+        lookup.read_all(&wanted)
+    });
+
+    // A read the host turned away for now is asked exactly twice; an answer that would be the
+    // same again is asked once.
+    for (path, answers) in &script {
+        assert_eq!(host.times(path), answers.len(), "{path}");
+    }
+    // The second asks come after every first one, and after a pause: after the burst.
+    let asked = host.asked.lock().unwrap().clone();
+    let firsts: std::collections::BTreeSet<_> = asked[..script.len()].iter().collect();
+    assert_eq!(firsts.len(), script.len(), "{asked:?}");
+    assert_eq!(paused.lock().unwrap().len(), 1);
+    // What answered the second time is read; what did not is said, in the host's terms.
+    assert_eq!(all[0].as_ref().unwrap().id, 9);
+    assert!(all[1].is_ok());
+    assert!(all[2].as_ref().unwrap_err().contains("did not show o/gone"));
+    assert!(all[3].as_ref().unwrap_err().contains("could not reach"));
+    let busy = all[4].as_ref().unwrap_err();
+    assert!(
+        busy.contains("HTTP 429") && busy.contains("o/busy"),
+        "{busy}"
+    );
+}
+
+#[test]
+fn the_pause_before_asking_again_is_the_hosts_retry_after_capped_and_a_second_without_one() {
+    let pause_for = |script: Vec<(&str, Vec<Result<Reply, NoAnswer>>)>| {
+        let who = personal();
+        let host = Arc::new(Scripted::new(&script));
+        let paused = Arc::default();
+        let wanted: Vec<(&ForgeAccount, &str)> = script.iter().map(|(p, _)| (&who, *p)).collect();
+        reading(&who, &host, &pausing_into(&paused), |lookup| {
+            lookup.read_all(&wanted)
+        });
+        paused.lock().unwrap().clone()
+    };
+    let secs = std::time::Duration::from_secs;
+
+    assert_eq!(
+        pause_for(vec![("o/a", vec![status(429, Some("2")), answered()])]),
+        [secs(2)]
+    );
+    // A host that asks for longer is not waited on for longer than a person notices; the
+    // longest any read asks for is the one pause.
+    assert_eq!(
+        pause_for(vec![
+            ("o/a", vec![status(429, Some("1")), answered()]),
+            ("o/b", vec![status(429, Some("3600")), answered()]),
+        ]),
+        [MOST_PAUSE]
+    );
+    // No Retry-After, or one that is a date, is a second.
+    assert_eq!(
+        pause_for(vec![("o/a", vec![status(429, None), answered()])]),
+        [secs(1)]
+    );
+    assert_eq!(
+        pause_for(vec![(
+            "o/a",
+            vec![
+                status(429, Some("Wed, 21 Oct 2015 07:28:00 GMT")),
+                answered()
+            ]
+        )]),
+        [secs(1)]
+    );
+    // Nothing to ask again is no pause.
+    assert!(pause_for(vec![("o/a", vec![answered()])]).is_empty());
+}
+
+#[test]
+fn a_read_the_host_timed_out_is_asked_once_more_when_another_read_of_it_answered_since() {
+    let who = personal();
+    let reads = Arc::new(pausing_into(&Arc::default()));
+    let mut host = Scripted::new(&[
+        ("o/slow", vec![timed_out(), answered()]),
+        ("o/fine", vec![answered()]),
+    ]);
+    // The fine read is still in flight when the slow one times out, and answers after it.
+    host.after_dead = Some(("o/fine".to_string(), reads.clone()));
+    let host = Arc::new(host);
+
+    let all = reading(&who, &host, &reads, |lookup| {
+        lookup.read_all(&[(&who, "o/slow"), (&who, "o/fine")])
+    });
+
+    assert_eq!(host.times("o/slow"), 2);
+    assert!(all.iter().all(Result::is_ok), "{all:?}");
+    assert!(!reads.is_dead("github.com"));
+}
+
+#[test]
+fn a_read_left_unanswered_by_a_host_nothing_answered_since_is_not_asked_again() {
+    let who = personal();
+    let reads = pausing_into(&Arc::default());
+    let host = Arc::new(Scripted::new(&[
+        ("o/slow", vec![timed_out()]),
+        ("o/dropped", vec![Err(NoAnswer::Missing("reset".into()))]),
+    ]));
+
+    let all = reading(&who, &host, &reads, |lookup| {
+        lookup.read_all(&[(&who, "o/slow"), (&who, "o/dropped")])
+    });
+
+    assert_eq!(host.times("o/slow"), 1);
+    assert_eq!(host.times("o/dropped"), 1);
+    assert!(
+        all[0]
+            .as_ref()
+            .unwrap_err()
+            .contains("could not reach github.com")
+    );
+    assert!(reads.is_dead("github.com"));
+    // A host that answers again is a host again.
+    let back = Arc::new(Scripted::new(&[("o/slow", vec![answered()])]));
+    reading(&who, &back, &reads, |lookup| lookup.read(&who, "o/slow")).unwrap();
+    assert!(!reads.is_dead("github.com"));
+}
+
+/// A host that never answers: each read is held until every other read of the test is waiting
+/// for a turn, then times out.
+struct Dead {
+    reads: Arc<HostReads>,
+    waiting_for: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::forge::transport::Transport for Dead {
+    fn send(&self, forge: &Forge, _call: &Call) -> Result<Reply, NoAnswer> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // A safety net only: no assertion rests on how long anything takes.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while self.reads.waiting(&forge.host) < self.waiting_for
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::yield_now();
+        }
+        timed_out()
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn many_starts_against_a_host_that_never_answers_ask_it_no_more_than_its_limit() {
+    let home = tempfile::tempdir().unwrap();
+    let who = account("01DEAD", Kind::GitHub, "forge.dead.example", "octocat");
+    accounts::keyring_at(home.path())
+        .set(&accounts::service(&who), "token", "canaryDEADtoken")
+        .unwrap();
+    let (limit, starts, each) = (2, 5, 3);
+    let reads = Arc::new(HostReads::new(limit).pausing(|_| {}));
+    let host = Arc::new(Dead {
+        reads: reads.clone(),
+        waiting_for: starts * each - limit,
+        asked: Default::default(),
+    });
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let paths: Vec<String> = (1..=each).map(|n| format!("octocat/r{n}")).collect();
+    let wanted: Vec<(&ForgeAccount, &str)> = paths.iter().map(|p| (&who, p.as_str())).collect();
+
+    // Five chats put back at once with the VPN off, each reading its three repos.
+    let all: Vec<Vec<Result<RepoRead, String>>> = std::thread::scope(|scope| {
+        let started: Vec<_> = (0..starts)
+            .map(|_| {
+                scope.spawn(|| {
+                    let keyring = accounts::keyring_at(home.path());
+                    AsThePerson {
+                        keyring: keyring.as_ref(),
+                        reach: &reach,
+                        reads: &reads,
+                    }
+                    .read_all(&wanted)
+                })
+            })
+            .collect();
+        started.into_iter().map(|s| s.join().unwrap()).collect()
+    });
+
+    // The reads that had a turn time out; every read waiting behind them fails with their
+    // words, and none is asked again.
+    assert_eq!(host.asked.load(std::sync::atomic::Ordering::SeqCst), limit);
+    for answer in all.into_iter().flatten() {
+        let why = answer.unwrap_err();
+        assert!(
+            why.contains("could not reach forge.dead.example: timed out after 10s"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn a_host_and_its_https_port_share_one_limit() {
+    assert_eq!(host_key("Forge.Example"), host_key("forge.example:443"));
+    assert_ne!(host_key("forge.example"), host_key("forge.example:8443"));
+}
+
+/// A healthy host whose first read is reset once every other read of the test has a turn or is
+/// waiting for one: the reads in flight with it answer once the reset has marked the host, and
+/// every later ask answers at once. It counts every ask.
+struct ResetOnce {
+    reads: Arc<HostReads>,
+    limit: usize,
+    waiting_for: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::forge::transport::Transport for ResetOnce {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let n = self.asked.fetch_add(1, SeqCst);
+        // A safety net only: no assertion rests on how long anything takes.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        if n < self.limit {
+            while self.reads.waiting(&forge.host) < self.waiting_for
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::yield_now();
+            }
+            if n == 0 {
+                return Err(NoAnswer::Missing("connection reset by peer".to_string()));
+            }
+            while !self.reads.is_dead(&forge.host) && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            // Gives the waiters woken by the reset the lock first, so a build that fails them
+            // on the mark shows it; the fixed build reads every repo however this falls.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let n = call.path().rsplit('r').next().unwrap_or("1").to_string();
+        Ok(Reply::of(
+            0,
+            format!(r#"{{"id": {n}, "default_branch": "main"}}"#),
+            String::new(),
+        ))
+    }
+
+    fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn one_reset_on_a_host_that_answers_the_rest_costs_no_read_waiting_behind_it() {
+    let home = tempfile::tempdir().unwrap();
+    let who = account("01RESET", Kind::GitHub, "forge.reset.example", "octocat");
+    accounts::keyring_at(home.path())
+        .set(&accounts::service(&who), "token", "canaryRESETtoken")
+        .unwrap();
+    // The app's limit, and five chats put back at once, each reading its six repos.
+    let (limit, starts, each) = (READS_PER_HOST, 5, 6);
+    let reads = Arc::new(HostReads::new(limit).pausing(|_| {}));
+    let host = Arc::new(ResetOnce {
+        reads: reads.clone(),
+        limit,
+        waiting_for: starts * each - limit,
+        asked: Default::default(),
+    });
+    let forge = host.clone();
+    let reach = move |_: &Forge, _: Arc<dyn TokenSource>| {
+        Ok(forge.clone() as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let paths: Vec<String> = (1..=each).map(|n| format!("octocat/r{n}")).collect();
+    let wanted: Vec<(&ForgeAccount, &str)> = paths.iter().map(|p| (&who, p.as_str())).collect();
+
+    let all: Vec<Vec<Result<RepoRead, String>>> = std::thread::scope(|scope| {
+        let started: Vec<_> = (0..starts)
+            .map(|_| {
+                scope.spawn(|| {
+                    let keyring = accounts::keyring_at(home.path());
+                    AsThePerson {
+                        keyring: keyring.as_ref(),
+                        reach: &reach,
+                        reads: &reads,
+                    }
+                    .read_all(&wanted)
+                })
+            })
+            .collect();
+        started.into_iter().map(|s| s.join().unwrap()).collect()
+    });
+
+    // Every repo is read: the reset read is asked once more, and no other read is lost to it.
+    for answers in &all {
+        let ids: Vec<u64> = answers
+            .iter()
+            .map(|a| {
+                a.as_ref()
+                    .map(|read| read.id)
+                    .unwrap_or_else(|why| panic!("{why}"))
+            })
+            .collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5, 6]);
+    }
+    assert_eq!(
+        host.asked.load(std::sync::atomic::Ordering::SeqCst),
+        starts * each + 1
+    );
+    assert!(!reads.is_dead(&who.host));
+}
+
+/// A token source that cannot give a token, as a keyring that is locked or a refresh that failed.
+struct NoToken;
+
+impl TokenSource for NoToken {
+    fn token(&self) -> Result<SecretString, ForgeError> {
+        Err(ForgeError::transport("the keyring is locked".to_string()))
+    }
+}
+
+#[test]
+fn a_read_that_failed_before_anything_was_sent_says_nothing_of_its_host() {
+    let home = tempfile::tempdir().unwrap();
+    let keyring = accounts::keyring_at(home.path());
+    let who = personal();
+    keyring
+        .set(&accounts::service(&who), "token", "canaryNOTSENTtoken")
+        .unwrap();
+    // The app's own transport, whose token cannot be read: nothing reaches the network.
+    let reach = |forge: &Forge, _: Arc<dyn TokenSource>| {
+        crate::forge::http::Http::new(
+            forge.kind,
+            crate::forge::http::ApiRoot::github(&forge.host),
+            Arc::new(NoToken),
+        )
+        .map(|http| Arc::new(http) as Arc<dyn crate::forge::transport::Transport>)
+    };
+    let reads = HostReads::new(READS_PER_HOST).pausing(|_| {});
+
+    let answer = AsThePerson {
+        keyring: keyring.as_ref(),
+        reach: &reach,
+        reads: &reads,
+    }
+    .read_all(&[(&who, "o/one")]);
+
+    assert!(answer[0].is_err());
+    // Another account's reads of the host are not failed for it.
+    assert!(!reads.is_dead(&who.host));
 }

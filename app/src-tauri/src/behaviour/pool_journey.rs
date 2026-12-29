@@ -9,13 +9,16 @@
 //! the container is removed outside purlis and the runner made again; an update is followed.
 //! Each step checks what the window would show.
 //!
-//! Two things stand in, and only these. **The sign-in**: no account signs in on CI, so the
+//! Three things stand in, and only these. **The sign-in**: no account signs in on CI, so the
 //! profile's folder on the runner is given a credentials file of a token no service would take,
 //! as Claude Code's own login writes it, and Claude Code itself says it is signed in there. No
 //! model answers. **The image's name**: an update is followed only between images of purlis's
 //! own name, and this build's is in the job's registry, so the `docker` this test's pool uses
 //! is the real one, told the job's registry wherever a command names purlis's, and naming
-//! purlis's again in what it answers. The digests are real.
+//! purlis's again in what it answers. The digests are real. **The runner contract**: both
+//! images say one older than this build's (`tests/parity/build-images.sh`), so each update the
+//! journey makes is one its runner has to follow (#10066): one within the contract keeps the
+//! runner, which `purlis_core::pools`'s own tests hold.
 
 use purlis_core::profilestore::onrunner::{self, Kept};
 use purlis_core::profilestore::sign_in::Standing;
@@ -295,12 +298,17 @@ fn the_settings_went_whole_to(runner: &OnTheRunner, folder: &Path) {
 
 /// The test's sign-in on `runner`: a credentials file as Claude Code's own login writes it,
 /// of a token no service would take. See the module's words.
+///
+/// It holds nothing to renew with: a wrapped Claude Code renews a token the service refuses
+/// (#10438), and one whose renewal is refused too empties this file, as 2.1.357 was seen to. The
+/// journey's chats would then sign the profile out, and it follows that sign-in from runner to
+/// runner.
 fn signed_in_on(runner: &OnTheRunner) {
     let there = the_settings_on(runner);
     runner.runs(
         false,
         &format!("umask 077 && cat > '{there}/.credentials.json'"),
-        br#"{"claudeAiOauth":{"accessToken":"parity-not-a-token","refreshToken":"parity-not-a-token","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}"#,
+        br#"{"claudeAiOauth":{"accessToken":"parity-not-a-token","refreshToken":null,"expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}"#,
     );
 }
 
@@ -633,7 +641,8 @@ fn in_the_journey(
 
     step("an update is followed");
     // Follow an update: new chats start on a runner of the new image, the old one keeps its
-    // chat until it ends, and then it is removed and its sign-ins follow.
+    // chat until it ends. Its conversations are then carried to the new one (#10753), and it is
+    // removed with no press, its sign-ins following.
     let chats_on = |to: &ToARunner| crate::runnerlinks::chats_on(to);
     // What the runner holds is proved against this project's folder, as a window's own drain
     // proves it against each project the machine knows.
@@ -727,25 +736,14 @@ fn in_the_journey(
         .input(old_chat, b"\x1b")
         .expect("the chat on the draining runner is reached");
     target.sessions.close(old_chat).expect("it closes");
-    let deadline = Instant::now() + LONG;
-    let said = loop {
-        let said = crate::poolfollow::follow_and_drain(
-            machine,
-            None,
-            &chats_on,
-            &left_on,
-            &crate::runnerlinks::repos_held_on,
-        );
-        if said.iter().any(|line| line.contains("had no chat left")) {
-            break said;
-        }
-        assert!(Instant::now() < deadline, "it never drained: {said:?}");
-        std::thread::sleep(Duration::from_secs(1));
-    };
-    assert_eq!(
-        crate::poolfollow::waiting_on(&machine.config, pool),
-        0,
-        "{said:?}"
+    let its_conversations = the_conversations_on(&runner);
+    assert!(!its_conversations.is_empty(), "its chats left some");
+    its_older_runner_goes(machine, &chats_on, &left_on);
+    assert_eq!(crate::poolfollow::waiting_on(&machine.config, pool), 0);
+    let carried = the_conversations_on(&followed);
+    assert!(
+        its_conversations.iter().all(|one| carried.contains(one)),
+        "{its_conversations:?} are where Claude Code resumes them: {carried:?}"
     );
     assert_eq!(
         target.sessions.reconnecting(),
@@ -786,28 +784,26 @@ fn in_the_journey(
 
     step("an update with no chat running");
     // The plain way (#4248): nothing runs, and the project's link is still on the old runner. The
-    // update replaces it at once, its sign-ins follow, and a new chat just starts on the new one.
-    // The closed chat's branches come back on a thread of their own, and the runner waits for
-    // them: the first look may find their fetch still running.
-    let deadline = Instant::now() + LONG;
-    let mut image = Some(first);
-    loop {
-        let said = crate::poolfollow::follow_and_drain(
-            machine,
-            image,
-            &chats_on,
-            &left_on,
-            &crate::runnerlinks::repos_held_on,
-        );
-        if said.iter().any(|line| line.contains("had no chat left")) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "it never drained: {said:?}");
-        image = None;
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    // pool's runner is had to keep the profile as the window's row has it, through this machine's
+    // own docker, which a look by itself does through the desktop's. The closed chats'
+    // conversations are carried (#10753), the sign-ins follow, and a new chat just starts on it.
+    crate::poolfollow::follow_and_drain(
+        machine,
+        Some(first),
+        &|_| Ok(1),
+        &left_on,
+        &crate::runnerlinks::repos_held_on,
+    );
+    the_row_says(machine, pool, &Standing::SignedOut);
+    let its_conversations = the_conversations_on(&followed);
+    its_older_runner_goes(machine, &chats_on, &left_on);
     assert_eq!(crate::poolfollow::waiting_on(&machine.config, pool), 0);
     let updated = the_runner(machine, pool);
+    let carried = the_conversations_on(&updated);
+    assert!(
+        its_conversations.iter().all(|one| carried.contains(one)),
+        "{its_conversations:?} are where Claude Code resumes them: {carried:?}"
+    );
     assert_ne!(
         updated.container(),
         followed.container(),
@@ -878,6 +874,48 @@ fn in_the_journey(
         0,
         "{said:?}"
     );
+}
+
+/// Looks until the older runner is gone, with no press (#10753). A closed chat's branches come back
+/// on a thread of their own, and the runner waits for them: the first look may find their fetch
+/// still running.
+fn its_older_runner_goes(
+    machine: &Machine,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+) {
+    let deadline = Instant::now() + LONG;
+    loop {
+        let said = crate::poolfollow::follow_and_drain(
+            machine,
+            None,
+            chats_on,
+            left_on,
+            &crate::runnerlinks::repos_held_on,
+        );
+        let draining = purlis_core::runners::draining(&machine.config).expect("read");
+        if draining.is_empty() {
+            return;
+        }
+        assert!(
+            draining.iter().all(|kept| !kept.held),
+            "its conversations were not all carried: {said:?}"
+        );
+        assert!(Instant::now() < deadline, "it never went: {said:?}");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Each transcript of the journey's profile on `runner`, by its place among them.
+fn the_conversations_on(runner: &OnTheRunner) -> Vec<String> {
+    runner
+        .prints(&format!(
+            "cd '{}/projects' && find . -name '*.jsonl'",
+            the_settings_on(runner)
+        ))
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Whether `file` is anywhere under `folder`.
@@ -1155,11 +1193,10 @@ mod a_chat_on_a_pool_its_workspace_left {
     }
 }
 
-/// **A runner stopped before an update keeps a home that holds a chat's conversation, and the
-/// conversation comes back to the pool's runner** (#4633, ruled 2026-11-02), on real containers:
-/// the home is read by a container of the new image as Docker runs it, and the conversation lands
-/// where Claude Code resumes it on the new runner.
-mod a_stopped_runners_conversation_comes_back {
+/// **A runner stopped as it drained goes without a press, and its chats' conversations are on the
+/// pool's runner** (#10753), on real containers: the home is read and copied from by containers of
+/// the new image as Docker runs them, and each conversation lands where Claude Code resumes it.
+mod a_stopped_runners_conversations_are_carried {
     use super::*;
 
     #[test]
@@ -1201,6 +1238,22 @@ mod a_stopped_runners_conversation_comes_back {
                 format!("{{\"said\":\"{conversation}\"}}\n").as_bytes(),
             );
         }
+        // The pool's runner has the profile's place, as once the window keeps the pool's profile
+        // there. Claude Code's default folder is not there: a carry makes it.
+        crate::poolfollow::follow_and_drain(
+            &machine,
+            Some(&next),
+            &|_| Ok(1),
+            &|_| Ok(Vec::new()),
+            &crate::runnerlinks::repos_held_on,
+        );
+        let now = the_runner(&machine, &pool);
+        assert_ne!(now.container(), old.container(), "a runner of its own");
+        now.runs(
+            false,
+            "umask 077 && mkdir -p \"$HOME/.local/share/purlis/profiles/work/config\"",
+            b"",
+        );
         let stopped = purlis_core::forklock::output(
             std::process::Command::new(machine.docker.program()).args([
                 "container",
@@ -1211,40 +1264,10 @@ mod a_stopped_runners_conversation_comes_back {
         .expect("docker runs");
         assert!(stopped.status.success(), "{stopped:?}");
 
-        let said = crate::poolfollow::follow_and_drain(
-            &machine,
-            Some(&next),
-            &|_| panic!("a stopped runner is not asked"),
-            &|_| panic!("a stopped runner is not asked"),
-            &crate::runnerlinks::repos_held_on,
-        );
+        its_older_runner_goes(&machine, &|to| crate::runnerlinks::chats_on(to), &|_| {
+            Ok(Vec::new())
+        });
 
-        assert!(
-            said.iter()
-                .any(|line| line.contains(&old_name)
-                    && line.contains("holds its chats' conversations")),
-            "{said:?}"
-        );
-        let held = purlis_core::runners::named(&machine.config, &old_name)
-            .expect("read")
-            .expect("the old runner is kept");
-        assert!(held.draining && held.held, "{held:?}");
-
-        // The pool's runner has the places they go to, as once the window keeps the pool's
-        // profile there and Claude Code ran: bring back makes none of them (#4633).
-        the_runner(&machine, &pool).runs(
-            false,
-            "umask 077 && mkdir -p \"$HOME/.local/share/purlis/profiles/work/config\" \"$HOME/.claude\"",
-            b"",
-        );
-        let brought =
-            purlis_core::pools::bring_back(&machine.config, &machine.docker, &old_name, None)
-                .expect("its conversations are brought back");
-
-        assert_eq!((brought.found, brought.left), (3, 0), "{brought:?}");
-        assert!(brought.removed.is_some_and(|removed| removed.forgotten));
-        let now = the_runner(&machine, &pool);
-        assert_ne!(now.container(), old.container(), "a runner of its own");
         for conversation in conversations {
             assert_eq!(
                 now.prints(&format!("cat \"$HOME/{conversation}\"")),

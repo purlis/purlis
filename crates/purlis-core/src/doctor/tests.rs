@@ -2301,6 +2301,36 @@ fn a_machine_without_the_plugin_is_told_how_to_install_it_and_one_with_it_passes
     );
 }
 
+/// `purlis plugin install` is refused there, so the doctor names a purlis that can, and offers no fix
+/// that would be refused.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_recommends_no_install_it_refuses() {
+    let (d, root) = plane("schema = 1\n");
+    let mut m = plugin_machine(&d.path().canonicalize().unwrap().join("machine"));
+    let version = d.path().join("machine/server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("purlis"), "").unwrap();
+    let asks_for_another = |row: &Row| {
+        assert_eq!(row.status, Status::Warn, "{row:?}");
+        assert!(
+            row.hint
+                .contains("a purlis installed on this machine itself"),
+            "{row:?}"
+        );
+        assert!(row.fix.is_none(), "{row:?}");
+    };
+    let others = m.binary.clone();
+    m.binary = version.join("purlis");
+    asks_for_another(&plugin_row(&root, &m, "plugin install"));
+
+    // Installed by another purlis, which has gone since.
+    let mut other = m.clone();
+    other.binary = others.clone();
+    crate::plugin_install::run(&other, crate::plugin_install::Verb::Install, &[], false);
+    std::fs::remove_file(&others).unwrap();
+    asks_for_another(&plugin_row(&root, &m, "plugin files"));
+}
+
 #[test]
 fn an_older_copy_is_stale_and_one_whose_charter_is_gone_is_named() {
     let (d, root) = plane("schema = 1\n");
@@ -4822,6 +4852,58 @@ fn doctor_lists_what_purlis_left_in_window_words() {
             ),
         ]
     );
+}
+
+/// **`purlis doctor` says why purlis removes none by itself here** (R-190), in the words of the
+/// same `Because` a run over these stores proposes with; a project whose stores this purlis
+/// knows has no such row.
+#[cfg(unix)]
+#[test]
+fn doctor_says_why_purlis_only_proposes_here() {
+    use crate::sweep::intent::StateRecords;
+    use crate::sweep::{Because, STORE_V};
+
+    let (_dir, root) = plane("schema = 1\n");
+    let state = crate::appstate::made(&root).expect("the app state");
+    let said = |rows: &[Row]| {
+        rows.iter()
+            .any(|row| row.detail.contains("every sweep proposes"))
+    };
+    assert!(!said(&left::rows(&doctor(&root))), "nothing is wrong");
+
+    private_dir(&state.join("removing"));
+    let line = |v: u64| format!("{{\"v\":{v}}}\n");
+    std::fs::write(state.join("removing/newer.jsonl"), line(STORE_V + 1)).unwrap();
+    let because = Because::of_records(&StateRecords::reading(&state, &root));
+    assert_eq!(because, Because::NewerVersion);
+    let rows = left::rows(&doctor(&root));
+    let row = rows
+        .iter()
+        .find(|row| Some(&row.detail) == because.in_doctor().as_ref())
+        .unwrap_or_else(|| panic!("a row says it: {rows:#?}"));
+    assert_eq!((&*row.name, row.status), ("removed folders", Status::Warn));
+    assert!(said(&rows));
+}
+
+/// R-190: a state purlis can read and not write is named too, as the app finds it: its lock file
+/// does not open for writing. A folder stands in for the read-only disk, which root would pass.
+#[cfg(unix)]
+#[test]
+fn doctor_says_purlis_cannot_write_its_records() {
+    let (_dir, root) = plane("schema = 1\n");
+    let state = crate::appstate::made(&root).expect("the app state");
+    let said = || {
+        left::rows(&doctor(&root)).iter().any(|row| {
+            row.detail
+                .starts_with("purlis could not write its own records")
+        })
+    };
+    let lock = state.join(crate::sweep::sweeper::LOCK_FILE);
+    std::fs::write(&lock, "").unwrap();
+    assert!(!said(), "one it can write is no row");
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(&lock).unwrap();
+    assert!(said());
 }
 
 /// R-501: run inside a chat's sandbox, which denies purlis's trash to a read, the leftovers row

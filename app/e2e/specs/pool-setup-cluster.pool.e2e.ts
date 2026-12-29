@@ -10,21 +10,17 @@ import {
   MAKING,
   TRYING,
   on,
+  pickInTheList,
   press,
   showing,
   tabsAdded,
   theStepSays,
   watchTheTabs,
 } from "../poolsetup.js";
-import {
-  TABS,
-  bringForward,
-  closeTheViewTabsOpenedSince,
-  runFromThePalette,
-  tabNames,
-} from "../reach.js";
+import { TABS, closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 import { LOGS } from "../processes.js";
 import { ask } from "../switching.js";
+import { leaveSettings } from "../settings.js";
 
 /**
  * **Pool setup's cluster path, walked in the real window** (#4494): from Add a cluster pool… to
@@ -34,7 +30,8 @@ import { ask } from "../switching.js";
  * of this build's runner image made and its runner claimed, Sign-ins once the pool is marked as
  * the person's own in Settings › Pools, and a real chat started on the runner's pod, seen to start
  * by its harness's start hook there. Nothing is typed into a terminal, and no tab is opened but
- * Pool setup, Settings and Try it's own chat: a step that needed a shell would fail here.
+ * Pool setup and Try it's own chat (Settings is no tab): a step that needed a shell would fail
+ * here.
  *
  * Forge sign-in is skipped, as on Docker (`pool-setup-docker.pool.e2e.ts`): its main button
  * signs in to GitHub, which no run reaches.
@@ -106,6 +103,9 @@ async function type(name: string, value: string): Promise<void> {
 
 /** Settings › Pools' switch of the one cluster pool kept here, by its role and its label. */
 const MY_OWN = '//*[@role="switch"][ancestor::label[normalize-space()="This is my own"]]';
+/** The tab named Settings of the pool shown in Settings › Pools, where that switch stands. */
+const POOL_SETTINGS =
+  '//*[contains(@class,"pool-detail")]//*[@role="tab"][normalize-space()="Settings"]';
 /** Whether This is my own says on. */
 async function myOwnIsOn(): Promise<boolean> {
   const control = await $(MY_OWN);
@@ -120,6 +120,12 @@ async function myOwnIsOn(): Promise<boolean> {
  * pools are read again; Space is the switch's own.
  */
 async function markAsMyOwn(): Promise<void> {
+  await $(POOL_SETTINGS)
+    .waitForClickable({ timeout: 60_000 })
+    .catch(async () => {
+      throw new Error(`no pool shown in Settings › Pools: ${await settingsSay()}`);
+    });
+  await $(POOL_SETTINGS).click();
   await $(MY_OWN)
     .waitForExist({ timeout: 60_000 })
     .catch(async () => {
@@ -196,7 +202,7 @@ async function settingsSay(): Promise<string> {
     const keys = active
       ? `${active.tagName.toLowerCase()}[role=${active.getAttribute("role") ?? ""}] ${(active.textContent ?? "").slice(0, 40)}`
       : "nothing";
-    const row = document.querySelector(".pools-about")?.textContent?.replace(/\s+/g, " ");
+    const row = document.querySelector(".pool-detail")?.textContent?.replace(/\s+/g, " ");
     return `the tab in front is ${front?.textContent ?? "none"}, the keys go to ${keys}; ${row ? `its row says ${row.slice(0, 300)}` : "no cluster pool's row is on screen"}`;
   }, TABS);
   return `${shown}; the core keeps ${kept}`;
@@ -210,6 +216,7 @@ describe("Pool setup on a kind cluster", () => {
     // A walk that stopped part way leaves its setup unfinished, which the next Add a pool goes
     // on with, with Start over: pressed, so the other specs of the run begin at Where.
     if (wereOpen === null) return;
+    await leaveSettings().catch(() => undefined);
     await closeTheViewTabsOpenedSince(wereOpen);
     if (walked) return;
     await runFromThePalette("Add a pool", "pool.add")
@@ -261,7 +268,8 @@ describe("Pool setup on a kind cluster", () => {
     await on("Sign-ins", MAKING);
     await press("Open Settings › Pools");
     await markAsMyOwn();
-    await bringForward("Pool setup");
+    // Its setup goes on where it was, from its line in the same list (#10265).
+    await pickInTheList("New pool");
     // Then the project's profile, kept on the runner, which says it is signed in.
     // The guide goes on from Sign-ins by itself once the profile is kept there and signed in.
     await goOnFrom("Sign-ins", "Forge sign-in", MAKING, [
@@ -286,13 +294,9 @@ describe("Pool setup on a kind cluster", () => {
 
     walked = true;
 
-    // No step opened a shell, or any tab but its own, Settings and Try it's chat.
+    // No step opened a shell, or any tab but Try it's chat (#10265).
+    await leaveSettings();
     const added = await tabsAdded();
-    expect(added).toContain("Pool setup");
-    expect(
-      added.filter(
-        (tab) => tab !== "Pool setup" && tab !== "Settings" && !tab.startsWith("Try it on"),
-      ),
-    ).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

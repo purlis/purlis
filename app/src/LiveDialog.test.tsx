@@ -132,7 +132,11 @@ describe("LiveDialog", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Make live" }));
 
-    expect(await screen.findByRole("button", { name: "Making live…" })).toBeDisabled();
+    // Unavailable, never disabled: the keyboard stays on it for a refusal (#9835).
+    const making = await screen.findByRole("button", { name: "Making live…" });
+    expect(making).toHaveAttribute("aria-disabled", "true");
+    expect(making).toHaveAttribute("aria-busy", "true");
+    expect(making).toHaveFocus();
   });
 
   it("switches and saves when the operator says yes", async () => {

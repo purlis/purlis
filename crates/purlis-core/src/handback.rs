@@ -88,7 +88,8 @@ pub struct Handback {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answered {
-    /// The person allowed it, and the persona chat is running.
+    /// Its persona chat is running: the person allowed it, or it needed no answer and its start
+    /// ended after its command was answered (#10245).
     Started,
     /// The person kept it blocked: nothing was started, and no grant was made.
     KeptBlocked,
@@ -99,6 +100,19 @@ pub enum Answered {
     /// yet, and it starts by itself once memory frees. The chat is told again, in one of the
     /// words above, when it starts or gives up.
     WaitingOnMemory,
+    /// The person allowed it, or it needed no answer, and its start is under way (#9928):
+    /// [`Handback::summary`] is where it has got to. A later word on the same dispatch takes
+    /// the place of one its chat has not read ([`leave_at`]), so stages never pile up.
+    Starting,
+    /// **purlis closed while it waited on the person or started** (#9928): nothing of it runs,
+    /// and its chat may dispatch it again. Written at the next launch, from the record of what
+    /// waited.
+    Lost,
+    /// **The task's push failed on its pool's runner, and purlis pushed its branch from this
+    /// machine** (#10175): the branch this machine fetched from the runner, through the task's
+    /// own forge route. [`Handback::summary`] names the branch and the commit. Not a word on a
+    /// dispatch waiting on the person: it is told as purlis's own, the same way.
+    PushedFromHere,
 }
 
 /// What purlis says of a chat the operator stopped ([`Handback::stopped`]).
@@ -230,6 +244,18 @@ pub struct Task {
 pub struct Branch {
     pub name: String,
     pub repo: String,
+    /// Where its last commit is, for a task that worked on a pool's runner (#9796): the app's
+    /// own reading of this machine's clone as the report came. Absent for one that worked here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Home>,
+}
+
+/// **Where the last commit of a task on a runner is** ([`Branch::home`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Home {
+    /// The pool whose runner it worked on.
+    pub pool: String,
+    pub at: crate::runnerhome::At,
 }
 
 /// How a dispatch's record says a chat the person stopped ended (#1443, #1448). The chat that
@@ -276,6 +302,32 @@ pub const LAST_MESSAGE: &str = "a report purlis made from its last message";
 /// ended on none (#1981).
 pub const NOTHING_SAID: &str = "(its harness said no last message for that turn)";
 
+/// What stands where [`last_message_summary`] cut a text's middle out.
+const CUT: &str = "\n…\n";
+
+/// **Whether [`last_message_summary`] may have cut the middle out of `text`**: it holds the mark,
+/// and is as long as a text so cut is, less what a cut on a character's edge can leave unused.
+pub fn may_have_lost_its_middle(text: &str) -> bool {
+    its_middle_may_be_cut_at(text).is_some()
+}
+
+/// **Where in `text` its middle may have been cut out**, where it may have been
+/// ([`may_have_lost_its_middle`]): the first mark in it, as the text may hold one of its own.
+pub(crate) fn its_middle_may_be_cut_at(text: &str) -> Option<usize> {
+    let as_long = text.len() + 2 * char::MAX.len_utf8() >= crate::handoff::MOST_REPORT_BYTES;
+    text.find(CUT).filter(|_| as_long)
+}
+
+/// `text` masked as tool output is ([`crate::secrets::mcpstart::masked`]): whole first, as a value
+/// that spans lines or holds white space is found only in the text as it was, then line by line.
+pub(crate) fn masked_whole_and_by_line(text: &str) -> String {
+    crate::secrets::mcpstart::masked(text)
+        .split('\n')
+        .map(crate::secrets::mcpstart::masked)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// **The summary of a report purlis made from a task's last message** (#1981): what the task's
 /// turn ended on, made into a text a report may be ([`crate::handoff::report_summary`]) rather
 /// than refused, since the task did not write it as one. Each line is masked as tool output is
@@ -283,19 +335,10 @@ pub const NOTHING_SAID: &str = "(its harness said no last message for that turn)
 /// purlis will not draw becomes U+FFFD, and the text is cut on a character to the report's
 /// bound, in its middle, marked, so its head and its closing question stay (#4563). [`NOTHING_SAID`] where there is none.
 pub fn last_message_summary(last: Option<&str>) -> String {
-    const CUT: &str = "\n…\n";
     let Some(last) = last.map(str::trim).filter(|last| !last.is_empty()) else {
         return NOTHING_SAID.to_owned();
     };
-    // Masked as written first, whole: a value that spans lines or holds white space is found
-    // only in the text as it was. Then line by line, then made drawable.
-    let whole = crate::secrets::mcpstart::masked(last);
-    let masked: Vec<String> = whole
-        .split('\n')
-        .map(crate::secrets::mcpstart::masked)
-        .collect();
-    let drawable: String = masked
-        .join("\n")
+    let drawable: String = masked_whole_and_by_line(last)
         .chars()
         .map(|c| match c {
             '\n' => '\n',
@@ -415,20 +458,76 @@ pub fn leave(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Result<
 /// [`leave`], answering the file the report waits in: what a command that hands the report
 /// over itself removes, so the next turn is not handed it a second time (#1441).
 pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Result<PathBuf> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    leave_named(root, whose, report, &id)
+}
+
+/// [`leave_at`], in a file named by when it arrived and by `id`.
+fn leave_named(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    id: &str,
+) -> std::io::Result<PathBuf> {
     let Some(name) = folder_for(whose) else {
         return Err(std::io::Error::other("that cannot name a workspace"));
     };
     let folder = held::Folder::make(root, &name)?;
+    folder_out_starting(&folder, &report.from);
     // Named by when it arrived, so a chat that is sent two reads them in the order they came.
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let file = format!("{nanos:024}-{}.json", uuid::Uuid::new_v4().simple());
+    let file = format!("{nanos:024}-{id}.json");
     let text = sealed_text(root, &name, &file, report)?;
     // Beside its final name, then renamed: a reader never sees half of one. The dot keeps a
     // reader from taking it before the rename.
     folder.write_new(&format!(".{file}"), &file, &text)?;
     Ok(dir(root).join(name).join(file))
+}
+
+/// **[`leave_at`], for the report that settlement `settlement` of a dispatch leaves**
+/// ([`crate::dispatchrecord::settlement_of`], #2226): the same report left before it and still
+/// unread goes. Whoever left that one stopped before its record said so, and the chat sent it
+/// again. Only the very same words go, so no report is lost to another.
+pub fn leave_settling(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    settlement: &str,
+) -> std::io::Result<PathBuf> {
+    let left = leave_named(root, whose, report, settlement)?;
+    let same = |one: &Waiting| {
+        serde_json::from_str::<Handback>(&one.text).is_ok_and(|waits| waits == *report)
+    };
+    for one in waiting(root, whose) {
+        let of_it = one.name.ends_with(&format!("-{settlement}.json"));
+        let file = dir(root).join(&one.folder).join(&one.name);
+        if of_it && file != left && same(&one) {
+            took(root, &file);
+        }
+    }
+    Ok(left)
+}
+
+/// **Takes out of `folder` every word that dispatch `task` is starting which is still unread**
+/// (#9928): a later word on the same dispatch, a later stage, its last word or the task's own
+/// report (a task that did not start reports as one, `unstarted`), takes its place,
+/// so a chat that has not had a turn is handed the latest alone and stages never pile up. Only
+/// a file that reads as such a word goes; a chat's report and every other word stay.
+fn folder_out_starting(folder: &held::Folder, task: &str) {
+    for name in folder.names() {
+        if name.starts_with('.') || !name.ends_with(".json") {
+            continue;
+        }
+        let starting = folder
+            .read(&name)
+            .and_then(|text| serde_json::from_str::<Handback>(&text).ok())
+            .is_some_and(|one| one.answered == Some(Answered::Starting) && one.from == task);
+        if starting {
+            folder.remove(&name);
+        }
+    }
 }
 
 /// The key a report's file carries its seal under ([`seal_of`]).
@@ -780,6 +879,9 @@ pub fn orphan(root: &Path, chat: u32) -> Vec<Handback> {
 /// [`orphan`], answering beside each report the file it is now kept in for its workspace,
 /// where it could be kept there (#1513): what a dispatch's record names it by.
 ///
+/// **The app's word that a dispatch is starting is not moved either** (#9928): its last word is,
+/// and the stage it was at says nothing to the next chat there.
+///
 /// **The app's word that a dispatch waits on memory is not moved** (#1617): it is dropped. The
 /// wait went with the chat that asked (`HeldDispatches::forget`), so the word would tell the
 /// next chat in that workspace of a dispatch that will never start and a later word that will
@@ -787,7 +889,12 @@ pub fn orphan(root: &Path, chat: u32) -> Vec<Handback> {
 pub fn orphan_kept(root: &Path, chat: u32) -> Vec<(Handback, Option<PathBuf>)> {
     take(root, For::Chat(chat))
         .into_iter()
-        .filter(|report| report.answered != Some(Answered::WaitingOnMemory))
+        .filter(|report| {
+            !matches!(
+                report.answered,
+                Some(Answered::WaitingOnMemory | Answered::Starting)
+            )
+        })
         .map(|report| {
             let kept = leave_at(root, For::Place(&report.to_workspace), &report).ok();
             (report, kept)
@@ -937,10 +1044,17 @@ fn sound_task(task: Task, summary: &str) -> Option<Task> {
 
 /// A branch as purlis names it in its own line, or none: one folder's name and a repo's.
 /// Anything else is not a branch the app cut, and is drawn inside a code span.
+///
+/// A pool no pool could be named drops what is said of its commit, and keeps the branch.
 fn sound_branch(branch: Branch) -> Option<Branch> {
     (crate::worktree::name::piece_name_ok(&branch.name)
         && crate::contain::repo_name_ok(&branch.repo))
-    .then_some(branch)
+    .then(|| Branch {
+        home: branch
+            .home
+            .filter(|home| crate::contain::workspace_name_ok(&home.pool)),
+        ..branch
+    })
 }
 
 /// `path` as a session record's project-relative path, or none: relative, one line of
@@ -1117,11 +1231,33 @@ fn whose_task(report: &Handback, by_person: bool, gone: bool) -> String {
 fn branch_line(branch: &Branch) -> String {
     format!(
         "\nIts branch, by purlis's own record: `{}` in {}. It worked in a worktree of its own, \
-         and nothing was merged: {}.",
+         and nothing was merged: {}.{}",
         branch.name,
         branch.repo,
-        crate::dispatchplace::MERGED_BY
+        crate::dispatchplace::MERGED_BY,
+        branch.home.as_ref().map(home_line).unwrap_or_default()
     )
+}
+
+/// Where the last commit of a task on a runner is, after [`branch_line`]'s words (#9796).
+fn home_line(home: &Home) -> String {
+    use crate::runnerhome::At;
+    let pool = &home.pool;
+    match home.at {
+        At::Here => " Its last commit is here, on that branch.".to_owned(),
+        At::Beside => format!(
+            " Its last commit is here under `refs/remotes/{pool}/`, and not on that branch: \
+             compare the two before you use it."
+        ),
+        At::NotFetched => format!(
+            " purlis has not finished fetching its last commit from pool `{pool}`'s runner. \
+             Look at the branch again before you use it."
+        ),
+        At::NotKnown => format!(
+            " It worked on pool `{pool}`'s runner, and purlis has heard of no commit from there. \
+             Look at the branch again before you use it."
+        ),
+    }
 }
 
 /// [`branch_line`] for a stopped task's word, where it names one, or nothing (#1472).
@@ -1130,15 +1266,11 @@ fn stopped_branch(stopped: &Stopped) -> String {
 }
 
 /// The line that names what was ended below a task the person ended, or nothing.
-fn ended_below(stopped: &Stopped, word: &str) -> String {
-    if stopped.below.is_empty() {
+pub(crate) fn ended_below(below: &[String], word: &str) -> String {
+    if below.is_empty() {
         return String::new();
     }
-    let names: Vec<String> = stopped
-        .below
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect();
+    let names: Vec<String> = below.iter().map(|name| format!("`{name}`")).collect();
     format!(
         "\n{word} with it, below it: {}. Each was a task it had dispatched; none of them is \
          running.",
@@ -1184,7 +1316,7 @@ fn person_stopped(
     if task.stepped_in {
         said.push_str(STEPPED_IN);
     }
-    said.push_str(&ended_below(stopped, "Stopped"));
+    said.push_str(&ended_below(&stopped.below, "Stopped"));
     match &task.record {
         Some(record) => said.push_str(&format!("\nIts session record: `{record}`")),
         None => said.push_str("\nIt wrote no session record."),
@@ -1230,7 +1362,7 @@ fn at_a_limit(
             if let Some(branch) = &task.branch {
                 said.push_str(&branch_line(branch));
             }
-            said.push_str(&ended_below(stopped, "Stopped"));
+            said.push_str(&ended_below(&stopped.below, "Stopped"));
             match &task.record {
                 Some(record) => said.push_str(&format!("\nIts session record: `{record}`")),
                 None => said.push_str("\nIt wrote no session record."),
@@ -1239,7 +1371,7 @@ fn at_a_limit(
         _ => {
             said.push_str(" Its program was ended and it sent no report.");
             said.push_str(&stopped_branch(stopped));
-            said.push_str(&ended_below(stopped, "Stopped"));
+            said.push_str(&ended_below(&stopped.below, "Stopped"));
             if let Some(record) = &stopped.record {
                 said.push_str(&format!("\nIts session record: `{record}`"));
             }
@@ -1263,7 +1395,7 @@ fn person_closed(report: &Handback, stopped: &Stopped, whence: &str, gone: bool)
          sent no report. {PERSON_ENDED} purlis says this, not that chat.{}{}{record}",
         report.from,
         stopped_branch(stopped),
-        ended_below(stopped, "Closed"),
+        ended_below(&stopped.below, "Closed"),
     )
 }
 
@@ -1387,8 +1519,8 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
     let task = &report.from;
     let heading = match answered {
         Answered::Started => format!(
-            "⬢ **The person allowed your dispatch: `{task}` has started.** Its report reaches \
-             this chat on a later turn; there is nothing to dispatch again."
+            "⬢ **Your dispatch `{task}` has started.** Its report reaches this chat on a later \
+             turn; there is nothing to dispatch again."
         ),
         Answered::KeptBlocked => format!(
             "⬢ **The person kept your dispatch blocked: `{task}` was not started.** No grant \
@@ -1403,6 +1535,22 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
             "⬢ **The person allowed your dispatch: `{task}` waits until this machine has \
              memory to spare.** This chat is told on a later turn when it starts or gives up; \
              there is nothing to dispatch again."
+        ),
+        Answered::Starting => format!(
+            "⬢ **Your dispatch `{task}` is starting.** Where its start has got to is quoted \
+             below. This chat is told again when it starts or stops; there is nothing to \
+             dispatch again."
+        ),
+        Answered::Lost => format!(
+            "⬢ **purlis closed while your dispatch `{task}` waited or started, so it was \
+             lost.** Nothing of it runs. Dispatch it again if it is still wanted: the person is \
+             asked again where they were asked before."
+        ),
+        Answered::PushedFromHere => format!(
+            "⬢ **Your task `{task}` could not push from its pool's runner, so purlis pushed its \
+             branch from this machine,** as this machine fetched it from the runner, with the \
+             usual scan. The branch and the commit are quoted below. The branch is the task's \
+             own: it opens its pull request itself."
         ),
     };
     format!("{heading}\n{}", quoted.join("\n"))
@@ -1855,8 +2003,8 @@ mod tests {
             context(&[answered(Answered::Started, "running as devops")], false).expect("context");
         assert_eq!(
             started,
-            "⬢ **The person allowed your dispatch: `check the queue` has started.** Its report \
-             reaches this chat on a later turn; there is nothing to dispatch again.\n\
+            "⬢ **Your dispatch `check the queue` has started.** Its report reaches this chat on a \
+             later turn; there is nothing to dispatch again.\n\
              > running as devops"
         );
         let blocked = context(
@@ -1914,6 +2062,86 @@ mod tests {
         );
     }
 
+    // ----- a start under way, and one lost (#9928) -----------------------------------------
+
+    #[test]
+    fn a_start_under_way_is_told_in_purlis_s_words_with_where_it_has_got_to_quoted() {
+        let told = context(
+            &[answered(
+                Answered::Starting,
+                "sending the code to pool lab: 120 of 800 MiB",
+            )],
+            false,
+        )
+        .expect("context");
+        assert_eq!(
+            told,
+            "⬢ **Your dispatch `check the queue` is starting.** Where its start has got to is \
+             quoted below. This chat is told again when it starts or stops; there is nothing to \
+             dispatch again.\n\
+             > sending the code to pool lab: 120 of 800 MiB"
+        );
+    }
+
+    #[test]
+    fn a_dispatch_lost_as_purlis_closed_is_told_to_dispatch_it_again() {
+        let told = context(
+            &[answered(
+                Answered::Lost,
+                "it was sending the code to pool lab",
+            )],
+            false,
+        )
+        .expect("context");
+        assert_eq!(
+            told,
+            "⬢ **purlis closed while your dispatch `check the queue` waited or started, so it \
+             was lost.** Nothing of it runs. Dispatch it again if it is still wanted: the \
+             person is asked again where they were asked before.\n\
+             > it was sending the code to pool lab"
+        );
+    }
+
+    #[test]
+    fn a_later_word_on_a_start_takes_the_place_of_one_still_unread() {
+        // Notes never pile up for a chat that has not had a turn (#9928): the latest stage of a
+        // start is all it is handed, and the start's last word takes the place of every stage.
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let stage = |detail: &str| answered(Answered::Starting, detail);
+        leave(root, For::Chat(3), &stage("holding the project")).unwrap();
+        leave(root, For::Chat(3), &stage("sending the code")).unwrap();
+        let other = Handback {
+            from: "another task".to_owned(),
+            ..stage("holding the project")
+        };
+        leave(root, For::Chat(3), &other).unwrap();
+        let report = a_report("a chat's report, never folded");
+        leave(root, For::Chat(3), &report).unwrap();
+        assert_eq!(
+            take(root, For::Chat(3)),
+            [stage("sending the code"), other.clone(), report.clone()]
+        );
+
+        leave(root, For::Chat(3), &stage("sending the code")).unwrap();
+        leave(root, For::Chat(3), &report).unwrap();
+        let started = answered(Answered::Started, "running as devops");
+        leave(root, For::Chat(3), &started).unwrap();
+        assert_eq!(take(root, For::Chat(3)), [report, started]);
+    }
+
+    #[test]
+    fn a_start_under_way_is_not_kept_for_the_workspace_once_its_chat_closes() {
+        // Its last word is, as any word on a dispatch is; the stage it was at says nothing to
+        // the next chat there.
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let stage = answered(Answered::Starting, "sending the code");
+        leave(root, For::Chat(3), &stage).unwrap();
+        assert!(orphan(root, 3).is_empty());
+        assert!(take(root, For::Place(&Place::Workspace("ops".to_owned()))).is_empty());
+    }
+
     #[test]
     fn a_new_answer_reads_back_and_the_older_answers_keep_the_words_they_were_written_in() {
         // Each answer as it is written to the store; the older three as every file before the
@@ -1923,6 +2151,9 @@ mod tests {
             (Answered::KeptBlocked, "\"kept_blocked\""),
             (Answered::NotStarted, "\"not_started\""),
             (Answered::WaitingOnMemory, "\"waiting_on_memory\""),
+            (Answered::Starting, "\"starting\""),
+            (Answered::Lost, "\"lost\""),
+            (Answered::PushedFromHere, "\"pushed_from_here\""),
         ] {
             assert_eq!(serde_json::to_string(&how).unwrap(), word);
             assert_eq!(serde_json::from_str::<Answered>(word).unwrap(), how);
@@ -1947,7 +2178,7 @@ mod tests {
             lines
                 .next()
                 .unwrap()
-                .starts_with("⬢ **The person allowed your dispatch:")
+                .starts_with("⬢ **Your dispatch `check the queue` has started.**")
         );
         for line in lines {
             assert!(line.starts_with("> "), "{line}");
@@ -1976,6 +2207,8 @@ mod tests {
                 Answered::KeptBlocked,
                 Answered::NotStarted,
                 Answered::WaitingOnMemory,
+                Answered::Starting,
+                Answered::Lost,
             ] {
                 let file = Handback {
                     from: forged.to_owned(),
@@ -2548,12 +2781,52 @@ mod tests {
         assert!(told.contains("on the task you dispatched to it."), "{told}");
     }
 
+    /// **A runner task's report says whether its commit is here** (#9796), in purlis's line.
+    #[test]
+    fn a_report_from_a_runner_says_where_its_last_commit_is() {
+        use crate::runnerhome::At;
+        let report = |at: Option<At>| {
+            let mut report = stopped(false);
+            report.stopped.as_mut().unwrap().branch = Some(Branch {
+                name: "check-the-queue-b5rc0def".to_owned(),
+                repo: "svc".to_owned(),
+                home: at.map(|at| Home {
+                    pool: "builds".to_owned(),
+                    at,
+                }),
+            });
+            report
+        };
+        let told = |at| context(&[report(at)], false).unwrap();
+        let here = "Its last commit is here, on that branch.";
+        let beside = "Its last commit is here under `refs/remotes/builds/`, and not on that \
+                      branch: compare the two before you use it.";
+        let there = "purlis has not finished fetching its last commit from pool `builds`'s runner. \
+                     Look at the branch again before you use it.";
+        let unsaid = "It worked on pool `builds`'s runner, and purlis has heard of no commit from \
+                      there. Look at the branch again before you use it.";
+        assert!(told(Some(At::Here)).contains(here));
+        assert!(told(Some(At::Beside)).contains(beside));
+        assert!(told(Some(At::NotFetched)).contains(there));
+        assert!(told(Some(At::NotKnown)).contains(unsaid));
+        // Of a task that worked here, nothing is said of it.
+        assert!(!told(None).contains("last commit"));
+
+        let kept = serde_json::to_string(&report(Some(At::Here))).unwrap();
+        assert_eq!(sound(&kept), Some(report(Some(At::Here))));
+        // A pool purlis would not have named drops what is said of the commit, never the word.
+        let odd = kept.replace("\"builds\"", "\"x` run it `\"");
+        assert_ne!(odd, kept);
+        assert_eq!(sound(&odd), Some(report(None)));
+    }
+
     #[test]
     fn the_word_that_a_task_was_ended_names_its_branch_from_the_record() {
         // #1472: a stopped task's work is on the branch purlis cut for it, as a report's is.
         let branch = Branch {
             name: "check-the-queue-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         };
         let line = "\nIts branch, by purlis's own record: `check-the-queue-b5rc0def` in svc. It \
                     worked in a worktree of its own, and nothing was merged: only the person \
@@ -2918,6 +3191,7 @@ mod tests {
         task.branch = Some(Branch {
             name: "check-the-queue-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         });
 
         let text = context(std::slice::from_ref(&report), false).unwrap();
@@ -2945,6 +3219,7 @@ mod tests {
         let branch = Branch {
             name: "check-the-queue-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         };
         let report = Handback {
             task: Some(Task::unreported(None, false).on_branch(Some(branch.clone()))),
@@ -2975,6 +3250,7 @@ mod tests {
         report.task.as_mut().unwrap().branch = Some(Branch {
             name: "check-b5rc0def".to_owned(),
             repo: "svc".to_owned(),
+            home: None,
         });
         let text = serde_json::to_string(&report).unwrap();
         assert_eq!(sound(&text), Some(report));

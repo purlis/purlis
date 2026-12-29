@@ -524,6 +524,36 @@ fn a_dispatch_held_because_the_chat_runs_on_a_pool_says_so() {
 }
 
 #[test]
+fn a_dispatch_still_being_started_says_so_with_its_number_and_never_that_it_started() {
+    // #10245: let through, and its start takes longer than the command waits. Stdout, exit 0.
+    let tmp = daily();
+    let (app, _reading, _asked) = an_app(&tmp, |tickets, connection, ask| {
+        on_a_ticket(tickets, connection, ask, |_| Answer::Starting {
+            chat: 7,
+            name: "check the queue".to_owned(),
+            persona: Some("qa".to_owned()),
+        })
+    });
+
+    let out = dispatch(
+        &root(&tmp),
+        Some(&app),
+        &["--to", "qa", "--name", "check the queue"],
+    );
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "purlis dispatch: 'check the queue' as qa is being started (chat 7), and has not started \
+         yet. This chat is told each stage, and then that it started or why it did not, as \
+         context on later turns; `purlis dispatch list` says where it has got to. Its report \
+         reaches this chat as any task's does. Carry on with other work, and do not dispatch it \
+         again.\n"
+    );
+}
+
+#[test]
 fn a_dispatch_waiting_on_memory_is_held_and_says_what_happens_next() {
     // #1467: every check let it through, and the machine is short on memory. Held, not
     // refused: stdout, exit 0, and the bound it waits within.
@@ -1306,6 +1336,7 @@ impl StandIn {
             // Asked for by the asking chat, through the chain its record keeps (#2071).
             purlis_core::sandbox::Made::Asked {
                 how: purlis_core::sandbox::Asking::Dispatch,
+                from_a_phone: false,
                 above: asked.above.clone(),
             },
         );
@@ -1859,6 +1890,9 @@ fn the_list_prints_each_task_s_persona_name_place_state_and_age() {
                 long: false,
                 last_note: None,
                 noted_secs: None,
+                waits_to_start: false,
+                was: None,
+                waiting: None,
                 finished: false,
                 liveness: None,
             }],
@@ -2009,6 +2043,7 @@ fn a_close_says_the_task_is_closed_and_a_refused_one_says_why() {
         What::Close { of: 9 } => Answer::Task(Box::new(Answered::Closed {
             of: 9,
             name: "check the queue".to_owned(),
+            left: Some("Request 12 is still open; this chat can still merge it.".to_owned()),
         })),
         What::Close { of } => Answer::No {
             why: purlis_core::dispatched::not_yours(*of),
@@ -2028,6 +2063,7 @@ fn a_close_says_the_task_is_closed_and_a_refused_one_says_why() {
         "{}",
         text(&out.stdout)
     );
+    assert!(text(&out.stdout).contains("shows it. Request 12 is still open; this chat can still"));
     let out = purlis_as(
         &root(&tmp),
         Some(&app),
@@ -2152,6 +2188,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         to: to.to_owned(),
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -2414,6 +2451,9 @@ fn the_list_marks_a_task_the_person_asked_for_as_theirs() {
         long: false,
         last_note: None,
         noted_secs: None,
+        waits_to_start: false,
+        was: None,
+        waiting: None,
         finished: false,
         liveness: None,
     };
@@ -3274,6 +3314,7 @@ fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
         Answer::Task(Box::new(Answered::Closed {
             of: 77,
             name: "tidy up".to_owned(),
+            left: None,
         }))
     });
 
@@ -3465,4 +3506,48 @@ fn a_cancel_a_busy_app_answers_late_is_asked_again_and_says_it_is_cancelling() {
         "{}",
         text(&out.stdout)
     );
+}
+
+// ----- a chat on a pool's runner is handed its messages by the app (#9718) ------------------
+
+/// A project with a manifest and nothing else: what a hook that is handed messages reads.
+fn a_bare_project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let plane = root(&dir);
+    std::fs::create_dir_all(&plane).expect("a project");
+    std::fs::write(plane.join("charter.toml"), "schema = 1\n").expect("a manifest");
+    dir
+}
+
+/// #9718: the app leaves a follow-up in the project on its own machine, and a chat on a pool's
+/// runner works in that runner's copy, where nothing was left. Its turn is handed the whole
+/// text all the same, once.
+#[test]
+fn a_chat_on_a_runner_is_handed_a_follow_up_s_full_text_though_it_waits_on_the_app_s_machine() {
+    purlis_core::unsteered!();
+    let (here, runner) = (a_bare_project(), a_bare_project());
+    a_follow_up_waits(&root(&here));
+    let at = root(&here);
+    let (app, _reading, _asked) = an_app_answering_tasks(&runner, move |what| match what {
+        What::Messages => Answer::Task(Box::new(Answered::Messages {
+            waiting: dispatchtalk::waiting_in_one_answer(&at, STARTED),
+        })),
+        What::TookMessages { names } => Answer::Task(Box::new(Answered::TookMessages {
+            taken: dispatchtalk::took(&at, STARTED, names),
+        })),
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root(&runner), &app, STARTED);
+
+    assert!(told.contains("> Check your build."), "{told:?}");
+    assert!(told.contains("instruction 496"), "{told:?}");
+    assert!(
+        dispatchtalk::waiting(&root(&here), STARTED).is_empty(),
+        "the app took it once the turn had it"
+    );
+    let after = told_by_the_app_on_its_next_turn(&root(&runner), &app, STARTED);
+    assert!(!after.contains("Check your build."), "{after:?}");
 }

@@ -70,6 +70,7 @@ mod connection;
 pub mod renewal;
 mod signedin;
 
+pub use connection::scoped_token;
 pub use connection::{
     TokenConnection, file_variable_for, host_key, is_connection_variable, variable_for,
 };

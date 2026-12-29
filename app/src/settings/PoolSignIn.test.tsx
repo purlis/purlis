@@ -284,7 +284,7 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
 
   it("keeps the sign-in when the runner's profiles are asked again meanwhile", async () => {
     const opened = await strip();
-    expect(screen.queryByRole("button", { name: "Ask again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check sign-ins again" })).toBeNull();
 
     await askProfiles("builds");
 
@@ -380,6 +380,23 @@ describe("Signing a profile in on a pool's runner (#4042)", () => {
     expect(calls("pool_sign_in_type")).toEqual([{ flow: 7, text: "1\r" }]);
     await userEvent.click(within(opened).getByRole("button", { name: "Cancel" }));
     expect(calls("pool_sign_in_cancel")).toEqual([{ flow: 7 }]);
+  });
+
+  it("hands a sign-in whose terminal said success to the core when Settings closes, not cancelling it (#10170)", async () => {
+    const opened = await strip();
+    says({ at: "could-not-follow", said: "Choose your sign-in method: [1] [2]" });
+    const terminal = await within(opened).findByRole("group", {
+      name: "The runner's terminal on builds",
+    });
+    await waitFor(() => expect(calls("pool_sign_in_start")).toHaveLength(2));
+    says({ at: "printed", text: "Login successful. Press Enter to continue" });
+    expect(await within(terminal).findByText(/Login successful/)).toBeVisible();
+
+    // Settings closes before the core said Signed in: the view goes, the sign-in does not.
+    cleanup();
+
+    expect(calls("pool_sign_in_leave")).toEqual([{ flow: 7 }]);
+    expect(calls("pool_sign_in_cancel")).toEqual([]);
   });
 
   it("passes what is typed on one call at a time, in order (#4123)", async () => {

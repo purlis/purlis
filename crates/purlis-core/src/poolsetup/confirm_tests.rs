@@ -75,12 +75,12 @@ fn the_key_is_confirmed_by_a_paste_unless_this_setup_made_it() {
 /// **A key made in one setup confirms nothing in the next** (#4495): starting a new setup
 /// forgets it, as it forgets the rest this setup chose.
 #[test]
-fn starting_over_forgets_the_key_this_setup_made() {
+fn a_new_setup_forgets_the_key_the_last_one_made() {
     let config = tempfile::tempdir().unwrap();
     choose_cluster(config.path(), "team").unwrap();
     made_on(config.path(), "team", CLUSTER, &a_key(3));
     assert!(made_here(config.path(), "team", &a_pin(&a_key(3), CLUSTER)));
-    start_over(config.path()).unwrap();
+    start_adding(config.path()).unwrap();
     assert!(!made_here(
         config.path(),
         "team",

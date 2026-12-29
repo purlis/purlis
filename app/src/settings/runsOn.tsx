@@ -7,6 +7,7 @@ import { startAddingAPool } from "../pools";
 import { Button } from "../ui/button/Button";
 import { Choice } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
+import { tellWritten } from "./written";
 
 /** The value the radio gives this machine: no pool's name is empty. */
 const HERE = "";
@@ -128,7 +129,7 @@ export function projectRunsOnSetting(plane: PlaneId): LiveSetting {
   return {
     id,
     label: "Chats run on",
-    help: "A chat running now stays where it runs. The next chat follows this.",
+    help: "A change here reaches a chat from its next start. A chat running now stays where it runs.",
     writes: "this machine",
     useControl: function useProjectRunsOn() {
       const [now, setNow] = useState<ProjectChatsRunOn>();
@@ -154,8 +155,13 @@ export function projectRunsOnSetting(plane: PlaneId): LiveSetting {
         void commands
           .setProjectChatsRunOn(plane, to === HERE ? null : to)
           .then((said) => {
-            if (said.status === "ok") setNow(said.data);
-            else setError([said.error]);
+            if (said.status !== "ok") {
+              setError([said.error]);
+              return;
+            }
+            setNow(said.data);
+            // A chat takes it at its start: Back's chat may offer to restart (`written.ts`).
+            tellWritten();
           })
           .catch((err: unknown) => setError([String(err)]))
           .finally(() => setSetting(false));

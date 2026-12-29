@@ -9,7 +9,13 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { Said } from "./actions";
 import { ActionResultNotice } from "./ActionResultNotice";
 import type { MachineProfileRow, PlaneSaving, PoolSetupStep } from "./bindings";
-import { PLACED_CONTROLS, goToPlaced, type PlacedControl } from "./placedControls";
+import {
+  PLACED_CONTROLS,
+  goToPlaced,
+  goToPlacedSays,
+  placedWaysIn,
+  type PlacedControl,
+} from "./placedControls";
 import { WATCH } from "./projectPolicy.fixture";
 import { SETTLE_MS } from "./noticeSettle";
 import { SignInsStep } from "./poolsetup/SignInsStep";
@@ -23,13 +29,8 @@ import { boxReached, useAskedVault } from "./vaultBoxAsk";
 import { forgetEntering, enterSettings, PATIENCE, useEnteringFocus } from "./settings/entering";
 import { Button } from "./ui/button/Button";
 import type { LiveSetting, SettingsGroup } from "./settings/groups";
-import {
-  linkToGroup,
-  SETTINGS_LINK,
-  settingsPlace,
-  type SettingsLink,
-  type SettingsLinkAsk,
-} from "./settings/links";
+import { linkToGroup, settingsPlace, type SettingsLink } from "./settings/links";
+import { hearSettingsShown } from "./settings/show";
 import { NEW_KEY_TOO_SOON, POLICY, policyGroup } from "./settings/policy";
 import { POOLS, poolsGroup } from "./settings/pools";
 import { profilesGroup } from "./settings/profiles";
@@ -82,18 +83,40 @@ function Result({ words, project = PLANE }: { words: string; project?: string })
 function SettingAt({ group, id }: { group: SettingsGroup; id: string }) {
   const setting = group.settings.find((one) => one.id === id) as LiveSetting;
   const { control } = setting.useControl();
-  return <Row id={id}>{control({ id: "row", labelledBy: "row-label" })}</Row>;
+  return (
+    <Row id={id} page={group.label}>
+      {control({ id: "row", labelledBy: "row-label" })}
+    </Row>
+  );
 }
 
-/** A setting's row in a Settings tab at You, which lands the keyboard a link asks for. */
-function Row({ id, at = YOU, children }: { id: string; at?: string; children: ReactNode }) {
+/** A setting's row in Settings at You, which lands the keyboard a link asks for. */
+function Row({
+  id,
+  at = YOU,
+  page,
+  children,
+}: {
+  id: string;
+  at?: string;
+  /** The group's page the row stands on, under its heading, as Settings draws it. */
+  page?: string;
+  children: ReactNode;
+}) {
   const holder = useRef<HTMLDivElement>(null);
   useEnteringFocus(at, holder);
   return (
     <div ref={holder}>
-      <div data-setting={id}>
-        <div className="ui-setting-control">{children}</div>
-      </div>
+      <section className="ui-setting-page" aria-labelledby={`${id}-page`}>
+        {page !== undefined && (
+          <h2 id={`${id}-page`} tabIndex={-1}>
+            {page}
+          </h2>
+        )}
+        <div data-setting={id}>
+          <div className="ui-setting-control">{children}</div>
+        </div>
+      </section>
     </div>
   );
 }
@@ -169,7 +192,7 @@ describe("each window message that names a control links to it focused", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Resolve" })).toHaveFocus());
   });
 
-  it("Update the pin: opens Settings › You › Profiles with the keyboard on the profile's Update the pin", async () => {
+  it("Update the pin: opens Settings › You › Profiles with the keyboard on its heading, since profiles widen reach (#10000)", async () => {
     const profile = (name: string): MachineProfileRow => ({
       name,
       kind: "claude",
@@ -199,9 +222,14 @@ describe("each window message that names a control links to it focused", () => {
 
     await go("Update the pin");
 
+    // A link never puts a control that widens what chats may reach under the next key press
+    // (spec #9987 story 16): the keyboard is on the group's heading, the button in view.
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Update the pin of work to 3.0.0" })).toHaveFocus(),
+      expect(document.activeElement?.closest(".ui-setting-page")).toContainElement(
+        screen.getByRole("button", { name: "Update the pin of work to 3.0.0" }),
+      ),
     );
+    expect(document.activeElement?.tagName).toBe("H2");
   });
 
   it("Accept the folders: opens the Skill studio's Needs you at the project's folders, with the keyboard on Accept the folders", async () => {
@@ -291,8 +319,9 @@ describe("each window message that names a control links to it focused", () => {
       return null;
     });
     // The project's window follows a link a tab asks for (`PlaneView`).
-    const heard = (event: Event) => follow((event as CustomEvent<SettingsLinkAsk>).detail.link);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const heard = hearSettingsShown((at) => {
+      if (at.link !== undefined) follow(at.link);
+    });
     try {
       render(
         <>
@@ -301,7 +330,9 @@ describe("each window message that names a control links to it focused", () => {
         </>,
       );
       await userEvent.click(await screen.findByRole("button", { name: "See what this does" }));
-      await screen.findByRole("button", { name: "Remove pool tests" });
+      // Another pool is the one shown, at its Overview: the link shows this one's Settings.
+      await screen.findByRole("region", { name: "builds" });
+      expect(screen.queryByRole("button", { name: "Remove pool tests" })).toBeNull();
 
       await go("Remove on the pool");
 
@@ -309,7 +340,7 @@ describe("each window message that names a control links to it focused", () => {
         expect(screen.getByRole("button", { name: "Remove pool tests" })).toHaveFocus(),
       );
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
   });
 });
@@ -361,7 +392,7 @@ describe("Make a new key and accept", () => {
 
 describe("a link whose control never appears", () => {
   it("forgets itself when it lapses, so a later plain way into Settings lands on the group nav", async () => {
-    /** A Settings tab at You: its nav, and a row whose control the link names is never drawn. */
+    /** Settings at You: its nav, and a row whose control the link names is never drawn. */
     function Tab() {
       const holder = useRef<HTMLDivElement>(null);
       useEnteringFocus(YOU, holder);
@@ -468,5 +499,26 @@ describe("a Settings link that names a row's control", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Remove pool tests" })).toHaveFocus(),
     );
+  });
+});
+
+describe("a Doctor row that names several vaults (#9813)", () => {
+  const several =
+    "Open the tab of each of these vaults: 'forge', 'deploy' in the app and press Remove it again.";
+  const one = "Open the tab of vault 'forge' in the app and press Remove it again.";
+
+  it("offers a Go to for each vault it names, saying which", () => {
+    const ways = placedWaysIn(several);
+    expect(ways.map(({ control, about }) => goToPlacedSays(control, about))).toEqual([
+      "Go to Remove it again in 'forge'",
+      "Go to Remove it again in 'deploy'",
+    ]);
+  });
+
+  it("offers one Go to where it names one vault", () => {
+    const ways = placedWaysIn(one);
+    expect(ways.map(({ control, about }) => goToPlacedSays(control, about))).toEqual([
+      "Go to Remove it again",
+    ]);
   });
 });

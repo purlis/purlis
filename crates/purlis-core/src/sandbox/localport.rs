@@ -103,10 +103,13 @@ impl Ports {
         }
     }
 
-    /// Whether `port` is purlis's own: one it listens on now, or a forge sign-in's redirect port,
-    /// which it listens on while a sign-in runs.
+    /// Whether `port` is purlis's own: one it listens on now, a forge sign-in's redirect port,
+    /// which it listens on while a sign-in runs, or the route's phones come in on, whether or not
+    /// it is on ([`crate::phoneroute`]).
     fn is_own(&self, port: u16) -> bool {
-        self.own.contains(&port) || crate::forge::registration::REDIRECT_PORTS.contains(&port)
+        self.own.contains(&port)
+            || crate::forge::registration::REDIRECT_PORTS.contains(&port)
+            || crate::phoneroute::is_its_port(port)
     }
 
     /// `ports`, less each that is purlis's own, each once, in order, and each kept marked as
@@ -229,6 +232,19 @@ pub fn bind_loopback() -> std::io::Result<TcpListener> {
     ))
 }
 
+/// **`listener`, bound by the session host before this one, is purlis's own here too** (#10269),
+/// until [`release`]: judged and marked as one bound here is. Refused where it does not listen
+/// on the loopback interface, or a chat here was given its port.
+pub fn take_over(listener: &TcpListener) -> std::io::Result<()> {
+    let at = listener.local_addr()?;
+    if !at.ip().is_loopback() || !ports().claim(at.port()) {
+        return Err(std::io::Error::other(
+            "a listener the last session host left is not one a chat's proxy may answer on",
+        ));
+    }
+    Ok(())
+}
+
 /// **`held` are ports a listener of purlis's in another process holds** (#1999): the session
 /// host's proxy for a chat. Marked purlis's own here too, so no chat here is allowed one,
 /// unless a chat here was given one, which is refused: judged and marked in one hold of the
@@ -242,15 +258,18 @@ pub fn hold_elsewhere(held: &[u16]) -> bool {
     true
 }
 
-/// **Every port purlis listens on now**, and the forge sign-in's redirect ports: what a chat
-/// whose project turns `ports` off is still denied as it starts (the Q308 follow-up, item 5).
+/// **Every port purlis listens on now**, the forge sign-in's redirect ports
+/// and the port of the route phones come in on: what a chat whose project turns `ports` off is
+/// still denied as it starts (the Q308 follow-up, item 5).
 pub fn own_now() -> Vec<u16> {
+    let route = crate::phoneroute::its_ports();
     let ports = ports();
     ports
         .own
         .iter()
         .copied()
         .chain(crate::forge::registration::REDIRECT_PORTS.iter().copied())
+        .chain(route)
         .collect::<BTreeSet<u16>>()
         .into_iter()
         .collect()

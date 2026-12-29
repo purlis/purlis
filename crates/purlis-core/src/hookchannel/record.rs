@@ -106,6 +106,94 @@ impl purlis_host::Record for EventLog {
         .map_err(|why| why.to_string())
     }
 
+    /// **What a paired phone did** (#9758, ADR 0136 §6): the phone's device id, as its keys proved
+    /// it, and, for an action, its id, its kind, the id of what it names, what it chose and the
+    /// class of what it came to. A chat it started that the host cannot name is said to be
+    /// `unnamed`, never guessed at. Never a word the phone sent, nor a pairing's code or number. The
+    /// person is this machine's own.
+    fn phone(&self, event: &purlis_host::PhoneEvent<'_>) -> Result<(), String> {
+        use purlis_host::PhoneEvent;
+        let (kind, body) = match event {
+            PhoneEvent::Paired { device } => (
+                "phone.paired",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::Linked { device } => (
+                "phone.linked",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::Watched { device, chat, run } => (
+                "phone.watched",
+                serde_json::json!({"by": "person", "device": device, "on": chat, "run": run}),
+            ),
+            PhoneEvent::Followed { device, chat, run } => (
+                "phone.followed",
+                serde_json::json!({"by": "person", "device": device, "on": chat, "run": run}),
+            ),
+            PhoneEvent::Removed { device, by } => (
+                "phone.removed",
+                serde_json::json!({"by": "person", "device": device, "removed_by": by.word()}),
+            ),
+            PhoneEvent::Did {
+                device,
+                action,
+                act,
+                on,
+                unnamed,
+                choice,
+                outcome,
+                unwritten,
+            } => (
+                "phone.acted",
+                serde_json::json!({
+                    "by": "person",
+                    "device": device,
+                    "action": action,
+                    "act": act,
+                    "on": on,
+                    "unnamed": unnamed,
+                    "choice": choice.map(purlis_host::Choice::word),
+                    "came_to": outcome.class(),
+                    "unwritten": unwritten,
+                }),
+            ),
+            PhoneEvent::Refused {
+                device,
+                why,
+                unwritten,
+            } => (
+                "phone.refused",
+                serde_json::json!({
+                    "by": "person",
+                    "device": device,
+                    "why": why.word(),
+                    "unwritten": unwritten,
+                }),
+            ),
+            PhoneEvent::KeySettled { device, used } => (
+                "phone.key_settled",
+                serde_json::json!({"by": "person", "device": device, "used": used}),
+            ),
+            PhoneEvent::KeyPastItsDay { device } => (
+                "phone.key_past_its_day",
+                serde_json::json!({"by": "purlis", "device": device}),
+            ),
+            PhoneEvent::KeyWaitOver { device } => (
+                "phone.key_wait_over",
+                serde_json::json!({"by": "purlis", "device": device}),
+            ),
+            PhoneEvent::NotPaired { why, tried } => (
+                "phone.not_paired",
+                serde_json::json!({"why": why.word(), "tried": tried}),
+            ),
+        };
+        self.write(Entry::Phone {
+            kind: kind.to_owned(),
+            body,
+        })
+        .map_err(|why| why.to_string())
+    }
+
     fn ended(&self, ended: &purlis_host::Ended<'_>) {
         let Some(log) = self.recorder() else { return };
         let (root, number) = (ended.project_path, ended.number);
@@ -122,7 +210,12 @@ impl purlis_host::Record for EventLog {
             session::Exit::Code(code) => crate::session::Exit::Code(*code),
             session::Exit::Signal(signal) => crate::session::Exit::Signal(signal.clone()),
         };
-        let (state, cause) = how_its_run_ended(ended.stopped.and_then(stop_by), &exit);
+        let session_ended = log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .session_is_over(root, number);
+        let by = ended.stopped.and_then(stop_by);
+        let (state, cause) = how_its_run_ended_after(by, &exit, session_ended);
         its_run_ends(&log, root, number, state, cause);
         if ended.watched || ended.stopped.is_some() {
             return;
@@ -163,9 +256,10 @@ impl purlis_host::Record for EventLog {
 
 /// What chat `number` of the project at `root` spooled, beside its project's hook socket, is
 /// recorded in `log`.
-fn what_it_spooled_is_recorded(log: &Mutex<Recorder>, root: &Path, number: u32) {
+pub(super) fn what_it_spooled_is_recorded(log: &Mutex<Recorder>, root: &Path, number: u32) {
     let socket = socket_for(Some(root)).socket;
-    drain_while_running(&crate::hookwire::spool::dir_for(&socket), root, log, number);
+    let dir = crate::hookwire::spool::dir_for(&socket);
+    drain_while_running(&dir, root, log, number, &|_| {});
 }
 
 /// The host's own act that ended a program, as a run's end names it (ADR 0076 §2).
@@ -185,18 +279,35 @@ fn stop_by(stopped: purlis_host::Stopped) -> Option<StopBy> {
 /// code says; otherwise code 0 is `completed` and anything else, a signal included, `failed`,
 /// for `exited`.
 pub fn how_its_run_ended(by: Option<StopBy>, exit: &crate::session::Exit) -> (RunState, Cause) {
+    how_its_run_ended_after(by, exit, false)
+}
+
+/// [`how_its_run_ended`], knowing whether its session said first that it was over for good
+/// (`session_ended`). **One whose code is lost**, as a program's is that ran on past the host that
+/// started it (#10269), is `completed` only where it did, by what is known here or by the exit
+/// itself ([`crate::session::Exit::after_its_session`]), and `failed` otherwise (V27b).
+fn how_its_run_ended_after(
+    by: Option<StopBy>,
+    exit: &crate::session::Exit,
+    session_ended: bool,
+) -> (RunState, Cause) {
     if let Some(by) = by {
         return (RunState::Stopped, Cause::Stop(by));
     }
     let exit = match exit {
+        lost if lost.not_known() => Exit::Lost {
+            session_ended: session_ended || lost.after_its_session(),
+        },
         crate::session::Exit::Code(code) => i32::try_from(*code).map_or(Exit::Signal, Exit::Code),
         // A signal leaves no code behind, and it is not a clean end.
         crate::session::Exit::Signal(_) => Exit::Signal,
     };
-    let state = if exit == Exit::Code(0) {
-        RunState::Completed
-    } else {
-        RunState::Failed
+    let state = match exit {
+        Exit::Code(0)
+        | Exit::Lost {
+            session_ended: true,
+        } => RunState::Completed,
+        Exit::Code(_) | Exit::Signal | Exit::Lost { .. } => RunState::Failed,
     };
     (state, Cause::Exited(exit))
 }

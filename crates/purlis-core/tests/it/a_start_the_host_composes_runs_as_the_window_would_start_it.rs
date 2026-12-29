@@ -26,9 +26,14 @@ struct Project {
 
 impl Project {
     fn on(kind: &str) -> Project {
+        Project::with_programs_in(kind, tempfile::tempdir().unwrap())
+    }
+
+    /// [`Project::on`], with its programs and what purlis ships in `bin`.
+    fn with_programs_in(kind: &str, bin: tempfile::TempDir) -> Project {
         let project = Project {
             dir: tempfile::tempdir().unwrap(),
-            bin: tempfile::tempdir().unwrap(),
+            bin,
         };
         let root = project.root();
         fs::write(root.join("charter.toml"), "").unwrap();
@@ -78,6 +83,7 @@ impl Project {
             // Claude Code chat's on macOS, which denies each held name under every spelling,
             // passes that length on a runner.
             chat_settings: Some(self.bin.path().join("chat-settings")),
+            read_here: Some(self.bin.path().join("read-here")),
         }
     }
 
@@ -622,6 +628,182 @@ fn a_sandboxed_composed_start_runs_in_the_confinement_the_host_started_for_it() 
     );
 }
 
+/// #10542: the host records what is in a sandboxed chat's folders before its program starts, so the
+/// look at a turn's end tells what appeared since, and nothing that was there.
+#[test]
+fn a_sandboxed_composed_start_records_its_folders_for_the_look_at_a_turns_end() {
+    purlis_core::unsteered!();
+    use purlis_core::sandbox::arrived;
+    const CHAT: &str = "01J9CHAT0000000000000000AR";
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+    fs::write(project.root().join(".envrc"), "there at the start\n").unwrap();
+
+    composed_starting(
+        &project,
+        &asking(|start| start.program = Some(CHAT.into())),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+    arrived::looks::recorded(CHAT);
+    // Past a file timestamp's coarser clock.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(project.root().join(".mcp.json"), "{}\n").unwrap();
+
+    let looked = arrived::look(project.root(), CHAT, None)
+        .expect("a look")
+        .expect("the start's record");
+    let named = |name: &str| looked.new.iter().any(|path| path.ends_with(name));
+    assert!(named("/.mcp.json"), "{looked:?}");
+    assert!(!named("/.envrc"), "{looked:?}");
+}
+
+/// #10542: a link that leads into cargo's folders, or into a persona's `mise/`, is told of a chat
+/// the host composed as it is of the desktop's own. In a child, with a data home of its own, where
+/// those folders are.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_into_cargos_folders_or_mises_is_found_after_a_host_composed_start() {
+    purlis_core::unsteered!();
+    use purlis_core::sandbox::arrived;
+    const CHAT: &str = "01J9CHAT0000000000000000AS";
+    const IN_THE_CHILD: &str = "A_LINK_IS_FOUND_IN_THE_CHILD";
+    if std::env::var_os(IN_THE_CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        purlis_core::testrun::rerun(
+            &[
+                "a_start_the_host_composes_runs_as_the_window_would_start_it::\
+               a_link_into_cargos_folders_or_mises_is_found_after_a_host_composed_start",
+            ],
+            &[
+                (IN_THE_CHILD, "1".as_ref()),
+                ("HOME", home.path().as_os_str()),
+                ("XDG_DATA_HOME", home.path().join("data").as_os_str()),
+            ],
+        );
+        return;
+    }
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+    let ready = a_sandboxed_opencode_start(&project);
+    let unpacked = ready
+        .sandbox
+        .as_ref()
+        .expect("a sandbox")
+        .arrived_watch(Some(project.root()), &purlis_core::sandbox::Machine::this())
+        .unpacked;
+    composed_starting(
+        &project,
+        &asking(|start| start.program = Some(CHAT.into())),
+        ready,
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+    arrived::looks::recorded(CHAT);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    for (link, folder) in [("a-crate", "cargo/registry/src"), ("a-tool", "mise")] {
+        let folder = unpacked
+            .iter()
+            .find(|one| one.ends_with(folder))
+            .unwrap_or_else(|| panic!("{folder} is none of {unpacked:?}"));
+        fs::create_dir_all(folder.join("one")).unwrap();
+        std::os::unix::fs::symlink(folder.join("one"), project.root().join(link)).unwrap();
+    }
+
+    let mut told = Vec::new();
+    arrived::relayed::look_and_tell(
+        project.root(),
+        "01J9PRJCT00000000000000000",
+        CHAT,
+        true,
+        &mut |body| {
+            told.push(body);
+            Ok(())
+        },
+    )
+    .expect("a look");
+    let told = serde_json::to_string(&told).unwrap();
+    assert!(told.contains("/a-crate\""), "{told}");
+    assert!(told.contains("/a-tool\""), "{told}");
+}
+
+/// #9961: a sandboxed start the host composes is given its own read-here folder, in the kit's
+/// spool, as a start the window composes is (`chats/tests.rs` in the app, the same helper): the
+/// folder is there, its line names it, and its sandbox lets it write that folder. Not where its
+/// hooks do not report on the project's own socket, whose host alone keeps the key a line is
+/// checked under.
+#[cfg(unix)]
+#[test]
+fn a_sandboxed_composed_start_is_given_its_own_read_here_folder_and_the_grant_for_it() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let key = session::PromptKey::mint().expect("a key");
+    let started = |socket: &Path| {
+        let host = Host {
+            tmp: Some(tempfile::tempdir().unwrap()),
+            ..Host::default()
+        };
+        hoststart::compose_ready(
+            &Starting {
+                root: project.root(),
+                number: 3,
+                start: &asking(|_| {}),
+                reporting: Some(&session::Reporting {
+                    socket: socket.display().to_string(),
+                    token: "token-3".into(),
+                }),
+                started_by: "remote-link",
+                prompt_key: Some(&key),
+            },
+            a_sandboxed_opencode_start(&project),
+            &project.kit(),
+            &host,
+        )
+        .expect("composed")
+    };
+
+    let launch = started(&project.root().join(".purlis/app/hooks.sock"));
+    let folder = set(&launch, purlis_core::hookwire::READ_HERE_ENV).expect("its folder");
+    assert!(Path::new(&folder).is_dir(), "{folder}");
+    assert!(
+        Path::new(&folder).starts_with(project.bin.path().join("read-here")),
+        "{folder}"
+    );
+    let name = Path::new(&folder).file_name().unwrap().to_string_lossy();
+    let id = ulid::Ulid::from_string("01J9CHAT000000000000000000").expect("an id");
+    assert!(
+        name.starts_with(&format!("{:039}.", u128::from(id))),
+        "{name}"
+    );
+    assert!(
+        words(&launch).iter().any(|word| word.lines().any(|rule| {
+            rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)
+        })),
+        "its profile opens that folder"
+    );
+
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &project.root().join(".purlis/app/spool"),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
+
+    let elsewhere = started(Path::new("/tmp/purlis-sockets/abc/hooks.sock"));
+    assert_eq!(set(&elsewhere, purlis_core::hookwire::READ_HERE_ENV), None);
+}
+
 /// R-227, Q238: a start the host composes reads no level of the person's, so its start event
 /// never says the person set it, even where their confirmed level is the one it runs at: the
 /// default floor is purlis's.
@@ -923,6 +1105,7 @@ fn a_start_that_names_a_branch_folder_runs_in_it_on_its_branch() {
             name: None,
             email: None,
             origin: None,
+            base: None,
         });
     });
     let host = Host {
@@ -1019,7 +1202,61 @@ fn a_runner_chat_whose_host_opens_forge_streams_is_wired_to_doors_held_with_its_
     assert_eq!(forge.hosts, ["github.com"]);
     assert!(forge.door.is_loopback());
     assert!(!forge.handoff.is_empty());
-    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
+    its_doors_and_its_wiring_are_held_with_it(&project, &host);
+}
+
+/// Its wiring too since #10465: it is in the project for as long as the host holds it.
+#[cfg(unix)]
+fn its_doors_and_its_wiring_are_held_with_it(project: &Project, host: &Host) {
+    let wired = || {
+        std::fs::read_dir(purlis_core::forgewire::wire_folder(project.root()))
+            .map_or(0, Iterator::count)
+    };
+    assert_eq!(host.held.borrow().len(), 2, "its doors and its wiring");
+    if cfg!(feature = "forge-wiring") {
+        assert_eq!(wired(), 1);
+    }
+    host.held.borrow_mut().clear();
+    assert_eq!(wired(), 0);
+}
+
+/// **#10019: a runner chat wired to its doors starts with the route its host's git reads**: the
+/// host runs the chat's `purlis worktree update` only through the route it reads from the
+/// environment the chat started with (#9923), so a chat started without it has every update
+/// refused as having no route.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_runner_chat_wired_to_its_doors_starts_with_the_route_its_hosts_git_reads() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let opens: purlis_session_protocol::forge::Opens = std::sync::Arc::new(|_| {
+        let (near, _far) = std::os::unix::net::UnixStream::pair()?;
+        Ok(near)
+    });
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        opens: Some(opens),
+        ..Host::default()
+    };
+
+    let launch = composed_starting(
+        &project,
+        &on_a_runner_with_its_forge_route(),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+
+    let route = purlis_core::forgewire::this_chats_git_route(
+        &|name: &str| set(&launch, name),
+        Path::new("/usr/local/bin/purlis"),
+    );
+    assert!(
+        matches!(route, Some(Ok(_))),
+        "{route:?} in {:?}",
+        launch.set
+    );
 }
 
 /// #2636: the line a sandboxed Claude Code start is composed with is read as Claude Code's own
@@ -1440,7 +1677,7 @@ fn a_probe_runs_its_script_in_its_profiles_sandbox_wired_to_doors_held_with_its_
         .clone()
         .expect("its proxy hands its forge hosts to its doors");
     assert_eq!(forge.hosts, ["github.com"]);
-    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
+    its_doors_and_its_wiring_are_held_with_it(&project, &host);
     assert!(
         host.armed.borrow().is_none() && host.not_there.borrow().is_none(),
         "no skills are armed or missed"
@@ -1837,6 +2074,120 @@ fn a_probe_by_a_launch_of_its_own_is_refused() {
     assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
 }
 
+/// Set on the run of a test that has a config home of its own.
+#[cfg(unix)]
+const ITS_OWN_CONFIG: &str = "STARTS_FORGET_FORGE_TOKENS_HOME";
+
+/// Whether this is the run of `test` that has a config home of its own; where it is not, that run
+/// is made here.
+#[cfg(unix)]
+fn has_a_config_home_of_its_own(test: &str) -> bool {
+    if std::env::var_os(ITS_OWN_CONFIG).is_some() {
+        return true;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let test = format!("a_start_the_host_composes_runs_as_the_window_would_start_it::{test}");
+    purlis_core::testrun::rerun_steered(
+        &[&test],
+        &[
+            (purlis_core::machine::HOME_VAR, home.path().as_os_str()),
+            (ITS_OWN_CONFIG, home.path().as_os_str()),
+        ],
+    );
+    false
+}
+
+/// How many forge tokens this machine still holds of the one it is given, after `starts`.
+#[cfg(unix)]
+fn forge_tokens_left_after(
+    starts: impl FnOnce() -> Result<purlis_core::session::Spec, String>,
+) -> usize {
+    use purlis_core::forge::hostroute::credential::{self, Given, HostRepo, Token};
+
+    let config = purlis_core::machine::config_root().unwrap();
+    fs::create_dir_all(&config).unwrap();
+    // What the last such start left, after which the machine takes no token.
+    let _ = fs::remove_file(credential::path(&config).with_file_name(credential::RAN_UNHELD));
+    let given = Given {
+        project: "01JGFJJZ000000000000000000".to_owned(),
+        kind: "github".to_owned(),
+        host: "github.com".to_owned(),
+        // Of a fine-grained token's shape, and worth nothing.
+        token: Token::new(format!("{}{}", "github_pat_", "a".repeat(82))),
+        repos: vec![HostRepo {
+            path: "acme/app".to_owned(),
+            repo_id: 7,
+            default_branch: "main".to_owned(),
+            node_id: None,
+        }],
+    };
+    credential::set(&config, given).unwrap();
+    starts().expect("it starts");
+    credential::status(&config).unwrap().len()
+}
+
+/// #10267: a program that could read this machine's forge tokens starts after they are gone.
+#[cfg(unix)]
+#[test]
+fn a_launch_by_its_words_outside_the_sandbox_forgets_the_machines_forge_tokens() {
+    purlis_core::unsteered!();
+    if !has_a_config_home_of_its_own(
+        "a_launch_by_its_words_outside_the_sandbox_forgets_the_machines_forge_tokens",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let left_after = |kind, args: &[&str]| {
+        let mut start = asking(|start| start.launch = Some(a_shells_launch(args)));
+        start.kind = kind;
+        forge_tokens_left_after(|| {
+            hoststart::spec(
+                &Starting {
+                    root: root.path(),
+                    number: 3,
+                    start: &start,
+                    reporting: None,
+                    started_by: "terminal",
+                    prompt_key: None,
+                },
+                purlis_core::engine::Size::MIN,
+                &Kit::default(),
+                &Host::default(),
+            )
+        })
+    };
+
+    // The person's own terminal, which they open.
+    assert_eq!(left_after(ProgramKind::Shell, &["-l"]), 1);
+    assert_eq!(left_after(ProgramKind::Harness, &["-l"]), 0);
+    assert_eq!(
+        left_after(
+            ProgramKind::Harness,
+            &[purlis_linux_sandbox::COMMAND, "--", "claude"]
+        ),
+        0,
+        "another program's word that it is purlis's sandbox is not taken"
+    );
+}
+
+/// #10267: as a launch by its words does.
+#[cfg(unix)]
+#[test]
+fn a_start_the_host_composes_outside_the_sandbox_forgets_the_machines_forge_tokens() {
+    purlis_core::unsteered!();
+    if !has_a_config_home_of_its_own(
+        "a_start_the_host_composes_outside_the_sandbox_forgets_the_machines_forge_tokens",
+    ) {
+        return;
+    }
+    let project = Project::on("claude");
+    let start = asking(|start| start.without_sandbox = true);
+
+    let left = forge_tokens_left_after(|| spec_of(&project, &start, &Host::default()));
+
+    assert_eq!(left, 0);
+}
+
 /// The window's own launch of `/bin/sh` with `args`, and nothing else.
 fn a_shells_launch(args: &[&str]) -> Launch {
     Launch {
@@ -1875,4 +2226,175 @@ fn spec_of(
         &project.kit(),
         host,
     )
+}
+
+/// A native host (#10270): a Linux machine whose `PATH` is `bin` and whose data home is `data`.
+#[cfg(target_os = "linux")]
+struct NativeHost {
+    host: Host,
+    machine: purlis_core::sandbox::Machine,
+    base: tempfile::TempDir,
+}
+
+#[cfg(target_os = "linux")]
+impl Beside for NativeHost {
+    fn confine(&self, plan: &ConfinePlan) -> Result<Confined, String> {
+        self.host.confine(plan)
+    }
+
+    fn record(&self, entry: serde_json::Value) -> Result<(), String> {
+        self.host.record(entry)
+    }
+
+    fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
+        Some(self.machine.clone())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl NativeHost {
+    fn new() -> NativeHost {
+        // Outside every temp folder, as a machine's programs are: a chat in the full sandbox
+        // writes those, and is handed no mise from one.
+        let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let at = |name: &str| {
+            let dir = base.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            dir.canonicalize().unwrap()
+        };
+        let (bin, data, home) = (at("bin"), at("data"), at("home"));
+        // What a umask may leave its group is not a folder a mise is taken from.
+        fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        NativeHost {
+            machine: purlis_core::sandbox::Machine {
+                env: purlis_core::secrets::Env::of(&[
+                    ("PATH", &bin.display().to_string()),
+                    (purlis_core::datahome::HOME_VAR, &data.display().to_string()),
+                ]),
+                home: Some(home),
+                os: purlis_core::sandbox::Os::Linux,
+            },
+            host: Host {
+                tmp: Some(tempfile::tempdir().unwrap()),
+                ..Host::default()
+            },
+            base,
+        }
+    }
+
+    /// A project whose programs are outside every temp folder: a chat in the full sandbox writes
+    /// those, and purlis starts none whose own program it could write.
+    fn project() -> Project {
+        let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        Project::with_programs_in("codex", bin)
+    }
+
+    fn has_mise(&self) {
+        stand_in::program(&self.base.path().join("bin"), "mise", "#!/bin/sh\n");
+    }
+
+    /// A chat in the full sandbox, with Package registries on, composed on this host.
+    fn starts_a_chat(&self, project: &Project, beside: &dyn Beside) -> Launch {
+        fs::write(
+            project.root().join("charter.toml"),
+            "[sandbox]\nmode = \"on\"\negress = [\"model-providers\", \"toolchains\"]\n",
+        )
+        .unwrap();
+        let decided = purlis_core::sandbox::decide(
+            purlis_core::harness::Harness::Opencode,
+            project.root(),
+            &self.machine,
+            &|_| true,
+            None,
+            None,
+        )
+        .expect("decided")
+        .expect("a sandbox in force");
+        let purlis_core::sandbox::Decided::Sandboxed(mut applied) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        applied.wrap_with(project.kit().binary.unwrap());
+        let ready = purlis_core::start::Ready {
+            sandbox: Some(*applied),
+            ..a_sandboxed_opencode_start(project)
+        };
+        composed_from(project, ready, beside).expect("composed")
+    }
+}
+
+/// Where on the chat's `PATH` the first folder holding the program `name` is.
+#[cfg(target_os = "linux")]
+fn on_its_path(launch: &Launch, name: &str) -> std::path::PathBuf {
+    std::env::split_paths(&set(launch, "PATH").expect("a PATH"))
+        .find(|dir| dir.join(name).is_file())
+        .unwrap_or_else(|| panic!("no {name} on {:?}", set(launch, "PATH")))
+}
+
+/// #10270: a composed chat on a native host finds its project's declared tools before the
+/// machine's own, and is pointed at the project's own folder for what is installed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_on_a_native_host_finds_its_projects_declared_tools_before_the_machines() {
+    purlis_core::unsteered!();
+    let project = NativeHost::project();
+    let native = NativeHost::new();
+    native.has_mise();
+    fs::write(project.root().join("mise.toml"), "[tools]\nnode = \"24\"\n").unwrap();
+
+    let launch = native.starts_a_chat(&project, &native);
+
+    let homes = native.base.path().join("data/cache-homes");
+    let homes = homes.canonicalize().expect("made before the chat starts");
+    let node = on_its_path(&launch, "node");
+    assert!(node.starts_with(&homes), "{}", node.display());
+    // mise's variables are the stand-in's own, never the whole chat's.
+    assert_eq!(set(&launch, "MISE_DATA_DIR"), None);
+    let node = fs::read_to_string(node.join("node")).unwrap();
+    let data = node
+        .lines()
+        .find_map(|line| line.strip_prefix("MISE_DATA_DIR='"))
+        .and_then(|line| line.strip_suffix('\''))
+        .expect("mise's folder");
+    assert!(Path::new(data).starts_with(&homes), "{data}");
+    let mise = Path::new(data).parent().unwrap().display().to_string();
+    assert!(
+        words(&launch)
+            .join(" ")
+            .contains(&format!("(subpath \"{mise}\")")),
+        "its sandbox lets it write {mise}"
+    );
+}
+
+/// #10270: with nothing declared, and on a runner that is no native host, a chat is started as
+/// it was before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_whose_project_declares_no_tools_or_on_no_native_host_starts_as_before() {
+    purlis_core::unsteered!();
+    let project = NativeHost::project();
+    let native = NativeHost::new();
+    native.has_mise();
+    let before = native.starts_a_chat(&project, &native.host);
+
+    assert_eq!(native.starts_a_chat(&project, &native), before);
+
+    fs::write(project.root().join("mise.toml"), "[tools]\nnode = \"24\"\n").unwrap();
+    assert_eq!(native.starts_a_chat(&project, &native.host), before);
+}
+
+/// #10270: a native host with no mise starts the chat on its own tools, and says so where one is
+/// run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_on_a_native_host_with_no_mise_is_told_and_uses_the_hosts_own_tools() {
+    purlis_core::unsteered!();
+    let project = NativeHost::project();
+    let native = NativeHost::new();
+    fs::write(project.root().join("mise.toml"), "[tools]\nnode = \"24\"\n").unwrap();
+
+    let launch = native.starts_a_chat(&project, &native);
+
+    assert_eq!(set(&launch, "MISE_DATA_DIR"), None);
+    let node = fs::read_to_string(on_its_path(&launch, "node").join("node")).unwrap();
+    assert!(node.contains("no mise"), "{node}");
 }

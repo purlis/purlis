@@ -252,6 +252,7 @@ fn brokered_cut(f: &support::Fixture, branch: &str, base: &str) -> purlis_core::
             unsandboxed: false,
             open: purlis_core::gitbroker::Open::FromAsker,
             roots_git_held: false,
+            confined: false,
             policy: None,
             unreadable: Vec::new(),
             config: None,

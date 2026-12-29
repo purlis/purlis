@@ -37,7 +37,7 @@ import { Button } from "./ui/button/Button";
 import { Notice } from "./Notice";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import type { DevicesShown, PlaneId } from "./bindings";
-import { removePool } from "./pools";
+import { kindOfPool, removePool, usePools } from "./pools";
 import { RemovePool } from "./settings/pools";
 import { HeldRunnerNotice } from "./HeldRunnerNotice";
 import { KeptRunnerNotice } from "./KeptRunnerNotice";
@@ -151,7 +151,7 @@ function DeviceSection({
         : runner?.draining === true && runner.left.length > 0
           ? "An older runner purlis keeps, since it holds work purlis can't bring back"
           : runner?.draining === true
-            ? "An older runner: it keeps its chats until they end, then purlis removes it"
+            ? "An older runner: it keeps its chats until they end, then purlis removes it once nothing is left on it to bring back"
             : undefined,
   ].filter((one) => one !== undefined);
   const more = notOpenSaid(asked);
@@ -166,11 +166,12 @@ function DeviceSection({
           {runner !== undefined && health.removes === true && (
             <Button
               size="sm"
-              aria-label={removing ? `Removing pool ${runner.pool}` : `Remove pool ${runner.pool}`}
-              aria-disabled={removing}
-              onPress={removing ? undefined : () => onRemove(runner.pool)}
+              aria-label={`Remove pool ${runner.pool}`}
+              pending={removing}
+              pendingSays="Removing pool…"
+              onPress={() => onRemove(runner.pool)}
             >
-              {removing ? "Removing…" : "Remove pool"}
+              Remove pool
             </Button>
           )}
         </RowTrail>
@@ -267,6 +268,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
   const { read, asked, disk } = useDevices();
   // The pool a key-changed runner's row asks to remove, the one being removed, and what its
   // removal left (#3533). It asks first, with the Pools settings' own question.
+  const pools = usePools();
   const [asking, setAsking] = useState<string | undefined>();
   const [removing, setRemoving] = useState<string | undefined>();
   const [left, setLeft] = useState<{ pool: string; said: string } | undefined>();
@@ -274,7 +276,8 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
     setAsking(undefined);
     setRemoving(pool);
     setLeft(undefined);
-    void removePool(pool, false, discarding).then((came) => {
+    // What it left is said here, in the Notice under the list, and nowhere else (D-3533-2).
+    void removePool(pool, false, discarding, { saidByCaller: true }).then((came) => {
       setRemoving(undefined);
       const said = came.removed ? came.left : came.why;
       if (said !== undefined) setLeft({ pool, said });
@@ -319,6 +322,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
                 key={`held:${row.key}`}
                 runner={row.runner.runner}
                 pool={row.runner.pool}
+                notCarried={answerOf(asked[row.key])?.not_carried}
                 onDone={() => void rereadDevices()}
               />,
             ]
@@ -366,6 +370,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
       {asking !== undefined && (
         <RemovePool
           name={asking}
+          kind={kindOfPool(pools, asking)}
           onCancel={() => setAsking(undefined)}
           onRemove={(discarding) => remove(asking, discarding)}
         />

@@ -1899,6 +1899,47 @@ fn a_sign_out_in_progress_holds_the_running_runner_until_a_sign_in_there() {
     assert!(read(config.path()).unwrap()[0].signed_out.is_empty());
 }
 
+/// **A profile to sign in again is named until it is signed in or out there** (#10174), and is
+/// read back from the file.
+#[test]
+fn a_profile_to_sign_in_again_is_named_until_it_is_signed_in_or_out() {
+    let config = tempfile::tempdir().unwrap();
+    let runner = answered("01JB0RUNNER0000000000000000");
+    let kept = keep(config.path(), &made(), &runner, &OURS).unwrap();
+    let to_sign_in = |names: &[&str]| {
+        let locked = lock(config.path());
+        let names: Vec<String> = names.iter().map(|&name| name.to_owned()).collect();
+        note_locked(
+            config.path(),
+            kept.name(),
+            |row| row.sign_in_again = names,
+            &locked,
+        )
+        .unwrap();
+    };
+    let left = || read(config.path()).unwrap()[0].sign_in_again.clone();
+
+    to_sign_in(&["work", "spare"]);
+    assert_eq!(left(), ["work", "spare"]);
+    carries_again(config.path(), kept.pool(), "work").unwrap();
+    assert_eq!(left(), ["spare"], "signed in there");
+    hold_every_runner_from_carrying(config.path(), kept.pool(), "spare").unwrap();
+    assert!(left().is_empty(), "signed out there");
+
+    to_sign_in(&["work"]);
+    hold_from_carrying(config.path(), kept.pool(), "work").unwrap();
+    assert!(left().is_empty(), "signed out of the pool");
+
+    to_sign_in(&["work"]);
+    no_sign_in_wanted(config.path(), kept.pool(), "spare").unwrap();
+    assert_eq!(left(), ["work"], "another profile's answer");
+    no_sign_in_wanted(config.path(), kept.pool(), "work").unwrap();
+    assert!(
+        left().is_empty(),
+        "the runner answered that it is signed in"
+    );
+}
+
 /// #4281: the file has no key for a limit that can't change: one typed in changes nothing.
 #[test]
 fn a_fixed_limit_typed_into_the_file_is_read_as_no_limit() {
@@ -2698,4 +2739,120 @@ fn a_pools_runner_is_paired_only_while_this_desktop_is_one_of_its_peers() {
         !pool_runner_paired(config.path(), "first"),
         "out of its peers"
     );
+}
+
+/// #10265: the person sets a pool's price in its settings, changes it and takes it away, and
+/// nothing else of the pool moves.
+#[test]
+fn a_pools_price_is_set_changed_and_taken_away_and_the_rest_of_it_stays() {
+    let config = tempfile::tempdir().unwrap();
+    let set = Set {
+        memory_mib: Some(8192),
+        frames: Some(30),
+        ..Set::default()
+    };
+    record_pool(config.path(), &pool("builds", set)).unwrap();
+    let digest = pools(config.path()).unwrap()[0].definition_digest();
+
+    let price = |amount: &str| Some(Price::new(amount, "EUR").unwrap());
+    for kept in [price("0.40"), price("1.5"), None] {
+        set_pool_price(config.path(), "builds", kept.clone()).unwrap();
+        let read = pools(config.path()).unwrap();
+        assert_eq!(read[0].price(), kept.as_ref());
+        assert_eq!(read[0].set(), set);
+        assert_eq!(read[0].definition_digest(), digest);
+    }
+    assert!(
+        set_pool_price(config.path(), "nowhere", price("1"))
+            .unwrap_err()
+            .to_string()
+            .contains("no Docker pool named nowhere")
+    );
+}
+
+/// #10265: how a pool's browsers are watched over its link is changed in its settings, each part
+/// back to its default where none is given; one out of bounds changes nothing.
+#[test]
+fn a_pools_browser_frames_are_changed_or_reset_and_one_out_of_bounds_changes_nothing() {
+    let config = tempfile::tempdir().unwrap();
+    let set = Set {
+        memory_mib: Some(8192),
+        ..Set::default()
+    };
+    let priced = pool("builds", set).priced(Some(Price::new("3", "USD").unwrap()));
+    record_pool(config.path(), &priced).unwrap();
+    let kept = || {
+        let read = pools(config.path()).unwrap().remove(0);
+        assert_eq!(read.set().memory_mib, Some(8192));
+        assert!(read.price().is_some());
+        (read.set().frames, read.set().width)
+    };
+
+    set_pool_link_frames(config.path(), "builds", Some(30), Some(1920)).unwrap();
+    assert_eq!(kept(), (Some(30), Some(1920)));
+    assert!(set_pool_link_frames(config.path(), "builds", Some(61), None).is_err());
+    assert!(set_pool_link_frames(config.path(), "builds", None, Some(319)).is_err());
+    assert_eq!(kept(), (Some(30), Some(1920)));
+    set_pool_link_frames(config.path(), "builds", None, Some(1920)).unwrap();
+    assert_eq!(kept(), (None, Some(1920)));
+    assert!(set_pool_link_frames(config.path(), "nowhere", None, None).is_err());
+}
+
+/// #10265: a pool on another machine is reached at another address, or by another route, from its
+/// settings. What the person set stays; the Docker context its old address was read from goes
+/// with it. A pool on this machine has no connection to change.
+#[test]
+fn a_pool_is_reached_elsewhere_and_forgets_only_its_old_docker_context() {
+    let config = tempfile::tempdir().unwrap();
+    let set = Set {
+        memory_mib: Some(8192),
+        ..Set::default()
+    };
+    let far = pool("build-box", set)
+        .on_engine(Some(remote().into()))
+        .marked(true)
+        .from_docker_context(Some("lab".to_owned()));
+    record_pool(config.path(), &far).unwrap();
+    record_pool(config.path(), &pool("here", Set::default())).unwrap();
+    let kept = || pools(config.path()).unwrap().remove(0);
+
+    // The same machine: nothing said of it changes.
+    reach_at(
+        config.path(),
+        "build-box",
+        &remote().into(),
+        &remote().into(),
+    )
+    .unwrap();
+    assert!(kept().owned());
+    assert_eq!(kept().docker_context(), Some("lab"));
+
+    let mut moved = remote();
+    moved.route =
+        crate::sshroute::Route::parse("ssh://ci@another-box/var/run/docker.sock").unwrap();
+    let moved_to = || RemoteEngine::from(moved.clone());
+    reach_at(
+        config.path(),
+        "build-box",
+        &remote().into(),
+        &moved.clone().into(),
+    )
+    .unwrap();
+    assert_eq!(kept().remote_engine(), Some(&moved_to()));
+    assert_eq!(kept().docker_context(), None);
+    assert_eq!(kept().set(), set);
+
+    for name in ["here", "nowhere"] {
+        assert!(reach_at(config.path(), name, &remote().into(), &remote().into()).is_err());
+    }
+
+    // Checked while it was reached another way than it is now: what was checked is not kept.
+    let late = reach_at(
+        config.path(),
+        "build-box",
+        &remote().into(),
+        &remote().into(),
+    );
+    assert!(late.is_err(), "a change begun before this one won");
+    assert_eq!(kept().remote_engine(), Some(&moved_to()));
 }

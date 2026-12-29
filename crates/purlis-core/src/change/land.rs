@@ -753,7 +753,7 @@ fn gated(
     let asked = if queued {
         me.backend
             .enqueue_at(&caller, path, &pr, &req.head, &merge_as)
-            .map(|()| MergedAt::Now)
+            .map(|_| MergedAt::Now)
     } else {
         me.backend
             .merge_at(&caller, path, &pr, &req.head, &merge_as)

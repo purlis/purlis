@@ -100,7 +100,9 @@ impl Resumed {
     /// directory, the conversation, the profile, the persona and the holds [`ready`] decided,
     /// and **as having resumed the chat the record is of** (`Identity::resumed_from`, ADR 0066,
     /// #871), by the record's `chat-id`. A record that names no chat id (one written before the
-    /// key) leaves it unset: the chat resumed one it cannot name.
+    /// key) leaves it unset: the chat resumed one it cannot name. **Its lineage root is unknown
+    /// here** (#10640): a session record is a file a chat may write, so only the app, by its own
+    /// records, says which chat wrote it and what lineage that was in.
     pub fn chat(&self, name: &str) -> crate::reopen::Chat {
         crate::reopen::Chat {
             program: self.ready.program.clone(),
@@ -123,6 +125,7 @@ impl Resumed {
             renamed_from: None,
             identity: crate::reopen::Identity {
                 resumed_from: self.record.chat_id.clone(),
+                root: Some(crate::reopen::CarriedRoot::Unknown),
                 ..crate::reopen::Identity::default()
             },
             ..Default::default()

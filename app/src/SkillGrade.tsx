@@ -1125,9 +1125,15 @@ export function RunningGradePage<Step extends RunningStepShown>({
       cancel={{ children: over ? back : "Leave it running" }}
       main={{
         children: "Stop",
+        working: "Stopping the grade…",
         variant: "danger",
-        isDisabled: stopping || over,
+        // Disabled once the grade is over; unavailable, never disabled, while the stop is asked:
+        // the keyboard stays on it, for a refusal.
+        isDisabled: over,
+        "aria-disabled": stopping || undefined,
+        "aria-busy": stopping,
         onPress: () => {
+          if (stopping) return;
           setStopping(true);
           setStopRefused(undefined);
           void commands

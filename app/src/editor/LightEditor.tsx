@@ -17,7 +17,7 @@
  */
 import { EDITOR_HOLDER } from "../keys/contexts";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { MergeView } from "@codemirror/merge";
+import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import { checkGutter, type CheckMark } from "./checkGutter";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import {
@@ -193,6 +193,9 @@ export function LightEditor({
  * **The lines it marks are git's** (ADR 0084 §2): `hunks` is what git reported, and the merge
  * view's own diff runs only inside each hunk, for the words (`hunks.ts`). Unchanged stretches
  * are collapsed to three lines of context.
+ *
+ * **In one column where there is no room for two** (`oneColumn`, the phone layout's, #9763): the
+ * head, with what it replaced drawn above each change, its long lines broken.
  */
 const NO_MARKS: readonly CheckMark[] = [];
 
@@ -203,6 +206,7 @@ export function MergeViewer({
   hunks,
   marks = NO_MARKS,
   label,
+  oneColumn = false,
 }: {
   path: string;
   base: string;
@@ -212,6 +216,8 @@ export function MergeViewer({
   marks?: readonly CheckMark[];
   /** Its accessible name: which file, and against what (#1189). */
   label?: string;
+  /** One column in place of two, for a narrow screen. */
+  oneColumn?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const views = useRef<readonly EditorView[]>([]);
@@ -220,13 +226,35 @@ export function MergeViewer({
     if (!host.current) return;
     const language = new Compartment();
     const changes = changesOf(base, head, hunks);
+    const drawn = {
+      gutter: true,
+      collapseUnchanged: { margin: 3, minSize: 4 },
+      diffConfig: { override: () => changes },
+    };
+    if (oneColumn) {
+      const view = new EditorView({
+        parent: host.current,
+        doc: head,
+        extensions: [
+          checkGutter(marks),
+          reading(language, `${path}, what changed`),
+          EditorView.lineWrapping,
+          unifiedMergeView({ original: base, mergeControls: false, ...drawn }),
+        ],
+      });
+      views.current = [view];
+      const stop = colour(path, language, [view]);
+      return () => {
+        stop();
+        views.current = [];
+        view.destroy();
+      };
+    }
     const merge = new MergeView({
       parent: host.current,
       a: { doc: base, extensions: reading(language, `${path}, before`) },
       b: { doc: head, extensions: [checkGutter(marks), reading(language, `${path}, after`)] },
-      gutter: true,
-      collapseUnchanged: { margin: 3, minSize: 4 },
-      diffConfig: { override: () => changes },
+      ...drawn,
     });
     views.current = [merge.a, merge.b];
     const stop = colour(path, language, [merge.a, merge.b]);
@@ -235,7 +263,7 @@ export function MergeViewer({
       views.current = [];
       merge.destroy();
     };
-  }, [path, base, head, hunks, marks]);
+  }, [path, base, head, hunks, marks, oneColumn]);
   return (
     <>
       <div

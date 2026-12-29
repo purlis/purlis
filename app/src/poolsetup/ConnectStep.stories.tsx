@@ -16,7 +16,7 @@ import type {
   PoolSetupShown,
   PoolSetupStep,
 } from "../bindings";
-import { expectFocusInSight } from "../stories.testkit";
+import { expectFocusInSight, picturedWhole, untilAtWork } from "../stories.testkit";
 import { ConnectStep } from "./ConnectStep";
 import { NOTHING_CHOSEN } from "./PoolStep";
 
@@ -121,6 +121,7 @@ const shown = (step: PoolSetupStep, pool: string | null = null): PoolSetupShown 
 
 const meta = {
   component: ConnectStep,
+  afterEach: picturedWhole,
   args: {
     step: PICK,
     shown: shown(PICK),
@@ -286,6 +287,7 @@ export const CheckingDocker: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "Trust this machine" }));
     await expect(await canvas.findByText(/Checking Docker on build-box/)).toBeVisible();
+    await untilAtWork(() => canvas.getByRole("button", { name: /^Trust this machine/ }));
   },
 };
 
@@ -702,7 +704,8 @@ export const TlsKeyInAVault: Story = {
     await userEvent.click(options);
     const vault = await canvas.findByRole("radio", { name: /In a vault entry/ });
     await expect(vault).toBeChecked();
-    await expect(canvas.getByRole("textbox", { name: "Vault" })).toHaveValue("docker-lab");
+    await expect(canvas.getByRole("button", { name: /Vault entry/ })).toHaveTextContent("TLS_KEY");
+    await expect(canvas.getByText("In vault docker-lab.")).toBeVisible();
     const go = canvas.getByRole("button", { name: "Connect to lab.example.internal" });
     go.focus();
     await expect(go).toHaveFocus();
@@ -1435,7 +1438,7 @@ export const TheAddWasNotTaken: Story = {
     ).toBeVisible();
     // The press is over: the button is back (it is unavailable and `aria-busy` while the add
     // runs), so the picture is not of a frame WebKit drew before it (#7238).
-    await waitFor(() => expect(add).toHaveAttribute("aria-busy", "false"), SETTLES);
+    await waitFor(() => expect(add).not.toHaveAttribute("aria-busy"), SETTLES);
     await expect(add).not.toHaveAttribute("aria-disabled");
     await expect(canvas.queryByText("Connected")).toBeNull();
     await expect(canvas.queryByText(/is ready to run your chats/)).toBeNull();

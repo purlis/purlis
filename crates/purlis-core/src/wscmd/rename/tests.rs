@@ -146,8 +146,8 @@ fn a_plane() -> Plane {
         std::fs::write(path, text).unwrap();
     }
 
-    // The app's record: a chat in the clone, one elsewhere handed off from alpha, and two view
-    // tabs — one on alpha's strip, and alpha's own settings.
+    // The app's record: a chat in the clone, one elsewhere handed off from alpha, and view tabs —
+    // one on alpha's strip, and an old record's tab of alpha's Settings (no tab since #10011).
     let mut elsewhere = chat(&root.join("workspaces/other"), "2");
     elsewhere.from = Some(HandedFrom {
         id: None,
@@ -275,7 +275,8 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
 }
 
-/// Every record that named alpha now names beta, and every tree still works.
+/// Every record that named alpha now names beta, and every tree still works. An old record's
+/// tab of Settings only moves with its strip: a launch drops it (#9996, #10006).
 fn everything_follows(plane: &Plane) {
     let root = &plane.root;
     let ws = root.join("workspaces/beta");
@@ -355,8 +356,11 @@ fn everything_follows(plane: &Plane) {
         crate::active::Place::Workspace("beta".into())
     );
     assert_eq!(record.views[0].workspace.as_deref(), Some("beta"));
-    assert_eq!(record.views[1].key, "beta");
-    assert_eq!(record.views[1].title, "Settings · beta");
+    // An old record's tab of Settings moves with its strip and nothing more: a launch drops it
+    // (#9996), so its key and title are left as they were (#10006).
+    assert_eq!(record.views[1].workspace.as_deref(), Some("beta"));
+    assert_eq!(record.views[1].key, "alpha");
+    assert_eq!(record.views[1].title, "Settings · alpha");
     assert_eq!(record.views[2].key, "beta");
     assert_eq!(record.views[2].title, "Changes · beta");
     assert_eq!(record.views[3].key, "beta/svc/p1");
@@ -577,6 +581,35 @@ fn a_name_that_cannot_be_a_workspace_is_refused_before_anything_moves() {
     assert!(!journal_path(&plane.root).exists());
 }
 
+/// #10344: a workspace folder named `node_modules` would be read as packages by the sandbox, and one
+/// named `nul` is no folder on Windows. purlis makes neither by a rename, as by any other way.
+#[test]
+fn a_name_purlis_would_not_make_a_workspace_under_is_refused_before_anything_moves() {
+    // No repository in it: a sandboxed chat running this test may make none.
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join("plane");
+    let config = root.parent().unwrap().join("config");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"commit\"\n").unwrap();
+    let plane = Plane {
+        _dir: dir,
+        root,
+        config,
+    };
+    for name in ["node_modules", "Node_Modules", "nul"] {
+        let (code, said) = run(&plane, "alpha", name);
+        assert_eq!(code, 1, "{name}: {said:?}");
+        assert!(
+            said.iter().any(|line| line.contains("was not renamed to")),
+            "{said:?}"
+        );
+        assert!(plane.root.join("workspaces/alpha").is_dir(), "{name}");
+        assert!(!plane.root.join("workspaces").join(name).exists(), "{name}");
+        assert!(read_journal(&plane.root).is_none(), "{name}");
+    }
+}
+
 #[test]
 fn a_plane_that_relocates_its_worktrees_is_refused() {
     let plane = a_plane();
@@ -680,7 +713,6 @@ fn the_terminal_sees_the_apps_chats_only_while_an_app_is_listening() {
 fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
     let moved = Move::in_plane(Path::new("/p"), "alpha", "beta");
     for (kind, before, after) in [
-        ("workspace-settings", "alpha", "beta"),
         ("changes", "alpha", "beta"),
         ("repo-instructions", "alpha", "beta"),
         // The Work view (W6, #737).
@@ -731,6 +763,9 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
         ("persona", "alpha"),
         ("vault", "alpha"),
         ("session", "sessions/alpha.md"),
+        // Settings is no tab since #10011 and a launch drops an old record's tab of it (#9996),
+        // so a rename no longer rewrites it (#10006).
+        ("workspace-settings", "alpha"),
     ] {
         let mut one = view("other", kind, key, "a title");
         assert!(!moved.view(&mut one), "{kind} {key}");
@@ -755,12 +790,11 @@ fn a_move_rekeys_every_view_keyed_by_the_workspaces_name() {
     );
     moved.view(&mut archive);
     assert_eq!(archive.title, "Archived memory · beta");
-    // Settings at a workspace's level is "Settings · <ws>" (D-1192-1), and a title from a launch
-    // before that, "Workspace settings · <ws>", still follows: it says the new name the new way.
+    // An old record's tab of Settings keeps every title it held, in every form it had (D-1192-1).
     for title in ["Settings · alpha", "Workspace settings · alpha"] {
         let mut settings = view("other", "workspace-settings", "alpha", title);
-        moved.view(&mut settings);
-        assert_eq!(settings.title, "Settings · beta", "{title}");
+        assert!(!moved.view(&mut settings), "{title}");
+        assert_eq!(settings.title, title);
     }
     let mut named = view("other", "repo-instructions", "alpha", "Mine");
     moved.view(&mut named);
@@ -989,6 +1023,26 @@ fn a_rename_left_by_a_sandboxed_chat(old: &str, new: &str, moved: bool) -> tempf
     )
     .unwrap();
     dir
+}
+
+/// #10344: a rename to a name purlis no longer makes, begun before it was refused, is still
+/// finished: its folder has the name already.
+#[test]
+fn a_rename_to_node_modules_that_already_moved_is_finished() {
+    let dir = a_rename_left_by_a_sandboxed_chat("alpha", "node_modules", true);
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"commit\"\n").unwrap();
+    let config = root.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let plane = Plane {
+        _dir: dir,
+        root,
+        config,
+    };
+    let (code, said) = run(&plane, "alpha", "node_modules");
+    assert_eq!(code, 0, "{said:?}");
+    assert!(plane.root.join("workspaces/node_modules").is_dir());
+    assert!(read_journal(&plane.root).is_none());
 }
 
 #[test]

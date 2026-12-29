@@ -99,12 +99,180 @@ pub trait Record: Send + Sync + 'static {
         Err(NO_SKILL_AUDIT.into())
     }
 
+    /// **Writes what a paired phone did in the event log** (#9758), durably, or says why not. Called
+    /// off the host's runtime.
+    fn phone(&self, event: &PhoneEvent<'_>) -> Result<(), String> {
+        let _ = event;
+        Err(NO_LOG.into())
+    }
+
     /// **A reader of this machine's event log from `after`** (1.41, #3393): each of its lines
     /// after that `seq`, then each as it is written, as the session protocol pushes them. Called
     /// off the host's runtime.
     fn read_log(&self, after: u64) -> Result<Box<dyn ReadsLog>, String> {
         let _ = after;
         Err(NO_LOG.into())
+    }
+}
+
+/// **What a paired phone did, or had done to it** (#9758, ADR 0136 §6): each names the phone by the
+/// device id its keys proved, but for a pairing that paired none. The person is the home's owner, whose phone it is.
+#[derive(Debug, Clone, Copy)]
+pub enum PhoneEvent<'a> {
+    /// It was taken out of the paired phones, by `by`.
+    Removed { device: &'a str, by: RemovedBy },
+    /// It was paired: the person typed the number it showed.
+    Paired { device: &'a str },
+    /// It linked, and may read what it is shown.
+    Linked { device: &'a str },
+    /// It began to watch the screen of the chat `chat`, in the run `run` (ADR 0139 §2). What it
+    /// saw is nowhere.
+    Watched {
+        device: &'a str,
+        chat: &'a str,
+        run: &'a str,
+    },
+    /// It began to follow the conversation of the chat `chat`, in the run `run` (#10351). What it
+    /// was sent is nowhere.
+    Followed {
+        device: &'a str,
+        chat: &'a str,
+        run: &'a str,
+    },
+    /// It asked for the action `action` of the kind `act`, which came to `outcome`: told once for
+    /// each action, as it is first decided.
+    Did {
+        device: &'a str,
+        action: &'a str,
+        act: &'a str,
+        /// The id of what it names, where the host knew it.
+        on: Option<&'a str>,
+        /// It started a chat this host cannot name, as one on a pool's runner is not.
+        unnamed: bool,
+        /// What an answer chose, as the host holds its ask, or that it was a stop.
+        choice: Option<Choice>,
+        outcome: &'a purlis_session_protocol::asks::AskOutcome,
+        /// How many refusals of this phone before this one were not written.
+        unwritten: u32,
+    },
+    /// An action it sent was refused before it was worked on. Nothing it said is here.
+    Refused {
+        device: &'a str,
+        why: NotWorkedOn,
+        /// How many refusals of this phone before this one were not written.
+        unwritten: u32,
+    },
+    /// The person settled the new key it gave (ADR 0136 as amended 2026-12-26): `used`, it approves
+    /// with that key from now on, and otherwise the key was dropped.
+    KeySettled { device: &'a str, used: bool },
+    /// Its old key's last day is over, and the key was deleted.
+    KeyPastItsDay { device: &'a str },
+    /// The new key it gave waited too long for the person, and was dropped.
+    KeyWaitOver { device: &'a str },
+    /// A pairing ended with no phone paired, after `tried` connections did not know its code.
+    NotPaired { why: NotPaired, tried: u32 },
+}
+
+/// Who removed a phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovedBy {
+    Window,
+    Terminal,
+    ThePhone,
+    /// It paired again, and its new record took this one's place.
+    PairedAgain,
+}
+
+impl RemovedBy {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Terminal => "terminal",
+            Self::ThePhone => "phone",
+            Self::PairedAgain => "paired_again",
+        }
+    }
+}
+
+/// What an action of a phone chose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Allow,
+    Deny,
+    Stop,
+}
+
+impl Choice {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+/// Why an action of a phone was refused before it was worked on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotWorkedOn {
+    /// It is no action this host knows.
+    Unreadable,
+    /// Its id is none.
+    NoId,
+    /// It names another phone than the one whose link it came on.
+    AnotherPhone,
+    /// It names another store of outcomes than this host's.
+    AnotherStore,
+    /// Its phone is paired no more.
+    NotPaired,
+    /// Its signature is not its phone's for it.
+    Signature,
+    /// This host holds no key its phone approves with.
+    NoKey,
+    /// It is not signed by the approval key this host holds.
+    RetiredKey,
+    /// It is signed by an old key past its last day.
+    KeyPastItsDay,
+}
+
+impl NotWorkedOn {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Unreadable => "unreadable",
+            Self::NoId => "no_id",
+            Self::AnotherPhone => "another_phone",
+            Self::AnotherStore => "another_store",
+            Self::NotPaired => "not_paired",
+            Self::Signature => "signature",
+            Self::NoKey => "no_approval_key",
+            Self::RetiredKey => "retired_key",
+            Self::KeyPastItsDay => "key_past_its_day",
+        }
+    }
+}
+
+/// Why a pairing paired no phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotPaired {
+    /// A connection did not know the code, which goes on: told once for each code.
+    CodeNotKnown,
+    CodeExpired,
+    NotConfirmed,
+    WrongNumber,
+    PhoneLeft,
+    Refused,
+}
+
+impl NotPaired {
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::CodeNotKnown => "code_not_known",
+            Self::CodeExpired => "code_expired",
+            Self::NotConfirmed => "not_confirmed",
+            Self::WrongNumber => "wrong_number",
+            Self::PhoneLeft => "phone_left",
+            Self::Refused => "refused",
+        }
     }
 }
 

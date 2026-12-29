@@ -128,6 +128,18 @@ export function setTextSize(which: Which, px: number): void {
   for (const listener of listeners) listener(changed);
 }
 
+/** Puts in force the sizes another window wrote (#9988), clamped to the bounds, and tells every
+ *  listener when they changed: what draws them redraws, and `regions.ts`, which hears it while it
+ *  takes in that window's change, writes nothing. */
+export function keepTextSizes(sizes: TextSizes): void {
+  const was = textSizes();
+  const next = { window: clampText(sizes.window), terminal: clampText(sizes.terminal) };
+  if (was.window === next.window && was.terminal === next.terminal) return;
+  changed = next;
+  sayAboutThisMachine("text", undefined);
+  for (const listener of listeners) listener(changed);
+}
+
 /** One step, of 1px, bigger or smaller. */
 export function stepText(which: Which, by: 1 | -1): void {
   setTextSize(which, textSizes()[which] + by);

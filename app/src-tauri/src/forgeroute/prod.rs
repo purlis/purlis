@@ -31,7 +31,8 @@ use purlis_core::forge::proxy::{
     ForgeProxy, Kind,
 };
 
-use super::{Bound, Gate, Listener, Recorded, forge_host};
+use super::vouching::{NotVouched, Said, Vouched};
+use super::{Bound, Gate, LeftOut, Listener, Recorded, Repos, forge_host};
 
 /// The clones of the project at `project`: the checkouts the person's chats work in.
 pub fn clones_of(project: &Path) -> Vec<PathBuf> {
@@ -98,6 +99,59 @@ impl Listener for CoreListenerTo {
     }
 }
 
+/// **[`CoreListenerTo`], keeping each run's [`Wiring`]** (#10642): a test sends a chat's request
+/// through the listener's own `serve_plain` on the test's thread, with no socket, where the
+/// app's listener serves the run's door with the same wiring.
+///
+/// [`Wiring`]: purlis_core::forge::proxy::listener::Wiring
+#[cfg(all(test, unix))]
+pub(crate) struct CoreListenerKeeping {
+    upstream: Arc<dyn purlis_core::forge::proxy::listener::Upstream>,
+    wired: Mutex<HashMap<String, purlis_core::forge::proxy::listener::Wiring>>,
+}
+
+#[cfg(all(test, unix))]
+impl CoreListenerKeeping {
+    pub(crate) fn to(upstream: Arc<dyn purlis_core::forge::proxy::listener::Upstream>) -> Self {
+        Self {
+            upstream,
+            wired: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// What run `run`'s door serves its requests with, where one was opened for it.
+    pub(crate) fn wiring(&self, run: &str) -> Option<purlis_core::forge::proxy::listener::Wiring> {
+        self.wired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(run)
+            .cloned()
+    }
+}
+
+#[cfg(all(test, unix))]
+impl Listener for CoreListenerKeeping {
+    fn bind(
+        &self,
+        run: &str,
+        dir: &Path,
+        proxy: Arc<ForgeProxy>,
+        push: Arc<dyn PushGate>,
+    ) -> io::Result<Bound> {
+        let wiring = wiring_of(run, proxy, push, Some(self.upstream.clone()))?;
+        let bound = open_wired(wiring.clone(), dir)?;
+        self.wired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(run.to_owned(), wiring);
+        Ok(bound)
+    }
+
+    fn ready(&self) -> bool {
+        true
+    }
+}
+
 /// The run's route in `dir`, its requests sent to `upstream` where a test names one.
 #[cfg(unix)]
 fn open_route(
@@ -107,20 +161,43 @@ fn open_route(
     push: Arc<dyn PushGate>,
     upstream: Option<Arc<dyn purlis_core::forge::proxy::listener::Upstream>>,
 ) -> io::Result<Bound> {
-    use purlis_core::forge::proxy::listener::{RunRoute, Wiring};
+    open_wired(wiring_of(run, proxy, push, upstream)?, dir)
+}
+
+/// What run `run`'s door serves its requests with, sent to `upstream` where a test names one.
+#[cfg(unix)]
+fn wiring_of(
+    run: &str,
+    proxy: Arc<ForgeProxy>,
+    push: Arc<dyn PushGate>,
+    upstream: Option<Arc<dyn purlis_core::forge::proxy::listener::Upstream>>,
+) -> io::Result<purlis_core::forge::proxy::listener::Wiring> {
+    use purlis_core::forge::proxy::listener::Wiring;
     // This run's hand-off secret: the door answers only the chat's own egress proxy, which is
     // handed the secret with the door's address, and the proxy splices only an answer that
     // proves the door.
     let handoff = purlis_core::sandbox::egress::handoff::Secret::random()?;
-    let mut wiring = Wiring::new(ChatId::new(run), proxy, push, handoff.clone());
+    let mut wiring = Wiring::new(ChatId::new(run), proxy, push, handoff);
     if let Some(upstream) = upstream {
         wiring.upstream = upstream;
     }
+    Ok(wiring)
+}
+
+/// The door of `wiring`'s run, opened in `dir`.
+#[cfg(unix)]
+fn open_wired(
+    wiring: purlis_core::forge::proxy::listener::Wiring,
+    dir: &Path,
+) -> io::Result<Bound> {
+    use purlis_core::forge::proxy::listener::RunRoute;
+    let handoff = wiring.handoff.clone();
     let route = RunRoute::open(wiring, dir)?;
     Ok(Bound {
         socket: route.socket.clone(),
         egress_url: format!("http://{}", route.door),
         ca: route.ca_cert.clone(),
+        ca_pem: route.ca_pem.clone(),
         door: route.door,
         handoff,
         hosts: route.hosts.clone(),
@@ -201,6 +278,7 @@ impl ConfirmedRecorded {
         let lookup = AsThePerson {
             keyring: keyring.as_ref(),
             reach,
+            reads: confirmed::HostReads::process(),
         };
         let accounts_listed = accounts::listed(&self.config_root).unwrap_or_default();
         // Read once for the sweep, and only where there is a record to ask about.
@@ -303,6 +381,154 @@ impl ConfirmedRecorded {
     }
 }
 
+impl ConfirmedRecorded {
+    /// **Whether `chat` may vouch for the head `head`**, request `request`'s, in the project of
+    /// stable id `project_id` (#10645): it is above the head owner, or in another lineage. The
+    /// head owner is the chat whose push through the route stands for the branch, so a branch the
+    /// person's Allow stands for has none.
+    ///
+    /// Above is by the dispatch records alone, up to [`ABOVE_MAX_HOPS`] whatever the project's
+    /// policy says of how far a merge may reach. Another lineage is by [`lineageroot::read`] of
+    /// both chats, never by the root a chat's own record names: that one may name a chat purlis
+    /// does not know for a root. **Any record that does not read is a refusal.** Answers the head
+    /// owner, by its lasting id.
+    ///
+    /// Asked as a vouch is given, and again of each *ready* at a merge ([`Self::vouched`]).
+    /// `pushes` and `dispatches` are the app's records as the act reads them.
+    ///
+    /// [`ABOVE_MAX_HOPS`]: purlis_core::dispatchrecord::ABOVE_MAX_HOPS
+    /// [`lineageroot::read`]: purlis_core::lineageroot::read
+    fn may_vouch(
+        project_id: &str,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        request: u64,
+        pushes: &purlis_core::forge::createdbranches::Pushes,
+        dispatches: &purlis_core::dispatchrecord::Dispatches<'_>,
+    ) -> Result<String, NotVouched> {
+        use purlis_core::dispatchrecord::ABOVE_MAX_HOPS;
+        use purlis_core::forge::createdbranches::Via;
+        let pushed = pushes
+            .pushers(head.host, head.repo_id, head.branch)
+            .map_err(NotVouched::PushesUnread)?;
+        if pushed.has(chat) {
+            return Err(NotVouched::PushedIt {
+                branch: head.branch.to_owned(),
+                request,
+            });
+        }
+        let owner = pushed
+            .owner
+            .filter(|owner| owner.via == Some(Via::Route))
+            .ok_or(NotVouched::NoHeadOwner { request })?;
+        if owner.project != project_id {
+            return Err(NotVouched::AnotherProjects { request });
+        }
+        let owners = dispatches.lineage(&owner.chat, ABOVE_MAX_HOPS);
+        let its_own = dispatches.lineage(chat, ABOVE_MAX_HOPS);
+        if !owners.reads() || !its_own.reads() {
+            return Err(NotVouched::DispatchesUnread);
+        }
+        if owners.above(chat) {
+            return Ok(owner.chat);
+        }
+        if its_own.above(&owner.chat) {
+            return Err(NotVouched::BelowTheHeadOwner { request });
+        }
+        // Where it does not read, no chat's lineage is known, so no other chat could do better.
+        if purlis_core::chatrecords::every_strictly(dispatches.root()).is_none() {
+            return Err(NotVouched::ClosedChatsUnread);
+        }
+        let root = |id: &str| purlis_core::lineageroot::read_in(dispatches, open, id);
+        let (its_root, owners_root) = (root(chat), root(&owner.chat));
+        if its_root.is_some() && owners_root.is_some() && its_root != owners_root {
+            return Ok(owner.chat);
+        }
+        let resumed_from = open
+            .iter()
+            .find(|one| one.identity.id.as_deref() == Some(chat))
+            .and_then(|one| one.identity.resumed_from.clone());
+        Err(match (its_root, owners_root, resumed_from) {
+            (Some(_), None, _) => NotVouched::OwnersLineageUnknown { request },
+            (_, _, Some(from)) => NotVouched::Resumed { from },
+            (None, _, None) => NotVouched::LineageUnknown { request },
+            (Some(_), Some(_), None) => NotVouched::SameLineage { request },
+        })
+    }
+
+    /// [`Self::vouched`], for the row of a held merge (#10656), from its own read of the records.
+    /// It reads the dispatch records, so never while a hook waits.
+    pub(crate) fn vouched_now(
+        &self,
+        project: &Path,
+        project_id: Option<&str>,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::requestvouch::Vouched {
+        let pushes = purlis_core::forge::createdbranches::Pushes::read(&self.config_root);
+        let dispatches = purlis_core::dispatchrecord::Dispatches::of(project);
+        self.vouched(project, project_id, head, &pushes, &dispatches)
+    }
+
+    /// **What the vouches for `head` come to at a merge of it** (#10655): a *ready* counts only
+    /// where its chat is open in this project now, hibernated or not, and may still vouch
+    /// ([`Self::may_vouch`]). A record of open chats that is not there or does not read holds
+    /// none open. So the vouch of a chat of a copy of the project, whose open chats have ids of
+    /// their own, counts for nothing here.
+    fn vouched(
+        &self,
+        project: &Path,
+        project_id: Option<&str>,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        pushes: &purlis_core::forge::createdbranches::Pushes,
+        dispatches: &purlis_core::dispatchrecord::Dispatches<'_>,
+    ) -> purlis_core::forge::requestvouch::Vouched {
+        let open = std::cell::LazyCell::new(|| {
+            purlis_core::reopen::read_strictly(project)
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+        });
+        purlis_core::forge::requestvouch::at_merge(&self.config_root, project_id, head, &|chat| {
+            let (Some(project_id), Some(request)) = (project_id, head.request) else {
+                return false;
+            };
+            open.holds_open(chat)
+                && Self::may_vouch(
+                    project_id,
+                    &open.chats,
+                    chat,
+                    head,
+                    request,
+                    pushes,
+                    dispatches,
+                )
+                .is_ok()
+        })
+    }
+}
+
+/// The title of the chat of lasting id `id`, or else its persona, open or closed; `None` where it
+/// has neither or purlis no longer knows it. Never its number, which another chat may have next.
+fn title_of(project: &Path, open: &[purlis_core::reopen::Chat], id: &str) -> Option<String> {
+    let named = |chat: &purlis_core::reopen::Chat| {
+        chat.label
+            .clone()
+            .or_else(|| chat.persona.clone())
+            .filter(|name| !name.trim().is_empty())
+    };
+    if let Some(chat) = open
+        .iter()
+        .find(|one| one.identity.id.as_deref() == Some(id))
+    {
+        return named(chat);
+    }
+    purlis_core::chatrecords::every_strictly(project)?
+        .into_iter()
+        .find(|closed| closed.id == id)
+        .and_then(|closed| named(&closed.chat?))
+}
+
 /// **Why no account serves a confirmed repo** to a chat of the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotServing {
@@ -322,13 +548,16 @@ pub enum NotServing {
 impl Recorded for ConfirmedRecorded {
     /// The repos a chat of `project` may reach: each confirmed repo of its clones whose account is
     /// chosen and whose forge answers the person's read of it now (its default branch, which a
-    /// push is never allowed to move, and its ids). A repo the forge cannot be asked about is
-    /// left out, so the chat has no route to it.
-    fn repos(&self, project: &Path) -> Vec<AllowedRepo> {
+    /// push is never allowed to move, and its ids). A repo the forge cannot be asked about, even
+    /// once more after the others, is left out, so the chat has no route to it, and said in
+    /// [`Repos::left_out`]. Every read waits its turn on its host with every other read of the
+    /// app ([`confirmed::HostReads::process`], #8432).
+    fn repos(&self, project: &Path) -> Repos {
         let keyring = accounts::keyring_at(&self.config_root);
         let lookup = AsThePerson {
             keyring: keyring.as_ref(),
             reach: &crate::forgeaccounts::token_check,
+            reads: confirmed::HostReads::process(),
         };
         let listed = accounts::listed(&self.config_root).unwrap_or_default();
         // As a chat's own route serves a repo: the chosen account signed in, allowed and through
@@ -354,14 +583,19 @@ impl Recorded for ConfirmedRecorded {
         // gets this far.
         let committed = std::cell::OnceCell::new();
         let mut out: Vec<AllowedRepo> = Vec::new();
+        let mut left_out: Vec<LeftOut> = Vec::new();
         for ((repo, clone, _), read) in served.iter().zip(reads) {
             let read = match read {
                 Ok(read) => read,
                 Err(why) => {
-                    tracing::info!(
+                    tracing::warn!(
                         "purlis: {} was not given to a chat's route: {why}",
                         repo.path
                     );
+                    left_out.push(LeftOut {
+                        repo: format!("{}/{}", repo.host, repo.path),
+                        why,
+                    });
                     continue;
                 }
             };
@@ -392,8 +626,8 @@ impl Recorded for ConfirmedRecorded {
             // The default branch is read here, once, when the route is built (#7526): a repo whose
             // default is renamed mid-run keeps the old name until the next route. The ownership gate
             // on update-branch and rebase does not rest on it, so a stale name only widens what
-            // `protects` names. `with_protected_branches` has no caller: the forge read carries no
-            // branch-protection rules, and the gate refuses every branch the chat has no tip on.
+            // `protects` names. The forge's own protection rules are not part of this read: the
+            // run's proxy asks the forge for them at each push (`with_forge_rules`, #9296).
             let Ok(allowed) = AllowedRepo::new(kind, &host, port, &repo.path, &read.default_branch)
             else {
                 continue;
@@ -416,7 +650,10 @@ impl Recorded for ConfirmedRecorded {
                 out.push(allowed);
             }
         }
-        out
+        Repos {
+            allowed: out,
+            left_out,
+        }
     }
 
     /// The repos [`Self::repos`] would give with no forge asked: each confirmed repo of the
@@ -463,6 +700,25 @@ impl Recorded for ConfirmedRecorded {
             branch,
             &|owner| purlis_core::dispatchrecord::lineage_allows(project, chat, owner, branch),
         )
+    }
+
+    fn standing(
+        &self,
+        project: &Path,
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        use purlis_core::forge::createdbranches::{AtMerge, Pushes, merge_standing_in};
+        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok();
+        let project_id = project_id.as_deref();
+        let pushes = Pushes::read(&self.config_root);
+        let dispatches = purlis_core::dispatchrecord::Dispatches::of(project);
+        AtMerge {
+            standing: merge_standing_in(&pushes, project_id, chat, head, &|owner| {
+                dispatches.link_on(chat, owner, head.branch)
+            }),
+            vouched: self.vouched(project, project_id, head, &pushes, &dispatches),
+        }
     }
 
     fn name_hold(
@@ -520,6 +776,61 @@ impl Recorded for ConfirmedRecorded {
             .any(|(_, clone)| {
                 purlis_core::piececlaim::holds_branch_at(project, chat, &clone, branch, oid)
             })
+    }
+
+    fn vouch(
+        &self,
+        project: &Path,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        said: &Said<'_>,
+    ) -> Result<Vouched, NotVouched> {
+        use purlis_core::forge::proxy::vouch_comment;
+        use purlis_core::forge::requestvouch::{Vouch, comment::Comment, record};
+        // A vouch is for one request into one base: without either it is for nothing.
+        let request = head.request.ok_or(NotVouched::NoRequest)?;
+        let base = head
+            .base_ref
+            .filter(|base| !base.is_empty())
+            .ok_or(NotVouched::NoBase { request })?;
+        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project)
+            .map_err(|_| NotVouched::ProjectIdUnread)?;
+        let owner_id = Self::may_vouch(
+            &project_id,
+            open,
+            chat,
+            head,
+            request,
+            &purlis_core::forge::createdbranches::Pushes::read(&self.config_root),
+            &purlis_core::dispatchrecord::Dispatches::of(project),
+        )?;
+        // Before anything is recorded, so a text that can't be posted leaves nothing behind.
+        let comment = vouch_comment(&Comment {
+            chat,
+            title: title_of(project, open, chat).as_deref(),
+            owner: title_of(project, open, &owner_id).as_deref(),
+            owner_id: &owner_id,
+            verdict: said.verdict,
+            sha: head.sha,
+            summary: said.summary,
+            project,
+        })
+        .map_err(NotVouched::NotPostable)?;
+        let vouch = Vouch {
+            project_id,
+            host: head.host.to_owned(),
+            repo_id: head.repo_id,
+            branch: head.branch.to_owned(),
+            sha: head.sha.to_ascii_lowercase(),
+            request,
+            base_ref: base.to_owned(),
+            chat: chat.to_owned(),
+            verdict: said.verdict,
+            at: jiff::Timestamp::now().to_string(),
+        };
+        let recorded = record(&self.config_root, &vouch).map_err(NotVouched::NotRecorded)?;
+        Ok(Vouched { recorded, comment })
     }
 
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
@@ -959,7 +1270,9 @@ mod tests {
         use purlis_core::dispatchrecord::{
             self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
         };
-        use purlis_core::forge::createdbranches::{self, Via};
+        use purlis_core::forge::createdbranches::{
+            self, HeadToMerge, NotOwned, OwnedTip, Standing, Via,
+        };
 
         let config = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -994,9 +1307,12 @@ mod tests {
                         repo: "app".into(),
                         piece: "work".into(),
                         branch: Some("task/work".into()),
+                        there_before: false,
                         removed: None,
                         kept: Vec::new(),
+                        rest: Default::default(),
                     }),
+                    rest: Default::default(),
                 },
                 brief: "do it".into(),
                 report_owed: true,
@@ -1020,9 +1336,57 @@ mod tests {
                 .map(|owned| owned.tip)
         };
 
-        // A running child: nothing.
+        // What a merge alone may read of the head `branch` at `sha` * 40 (#9745, #10639).
+        let stands = |chat: &str, branch: &str, sha: &str| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: 7,
+                branch,
+                sha: &sha.repeat(40),
+                request: None,
+                base_ref: None,
+            };
+            recorded.standing(&project, chat, &head).standing
+        };
+        let not = |why| Standing::Not(Some(why));
+        let own = || {
+            Standing::Own(OwnedTip {
+                tip: "1".repeat(40),
+                fast_forward_only: false,
+            })
+        };
+
+        // A running child: nothing to push, and the parent alone may merge the branch cut for it.
         assert_eq!(tip("parent", "task/work"), None);
+        assert_eq!(
+            stands("parent", "task/work", "1"),
+            Standing::RunningTask("1".repeat(40))
+        );
+        assert_eq!(stands("child", "task/work", "1"), own(), "its own push");
+        let not_cut = NotOwned::NotCut {
+            branch: "task/other".to_owned(),
+        };
+        let not_above = NotOwned::NotAbove {
+            owner: Some("a chat".to_owned()),
+        };
+        for (chat, branch, why) in [
+            ("parent", "task/other", not_cut),
+            ("stranger", "task/work", not_above),
+        ] {
+            assert_eq!(stands(chat, branch, "1"), not(why), "{chat} {branch}");
+            assert_eq!(
+                stands(chat, branch, "2"),
+                not(NotOwned::MovedSince),
+                "{chat} {branch}"
+            );
+        }
+        assert_eq!(stands("parent", "task/none", "1"), not(NotOwned::Nobody));
         assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
+        assert_eq!(
+            stands("parent", "task/work", "1"),
+            own(),
+            "its ended task's"
+        );
         // Ended: the parent follows up the branch purlis cut, and no other the child made.
         assert_eq!(tip("parent", "task/work"), Some("1".repeat(40)));
         assert_eq!(tip("parent", "task/other"), None);
@@ -1045,6 +1409,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tip("parent", "task/work"), None);
+        assert_eq!(
+            stands("parent", "task/work", "1"),
+            not(NotOwned::DoesNotCount)
+        );
+    }
+
+    /// A task waiting on its request keeps its branch: its own next push stands, its asking chat
+    /// may merge the head and never push to it (S2).
+    #[test]
+    fn a_waiting_tasks_branch_is_its_own_to_push_and_its_askers_only_to_merge() {
+        use purlis_core::dispatchrecord::waiting_fixture::{
+            ASKER, BRANCH, TASK, waiting_task_fixture,
+        };
+        use purlis_core::forge::createdbranches::{HeadToMerge, Standing};
+        let config = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = std::fs::canonicalize(dir.path()).unwrap();
+        waiting_task_fixture(&project);
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        let pushed = "1".repeat(40);
+        recorded.record_created(
+            &project,
+            TASK,
+            &[CreatedBranch {
+                host: "github.com".into(),
+                repo: "acme/app".into(),
+                repo_id: Some(7),
+                branch: BRANCH.into(),
+                tip: pushed.clone(),
+                fast_forward_only: false,
+            }],
+        );
+        let may_push_from = |chat: &str| {
+            recorded
+                .own_tip(&project, chat, "github.com", 7, BRANCH)
+                .map(|owned| owned.tip)
+        };
+        assert_eq!(may_push_from(TASK), Some(pushed.clone()));
+        assert_eq!(may_push_from(ASKER), None);
+        let head = HeadToMerge {
+            host: "github.com",
+            repo_id: 7,
+            branch: BRANCH,
+            sha: &pushed,
+            request: None,
+            base_ref: None,
+        };
+        let running_tasks_tip = match recorded.standing(&project, ASKER, &head).standing {
+            Standing::RunningTask(tip) => Some(tip),
+            Standing::Own(_) | Standing::Not(_) => None,
+        };
+        assert_eq!(running_tasks_tip, Some(pushed));
     }
 
     /// **[`ChatGate`], slice G's source as the route's gate, at its own seam** (#8959; journey J4

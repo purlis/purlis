@@ -1021,13 +1021,18 @@ pub async fn hibernate_after(
 /// **Sets project `plane`'s `[chats] hibernate_after` to `after`** (SC-4h, #7637), in its local
 /// file alone, and answers it as the files spell it. Refused for a value under 10 minutes or of
 /// another shape, with nothing written. The gate arms its one deadline anew.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn set_hibernate_after(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     after: String,
 ) -> Result<String, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer(
         "set_hibernate_after",

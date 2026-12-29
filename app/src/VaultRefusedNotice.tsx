@@ -9,7 +9,8 @@ import { useDispatchesHeld } from "./dispatchesHeld";
 import { Notice, NoticeOf, type NoticeAction } from "./Notice";
 import { runGrantsMoved } from "./sandboxAsked";
 import { useVaultRefusals } from "./vaultRefusals";
-import { ALLOWED_LIST, askSettingsLink, OPEN_ALLOWED_LIST } from "./settings/links";
+import { ALLOWED_LIST, OPEN_ALLOWED_LIST } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 
 /** What a press answers: the sentence the Notice then says, or nothing for Keep blocked. */
 type Answer =
@@ -138,7 +139,10 @@ export function VaultRefusedNotice({
         persona={answered.persona}
         link={
           answered.allowedList
-            ? { label: OPEN_ALLOWED_LIST, onPress: () => askSettingsLink(plane, ALLOWED_LIST) }
+            ? {
+                label: OPEN_ALLOWED_LIST,
+                onPress: () => showSettingsLink(ALLOWED_LIST, plane, { plane, chat: session }),
+              }
             : undefined
         }
         onDismiss={() => setAnswered(undefined)}

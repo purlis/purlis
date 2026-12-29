@@ -63,8 +63,8 @@ impl Io for Rec {
     fn stdin_is_terminal(&self) -> bool {
         self.tty_in
     }
-    fn read_stdin(&mut self) -> String {
-        std::mem::take(&mut self.stdin)
+    fn read_stdin(&mut self) -> crate::secrets::Zeroizing<String> {
+        crate::secrets::Zeroizing::new(std::mem::take(&mut self.stdin))
     }
     fn read_hidden(&mut self, prompt: &str) -> String {
         self.prompts.push(prompt.to_string());

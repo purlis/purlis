@@ -1311,3 +1311,125 @@ fn what_a_prompt_s_routing_says_holds_none_of_the_prompt() {
         assert!(!said.contains(PROMPT), "{said}");
     }
 }
+
+/// #8320: **one read of many chats' stamps is each chat's own stamp.** The chats share the read
+/// of the levels where they read them the same way, and what is each chat's own (its router's
+/// answer, its persona, its harness, its clone's repo skills) still routes its own set. Every part
+/// of what the levels are read from tells two chats apart: the workspace, the scope's root (a Try
+/// it's own), the persona and the route, and a start that read no plane skills reads the plane's.
+#[test]
+fn the_stamps_of_many_chats_read_at_once_are_each_chats_own_8320() {
+    let (tmp, bundle) = a_plane_of(4);
+    let root = tmp.path();
+    persona(root, "skills:\n  - skill-01\n");
+    write(
+        &root.join("personas/reviewer/skills/reviewer-own"),
+        "---\nname: reviewer-own\ndescription: The reviewer's own.\n---\n",
+    );
+    workspace_skills(root, serde_json::json!({ "router": "relevance" }));
+    let clone = root.join("workspaces/smart-ide/svc");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    write(
+        &clone.join(".claude/skills/repo-one"),
+        "---\nname: repo-one\ndescription: The repo's.\n---\n",
+    );
+    let hiding_two = started(root, &bundle, None, &as_asker(&Fake::hiding(&["skill-02"])));
+    let hiding_one = started(root, &bundle, None, &as_asker(&Fake::hiding(&["skill-01"])));
+    let as_reviewer = started(
+        root,
+        &bundle,
+        Some("reviewer"),
+        &as_asker(&Fake::hiding(&[])),
+    );
+    let in_the_clone = ChatSkills::read(true, root, Some(Harness::ClaudeCode), Some(&clone), None);
+    assert!(!in_the_clone.repo.is_empty(), "the clone's repo skills");
+    let codex = Running {
+        harness: Harness::Codex,
+        ..running(root, &bundle, None, &hiding_two)
+    };
+    write(
+        &root.join("workspaces/other/skills/other-own"),
+        "---\nname: other-own\ndescription: The other workspace's own.\n---\n",
+    );
+    let in_other = ChatSkills {
+        on: true,
+        root: root.to_path_buf(),
+        workspace: Some("other".to_owned()),
+        ..ChatSkills::default()
+    };
+    // A Try it chat reads its own scope, with no workspace and no persona (SK-9). Beside a chat
+    // at the plane's root, which reads none either, only the scope's root tells their reads apart.
+    let scratch = tmp.path().join("try");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("charter.toml"), "schema = 1\n").unwrap();
+    write(
+        &scratch.join("skills/tried-one"),
+        "---\nname: tried-one\ndescription: The draft tried.\n---\n",
+    );
+    let tried = ChatSkills {
+        on: true,
+        root: scratch,
+        tried: true,
+        ..ChatSkills::default()
+    };
+    let read_none = ChatSkills::default();
+    let chats = [
+        running(root, &bundle, None, &hiding_two),
+        running(root, &bundle, None, &hiding_one),
+        running(root, &bundle, Some("reviewer"), &as_reviewer),
+        running(root, &bundle, None, &in_the_clone),
+        codex,
+        running(root, &bundle, None, &hiding_two),
+        Running {
+            workspace: Some("other"),
+            ..running(root, &bundle, None, &in_other)
+        },
+        Running {
+            workspace: None,
+            start: None,
+            ..running(root, &bundle, None, &read_none)
+        },
+        running(root, &bundle, Some("reviewer"), &tried),
+        running(root, &bundle, None, &read_none),
+    ];
+    let one_by_one: Vec<crate::skills::Stamp> = chats.iter().map(crate::skills::stamp_of).collect();
+    assert_ne!(one_by_one[0], one_by_one[1], "each router's own answer");
+    assert_ne!(one_by_one[0], one_by_one[2], "the persona's own skills");
+    assert_ne!(one_by_one[0], one_by_one[3], "the clone's own skills");
+    assert_ne!(
+        one_by_one[0], one_by_one[6],
+        "the other workspace's own skills"
+    );
+    assert_ne!(one_by_one[0], one_by_one[7], "the plane's root");
+    assert_ne!(one_by_one[0], one_by_one[8], "the Try it's own scope");
+    assert_ne!(one_by_one[7], one_by_one[8], "the Try it's own scope");
+    assert_ne!(
+        one_by_one[0], one_by_one[9],
+        "a start that read no plane skills"
+    );
+    assert_eq!(crate::skills::stamps_of(&chats), one_by_one);
+    // The route: the Codex chat reads the levels the first chat reads, on its own route. No
+    // stamp tells Claude Code's, opencode's and Codex's routes apart, so the levels and the set
+    // read from them are asked here: the set read for one route is never another route's.
+    fn levels<'a>(chat: &'a Running<'a>) -> crate::skills::Levels<'a> {
+        crate::skills::Levels::of(
+            chat.built_in,
+            chat.at(),
+            chat.persona_read(),
+            chat.harness.skills(),
+        )
+    }
+    assert_ne!(
+        levels(&chats[0]),
+        levels(&chats[4]),
+        "the harness's own route"
+    );
+    let routes = |chat: &Running<'_>| -> std::collections::HashSet<crate::skills::Route> {
+        crate::skills::unrouted_set(&levels(chat), None)
+            .from_the_plane()
+            .map(|effective| effective.route)
+            .collect()
+    };
+    assert_eq!(routes(&chats[0]), [crate::skills::Route::Plugin].into());
+    assert_eq!(routes(&chats[4]), [crate::skills::Route::Briefing].into());
+}

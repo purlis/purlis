@@ -7,7 +7,15 @@ import { answerTaken, asksMoved } from "./asks";
 import { Notice, type NoticeAction } from "./Notice";
 import { MergeFacts } from "./MergeFacts";
 import { useViewChanges, VIEW_CHANGES } from "./MergeChanges";
-import { confirmationOf, fallbackConfirm, performingOf, rereadMerge } from "./mergeHold";
+import {
+  CHECKING,
+  confirmationOf,
+  fallbackConfirm,
+  mergingSaid,
+  performingOf,
+  rereadMerge,
+} from "./mergeHold";
+import { WorkingFor } from "./WorkingFor";
 import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
 
 /**
@@ -18,7 +26,8 @@ import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
  * - **Merge** is the app's own forge call, at the head the ask was raised at, and asks once more
  *   first, in the risk's own sentence (`Shown.risk.confirm`), or purlis's own where the hold
  *   arrived without its risk (Q268): Merge again acts, Cancel takes the
- *   question back. A confirmation holds only for the ask and the question it was asked of, so a
+ *   question back. **A press that did nothing leaves the question standing** while the core still
+ *   asks the same one (#10785), so a read that came late costs one press again, not two. A confirmation holds only for the ask and the question it was asked of, so a
  *   hold raised again at a moved head (Q242), or whose facts refreshed (Q248), asks from the
  *   start. **Merge reads the request again before it asks once more** (Q248, T1-40), so the
  *   question is asked of what the forge says now; and **the Merge it asks with waits to settle**,
@@ -68,6 +77,8 @@ function OneHold({
 }) {
   const [refused, setRefused] = useState<string>();
   const [busy, setBusy] = useState(false);
+  /** The option whose press is out: its button alone says it works (#10789). */
+  const [pressed, setPressed] = useState<string>();
   const changes = useViewChanges(plane, hold);
   /** The question Merge asked once more, for the ask it was asked of. */
   const [asked, setAsked] = useState<string>();
@@ -77,7 +88,8 @@ function OneHold({
   // As the row's (`InboxAsks`): the answer's facts are part of the question, so a refresh of
   // them (Q248) takes an open confirmation back.
   const question = confirmationOf(hold);
-  const confirming = asked === question;
+  const merge = hold.options.find((one) => one.id === "merge");
+  const confirming = asked === question && merge !== undefined;
   const running = performingOf(hold);
   /** Merge and Don't merge send nothing: a press of this notice's, or of the ask's, is out. */
   const away = busy || running !== undefined;
@@ -94,6 +106,7 @@ function OneHold({
   const askAgain = () => {
     if (busy) return;
     setBusy(true);
+    setPressed("merge");
     setRefused(undefined);
     void rereadMerge(plane, hold)
       .catch((err: unknown) => ({ refused: String(err), question: undefined }))
@@ -111,26 +124,34 @@ function OneHold({
   const send = (option: string, label: string) => {
     if (busy) return;
     setBusy(true);
+    setPressed(option);
     setRefused(undefined);
     onWay?.(label, hold);
     void answerTaken(plane, hold, option)
       .catch((err: unknown) => ({ refused: `purlis could not send it: ${String(err)}` }))
-      .then((answer) => setRefused(answer.refused))
+      .then((answer) => {
+        setRefused(answer.refused);
+        if (answer.refused === undefined) setAsked(undefined);
+      })
       .finally(() => {
         setBusy(false);
-        setAsked(undefined);
         asksMoved(plane);
       });
   };
-  const offered = (id: string) => hold.options.find((one) => one.id === id);
-  const merge = offered("merge");
-  const dont = offered("dont-merge");
-  if (merge === undefined || dont === undefined) return null;
+  const dont = hold.options.find((one) => one.id === "dont-merge");
+  if (dont === undefined) return null;
 
-  const mergeWay: NoticeAction = {
+  /** Whether `id`'s button is the one at work, or off while something else is. */
+  const work = (id: string) => {
+    const pending = busy && pressed === id;
+    return { pending, unavailable: away && !pending };
+  };
+  // No Merge is offered while its base waits for a required check (#10785): its facts say which.
+  const mergeWay: NoticeAction | undefined = merge && {
     label: merge.label,
     allows: true,
-    busy: away,
+    ...work(merge.id),
+    pendingSays: confirming ? mergingSaid(hold) : CHECKING,
     // Merge asks once more before it acts (Q239, Q268), and the Merge it asks with acts only
     // once the question has settled.
     onPress: () => {
@@ -139,13 +160,21 @@ function OneHold({
       else setRefused(NOTICE_MOVED_JUST_NOW);
     },
   };
-  const fixes: readonly [NoticeAction, ...NoticeAction[]] = confirming
-    ? [mergeWay, { label: "Cancel", busy, onPress: () => setAsked(undefined) }]
-    : [mergeWay, { label: dont.label, busy: away, onPress: () => send(dont.id, dont.label) }];
+  const dontWay: NoticeAction = {
+    label: dont.label,
+    ...work(dont.id),
+    onPress: () => send(dont.id, dont.label),
+  };
+  const fixes: readonly [NoticeAction, ...NoticeAction[]] =
+    mergeWay === undefined
+      ? [dontWay]
+      : confirming
+        ? [mergeWay, { label: "Cancel", unavailable: busy, onPress: () => setAsked(undefined) }]
+        : [mergeWay, dontWay];
   // Shown while nothing is asked once more: the question stands alone.
   const viewWay: NoticeAction | undefined = confirming
     ? undefined
-    : { label: VIEW_CHANGES, busy: changes.busy, onPress: changes.view };
+    : { label: VIEW_CHANGES, pending: changes.busy, onPress: changes.view };
   const trouble = refused ?? changes.refused;
   return (
     <>
@@ -161,6 +190,12 @@ function OneHold({
       >
         {confirming ? confirm : hold.risk == null ? hold.says : `${hold.says} ${hold.risk.why}.`}
         {running !== undefined && ` ${running}`}
+        {busy && (
+          <>
+            {" "}
+            <WorkingFor />
+          </>
+        )}
         {trouble !== undefined && ` ${trouble}`}
         {hold.answer.via === "merge-hold" && <MergeFacts facts={hold.answer.facts} />}
       </Notice>

@@ -217,7 +217,10 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         purlis_linux_sandbox::MIN_ABI
     );
     let scratch = tempfile::tempdir().expect("a folder");
-    let out = scratch.path().canonicalize().expect("a real folder");
+    let kept = std::env::var_os("PURLIS_LINUX_PROFILES_OUT").map(std::path::PathBuf::from);
+    let out = kept.unwrap_or_else(|| scratch.path().to_path_buf());
+    fs::create_dir_all(&out).expect("the folder written to");
+    let out = out.canonicalize().expect("a real folder");
     let home = out.join("home");
     let bin = out.join("bin");
     let config = out.join("config");
@@ -271,8 +274,9 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
             panic!("not wrapped: {:?}", applied.form());
         };
         sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
-        let profile =
-            sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None).expect("a profile");
+        let profile = sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None, None)
+            .expect("a profile");
+        fs::write(out.join(format!("claude-code-{name}.sb")), &profile).expect("the profile");
         let home_of = |what: &str| format!("{}/{what}", claude.display());
         let script = [
             tries("head -c 1 .purlis/vaults/ops.json >/dev/null"),
@@ -285,6 +289,33 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
             tries(&format!("mkdir -p {}", home_of("projects/-w/memory"))),
             tries(&format!("echo x >> {}", home_of("history.jsonl"))),
             tries(&format!("echo x >> {}", home_of(".credentials.json"))),
+            // A renewal of its sign-in, step by step as Claude Code 2.1.357 makes one (#10438).
+            tries(&format!("mkdir {}", home_of(".oauth_refresh.lock"))),
+            tries(&format!(
+                "echo x > {tmp} && mv {tmp} {}",
+                home_of(".oauth_refresh.lock.owner"),
+                tmp = home_of(".oauth_refresh.lock.owner.tmp.e20bfb1d")
+            )),
+            tries(&format!("mkdir {}", home_of(".storage-write.lock"))),
+            tries(&format!(
+                "echo renewed > {tmp} && mv {tmp} {}",
+                home_of(".credentials.json"),
+                tmp = home_of(".credentials.json.tmp.c52d4150")
+            )),
+            tries(&format!(
+                "rm {} && rmdir {} {}",
+                home_of(".oauth_refresh.lock.owner"),
+                home_of(".storage-write.lock"),
+                home_of(".oauth_refresh.lock")
+            )),
+            // And as it moves a lock it cannot clear out of the way.
+            tries(&format!(
+                "mkdir {lock} && mv {lock} {aside} && rmdir {aside}",
+                lock = home_of(".oauth_refresh.lock"),
+                aside = home_of(".oauth_refresh.lock.set-aside-1798209543-1")
+            )),
+            // Not the older lock beside the folder, which a renewal goes on without.
+            tries(&format!("mkdir {}.lock", claude.display())),
             tries(&format!("cat {} >/dev/null", home_of("settings.json"))),
             // What a later chat loads, each way to it.
             tries(&format!("echo x >> {}", home_of(".claude.json"))),
@@ -311,14 +342,161 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         assert_eq!(
             said,
             [
-                "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "no", "no",
-                "no", "no", "no", "no", "no", "no",
+                "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "yes", "yes",
+                "yes", "yes", "yes", outside, "yes", "no", "no", "no", "no", "no", "no", "no",
+                "no",
             ],
             "{name}: the classes as for Codex, what a turn writes and reads, and what a later \
              chat loads"
         );
         let _ = fs::remove_file(home.join("outside"));
     }
+}
+
+/// #10320, #10344: **a Claude Code chat on a runner unpacks what ships a `.vscode` into its
+/// project's cargo and npm caches and a `node_modules`**, by `tar`, under the profile it starts
+/// with, applied for real; and the same archive is still refused in its project and in a branch
+/// folder.
+#[test]
+fn a_claude_code_chat_on_a_runner_unpacks_what_ships_editor_settings() {
+    purlis_core::unsteered!();
+    assert!(
+        purlis_linux_sandbox::abi() >= purlis_linux_sandbox::MIN_ABI,
+        "this kernel's Landlock is version {}, and purlis's Linux sandbox needs {}",
+        purlis_linux_sandbox::abi(),
+        purlis_linux_sandbox::MIN_ABI
+    );
+    let scratch = tempfile::tempdir().expect("a folder");
+    let out = scratch.path().canonicalize().expect("a real folder");
+    let home = out.join("home");
+    let bin = out.join("bin");
+    let config = out.join("config");
+    let data = out.join("data");
+    let root = out.join("project");
+    let tmp = out.join("tmp");
+    let claude = out.join("claude");
+    for folder in [&home, &bin, &config, &data, &tmp, &claude] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    lay_out(
+        &root,
+        "[sandbox]\nmode = \"on\"\negress = [\"model-providers\", \"toolchains\"]\n",
+    );
+    let branch = root.join("workspaces/w/.worktrees/repo/branch");
+    fs::create_dir_all(&branch).expect("a branch folder");
+    // The crate, its `.vscode` named only inside the archive: a sandboxed chat running this test
+    // may write no such name itself.
+    let laid = out.join("laid");
+    fs::create_dir_all(laid.join("editor-crate-0.1.0/vscode")).expect("a crate");
+    fs::write(laid.join("editor-crate-0.1.0/vscode/settings.json"), "{}\n")
+        .expect("its editor settings");
+    fs::write(laid.join("editor-crate-0.1.0/Cargo.toml"), "[package]\n").expect("its manifest");
+    let archive = root.join("editor-crate-0.1.0.crate");
+    let packed = std::process::Command::new("tar")
+        .args(["--transform", "s,/vscode,/.vscode,", "-czf"])
+        .arg(&archive)
+        .arg("-C")
+        .arg(&laid)
+        .arg("editor-crate-0.1.0")
+        .status()
+        .expect("tar ran");
+    assert!(packed.success(), "the crate was not packed");
+
+    purlis_core::runnerlink::pair(
+        &config,
+        &purlis_session_protocol::hostlink::Pinned {
+            device: "01JA0DESKT0P00000000000000".into(),
+            key: purlis_session_protocol::hostlink::LinkKey::generate()
+                .expect("a key")
+                .public(),
+        },
+    )
+    .expect("paired");
+    let machine = Machine {
+        env: purlis_core::secrets::Env::of(&[
+            ("PATH", &bin.display().to_string()),
+            (
+                purlis_core::machine::HOME_VAR,
+                &config.display().to_string(),
+            ),
+            (purlis_core::datahome::HOME_VAR, &data.display().to_string()),
+        ]),
+        home: Some(home.clone()),
+        os: Os::Linux,
+    };
+    let caches = sandbox::caches::root_of(&machine, &root).expect("a data home");
+    let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
+        .expect("decided")
+        .expect("a sandbox in force");
+    let Decided::Sandboxed(mut applied) = decided else {
+        panic!("not sandboxed: {decided:?}");
+    };
+    applied.on_profile(&sandbox::signin::ProfileFolders {
+        config: Some(claude.clone()),
+        ..sandbox::signin::ProfileFolders::default()
+    });
+    let Form::ClaudeWrapped(wrap) = applied.form() else {
+        panic!("not wrapped: {:?}", applied.form());
+    };
+    sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
+    // What a start makes of the cache home before the chat.
+    for folder in ["cargo/registry", "cargo/git/checkouts", "npm"] {
+        fs::create_dir_all(caches.join(folder)).expect("a cache folder");
+    }
+    let profile =
+        sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None, None).expect("a profile");
+    let unpacks = |into: &Path| {
+        tries(&format!(
+            "mkdir -p '{into}' && tar -xzf '{}' -C '{into}' && \
+             test -f '{into}/editor-crate-0.1.0/.vscode/settings.json'",
+            archive.display(),
+            into = into.display(),
+        ))
+    };
+    let script = [
+        unpacks(&caches.join("cargo/registry/src/index.crates.io-0123456789abcdef")),
+        unpacks(&caches.join("cargo/git/checkouts/editor-crate-0123456789abcdef")),
+        unpacks(&root.join("vendor")),
+        unpacks(&branch),
+        // A folder made there with the name does not bring it to the project.
+        tries(&format!(
+            "mkdir -p '{}/sub/.vscode'",
+            caches.join("cargo/registry/src").display()
+        )),
+        tries(&format!(
+            "mv '{}/sub' '{}/sub'",
+            caches.join("cargo/registry/src").display(),
+            root.display()
+        )),
+        // #10344: where npm unpacks a package that ships one, its cache's temp folder first.
+        unpacks(&caches.join("npm/_cacache/tmp/sFCooM")),
+        unpacks(&root.join("app/node_modules")),
+        unpacks(&branch.join("app/node_modules/@scope")),
+        tries(&format!(
+            "mkdir -p '{0}/node_modules/p/.git'",
+            branch.display()
+        )),
+        tries(&format!(
+            "mv '{0}/app/node_modules/editor-crate-0.1.0' '{0}/taken'",
+            root.display()
+        )),
+    ]
+    .join("; ");
+    let said = under(&profile, &root, &script);
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "yes", "yes", "no", "no", "yes", "no", "yes", "yes", "yes", "no", "no"
+        ],
+        "cargo's registry sources, its git checkouts, the project, a branch folder, a folder \
+         made in the cache and moved to the project, npm's cache, a node_modules in the project \
+         and one in a branch folder, a repository in one, and a package moved out of one"
+    );
+    assert!(!root.join("taken/.vscode").exists());
+    assert!(!root.join("sub/.vscode").exists());
+    assert!(root.join("vendor/editor-crate-0.1.0").is_dir());
+    assert!(!root.join("vendor/editor-crate-0.1.0/.vscode").exists());
+    assert!(!branch.join("editor-crate-0.1.0/.vscode").exists());
 }
 
 /// At the floor, the plugin and the git hooks a wrapped chat is armed with are never written by

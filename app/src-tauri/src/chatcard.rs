@@ -725,13 +725,18 @@ pub(crate) async fn task_screens(
 
 /// **Turns keeping tasks' screens on or off in project `plane`** (#6306), in its local file
 /// alone; off deletes every kept screen. The window asks the person before it turns it off.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn set_task_screens(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     keep: bool,
 ) -> Result<TaskScreens, String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer(
         "set_task_screens",
@@ -866,6 +871,7 @@ pub(crate) mod fixtures {
                 workspace: None,
                 by_person: true,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("steward".to_owned()),
             worker: Worker {
@@ -878,6 +884,7 @@ pub(crate) mod fixtures {
                 harness: Some("claude".to_owned()),
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("Tidy the changelog".to_owned()),
             place: Place::default(),
@@ -891,6 +898,7 @@ pub(crate) mod fixtures {
                 outcome: Outcome::Done,
                 text: "Tidied.".to_owned(),
                 changed: Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         };
@@ -1247,6 +1255,7 @@ mod tests {
                     workspace: None,
                     by_person: false,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 persona: Some("devops".to_owned()),
                 worker: Worker {
@@ -1254,6 +1263,7 @@ mod tests {
                     harness: Some("claude".to_owned()),
                     profile: None,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 task: Some("check prod".to_owned()),
                 place: Place::default(),
@@ -1355,6 +1365,7 @@ mod tests {
             outcome: dispatchrecord::Outcome::Done,
             text: "prod is green".to_owned(),
             changed: dispatchrecord::Changed::default(),
+            rest: Default::default(),
         };
         dispatchrecord::close(
             &root,
@@ -1450,6 +1461,7 @@ mod tests {
                     workspace: None,
                     by_person: false,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 persona: Some("devops".to_owned()),
                 worker: Worker {
@@ -1462,6 +1474,7 @@ mod tests {
                     harness: None,
                     profile: None,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 task: Some("check prod".to_owned()),
                 place: Place::default(),
@@ -1479,6 +1492,7 @@ mod tests {
                     outcome: dispatchrecord::Outcome::Done,
                     text: "prod is green".to_owned(),
                     changed: dispatchrecord::Changed::default(),
+                    rest: Default::default(),
                 }),
                 usage: None,
             },

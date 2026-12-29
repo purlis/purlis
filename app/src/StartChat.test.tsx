@@ -7,14 +7,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { userEvent } from "@testing-library/user-event";
 import type { StartOptions, StartRunsOn } from "./bindings";
-import {
-  ON_A_POOL_LOCK,
-  StartChat,
-  pickerAnswerUnsent,
-  refusedSaid,
-  typedIn,
-  type RunsOnInPicker,
-} from "./StartChat";
+import { ON_A_POOL_LOCK, StartChat, pickerAnswerUnsent, type RunsOnInPicker } from "./StartChat";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { profileCommand, profilePage } from "./settings/profileAddress";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { ChatsHere, fixedChats } from "./chatState";
@@ -419,7 +413,11 @@ describe("a start already running (GL-1)", () => {
   it("says the step a start is on in plain words, with the seconds since Start from the first", async () => {
     vi.useFakeTimers();
     try {
-      const readStep = vi.fn(async () => ({ name: "runner_start", sent: null }));
+      const readStep = vi.fn(async () => ({
+        name: "runner_start",
+        sent: null,
+        gives_up_secs: null,
+      }));
       render(
         <StartChat
           options={options()}
@@ -451,7 +449,7 @@ describe("a start already running (GL-1)", () => {
       const said: (string | null)[] = ["first_link", null, null, "code_send"];
       const readStep = vi.fn(async () => {
         const name = (said.length > 1 ? said.shift() : said[0]) ?? null;
-        return name === null ? null : { name, sent: null };
+        return name === null ? null : { name, sent: null, gives_up_secs: null };
       });
       render(
         <StartChat
@@ -488,7 +486,11 @@ describe("a start already running (GL-1)", () => {
         <StartChat
           options={options()}
           starting
-          readStep={async () => ({ name: "a_step_from_a_newer_purlis", sent: null })}
+          readStep={async () => ({
+            name: "a_step_from_a_newer_purlis",
+            sent: null,
+            gives_up_secs: null,
+          })}
           onStart={vi.fn()}
           onApprove={vi.fn()}
           onCancel={vi.fn()}
@@ -509,12 +511,27 @@ describe("a start already running (GL-1)", () => {
     vi.useFakeTimers();
     try {
       const sent = [
-        { mib: 120, of_mib: 412, all: false },
-        { mib: 300, of_mib: 412, all: false },
+        {
+          mib: 120,
+          of_mib: 412,
+          of_kib: 421_888,
+          all: false,
+          kib_per_second: null,
+          needs_secs: null,
+        },
+        {
+          mib: 300,
+          of_mib: 412,
+          of_kib: 421_888,
+          all: false,
+          kib_per_second: null,
+          needs_secs: null,
+        },
       ];
       const readStep = vi.fn(async () => ({
         name: "code_send",
         sent: (sent.length > 1 ? sent.shift() : sent[0]) ?? null,
+        gives_up_secs: null,
       }));
       render(
         <StartChat
@@ -983,8 +1000,8 @@ describe("the picker a chat starts from", () => {
       await user.click(screen.getByText("2 refused"));
       await user.click(screen.getByRole("button", { name: "Open team in Settings" }));
 
-      // A profile with no page of its own (a committed one) lands on Harness & profiles: the
-      // Settings tab takes an unknown sub-page to its parent group.
+      // A profile with no page of its own (a committed one) lands on Harness & profiles:
+      // Settings takes an unknown sub-page to its parent group.
       expect(onOpenSettings).toHaveBeenCalledWith(profilePage("team"), profileCommand("team"));
       expect(screen.getByRole("button", { name: "Open bad-kind in Settings" })).toBeVisible();
     });
@@ -1005,7 +1022,10 @@ describe("the picker a chat starts from", () => {
     it("says the fix is running and cannot be pressed twice", () => {
       withWays({ declares_none: false, ignore_fix: "x", ignore_fix_id: "local-ignore" }, true);
 
-      expect(screen.getByRole("button", { name: "Adding the ignore line…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Adding the ignore line…" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
     });
 
     it("offers no button where one ignore line would not cure it", () => {
@@ -2357,7 +2377,7 @@ describe("Runs on: where this chat runs, and why (#4536)", () => {
 
   const kernel =
     "build-box runs Linux 6.8.0-45-generic, and purlis's sandbox needs Linux 6.12 or later, so " +
-    "no chat on this pool will start. Pool setup says how to update it.";
+    "no chat on this pool will start. `purlis pool doctor` says how to update it.";
 
   it("says why the only pool kept can't take a chat, its host's kernel included (#7084)", () => {
     showRunsOn(

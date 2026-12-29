@@ -108,7 +108,9 @@ impl NotPutBack {
         match from {
             Some(from) if from.mode == Mode::Task && asker_is_open => match from.report {
                 Owed::Due => Self::Failed,
-                Owed::Sent | Owed::Again | Owed::Failed | Owed::Nothing => Self::FinishedAlready,
+                Owed::Sent | Owed::Again | Owed::Waiting { .. } | Owed::Failed | Owed::Nothing => {
+                    Self::FinishedAlready
+                }
             },
             _ => Self::ThePersons,
         }
@@ -169,7 +171,7 @@ pub fn not_put_back(
     root: &Path,
     record: &Record,
     why: &str,
-    conversation: Option<&str>,
+    conversation: Option<(&str, Option<&crate::machine::StartChoice>)>,
     now: jiff::Timestamp,
 ) -> io::Result<bool> {
     if !dispatchrecord::did_not_start(root, &record.id, why, 1, now)? {
@@ -177,8 +179,8 @@ pub fn not_put_back(
     }
     // The record has ended, whatever becomes of this: a conversation that could not be
     // written costs the row its Reopen, and never the ending.
-    if let Some(conversation) = conversation {
-        let _ = dispatchrecord::ended_in(root, &record.id, conversation);
+    if let Some((conversation, on)) = conversation {
+        let _ = dispatchrecord::ended_in(root, &record.id, conversation, on);
     }
     Ok(true)
 }

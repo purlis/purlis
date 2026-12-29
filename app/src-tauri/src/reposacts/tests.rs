@@ -172,6 +172,7 @@ fn a_change_s_branch_offers_land_the_change_and_refuses_merge_alone() {
         repo: "thing".to_owned(),
         piece: "member".to_owned(),
         branch: Some("change/billing-v2".to_owned()),
+        there_before: false,
     };
     let tip = git(&member.path, &["rev-parse", "HEAD"]);
     let iso = purlis_core::worktree::git::Isolated::default();

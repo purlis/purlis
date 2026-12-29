@@ -153,21 +153,31 @@ export const ProtectionChanged: Story = {
         change: "off",
         actor_kind: "human",
         actor: "operator",
+        reason: "<b>to build</b> the docs",
       },
-      { kind: "protection_changed", at: at(9), change: "on", actor_kind: "host", actor: "charter" },
+      {
+        kind: "protection_changed",
+        at: at(9),
+        change: "on",
+        actor_kind: "host",
+        actor: "charter",
+        reason: null,
+      },
       {
         kind: "protection_changed",
         at: at(12),
         change: "off",
         actor_kind: "agent",
         actor: "a chat",
+        reason: null,
       },
       DONE,
     ],
   },
   play: async ({ canvas }) => {
     await expect(linesOf(canvas, "protection_changed")).toEqual([
-      "No sandbox for this run · set by you",
+      // The person's reason as text, never markup (#9813).
+      "No sandbox for this run · set by you · “<b>to build</b> the docs”",
       "The sandbox is back on · set by purlis",
       "No sandbox for this run · asked for by a chat",
     ]);

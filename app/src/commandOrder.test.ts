@@ -214,7 +214,7 @@ describe("the window's lanes", () => {
     // other keep their order.
     const core = aCoreAnsweringWhenTold();
     void commands.personaGrantsHeld("/r", 1);
-    void commands.allowPersonaHosts("/r", "scribe", "digest");
+    void commands.allowPersonaHosts("/r", "scribe", "digest", ["line"]);
     await tick();
     expect(core.sent).toEqual(["persona_grants_held"]);
     core.release("persona_grants_held");

@@ -64,6 +64,7 @@ export function RuleOffer({
   ask,
   who,
   busy,
+  pressed,
   mayAct,
   onMake,
 }: {
@@ -71,6 +72,8 @@ export function RuleOffer({
   /** Whose ask it is, as the row names it. */
   who: string;
   busy: boolean;
+  /** The rule whose press is on its way (#10789): its button alone says it works. */
+  pressed?: string;
   /** The row's settle guard (ADR 0097): whether a press on `way` may act now. */
   mayAct: (way: Element) => boolean;
   /** A grant was pressed: the row answers its ask with it, as a rule. */
@@ -94,7 +97,13 @@ export function RuleOffer({
         {grants.map((one) => (
           <FixWay
             key={one.id}
-            fix={{ label: one.label, allows: true, busy, onPress: () => onMake(one) }}
+            fix={{
+              label: one.label,
+              allows: true,
+              pending: busy && pressed === one.id,
+              unavailable: busy && pressed !== one.id,
+              onPress: () => onMake(one),
+            }}
             mayAct={mayAct}
             variant="grants"
           />

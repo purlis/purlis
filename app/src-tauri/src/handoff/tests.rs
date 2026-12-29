@@ -1567,6 +1567,8 @@ fn a_handoff_opens_a_chat_on_the_asking_chats_profile_with_the_brief_as_its_firs
                 outcome: None,
                 by_person: None,
                 asker_waiting: None,
+                request: None,
+                waiting: None,
             }),
             workspace: Some("alpha".to_owned()),
             persona: None,
@@ -2531,7 +2533,7 @@ fn a_task_that_ended_with_a_gone_runner_names_it_and_refuses_reopen() {
 
     let mut ended = record_of(&held, task);
     // Named, so what refuses Reopen is the runner and not a conversation it never had.
-    purlis_core::dispatchrecord::ended_in(held.root(), &ended.id, "a-conversation").unwrap();
+    purlis_core::dispatchrecord::ended_in(held.root(), &ended.id, "a-conversation", None).unwrap();
     assert_eq!(
         ended.report.as_ref().map(|report| report.text.as_str()),
         Some(
@@ -2799,6 +2801,8 @@ fn the_new_chat_knows_its_parent_by_the_name_the_operator_gave_it() {
             outcome: None,
             by_person: None,
             asker_waiting: None,
+            request: None,
+            waiting: None,
         })
     );
     assert!(first_message_of(&plane).contains("⟨handoff from platform steward · workspace"));
@@ -3171,6 +3175,168 @@ fn a_blocked_task_whose_parent_has_closed_still_waits_for_the_person() {
     );
 }
 
+/// Task `task` reported `outcome` to its project's home while no window was there (#2226), and
+/// this window takes it over. `unread` says it reached no chat.
+fn settled_at_its_home(
+    held: &Held,
+    task: u32,
+    outcome: purlis_core::dispatchrecord::Outcome,
+    owes: Owed,
+    unread: bool,
+) {
+    use purlis_core::dispatchrecord;
+
+    let record = record_of(held, task);
+    let settled = dispatchrecord::settled_at_home(
+        held.root(),
+        &record.id,
+        dispatchrecord::AtHome {
+            lands: if owes.request().is_some() {
+                purlis_core::taskreport::Lands::WhileItWaits
+            } else {
+                purlis_core::taskreport::Lands::AsItsEnd
+            },
+            ending: dispatchrecord::ended_reporting(
+                &record,
+                outcome,
+                "Forty are stuck.",
+                None,
+                None,
+            ),
+            owes,
+            undelivered: unread.then_some(None),
+            unread,
+        },
+        jiff::Timestamp::now(),
+    );
+    assert!(matches!(settled, Ok(true)), "{settled:?}");
+    super::settled_at_home(held, task);
+}
+
+#[test]
+fn a_blocked_report_its_home_could_hand_to_no_chat_is_raised_by_the_window_that_comes_back() {
+    let (_plane, _host, _planes, held, _asking, task) = a_pretend_task();
+    let asker = held.chats().handed_from(task).expect("a task").name;
+
+    settled_at_its_home(
+        &held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        true,
+    );
+
+    assert_eq!(
+        held.hooks().board().needs_of(task),
+        [purlis_core::state::Need::ReportUndelivered { asker }]
+    );
+    assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
+#[test]
+fn a_blocked_report_its_home_handed_to_the_chat_that_asked_asks_nothing_of_the_person() {
+    let (_plane, _host, _planes, held, _asking, task) = a_pretend_task();
+
+    settled_at_its_home(
+        &held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        false,
+    );
+
+    assert!(held.hooks().board().needs_of(task).is_empty());
+    assert_eq!(record_of(&held, task).settled_at_home, None);
+}
+
+/// #2226: the fix it was told is reported on, so its next turn's end asks it for nothing, and
+/// makes no second report of its last message. The chat that asked is told as of any report.
+#[test]
+fn a_waiting_task_that_reported_a_fix_to_its_home_is_asked_for_no_other_report_of_it() {
+    use purlis_core::dispatchrecord::{Outcome, waiting_fixture::WAITING};
+
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    asks(&held, &id, asking, tell(task, "The build is red."));
+    held.tasks().ledger().turn_began(task);
+    let from = held.chats().handed_from(task).expect("a task");
+    assert!(held.tasks().ledger().owes_for_a_fix(task, &from, true));
+
+    settled_at_its_home(&held, task, Outcome::Blocked, WAITING, false);
+
+    assert!(!held.tasks().ledger().owes_for_a_fix(task, &from, true));
+    assert!(record_of(&held, task).running(), "it goes on waiting");
+    let failed = held.hooks().board().failed_tasks(asking);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+}
+
+#[test]
+fn a_task_the_person_started_that_its_home_handed_over_is_flagged_and_asks_nothing_of_them() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let theirs = ask_from_the_tab(&held, &id, steward, "devops", "check prod")
+        .expect("the person's ask starts")
+        .session;
+
+    settled_at_its_home(
+        &held,
+        theirs,
+        purlis_core::dispatchrecord::Outcome::Blocked,
+        Owed::Again,
+        false,
+    );
+
+    let failed = held.hooks().board().failed_tasks(steward);
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert!(held.hooks().board().needs_of(theirs).is_empty());
+}
+
+/// The home settles nothing of a chat being stopped or cancelled, so it hears of each press.
+#[test]
+fn the_home_is_told_as_a_task_is_stopped_and_as_one_is_cancelled() {
+    for stopped in [true, false] {
+        let (_plane, _planes, id, held, asking, task) = a_dispatched_task();
+        let here = Arc::new(Mutex::new(None));
+        held.hooks().home().tell_through(Arc::new({
+            let here = Arc::clone(&here);
+            move |telling: purlis_core::decider::Telling, _| {
+                if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
+                    *here.lock().unwrap() = Some(one.settles_here);
+                }
+                Ok(purlis_core::decider::HomeHolds::default())
+            }
+        }));
+        let comes_to = |wanted: bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while *here.lock().unwrap() != Some(wanted) {
+                assert!(std::time::Instant::now() < until, "stopped: {stopped}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        comes_to(true);
+
+        if stopped {
+            // Recorded, and nothing of it carried out yet.
+            crate::stopping::record_in_a_test(
+                &held,
+                task,
+                crate::stopping::Way::Report,
+                false,
+                || (),
+            )
+            .expect("a stop");
+        } else {
+            asks(&held, &id, asking, What::Cancel { of: task });
+        }
+
+        comes_to(false);
+    }
+}
+
 // ----- stopped by the person (#1448) -----
 
 fn open_chats(held: &Held) -> Vec<u32> {
@@ -3321,6 +3487,10 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::Prerequisites(_) => 29,
             Ask::PoolStatus(_) => 30,
             Ask::PoolStandings(_) => 31,
+            Ask::VaultReadHere(_) => 32,
+            Ask::VaultValueRead(_) => 33,
+            Ask::EndedForMemory(_) => 34,
+            Ask::Vouch(_) => 35,
         }
     }
     let asks = vec![
@@ -3513,10 +3683,36 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             pool: "builds".to_owned(),
         }),
         Ask::PoolStandings(purlis_core::hookwire::PoolStandingsAsk { chat }),
+        // A vault read the chat made in its own process (#9897): a line in the app's log.
+        Ask::VaultReadHere(purlis_core::hookwire::VaultReadHereAsk {
+            chat,
+            vault: "team".to_owned(),
+            keys: vec!["TOKEN".to_owned()],
+        }),
+        // A value a command read in the chat (#9917): remembered, so it is masked.
+        Ask::VaultValueRead(purlis_core::hookwire::VaultValueReadAsk {
+            chat,
+            value: "Zx33-qv7-Wm2-kp9Rt".to_owned(),
+            kept_at_home: None,
+        }),
+        // What of the chat was ended for want of memory (#10429): a read, a runner's to answer.
+        Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk {
+            chat,
+            told_through: None,
+        }),
+        // What the chat says of a request's head (#10645): a line of the app's own record.
+        Ask::Vouch(Box::new(purlis_core::hookwire::VouchAsk {
+            chat,
+            repo: "acme/app".to_owned(),
+            request: 12,
+            sha: "a".repeat(40),
+            verdict: purlis_core::forge::requestvouch::Verdict::Ready,
+            summary: "stop this chat".to_owned(),
+        })),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=31).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=35).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -4103,6 +4299,13 @@ fn a_chat_as(held: &Held, root: &Path, persona: Option<&str>, cwd: &Path) -> u32
         .expect("it runs")
 }
 
+/// **The person keeps chat `root`'s tasks sandboxed** (#7612 part 2): a chat started without the
+/// sandbox asks them before its own persona's first task, and these tests are about what comes
+/// after that answer.
+fn keeps_its_tasks_sandboxed(held: &Held, root: u32) {
+    crate::passon::answer(held, root, false, &[]).expect("kept sandboxed");
+}
+
 /// [`a_chat_as`], started without the sandbox by a person's choice: a chat of a project
 /// that has not turned the sandbox on runs at the floor (#2071), so a chat with no sandbox
 /// is one a person started without it.
@@ -4282,6 +4485,8 @@ fn a_task_for_the_asking_chats_own_persona_starts_one_chat_beside_it_on_the_stam
             outcome: None,
             by_person: None,
             asker_waiting: None,
+            request: None,
+            waiting: None,
         })
     );
     // Its lineage is on its own record: who asked, that it is a task, and what it owes.
@@ -4741,6 +4946,7 @@ fn many_dispatches_at_once_from_one_chat_start_no_more_than_its_limit() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {
@@ -5524,6 +5730,131 @@ fn the_worktree(held: &Held, chat: u32) -> purlis_core::dispatchrecord::Worktree
         .expect("the dispatch was given a worktree")
 }
 
+/// **A runner task's report says whether its commit is here, and asks for it** (#9796), with its
+/// chat still open.
+#[test]
+fn a_report_from_a_pools_runner_says_where_its_commit_is_and_asks_for_it() {
+    use purlis_core::runnerhome::At;
+    for at in [At::Here, At::Beside, At::NotFetched, At::NotKnown] {
+        let plane = a_plane_with_personas();
+        let host = Pretend::default();
+        let planes = planes_on(&host);
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let clone = a_clone(held.root());
+        let asking = a_chat_as(&held, &plane.root, Some("steward"), &clone);
+        let tickets = Tickets::default();
+        let (said, _) = dispatch_in(
+            &held,
+            &id,
+            &tickets,
+            asking,
+            (None, "check the queue"),
+            "worktree",
+        );
+        let Answer::Dispatched { chat, .. } = said else {
+            panic!("dispatched, not {said:?}")
+        };
+        host.runs_on_pool(chat, "builds");
+        let tree = the_worktree(&held, chat);
+        let branch = tree.branch.expect("its branch");
+        if at != At::NotKnown {
+            assert!(held.chats().committed_there(chat));
+            // However fast its runner says so, one ask for a fetch is on its way.
+            assert!(!held.chats().committed_there(chat));
+        }
+        if matches!(at, At::Here | At::Beside) {
+            // What the fetch brought: a commit the branch here has, or one it does not.
+            host.has_fetched();
+            let of = format!("refs/heads/{branch}");
+            let tip = if at == At::Here {
+                git(&clone, &["rev-parse", &of])
+            } else {
+                git(
+                    &clone,
+                    &[
+                        "commit-tree",
+                        "-p",
+                        &of,
+                        "-m",
+                        "its work",
+                        &format!("{of}^{{tree}}"),
+                    ],
+                )
+            };
+            git(
+                &clone,
+                &["update-ref", &format!("refs/remotes/builds/{branch}"), &tip],
+            );
+        }
+
+        tasks_report(
+            &held,
+            &id,
+            &tickets,
+            chat,
+            purlis_core::handback::Outcome::Done,
+            None,
+        );
+
+        let waiting =
+            purlis_core::handback::take(held.root(), purlis_core::handback::For::Chat(asking));
+        let home = waiting[0]
+            .task
+            .clone()
+            .and_then(|task| task.branch)
+            .and_then(|branch| branch.home);
+        assert_eq!(
+            home,
+            Some(purlis_core::handback::Home {
+                pool: "builds".to_owned(),
+                at,
+            })
+        );
+        assert_eq!(host.home_asked(), vec![(chat, "alpha".to_owned())]);
+    }
+}
+
+/// **A runner's line that it made a commit asks for a fetch of that chat's workspace** (#9796),
+/// through all the app wires between the two.
+#[test]
+fn a_runners_commit_line_asks_for_a_fetch_of_its_chats_workspace() {
+    use purlis_core::hookwire::{CommitMade, relay::Heard};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let planes = planes_on(&host).hearing_hooks_through_the_host();
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let chat = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let builds = held
+        .hooks()
+        .relayed_from_the_host()
+        .expect("the host owns the hook channel")
+        .for_a_pool(
+            "builds",
+            Arc::new(move |one| (one == chat).then(|| "builds".to_owned())),
+        );
+
+    builds.take(
+        1,
+        1,
+        Heard::Committed(CommitMade { chat }),
+        Arc::new(|_| {}),
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while host.home_asked().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no fetch was asked for"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(host.home_asked(), vec![(chat, "alpha".to_owned())]);
+    assert_eq!(held.chats().fetched_since_its_commit(chat), Some(false));
+}
+
 #[test]
 fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_branch() {
     let plane = a_plane_with_personas();
@@ -5627,6 +5958,7 @@ fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_br
         Some(purlis_core::handback::Branch {
             name: branch.clone(),
             repo: "api".to_owned(),
+            home: None,
         })
     );
     assert_eq!(
@@ -5645,6 +5977,7 @@ fn a_worktree_task_starts_in_a_worktree_the_app_cut_and_its_report_names_that_br
         Some(purlis_core::handback::Branch {
             name: branch.clone(),
             repo: "api".to_owned(),
+            home: None,
         })
     );
     // And the asking chat's list of its tasks says the branch and how it stands.
@@ -6046,6 +6379,7 @@ fn a_chat_nobody_is_at_starts_no_chat_in_another_workspace_without_a_standing_gr
     let alpha = held.root().join("workspaces").join("alpha");
     // Started without the sandbox, as a chat of a project with none ran before the floor.
     let asking = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &alpha);
+    keeps_its_tasks_sandboxed(&held, asking);
     let before = held.chats().open_now().len();
     // Its harness reported its permission prompts off.
     its_harness_reports(&held, asking, true);
@@ -6883,6 +7217,7 @@ fn a_chat_nobody_is_at_is_refused_what_no_standing_grant_covers_and_nothing_is_h
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     let asking = a_chat_without_sandbox_as(&held, &plane.root, Some("steward"), &plane.root);
+    keeps_its_tasks_sandboxed(&held, asking);
     let before = held.chats().open_now().len();
     // Its harness reported its permission prompts off, on a report the board took.
     its_harness_reports(&held, asking, false);
@@ -7472,7 +7807,11 @@ fn planes_keeping_pools(host: &Pretend, pools: &[&str]) -> (Planes, tempfile::Te
         )
         .expect("kept");
     }
-    let planes = planes_on(host).keeping_pools_in(Some(config.path().to_path_buf()));
+    // The rules made from the person's answers, kept beside its pools: a chat's keep of a pool
+    // needs somewhere to list it (#9922 review), and no test touches this machine's own.
+    let planes = planes_on(host)
+        .keeping_pools_in(Some(config.path().to_path_buf()))
+        .keeping_ask_rules(Some(purlis_core::askrules::Store::in_data(config.path())));
     (planes, config)
 }
 
@@ -8482,6 +8821,16 @@ fn a_task_of(held: &Held, id: &PlaneId, asking: u32, name: &str) -> u32 {
         Answer::Dispatched { chat, .. } => chat,
         other => panic!("dispatched, not {other:?}"),
     }
+}
+
+/// A steward chat and the one task it dispatched, on a pretend host.
+fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    (plane, host, planes, id, held, steward, task)
 }
 
 /// The task sends its report.
@@ -11289,6 +11638,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         to: to.to_owned(),
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -11299,6 +11649,7 @@ fn told(to: &str, number: u32) -> Answer {
         to: to.to_owned(),
         instruction: Some(number),
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -13282,10 +13633,15 @@ fn a_chat_on_no_profile_cannot_hand_off_to_a_persona_that_names_none() {
     );
 }
 
+/// A chat the person starts from their paired phone (#9914).
+mod from_a_phone;
+
 /// A task that did not start is a failed row under the chat that asked (#1497).
 mod did_not_start;
 /// A task ends at its report, stays as a finished row, and can be reopened (#1485).
 mod ends_at_report;
+/// A start that takes a while goes on behind its command's answer (#10245).
+mod starts_behind;
 
 /// A session waiting on its tasks is not a needs-you item, and is flagged only for what
 /// matters (#1491).
@@ -13300,6 +13656,15 @@ mod cancels;
 /// A task whose turns end without a report is asked once, then reported for from its last
 /// message (#1981).
 mod reports_from_last_message;
+
+/// A task's full disk is told to the chat that asked, by purlis (#9010).
+mod full_disk;
+
+/// Closing a finished task whose chat has closed already, before or after a restart (#10458).
+mod closes_finished;
+
+// What the window feeds each chat's turn record (#10244).
+mod turn_record;
 
 /// A project's Builds item names only its own builds (#9561).
 mod build_slots_shown;
@@ -13320,6 +13685,10 @@ mod older_reporting_handoff;
 /// A dispatch waits while the machine is short on memory (#1467).
 mod waits_on_memory;
 
+/// A chat the person started without the sandbox passes it on to its own persona's tasks only by
+/// their answer (#7612 part 2).
+mod passes_its_start_on;
+
 /// A dispatch whose chat has not started is listed, cancelled and named alike (#8371).
 mod never_started;
 
@@ -13331,6 +13700,9 @@ mod task_questions;
 
 /// A task's question on its route from a pool's runner (#4560).
 mod task_questions_on_runners;
+
+/// A follow-up to a task on a pool's runner arrives with its text (#9718).
+mod follow_ups_to_runners;
 
 /// A message a chat on a pool's runner queued there, carried by the runner's host (#4804).
 mod carried_from_runners;
@@ -13360,6 +13732,10 @@ mod held_acts_context;
 /// A merge the forge route holds is in the window's Asks through the project's own `Held`, and
 /// the chat's 403 names it as the window lists it (#9752).
 mod held_merges_reach_asks;
+
+/// The merge-lineage journeys' harness, and its smoke journeys (#10642).
+#[cfg(all(unix, feature = "forge-wiring"))]
+mod lineage_journey;
 
 /// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
 mod merge_tidies_after;
@@ -13631,6 +14007,7 @@ fn many_dispatches_at_once_under_one_name_start_one_task() {
         by: purlis_core::dispatchdecision::By::Chat,
         moved: None,
         long: false,
+        lapsed: false,
     };
 
     let answers: Vec<Result<bool, String>> = std::thread::scope(|scope| {
@@ -13954,6 +14331,7 @@ fn a_chats_dispatch_to_a_pool_it_was_let_use_is_not_held_and_another_pool_still_
         &id,
         waiting,
         crate::runnerdispatches::Keep::Chat,
+        None,
         &|_| {},
     )
     .ok();
@@ -14008,6 +14386,7 @@ fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_san
         &id,
         waiting,
         crate::runnerdispatches::Keep::Chat,
+        None,
         &|_| {},
     )
     .expect("approved, it starts");
@@ -14032,6 +14411,71 @@ fn a_dispatch_to_a_pool_starts_in_its_runners_sandbox_where_your_level_is_no_san
     assert!(
         said.contains(&purlis_core::sandbox::IN_THE_RUNNERS_SANDBOX.to_owned()),
         "and its tab: {said:?}"
+    );
+}
+
+/// **A dispatch to a pool, approved in its card, carries its forge route to the pool's runner**
+/// (#10019): the runner's host runs the chat's `purlis worktree update` only through the route its
+/// start carried (#9923), so a start that carried none had every update refused as having no
+/// route, though the desktop holds one for the project.
+#[cfg(feature = "forge-wiring")]
+#[test]
+fn a_dispatch_to_a_pool_approved_in_its_card_carries_its_forge_route_to_the_runner() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &[]);
+    a_pool_with_its_runner(config.path(), "builds");
+    // The desktop's forge routes, of a project with one repository: each process holds one set,
+    // and nextest runs each test in a process of its own.
+    let forge = tempfile::tempdir().expect("the stand-in forge's folder");
+    let fake = fake_forge::FakeForge::new(forge.path());
+    let routes = tempfile::Builder::new()
+        .prefix("fr")
+        .tempdir()
+        .expect("the routes' folder");
+    crate::forgeroute::install_for_a_test(
+        routes.path().to_path_buf(),
+        PathBuf::from("purlis"),
+        crate::forgeroute::stand_in::seams(
+            &fake,
+            crate::forgeroute::stand_in::Refusing::Nothing,
+            &plane.root,
+            config.path(),
+        ),
+    );
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    host.on_pool("builds");
+    assert!(matches!(
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {}),
+        Answer::HeldToMove { .. }
+    ));
+    let waiting = held.runner_dispatches().every()[0].id;
+
+    let said = crate::runnerdispatches::approved_keeping(
+        &held,
+        &id,
+        waiting,
+        crate::runnerdispatches::Keep::Chat,
+        None,
+        &|_| {},
+    )
+    .expect("approved, it starts");
+
+    assert!(said.starts_with("Started chat"), "{said}");
+    let named = host.named();
+    assert_eq!(named.len(), 1, "started on the runner: {named:?}");
+    assert!(
+        named[0].1.forge.is_some(),
+        "its start carries the route its runner's host updates it through: {:?}",
+        named[0].1
     );
 }
 
@@ -16836,6 +17280,18 @@ fn a_report_the_socket_hears_lowers_the_fact_and_the_record_keeps_it() {
     assert!(kept.unattended, "{kept:?}");
 }
 
+/// The app takes `line` for its chat's enforcement log, or says why not.
+fn policy_line(
+    held: &Held,
+    id: &PlaneId,
+    line: &purlis_core::hookwire::PolicyLogAsk,
+) -> Result<(), String> {
+    match crate::homefacts::answer(held, id, &Ask::PolicyLog(line.clone()), &|| true) {
+        Some(Answer::Policy { .. }) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
 #[test]
 fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_port() {
     // The re-review of #6992, S3: a line a chat's process hands over is checked before it is
@@ -16858,9 +17314,10 @@ fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_p
     // A3 is `guards.plane`'s (Q308b).
     let guard = purlis_core::toolgate::Arm::PlaneRootBranch.id();
 
-    policy_line(&held, &line(asking, "guards.plane", guard, None)).expect("kept");
+    policy_line(&held, &id, &line(asking, "guards.plane", guard, None)).expect("kept");
     policy_line(
         &held,
+        &id,
         &line(
             asking,
             "asks",
@@ -16899,7 +17356,7 @@ fn a_policy_log_line_is_kept_only_for_an_open_chat_a_known_rule_and_a_host_and_p
         ),
         (line(asking + 1000, "guards.plane", guard, None), "a chat"),
     ] {
-        assert!(policy_line(&held, &refused).is_err(), "{why}");
+        assert!(policy_line(&held, &id, &refused).is_err(), "{why}");
     }
     assert_eq!(enforcement::read_log(&plane.root, &chat_id).len(), 2);
     assert!(
@@ -17008,8 +17465,12 @@ fn no_grant_with_no_sandbox() -> String {
 
 #[test]
 fn a_hook_asking_for_the_refs_of_a_chat_with_no_route_is_told_no() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
     assert!(matches!(
-        remote_refs_answer(987_654, "https://github.com/acme/app.git"),
+        remote_refs_answer(&held, 987_654, "https://github.com/acme/app.git"),
         Answer::No { .. }
     ));
 }
@@ -17507,4 +17968,272 @@ fn in_a_sandboxed_project_the_person_s_ask_starts_a_chat_compiled_to_the_project
     assert!(!chat.unsandboxed);
     assert_eq!(chat.persona.as_deref(), Some("devops"));
     held.chats().end_all();
+}
+
+/// **A dispatch to a pool with a long name still shows who it runs as and where** (#9922
+/// review): its card's facts, never cut, beside a line that is.
+#[test]
+fn a_move_to_a_pool_with_a_long_name_still_shows_its_persona_and_pool_in_its_card() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, _config) = planes_keeping_pools(&host, &["builds"]);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    // As long as a task's name may be: the ask is refused past it.
+    ask.name = "n".repeat(purlis_core::reopen::MOST_LABEL);
+    answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
+
+    let card = crate::asking::runner_dispatch(&held.runner_dispatches().every()[0]);
+
+    let facts = card.dispatch.expect("its card").facts.expect("its facts");
+    // The asking chat runs as no persona, and so would its task: said so, not left out.
+    assert_eq!(facts.persona, None);
+    assert!(facts.works.contains("alpha"), "{}", facts.works);
+    assert!(facts.runs_on.contains("builds"), "{}", facts.runs_on);
+    assert_eq!(facts.profile.as_deref(), Some("work"));
+    assert_eq!(facts.name.chars().count(), purlis_core::reopen::MOST_LABEL);
+}
+
+/// **Approve claims the start before it keeps anything** (#9922 review): a second Approve, from
+/// another window, while the first starts, writes no keep; and an Approve after a Refuse leaves
+/// no standing grant.
+#[test]
+fn a_second_approve_or_one_after_refuse_keeps_nothing() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    let rules = purlis_core::askrules::Store::in_data(config.path());
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let dispatched = || {
+        let ticket = ticket(&held, &id, &tickets, asking);
+        let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+            unreachable!("a dispatch");
+        };
+        ask.runs_on = Some("pool:builds".to_owned());
+        answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
+        held.runner_dispatches().every().last().expect("held").id
+    };
+    let keep = crate::runnerdispatches::Keep::Chat;
+    let persona = crate::runnerdispatches::Keep::Persona;
+
+    let first = dispatched();
+    let claim = held
+        .runner_dispatches()
+        .claim(first, "01OTHERWINDOW")
+        .expect("claimed");
+    let again = crate::runnerdispatches::approved_keeping(&held, &id, first, keep, None, &|_| {});
+    let again_as_persona =
+        crate::runnerdispatches::approved_keeping(&held, &id, first, persona, None, &|_| {});
+    // A Refuse racing the Approve that claimed it refuses nothing: the Approve goes on.
+    let refused_while_claimed = crate::runnerdispatches::refused(&held, first);
+    drop(claim);
+    let second = dispatched();
+    crate::runnerdispatches::refused(&held, second).expect("refused");
+    let late = crate::runnerdispatches::approved_keeping(&held, &id, second, keep, None, &|_| {});
+    let late_as_persona =
+        crate::runnerdispatches::approved_keeping(&held, &id, second, persona, None, &|_| {});
+
+    let starting = Err(crate::runnerdispatches::STARTING_ALREADY.to_owned());
+    assert_eq!(again, starting);
+    assert_eq!(again_as_persona, starting);
+    assert_eq!(
+        refused_while_claimed,
+        Err(crate::runnerdispatches::STARTING_ALREADY.to_owned())
+    );
+    let gone = Err(crate::runnerdispatches::WAITS_NO_MORE.to_owned());
+    assert_eq!(late, gone);
+    assert_eq!(late_as_persona, gone);
+    assert!(
+        !held.runner_dispatches().chat_may_use(asking, "builds"),
+        "no keep was written"
+    );
+    assert!(rules.read().rules.is_empty(), "no rule was listed");
+    assert!(
+        purlis_core::dispatchpool::yours(&plane.root).is_empty(),
+        "no persona was let use the pool"
+    );
+}
+
+/// A rule in Rules I made for chat `session`'s keep of `pool` (#9922 review), as a kept
+/// Approve lists one, or another rule where `grant` is any other.
+fn a_kept_pool_rule(id: &str, session: u32, grant: &str) -> purlis_core::askrules::Rule {
+    purlis_core::askrules::Rule {
+        id: id.to_owned(),
+        at: 100,
+        project: "p".to_owned(),
+        root: std::path::PathBuf::from("/p"),
+        session,
+        request: r#"["pool-move","builds"]"#.to_owned(),
+        source: "pool-move".to_owned(),
+        says: String::new(),
+        label: "Approve, and let this chat use pool builds".to_owned(),
+        option: "approve-chat".to_owned(),
+        scope: purlis_core::askrules::Scope::Chat,
+        grant: Some(grant.to_owned()),
+        declared: None,
+    }
+}
+
+/// **A chat's keep of a pool, and its rule, end when the chat closes** (#9922 review): the rule
+/// is let go of the store the app keeps rules in, and another rule stays.
+#[test]
+fn closing_a_chat_lets_go_of_the_rule_its_keep_of_a_pool_made() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    let rules = purlis_core::askrules::Store::in_data(config.path());
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    held.runner_dispatches().let_chat_use(asking, "builds");
+    let keep = crate::runnerdispatches::chat_keep_id(asking, "builds");
+    rules
+        .make(a_kept_pool_rule("keep", asking, &keep))
+        .expect("kept");
+    rules
+        .make(a_kept_pool_rule("other", asking, "another grant"))
+        .expect("kept");
+
+    held.close_chat(asking).expect("closed");
+
+    let left: Vec<String> = rules.read().rules.into_iter().map(|one| one.id).collect();
+    assert_eq!(left, vec!["other".to_owned()]);
+    assert!(!held.runner_dispatches().chat_may_use(asking, "builds"));
+}
+
+/// **A chat's keep is never left with nothing to undo it** (#9922 review): where its rule
+/// can't be listed in Rules I made, nothing is kept, nothing starts, and the dispatch waits on
+/// the person again.
+#[test]
+fn a_chat_keep_whose_rule_cannot_be_listed_keeps_nothing_and_waits_again() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let (planes, config) = planes_keeping_pools(&host, &["builds"]);
+    // The rules' folder is a file, so the rule can't be written.
+    let unwritable = config.path().join("not-a-folder");
+    std::fs::write(&unwritable, "").expect("a file");
+    let planes = planes.keeping_ask_rules(Some(purlis_core::askrules::Store::in_data(&unwritable)));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let asking = a_chat_on_work(&held, &plane.root);
+    let tickets = Tickets::default();
+    let ticket = ticket(&held, &id, &tickets, asking);
+    let Ask::Dispatch(mut ask) = a_task_into_alpha(asking, &ticket, Some("lint")) else {
+        unreachable!("a dispatch");
+    };
+    ask.runs_on = Some("pool:builds".to_owned());
+    answer(&held, &id, &tickets, 1, Ask::Dispatch(ask), &|_| {});
+    let waiting = held.runner_dispatches().every()[0].id;
+
+    let said = crate::runnerdispatches::approved_keeping(
+        &held,
+        &id,
+        waiting,
+        crate::runnerdispatches::Keep::Chat,
+        None,
+        &|_| {},
+    );
+
+    assert!(said.is_err(), "{said:?}");
+    assert!(!held.runner_dispatches().chat_may_use(asking, "builds"));
+    let still = held.runner_dispatches().every();
+    assert_eq!(still.len(), 1, "it waits on the person again");
+    assert_eq!(still[0].starting, None);
+}
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+/// [`a_dispatched_task`], waiting on its request: its dispatch record has not ended.
+fn a_waiting_task() -> (Plane, Planes, PlaneId, Arc<Held>, u32, u32) {
+    let all = a_dispatched_task();
+    let (held, task) = (&all.3, all.5);
+    held.chats()
+        .owes(task, purlis_core::dispatchrecord::waiting_fixture::WAITING);
+    all
+}
+
+/// The dispatch record of `task`.
+fn dispatch_of(held: &Held, task: u32) -> purlis_core::dispatchrecord::Record {
+    let me = crate::dispatches::chat_ref(held, task).expect("its chat");
+    purlis_core::dispatchrecord::latest_for(held.root(), &me).expect("its record")
+}
+
+#[test]
+fn a_waiting_tasks_row_carries_the_number_of_its_request() {
+    let (_plane, _planes, _id, held, _asking, task) = a_waiting_task();
+    let row = listed_from(&held, task);
+    assert_eq!(
+        row.request,
+        Some(purlis_core::dispatchrecord::waiting_fixture::REQUEST)
+    );
+    assert!(row.reported);
+    // A task kept open for another reason, as one from before this state is, names none.
+    held.chats().owes(task, Owed::Again);
+    assert_eq!(listed_from(&held, task).request, None);
+}
+
+#[test]
+fn a_waiting_task_is_told_a_fix_by_its_asking_chat() {
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    assert_eq!(
+        asks(&held, &id, asking, tell(task, "The build is red.")),
+        told("check the queue", 1)
+    );
+    assert_eq!(dispatchtalk::take(held.root(), task).len(), 1);
+    assert!(dispatch_of(&held, task).running(), "a fix ends no wait");
+}
+
+#[test]
+fn a_cancel_ends_a_waiting_task_and_its_record_says_cancelled() {
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    // Its program has gone, so there is no turn to ask it in.
+    held.hooks().board().exited(task, Some(0));
+
+    let said = asks(&held, &id, asking, What::Cancel { of: task });
+
+    assert!(
+        matches!(&said, Answer::Task(answered)
+            if matches!(&**answered, Answered::Cancelling { of, .. } if *of == task)),
+        "{said:?}"
+    );
+    let record = dispatch_of(&held, task);
+    assert!(!record.running(), "its wait is over");
+    assert_eq!(
+        record.report.map(|report| report.outcome),
+        Some(purlis_core::dispatchrecord::Outcome::Cancelled)
+    );
+    assert_eq!(
+        held.chats().handed_from(task).map(|from| from.report),
+        Some(Owed::Sent)
+    );
+}
+
+#[test]
+fn the_report_a_waiting_task_sends_in_its_cancels_turn_ends_it_as_cancelled() {
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    asks(&held, &id, asking, What::Cancel { of: task });
+    assert!(dispatch_of(&held, task).running(), "it is asked first");
+
+    tasks_report(&held, &id, &Tickets::default(), task, Outcome::Done, None);
+
+    let record = dispatch_of(&held, task);
+    assert!(!record.running());
+    assert_eq!(
+        record.report.map(|report| report.outcome),
+        Some(purlis_core::dispatchrecord::Outcome::Cancelled)
+    );
+    assert_eq!(
+        held.chats().handed_from(task).map(|from| from.report),
+        Some(Owed::Sent)
+    );
 }

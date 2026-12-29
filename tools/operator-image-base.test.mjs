@@ -250,7 +250,10 @@ function sbomStep(purls, outputs) {
   const sbom = JSON.stringify({ components: purls.map((purl) => ({ purl })) });
   writeFileSync(join(dir, "syft"), `#!/bin/sh\necho '${sbom}'\n`);
   writeFileSync(join(bin, "curl"), "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && : > \"$2\"; shift; done\n");
-  for (const program of ["sha256sum", "tar"]) writeFileSync(join(bin, program), "#!/bin/sh\n");
+  // Reads its input to the end, as the real one does. One that ends first can stop the step's
+  // `echo` with SIGPIPE, and under `pipefail` the step then fails with 141 (#10881).
+  writeFileSync(join(bin, "sha256sum"), "#!/bin/sh\ncat > /dev/null\n");
+  writeFileSync(join(bin, "tar"), "#!/bin/sh\n");
   for (const p of [join(dir, "syft"), join(bin, "curl"), join(bin, "sha256sum"), join(bin, "tar")]) chmodSync(p, 0o755);
   const run = spawnSync("bash", ["-c", stepScript(body, SBOM_STEP)], {
     env: { ...stepEnv(body, SBOM_STEP, { certificates: outputs }), PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, ARCH: "amd64" },

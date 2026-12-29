@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useState } from "react";
+import { useRefusalFocus } from "./refusalFocus";
 import {
-  commands,
   type ClusterPoolKey,
   type PoolAdding,
   type PoolLimitOffer,
@@ -17,10 +17,9 @@ import {
   keyNotConfirmed,
   choosePoolKind,
   doneWithTheAddedPool,
-  goOnWithPoolSetupOf,
   readClusterContexts,
   readReleaseImage,
-  startANewPoolSetup,
+  setUpANewPool,
   stopAddingAPool,
   usePools,
   type PoolKind,
@@ -58,37 +57,19 @@ import { Dialog } from "./ui/dialog/Dialog";
  * Drawn wherever the window is, while the palette's row or the Pools group asked for it
  * ({@link AddDockerPoolHost}).
  *
- * **A pool is added in Pool setup** (#4484, #4492, spec #4469): with a project in front, asking
- * for a Docker pool or a cluster pool opens its Pool setup tab instead of this form, which stays
- * only for a window with no project to hold the tab.
+ * **A pool is added by its guided setup, in Settings › Pools** (#4484, #4492, #10265): with a
+ * project in front, asking for a Docker pool or a cluster pool opens it there instead of this form,
+ * which stays only for a window with no project, whose personas and workspaces the setup reads.
  */
-export function AddDockerPoolHost({
-  plane,
-  onPoolSetup,
-}: {
-  plane?: string;
-  /** Opens Pool setup in project `plane`: where a Docker pool is added. */
-  onPoolSetup?: (plane: string) => void;
-}) {
+export function AddDockerPoolHost({ plane }: { plane?: string }) {
   const pools = usePools();
-  const toPoolSetup = pools.adding && plane !== undefined && onPoolSetup !== undefined;
-  // Add starts a new pool's setup, and a pool's Open setup its own (#6256), before the tab shows.
-  // A cluster's setup is Pool setup's too (#4492): its kind is kept once the new setup has
-  // started, so the tab opens on it.
-  const setupOf = pools.setupOf;
+  const toPoolSetup = pools.adding && plane !== undefined;
   const kind = pools.kind;
   useEffect(() => {
     if (!toPoolSetup) return;
     stopAddingAPool();
-    void (async () => {
-      if (setupOf !== undefined) await goOnWithPoolSetupOf(setupOf);
-      else {
-        await startANewPoolSetup();
-        if (kind === "cluster") await commands.poolSetupChooseCluster(null, null);
-      }
-      onPoolSetup(plane);
-    })();
-  }, [toPoolSetup, onPoolSetup, plane, setupOf, kind]);
+    void setUpANewPool(plane, kind);
+  }, [toPoolSetup, plane, kind]);
   // What was typed is kept while the dialog is open, across a change of Kind, and no longer.
   useEffect(() => {
     if (!pools.adding) drafts.clear();
@@ -240,6 +221,8 @@ function AddDockerPool({
   const [width, setWidth] = useDrafted("docker", "width");
   const [trouble, setTrouble] = useState<string | undefined>();
   const [adding, setAdding] = useState(false);
+  // Its fields are disabled while it works: a refusal gives the keyboard back (#9850).
+  const keyboard = useRefusalFocus(adding);
   const named =
     releaseImage?.state === "ours" || releaseImage?.state === "newer"
       ? releaseImage.image
@@ -271,10 +254,14 @@ function AddDockerPool({
       width: widthPixels,
     };
     setTrouble(undefined);
+    keyboard.hold();
     setAdding(true);
     const refused = await addPool(asked);
     setAdding(false);
-    if (refused !== undefined) setTrouble(refused);
+    if (refused !== undefined) {
+      setTrouble(refused);
+      keyboard.give();
+    }
   };
 
   const limit = (
@@ -312,11 +299,14 @@ function AddDockerPool({
       }}
       title="Add a pool"
       subtitle="on this machine; its runner is a container of the image, run on your Docker"
-      cancel={{ isDisabled: adding, onPress: stopAddingAPool }}
+      cancel={{ unavailable: adding, onPress: stopAddingAPool }}
       main={{
         children: adding ? "Making its runner…" : "Add pool",
         reserve: ["Add pool", "Making its runner…"],
-        isDisabled: adding,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal,
+        // or goes back to the field Return was pressed in. `add` refuses a second press.
+        "aria-disabled": adding || undefined,
+        "aria-busy": adding,
         onPress: () => void add(),
       }}
     >
@@ -438,6 +428,8 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
   const [checked, setChecked] = useState<ClusterPoolKey | undefined>();
   const [trouble, setTrouble] = useState<string | undefined>();
   const [busy, setBusy] = useState<"checking" | "adding" | undefined>();
+  // Its fields are disabled while it works: a refusal gives the keyboard back (#9850).
+  const keyboard = useRefusalFocus(busy !== undefined);
   const [limitOffer, setLimitOffer] = useState<PoolLimitOffer | undefined>();
 
   useEffect(() => {
@@ -487,19 +479,27 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       return;
     }
     setTrouble(undefined);
+    keyboard.hold();
     setBusy("checking");
     const read = await checkClusterPoolKey(kubeconfig, context, pool, pasted);
     setBusy(undefined);
-    if ("trouble" in read) setTrouble(read.trouble);
-    else if (keyNotConfirmed(read, pool.trim()) !== undefined)
-      setTrouble(keyNotConfirmed(read, pool.trim()));
-    else setChecked(read);
+    if ("trouble" in read) {
+      setTrouble(read.trouble);
+      keyboard.give();
+      return;
+    }
+    const unconfirmed = keyNotConfirmed(read, pool.trim());
+    if (unconfirmed !== undefined) {
+      setTrouble(unconfirmed);
+      keyboard.give();
+    } else setChecked(read);
   };
 
   const add = async (vouchWait: number | null = null) => {
     if (busy !== undefined || checked === undefined || context === undefined) return;
     setTrouble(undefined);
     setLimitOffer(undefined);
+    keyboard.hold();
     setBusy("adding");
     const refused = await addClusterPool({
       name,
@@ -512,6 +512,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
     setBusy(undefined);
     if (refused === undefined) return;
     setTrouble(refused.words);
+    keyboard.give();
     // Out of the wait for its runner, what to raise it to came with the refusal (spec #4275).
     setLimitOffer(refused.limit ?? undefined);
   };
@@ -533,11 +534,14 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       }}
       title="Add a pool"
       subtitle="in your team's cluster; its runner is claimed from a pool of purlis's cluster operator, through your kubectl"
-      cancel={{ isDisabled: busy !== undefined, onPress: stopAddingAPool }}
+      cancel={{ unavailable: busy !== undefined, onPress: stopAddingAPool }}
       main={{
         children: main,
         reserve: ["Check its key", "Reading its key…", "Add pool", "Claiming its runner…"],
-        isDisabled: busy !== undefined,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        // `check` and `add` each refuse a second press.
+        "aria-disabled": busy !== undefined || undefined,
+        "aria-busy": busy !== undefined,
         onPress: () => void (checked === undefined ? check() : add()),
       }}
     >
@@ -559,7 +563,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       />
       <SettingRow
         label="Kubeconfig"
-        help="The kubeconfig your kubectl signs in to the cluster with. Empty is kubectl's own. The pool keeps its own copy of the context, taken when it is added; to pick up a changed kubeconfig, add the pool again."
+        help="The kubeconfig your kubectl signs in to the cluster with. Empty is kubectl's own. The pool keeps its own copy of the context, taken when it is added; to pick up a changed kubeconfig, save it again in the pool's settings."
         control={(ids) => (
           <Field
             kind="text"

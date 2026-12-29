@@ -129,7 +129,8 @@ export type Change = (
   then?: (notes: readonly string[]) => Promise<Said | undefined>,
   /** Where a refusal is said instead of the notice: a dialog still open (#3685). */
   refusedIn?: (why: string) => void,
-) => void;
+  /** Settles once it is done, so that the button pressed says it works (#10789). */
+) => Promise<void>;
 
 /** What a change answers, made one: a command that answers nothing beyond being done. */
 export function changed(answer: { status: "ok" } | { status: "error"; error: string }): Answer {
@@ -418,7 +419,7 @@ export function SkillPage({
   onDelete: (level: SkillLevel) => void;
   onPublish: (level: SkillLevel) => void;
   onExport: (level: SkillLevel) => void;
-  onPersona: (who: string, written: string, how: "add" | "remove") => void;
+  onPersona: (who: string, written: string, how: "add" | "remove") => Promise<void>;
   /** Make my own copy, of a built-in skill (#3686): the studio's dialog. */
   onCopy?: () => void;
   /** The catalogue, for the ways out its Runs offer (a new chat where it has none). */
@@ -588,7 +589,7 @@ export function SkillPage({
       </Button>
       {/* A built-in skill is never edited or replaced: the person makes their own (S12). */}
       {builtIn && onCopy !== undefined && (
-        <Button isDisabled={busy} onPress={onCopy}>
+        <Button unavailable={busy} onPress={onCopy}>
           {`${MAKE_MY_OWN_COPY}…`}
         </Button>
       )}
@@ -597,7 +598,7 @@ export function SkillPage({
           {/* Edit turns the Text tab into the editor in place, and Stop editing back (S4). */}
           <Button
             aria-label={editing ? `Stop editing ${name}` : `Edit ${name}`}
-            isDisabled={busy}
+            unavailable={busy}
             onPress={() => (editing ? onStopEditing?.() : onEdit(level))}
           >
             {editing ? "Stop editing" : "Edit"}
@@ -630,7 +631,7 @@ export function SkillPage({
         variant="ghost"
         icon={<Ellipsis aria-hidden="true" />}
         aria-label={`More for ${name}`}
-        isDisabled={busy}
+        unavailable={busy}
       />
       <Menu
         align="end"
@@ -844,9 +845,9 @@ export function SkillPage({
                 </Notice>
               )
             }
-            onRevert={(commit) => {
+            onRevert={async (commit) => {
               if (level !== null)
-                change("The skill was not reverted", () =>
+                await change("The skill was not reverted", () =>
                   commands.skillRevert(plane, level, name, commit),
                 );
             }}
@@ -989,8 +990,12 @@ export function SkillPage({
           description="It stays in the project, with its history, but no chat loads it until you unarchive it."
           main={{
             children: "Archive",
-            isDisabled: busy,
+            // Unavailable while another change to the skill works, never disabled: the keyboard
+            // stays on it.
+            "aria-disabled": busy || undefined,
+            "aria-busy": busy,
             onPress: () => {
+              if (busy) return;
               setAsked(undefined);
               lifecycle({ state: "archived" }, "The skill was not archived");
             },
@@ -1081,7 +1086,7 @@ function Overview({
   copy: SkillCopy | undefined;
   runs: number | undefined;
   panels: readonly SkillPanel[] | undefined;
-  onPersona: (who: string, written: string, how: "add" | "remove") => void;
+  onPersona: (who: string, written: string, how: "add" | "remove") => Promise<void>;
   onPin: (to: boolean) => void;
   onOwners: () => void;
   onAgain: () => void;
@@ -1133,10 +1138,12 @@ function Overview({
               {" "}
               <Button
                 size="sm"
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => {
                   if (workspace !== null)
-                    change(turn.refused, () => commands.skillTurn(plane, workspace, name, turn.on));
+                    return change(turn.refused, () =>
+                      commands.skillTurn(plane, workspace, name, turn.on),
+                    );
                 }}
               >
                 {turn.label}
@@ -1148,11 +1155,11 @@ function Overview({
               {" "}
               <Button
                 size="sm"
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => {
                   const folder = skill.accept;
                   if (folder !== null)
-                    change("The folder was not accepted", () =>
+                    return change("The folder was not accepted", () =>
                       commands.skillLevelAccept(plane, folder),
                     );
                 }}
@@ -1179,7 +1186,7 @@ function Overview({
             <Button
               size="sm"
               aria-label={personaAct.name}
-              isDisabled={busy}
+              unavailable={busy}
               onPress={() => onPersona(persona, skill.written, personaAct.how)}
             >
               {personaAct.label}
@@ -1200,7 +1207,7 @@ function Overview({
               {" "}
               <Button
                 size="sm"
-                isDisabled={busy}
+                unavailable={busy}
                 tooltip="Give it to the team: it is committed with the project"
                 onPress={() =>
                   change("The skill was not shared", () =>
@@ -1243,7 +1250,7 @@ function Overview({
           {copy !== undefined && level !== null && (
             <>
               {" "}
-              <Button size="sm" isDisabled={busy} onPress={onOwners}>
+              <Button size="sm" unavailable={busy} onPress={onOwners}>
                 Change owners…
               </Button>
             </>
@@ -1402,8 +1409,13 @@ export function DeprecateDialog({
       initialFocus="field"
       main={{
         children: "Deprecate",
-        isDisabled: busy,
-        onPress: () => onDeprecate(instead.trim() === "" ? null : instead.trim()),
+        // Unavailable while another change to the skill works, never disabled: the keyboard
+        // stays on it.
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (!busy) onDeprecate(instead.trim() === "" ? null : instead.trim());
+        },
       }}
     >
       <TextField
@@ -1440,14 +1452,20 @@ export function OwnersDialog({
       initialFocus="field"
       main={{
         children: "Save owners",
-        isDisabled: busy || typed === owners.join(", "),
-        onPress: () =>
+        // Disabled while nothing changed; unavailable, never disabled, while another change to
+        // the skill works: the keyboard stays on it.
+        isDisabled: typed === owners.join(", "),
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
+        onPress: () => {
+          if (busy) return;
           onSave(
             typed
               .split(",")
               .map((one) => one.trim())
               .filter((one) => one !== ""),
-          ),
+          );
+        },
       }}
     >
       <TextField

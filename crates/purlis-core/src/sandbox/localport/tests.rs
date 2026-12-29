@@ -724,9 +724,9 @@ while (accept(my $c, $s)) {
             &mut std::io::BufReader::new(server.stdout.take().expect("its output")),
             &mut ready,
         );
-        let port = free_port();
         let carried = if ready.trim() == "yes" {
-            let door = door::Door::open(port, &socket).expect("the door opens");
+            let door = door::Door::open_on_a_picked_port(&socket).expect("the door opens");
+            let port = door.port();
             let carried = ask(port, &format!("127.0.0.1:{port}"));
             drop(door);
             carried
@@ -1006,5 +1006,17 @@ other.listen(port + 1, "127.0.0.1", () => console.log("other listening"));
         drop(door);
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(std::net::TcpListener::bind(("0.0.0.0", port)).is_ok());
+    }
+}
+
+/// The port paired phones come in on (#9759, ADR 0136 §7): purlis's own whether or not the person
+/// turned the route on, so no chat is ever given it.
+#[test]
+fn the_route_phones_come_in_on_is_purlis_s_own_though_it_is_off() {
+    for route in crate::phoneroute::its_ports() {
+        assert!(is_own(route));
+        assert!(matches!(port(&route.to_string()), Err(Refused::Never(_))));
+        assert!(still_ports(&[route]).is_empty());
+        assert!(own_now().contains(&route));
     }
 }

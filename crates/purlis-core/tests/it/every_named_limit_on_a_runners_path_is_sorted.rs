@@ -35,6 +35,8 @@ const TREES: &[&str] = &[
     "crates/purlis-core/src/dockerpool",
     "crates/purlis-core/src/clusterpool.rs",
     "crates/purlis-core/src/clusterpool",
+    "crates/purlis-core/src/driver.rs",
+    "crates/purlis-core/src/driver",
     "crates/purlis-core/src/runners.rs",
     "crates/purlis-core/src/forge/forwarding.rs",
     "crates/purlis-core/src/poolcode.rs",
@@ -46,6 +48,7 @@ const TREES: &[&str] = &[
     "app/src-tauri/src/runnerlinks.rs",
     "app/src-tauri/src/poolprofiles.rs",
     "app/src-tauri/src/runnercode.rs",
+    "app/src-tauri/src/routedsessions.rs",
     "app/src-tauri/src/forgeroute/forwarded.rs",
     "crates/session-protocol/src/code.rs",
     "crates/session-protocol/src/forge.rs",
@@ -61,6 +64,18 @@ const TREES: &[&str] = &[
 
 /// Every one: its file, its name, its group, and why.
 const SORTED: &[(&str, &str, Group, &str)] = &[
+    (
+        "app/src-tauri/src/routedsessions.rs",
+        "FETCH_BACK_AT_MOST_EVERY",
+        Internal,
+        "how purlis waits or looks: the gap between the fetches the window's focus asks for",
+    ),
+    (
+        "app/src-tauri/src/routedsessions.rs",
+        "COMMITS_FETCHED_AT_MOST_EVERY",
+        Internal,
+        "how purlis waits or looks: the gap between the fetches a pool's commits ask for, the last of them always fetched (#9796)",
+    ),
     (
         "crates/host/src/code.rs",
         "TRANSFER_WITHIN",
@@ -126,6 +141,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_NOTED",
         Internal,
         "how many branch tips one send notes as a fetch's base: past it, a fetch back only carries more (#9793)",
+    ),
+    (
+        "crates/session-protocol/src/session.rs",
+        "MOST_SHALLOW",
+        Security,
+        "how many commits one send may have a runner record as cut: each is a line the host writes into a repository's shallow file (#9929)",
     ),
     (
         "crates/purlis-core/src/codelink/seed.rs",
@@ -285,6 +306,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "A_BUSY_RUNNER_HAS",
+        Internal,
+        "derived: outlasts the 3 minutes a runner gives a program to start, whatever its size; \
+         the pool's answerWait is the person's, and rules where it is longer (#10245)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "LOOKS_FOR_A_CANCEL_EVERY",
         Internal,
         "how purlis waits or looks",
@@ -359,6 +387,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/poolprofiles.rs",
+        "LEFT_WITHIN",
+        Internal,
+        "purlis's own tuning",
+    ),
+    (
+        "app/src-tauri/src/poolprofiles.rs",
         "MOST_STOPPED_KEPT",
         Internal,
         "purlis's own tuning",
@@ -376,10 +410,22 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "purlis's own tuning",
     ),
     (
-        "app/src-tauri/src/runnerlinks.rs",
+        "crates/purlis-core/src/driver/docker.rs",
         "CHECK_WITHIN",
         Internal,
         "how long the check before a link to a Docker runner is waited for",
+    ),
+    (
+        "crates/purlis-core/src/driver/ssh_host.rs",
+        "SERVES_WITHIN",
+        Internal,
+        "how long a machine's service manager may take to start the host, or to stop it with its chats (#10266)",
+    ),
+    (
+        "crates/purlis-core/src/driver/ssh_host.rs",
+        "STOPPED_WITHIN",
+        Internal,
+        "how long a machine is waited for when asked if a version of the host has stopped (#10269)",
     ),
     (
         "app/src-tauri/src/runnerlinks.rs",
@@ -1008,6 +1054,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how purlis waits or looks",
     ),
     (
+        "crates/purlis-core/src/profilestore/sign_in/usable.rs",
+        "LONGEST",
+        Security,
+        "bounds what signed or untrusted input can claim",
+    ),
+    (
         "crates/purlis-core/src/runnerlink.rs",
         "MOST_LINE",
         Fixed,
@@ -1183,6 +1235,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "MOST_SKILL_LINES_HELD",
         Internal,
         "how many of a runner's skill lines a link holds for a project held later (#4219)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "MOST_FINDINGS_HELD",
+        Internal,
+        "how many of a runner's looks' findings a link holds for a project held later (#10542)",
     ),
     (
         "crates/session-protocol/src/session.rs",

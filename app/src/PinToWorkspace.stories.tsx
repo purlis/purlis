@@ -112,7 +112,11 @@ export const Pinning: Story = {
   args: { pinning: true },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByRole("button", { name: "Pinning…" })).toBeDisabled();
+    // Unavailable, never disabled, while it works: the keyboard stays on it (#9953).
+    const pinning = await page.findByRole("button", { name: "Pinning…" });
+    await expect(pinning).toHaveAttribute("aria-disabled", "true");
+    await expect(pinning).toHaveAttribute("aria-busy", "true");
+    await expect(pinning).not.toBeDisabled();
   },
 };
 

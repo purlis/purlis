@@ -83,6 +83,16 @@ pub struct Own {
     pub allow: Vec<String>,
     /// Directories it writes into, which get the later-code names denied at any depth too.
     pub roots: Vec<PathBuf>,
+    /// Folders in [`Self::roots`], or below one, where the later-code names may be written: where
+    /// cargo and npm unpack ([`super::caches::UNPACKED`]).
+    pub unpacked: Vec<PathBuf>,
+    /// Whether the later-code names a package may ship ([`super::Planted::is_shipped`]) may be
+    /// written in a `node_modules`, at any depth (#10344). On Linux alone, where the wrap keeps a
+    /// folder from being moved out of one whole ([`packages_on`]).
+    pub packages: bool,
+    /// The projects whose own names are held whatever is above them: one that lies below a
+    /// `node_modules` itself is no package in it.
+    pub projects: Vec<PathBuf>,
     /// Whole rules, after every denial class.
     pub deny: Vec<String>,
     /// Whole rules last of all: a read given back inside a folder denied above.
@@ -336,35 +346,202 @@ pub fn under(dir: &Path, below: &str) -> String {
 /// The rules that keep every [`PLANTED`] name, at any depth below `root` and under every spelling,
 /// from being written.
 pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
-    let root = escaped(&real(root).display().to_string());
-    PLANTED
+    planted_rules_but(root, &[], false)
+}
+
+/// Whether a chat on `os` writes, in a `node_modules`, the later-code names a package ships
+/// ([`Own::packages`]): only where the wrap judges a move by both its ends.
+pub fn packages_on(os: super::Os) -> bool {
+    os == super::Os::Linux
+}
+
+/// The projects of `own` that lie below a `node_modules`, where a wider rule frees the names a
+/// package ships ([`Own::projects`]). None where nothing is freed.
+fn below_packages(own: &Own) -> Vec<PathBuf> {
+    own.projects
         .iter()
-        .map(|planted| {
-            let tail = match planted.reach {
-                Reach::Itself => "$",
-                Reach::AndBelow => "(/.*)?$",
-            };
-            let mut body = String::new();
-            let parts: Vec<&str> = planted.path.split('/').collect();
-            for (at, part) in parts.iter().enumerate() {
-                if *part == "**" {
-                    body.push_str("(.*/)?");
-                    continue;
-                }
-                body.push_str(&escaped(part));
-                if at + 1 < parts.len() {
-                    body.push('/');
-                }
-            }
-            // Each letter either case, as Claude Code's own rules hold the names: on a disk that
-            // compares names case-folded, a name spelled another way is the same file.
-            let regex = format!("^{root}/(.*/)?{}{tail}", either_case(&body));
-            Ok(format!(
-                "(deny file-write* file-link (regex {}))",
-                string(&regex)?
-            ))
-        })
+        .filter(|_| own.packages)
+        .map(|project| real(project))
+        .filter(|project| project.iter().any(|part| part == NODE_MODULES))
         .collect()
+}
+
+/// Every `node_modules` below `root`, itself a regular expression's start (`^/w/`), and what is in
+/// each. The folder itself is inside, so it is not renamed to another name with its packages in it.
+fn in_node_modules(root: &str) -> String {
+    format!("{root}(.*/)?{NODE_MODULES}(/.*)?$")
+}
+
+/// The folder npm, pnpm and yarn put a project's packages in.
+pub(crate) const NODE_MODULES: &str = "node_modules";
+
+/// **What keeps a held folder held whatever is made in it** (#10344): the rule that a
+/// `node_modules` below one of the names in [`PLANTED`] frees nothing there. Without it,
+/// `.vscode/node_modules/p/tasks.json` would be in a `node_modules`, so written. `root` as for
+/// [`in_node_modules`]. A name a person lifted has a rule of its own, which its folder in `lifted`
+/// is past. `but` is the folders where nothing is held, as [`planted_rules_but`] writes them.
+fn held_above_node_modules(
+    root: &str,
+    but: &str,
+    lifted: &[PathBuf],
+) -> Result<Vec<String>, &'static str> {
+    let regex = |names: &str| string(&format!("{root}(.*/)?({names})/(.*/)?node_modules(/.*)?$"));
+    let mut names = Vec::new();
+    let mut rules = Vec::new();
+    for planted in PLANTED
+        .iter()
+        .filter(|planted| planted.is_shipped() && planted.reach == Reach::AndBelow)
+    {
+        let name = either_case(&planted_body(planted));
+        match lifted_at(planted, lifted) {
+            Some(folder) => rules.push(format!(
+                "(deny file-write* file-link (require-all (regex {}) (require-not (subpath {}))))",
+                regex(&name)?,
+                string(&folder.to_string_lossy())?
+            )),
+            None => names.push(name),
+        }
+    }
+    let held = regex(&names.join("|"))?;
+    rules.push(if but.is_empty() {
+        format!("(deny file-write* file-link (regex {held}))")
+    } else {
+        format!("(deny file-write* file-link (require-all (regex {held}){but}))")
+    });
+    Ok(rules)
+}
+
+/// The folder in `lifted` that `planted` names, if a person lifted one.
+fn lifted_at<'a>(planted: &super::Planted, lifted: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    lifted
+        .iter()
+        .find(|folder| folder.ends_with(planted.path) && !planted.path.contains("**"))
+}
+
+/// `planted`'s path as a regular expression, `**` as any number of directories and `*` as any part
+/// of a name.
+fn planted_body(planted: &super::Planted) -> String {
+    let mut body = String::new();
+    let parts: Vec<&str> = planted.path.split('/').collect();
+    for (at, part) in parts.iter().enumerate() {
+        if *part == "**" {
+            body.push_str("(.*/)?");
+            continue;
+        }
+        let around: Vec<String> = part.split('*').map(escaped).collect();
+        body.push_str(&around.join("[^/]*"));
+        if at + 1 < parts.len() {
+            body.push('/');
+        }
+    }
+    body
+}
+
+/// [`planted_rules`], but every name may be written in each of `unpacked` that is `root` or below
+/// it. A rule names each one it leaves out, though it then hold nothing: the Linux wrap reads from
+/// it where no folder may be moved across
+/// ([`may_move`](purlis_linux_sandbox::profile::Profile::may_move)). Each by its own
+/// name, never where a link there points: a chat may write beside `registry/src`, and one it
+/// swapped for a link to its project would otherwise free every name in the project at the next
+/// start. With `packages`, the names a package ships may be written in a `node_modules` below
+/// `root` too ([`Own::packages`]), and a `root` that lies below one is an edge ([`edge_of`]).
+pub fn planted_rules_but(
+    root: &Path,
+    unpacked: &[PathBuf],
+    packages: bool,
+) -> Result<Vec<String>, &'static str> {
+    let root = real(root);
+    let unpacked: Vec<PathBuf> = unpacked
+        .iter()
+        .flat_map(|folder| super::kernel_names_itself(folder))
+        .collect();
+    let mut but = String::new();
+    for folder in unpacked.iter().filter(|folder| folder.starts_with(&root)) {
+        let folder = string(&folder.display().to_string())?;
+        but.push_str(&format!(" (require-not (subpath {folder}))"));
+    }
+    let edge = if packages && root.iter().any(|part| part == NODE_MODULES) {
+        edge_of(&root)?
+    } else {
+        Vec::new()
+    };
+    let root = format!("^{}/", escaped(&root.display().to_string()));
+    let modules = if packages {
+        format!(
+            " (require-not (regex {}))",
+            string(&in_node_modules(&root))?
+        )
+    } else {
+        String::new()
+    };
+    let mut rules = Vec::new();
+    if packages {
+        let (shipped, of_git): (Vec<_>, Vec<_>) =
+            PLANTED.iter().partition(|planted| planted.is_shipped());
+        let names = |of: Vec<&super::Planted>| of.into_iter().map(planted_name).collect::<Vec<_>>();
+        rules.push(held_together(&root, &names(of_git), &but)?);
+        rules.push(held_together(
+            &root,
+            &names(shipped),
+            &format!("{but}{modules}"),
+        )?);
+        rules.extend(held_above_node_modules(&root, &but, &[])?);
+    } else {
+        for planted in &PLANTED {
+            rules.push(held_together(&root, &[planted_name(planted)], &but)?);
+        }
+    }
+    rules.extend(edge);
+    Ok(rules)
+}
+
+/// One rule that holds every one of `names`, a regular expression each, below `root` (as for
+/// [`in_node_modules`]), but in the folders `but` takes out (each ` (require-not …)`). A rule for
+/// each name would say `but` again in each: a chat of many folders then had a profile past
+/// [`MOST_PROFILE`], and a move read `but` once a name (#10344).
+fn held_together(root: &str, names: &[String], but: &str) -> Result<String, &'static str> {
+    let names = match names {
+        [name] => name.clone(),
+        names => format!("({})", names.join("|")),
+    };
+    let names = string(&format!("{root}(.*/)?{names}$"))?;
+    Ok(if but.is_empty() {
+        format!("(deny file-write* file-link (regex {names}))")
+    } else {
+        format!("(deny file-write* file-link (require-all{but} (regex {names})))")
+    })
+}
+
+/// `planted` as a regular expression, with what is below it where that is held too. Each letter
+/// either case, as Claude Code's own rules hold the names: on a disk that compares names
+/// case-folded, a name spelled another way is the same file.
+fn planted_name(planted: &super::Planted) -> String {
+    let below = match planted.reach {
+        Reach::Itself => "",
+        Reach::AndBelow => "(/.*)?",
+    };
+    format!("{}{below}", either_case(&planted_body(planted)))
+}
+
+/// **What keeps a folder from being moved into `folder`, or out of it** (#10344), where `folder`
+/// lies below a `node_modules`: around it the names may be written, by a wider rule than its own,
+/// and a folder filled there would bring them in. The rule refuses no write, since nothing is both
+/// below `folder` and not: the Linux wrap reads from it where nothing may be moved across. Each
+/// folder above it is held as an entry, so `folder` is never moved aside with one of them, filled
+/// where its own rules no longer name it, and moved back.
+fn edge_of(folder: &Path) -> Result<Vec<String>, &'static str> {
+    let below = string(&format!("^{}/", escaped(&folder.display().to_string())))?;
+    let name = string(&folder.display().to_string())?;
+    let mut rules = vec![format!(
+        "(deny file-write* file-link (require-all (regex {below}) (require-not (subpath {name}))))"
+    )];
+    for above in folder.ancestors().skip(1) {
+        if above.parent().is_some() {
+            let above = string(&above.display().to_string())?;
+            rules.push(format!("(deny file-write* (literal {above}))"));
+        }
+    }
+    Ok(rules)
 }
 
 /// **A file's second name** (`link(2)`, a hard link), which Seatbelt judges as its own operation
@@ -387,7 +564,8 @@ pub const TRUST: &str = "(allow mach-lookup (global-name \"com.apple.trustd.agen
 /// (D-1337-6), each tool's folder written whole, inside each of cargo's bare repositories and
 /// never an entry itself, and cargo's few files; each folder purlis made pinned as an entry, so
 /// it is never removed, renamed or swapped for a link; the later-code names denied at any
-/// depth of each, as in every folder a chat writes, and a bare repository's `config` and
+/// depth of each, as in every folder a chat writes, but where cargo and npm unpack
+/// ([`super::caches::UNPACKED`]), and a bare repository's `config` and
 /// `hooks` never written. And the certificate check, unless the project or policy turned it off
 /// (D-1337-7, R1).
 pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str> {
@@ -397,6 +575,7 @@ pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str
             own.allow.push(format!("(subpath {})", quote(tree)?));
             own.roots.push(tree.clone());
         }
+        own.unpacked.extend(caches.unpacked.iter().cloned());
         for bare in &caches.bare {
             own.allow
                 .push(format!("(regex {})", string(&under(bare, "[^/]+/.+$"))?));
@@ -471,12 +650,7 @@ pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str
         // and no other run's.
         if let Some(root) = &widened.forge_root {
             for name in super::kernel_names_itself(root) {
-                let regex: String = name
-                    .display()
-                    .to_string()
-                    .chars()
-                    .map(regex_escaped)
-                    .collect();
+                let regex = escaped(&name.display().to_string());
                 own.after.push(format!(
                     "(deny network-outbound (remote unix-socket (path-regex #\"^{regex}/\")))"
                 ));
@@ -628,25 +802,7 @@ pub fn held_socket_globs() -> (Vec<String>, Vec<String>) {
 /// `word` as a regex that matches it in any case: macOS's volumes fold names, so the kernel may
 /// name a socket by any case it was reached by.
 fn folded(word: &str) -> String {
-    word.chars()
-        .map(|one| {
-            let (lower, upper) = (one.to_ascii_lowercase(), one.to_ascii_uppercase());
-            if lower == upper {
-                regex_escaped(one)
-            } else {
-                format!("[{lower}{upper}]")
-            }
-        })
-        .collect()
-}
-
-/// `one` escaped for a regex.
-fn regex_escaped(one: char) -> String {
-    if "\\.^$*+?()[]{}|".contains(one) {
-        format!("\\{one}")
-    } else {
-        one.to_string()
-    }
+    either_case(&escaped(word))
 }
 
 /// **The chat's own hook socket, given back after what `own` holds** ([`every_local_held`] holds
@@ -677,6 +833,25 @@ pub fn served(own: &mut Own, folder: &Path, ports: &[u16]) -> Result<(), &'stati
         own.after.extend(super::localport::serve_rules(&socket)?);
         own.serving.push(socket);
         own.after.push(super::localport::seatbelt_rule(*port));
+    }
+    Ok(())
+}
+
+/// **Gives a chat back its own read-here folder `folder`** (#9961,
+/// [`crate::secrets::readherespool`]), after every denial, the whole read-here spool's among them
+/// (`sandbox::kept_by_purlis`): to read what is in it, make a plain file in it and write that
+/// file, under each name the kernel may give it. Never a folder, a link or a pipe in it, and never
+/// to remove, rename or change the mode of what is there, so a line once written stays for the
+/// app to read; Seatbelt cannot tell an append from a write, so a chat may still rewrite a line of
+/// its own, which only ever spoils its own claim. The one path this gives, and nothing else.
+pub fn spooling_reads_here(own: &mut Own, folder: &Path) -> Result<(), &'static str> {
+    for name in kernel_strings(folder)? {
+        own.after.push(format!(
+            "(allow file-read* file-write-data (subpath {name}))"
+        ));
+        own.after.push(format!(
+            "(allow file-write-create (require-all (vnode-type REGULAR-FILE) (subpath {name})))"
+        ));
     }
     Ok(())
 }
@@ -858,11 +1033,21 @@ pub fn profile(
         }
     }
     // On every directory the chat may write, so a protected name made in one cannot be moved
-    // into another with its parent.
+    // into another with its parent. But where cargo and npm unpack what ships such names
+    // (#10320, #10344): from there the Linux wrap moves no folder out.
     let mut roots = vec![cwd.to_path_buf(), tmp.to_path_buf()];
     roots.extend(own.roots.iter().cloned());
+    // A project below a `node_modules` in one of these is no package in it (#10344).
+    let written: Vec<PathBuf> = roots.iter().map(|root| real(root)).collect();
+    for project in below_packages(own) {
+        if !written.contains(&project) && written.iter().any(|root| project.starts_with(root)) {
+            for rule in planted_rules_but(&project, &own.unpacked, own.packages)? {
+                line(rule);
+            }
+        }
+    }
     for root in &roots {
-        for rule in planted_rules(root)? {
+        for rule in planted_rules_but(root, &own.unpacked, own.packages)? {
             line(rule);
         }
         // No directory made under `.git/modules`, so a submodule's git directory, config and
@@ -993,8 +1178,15 @@ pub fn floor_profile(
             }
         }
     }
-    for rule in floor_planted_rules_but(&own.lifted)? {
+    for rule in floor_planted_rules_but(&own.lifted, own.packages)? {
         line(rule);
+    }
+    // A project below a `node_modules` is no package in it: its own names are held from its root
+    // down, and nothing is moved out of a `node_modules` of its own (#10344).
+    for project in below_packages(own) {
+        for rule in planted_rules_but(&project, &[], own.packages)? {
+            line(rule);
+        }
     }
     line(
         "(deny file-write-create (require-all (vnode-type DIRECTORY) (regex #\"^/(.*/)?\\.git/modules/.+\")))"
@@ -1112,12 +1304,13 @@ pub fn vaults_start_nothing_rules() -> Result<Vec<String>, &'static str> {
     vault_rules("process-exec")
 }
 
-/// **Whether `path` is a project's vault folder or fingerprint key**, in any case: what
+/// **Whether `path` is a project's vault folder or fingerprint key**, under any
+/// spelling a disk that folds case takes for it: what
 /// [`vaults_everywhere_rules`] names, for a rule that can only name what is beneath a folder.
 pub fn is_a_vault(path: &Path) -> bool {
     let named = |part: Option<&std::ffi::OsStr>, name: &str| {
         part.and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|part| part.eq_ignore_ascii_case(name))
+            .is_some_and(|part| crate::casefold::folded(part) == crate::casefold::folded(name))
     };
     let folder = path.parent().and_then(Path::file_name);
     VAULT_TAILS
@@ -1187,76 +1380,64 @@ pub const FLOOR_IPV6: &str =
 /// The rules that keep every [`PLANTED`] name from being written, at any depth anywhere: the
 /// floor lets a chat write every folder, so each name is held wherever it is.
 pub fn floor_planted_rules() -> Result<Vec<String>, &'static str> {
-    floor_planted_rules_but(&[])
+    floor_planted_rules_but(&[], false)
 }
 
 /// [`floor_planted_rules`], with each of `lifted` written past its own name's rule alone: that
-/// folder and no other copy of the name, and every other name still held inside it.
-pub fn floor_planted_rules_but(lifted: &[PathBuf]) -> Result<Vec<String>, &'static str> {
-    PLANTED
-        .iter()
-        .map(|planted| {
-            let tail = match planted.reach {
-                Reach::Itself => "$",
-                Reach::AndBelow => "(/.*)?$",
-            };
-            let mut body = String::new();
-            let parts: Vec<&str> = planted.path.split('/').collect();
-            for (at, part) in parts.iter().enumerate() {
-                if *part == "**" {
-                    body.push_str("(.*/)?");
-                    continue;
-                }
-                body.push_str(&escaped(part));
-                if at + 1 < parts.len() {
-                    body.push('/');
-                }
+/// folder and no other copy of the name, and every other name still held inside it. With
+/// `packages`, as [`planted_rules_but`] has it: a chat at the full sandbox may have written such a
+/// name in a `node_modules`, so one at the floor moves nothing out of it either.
+pub fn floor_planted_rules_but(
+    lifted: &[PathBuf],
+    packages: bool,
+) -> Result<Vec<String>, &'static str> {
+    let modules = if packages {
+        format!(" (require-not (regex {}))", string(&in_node_modules("^/"))?)
+    } else {
+        String::new()
+    };
+    let (mut rules, mut shipped) = (Vec::new(), Vec::new());
+    for planted in PLANTED.map(super::Planted::at_the_floor) {
+        let planted = &planted;
+        let name = planted_name(planted);
+        let modules = if planted.is_shipped() { &*modules } else { "" };
+        match lifted_at(planted, lifted) {
+            Some(folder) => {
+                let folder = string(&folder.to_string_lossy())?;
+                let but = format!(" (require-not (subpath {folder})){modules}");
+                rules.push(held_together("^/", &[name], &but)?);
             }
-            // Each letter either case: the disk compares names case-folded, so a name spelled
-            // another way is the same file.
-            let regex = format!("^/(.*/)?{}{tail}", either_case(&body));
-            let lifted = lifted
-                .iter()
-                .find(|folder| folder.ends_with(planted.path) && !planted.path.contains("**"));
-            Ok(match lifted {
-                Some(folder) => format!(
-                    "(deny file-write* file-link (require-all (regex {}) (require-not (subpath {}))))",
-                    string(&regex)?,
-                    string(&folder.to_string_lossy())?
-                ),
-                None => format!(
-                    "(deny file-write* file-link (regex {}))",
-                    string(&regex)?
-                ),
-            })
-        })
-        .collect()
+            None if modules.is_empty() => rules.push(held_together("^/", &[name], "")?),
+            None => shipped.push(name),
+        }
+    }
+    if packages {
+        rules.push(held_together("^/", &shipped, &modules)?);
+        rules.extend(held_above_node_modules("^/", "", lifted)?);
+    }
+    Ok(rules)
 }
 
-/// `pattern` with each ASCII letter as a class of both its cases (`a` as `[aA]`), so a name
-/// matches however it is spelled on a disk that compares names case-folded.
+/// `pattern`, matching each run of letters in it however a disk that compares names case-folded
+/// takes it ([`crate::casefold::as_regex`], #10736): an ASCII letter as a class of both its cases
+/// (`a` as `[aA]`), and each character past ASCII the disk takes for it beside it (`s` as
+/// `([sS]|ſ)`).
 pub fn either_case(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len() * 4);
-    let mut escaped = false;
-    for c in pattern.chars() {
-        if escaped {
-            out.push(c);
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => {
-                out.push(c);
-                escaped = true;
-            }
-            c if c.is_ascii_alphabetic() => {
-                out.push('[');
-                out.push(c.to_ascii_lowercase());
-                out.push(c.to_ascii_uppercase());
-                out.push(']');
-            }
-            c => out.push(c),
-        }
+    let mut rest = pattern;
+    while let Some(c) = rest.chars().next() {
+        let run = rest
+            .find(|c: char| c.is_ascii() && !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        // What is no letter stands as it is, an escape with the character it escapes.
+        let as_is = match c {
+            _ if run > 0 => 0,
+            '\\' => rest.chars().take(2).map(char::len_utf8).sum(),
+            c => c.len_utf8(),
+        };
+        out.push_str(&crate::casefold::as_regex(&rest[..run]));
+        out.push_str(&rest[run..run + as_is]);
+        rest = &rest[run + as_is..];
     }
     out
 }

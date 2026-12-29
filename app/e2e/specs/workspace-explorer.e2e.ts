@@ -1277,10 +1277,10 @@ describe("the explorer", () => {
     mkdirSync(`${plane}.programs`, { recursive: true });
     rmSync(payload, { force: true });
     // Waits for the payload (two minutes at most), then hands it to the hook a real Claude Code
-    // runs before a Read. `CHARTER_HOOK_BINARY` is the binary the app armed the chat with.
+    // runs before a Read. `PURLIS_HOOK_BINARY` is the binary the app armed the chat with.
     const touch = [
       `n=0; while [ ! -e ${singleQuoted(payload)} ] && [ $n -lt 600 ]; do sleep 0.2; n=$((n+1)); done;`,
-      `"\${CHARTER_HOOK_BINARY:-charter}" hook pretooluse-read < ${singleQuoted(payload)} >/dev/null`,
+      `"\${PURLIS_HOOK_BINARY:-purlis}" hook pretooluse-read < ${singleQuoted(payload)} >/dev/null`,
     ].join(" ");
     writeFileSync(
       program,
@@ -1803,7 +1803,7 @@ function declareTheRawPrompt(plane: string): void {
   const sessionStart = [
     `printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}'`,
     '"$CLAUDE_CODE_SESSION_ID"',
-    '| CLAUDE_PID=$PPID "${CHARTER_HOOK_BINARY:-charter}" hook sessionstart >/dev/null',
+    '| CLAUDE_PID=$PPID "${PURLIS_HOOK_BINARY:-purlis}" hook sessionstart >/dev/null',
   ].join(" ");
   writeFileSync(
     program,

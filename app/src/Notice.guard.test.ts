@@ -377,6 +377,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "loading mark is its description, which a screen reader hears only on reaching it, and " +
       "there is nothing to fix or dismiss while a project loads",
   },
+  "ProposedChangeTab.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "PublishProject.tsx": {
     count: 3,
     why:
@@ -413,10 +417,14 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: ACTION,
   },
   "InboxAsks.tsx": {
-    count: 3,
+    count: 4,
     why:
       ACTION +
-      ". An ask's answer, or a reply, the source refused: said in that ask's own row, which stays (#1692); a task's answer given in its row that the core refused, said under its box with what was typed kept (#5651)",
+      ". An ask's answer, or a reply, the source refused: said in that ask's own row, which stays (#1692); a task's answer given in its row that the core refused, said under its box with what was typed kept (#5651); an approved dispatch's start, step by step, in its own row until the runner answers, which then says what it started or why not (#9606)",
+  },
+  "RunnerWriteTab.tsx": {
+    count: 1,
+    why: ACTION,
   },
   "SameAskRow.tsx": {
     count: 1,
@@ -435,6 +443,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why:
       ACTION +
       ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
+  },
+  "WorkingFor.tsx": {
+    count: 1,
+    why: 'aria-live="off", which announces nothing: the seconds an act has run, inside a Notice or a row, never read out as they count (#10789)',
   },
   "KillSwitch.tsx": {
     count: 1,
@@ -509,6 +521,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "a refusal said about one row (a Land's member, #474), inside that row: an inline error, not a line",
   },
   "Panels.tsx": { count: 2, why: "a panel's read refusal and its blocks' tone, inside the panel" },
+  "PersonaLines.tsx": {
+    count: 1,
+    why:
+      ACTION +
+      ": why a press on one of a persona's lines changed nothing (#10177), under the rows, whose " +
+      "buttons are the retry",
+  },
   "PersonaProfile.tsx": {
     count: 3,
     why: ACTION + ". Also its read refusal: " + READ_ONCE + ". And " + READING,
@@ -581,7 +600,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "the one about a new Blocking ask (ADR 0121 decision 25): heard, never drawn; the ask is " +
       "answered in Asks, where the ✋ leads",
   },
-  "PoolSetupTab.tsx": {
+  "PoolSetup.tsx": {
     count: 2,
     why:
       "Pool setup's progress, said politely as it goes (#4480): reading what this machine has " +
@@ -603,6 +622,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "what the core said of the profiles just recorded on a pool (#4482), inside the step",
   },
+  "poolsetup/TryStep.tsx": {
+    count: 1,
+    why: "what a press of Try it's Raise the limit came to (#9925): the limit it is now, which takes the keyboard as the notice goes, or why it wasn't kept, beside the notice whose Raise is the way out",
+  },
   "poolsetup/parts.tsx": {
     count: 1,
     why: "a Pool setup step's own wait, said politely as it goes (#4481). Nothing to do, so no way out.",
@@ -610,6 +633,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   "ui/code/CodeBlock.tsx": {
     count: 1,
     why: "the code family's Copy saying it copied or couldn't (#4481), heard once and never seen twice",
+  },
+  "SandboxChoose.tsx": {
+    count: 1,
+    why: ACTION,
   },
   "SavingView.tsx": {
     count: 3,
@@ -671,6 +698,14 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   "SkillSources.tsx": {
     count: 2,
     why: "the Sources page's updates still being read (#3687), and Install all's review that is more than one read, with its first part to review in place (#4024)",
+  },
+  "SecretField.tsx": {
+    count: 2,
+    why: "a pasted literal refused under the field it was pasted in, with the way to the vault beside it, and the field's own line: the vault its entry is in, or why the vaults could not be listed",
+  },
+  "SecretValueDialog.tsx": {
+    count: 1,
+    why: "a vault's refusal inside the dialog that asks for a secret's value",
   },
   "SessionPane.tsx": {
     count: 1,
@@ -739,13 +774,14 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "press came before it settled (#7728): its own answers are the way out",
   },
   "ui/dialog/Dialog.tsx": {
-    count: 3,
+    count: 4,
     why:
-      "not a live region: a dialog's role, `dialog` or `alertdialog`, picked by the dialog " +
-      "family's own expression (#2910)",
+      "a dialog's role, `dialog` or `alertdialog`, picked by the dialog family's own " +
+      "expression (#2910), and the footer's polite line saying what a busy answer is doing " +
+      "(#9850), not a standing line: the answers themselves are its way out",
   },
   "VaultTab.tsx": {
-    count: 9,
+    count: 8,
     why: VAULT,
   },
   "Views.tsx": {
@@ -800,12 +836,116 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "the reference picker saying it found no chat, inside its menu",
   },
   "settings/pools.tsx": {
-    count: 2,
+    count: 3,
     why:
       ACTION +
-      ". The Pools group's read refusing (#2679), in the core's words: the group is read again " +
-      "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
-      "pressed again retries. A runner whose key changed has a Notice of its own",
+      ". This is my own refused on its row (#4071), which the switch " +
+      "pressed again retries. A runner whose key changed has a Notice of its own. And where " +
+      "a change of a pool's runner has got to (#10241), while it runs: how it ended is a Notice. " +
+      "How it ended on a pool, or a tab, that is not the one shown is heard and never drawn " +
+      "(#10265): the pool's line says it, and the pool's own Notice is the way on",
+  },
+  "phone/AskPage.tsx": {
+    count: 7,
+    why:
+      "an ask on a phone, inside its card (#9763): that it changed while it was open, what came " +
+      "of the answer, where an answer kept to send later stands (#9765), that one is on its " +
+      "way, that the chat no longer waits, that the computer is not reached, and why an Allow " +
+      "did nothing yet; the card's own answers and Back are the ways on",
+  },
+  "phone/Approvals.tsx": {
+    count: 3,
+    why:
+      "what this phone approves with (ADR 0136 as amended 2026-12-26), beside the control it is " +
+      "about: why the phone is reading only, with its Open Settings or Pair again; that the " +
+      "computer waits for a press; and what came of making a new key, over its Continue",
+  },
+  "phone/ChangesPage.tsx": {
+    count: 1,
+    why: "a file's change being opened, in the place it is drawn in (#9763)",
+  },
+  "phone/Inbox.tsx": {
+    count: 1,
+    why:
+      "where each answer sent later stands (#9765), at the foot of the phone's Inbox, gone by " +
+      "itself a day after it came",
+  },
+  "phone/Standing.tsx": {
+    count: 1,
+    why:
+      "what the home says of itself and of the person, under the title of each of the phone's " +
+      "tabs (#9763, #10099): the computer is not reached, Quiet is on, they are away. The phone " +
+      "can change none of them",
+  },
+  "phone/Phone.tsx": {
+    count: 1,
+    why: "a chat opened on a phone that the computer no longer has (#9763), its Back beside it",
+  },
+  "phone/ChatActs.tsx": {
+    count: 1,
+    why:
+      "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
+      "beside the field and buttons that send again",
+  },
+  "phone/NewChat.tsx": {
+    count: 1,
+    why:
+      "what came of a start from a phone (#9914), under the message it was made with, which stays " +
+      "there to be tried again",
+  },
+  "phone/Conversation.tsx": {
+    count: 3,
+    why:
+      "a chat's conversation on a phone (#10104), in its own column: that older messages could " +
+      "not be read, under the button that asks for them again, and that newer ones could not or " +
+      "the computer is not reached, which the page reads again by itself, and that the chat has " +
+      "ended, so it is read on the computer",
+  },
+  "phone/Reading.tsx": {
+    count: 4,
+    why:
+      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
+      "its Try again, or holding what could not be masked or too large to send (#9913), which " +
+      "is read on the computer",
+  },
+  "phone/ScreenPage.tsx": {
+    count: 6,
+    why:
+      "a chat's terminal screen on a phone, in the place it is drawn in (#9918): being read, on " +
+      "the computer alone, too large to send, over with its run, or followed no more, with its " +
+      "Follow it again; and that the lines above it could not be read, under the button that " +
+      "reads them again",
+  },
+  "phone/Announced.tsx": {
+    count: 1,
+    why:
+      "what removing a pairing came to (#10101), said aloud over the phone's screens and drawn " +
+      "by the one that follows, beside what to do next",
+  },
+  "phone/UnlockStep.tsx": {
+    count: 1,
+    why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",
+  },
+  "settings/PairPhone.tsx": {
+    count: 6,
+    why:
+      ACTION +
+      ". Pairing a phone (#9760), inside its dialog: the code being made, how many " +
+      "connections were refused, that a phone scanned it, which phone waits for its number, that " +
+      "it is paired, and why it ended; its New code, Cancel and Done are the ways on",
+  },
+  "settings/phones.tsx": {
+    count: 2,
+    why:
+      "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
+      "under the switch and beside the network and port that change it; and that a phone's new " +
+      "key changed before the press (ADR 0136), beside the buttons to press again",
+  },
+  "settings/HostForge.tsx": {
+    count: 2,
+    why:
+      "a machine's forge tokens (#10267): why the machine could not be asked, beside Check tokens " +
+      "again; and why a pasted token was not taken, inside its dialog",
   },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,
@@ -813,6 +953,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ACTION +
       ". What choosing a new pool's profiles said (#4048), beside the Sign in and Not now that " +
       "did it; the pool's own lines follow it",
+  },
+  "settings/PoolKept.tsx": {
+    count: 4,
+    why: "what a pool's own settings say politely as they go (#10265): a field being saved, a cluster's context saved, how its machine is reached being read, and that machine checked and saved. Why one was refused is a Notice, or stands under its field.",
   },
   "settings/PoolLimits.tsx": {
     count: 2,
@@ -822,7 +966,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 3,
     why:
       ACTION +
-      ". A pool's profiles refusing (#2049), in the core's words: its Ask again is the way on;" +
+      ". A pool's profiles refusing (#2049), in the core's words: its Check sign-ins again is the way on;" +
       " what adding or removing one of them said (#4047), beside the buttons that did it; and" +
       " what a profile's Sign out said (#4043), beside its line",
   },
@@ -884,6 +1028,18 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   "settings/RawToml.tsx": {
     count: 2,
     why: "Edit as TOML's own answer and refusal, inside Settings (NO-7, #1232)",
+  },
+  "settings/Cover.tsx": {
+    count: 1,
+    why:
+      "the needs-you hand's new count, said aloud while Settings covers the question band " +
+      "(#10000, spec #9987 story 44): heard and never drawn; its way out is the hand",
+  },
+  "ui/popover/WindowNote.tsx": {
+    count: 1,
+    why:
+      "that Settings, asked for from a tab window, waits for the dialog or menu open over the " +
+      "window (#10250): it goes as that closes, which is its way out",
   },
   "settings/SettingsTab.tsx": {
     count: 1,

@@ -1,5 +1,6 @@
 {
   "source": "Hand-written from GitLab's documented shape (GitLab 19.4 REST API docs, gitlab-org/gitlab 19-4-stable-ee, doc/api: users.md Get the current user; projects.md Get a single project (default_branch, permissions); protected_branches.md List protected branches; protected_tags.md List protected tags), not recorded from gitlab.com: the GitLab fixture is not a chat's to read, and G10's probe (docs/research/gitlab-ci-route.md, Appendix A) is what settles these shapes against it. Stand-ins throughout: the project acme/app, the sign-in octo-person (id 1000001), no e-mail address. main lists an access level purlis does not know (35).",
+  "shape": "unread-or-unknown",
   "exchanges": [
     {
       "call": {

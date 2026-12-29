@@ -73,7 +73,6 @@ fn a_path_outside_the_branch_folder_is_refused_naming_the_spelling_that_works() 
 
 #[test]
 fn a_message_that_starts_with_two_dashes_is_the_message() {
-    use clap::Parser as _;
     for words in [
         vec![
             "purlis",
@@ -93,7 +92,7 @@ fn a_message_that_starts_with_two_dashes_is_the_message() {
         ],
     ] {
         let crate::Command::Worktree(crate::piece::WorktreeCommand::Commit { message, .. }) =
-            crate::Cli::try_parse_from(&words).expect("parses").command
+            crate::parsing::parsed(&words).expect("parses").command
         else {
             panic!("{words:?} parsed as another command");
         };
@@ -103,7 +102,6 @@ fn a_message_that_starts_with_two_dashes_is_the_message() {
 
 #[test]
 fn a_continued_merges_message_may_start_with_a_dash() {
-    use clap::Parser as _;
     for words in [
         vec![
             "purlis",
@@ -123,7 +121,7 @@ fn a_continued_merges_message_may_start_with_a_dash() {
         ],
     ] {
         let crate::Command::Worktree(crate::piece::WorktreeCommand::Update { message, .. }) =
-            crate::Cli::try_parse_from(&words).expect("parses").command
+            crate::parsing::parsed(&words).expect("parses").command
         else {
             panic!("{words:?} parsed as another command");
         };
@@ -186,7 +184,6 @@ fn a_commit_is_asked_for_by_message_and_paths_and_other_spellings_are_refused() 
 
 #[test]
 fn the_command_has_no_spelling_for_a_reset_or_a_forced_push() {
-    use clap::Parser as _;
     for words in [
         vec!["purlis", "worktree", "reset"],
         vec!["purlis", "worktree", "push", "--force"],
@@ -214,10 +211,10 @@ fn the_command_has_no_spelling_for_a_reset_or_a_forced_push() {
             "purlis", "worktree", "commit", "-m", "x", "--all", "--author", "a",
         ],
     ] {
-        assert!(crate::Cli::try_parse_from(&words).is_err(), "{words:?}");
+        assert!(crate::parsing::parsed(&words).is_err(), "{words:?}");
     }
     assert!(
-        crate::Cli::try_parse_from(["purlis", "worktree", "commit", "-m", "x", "--", "-n"]).is_ok()
+        crate::parsing::parsed(&["purlis", "worktree", "commit", "-m", "x", "--", "-n"]).is_ok()
     );
     for words in [
         vec!["purlis", "worktree", "push"],
@@ -228,7 +225,7 @@ fn the_command_has_no_spelling_for_a_reset_or_a_forced_push() {
         vec!["purlis", "worktree", "update", "--abort"],
         vec!["purlis", "worktree", "add", "r", "p", "--base", "HEAD"],
     ] {
-        assert!(crate::Cli::try_parse_from(&words).is_ok(), "{words:?}");
+        assert!(crate::parsing::parsed(&words).is_ok(), "{words:?}");
     }
 }
 
@@ -289,6 +286,44 @@ fn a_prune_is_asked_to_show_life_as_it_goes_and_a_removal_is_not() {
     assert!(!remove.alive);
     assert!(A_FOLDER_IS_JUDGED_WITHIN > hookwire::alive::EVERY * 2);
     assert!(A_FOLDER_IS_JUDGED_WITHIN > git::READ * 4);
+}
+
+#[test]
+fn every_ask_that_fetches_is_waited_on_by_its_silence() {
+    // #10397: a fetch has no limit but its silence, so its asker cannot hold one either.
+    let (repo, piece) = ("api".to_owned(), "lane".to_owned());
+    let step = || hookwire::UpdateStep::FetchOnly;
+    for work in [
+        GitWork::WorktreeAdd {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            branch: None,
+        },
+        GitWork::WorktreeCut {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            branch: None,
+            base: None,
+        },
+        GitWork::WorktreeUpdate {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            step: step(),
+        },
+        GitWork::CloneUpdate {
+            repo: repo.clone(),
+            step: step(),
+        },
+        GitWork::WorktreePush {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            lease: false,
+        },
+    ] {
+        let ask = git_ask(4, "alpha", work);
+        assert!(ask.alive, "{ask:?}");
+    }
+    assert!(A_PIECE_UPDATE_TAKES_AT_MOST > git::FETCH_STALL + git::NETWORK);
 }
 
 #[test]

@@ -293,6 +293,15 @@ reads and changes the same thing, put the commands in one lane of `app/src/comma
 new call that writes a file a lane reads fails a test until `app/src/writeSites.json` names it,
 with the commands that reach it, which then go in that file's lane or out of it with a reason.
 
+### A window event follows the write it tells of
+
+An event that tells other windows about a write is sent after the write succeeds, and from every
+path that makes that write. Sent before, a window that reads on hearing it reads the old state
+(#10292: the pool setup's start was announced before the machine Connect again starts on was on
+file). Sent from one path only, a write made another way goes unheard (#10324: an option picked
+and a copy to the machine sent no event). A review asks of each new write that other windows
+show: where is its event, and is it after the write on every path?
+
 ### AI-assisted contributions
 
 Using AI coding tools is welcome, but **you remain responsible** for everything you submit. Review and test AI-generated changes, check for insecure behavior or leaked secrets, and ensure you have the rights to contribute all included code and materials. Mention substantial AI assistance in the pull-request description when it is relevant to review.

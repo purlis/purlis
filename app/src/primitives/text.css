@@ -25,6 +25,12 @@
    `.ui-text-strong` is the last rule of the file on purpose: it outweighs a role's own weight
    by coming after it. */
 
+.ui-text-large-title {
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-strong);
+  color: var(--text-primary);
+}
+
 .ui-text-title {
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-strong);

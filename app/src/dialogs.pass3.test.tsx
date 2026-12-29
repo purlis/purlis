@@ -62,7 +62,9 @@ describe("a chat Notice's question", () => {
       />,
     );
     const act = screen.getByRole("button", { name: "Forget" });
-    expect(act).toBeDisabled();
+    // Unavailable, never disabled: the keyboard stays on it for a refusal (#9835).
+    expect(act).not.toBeDisabled();
+    expect(act).toHaveAttribute("aria-disabled", "true");
     expect(act).toHaveAttribute("aria-busy", "true");
   });
 });

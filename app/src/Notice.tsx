@@ -61,6 +61,7 @@ import {
   ToggleButton,
   type ButtonVariant,
 } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import {
   MessageBody,
   MessageForm,
@@ -144,10 +145,18 @@ export type NoticeAction = {
   /** For a press that opens something under the line (a fix's form, #1250): the id of what
    *  it opens and whether it is open, said to a screen reader as the button's state. */
   opens?: { id: string; open: boolean };
-  /** While what the press started is on its way: the button says it is busy and cannot be
-   *  pressed, and a press sends nothing (an Undo in flight, #1190). `aria-disabled` and not
-   *  `disabled`, so the keyboard stays on it rather than dropping to the page (#1700). */
+  /** While what a press of the Notice's started is on its way (an Undo in flight, #1190): the one
+   *  pressed says it works and the others are off, a press sends nothing, and the keyboard stays
+   *  where it is (#1700). For an owner with one flag for all its ways out. */
   busy?: boolean;
+  /** **The press of this one is at work** (#10789): the button draws its turning mark and keeps
+   *  the focus. Beside it, the others are `unavailable`, so one button alone says it works. For
+   *  an owner that knows which is at work; one that knows only that something is says `busy`. */
+  pending?: boolean;
+  /** What the button says while `pending`, true of what is under way. */
+  pendingSays?: string;
+  /** Off while another way out is at work. */
+  unavailable?: boolean;
   /** Why this way out is off, when it is: a read-only project's sentence for an answer that
    *  writes the project's files (#826). Drawn, said as its tooltip, and `aria-disabled` as a
    *  busy one is, so the keyboard stays on it; a press sends nothing. */
@@ -170,6 +179,13 @@ export type NoticeAction = {
    *  link in the card's head. Elsewhere it is a way like any other. */
   go?: boolean;
 };
+
+/** How a link's button says its press is at work, or that another's is (#10789). */
+const workOf = ({ pending, pendingSays, unavailable }: NoticeAction) => ({
+  pending,
+  pendingSays,
+  unavailable,
+});
 
 type Ways = {
   /** What charter can do about it on a press, in the order they read. */
@@ -480,7 +496,7 @@ export function Notice(props: NoticeProps) {
               />
             ))}
             {link && (
-              <Button size="sm" onPress={link.onPress} data-way="link">
+              <Button size="sm" onPress={link.onPress} {...workOf(link)} data-way="link">
                 {link.label}
               </Button>
             )}
@@ -520,7 +536,7 @@ export function Notice(props: NoticeProps) {
         <FixWay key={fix.label} fix={fix} mayAct={mayAct} />
       ))}
       {link && (
-        <Button size="sm" onPress={link.onPress} data-way="link">
+        <Button size="sm" onPress={link.onPress} {...workOf(link)} data-way="link">
           {link.label}
         </Button>
       )}
@@ -751,7 +767,13 @@ function NoticeViewRow({
                 />
               ))}
               {link && (
-                <Button size="sm" variant="quiet-link" onPress={link.onPress} data-way="link">
+                <Button
+                  size="sm"
+                  variant="quiet-link"
+                  onPress={link.onPress}
+                  {...workOf(link)}
+                  data-way="link"
+                >
                   {link.label}
                 </Button>
               )}
@@ -814,7 +836,19 @@ function NoticeGlyph({ tone }: { tone: NoticeTone }) {
 /** **A way out that fixes**, on a pane's line or row, and on a decision's row in Asks (#5998):
  *  Allow in its own look, and every press asks the place it stands in first (`mayAct`, #1695). */
 export function FixWay({
-  fix: { button, label, allows, opens, busy, off, onPress, disclosure },
+  fix: {
+    button,
+    label,
+    allows,
+    opens,
+    busy,
+    pending,
+    pendingSays,
+    unavailable,
+    off,
+    onPress,
+    disclosure,
+  },
   mayAct,
   variant = allows === true ? "grants" : "secondary",
   lead = false,
@@ -827,6 +861,7 @@ export function FixWay({
    *  as an answer that grants or a plain one. */
   variant?: ButtonVariant;
 }) {
+  const [pressed, press] = usePressed<"this">(busy === true);
   return (
     <Button
       ref={button}
@@ -837,16 +872,15 @@ export function FixWay({
       data-lead={lead ? "" : undefined}
       aria-expanded={opens?.open}
       aria-controls={opens?.open ? opens.id : undefined}
-      aria-disabled={busy || off !== undefined || undefined}
-      aria-busy={busy || undefined}
+      pending={pending === true || pressed !== undefined}
+      pendingSays={pendingSays}
+      unavailable={unavailable === true || busy === true || off !== undefined}
       tooltip={off}
-      onPress={
-        busy || off !== undefined
-          ? undefined
-          : (press) => {
-              if (mayAct(press.target)) onPress();
-            }
-      }
+      onPress={(at) => {
+        if (!mayAct(at.target)) return;
+        press("this");
+        onPress();
+      }}
     >
       {label}
     </Button>
@@ -1013,7 +1047,13 @@ function BandRow({
             <FixWay key={fix.label} fix={fix} mayAct={mayAct} />
           ))}
           {link && (
-            <Button size="sm" variant="link" onPress={link.onPress} data-way="link">
+            <Button
+              size="sm"
+              variant="link"
+              onPress={link.onPress}
+              {...workOf(link)}
+              data-way="link"
+            >
               {link.label}
             </Button>
           )}

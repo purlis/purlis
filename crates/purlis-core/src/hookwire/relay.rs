@@ -43,6 +43,14 @@
 //! waited, so the window asks the person about it afresh whatever it was answered before; what
 //! it came to is said to that chat at the start of its next browser call. One whose chat has
 //! gone is let go of. No value is kept here: what waits is the login's name.
+//!
+//! **So does a run of an undeclared program refused while nobody is there** (#10009): the run is
+//! refused at once as ever, and what the window shows of it ([`UndeclaredProgram`], names alone)
+//! is kept in memory, the newest of each chat's in place of the one before, for at most
+//! [`MOST_WAITING`] chats and only where each name is within [`UNDECLARED_NAME_KEPT_AT_MOST`],
+//! and handed on once, with the logins, as soon as a window holds the project again
+//! ([`Relaying::a_window_holds`]) or hears this host's next line. One whose chat has gone is let go of. It waits for no time limit: the line it shows
+//! holds while the chat runs.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -53,8 +61,9 @@ use std::time::{Duration, Instant};
 
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
-    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitRefused, Doing, HarnessReason,
-    Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput,
+    Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
+    GitAsk, GitWork, HarnessReason, Hearing, MemoryEnded, PromptHeardLate, Report, SandboxBlocked,
+    SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -75,6 +84,14 @@ pub enum Heard {
         /// older host never says so, so an older host is never sent a reply it cannot read.
         #[serde(default)]
         alive: bool,
+        /// Whether the host reads [`Replied::Waiting`] for it too (#10527). Unsaid by an older
+        /// host, which is sent [`Replied::Alive`] in its place.
+        #[serde(default)]
+        tells: bool,
+        /// The home of the chat, where it masks the value `ask` tells already, by when it began
+        /// ([`Decision::KeptHere`], #10619). Unsaid by an older host, which keeps none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_at_home: Option<u64>,
     },
     /// A [`StartedByHand`]. Nothing is replied.
     StartedByHand(StartedByHand),
@@ -94,6 +111,19 @@ pub enum Heard {
     Output(TurnOutput),
     /// A [`HarnessReason`]. Nothing is replied.
     Reason(HarnessReason),
+    /// A [`CommitMade`], said by the host that made it (#9796). Nothing is replied. A window
+    /// older than it drops a kind it does not know, and fetches as the chat ends.
+    Committed(CommitMade),
+    /// An [`UndeclaredProgram`], said by a runner's host as it refuses the run (#9736). Nothing
+    /// is replied. A window older than it drops a kind it does not know, and shows nothing, as
+    /// before.
+    Undeclared(UndeclaredProgram),
+    /// A [`MemoryEnded`], said by a runner's host (#10429). Nothing is replied, and a window older
+    /// than it drops it.
+    MemoryEnded(MemoryEnded),
+    /// A [`PromptHeardLate`], said by the host that drained it (#10601). Nothing is replied. A
+    /// window older than it drops it, and its copy of the prompt stays not known, as before.
+    PromptLate(PromptHeardLate),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -127,6 +157,10 @@ impl Heard {
             Heard::Doing(doing) => Some(doing.chat),
             Heard::Output(output) => Some(output.chat),
             Heard::Reason(said) => Some(said.chat),
+            Heard::Committed(made) => Some(made.chat),
+            Heard::Undeclared(asked) => Some(asked.chat),
+            Heard::MemoryEnded(ended) => Some(ended.chat),
+            Heard::PromptLate(late) => Some(late.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -176,6 +210,9 @@ pub enum Replied {
     /// The ask is still being worked on, and shows life: sent only for an ask handed on saying
     /// its host reads this ([`Heard::Ask`]'s `alive`), before its [`Replied::Answer`] (#4161).
     Alive,
+    /// [`Replied::Alive`], and why the ask waits, for its asker to print: sent only for an ask
+    /// handed on saying its host reads this ([`Heard::Ask`]'s `tells`) (#10527).
+    Waiting { said: String },
     /// A permission ask is held, for at most `until_ms`.
     Held { until_ms: u64 },
     /// A permission ask is not held: the harness's own prompt decides.
@@ -367,6 +404,74 @@ struct InAFolder {
     folder: std::path::PathBuf,
     persona: Option<String>,
     chat: Option<String>,
+    /// How it started, as its start said ([`Relaying::started_as`]).
+    how: HowItStarted,
+}
+
+/// **How a chat this host composed in a branch folder started** (#9923): what the git this host
+/// runs for it takes from its start, rather than from this machine or its project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HowItStarted {
+    /// The chat's own forge route, as its start wired it: what a network git this host runs for
+    /// it goes through (ADR 0128). `None` where its start wired none, which refuses every
+    /// update here for it as the app refuses one on the person's machine; the sentence where
+    /// it wired one git cannot use, which refuses it too.
+    pub route: Option<Result<crate::worktree::git::NetworkRoute, String>>,
+    /// The person's commit name and email its start carried: what a commit the update writes
+    /// is made as, as the app's git for a chat on the person's machine commits as the operator.
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Whether this host confined it: then it is judged as sandboxed whatever the project says.
+    pub confined: bool,
+}
+
+/// What a push's answer that is neither said nor refused is told as: never the answer's own form.
+const ODD_ANSWER: &str =
+    "purlis got an answer to this push that a push does not give, so it was not pushed";
+
+/// **One answer of a push this host could not make and the window's** (#10175): why the runner
+/// did not push, as a warning, then what the window said, whose status it takes.
+fn handed_home(here: Answer, home: Answer) -> Answer {
+    use crate::repocmd::Say;
+    let mut lines = match here {
+        Answer::Said { lines, .. } => lines,
+        Answer::No { why } => vec![Say::Warn(why.into())],
+        _ => vec![Say::Warn(ODD_ANSWER.into())],
+    };
+    lines.push(Say::Info(
+        "This runner did not push it, so purlis asked your machine to push the branch as it \
+         fetched it from here"
+            .into(),
+    ));
+    let code = match home {
+        Answer::Said { lines: said, code } => {
+            lines.extend(said);
+            code
+        }
+        Answer::No { why } => {
+            lines.push(Say::Fail(why.into()));
+            1
+        }
+        _ => {
+            lines.push(Say::Fail(ODD_ANSWER.into()));
+            1
+        }
+    };
+    Answer::Said { lines, code }
+}
+
+/// **What a commit made here says of its signing, as made on the pool's runner** (#9924): the
+/// core's line for a commit made unsigned names the person's own machine, where a key may be set
+/// up; a runner never signs, so the line names where the commit was made instead.
+fn made_on_a_runner(lines: &mut [crate::repocmd::Say]) {
+    use crate::gitbroker::commit::{UNSIGNED, UNSIGNED_ON_A_RUNNER};
+    use crate::repocmd::Say;
+    let unsigned = crate::tui::Markup::from(UNSIGNED);
+    for line in lines {
+        if matches!(line, Say::Info(said) if said.as_str() == unsigned.as_str()) {
+            *line = Say::Info(UNSIGNED_ON_A_RUNNER.into());
+        }
+    }
 }
 
 /// **The host's half**: hands every line its hook channel admits on to the window, and gives
@@ -383,6 +488,16 @@ pub struct Relaying {
     logins_waiting: Mutex<Vec<LoginWaits>>,
     /// What each chat's next browser call is told first: what its logins that waited came to.
     told: Mutex<HashMap<u32, Vec<String>>>,
+    /// **The newest undeclared run of each chat refused while no window heard** (#10009), told
+    /// to the window that hears this host again: one a chat, at most [`MOST_WAITING`] chats,
+    /// names alone ([`Self::tell_undeclared`]).
+    undeclared_waiting: Mutex<HashMap<u32, UndeclaredProgram>>,
+    /// The last process of each chat ended for want of memory while no window heard (#10429), as
+    /// [`Self::undeclared_waiting`] keeps a run.
+    memory_ended_waiting: Mutex<HashMap<u32, MemoryEnded>>,
+    /// How a runner's chats share its memory, and this channel's number there (#10429); none, and
+    /// nothing is ended here.
+    sharing_memory: Mutex<Option<(crate::runnermemory::Sharing, u64)>>,
     /// The channel's own tokens, which say whether a chat is still there.
     tokens: Mutex<Option<Arc<ChatTokens>>>,
     /// Where the project is on this machine, where this host composes its chats: what a `secret
@@ -408,6 +523,15 @@ pub struct Relaying {
     /// Which processes are windows its host links now, which alone a slot is handed to; none
     /// told, and every slot is refused.
     windows: Mutex<Option<IsAWindow>>,
+    /// What answers its chats' quick questions here (#10617); none, and each is the window's.
+    decides: std::sync::OnceLock<Decides>,
+    /// What is told as a line that may hand a chat a value goes on (#10619); none, and nobody is.
+    value_goes: std::sync::OnceLock<ValueGoes>,
+    /// What is told of a value no window said it keeps (#10619); none, and nobody is.
+    value_untaken: std::sync::OnceLock<ValueUntaken>,
+    /// What holds its chats' permission asks here where no window takes them (#10619); none, and
+    /// each is left to its pane.
+    holds: std::sync::OnceLock<Holds>,
     /// The queues of its chats' messages it carries to the window, where it does (#4804).
     carrying: carrying::Carrying,
     /// Whether a message waits to be carried once a window hears this host again.
@@ -418,6 +542,26 @@ pub struct Relaying {
     build_slots: Mutex<Option<(crate::buildslots::Slots, u64)>>,
 }
 
+/// **The longest name an undeclared run waiting for a window keeps** (#10009), each of its
+/// persona, program, vault and each value's variable, key and way of handing: past it the run is
+/// not kept, so what one entry costs the host is bounded by this and not by a line's frame. The
+/// window shows no line for a name a tool may not take, so nothing it would show is lost.
+pub const UNDECLARED_NAME_KEPT_AT_MOST: usize = 256;
+
+/// Whether `undeclared` is small enough to wait for a window: every name within
+/// [`UNDECLARED_NAME_KEPT_AT_MOST`], and no more values than one tool is handed.
+fn small_enough_to_keep(undeclared: &UndeclaredProgram) -> bool {
+    let fits = |name: &str| name.len() <= UNDECLARED_NAME_KEPT_AT_MOST;
+    fits(&undeclared.persona)
+        && fits(&undeclared.program)
+        && fits(&undeclared.vault)
+        && undeclared.values.len() <= crate::sandbox::tools::MOST_VALUES
+        && undeclared
+            .values
+            .iter()
+            .all(|one| fits(&one.var) && fits(&one.key) && fits(&one.handed))
+}
+
 /// The number the next channel to take build slots is known by among them: chat numbers are
 /// a project's own, so the pool tells chats apart by channel and number (#9561).
 #[cfg(unix)]
@@ -425,6 +569,69 @@ static NEXT_HOUSE: AtomicU64 = AtomicU64::new(1);
 
 /// What [`Keeping::heard_from`] is told: chat `chat` was heard from, with line `heard`.
 pub type HeardFrom = Box<dyn Fn(u32, &Heard) + Send + Sync + 'static>;
+
+/// What [`Keeping::unheard`] is told: line `heard`, handed on as `id`, went unheard.
+pub type Unheard = Box<dyn Fn(u64, &Heard) + Send + Sync + 'static>;
+
+/// **What the project's home makes of a chat's question** (#10617).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decision {
+    /// The answer, which no window is asked for.
+    Answered(Answer),
+    /// The answer where no window is there to give a better one.
+    WithNoWindow(Answer),
+    /// The window's to answer, and what the ask told is masked here from now on (#10619), by the home
+    /// that began then, in milliseconds since 1970.
+    KeptHere(u64),
+}
+
+/// What answers a chat's question in its home, told the hook connection it came on and whether its
+/// asker still waits; none for one that is not its to answer, which is the window's.
+pub type Decides =
+    Box<dyn Fn(&Ask, u64, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
+
+/// **Told as a line that may hand a chat a value is about to go to a window** (#10619). What it
+/// answers is dropped before the line's answer goes back. It is told whether the line only waits
+/// ([`crate::decider::word::only_waits`]).
+pub type ValueGoes = Box<dyn Fn(bool) -> Option<Box<dyn ValueLine>> + Send + Sync + 'static>;
+
+/// **Such a line, until its answer is about to go back**: then this is dropped.
+pub trait ValueLine: Send {
+    /// It is about to be handed to every window there is now.
+    fn handed_on(&self);
+    /// Some of its answer is about to go back, and more is to come.
+    fn answers_some(&self);
+    /// No window took it: it handed nothing over.
+    fn nobody_took_it(self: Box<Self>);
+}
+
+/// Told each chat that read a value which no window said it keeps (#10619).
+pub type ValueUntaken = Box<dyn Fn(u32) + Send + Sync + 'static>;
+
+/// No window took the line `value` is of.
+fn nobody_took(value: Option<Box<dyn ValueLine>>) {
+    if let Some(value) = value {
+        value.nobody_took_it();
+    }
+}
+
+/// **What the project's home makes of a permission ask no window took** (#10619).
+pub enum HeldHere {
+    /// The chat is not one the home holds: nobody is asked.
+    NotItsChat,
+    /// It is the home's, and its harness's own prompt decides in the pane.
+    LeftToItsPane,
+    /// It waits in the home for an answer.
+    Held(Waiting),
+}
+
+/// **What holds the permission asks of a project's home** (#10619).
+pub struct Holds {
+    /// Holds one no window took.
+    pub hold: Box<dyn Fn(PermissionAsked) -> HeldHere + Send + Sync + 'static>,
+    /// A window took one: what the home still keeps of the same request goes.
+    pub a_window_took: Box<dyn Fn(&PermissionAsked) + Send + Sync + 'static>,
+}
 
 /// **How the host keeps what its hook channel hears** (#2003): it writes the event log, and
 /// looks at a chat's hook spool soon after one of its lines comes, as the window did.
@@ -438,8 +645,12 @@ pub struct Keeping {
     /// A report, a tool call or a refused commit was handed on, and the window it went to went
     /// before it replied ([`Relaying::let_go`]): the host's own board hears it, as it hears a
     /// line no window took (#2006). A window that is only slow is not this: it still moves its
-    /// own board, and tells the host so.
-    pub unheard: Box<dyn Fn(&Heard) + Send + Sync + 'static>,
+    /// own board, and tells the host so. `id` is the number the line was handed on as.
+    pub unheard: Unheard,
+    /// Line `id` was handed on and the window did not reply to it in time (#2244): nothing
+    /// waits for that reply any more, and the line is not heard again here. A window that is
+    /// only slow still moves its own board for it, and tells the host so.
+    pub unreplied: Box<dyn Fn(u64) + Send + Sync + 'static>,
 }
 
 /// What a line handed on waits for.
@@ -449,6 +660,12 @@ enum Awaiting {
     /// A held permission ask's option.
     Choice(mpsc::Sender<Choice>),
 }
+
+/// What the asker of a `secret exec` is told in a chat that ran on while its session host was
+/// started again.
+const RAN_ON_SAID: &str = "this chat ran on while purlis's session host here was started again, \
+                           and the new host does not know which tools it was given, so this did \
+                           not run and was sent no value: restart the chat, then run it again";
 
 impl Relaying {
     /// Hands each line on through `hand_on`.
@@ -471,6 +688,9 @@ impl Relaying {
             keeping,
             logins_waiting: Mutex::default(),
             told: Mutex::default(),
+            undeclared_waiting: Mutex::default(),
+            memory_ended_waiting: Mutex::default(),
+            sharing_memory: Mutex::default(),
             tokens: Mutex::default(),
             root: Mutex::default(),
             waiting_lines: Mutex::default(),
@@ -481,11 +701,51 @@ impl Relaying {
             ask_turns: hosted::Turns::default(),
             slots_to: Mutex::default(),
             windows: Mutex::default(),
+            decides: std::sync::OnceLock::new(),
+            holds: std::sync::OnceLock::new(),
+            value_goes: std::sync::OnceLock::new(),
+            value_untaken: std::sync::OnceLock::new(),
             carrying: carrying::Carrying::default(),
             carry_waits: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
             build_slots: Mutex::default(),
         })
+    }
+
+    /// **`decides` answers its chats' quick questions** (#10617, ADR 0134), before a window is
+    /// asked. Given once, as the channel is opened.
+    pub fn deciding_with(&self, decides: Decides) {
+        let _ = self.decides.set(decides);
+    }
+
+    /// **`goes` is told of each line that may hand a chat a value** (#10619), before a window has
+    /// it. Given once, as the channel is opened.
+    pub fn telling_as_a_value_goes(&self, goes: ValueGoes) {
+        let _ = self.value_goes.set(goes);
+    }
+
+    /// **`untaken` is told each chat that read a value no window said it keeps** (#10619). Given
+    /// once, as the channel is opened.
+    pub fn telling_of_values_untaken(&self, untaken: ValueUntaken) {
+        let _ = self.value_untaken.set(untaken);
+    }
+
+    /// A line that may hand its chat a value is about to go to a window, or to be answered here.
+    fn a_value_may_go(&self) -> Option<Box<dyn ValueLine>> {
+        self.value_goes.get().and_then(|goes| goes(false))
+    }
+
+    /// [`Self::a_value_may_go`], where `ask` is such a line.
+    fn a_value_may_go_for(&self, ask: &Ask) -> Option<Box<dyn ValueLine>> {
+        use crate::decider::word::{may_hand_a_value, only_waits};
+        let goes = self.value_goes.get().filter(|_| may_hand_a_value(ask))?;
+        goes(only_waits(ask))
+    }
+
+    /// **`holds` holds its chats' permission asks where no window takes them** (#10619, ADR
+    /// 0134). Given once, as the channel is opened.
+    pub fn holding_with(&self, holds: Holds) {
+        let _ = self.holds.set(holds);
     }
 
     /// **Its chats take build slots in `slots`** (#9561), the host's one pool, which every
@@ -640,6 +900,19 @@ impl Relaying {
         }
     }
 
+    /// [`Self::exchange`], for a line that may hand its chat a value: `value` is told first, as the
+    /// windows there are others than as the line came where it waited or something was slow.
+    fn exchange_a_value(
+        &self,
+        value: Option<&dyn ValueLine>,
+        heard: &Heard,
+    ) -> Option<(u64, mpsc::Receiver<Replied>)> {
+        if let Some(value) = value {
+            value.handed_on();
+        }
+        self.exchange(heard)
+    }
+
     /// Line `id` waits for nothing more.
     fn done(&self, id: u64) {
         self.waiting().remove(&id);
@@ -655,12 +928,17 @@ impl Relaying {
             return Err(io::Error::other(NOBODY_HEARS));
         };
         self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
+        self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
         let reply = replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN);
         self.done(id);
-        if let (Err(mpsc::RecvTimeoutError::Disconnected), Some(keeping)) = (&reply, &self.keeping)
-        {
-            (keeping.unheard)(heard);
+        match (&reply, &self.keeping) {
+            (Err(mpsc::RecvTimeoutError::Disconnected), Some(keeping)) => {
+                (keeping.unheard)(id, heard);
+            }
+            (Err(mpsc::RecvTimeoutError::Timeout), Some(keeping)) => (keeping.unreplied)(id),
+            _ => {}
         }
         // A record naming no project is of the one this channel is of, which the keeping
         // records it under (#3400).
@@ -716,11 +994,26 @@ impl Relaying {
             folder: folder.to_path_buf(),
             persona: persona.map(str::to_owned),
             chat: chat.map(str::to_owned),
+            how: HowItStarted::default(),
         };
         self.folders
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(number, stands);
+    }
+
+    /// **How chat `number` started** (#9923), said after [`Self::commits_in`]: its forge route,
+    /// read from the environment its start was composed with, the person its start named, and
+    /// whether this host confined it. A chat composed in no branch folder keeps none of it.
+    pub fn started_as(&self, number: u32, how: HowItStarted) {
+        if let Some(stands) = self
+            .folders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&number)
+        {
+            stands.how = how;
+        }
     }
 
     /// Chat `number` has ended: nothing commits for its number until a start says where again.
@@ -735,10 +1028,93 @@ impl Relaying {
     /// the app commits with for a chat on its own machine, unsigned: the signing key stays
     /// there. `None` for any other chat, whose ask the window answers.
     fn commit_here(self: &Arc<Self>, ask: &CommitAsk) -> Option<Answer> {
+        let (root, asker, _) = self.asker_here(ask.chat)?;
+        let identity = crate::worktree::git::Isolated::default();
+        let (mut answer, refused) =
+            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
+        // The person hears of a commit the scan stopped, as of one on their own machine.
+        if let Some(commit_refused) = refused {
+            let line = Heard::Refused(CommitRefused {
+                chat: ask.chat,
+                commit_refused,
+            });
+            if let Err(why) = self.taken(ask.chat, &line) {
+                tracing::info!("purlis: the window was not told of a refused commit: {why}");
+            }
+        }
+        // The window fetches it with the chat still open (#9796), and the chat's answer waits
+        // for none of that.
+        if let Answer::Said { lines, .. } = &mut answer {
+            made_on_a_runner(lines);
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **`purlis worktree update` and `purlis worktree push` of a chat composed here in a branch
+    /// folder** (#9923, #10175): run by the same core code the app runs for a chat on its own
+    /// machine, by this host, which holds the folder's git data the chat's sandbox may not write,
+    /// through the chat's own forge route. `None` for any other chat, or any other git work,
+    /// whose ask the window answers: the window makes no branch folder for a chat on a pool, so
+    /// it refuses either as one from another folder.
+    fn network_git_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
+        // A step that moved the branch is fetched by the window with the chat still open, as a
+        // commit made here is (#9796). A push moves the branch only onto the forge's commit of its
+        // own approved push (#10487), which the chat's next commit brings.
+        let moves = match &ask.work {
+            GitWork::WorktreeUpdate { step, .. } => {
+                !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort)
+            }
+            GitWork::WorktreePush { .. } => false,
+            _ => return None,
+        };
+        let (root, asker, how) = self.asker_here(ask.chat)?;
+        // Committed as the person its start named, as the app commits as the operator.
+        let identity =
+            crate::worktree::git::Isolated::identity(how.name.as_deref(), how.email.as_deref());
+        // As on the person's machine (ADR 0128), only through the chat's own route.
+        let isolation = match how.route {
+            None => {
+                return Some(Answer::No {
+                    why: crate::gitbroker::NO_ROUTE.to_owned(),
+                });
+            }
+            Some(Ok(route)) => identity.through_route(route),
+            Some(Err(why)) => {
+                return Some(Answer::No {
+                    why: format!(
+                        "purlis could not read this chat's forge route ({why}), so nothing was \
+                         fetched or sent. Start the chat again"
+                    ),
+                });
+            }
+        };
+        let answer = crate::gitbroker::answer_telling(
+            &root,
+            &asker,
+            ask,
+            &isolation,
+            jiff::Timestamp::now(),
+        )
+        .answer;
+        if moves && matches!(answer, Answer::Said { code: 0, .. }) {
+            self.tell(&Heard::Committed(CommitMade { chat: ask.chat }));
+        }
+        Some(answer)
+    }
+
+    /// **Who chat `chat` is, where this host composed it in a branch folder** (#9608): the
+    /// project here, the asker the core's brokered git judges, judged sandboxed where this host
+    /// confined it, and how it started. `None` for a chat composed elsewhere, or a host with no
+    /// project.
+    fn asker_here(
+        &self,
+        chat: u32,
+    ) -> Option<(std::path::PathBuf, crate::gitbroker::Asker, HowItStarted)> {
         // Every chat composed here and not ended, so one folder has one writer (#3901).
         let (stands, live) = {
             let folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
-            let stands = folders.get(&ask.chat)?.clone();
+            let stands = folders.get(&chat)?.clone();
             let live = folders
                 .iter()
                 .filter_map(|(number, one)| {
@@ -754,50 +1130,123 @@ impl Relaying {
         };
         let root = self.at()?;
         let asker = crate::gitbroker::Asker {
-            chat: ask.chat,
+            chat,
             cwd: Some(stands.folder),
             persona: stands.persona,
             harnessed: true,
             unsandboxed: false,
             open: crate::gitbroker::Open::FromAsker,
             roots_git_held: false,
+            confined: stands.how.confined,
             unreadable: Vec::new(),
             config: None,
             id: stands.chat,
             live: Some(live),
             policy: None,
         };
-        let identity = crate::worktree::git::Isolated::default();
-        let (answer, refused) =
-            crate::gitbroker::commit::answer_telling(&root, &asker, ask, &identity);
-        // The person hears of a commit the scan stopped, as of one on their own machine.
-        if let Some(commit_refused) = refused {
-            let line = Heard::Refused(CommitRefused {
-                chat: ask.chat,
-                commit_refused,
-            });
-            if let Err(why) = self.taken(ask.chat, &line) {
-                tracing::info!("purlis: the window was not told of a refused commit: {why}");
-            }
-        }
-        Some(answer)
+        Some((root, asker, stands.how))
     }
 
     /// Hands an ask on, and waits as long as the window takes to answer it. While it waits it
     /// looks at the asker, and tells the window once it has hung up.
-    fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, mut ask: Ask) -> Answer {
-        if let Ask::Commit(commit) = &ask
-            && let Some(answer) = self.commit_here(commit)
+    fn answer(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
+        if let Ask::Commit(commit) = &ask {
+            let value = self.a_value_may_go();
+            if let Some(answer) = self.commit_here(commit) {
+                return answer;
+            }
+            nobody_took(value);
+        }
+        // The project's home answers its chats' quick questions itself, window or no window
+        // (#10617); what only purlis's app can verify, a window there still answers.
+        let still_waits = || !tokens.asker_gone(connection);
+        match self
+            .decides
+            .get()
+            .and_then(|decides| decides(&ask, connection, &still_waits))
         {
+            Some(Decision::Answered(answer)) => return answer,
+            Some(Decision::WithNoWindow(answer)) => {
+                return self
+                    .from_a_window(tokens, connection, ask, None)
+                    .unwrap_or(answer);
+            }
+            Some(Decision::KeptHere(since)) => {
+                return self
+                    .from_a_window(tokens, connection, ask, Some(since))
+                    .unwrap_or_else(nobody);
+            }
+            None => {}
+        }
+        if let Ask::EndedForMemory(asked) = &ask {
+            let (mut told, mut through) = (Vec::new(), 0);
+            if let Some((sharing, house)) = lock(&self.sharing_memory).clone() {
+                let owner = crate::runnermemory::Owner {
+                    house,
+                    chat: asked.chat,
+                };
+                match asked.told_through {
+                    Some(through) => sharing.told_through(owner, through),
+                    None => (told, through) = sharing.untold(owner),
+                }
+            }
+            return Answer::EndedForMemory { told, through };
+        }
+        let value = matches!(ask, Ask::Git(_))
+            .then(|| self.a_value_may_go())
+            .flatten();
+        if let Ask::Git(git) = &ask
+            && let Some(answer) = self.network_git_here(git)
+        {
+            // **A push this host could not make goes on to the window** (#10175), which pushes
+            // the branch its machine fetched from here: the chat hears both.
+            if let GitWork::WorktreePush { repo, piece, .. } = &git.work
+                && !matches!(answer, Answer::Said { code: 0, .. })
+            {
+                let (ws, repo, piece) = (git.workspace.clone(), repo.clone(), piece.clone());
+                let mut home = self.by_the_window(tokens, connection, ask);
+                // One the window's push had to ask the person for is noted here, where the branch
+                // is, so its next push follows what they approve (#10487).
+                if let (Answer::Said { lines, .. }, Some(root)) = (&mut home, self.at()) {
+                    let piece = crate::pieceupdate::Piece {
+                        root: &root,
+                        ws: &ws,
+                        repo: &repo,
+                        piece: &piece,
+                    };
+                    let noted = crate::pieceupdate::note_held_by_the_window(&piece, lines);
+                    lines.extend(noted);
+                }
+                return handed_home(answer, home);
+            }
             return answer;
         }
+        nobody_took(value);
+        self.by_the_window(tokens, connection, ask)
+    }
+
+    /// [`Self::answer`], for an ask this host does not answer itself: handed on to the window.
+    fn by_the_window(self: &Arc<Self>, tokens: &ChatTokens, connection: u64, ask: Ask) -> Answer {
+        self.from_a_window(tokens, connection, ask, None)
+            .unwrap_or_else(nobody)
+    }
+
+    /// The window's answer to `ask`, told which home keeps what that tells; none where no
+    /// window is there to give one.
+    fn from_a_window(
+        self: &Arc<Self>,
+        tokens: &ChatTokens,
+        connection: u64,
+        mut ask: Ask,
+        kept_at_home: Option<u64>,
+    ) -> Option<Answer> {
         // Only this host marks a call that waited: a hook line's own mark is cleared.
         if let Ask::Browse(browse) = &mut ask {
             browse.waited = false;
         }
         // A runner's host delivers what its chats queued itself (#4804).
         if let Some(answer) = self.carried(connection, &ask) {
-            return answer;
+            return Some(answer);
         }
         let browsing = match &ask {
             Ask::Browse(browse) => Some((**browse).clone()),
@@ -805,45 +1254,83 @@ impl Relaying {
         };
         // The asker holds a pulse only if it reads what the pulse says (#4080).
         let alive = super::alive::held().is_some();
-        let Some((id, replied)) = self.exchange(&Heard::Ask {
+        // Until this returns, just before the answer goes back.
+        let only_waits = crate::decider::word::only_waits(&ask);
+        let value = self.a_value_may_go_for(&ask);
+        let read = match &ask {
+            Ask::VaultValueRead(read) => Some(read.chat),
+            _ => None,
+        };
+        // Told before the line is over, so the window's next word is said knowing it.
+        let untaken = |chat: Option<u32>| {
+            if let (Some(chat), Some(told)) = (chat, self.value_untaken.get()) {
+                told(chat);
+            }
+        };
+        let heard = Heard::Ask {
             connection,
             ask,
             alive,
-        }) else {
-            return match browsing {
-                Some(browse) => self.wait_for_the_window(connection, browse),
-                None => nobody(),
-            };
+            tells: alive,
+            kept_at_home,
+        };
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
+            untaken(read);
+            nobody_took(value);
+            return browsing.map(|browse| self.wait_for_the_window(connection, browse));
         };
         self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
+        self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
-        let answer = self.answered(tokens, connection, id, &replied);
-        match browsing {
+        let answered = self.answered(tokens, connection, id, &replied, value.as_deref());
+        if !matches!(answered, Some(Answer::Said { .. })) {
+            untaken(read);
+        }
+        let answer = match answered {
+            None if browsing.is_none() => {
+                // The window went as the chat waited for it: nothing was done, and nothing said.
+                if only_waits {
+                    nobody_took(value);
+                }
+                return None;
+            }
+            answer => answer.unwrap_or_else(nobody),
+        };
+        Some(match browsing {
             Some(browse) => self.told_first(browse.chat, answer),
             None => answer,
-        }
+        })
     }
 
     /// The answer to the ask handed on as `id` on hook connection `connection`, waited for as
-    /// long as the window takes, the window told once its asker hangs up.
+    /// long as the window takes, the window told once its asker hangs up. Words that go back before
+    /// it are some of what `value` hands the chat.
     fn answered(
         &self,
         tokens: &ChatTokens,
         connection: u64,
         id: u64,
         replied: &mpsc::Receiver<Replied>,
-    ) -> Answer {
+        value: Option<&dyn ValueLine>,
+    ) -> Option<Answer> {
         let mut told_gone = false;
         let answer = loop {
             match replied.recv_timeout(AN_ASKER_IS_LOOKED_AT_EVERY) {
-                Ok(Replied::Answer(answer)) => break answer,
+                Ok(Replied::Answer(answer)) => break Some(answer),
                 Ok(Replied::Alive) => super::alive::beat(),
-                Ok(other) => {
-                    break Answer::No {
-                        why: format!("the window replied {other:?} to an ask"),
-                    };
+                Ok(Replied::Waiting { said }) => {
+                    if let Some(value) = value {
+                        value.answers_some();
+                    }
+                    super::alive::tell(&said);
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break nobody(),
+                Ok(other) => {
+                    break Some(Answer::No {
+                        why: format!("the window replied {other:?} to an ask"),
+                    });
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if !told_gone && tokens.asker_gone(connection) {
                         told_gone = true;
@@ -930,8 +1417,127 @@ impl Relaying {
         }
     }
 
+    /// **Tells the window chat `undeclared.chat`'s run of an undeclared program was refused**
+    /// (#9736), expecting no reply. Where no window hears it, it waits for one (#10009): the
+    /// newest of the chat's in place of the one before, and a chat past [`MOST_WAITING`] waiting
+    /// is not kept, so a runner can't grow what its host remembers.
+    pub(super) fn tell_undeclared(&self, undeclared: UndeclaredProgram) {
+        if let Some(unheard) = self.told_undeclared(undeclared)
+            && small_enough_to_keep(&unheard)
+        {
+            self.keep_undeclared(unheard, true);
+        }
+    }
+
+    /// **Tells the window a prompt was heard late** (#10601), expecting no reply. Where no window
+    /// hears it, it is not kept: one that comes back does not know what its chats' prompts hold.
+    pub fn tell_prompt_late(&self, late: PromptHeardLate) {
+        self.tell(&Heard::PromptLate(late));
+    }
+
+    /// **Its chats share the runner's memory in `sharing`** (#10429), and what is ended of theirs
+    /// is told to the window. The number this channel is known by there.
+    pub fn sharing_memory_in(self: &Arc<Self>, sharing: crate::runnermemory::Sharing) -> u64 {
+        let house = NEXT_HOUSE.fetch_add(1, Ordering::Relaxed);
+        let relaying = Arc::downgrade(self);
+        sharing.house(
+            house,
+            Arc::new(move |ended| {
+                if let Some(relaying) = relaying.upgrade() {
+                    relaying.tell_memory_ended(ended, true);
+                }
+            }),
+        );
+        *lock(&self.sharing_memory) = Some((sharing, house));
+        house
+    }
+
+    /// Tells the window of `ended`, or keeps it for one: the last of its chat's (`newest`), or only
+    /// where its chat has none waiting.
+    fn tell_memory_ended(&self, ended: MemoryEnded, newest: bool) {
+        let heard = Heard::MemoryEnded(ended.clone());
+        if (self.hand_on)(self.fresh(), &heard) {
+            return;
+        }
+        let mut waiting = lock(&self.memory_ended_waiting);
+        let has = waiting.contains_key(&ended.chat);
+        if (has && newest) || (!has && waiting.len() < MOST_WAITING) {
+            waiting.insert(ended.chat, ended);
+        }
+    }
+
+    /// Hands on what of a chat's was ended while no window heard, once each.
+    fn hand_on_the_memory_ended_that_waited(&self) {
+        let waited = std::mem::take(&mut *lock(&self.memory_ended_waiting));
+        for (chat, ended) in waited {
+            if self.still_there(chat) {
+                self.tell_memory_ended(ended, false);
+            }
+        }
+    }
+
+    /// Hands `undeclared` on: `None` where a window heard it, else it back.
+    fn told_undeclared(&self, undeclared: UndeclaredProgram) -> Option<UndeclaredProgram> {
+        let heard = Heard::Undeclared(undeclared);
+        if (self.hand_on)(self.fresh(), &heard) {
+            return None;
+        }
+        match heard {
+            Heard::Undeclared(undeclared) => Some(undeclared),
+            _ => None,
+        }
+    }
+
+    /// Keeps `undeclared` waiting for a window, in place of its chat's (`newest`) or only where
+    /// its chat has none waiting, within [`MOST_WAITING`] chats.
+    fn keep_undeclared(&self, undeclared: UndeclaredProgram, newest: bool) {
+        use std::collections::hash_map::Entry;
+        let mut waiting = lock(&self.undeclared_waiting);
+        let full = waiting.len() >= MOST_WAITING;
+        match waiting.entry(undeclared.chat) {
+            Entry::Occupied(mut kept) if newest => {
+                kept.insert(undeclared);
+            }
+            Entry::Vacant(room) if !full => {
+                room.insert(undeclared);
+            }
+            Entry::Occupied(_) | Entry::Vacant(_) => {}
+        }
+    }
+
+    /// **A window holds this host's project now** (#10009): every login and undeclared run that
+    /// waited for one is handed on to it at once, not at some chat's next line, so a chat that
+    /// waits for the person has its Notice shown as the window opens.
+    pub fn a_window_holds(self: &Arc<Self>) {
+        self.hand_on_the_logins_that_waited();
+        self.hand_on_the_undeclared_that_waited();
+        self.hand_on_the_memory_ended_that_waited();
+    }
+
+    /// **Hands every undeclared run that waited on to the window that hears this host again**
+    /// (#10009), once each, as [`Self::hand_on_the_logins_that_waited`] does a login: one whose
+    /// chat has gone is let go of, and one no window takes waits on, behind any newer one of its
+    /// chat's that came meanwhile.
+    fn hand_on_the_undeclared_that_waited(&self) {
+        let waited = std::mem::take(&mut *lock(&self.undeclared_waiting));
+        for (chat, undeclared) in waited {
+            if !self.still_there(chat) {
+                continue;
+            }
+            if let Some(unheard) = self.told_undeclared(undeclared) {
+                self.keep_undeclared(unheard, false);
+            }
+        }
+    }
+
     /// **Chat `chat` went** (#4374): what starts again under its number asks with no pace.
     pub fn chat_went(&self, chat: u32) {
+        // Nor is an undeclared run of the chat before told for it (#10009).
+        lock(&self.undeclared_waiting).remove(&chat);
+        lock(&self.memory_ended_waiting).remove(&chat);
+        if let Some((sharing, house)) = lock(&self.sharing_memory).clone() {
+            sharing.went(crate::runnermemory::Owner { house, chat });
+        }
         self.port_paced.chat_went(chat);
         self.asks_paced.chat_went(chat);
         // Its build slots end with it, whoever still holds their connections (#9561).
@@ -991,11 +1597,16 @@ impl Relaying {
         };
         browse.waited = true;
         let ask = Ask::Browse(Box::new(browse.clone()));
-        let Some((id, replied)) = self.exchange(&Heard::Ask {
+        let value = self.a_value_may_go();
+        let heard = Heard::Ask {
             connection,
             ask,
             alive: false,
-        }) else {
+            tells: false,
+            kept_at_home: None,
+        };
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
+            nobody_took(value);
             browse.waited = false;
             let chat = browse.chat;
             if !self.waits(connection, browse, since) {
@@ -1057,9 +1668,22 @@ impl Relaying {
     }
 
     /// Hands a permission ask on: held where the window holds it, its option coming when it is
-    /// chosen there, and the window told if the hook leaves first.
+    /// chosen there, and the window told if the hook leaves first. **Where no window takes it,
+    /// the project's home holds it** (#10619).
     fn permission(self: &Arc<Self>, asked: PermissionAsked) -> Option<Waiting> {
-        let (id, replied) = self.exchange(&Heard::Permission(asked))?;
+        let heard = Heard::Permission(asked);
+        let Some((id, replied)) = self.exchange(&heard) else {
+            let (Some(holds), Heard::Permission(asked)) = (self.holds.get(), heard) else {
+                return None;
+            };
+            return match (holds.hold)(asked) {
+                HeldHere::Held(waiting) => Some(waiting),
+                HeldHere::NotItsChat | HeldHere::LeftToItsPane => None,
+            };
+        };
+        if let (Some(holds), Heard::Permission(asked)) = (self.holds.get(), &heard) {
+            (holds.a_window_took)(asked);
+        }
         let until = match replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN) {
             Ok(Replied::Held { until_ms }) => Duration::from_millis(until_ms),
             _ => {
@@ -1084,9 +1708,11 @@ impl Relaying {
                 Some(None) => {
                     waiting.remove(&id);
                 }
-                None => {
+                None if waiting.contains_key(&id) => {
                     waiting.insert(id, Awaiting::Choice(chosen));
                 }
+                // The window went meanwhile ([`Self::let_go`]): nobody is left to choose.
+                None => drop(chosen),
             }
         }
         let relaying = Arc::clone(self);
@@ -1116,14 +1742,26 @@ impl Relaying {
         ask.runs_as = None;
         ask.waited = false;
         ask.run = None;
+        // Until the command has ended, and all it wrote has gone back.
+        let value = self.a_value_may_go();
         // Out of the hold first: reading the chat's record reads its confinement's board too.
         let composed = self
             .at()
             .and_then(|root| crate::hostedchats::asker(&root, ask.chat));
         if let Some(asker) = composed {
-            return self.secret_exec_composed_here(asker, ask, reader, writer);
+            return self.secret_exec_composed_here(asker, ask, reader, writer, value.as_deref());
         }
-        let Some((id, replied)) = self.exchange(&Heard::SecretExec(ask)) else {
+        // One this host took back from the last (#10269): what its sandbox armed went with that
+        // host, so nothing is run for it, here or by the window.
+        if self
+            .at()
+            .is_some_and(|root| crate::hostedchats::is_running_on(&root, ask.chat))
+        {
+            return brokered::refused(writer, RAN_ON_SAID.to_owned());
+        }
+        let heard = Heard::SecretExec(ask);
+        let Some((id, replied)) = self.exchange_a_value(value.as_deref(), &heard) else {
+            nobody_took(value);
             brokered::not_answered(writer);
             return;
         };
@@ -1554,10 +2192,11 @@ impl Heeding {
         }
     }
 
-    /// Link `link` to the host ended. Where the lines came over it, every `secret exec`'s
-    /// input ends, and nothing kept of one is kept on. A link the lines no longer come over
-    /// changes nothing.
+    /// Link `link` to the host ended. Every permission ask held here that came over it is let
+    /// go of, as its host has let go of the hook (#10619). Where the lines came over it still,
+    /// every `secret exec`'s input ends, and nothing kept of one is kept on.
     pub fn unlinked(&self, link: u64) {
+        self.let_go_of_the_asks_over(link);
         let mut on = lock(&self.link);
         if *on == Some(link) {
             *on = None;
@@ -1576,6 +2215,18 @@ impl Heeding {
     /// Lost over a link the lines no longer come over, no input changes, as [`Self::unlinked`]
     /// does.
     pub fn lost_its_host(&self, link: u64) {
+        self.let_go_of_the_asks_over(link);
+        let Some((_on, mut inputs)) = self.inputs_on(link) else {
+            return;
+        };
+        let execs: Vec<u64> = inputs.by_exec.keys().copied().collect();
+        for exec in execs {
+            inputs.input_ended(exec);
+        }
+    }
+
+    /// Lets go of every permission ask that came over `link`, as [`Left::Lost`].
+    fn let_go_of_the_asks_over(&self, link: u64) {
         let going: Vec<LetGo> = {
             let mut held = lock(&self.held);
             // One taken and not yet held is let go of as it is held.
@@ -1594,13 +2245,6 @@ impl Heeding {
         // Told out of the hold: the window's hearing takes its own locks.
         for left in going {
             left(Left::Lost);
-        }
-        let Some((_on, mut inputs)) = self.inputs_on(link) else {
-            return;
-        };
-        let execs: Vec<u64> = inputs.by_exec.keys().copied().collect();
-        for exec in execs {
-            inputs.input_ended(exec);
         }
     }
 
@@ -1703,14 +2347,24 @@ impl Heeding {
             Heard::Report(report) => reply(taken(carrying(|| (self.hearing.each)(report)))),
             Heard::Ask {
                 connection,
-                ask,
+                mut ask,
                 alive,
+                tells,
+                kept_at_home,
             } => {
+                if let Ask::VaultValueRead(read) = &mut ask {
+                    read.kept_at_home = kept_at_home;
+                }
                 // Whatever runs the ask beats this as it would the asker's own (#4161).
                 let pulse = alive.then(|| {
                     let reply = Arc::clone(&reply);
-                    super::alive::Pulse::saying(move || {
-                        reply(Replied::Alive);
+                    super::alive::Pulse::telling(move |said| {
+                        reply(match said.filter(|_| tells) {
+                            Some(said) => Replied::Waiting {
+                                said: said.to_owned(),
+                            },
+                            None => Replied::Alive,
+                        });
                         true
                     })
                 });
@@ -1733,6 +2387,11 @@ impl Heeding {
             Heard::Doing(doing) => (self.hearing.doing)(doing),
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
+            // The window takes it as it comes, ahead of this hearing: no socket line is one.
+            Heard::Committed(_)
+            | Heard::Undeclared(_)
+            | Heard::MemoryEnded(_)
+            | Heard::PromptLate(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

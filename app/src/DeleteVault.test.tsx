@@ -97,7 +97,10 @@ describe("the delete-vault dialog", () => {
   it("cannot be answered twice while the delete runs", async () => {
     const { box, button } = draw({ deleting: true });
     await userEvent.type(box, "ops");
-    expect(button).toBeDisabled();
+    // Unavailable, never disabled, while it works: the keyboard stays on it (#9953).
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).not.toBeDisabled();
   });
 
   /**

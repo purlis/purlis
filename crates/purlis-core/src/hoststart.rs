@@ -49,6 +49,9 @@ pub struct Kit {
     /// Where a chat's settings too long for its command line are kept ([`settings_in_a_file`]):
     /// `<app data>/chat-settings`, where purlis has a data folder.
     pub chat_settings: Option<PathBuf>,
+    /// Where sandboxed chats' read-here folders are made ([`read_here_folder`]):
+    /// `<app data>/read-here`, where purlis has a data folder.
+    pub read_here: Option<PathBuf>,
 }
 
 impl Kit {
@@ -77,6 +80,7 @@ impl Kit {
             git_hooks,
             skill_sets: skill_sets_here(),
             chat_settings: chat_settings_here(),
+            read_here: read_here_here(),
         }
     }
 
@@ -109,6 +113,7 @@ impl Kit {
             git_hooks,
             skill_sets: Some(skill_sets_in(data)),
             chat_settings: Some(chat_settings_in(data)),
+            read_here: Some(read_here_in(data)),
         }
     }
 
@@ -123,6 +128,7 @@ impl Kit {
                 git_hooks: None,
                 skill_sets: None,
                 chat_settings: None,
+                read_here: None,
             },
         }
     }
@@ -157,6 +163,86 @@ pub fn chat_settings_here() -> Option<PathBuf> {
 /// [`CHAT_SETTINGS`] in the app data folder of the data home `data`.
 pub fn chat_settings_in(data: &Path) -> PathBuf {
     data.join(crate::names::BUNDLE_ID.write).join(CHAT_SETTINGS)
+}
+
+/// The folder of the app's data folder every sandboxed chat's read-here folder is in, one folder
+/// per project by its clone key ([`read_here_folder`]).
+pub const READ_HERE: &str = "read-here";
+
+/// [`READ_HERE`] in this user's app data folder.
+pub fn read_here_here() -> Option<PathBuf> {
+    dirs::data_dir().map(|data| read_here_in(&data))
+}
+
+/// [`READ_HERE`] in the app data folder of the data home `data`.
+pub fn read_here_in(data: &Path) -> PathBuf {
+    data.join(crate::names::BUNDLE_ID.write).join(READ_HERE)
+}
+
+/// **A sandboxed chat's own read-here folder** (#9961, `secrets::readherespool`), made before the
+/// chat runs: where its read of a vault in its own process is kept while no app listens, and the
+/// one folder of that spool its sandbox lets it write ([`crate::sandbox::At::read_here`]). **The
+/// one place it is made**, for a start the window composes and one the host composes alike.
+///
+/// `chat` is the chat's lasting id and `key` the prompt key minted for this start; `spool` is
+/// where the folders go ([`Kit::read_here`]) and `socket` where its hooks report. `None`, and the
+/// chat starts without it and keeps no line, where it lacks one of them, where that socket is not
+/// a project's own (the host keeps no key a line could be checked under), on a pool's runner
+/// (whose own disk no app reads), and where the folder could not be made, which is logged.
+///
+/// `persona` is the one the chat runs as, kept beside the keys the host checks its lines under and
+/// never in the folder the chat writes, with the key of this start, which its lines are checked under
+/// (`readherespool::keep_started_as`). Where that could not be kept, which is logged, no line of the
+/// chat's would count, so it starts without the folder. `number` is the chat's in the project, where it
+/// is dealt already: a window's start keeps it once it is (`readherespool::numbered`).
+#[cfg(unix)]
+pub fn read_here_folder(
+    spool: Option<&Path>,
+    root: &Path,
+    chat: Option<&str>,
+    key: Option<&crate::skillspan::PromptSalt>,
+    socket: Option<&Path>,
+    persona: Option<&str>,
+    number: Option<u32>,
+) -> Option<PathBuf> {
+    use crate::hookwire::spool as hooks;
+    use crate::secrets::readherespool;
+    let (spool, chat, key) = (spool?, chat?, key?);
+    let keys = hooks::dir_for(socket?);
+    if !hooks::covered(&keys) || crate::sandbox::Machine::this().is_a_runner() {
+        return None;
+    }
+    let folder = readherespool::ready(spool, root, chat, key)
+        .inspect_err(|why| {
+            tracing::warn!(
+                "purlis: chat {chat}'s read-here folder was not made ({why}); a vault read it \
+                 makes in its own process while no app listens leaves no line"
+            );
+        })
+        .ok()?;
+    if let Err(why) = readherespool::keep_started_as(&keys, &folder, key, persona, number) {
+        tracing::warn!(
+            "purlis: chat {chat}'s start was not kept beside its spool key ({why}), so it has no \
+             read-here folder; a vault read it makes in its own process while no app listens leaves \
+             no line"
+        );
+        return None;
+    }
+    Some(folder)
+}
+
+/// Where there is no unix socket no chat keeps such a line.
+#[cfg(not(unix))]
+pub fn read_here_folder(
+    _spool: Option<&Path>,
+    _root: &Path,
+    _chat: Option<&str>,
+    _key: Option<&crate::skillspan::PromptSalt>,
+    _socket: Option<&Path>,
+    _persona: Option<&str>,
+    _number: Option<u32>,
+) -> Option<PathBuf> {
+    None
 }
 
 /// **The folder of links a chat in `root` is handed its set's folder by**, laid out by the host
@@ -640,10 +726,22 @@ pub trait Beside {
     fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
         None
     }
+    /// **This machine, where it is a native host** (#10270): one that runs chats without a
+    /// container, whose chats are given the tools their project declares
+    /// ([`crate::sandbox::project_tools`]). `None` elsewhere: a container's image holds its tools.
+    fn native_host(&self) -> Option<crate::sandbox::Machine> {
+        None
+    }
     /// **Keeps `held` for as long as the chat's confinement** (#8734): its doors on a runner.
     /// Held before its confinement is started; a host that keeps nothing lets it go at once.
     fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
         drop(held);
+    }
+    /// **Told what opens the chat's forge route again** (#10465, [`crate::forge::reopened`]), for a
+    /// host whose chats outlive it to keep with the chat. It holds the chat's sentinel: it is kept
+    /// in memory alone, and never logged. A host that keeps none ignores it.
+    fn keeps_its_route(&self, kept: serde_json::Value) {
+        let _ = kept;
     }
 }
 
@@ -685,7 +783,14 @@ pub fn spec(
                 refused_where_a_token_is_near(starting.start.kind)?;
                 launch_by_words_refused(launch, crate::sandbox::Machine::this().is_a_runner())?;
             }
-            crate::chatspec::from_launch_here(launch, starting.number, size)
+            let spec = crate::chatspec::from_launch_here(launch, starting.number, size)?;
+            #[cfg(unix)]
+            crate::forge::hostroute::credential::forgotten_unless_held(
+                crate::machine::config_root_a_start_may_change().as_deref(),
+                starting.start.kind,
+                &surely_held(&spec, launch.confinement.is_some()),
+            )?;
+            Ok(spec)
         }
         None => {
             let mut launch = compose(starting, kit, beside)?;
@@ -730,6 +835,19 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
         .map(crate::harness::SessionId::new)
         .transpose()
         .map_err(|why| format!("the conversation to resume is not one: {why}"))?;
+    // One carried here is kept for its workspace's folder, and this chat runs in another (#9798).
+    if let (Some(workspace), Some(_), Some(conversation)) =
+        (&start.workspace, &start.branch_folder, &resume)
+    {
+        crate::conversationmove::OfAChat {
+            root,
+            workspace,
+            profile: &profile,
+            conversation: conversation.as_str(),
+        }
+        .stands_for(&cwd)
+        .map_err(|why| why.to_string())?;
+    }
     let ready = crate::start::ready(
         &crate::start::Start {
             profile: Some(profile),
@@ -789,6 +907,26 @@ fn refused_where_a_token_is_near(_kind: ProgramKind) -> Result<(), String> {
     Ok(())
 }
 
+/// **What a launch by its words surely runs in**, for what it may be left near (#10267). Its words
+/// are read as its host tells the desktop ([`crate::sandbox::ran::applied_to`]), but where that
+/// takes a line that only looks sandboxed for one that is, this does not: purlis's own Linux wrap
+/// counts only where this very binary makes it, and no other program's own sandbox does there.
+#[cfg(unix)]
+fn surely_held(spec: &Spec, confined: bool) -> session::RunSandbox {
+    use session::RunSandbox;
+    let os = crate::sandbox::Os::this();
+    let this_binary = || {
+        let real = |path: &Path| std::fs::canonicalize(path).ok();
+        let me = std::env::current_exe().ok().and_then(|me| real(&me));
+        me.is_some() && real(Path::new(&spec.program)) == me
+    };
+    match crate::sandbox::ran::applied_to(&spec.program, &spec.args, confined, os) {
+        RunSandbox::By(word) if word == "landlock" && !this_binary() => RunSandbox::Off,
+        RunSandbox::By(word) if word == "bubblewrap" => RunSandbox::Off,
+        ran => ran,
+    }
+}
+
 /// What a runner says to a harness's launch by its words, which no sandbox of its making holds.
 pub const NO_HARNESS_BY_ITS_WORDS: &str = "this chat would start without the sandbox, and on a \
      runner every chat starts only inside purlis's sandbox, so nothing was started. Start it as a \
@@ -816,12 +954,18 @@ pub fn no_sandbox_refused(kind: ProgramKind, told: Result<bool, String>) -> Resu
 }
 
 /// **What a start from this runner's desktop says its person allowed of the chat's persona**
-/// (#4071): a runner has nobody to allow it. Only a link's start says so: a start of this
-/// machine's is held to this machine's Allow.
-fn what_its_desktop_allowed(starting: &Starting<'_>) -> Option<String> {
+/// (#4071, #10140): a runner has nobody to allow it. Only a link's start says so: a start of
+/// this machine's is held to this machine's Allow. The lines it names (1.122), and the whole
+/// list's digest, which a desktop before 1.122 names alone.
+fn what_its_desktop_allowed(
+    starting: &Starting<'_>,
+) -> Option<crate::sandbox::persona::DesktopAllowed> {
     (starting.started_by == purlis_session_protocol::auth::Scope::RemoteLink.word())
-        .then(|| starting.start.tools_allowed.clone())
-        .flatten()
+        .then(|| crate::sandbox::persona::DesktopAllowed {
+            whole: starting.start.tools_allowed.clone(),
+            lines: starting.start.tools_allowed_lines.clone(),
+        })
+        .filter(|said| !said.says_nothing())
 }
 
 /// **Whether the plane's skills reach a chat this host composes** (SK-20b, #3084): the Skill
@@ -932,6 +1076,73 @@ fn not_there_of(not: crate::skills::NotHere) -> session::SkillsNotThere {
     }
 }
 
+/// **The forge route a chat started on a runner is wired to**: this machine's own, where the
+/// person gave it a credential for the project (a native SSH host, #10267), and otherwise the
+/// desktop's, carried over the link ([`forwarded_route`]). Held by its host with the chat's
+/// confinement.
+#[cfg(unix)]
+fn forge_route(
+    starting: &Starting<'_>,
+    sandboxed: bool,
+    beside: &dyn Beside,
+) -> Option<(crate::forgewire::Inputs, crate::forge::reopened::Kept)> {
+    if sandboxed {
+        // What a killed host's ended chats left here: the next one is not told of their projects.
+        crate::sandbox::tunnel::sweep_wiring(starting.root);
+        match own_route(starting, beside) {
+            Ok(Some((route, inputs))) => {
+                let desktop = starting.start.forge.as_ref();
+                let kept = crate::forge::reopened::Kept::of_host(&route, &inputs, desktop);
+                beside.hold(Box::new(route));
+                beside.hold(Box::new(kept.wire_folder()));
+                return Some((inputs, kept));
+            }
+            Ok(None) => {}
+            // The desktop's route holds a chat to no less, so it is what the chat has instead.
+            Err(why) => tracing::warn!(
+                "purlis: a chat's forge route from this machine did not open ({why}); it goes \
+                 over the link"
+            ),
+        }
+    }
+    forwarded_route(starting.start, sandboxed, beside)
+}
+
+/// This machine's own forge route for the start, where it holds a credential for its project.
+#[cfg(unix)]
+fn own_route(
+    starting: &Starting<'_>,
+    beside: &dyn Beside,
+) -> Result<
+    Option<(
+        crate::forge::hostroute::route::HostRoute,
+        crate::forgewire::Inputs,
+    )>,
+    String,
+> {
+    use crate::forge::hostroute::route::{HostRoute, Run};
+    let start = starting.start;
+    // A chat with no id owns no branch, and one with no run has no route to be told apart by.
+    let (Some(chat), Some(run)) = (start.program.as_deref(), start.run.as_deref()) else {
+        return Ok(None);
+    };
+    let Some(config_root) = crate::machine::config_root_a_start_may_change() else {
+        return Ok(None);
+    };
+    let routes = crate::forgewire::route_root(&crate::sandbox::Machine::this())
+        .ok_or("this machine has no forge route folder")?;
+    HostRoute::open(Run {
+        config_root: &config_root,
+        project: &start.project,
+        root: starting.root,
+        chat,
+        run,
+        desktop: start.forge.as_ref().zip(beside.forge_streams()),
+        exe: std::env::current_exe().map_err(|why| why.to_string())?,
+        routes: &routes,
+    })
+}
+
 /// **The forge route of a chat started on a runner** (#8734): its doors opened in this machine's
 /// forge route root, held by its host, and what its sandbox is wired from; `None` where its start
 /// carried none, it has no sandbox to wire, its host opens no forge streams, or its doors could
@@ -941,13 +1152,15 @@ fn forwarded_route(
     start: &StartProgram,
     sandboxed: bool,
     beside: &dyn Beside,
-) -> Option<crate::forgewire::Inputs> {
+) -> Option<(crate::forgewire::Inputs, crate::forge::reopened::Kept)> {
     let forwarded = start.forge.as_ref().filter(|_| sandboxed)?;
     let opens = beside.forge_streams()?;
     match opened_doors(forwarded, opens) {
         Ok((doors, inputs)) => {
             beside.hold(Box::new(doors));
-            Some(inputs)
+            let kept = crate::forge::reopened::Kept::of_desktop(forwarded, &inputs);
+            beside.hold(Box::new(kept.wire_folder()));
+            Some((inputs, kept))
         }
         Err(why) => {
             tracing::warn!(
@@ -1054,6 +1267,9 @@ fn compose_probe(
         )
     })?;
     beside.hold(Box::new(doors));
+    // Only so its wiring goes with it: a check is not taken back.
+    let kept = crate::forge::reopened::Kept::of_desktop(forwarded, &inputs);
+    beside.hold(Box::new(kept.wire_folder()));
     let applied = applied.with_forge_route(inputs);
     let plan = applied.plan().ok_or_else(|| PROBE_NOT_WRAPPED.to_owned())?;
     let (confinement, _) = confined(&plan, beside)?;
@@ -1070,6 +1286,7 @@ fn compose_probe(
         &crate::sandbox::At {
             cwd: Some(&cwd),
             hook_socket: None,
+            read_here: None,
             confinement: Some(&confinement),
             no_opt_out: false,
             purlis: applied.wrap_program(),
@@ -1079,6 +1296,7 @@ fn compose_probe(
     // Its `gh` keeps its settings in its own temporary folder, never the runner's home, where
     // the runner's own sign-in may be.
     let mut wrapped = line.env;
+    let _ = kept.wired_by(&wrapped, root);
     wrapped.extend(forge_programs_settings_in(&wrapped));
     wrapped.push((PROBE_CLONE_ENV.to_owned(), clone.display().to_string()));
     wrapped.push((PROBE_REMOTE_ENV.to_owned(), probe_remote(repo)));
@@ -1266,13 +1484,25 @@ pub fn compose_ready(
     }
     // **A chat started on a runner with its forge route on the desktop** (#8734): its doors here,
     // which carry each of its forge connections to the window, held with its confinement, and
-    // its sandbox wired to them as a desktop chat's is to the desktop's.
+    // its sandbox wired to them as a desktop chat's is to the desktop's. On a native SSH host with
+    // a credential for the project, the route itself is here (#10267).
     #[cfg(unix)]
-    if let Some(inputs) = forwarded_route(start, ready.sandbox.is_some(), beside) {
+    let route_kept = match forge_route(starting, ready.sandbox.is_some(), beside) {
+        Some((inputs, kept)) => {
+            ready.sandbox = ready
+                .sandbox
+                .take()
+                .map(|applied| applied.with_forge_route(inputs));
+            Some(kept)
+        }
+        None => None,
+    };
+    // On a native host, the tools its project declares (#10270).
+    if let Some(machine) = beside.native_host() {
         ready.sandbox = ready
             .sandbox
             .take()
-            .map(|applied| applied.with_forge_route(inputs));
+            .map(|applied| applied.with_project_tools(&machine, &cwd, &ready.program));
     }
     let persona = persona_of(&ready.env, root);
     let sandbox = ready.sandbox.as_ref();
@@ -1306,6 +1536,14 @@ pub fn compose_ready(
             Err(refused) => return Err(refused),
         }
     }
+    #[cfg(unix)]
+    crate::forge::hostroute::credential::forgotten_unless_held(
+        crate::machine::config_root_a_start_may_change().as_deref(),
+        start.kind,
+        &sandbox.map_or(session::RunSandbox::Off, |applied| {
+            session::RunSandbox::By(applied.backend_word().unwrap_or("proxy").to_owned())
+        }),
+    )?;
     // What the start decided about the sandbox, written before anything runs (ADR 0067 §7).
     let (trust, counted) =
         crate::sandbox::at_start(ready.unsandboxed.as_ref(), sandbox.is_some(), false, true);
@@ -1383,6 +1621,30 @@ pub fn compose_ready(
     let socket = starting
         .reporting
         .map(|reporting| PathBuf::from(&reporting.socket));
+    // Its own read-here folder (#9961), as the window's own start makes one.
+    let read_here = sandbox
+        .filter(|applied| {
+            applied.keeps_reads_here(
+                kit.read_here.as_deref(),
+                Some(&cwd),
+                &hooks,
+                start.program.as_deref(),
+            )
+        })
+        .and_then(|_| {
+            read_here_folder(
+                kit.read_here.as_deref(),
+                root,
+                start.program.as_deref(),
+                starting
+                    .prompt_key
+                    .and_then(crate::skillspan::PromptSalt::answered)
+                    .as_ref(),
+                socket.as_deref(),
+                persona.as_deref(),
+                Some(starting.number),
+            )
+        });
     let (program, args, wrapped) = match sandbox {
         Some(applied) => {
             let line = applied.line(
@@ -1395,16 +1657,32 @@ pub fn compose_ready(
                 &crate::sandbox::At {
                     cwd: Some(&cwd),
                     hook_socket: socket.as_deref(),
+                    read_here: read_here.as_deref(),
                     confinement: confinement.as_ref(),
                     no_opt_out: false,
                     // purlis's own program as the start checked it (#1040).
                     purlis: applied.wrap_program(),
                 },
             )?;
+            // What is in its folders as it starts, before its program can change them, as the
+            // window records it for a chat of its own (#10542). A chat with no id can't be told of.
+            if let Some(id) = start.program.as_deref() {
+                crate::sandbox::arrived::looks::began(
+                    root,
+                    id,
+                    None,
+                    applied.arrived_watch(Some(&cwd), &crate::sandbox::Machine::this()),
+                );
+            }
             (line.program, line.args, line.env)
         }
         None => (ready.program.clone(), ready.command_line(hooks), Vec::new()),
     };
+    // Its wire folder is made with its line, so what a next host opens its route by is whole now.
+    #[cfg(unix)]
+    if let Some(kept) = route_kept.and_then(|kept| kept.wired_by(&wrapped, root).to_value()) {
+        beside.keeps_its_route(kept);
+    }
     // Settings too long for one word of a command line go through a file of their own (SK-9).
     let args = match start.program.as_deref() {
         Some(id) => settings_in_a_file(kit.chat_settings.as_deref(), root, id, args)?,

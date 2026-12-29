@@ -102,7 +102,11 @@ fn hook_socket_waits(ask: &Ask) -> HookWait {
         | Ask::RemoteRefs(_)
         | Ask::Prerequisites(_)
         | Ask::PoolStatus(_)
-        | Ask::PoolStandings(_) => HookWait::NotOnThePerson,
+        | Ask::PoolStandings(_)
+        | Ask::VaultReadHere(_)
+        | Ask::EndedForMemory(_)
+        | Ask::Vouch(_)
+        | Ask::VaultValueRead(_) => HookWait::NotOnThePerson,
     }
 }
 

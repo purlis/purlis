@@ -40,8 +40,9 @@
 //! [`Scope::WITH_A_CREDENTIAL`]. The others authenticate elsewhere and are never admitted by
 //! this exchange: a chat reaches its host only on its plane's hook socket, with its own per-chat
 //! token (`hookwire`), and a peer device, [`Scope::RemoteLink`], by its link key inside a Noise
-//! handshake (ADR 0078 §3, [`crate::link::ProvenDevice`]). An answer that names `remote-link`
-//! here is refused like one that names no scope.
+//! handshake (ADR 0078 §3, [`crate::link::ProvenDevice`]), and a paired phone, [`Scope::Phone`],
+//! by its own keys on the route (ADR 0136 §2). An answer that names either here is refused like
+//! one that names no scope.
 //!
 //! **A credential lives as long as the host that minted it.** The host mints one per scope
 //! every time it starts ([`Credentials::mint_into`]), into one `0600` file per scope in a
@@ -93,17 +94,22 @@ pub enum Scope {
     /// A peer device of the operator's, through a connector (V9): the desktop's `charterd` on a
     /// runner's. Proved by its link key, never by a credential file (ADR 0078 §3).
     RemoteLink,
+    /// A paired phone of the operator's (ADR 0136 §2, #9758). Proved by the keys in its phone
+    /// record, never by a credential file. It speaks the client protocol
+    /// (`purlis_client_protocol`) and never this one: no link is ever admitted as it.
+    Phone,
 }
 
 impl Scope {
     /// Every scope.
-    pub const ALL: [Scope; 6] = [
+    pub const ALL: [Scope; 7] = [
         Scope::LocalUi,
         Scope::Terminal,
         Scope::FleetMcp,
         Scope::Approval,
         Scope::Editor,
         Scope::RemoteLink,
+        Scope::Phone,
     ];
 
     /// The scopes on `charterd.sock`, each proved by a credential file this exchange checks:
@@ -130,6 +136,7 @@ impl Scope {
             Scope::Approval => "approval",
             Scope::Editor => "editor",
             Scope::RemoteLink => "remote-link",
+            Scope::Phone => "phone",
         }
     }
 
@@ -192,7 +199,7 @@ impl Credential {
         if !scope.has_a_credential() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
-                format!("{scope} is proved by a device's link key, never by a credential file"),
+                format!("{scope} is proved by a device's own keys, never by a credential file"),
             ));
         }
         let text = purlis_same_user::read_private_file(&dir.join(scope.word()))?;
@@ -238,8 +245,8 @@ impl std::fmt::Debug for Credential {
 
 /// The credential of every scope, as the host holds them for one start.
 ///
-/// `remote-link` is held one too, minted in memory and never written, only so that
-/// [`Credentials::of`] answers for every scope: the exchange never admits that scope, whatever
+/// `remote-link` and `phone` are held one too, minted in memory and never written, only so that
+/// [`Credentials::of`] answers for every scope: the exchange never admits either, whatever
 /// proof comes with it.
 #[derive(Clone, Debug)]
 pub struct Credentials([Credential; Scope::ALL.len()]);
@@ -248,6 +255,7 @@ impl Credentials {
     /// A fresh credential for every scope, held in memory only.
     pub fn mint() -> std::io::Result<Self> {
         Ok(Credentials([
+            Credential::mint()?,
             Credential::mint()?,
             Credential::mint()?,
             Credential::mint()?,

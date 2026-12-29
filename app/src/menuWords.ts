@@ -57,6 +57,9 @@ export const SAID = {
   // Its sandbox, switched by a restart (#7612). Each asks first.
   restartWithoutSandbox: "Restart without the sandbox…",
   restartInSandbox: "Restart in the sandbox",
+  // Whether its own persona's tasks run without the sandbox too (#7612 part 2). Run asks first.
+  passOnRun: (persona: string) => `Run its ${persona} tasks without the sandbox…`,
+  passOnKeep: (persona: string) => `Keep its ${persona} tasks sandboxed`,
   hibernate: "Hibernate",
   restartMidTurn: "Restart when this turn ends",
   startFresh: "Start fresh",

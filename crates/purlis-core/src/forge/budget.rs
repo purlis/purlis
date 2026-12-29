@@ -43,6 +43,7 @@
 //! chat's writes (`sandbox::Denied`, the human-powers class). A file that cannot be read or
 //! written is an empty hour, never an error.
 
+use crate::unknownkeys::Unknown;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -407,13 +408,16 @@ impl Counting {
 }
 
 /// The forge's own limit, as its last answer stated it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForgeLimit {
     pub limit: u64,
     pub remaining: u64,
     /// When it resets, in seconds since the epoch, when the forge said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reset: Option<u64>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl ForgeLimit {
@@ -439,6 +443,7 @@ impl ForgeLimit {
                 limit,
                 remaining,
                 reset: number("reset"),
+                rest: Default::default(),
             },
         ))
     }
@@ -474,6 +479,9 @@ pub struct Usage {
     /// The forge's limits by name, as last read.
     #[serde(default)]
     pub forge: BTreeMap<String, ForgeLimit>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl Usage {
@@ -499,6 +507,7 @@ impl Usage {
                 account: self.account,
                 since: now,
                 forge: self.forge,
+                rest: self.rest,
                 ..Usage::default()
             };
         }
@@ -661,7 +670,10 @@ impl Meter {
                 if !(not_modified && counting == Counting::NotModifiedIsFree) {
                     u.counted = u.counted.saturating_add(1);
                 }
-                if let Some((name, limit)) = reply.and_then(ForgeLimit::of) {
+                if let Some((name, mut limit)) = reply.and_then(ForgeLimit::of) {
+                    if let Some(was) = u.forge.remove(&name) {
+                        limit.rest = was.rest;
+                    }
                     u.forge.insert(name, limit);
                 }
             },
@@ -734,7 +746,12 @@ impl Transport for Metered {
             // It may have reached the forge, so it is counted.
             Err(NoAnswer::Timeout(_)) => self.meter.record(None),
             // It was never sent.
-            Err(NoAnswer::Missing(_) | NoAnswer::Refused(_) | NoAnswer::HeldBack { .. }) => {}
+            Err(
+                NoAnswer::Missing(_)
+                | NoAnswer::Unsent(_)
+                | NoAnswer::Refused(_)
+                | NoAnswer::HeldBack { .. },
+            ) => {}
         }
         answer
     }
@@ -996,6 +1013,7 @@ mod tests {
             limit: u64::MAX,
             remaining: u64::MAX / 10,
             reset: None,
+            rest: Default::default(),
         };
         assert!(
             limit.below_floor(0),
@@ -1084,7 +1102,8 @@ mod tests {
             Some(&ForgeLimit {
                 limit: 5000,
                 remaining: 999,
-                reset: Some(2000)
+                reset: Some(2000),
+                rest: Default::default(),
             })
         );
         assert!(usage.below_floor(1_500));
@@ -1182,5 +1201,42 @@ mod tests {
             "github octocat@example.com: 1 of 1000 counted requests this hour (2 sent, 1 \
              answered 304 Not Modified); the forge says api 4321 of 5000 left"
         );
+    }
+
+    #[test]
+    fn a_kept_hour_keeps_every_field_a_newer_build_put_in_it_when_it_turns_too() {
+        let config = tempfile::tempdir().unwrap();
+        let clock = at(1_000);
+        let meter = Meter::kept_in(config.path(), &account(Kind::GitHub), clock.clone());
+        let left = |n: &str| {
+            reply(
+                200,
+                &[("x-ratelimit-limit", "5000"), ("x-ratelimit-remaining", n)],
+            )
+        };
+        let file = meter.file.clone().unwrap();
+        let stored = || {
+            serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap())
+                .unwrap()
+        };
+        meter.record(Some(&left("4000")));
+        let mut newer = crate::unknownkeys::as_a_newer_build_writes(&stored(), &["forge"]);
+        std::fs::write(&file, newer.to_string()).unwrap();
+
+        meter.record(Some(&left("3999")));
+
+        newer["sent"] = 2.into();
+        newer["counted"] = 2.into();
+        newer["forge"]["api"]["remaining"] = 3999.into();
+        assert_eq!(stored(), newer);
+
+        clock.set_wall(5_000_000);
+        meter.record(Some(&left("4999")));
+
+        newer["since"] = 5_000.into();
+        newer["sent"] = 1.into();
+        newer["counted"] = 1.into();
+        newer["forge"]["api"]["remaining"] = 4999.into();
+        assert_eq!(stored(), newer);
     }
 }

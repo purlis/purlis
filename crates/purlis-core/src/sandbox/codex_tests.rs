@@ -49,6 +49,7 @@ fn line_in(
         &At {
             cwd: Some(cwd),
             hook_socket: None,
+            read_here: None,
             confinement: Some(confinement),
             no_opt_out: false,
             purlis: None,
@@ -648,6 +649,7 @@ fn started_in(plane: &Path, home: &Path, armed: &[String]) -> PathBuf {
             &At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -836,6 +838,7 @@ fn a_wrapped_codex_chat_with_no_confinement_is_refused() {
             &At {
                 cwd: Some(&cwd),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -867,6 +870,7 @@ fn line_reporting_on(
             &At {
                 cwd: Some(cwd),
                 hook_socket: socket,
+                read_here: None,
                 confinement: Some(confinement),
                 no_opt_out: false,
                 purlis: None,

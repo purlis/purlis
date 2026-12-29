@@ -149,6 +149,9 @@ describe("ForgeTokenSignIn", () => {
     expect(signedIn).not.toHaveBeenCalled();
     expect(document.body.innerHTML).not.toContain(TOKEN);
     expect(screen.getByRole("button", { name: "Sign in" })).toHaveProperty("disabled", false);
+    // The box, disabled while the forge was asked, has the keyboard back for the next token
+    // (#9850): focused only once it is drawn enabled again, which a disabled box refuses.
+    await waitFor(() => expect(screen.getByLabelText("Token")).toHaveFocus());
   });
 
   it("opens the forge's own token page", async () => {

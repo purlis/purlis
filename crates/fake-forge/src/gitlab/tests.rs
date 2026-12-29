@@ -1100,6 +1100,50 @@ fn protected_branches_carry_push_and_merge_access_levels() {
     fx.no_unknown();
 }
 
+/// **A group's protected branch rules** (#10084): GitLab Premium keeps them for every project of
+/// the group, beside the project's own, and the project's own list leaves them out. A branch they
+/// cover is protected, with the most permissive of the rules that apply to it.
+#[test]
+fn a_groups_protected_branch_rules_protect_its_projects_branches() {
+    let fx = Fx::new();
+    let group = "https://gitlab.com/api/v4/groups/7/protected_branches";
+
+    let none = fx.send("GET", &format!("{group}?per_page=100&page=1"), &Value::Null);
+    let made = fx.send(
+        "POST",
+        "https://gitlab.com/api/v4/groups/group/protected_branches",
+        &json!({"name": "task/*", "push_access_level": 40, "merge_access_level": 30}),
+    );
+    let listed = fx.send("GET", group, &Value::Null);
+    let other = fx.send(
+        "GET",
+        "https://gitlab.com/api/v4/groups/8/protected_branches",
+        &Value::Null,
+    );
+    fx.branch("task/x", "a.txt", "a\n");
+    let branch = fx.get("repository/branches/task%2Fx");
+    let project = fx.get("protected_branches");
+
+    assert_eq!(none.status, 200);
+    assert_eq!(none.body, json!([]));
+    assert_eq!(none.header("x-next-page"), Some(""));
+    assert_eq!(made.status, 201, "{}", made.body);
+    assert_eq!(listed.body[0]["name"], "task/*");
+    assert_eq!(other.status, 404);
+    assert_eq!(branch.body["protected"], true);
+    assert_eq!(branch.body["developers_can_push"], false);
+    assert_eq!(branch.body["developers_can_merge"], true);
+    let names: Vec<&str> = project
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["main"]);
+    fx.no_unknown();
+}
+
 // --- issues, labels and milestones ---------------------------------------------------------------
 
 impl Fx {

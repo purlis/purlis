@@ -237,6 +237,41 @@ describe("a vault's tab", () => {
     noValueAnywhere(TYPED);
   });
 
+  it("keeps Add secret unavailable but focusable while the core writes (#9953)", async () => {
+    core(contents([secret("DB_URL")]), { vault_secret_add: new Promise(() => {}) });
+    draw();
+    await userEvent.click(await screen.findByRole("button", { name: "Add" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("Name"), "API_TOKEN");
+    await userEvent.type(within(dialog).getByLabelText("Value"), TYPED);
+    const add = within(dialog).getByRole("button", { name: "Add secret" });
+    await userEvent.click(add);
+
+    await waitFor(() => expect(add).toHaveAttribute("aria-busy", "true"));
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).not.toBeDisabled();
+  });
+
+  it("puts the keyboard in the emptied value box when an add pressed from the keyboard is refused", async () => {
+    core(contents([secret("API_TOKEN")]), {
+      vault_secret_add: new Error("vault 'ops' already holds 'API_TOKEN'."),
+    });
+    draw();
+    await userEvent.click(await screen.findByRole("button", { name: "Add" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText("Name"), "API_TOKEN");
+    const box = within(dialog).getByLabelText("Value");
+    await userEvent.type(box, TYPED);
+    const add = within(dialog).getByRole("button", { name: "Add secret" });
+    act(() => add.focus());
+    await userEvent.keyboard("{Enter}");
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("already holds");
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+    noValueAnywhere(TYPED);
+  });
+
   it("edits a value from the row's menu, and clears the box once it is written", async () => {
     const asked = core(contents([secret("API_TOKEN")]), {
       vault_secret_set: contents([secret("API_TOKEN", { size: "32–63 bytes" })]),
@@ -287,6 +322,27 @@ describe("a vault's tab", () => {
 
       await fromTheMenuOf("STRIPE_KEY", "Offer as a Secret need");
       expect(await screen.findByRole("menuitem", { name: "devops" })).toBeInTheDocument();
+    });
+
+    it("says Adding… on Add the line while it writes, unavailable but focusable (#9953)", async () => {
+      core(contents([secret("STRIPE_KEY")]), {
+        secret_need_personas: PERSONAS,
+        remember_secret_need: new Promise(() => {}),
+      });
+      draw();
+      await fromTheMenuOf("STRIPE_KEY", "Offer as a Secret need");
+      await userEvent.click(await screen.findByRole("menuitem", { name: "shop" }));
+      const dialog = await screen.findByRole("dialog", { name: "Remember STRIPE_KEY for shop" });
+      await userEvent.type(
+        within(dialog).getByRole("textbox", { name: "What STRIPE_KEY is for" }),
+        "take payments",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Add the line" }));
+
+      const adding = await within(dialog).findByRole("button", { name: "Adding…" });
+      expect(adding).toHaveAttribute("aria-disabled", "true");
+      expect(adding).toHaveAttribute("aria-busy", "true");
+      expect(adding).not.toBeDisabled();
     });
 
     it("shows the exact line to edit, and writes it directly on the person's press", async () => {
@@ -377,7 +433,11 @@ describe("a vault's tab", () => {
     await userEvent.type(box, "NEW");
     await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
 
-    expect(await within(dialog).findByRole("button", { name: "Renaming…" })).toBeDisabled();
+    const renaming = await within(dialog).findByRole("button", { name: "Renaming…" });
+    // Unavailable, never disabled, while it works: the keyboard stays on it (#9953).
+    expect(renaming).toHaveAttribute("aria-disabled", "true");
+    expect(renaming).toHaveAttribute("aria-busy", "true");
+    expect(renaming).not.toBeDisabled();
   });
 
   it("says Deleting… while the core deletes (#1719)", async () => {
@@ -387,7 +447,10 @@ describe("a vault's tab", () => {
     const asking = await screen.findByRole("alertdialog", { name: "Delete GONE from ops?" });
     await userEvent.click(within(asking).getByRole("button", { name: "Delete" }));
 
-    expect(await within(asking).findByRole("button", { name: "Deleting…" })).toBeDisabled();
+    // Unavailable while it works, never disabled: the keyboard stays on it (#9850).
+    const deleting = await within(asking).findByRole("button", { name: "Deleting…" });
+    expect(deleting).toHaveAttribute("aria-disabled", "true");
+    expect(deleting).not.toBeDisabled();
   });
 
   it("asks before deleting, and deletes nothing when the answer is Cancel", async () => {
@@ -1384,6 +1447,40 @@ describe("how a 1Password vault signs in, from its tab (#1527)", () => {
     expect(
       screen.queryByRole("button", { name: "Change how this vault signs in" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("keeps Test sign-in and Store sign-in unavailable but focusable while a test runs (#9953)", async () => {
+    core(
+      onePassword({
+        secrets: [],
+        count: 0,
+        identity: [{ variable: "OP_TEAM_TOKEN", held: "unset", kept: false }],
+        refused: { kind: "no-token", why: "vault 'ops' is read through $OP_TEAM_TOKEN." },
+      }),
+      {
+        vault_setup_begin: { setup: 3, op_vaults: ["Engineering"], listing: null, alike: [] },
+        vault_setup_test: new Promise(() => {}),
+      },
+    );
+    draw();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Change how this vault signs in" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "How ops signs in" });
+    await userEvent.type(within(dialog).getByLabelText("Service-account token"), GIVEN);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Use this token" }));
+    await within(dialog).findByText(/purlis has the token for this set-up/);
+    const test = within(dialog).getByRole("button", { name: "Test sign-in" });
+    await userEvent.click(test);
+
+    await waitFor(() => expect(test).toHaveAttribute("aria-busy", "true"));
+    const store = within(dialog).getByRole("button", { name: "Store sign-in" });
+    for (const answer of [test, store]) {
+      expect(answer).toHaveAttribute("aria-disabled", "true");
+      expect(answer).toHaveAttribute("aria-busy", "true");
+      expect(answer).not.toBeDisabled();
+    }
+    noValueAnywhere(GIVEN);
   });
 
   it("converts a vault bound to a variable: token once, tested where it lives, stored", async () => {

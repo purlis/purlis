@@ -30,6 +30,7 @@ const GLYPHS = [..."✓✔✗✘✕✖×▸▹▶►▾▿▼◂◀◄▴▲⚠�
 
 /** Files that draw an `<svg>` of their own, and why it is not a stray icon. */
 const OWN_SVG: Record<string, string> = {
+  "QrCode.tsx": "a QR code a phone scans, drawn from its text",
   "FileIcon.tsx":
     "the icon theme's and a theme's icon set's symbols, rebuilt from checked path data",
   "ui/popover/Popover.tsx": "a popover's point toward what opened it, in the surface's ground",

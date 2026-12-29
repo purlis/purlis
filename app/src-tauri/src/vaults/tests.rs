@@ -7,8 +7,13 @@ use purlis_core::secrets::registry;
 /// A plane with a keyring vault `ops` and a plain-file vault `files`, both registered
 /// locally. A test build keeps the keyring in `<state>/keyring-stub.json`.
 fn plane() -> (tempfile::TempDir, Ctx) {
+    plane_in(Env::of(&[]))
+}
+
+/// [`plane`], its state folder where `env` says.
+fn plane_in(env: Env) -> (tempfile::TempDir, Ctx) {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = Ctx::new(dir.path(), Env::of(&[]));
+    let ctx = Ctx::new(dir.path(), env);
     registry::add_vault(
         &ctx,
         "ops",
@@ -53,6 +58,96 @@ fn the_list_names_each_vault_with_its_provider_and_how_many_secrets_it_holds() {
             ("ops", "keyring", Some(2), true)
         ]
     );
+}
+
+/// **What a field that names a vault entry offers** (#3186): each vault's keys by name and never
+/// a value.
+#[test]
+fn the_entries_a_field_may_name_are_every_vaults_keys_and_never_a_value() {
+    // The state folder named by `$PURLIS_HOME`: a folder no sandbox of the run holds back.
+    let home = tempfile::tempdir().unwrap();
+    let (_dir, ctx) = plane_in(Env::of(&[(
+        "PURLIS_HOME",
+        &home.path().join("home").to_string_lossy(),
+    )]));
+    for key in ["TOKEN", "A"] {
+        add(&ctx, "ops", key, &SecretValue::from("entries-value-3186")).unwrap();
+    }
+
+    let listed = entries(&ctx).unwrap();
+
+    assert_eq!(
+        named(&listed),
+        [("files", vec![]), ("ops", vec!["A", "TOKEN"])]
+    );
+    assert!(listed.iter().all(|one| one.unlisted.is_none()));
+    let told = serde_json::to_string(&listed).unwrap();
+    assert!(!told.contains("entries-value"), "{told}");
+}
+
+/// A key purlis hands no program is no entry a field may name (#3186): one it fills in a browser
+/// itself, and a GitHub App's, by a persona's `mint` line.
+#[test]
+fn the_entries_a_field_may_name_leave_out_a_key_no_program_is_handed() {
+    let home = tempfile::tempdir().unwrap();
+    let (_dir, ctx) = plane_in(Env::of(&[(
+        "PURLIS_HOME",
+        &home.path().join("home").to_string_lossy(),
+    )]));
+    for key in ["TOKEN", "SHOP_PASSWORD", "APP"] {
+        add(&ctx, "ops", key, &SecretValue::from("entries-value-3186")).unwrap();
+    }
+    std::fs::write(
+        purlis_core::names::manifest(&ctx.root),
+        r#"
+[sandbox.personas.qa.tools.shop]
+vault = "ops"
+browser = "https://shop.example.test/login"
+key = "SHOP_PASSWORD"
+[sandbox.personas.devops.tools.gh]
+vault = "ops"
+mint = "github-app"
+app = "Iv1.abc"
+key = "APP"
+"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        named(&entries(&ctx).unwrap()),
+        [("files", vec![]), ("ops", vec!["TOKEN"])]
+    );
+}
+
+/// Each vault listed, with its keys.
+fn named(listed: &[crate::secretasks::EntriesOf]) -> Vec<(&str, Vec<&str>)> {
+    listed
+        .iter()
+        .map(|one| {
+            (
+                one.vault.as_str(),
+                one.keys.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect()
+}
+
+/// A vault of a kind this purlis does not know stands in the list, saying why it has no keys.
+#[test]
+fn a_vault_whose_entries_cannot_be_listed_says_why_beside_the_rest() {
+    let (_dir, ctx) = plane();
+    std::fs::write(
+        ctx.shared_registry(),
+        r#"{"vaults": {"newer": {"provider": "carrier-pigeon"}}}"#,
+    )
+    .unwrap();
+
+    let listed = entries(&ctx).unwrap();
+
+    let newer = listed.iter().find(|one| one.vault == "newer").unwrap();
+    assert!(newer.keys.is_empty());
+    assert!(newer.unlisted.as_deref().is_some_and(|why| !why.is_empty()));
+    assert!(listed.iter().any(|one| one.vault == "ops"));
 }
 
 /// The list marks what it cannot read as a vault, each by what is wrong with it, and goes
@@ -1763,4 +1858,318 @@ fn deleting_a_vault_the_plane_does_not_register_is_refused() {
     let err = remove(&ctx, "nope").unwrap_err();
     assert!(err.contains("nope"), "{err}");
     assert_eq!(list(&ctx).unwrap().len(), 2);
+}
+
+#[test]
+fn a_read_here_line_names_at_most_its_limit_of_key_names_and_only_key_names() {
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    let names = |n: usize| (0..n).map(|n| format!("KEY_{n}")).collect::<Vec<_>>();
+    assert!(names_a_line_may_carry(&names(most)).is_ok());
+    assert!(names_a_line_may_carry(&names(most + 1)).is_err());
+    for bad in [
+        "",
+        "has space",
+        "line\nbreak",
+        "\u{1b}[31mred",
+        "\u{202e}reversed",
+        "zero\u{200b}width",
+        "ghp/live+s3cret==",
+    ] {
+        assert!(
+            names_a_line_may_carry(&[bad.to_owned()]).is_err(),
+            "{bad:?}"
+        );
+    }
+    let long = "K".repeat(purlis_core::secrets::needs::MOST_KEY_BYTES + 1);
+    assert!(names_a_line_may_carry(&[long]).is_err());
+    assert!(names_a_line_may_carry(&["db.url".to_owned(), "TOKEN".to_owned()]).is_ok());
+}
+
+#[test]
+fn a_chats_read_here_lines_are_written_once_each_interval_and_the_ones_between_counted() {
+    let every = std::time::Duration::from_secs(10);
+    let limited = PerChat::new(every);
+    let start = std::time::Instant::now();
+    let at = |secs: u64| start + std::time::Duration::from_secs(secs);
+
+    assert_eq!(limited.say(7, at(0)).as_deref(), Some(""));
+    assert_eq!(limited.say(7, at(1)), None);
+    assert_eq!(limited.say(7, at(2)), None);
+    // Another chat is limited apart: chat 7 does not spend chat 8's line.
+    assert_eq!(limited.say(8, at(3)).as_deref(), Some(""));
+    let next = limited
+        .say(7, at(11))
+        .expect("a line once the interval is out");
+    assert!(next.contains("2 more"), "{next}");
+    assert_eq!(limited.say(7, at(30)).as_deref(), Some(""));
+}
+
+/// #9961: a read-here line a chat kept while no app listened is logged as what the chat
+/// reported, never as the app's own observation, with the checks a line heard live has: only
+/// the names the vault holds are named, and a line that breaks a bound or names no registered
+/// vault is not logged at all.
+#[test]
+fn a_read_here_line_kept_while_no_app_listened_is_logged_as_the_chats_report_and_bounded() {
+    let (_dir, ctx) = plane();
+    let mut config = serde_json::Map::new();
+    let file = ctx.vaults_dir().join("files.json");
+    config.insert("file".into(), serde_json::json!(file.to_string_lossy()));
+    registry::add_vault(
+        &ctx,
+        "files",
+        "plain-file",
+        config,
+        Some("devops"),
+        true,
+        false,
+    )
+    .unwrap();
+    add(&ctx, "files", "TOKEN", &SecretValue::from("kept-value-9c1")).unwrap();
+    let read = |vault: &str, keys: Vec<String>| purlis_core::hookwire::VaultReadHereAsk {
+        chat: 7,
+        vault: vault.to_owned(),
+        keys,
+    };
+
+    let line = kept_line(
+        &ctx,
+        &started_as(Some("devops")),
+        &read("files", vec!["TOKEN".to_owned(), "_tok3nLike9q".to_owned()]),
+    )
+    .expect("logged");
+    assert!(line.said.starts_with("chat 7 reported"), "{}", line.said);
+    assert!(
+        line.said
+            .contains("what the chat said, not something purlis saw"),
+        "{}",
+        line.said
+    );
+    assert_eq!(line.vault.as_deref(), Some("files"));
+    assert_eq!(line.keys, ["TOKEN"]);
+    assert_eq!(line.others, 1);
+    assert!(!line.said.contains("kept-value-9c1"));
+
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    let too_many = (0..=most).map(|n| format!("KEY_{n}")).collect();
+    for refused in [
+        read("files", too_many),
+        read("files", vec!["has space".to_owned()]),
+        read("files", vec!["\u{202e}reversed".to_owned()]),
+        read("nowhere", vec!["TOKEN".to_owned()]),
+    ] {
+        assert!(
+            kept_line(&ctx, &started_as(Some("devops")), &refused).is_err(),
+            "{refused:?}"
+        );
+    }
+}
+
+/// #9961: a file a chat writes never has the app run a vault's program (#1660): for a vault whose
+/// names only its program can list, the line counts the names and names none.
+#[test]
+fn a_kept_read_here_line_of_a_1password_vault_runs_no_program_and_counts_its_names() {
+    let (dir, ctx) = team(&[("OP_TEAM_TOKEN", TOKEN)]);
+    let ran = op_now(&dir, "exit 1");
+    let line = kept_line(
+        &ctx,
+        &started_as(Some("devops")),
+        &purlis_core::hookwire::VaultReadHereAsk {
+            chat: 7,
+            vault: "team".to_owned(),
+            keys: vec!["DEPLOY".to_owned(), "_tok3nLike9q".to_owned()],
+        },
+    )
+    .expect("logged");
+    assert_eq!(line.vault.as_deref(), Some("team"));
+    assert!(line.keys.is_empty(), "{line:?}");
+    assert_eq!(line.others, 2);
+    assert!(!ran.exists(), "its program was run");
+}
+
+/// #9961: whatever number of lines a chat kept, a read of them writes one for each vault, naming
+/// the keys of all of them once, and no more than a line carries.
+#[test]
+fn the_read_here_lines_a_chat_kept_are_one_for_each_vault_with_the_keys_of_all_of_them() {
+    let read_as = |persona: &str, chat: u32, vault: &str, keys: &[&str]| {
+        let read = purlis_core::hookwire::VaultReadHereAsk {
+            chat,
+            vault: vault.to_owned(),
+            keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+        };
+        (read, started_as(Some(persona)))
+    };
+    let read = |chat: u32, vault: &str, keys: &[&str]| read_as("devops", chat, vault, keys);
+    assert_eq!(
+        one_for_each_vault(vec![
+            read(7, "files", &["A", "B"]),
+            read(7, "ops", &["A"]),
+            read(7, "files", &["B", "C"]),
+            read(8, "files", &["A"]),
+            read_as("writer", 7, "files", &["D"]),
+        ]),
+        [
+            read(7, "files", &["A", "B", "C"]),
+            read(7, "ops", &["A"]),
+            read(8, "files", &["A"]),
+            // Another start of the chat, as another persona: its names stay its own.
+            read_as("writer", 7, "files", &["D"]),
+        ]
+    );
+    let most = purlis_core::hookwire::A_READ_HERE_NAMES_AT_MOST;
+    let each: Vec<_> = (0..most + 5)
+        .map(|n| read(7, "files", &[&format!("KEY_{n}")]))
+        .collect();
+    let [(one, _)] = &one_for_each_vault(each)[..] else {
+        panic!("one line");
+    };
+    assert_eq!(one.keys.len(), most);
+}
+
+/// The app's record that a chat started as `persona`.
+fn started_as(persona: Option<&str>) -> purlis_core::secrets::readherespool::StartedAs {
+    purlis_core::secrets::readherespool::StartedAs::As(persona.map(str::to_owned))
+}
+
+/// A line a chat kept is checked against the persona it started as before its vault is read. For
+/// a keyring or plain-file vault, whose names need no program to list, a chat of another persona, of
+/// none, or of one not known has the vault listed not once, and its line has the count of the names
+/// alone. The control: for the vault's own persona it is listed once.
+#[test]
+fn a_kept_read_here_line_outside_the_chats_persona_lists_no_vault_and_names_no_key() {
+    use purlis_core::secrets::readherespool::StartedAs;
+    let (dir, ctx) = plane();
+    std::fs::write(
+        dir.path().join("charter.toml"),
+        "schema = 1\n[policy]\ntemplate = \"strict\"\n",
+    )
+    .unwrap();
+    for provider in ["plain-file", "keyring"] {
+        let vault = format!("theirs-{provider}");
+        let mut config = serde_json::Map::new();
+        if provider == "plain-file" {
+            let file = ctx.vaults_dir().join(format!("{vault}.json"));
+            config.insert("file".into(), serde_json::json!(file.to_string_lossy()));
+        }
+        registry::add_vault(&ctx, &vault, provider, config, Some("devops"), false, false).unwrap();
+        let read = purlis_core::hookwire::VaultReadHereAsk {
+            chat: 7,
+            vault: vault.clone(),
+            keys: vec!["DEPLOY".to_owned(), "GUESSED".to_owned()],
+        };
+        let listed = std::cell::Cell::new(0);
+        let line = |runs_as: &StartedAs| {
+            kept_line_listing(&ctx, runs_as, &read, |_, keys| {
+                listed.set(listed.get() + 1);
+                (keys[..1].to_vec(), 1)
+            })
+            .expect("logged")
+        };
+
+        for runs_as in [
+            StartedAs::Unknown,
+            started_as(None),
+            started_as(Some("writer")),
+        ] {
+            let said = line(&runs_as);
+            assert!(!said.persona_may_use, "{provider} {runs_as:?}");
+            assert_eq!(listed.get(), 0, "{provider} {runs_as:?}: it was listed");
+            assert!(said.keys.is_empty(), "{provider} {runs_as:?}: {said:?}");
+            assert_eq!(said.others, 2, "{provider} {runs_as:?}");
+        }
+
+        let said = line(&started_as(Some("devops")));
+        assert!(said.persona_may_use, "{provider}");
+        assert_eq!(listed.get(), 1, "{provider}");
+        assert_eq!(said.keys, ["DEPLOY"]);
+        assert_eq!(said.others, 1);
+    }
+}
+
+/// A chat's claim that it read vault `team` reads the vault's listing only where the chat's persona
+/// may use it: for another persona, or none, no provider's program is run, and the line has the
+/// count of the names alone. The control: for the vault's own persona its program is run.
+#[test]
+fn a_read_here_claim_outside_the_chats_persona_runs_no_program_and_names_no_key() {
+    let (dir, ctx) = team(&[("OP_TEAM_TOKEN", TOKEN)]);
+    std::fs::write(
+        dir.path().join("plane/charter.toml"),
+        "schema = 1\n[policy]\ntemplate = \"strict\"\n",
+    )
+    .unwrap();
+    let mut config = serde_json::Map::new();
+    config.insert("op-vault".into(), serde_json::json!("Fixture"));
+    config.insert(
+        "env".into(),
+        serde_json::json!({"OP_SERVICE_ACCOUNT_TOKEN": "OP_TEAM_TOKEN"}),
+    );
+    registry::add_vault(
+        &ctx,
+        "team",
+        "1password",
+        config,
+        Some("devops"),
+        true,
+        false,
+    )
+    .unwrap();
+    let ran = op_now(
+        &dir,
+        "printf '%s' '{\"fields\":[{\"label\":\"DEPLOY\",\"value\":\"x\"}]}'",
+    );
+    let read = purlis_core::hookwire::VaultReadHereAsk {
+        chat: 7,
+        vault: "team".to_owned(),
+        keys: vec!["DEPLOY".to_owned(), "GUESSED".to_owned()],
+    };
+
+    for persona in [None, Some("writer")] {
+        assert_eq!(
+            read_here_shows(&ctx, persona, &read),
+            ShownOfARead {
+                persona_may_use: false,
+                keys: Vec::new(),
+                not_shown: 2,
+            },
+            "{persona:?}"
+        );
+        assert!(!ran.exists(), "{persona:?}: its program was run");
+    }
+    assert_eq!(
+        read_here_shows(&ctx, Some("devops"), &read),
+        ShownOfARead {
+            persona_may_use: true,
+            keys: vec!["DEPLOY".to_owned()],
+            not_shown: 1,
+        }
+    );
+    assert!(ran.exists());
+}
+
+/// A chat's number is its project's own, so two projects' chats of one number are limited apart.
+#[test]
+fn one_projects_read_here_line_spends_no_other_projects_chats() {
+    let (one, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let now = std::time::Instant::now();
+    assert_eq!(read_here_also(one.path(), 3, now).as_deref(), Some(""));
+    assert_eq!(read_here_also(other.path(), 3, now).as_deref(), Some(""));
+    assert_eq!(read_here_also(one.path(), 3, now), None);
+}
+
+/// #10395: what purlis could not remove from a project's read-here folder is the person's to, so the log
+/// says how many, where, and which names are chats'.
+#[cfg(unix)]
+#[test]
+fn what_could_not_be_removed_from_the_read_here_folder_is_said_with_where_it_is() {
+    let project = std::path::Path::new("/data/read-here/697f8e155389dc0f");
+    assert_eq!(
+        super::no_chats_line(project, 3, 0),
+        "this project's read-here folder held 3 things that are no chat's folder; purlis removes them"
+    );
+    assert_eq!(
+        super::no_chats_line(project, 3, 2),
+        "this project's read-here folder held 3 things that are no chat's folder; purlis could not \
+         remove 2 of them, which may be locked or have an access list that denies it. No chat waits on \
+         them. To remove them, unlock what is in /data/read-here/697f8e155389dc0f and is not named as \
+         39 digits, a dot and 32 more characters, and delete it"
+    );
 }

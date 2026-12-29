@@ -95,12 +95,12 @@ use crate::worktree::git;
 /// **The most a fill's fetch may take**, however much it is moving: the upper bound under
 /// [`STALL`], for the first fill of a large repo's history. It runs on a thread of the app's own,
 /// never on a chat's connection. Apart from [`git::NETWORK`], which holds every other call.
-pub const FILL: Duration = Duration::from_secs(2 * 60 * 60);
+pub const FILL: Duration = git::FETCH_AT_MOST;
 
 /// **How long a fetch into the cache may write nothing** (its progress, which git writes as it
 /// receives and as it resolves deltas) before it is ended as stuck. A fetch that is moving is
 /// never cut for being slow.
-pub const STALL: Duration = Duration::from_secs(3 * 60);
+pub const STALL: Duration = git::FETCH_STALL;
 
 /// **How long all the fetches of one push may take together**, well inside the listener's
 /// connection total (10 minutes), so that every refusal's text reaches the chat and a verdict is

@@ -204,6 +204,7 @@ fn a_runners_host_outlives_the_sign_out_and_comes_back_after_a_restart() {
         binary: binary.clone().into(),
         version: Some(VERSION.to_owned()),
         config_home: None,
+        landlock: None,
     }
     .unit_name();
     let (lingers, said) = as_root(machine, "ls /var/lib/systemd/linger");
@@ -407,6 +408,7 @@ fn a_runners_host_outlives_the_sign_out_and_comes_back_after_a_restart() {
             binary: std::path::PathBuf::new(),
             version: Some(version.to_owned()),
             config_home: None,
+            landlock: None,
         }
         .unit_name()
     };

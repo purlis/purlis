@@ -115,6 +115,8 @@ function idle(name: string, more: Partial<TaskEnding> = {}): TaskEnding {
     below: [],
     stopping: false,
     reported: false,
+    can_merge: null,
+    any_can_merge: null,
     ...more,
   };
 }
@@ -149,6 +151,8 @@ function core(
   const finished: FinishedTask[] = [];
   /** What `end_task` is refused with, while the test says it is. */
   const refuses: { why?: string } = {};
+  /** What the window is answered when it asks which chats are being stopped. */
+  const snapshot: { taken: number[] | Promise<number[]> } = { taken: [] };
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     asked.push({ cmd, args: a });
@@ -188,7 +192,7 @@ function core(
       return null;
     }
     if (cmd === "finished_tasks") return [...finished];
-    if (cmd === "stopping_chats") return [];
+    if (cmd === "stopping_chats") return snapshot.taken;
     if (cmd === "dispatch_grants_needed" || cmd === "vault_refusals") return [];
     if (cmd === "owed_restarts") return [];
     if (cmd === "plane_sidebar")
@@ -242,6 +246,10 @@ function core(
     asked,
     finished,
     refuses,
+    snapshot,
+    /** The core says chat `session`'s program ended, and that it still waits on its request. */
+    stillWaiting: (session: number) =>
+      said("chat-stop", { plane: PLANE, session, phase: "still_waiting" }),
     /** The core says chat `session` is being stopped. */
     stopping: (session: number) => said("chat-stop", { plane: PLANE, session, phase: "stopping" }),
     /** The core says chat `session` has ended: it is gone from what the core lists. */
@@ -427,6 +435,47 @@ describe("the second step, for a task that is not in the middle of a turn", () =
     await waitFor(() =>
       expect(ends(asked)).toEqual([{ plane: PLANE, session: 5, way: "now", below: false }]),
     );
+  });
+
+  describe("a task that waits on its request (#10654)", () => {
+    const waits = (more: Partial<TaskEnding>): Partial<TaskEnding> => ({
+      reported: true,
+      no_report: "'sweep' has reported already.",
+      request: 12,
+      any_can_merge: false,
+      ...more,
+    });
+    const MERGES =
+      "`sweep` waits on request 12. If you close it, `steward 1` can still merge the request, " +
+      "but no chat can push fixes to it.";
+    const ONLY_YOU =
+      "`sweep` waits on request 12. If you close it, only you can merge the request.";
+
+    it.each([
+      ["the chat that can still merge it", { can_merge: "steward 1", any_can_merge: true }, MERGES],
+      ["that only the person can", {}, ONLY_YOU],
+    ])("says %s before it is closed, whichever way was pressed", async (_who, more, says) => {
+      const { tree, asked } = await drawn({ 5: waits(more) });
+      for (const way of [STOP_IT, CLOSE_IT]) {
+        await menuOf(tree, "sweep");
+        await userEvent.click(screen.getByRole("menuitem", { name: way }));
+        const step = await second(`${says} Close it?`);
+        if (way === STOP_IT)
+          await userEvent.click(within(step).getByRole("button", { name: "Keep" }));
+        else await userEvent.click(within(step).getByRole("button", { name: "Close it" }));
+      }
+      await waitFor(() =>
+        expect(ends(asked)).toEqual([{ plane: PLANE, session: 5, way: "now", below: false }]),
+      );
+    });
+
+    it("says it in the one question too, where tasks below it are at work", async () => {
+      const { tree } = await drawn({ 5: waits({ below: ["deep"] }) });
+      await menuOf(tree, "sweep");
+      await userEvent.click(screen.getByRole("menuitem", { name: CLOSE_IT }));
+      const question = await screen.findByRole("alertdialog", { name: "Stop task 'sweep'?" });
+      expect(question).toHaveTextContent(ONLY_YOU);
+    });
   });
 
   it("keeps the core's refusal where the answer was given, and the task as it was", async () => {
@@ -877,6 +926,38 @@ describe("a task's two ways to end, while a pane shows it (#4760)", () => {
     await ended(4);
 
     await waitFor(() => expect(within(tab()).queryByRole("img", { name: "stopping" })).toBeNull());
+  });
+
+  it("takes the mark off a stopped task that still waits on its request, and keeps its pane (#10641)", async () => {
+    const { tree, stopping, stillWaiting } = await drawn();
+    await userEvent.click(row(tree, "talk"));
+    await waitFor(() => expect(onScreen()).toEqual([4]));
+    await stopping(4);
+    await waitFor(() => expect(row(tree, "talk")).toHaveTextContent("Stopping…"));
+
+    await stillWaiting(4);
+
+    await waitFor(() => expect(row(tree, "talk")).not.toHaveTextContent("Stopping…"));
+    expect(onScreen()).toEqual([4]);
+  });
+
+  it("does not put the mark back from a list of stopping chats read before that step (#10641)", async () => {
+    const held = core();
+    let answer: (stopping: number[]) => void = () => undefined;
+    held.snapshot.taken = new Promise<number[]>((resolve) => {
+      answer = resolve;
+    });
+    render(<App />);
+    const tree = await section();
+    await waitFor(() => expect(rowsOf(tree)).toHaveLength(4));
+    await waitFor(() => expect(held.asked.some((one) => one.cmd === "stopping_chats")).toBe(true));
+
+    await held.stillWaiting(4);
+    // Sweep is still being stopped, so its mark says the list was taken in.
+    await act(async () => answer([4, 5]));
+
+    await waitFor(() => expect(row(tree, "sweep")).toHaveTextContent("Stopping…"));
+    expect(row(tree, "talk")).not.toHaveTextContent("Stopping…");
   });
 });
 

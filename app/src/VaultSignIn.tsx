@@ -167,7 +167,7 @@ export function VaultSignIn({
   const item = () => (existing || opItem.trim() === "" ? null : opItem.trim());
 
   const test = async () => {
-    if (begun === undefined) return;
+    if (begun === undefined || busy) return;
     working(true);
     setTrouble(undefined);
     const answer = await settled(
@@ -189,7 +189,7 @@ export function VaultSignIn({
   };
 
   const store = async () => {
-    if (begun === undefined) return;
+    if (begun === undefined || busy) return;
     working(true);
     setTrouble(undefined);
     const also = begun.alike
@@ -219,7 +219,8 @@ export function VaultSignIn({
   const refusedAtSignIn = begun?.listing?.kind === "sign-in";
   const named = existing || (name.trim() !== "" && nameTrouble === undefined);
   const placed = existing || opVault.trim() !== "";
-  const ready = begun !== undefined && !refusedAtSignIn && named && placed && !busy;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = begun !== undefined && !refusedAtSignIn && named && placed;
   const pinned = account !== "" ? account : address.trim();
 
   return (
@@ -272,7 +273,7 @@ export function VaultSignIn({
                   }
                 }}
               />
-              <Button isDisabled={busy} onPress={give}>
+              <Button pending={busy} onPress={give}>
                 Use this token
               </Button>
             </>
@@ -327,10 +328,7 @@ export function VaultSignIn({
             />
           )}
           <SettingActions>
-            <Button
-              isDisabled={busy}
-              onPress={() => void begin(null, pinned === "" ? null : pinned)}
-            >
+            <Button pending={busy} onPress={() => void begin(null, pinned === "" ? null : pinned)}>
               Use this account
             </Button>
           </SettingActions>
@@ -342,7 +340,7 @@ export function VaultSignIn({
           {how === "token"
             ? "purlis has the token for this set-up, and it is not on this page."
             : "purlis signs in through the 1Password app for this set-up."}{" "}
-          <Button size="sm" isDisabled={busy} onPress={again}>
+          <Button size="sm" unavailable={busy} onPress={again}>
             {how === "token" ? "Give another token" : "Choose another account"}
           </Button>
         </p>
@@ -475,11 +473,13 @@ export function VaultSignIn({
           sign-in (`docs/ui-copy.md`, #630). Both stay in their places from the first step, so
           nothing moves as the set-up goes on: each is offered once it can be taken. */}
       <DialogAnswers
-        cancel={{ isDisabled: busy, onPress: onCancel }}
+        cancel={{ unavailable: busy, onPress: onCancel }}
         alternative={{
           children: tested === undefined ? "Test sign-in" : "Test sign-in again",
           reserve: ["Test sign-in", "Test sign-in again"],
           isDisabled: begun === undefined || refusedAtSignIn || !ready,
+          "aria-disabled": busy || undefined,
+          "aria-busy": busy,
           onPress: () => void test(),
         }}
         main={{
@@ -494,6 +494,8 @@ export function VaultSignIn({
             ? ["Store sign-in", "Store sign-in anyway"]
             : ["Create vault", "Create anyway"],
           isDisabled: begun === undefined || tested === undefined || !ready,
+          "aria-disabled": busy || undefined,
+          "aria-busy": busy,
           onPress: () => void store(),
         }}
       />

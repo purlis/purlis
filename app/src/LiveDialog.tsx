@@ -85,7 +85,7 @@ export function LiveDialog({
   const word = going === false ? "local" : "live";
 
   const confirm = async () => {
-    if (going === undefined) return;
+    if (going === undefined || busy) return;
     setBusy(true);
     setTrouble(null);
     try {
@@ -136,7 +136,10 @@ export function LiveDialog({
               children: busy ? `Making ${word}…` : `Make ${word}`,
               reserve: [`Make ${word}`, `Making ${word}…`],
               variant: "danger" as const,
-              isDisabled: busy || read === null,
+              // Unavailable while it switches, never disabled: the keyboard stays on it.
+              isDisabled: read === null,
+              "aria-disabled": busy || undefined,
+              "aria-busy": busy,
               onPress: () => void confirm(),
             },
           })}

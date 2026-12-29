@@ -305,6 +305,7 @@ impl HarnessAdapter for Opencode {
             served
                 .as_ref()
                 .map(|(folder, ports)| (*folder, ports.as_slice())),
+            at.read_here,
         )
         .map_err(|why| crate::sandbox::seatbelt::not_started(lead, why, !at.no_opt_out))?;
         let mut env = crate::sandbox::seatbelt::env(&confinement.proxy_url(), tmp);

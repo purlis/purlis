@@ -19,7 +19,9 @@ const KUBECONFIG: &str = "apiVersion: v1\nclusters: [k8s-s3cret]\n";
 
 mod links_read;
 mod one_notice;
+mod read_here;
 mod run_grants;
+mod value_told;
 mod waits;
 
 /// Policy says `said` for this test, and no longer once it ends.
@@ -4535,6 +4537,41 @@ fn a_run_takes_no_program_from_a_cache_home_the_chat_writes() {
     assert_eq!(path, "/usr/bin");
 }
 
+/// Nor from the stand-ins for its project's declared tools (#10270): no chat writes those, but
+/// they run what a `mise.toml` says, which a chat does write.
+#[test]
+fn a_run_takes_no_program_through_the_projects_own_tools() {
+    let project = project();
+    let asker = asker(project.path(), Some("devops"));
+    let confines = asker.confines.clone().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let machine = crate::sandbox::Machine {
+        env: crate::secrets::Env::of(&[(
+            crate::datahome::HOME_VAR,
+            &data.path().display().to_string(),
+        )]),
+        home: None,
+        os: crate::sandbox::Os::Linux,
+    };
+    let stand_ins = crate::sandbox::project_tools::folder_of(&machine, &asker.root)
+        .expect("a data home")
+        .join("0123");
+    assert!(
+        !chat_writes(&asker, &confines)
+            .iter()
+            .any(|dir| stand_ins.starts_with(dir)),
+        "the chat does not write it"
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = Some(Vec::new()));
+    let path = crate::sandbox::tools::path_outside(
+        &format!("{}:/usr/bin", stand_ins.display()),
+        &asker.root,
+        &takes_no_program_from(&machine, &asker, &confines),
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
+    assert_eq!(path, "/usr/bin");
+}
+
 // ----------------------------------------------------------------------------------------
 // qw381: a persona's MCP server's start, tried once more
 
@@ -4562,8 +4599,8 @@ impl Io for Piped {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> crate::secrets::Zeroizing<String> {
+        crate::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _prompt: &str) -> String {
         String::new()

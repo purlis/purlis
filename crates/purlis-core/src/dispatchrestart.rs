@@ -666,6 +666,7 @@ pub fn end_at_launch(
             outcome: Outcome::Failed,
             text: not_brought_back(why),
             changed: dispatchrecord::Changed::default(),
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -673,7 +674,12 @@ pub fn end_at_launch(
         return Ok(None);
     }
     if let Some(conversation) = chat.resume.as_ref() {
-        dispatchrecord::ended_in(root, &dispatch.id, conversation.as_str())?;
+        dispatchrecord::ended_in(
+            root,
+            &dispatch.id,
+            conversation.as_str(),
+            chat.runs_on.as_ref(),
+        )?;
     }
     let name = reopen::shown_name(chat, dispatch.worker.harness.as_deref());
     let by_person = dispatch.asker.by_person;
@@ -740,6 +746,7 @@ fn branch_of(dispatch: &dispatchrecord::Record) -> Option<handback::Branch> {
     Some(handback::Branch {
         name: tree.branch.clone()?,
         repo: tree.repo.clone(),
+        home: None,
     })
 }
 
@@ -912,6 +919,18 @@ pub struct Owing {
     pub report: Handback,
 }
 
+/// The last report `record`'s task sent while it waits on its request, as [`report_of`] rebuilds one:
+/// it is kept among the earlier ones, since it ended nothing.
+pub fn last_while_waiting(root: &Path, record: &dispatchrecord::Record) -> Option<Handback> {
+    let last = record.earlier.last()?.report.clone();
+    let as_ended = dispatchrecord::Record {
+        report: Some(last),
+        ended_by: None,
+        ..record.clone()
+    };
+    report_of(root, &as_ended)
+}
+
 /// `record`'s report as the chat that asked is told it, rebuilt from the record: its own
 /// report, purlis's word that it ended without one, or purlis's word that the person stopped
 /// it. `None` for a record with no report, and for one whose words a report may not carry:
@@ -1058,8 +1077,17 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
         .collect()
 }
 
+/// One report [`hand_to`] left for the chat that asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedOver {
+    /// The dispatch's record.
+    pub id: String,
+    /// The file it waits in for that chat's next turn.
+    pub file: PathBuf,
+}
+
 /// **Hands the reports [`take_back`] took to chat `chat`**, the chat that asked, reopened and
-/// started: each is left for its own next turn. Answers how many were left.
+/// started: each is left for its own next turn. Answers each one left, with its file.
 ///
 /// **Left first, then claimed** ([`dispatchrecord::delivered_late`], under the store's lock):
 /// the app dying between the two leaves the report with the chat and still owed on its
@@ -1067,8 +1095,8 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
 /// the one whose claim comes second takes back what it left. A copy kept for the workspace
 /// again meanwhile goes with the claim. **A report that cannot be written for the chat is
 /// given back** as a start that did not happen gives it back ([`give_back`]).
-pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> usize {
-    let mut handed = 0;
+pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> Vec<HandedOver> {
+    let mut handed = Vec::new();
     for one in owing {
         let owed =
             dispatchrecord::read(root, &one.id).is_some_and(|record| record.undelivered.is_some());
@@ -1084,7 +1112,10 @@ pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> usize {
                 if let Some(name) = claimed.kept.as_deref() {
                     handback::withdraw(root, name);
                 }
-                handed += 1;
+                handed.push(HandedOver {
+                    id: one.id.clone(),
+                    file,
+                });
             }
             // Handed over by another reopen meanwhile: this copy is not the chat's to read.
             _ => handback::took(root, &file),

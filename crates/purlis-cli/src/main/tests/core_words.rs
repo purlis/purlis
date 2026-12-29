@@ -9,8 +9,11 @@ use std::collections::BTreeSet;
 /// every other name clap takes for it, and clap's own `help` — read off the parser, so a
 /// command added to it is in this set the day it is added.
 fn words_the_parser_answers() -> BTreeSet<String> {
-    let mut root = Cli::command();
-    root.build();
+    let root = parsing::on_mains_stack(|| {
+        let mut root = Cli::command();
+        root.build();
+        root
+    });
     root.get_subcommands()
         .flat_map(|sub| {
             std::iter::once(sub.get_name().to_owned())

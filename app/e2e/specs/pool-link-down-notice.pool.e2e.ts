@@ -8,6 +8,7 @@ import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
 import { addAndTryARemoteDockerPool } from "../poolsetup.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
+import { leaveSettings } from "../settings.js";
 
 /**
  * **A dropped link says why within 30 seconds** (#7188, the fault suite's one UI test): a pool on
@@ -56,6 +57,8 @@ runIt("A dropped link to a pool's machine", () => {
     wereOpen = await tabNames();
     await runFromThePalette("Add a pool", "pool.add");
     await addAndTryARemoteDockerPool({ pool: POOL, image: IMAGE, address: ADDRESS });
+    // The setup ends in Settings › Pools (#10265), which covers the window the Notice is in.
+    await leaveSettings();
 
     const notice = await $(`*=Pool ${POOL}'s runner is not linked`);
     expect(await notice.isExisting()).toBe(false);

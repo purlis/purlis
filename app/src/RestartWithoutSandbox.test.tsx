@@ -128,3 +128,30 @@ describe("Restart without the sandbox?", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 });
+
+describe("Restart without the sandbox?, once its chat is gone (#9813)", () => {
+  it("says the chat restarted or closed, and a press restarts nothing", async () => {
+    const sent: unknown[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "restart_chat_without_sandbox") sent.push(args);
+      return CHAT;
+    });
+    render(
+      <RestartWithoutSandbox
+        plane={PLANE}
+        session={4}
+        name="steward 4"
+        gone
+        onRestarted={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "steward 4 restarted or closed since this was opened, so there is nothing to restart here.",
+    );
+    await userEvent.click(restart());
+    expect(restart()).toHaveAttribute("aria-disabled", "true");
+    expect(sent).toEqual([]);
+  });
+});

@@ -14,15 +14,15 @@ use rustls::ServerConfig;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 
 /// A CA nobody else trusts, and the server configuration of a certificate it signed for `names`.
-pub(crate) struct Tls {
+pub struct Tls {
     /// The CA's certificate, PEM: what a client trusts to reach this forge, and nothing else.
-    pub(crate) ca_pem: String,
-    pub(crate) server: Arc<ServerConfig>,
+    pub ca_pem: String,
+    pub server: Arc<ServerConfig>,
 }
 
 /// A fresh CA and a certificate for `names`, each valid from a day before now to thirty days
 /// after it ([`validity`]).
-pub(crate) fn make(names: &[String]) -> Tls {
+pub fn make(names: &[String]) -> Tls {
     let (from, to) = validity(SystemTime::now());
 
     let ca_key = KeyPair::generate().expect("a key for the CA");

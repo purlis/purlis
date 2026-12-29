@@ -1,0 +1,6 @@
+{
+  "extends": "../../app/tsconfig.json",
+  "include": [".", "../../app/node_modules/vite/client.d.ts", "../../app/.storybook/virtual.d.ts"],
+  "exclude": ["node_modules"],
+  "references": []
+}

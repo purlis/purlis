@@ -973,7 +973,9 @@ impl Typed {
 /// anything the harness wrote. Each is whole in one send: device attributes (`CSI ? … c`,
 /// `CSI > … c`), a cursor position (`CSI … R`), focus in and out (`CSI I`, `CSI O`), the kitty
 /// keyboard flags (`CSI ? … u`), a mode report (`CSI … $ y`), a status report (`CSI 0 n`), a
-/// window report (`CSI … t`), and any OSC or DCS string (colours, the terminal's version).
+/// window report (`CSI … t`), a colour (`OSC … ; rgb:…`), and the terminal's version, a setting or
+/// a capability (`DCS >|…`, `DCS 1$r…`, `DCS 1+r…`). Any other OSC or DCS string is the
+/// operator's: a paste may be one.
 /// Shift+F3 reads `CSI 1 ; 2 R`, the same bytes as a cursor at row 1, column 2, and is taken
 /// for the answer; every other key, a paste and a mouse report are the operator's.
 pub fn only_the_terminal_answering(bytes: &[u8]) -> bool {
@@ -1006,10 +1008,16 @@ fn one_answer(bytes: &[u8]) -> Option<usize> {
             .min()
     };
     if let Some(body) = bytes.strip_prefix(b"\x1b]") {
-        return string_end(body, true).map(|len| 2 + len);
+        let len = string_end(body, true)?;
+        return tells_a_colour(&body[..len]).then_some(2 + len);
     }
     if let Some(body) = bytes.strip_prefix(b"\x1bP") {
-        return string_end(body, false).map(|len| 2 + len);
+        let len = string_end(body, false)?;
+        let says = &body[..len - ST.len()];
+        let answers = [&b">|"[..], b"0$r", b"1$r", b"0+r", b"1+r"]
+            .iter()
+            .any(|begins| says.starts_with(begins));
+        return (answers && !says.iter().any(u8::is_ascii_control)).then_some(2 + len);
     }
     let body = bytes.strip_prefix(b"\x1b[")?;
     let params_len = body
@@ -1028,6 +1036,22 @@ fn one_answer(bytes: &[u8]) -> Option<usize> {
         _ => false,
     };
     answer.then_some(2 + params_len + 1)
+}
+
+/// Whether an OSC string's `body`, its end included, says a colour: which one, by number, and its
+/// red, green and blue.
+fn tells_a_colour(body: &[u8]) -> bool {
+    let says = body
+        .strip_suffix(b"\x1b\\")
+        .or_else(|| body.strip_suffix(b"\x07"))
+        .and_then(|says| std::str::from_utf8(says).ok());
+    let Some((which, colour)) = says.and_then(|says| says.split_once(";rgb:")) else {
+        return false;
+    };
+    which.starts_with(|first: char| first.is_ascii_digit())
+        && which.chars().all(|c| c.is_ascii_digit() || c == ';')
+        && colour.split('/').count() == 3
+        && colour.chars().all(|c| c.is_ascii_hexdigit() || c == '/')
 }
 
 /// How long a typed prompt waits, after its chat's start, for the harness to read keys itself.
@@ -1204,7 +1228,7 @@ impl Waiting for InPlane {
     fn type_now(&self) {
         if let Ok(held) = self.held() {
             held.typed().type_now(self.session, |text| {
-                held.type_in_turn(self.session, text.as_bytes())
+                held.put_in_prompt_in_turn(self.session, text.as_bytes())
             });
         }
     }
@@ -1468,6 +1492,8 @@ mod tests {
             b"\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\",
             b"\x1b]10;rgb:ffff/ffff/ffff\x07",
             b"\x1bP>|xterm.js(6.0.0)\x1b\\",
+            b"\x1b]4;1;rgb:cdcd/0000/0000\x1b\\",
+            b"\x1bP1$r0m\x1b\\",
             b"\x1b[I\x1b[?1;2c",
         ] {
             assert!(
@@ -1489,6 +1515,10 @@ mod tests {
             b"\x1b[99;5u",
             b"\x1b[I!",
             b"\x1b]11;rgb:1e1e/1e1e/1e1e",
+            b"\x1b]0;a title\x07",
+            b"\x1b]11;?\x07",
+            b"\x1bPhello\x1b\\",
+            b"\x1bP>|two\rlines\x1b\\",
             b"",
         ] {
             assert!(
@@ -2046,6 +2076,11 @@ mod tests {
         let bytes = std::fs::read_to_string(&typed).unwrap_or_default();
         assert_eq!(bytes, wanted, "exactly one paste, and no Enter after it");
         assert!(!submits(&bytes));
+        assert_eq!(
+            held.closing().left_in_prompt(curating.session),
+            purlis_core::dispatched::InPrompt::PutThere,
+            "what purlis typed there waits to be sent"
+        );
         held.close_chat(curating.session).unwrap();
     }
 

@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { MergeHoldNotice } from "./MergeHoldNotice";
-import type { LookShown, MergeShown, Shown } from "./bindings";
+import type { LookShown, MergeShown, Shown, VouchShown } from "./bindings";
 import { SETTLE_MS } from "./noticeSettle";
 
 /**
@@ -34,10 +34,24 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   author: "octo",
   base: "main",
   checks: "PASSED",
+  by_required: false,
+  required_unread: false,
+  required_refused: null,
+  unconfirmed: [],
+  app_unchecked: false,
+  waiting: [],
+  failed: [],
+  other_red: [],
+  changed: null,
+  question: 1,
   read_at: 1_763_000_000,
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
+  unaccepted: false,
+  reason: null,
+  owner: null,
+  vouch: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -62,6 +76,7 @@ const hold = (shown: Partial<MergeShown> = {}, head = HEAD): Shown => ({
     number: 12,
     head,
     facts: facts(shown),
+    queues: false,
     performing: null,
   },
   risk: {
@@ -180,6 +195,21 @@ describe("who looked at a held merge's head (T1-41)", () => {
     );
   });
 
+  it("says a merge was held only because this machine hasn't accepted the project's policy (#9845, #7779)", () => {
+    core();
+    const { rerender } = render(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ unaccepted: false })]} />,
+    );
+    expect(notice().textContent).not.toContain("isn't accepted");
+
+    rerender(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ unaccepted: true })]} />,
+    );
+    expect(notice().textContent).toContain(
+      "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.",
+    );
+  });
+
   it("a head that moves redraws the merge row: its SHA, what was looked at, and the settle guard (R-125)", async () => {
     const sent = core();
     const { rerender } = render(
@@ -288,5 +318,55 @@ describe("who looked at a held merge's head (T1-41)", () => {
         },
       ]),
     );
+  });
+});
+
+/**
+ * **What purlis itself says of a held merge** (#10656; R-030, R-163, R-164, R-166): the rule that
+ * held it comes first, the chat that pushed the head is named, and what the chats said of the head
+ * follows. A path purlis can't read is drawn inertly.
+ */
+describe("what purlis's records say of a held merge", () => {
+  const drawn = (shown: Partial<MergeShown>) => {
+    core();
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold(shown)]} />);
+    const facts = document.querySelector(".merge-facts");
+    if (facts === null) throw new Error("the row's facts are not drawn");
+    return facts;
+  };
+
+  it("says the rule that held it before anything else", () => {
+    const why = "Held whatever `guards.merge` says: chat 1 didn't push this head.";
+    expect(drawn({ reason: why }).textContent).toMatch(/^Held whatever .* Into main, opened by /);
+  });
+
+  it("names the chat that pushed the head in place of the flag that this chat didn't", () => {
+    const said = drawn({ pushed_here: false, owner: "`Fix login`" }).textContent;
+    expect(said).toContain("`Fix login` pushed this head.");
+    expect(said).not.toContain("This chat didn't push this head");
+    cleanup();
+    expect(drawn({ pushed_here: false }).textContent).not.toContain("pushed this head.");
+  });
+
+  it.each([
+    [{ said: "ready", chat: "`Verify 12`" }, "Vouched ready by `Verify 12`."],
+    [{ said: "not-ready", chat: "`Verify 12`" }, "`Verify 12` said not ready."],
+    [{ said: "nobody" }, "No chat has vouched for this head."],
+    [
+      { said: "unread", path: "/cfg/vouches.jsonl", line: 3 },
+      "purlis can't read `/cfg/vouches.jsonl` (line 3). Merges that need a vouch are held.",
+    ],
+    [
+      { said: "unread", path: "/cfg/vouches.jsonl", line: null },
+      "purlis can't read `/cfg/vouches.jsonl`. Merges that need a vouch are held.",
+    ],
+  ] satisfies [VouchShown, string][])("says %o of the head", (vouch, said) => {
+    expect(drawn({ vouch }).textContent).toContain(said);
+  });
+
+  it("draws what a path hides as its name, never as itself", () => {
+    const facts = drawn({ vouch: { said: "unread", path: "/cfg/\u202evouches", line: 1 } });
+    expect(facts.textContent).not.toContain("\u202e");
+    expect(within(facts as HTMLElement).getByTestId("sa-control")).toBeVisible();
   });
 });

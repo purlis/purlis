@@ -154,6 +154,8 @@ function core(
       gone?: { path: string; said: string }[];
     } | null;
     chats?: Record<string, OpenChat[]>;
+    /** The chats each project lists outside every workspace, by its root. */
+    unfiled?: Record<string, OpenChat[]>;
     /** What `project_theme_drawn` answers for each project, by its root (charter-app#273). */
     themes?: Record<string, string | null>;
     /** The chats the asks registry says wait on a reply, by project (#1690): the Inbox lists
@@ -198,7 +200,8 @@ function core(
     }
     if (cmd === "open_plane") return { plane: given.path, ask: null };
     if (cmd === "close_plane" && over.closes !== undefined) return over.closes();
-    if (cmd === "plane_sidebar") return sidebarOf(plane ?? "");
+    if (cmd === "plane_sidebar")
+      return { ...sidebarOf(plane ?? ""), unfiled: over.unfiled?.[plane ?? ""] ?? [] };
     if (cmd === "opened_chats") return chats[plane ?? ""] ?? [];
     // Each project's stored layout gives each of its chats a tab (#4758): the strip is what
     // these tests read a project by.
@@ -766,6 +769,43 @@ describe("a window holding more than one project", () => {
       { plane: TWO },
     ]);
     expect(chatTabs()).toEqual(["one.1"]);
+  });
+
+  it("asks before it ends a task waiting on its request, which no tab shows (#10654)", async () => {
+    const { asked } = core({
+      launch: ONE,
+      chats: { [ONE]: [chat({ session: 1, name: "one.1" })], [TWO]: [] },
+      unfiled: {
+        [TWO]: [
+          chat({
+            session: 7,
+            name: "build the form",
+            from: {
+              chat: 3,
+              name: "builder 3",
+              workspace: "alpha",
+              task: true,
+              tab: false,
+              reported: true,
+              unreported: false,
+              request: 12,
+            },
+          }),
+        ],
+      },
+    });
+    render(<App />);
+    await waitFor(() => expect(chatTabs()).toEqual(["one.1"]));
+    await userEvent.click(screen.getByRole("button", { name: "Open a project…" }));
+    await openByPath(TWO);
+    await waitFor(() => expect(projectTabs()).toEqual(["one", "two*"]));
+
+    await closeFromTheRail("two");
+
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "1 task waiting on its request closes.",
+    );
+    expect(asked.filter((one) => one.cmd === "close_plane")).toEqual([]);
   });
 
   it("takes a closing project's tab out at once, while the core is still ending its chats (#1949)", async () => {

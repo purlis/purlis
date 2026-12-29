@@ -10,8 +10,15 @@ use crate::sandbox::local::{self, Seen, clone_key, clone_keys, key_from, key_wit
 
 const PLACE: &str = "github.com/acme/api";
 
-/// A clone at `<dir>/api`: a folder with a `.git` of its own, which is all a key reads.
+/// The volume a clone here is on where the machine's temporary folder is on one with no UUID (an
+/// overlay in a container, a tmpfs, a btrfs subvolume). These tests are of the key a volume's
+/// UUID makes, so without this they would be tests of the machine's disk (#10598).
+const A_VOLUME: &str = "00000000-0000-4000-8000-000000010598";
+
+/// A clone at `<dir>/api`: a folder with a `.git` of its own, which is all a key reads. Its
+/// volume has a UUID: the machine's own, or [`A_VOLUME`] where that has none.
 fn clone_in(dir: &Path) -> PathBuf {
+    local::TEST_VOLUME_UUID_WHERE_NONE.with(|uuid| uuid.set(Some(A_VOLUME)));
     let clone = dir.join("api");
     std::fs::create_dir_all(clone.join(".git")).unwrap();
     crate::sandbox::real(&clone)

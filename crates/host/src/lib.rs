@@ -59,12 +59,17 @@ mod confining;
 #[cfg(unix)]
 mod connector;
 #[cfg(unix)]
+mod deciding;
+#[cfg(unix)]
 mod grading;
 #[cfg(unix)]
 mod hearing;
+mod home;
 mod hosting;
 #[cfg(unix)]
 mod hostrecord;
+#[cfg(target_os = "linux")]
+pub mod keeping;
 #[cfg(unix)]
 mod killswitch;
 #[cfg(unix)]
@@ -73,6 +78,8 @@ mod lateness;
 mod lifetime;
 #[cfg(unix)]
 mod ownlog;
+#[cfg(unix)]
+pub mod phones;
 #[cfg(unix)]
 mod reach;
 #[cfg(unix)]
@@ -102,19 +109,29 @@ pub use browsers::{
 #[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
-pub use confining::{Askable, Confine, ConfinesNothing, Confining, Planned, Tell, ToConfine};
+pub use confining::{
+    Again, Askable, Confine, ConfinesNothing, Confining, Planned, Tell, ToConfine,
+};
 #[cfg(unix)]
 pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, TurnToUndo};
+pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing, ValueLine};
+#[cfg(unix)]
+pub use hearing::{
+    AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,
+};
+#[cfg(unix)]
+pub use home::{Homes, Left};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
-    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, Run, Running, Save, SavesNothing, Saving,
-    Terminals, ToCompose, ToSave, Working,
+    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, RouteAgain, RouteDoor, RouteOpenedAgain,
+    Run, Running, Save, SavesNothing, Saving, Terminals, ToCompose, ToSave, Working,
 };
+#[cfg(target_os = "linux")]
+pub use hosting::{Restarting, ToTakeOver};
 #[cfg(unix)]
 pub use hostrecord::{HOST_RECORD, READ_AT_MOST, Started, this_boot};
 #[cfg(unix)]
@@ -127,7 +144,10 @@ pub use purlis_session_protocol as protocol;
 #[cfg(unix)]
 pub use reach::{EveryRunner, REACHED_WITHIN, TRIED_AGAIN_EVERY};
 #[cfg(unix)]
-pub use recording::{Ended, ReadsLog, Record, RecordsNothing, Stopped};
+pub use recording::{
+    Choice, Ended, NotPaired, NotWorkedOn, PhoneEvent, ReadsLog, Record, RecordsNothing, RemovedBy,
+    Stopped,
+};
 #[cfg(unix)]
 pub use relay::{Dial, Keep, Relay};
 #[cfg(unix)]

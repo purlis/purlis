@@ -81,13 +81,13 @@ import { browserRows, type BrowserShown } from "./ChatBrowsersShown";
 import { HeadingOffer } from "./PanelSection";
 import { AllChatsSwitch } from "./AllChats";
 import { tasksIn } from "./taskBuckets";
-import { catalogueMenu, moreForSaid } from "./Menus";
-import { menuIsEmpty } from "./menuModel";
+import { moreForSaid } from "./Menus";
+import { CatalogueProvider, useCatalogueMenu, useCatalogueStore } from "./catalogueHere";
 import { askForAMenu } from "./ui/menu/ContextMenu";
 import { useRevealedTask, type Reveal } from "./revealTask";
 import { stateClock, useNow, useStateSince, type StateClock } from "./stateClock";
 import { onAMac } from "./mac";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { DISPATCH } from "./settings/dispatch";
 import { Button, IconButton } from "./ui/button/Button";
 import { SandboxMark, type SandboxSaid } from "./SandboxMark";
@@ -107,6 +107,7 @@ import { Tooltip } from "./ui/tooltip/Tooltip";
 import { Tree, TreeRow, TreeSection, useRowDescription, type Key } from "./ui/tree/Tree";
 import { CLOSED_CHATS, closedChatsRow, closedNotRead, useClosedChats } from "./ChatsClosed";
 import { BlockedMarker } from "./BlockedMarker";
+import { DiskFullMark } from "./DiskFull";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useWindowLeft } from "./ui/windowLeft";
 import { useHeldStill } from "./heldStill";
@@ -119,6 +120,7 @@ type ShownFacts = {
   shell: boolean;
   report: TaskFacts["report"] | null;
   outcome: string | null;
+  request: number | null;
   harness: string | null;
 };
 
@@ -759,7 +761,7 @@ export function ChatsSection({
   /** **Where a limit is changed** (#1498): Settings › Project › Dispatch, which a row at its
    *  task limit links to. */
   const limits = useCallback(() => {
-    if (plane !== undefined) askSettingsLink(plane, { group: DISPATCH });
+    if (plane !== undefined) showSettingsLink({ group: DISPATCH }, plane);
   }, [plane]);
   const own = useMemo(() => {
     void plane;
@@ -804,6 +806,8 @@ export function ChatsSection({
     [onEndTask, onPress],
   );
   const confirm = useCallback((yes: boolean) => onEndConfirm?.(yes), [onEndConfirm]);
+  /** The catalogue for the rows' menus, which a row reads its own part of (#5615). */
+  const catalogue = useCatalogueStore(offers);
   const act = useCallback(
     (session: number, what: Asked) => {
       // Delete on a task asks to stop it and get its report (#1488, V100-17): the task's own
@@ -884,8 +888,8 @@ export function ChatsSection({
     for (const [session, open] of opens) if (open) keys.add(session);
     return keys;
   }, [opens, finishedOpen]);
-  /** A row was opened or folded, by its twist, the arrows or a press: a chat's fold is set by
-   *  hand (`fold`), and a "Finished (n)" line's is this window's. */
+  /** A row was opened or folded, by its twist or the arrows, or a "Finished (n)" line by a press
+   *  too: a chat's fold is set by hand (`fold`), and a line's is this window's. */
   const unfold = (keys: Set<Key>) => {
     for (const [session, open] of opens) if (keys.has(session) !== open) fold(session, open);
     const lines = new Set([...keys].filter(isFinishedLineId));
@@ -924,13 +928,13 @@ export function ChatsSection({
     const lead = leads.get(row.session);
     const asker = row.parent === null ? undefined : byNumber.get(row.parent);
     const handed = went.get(row.session);
+    const sandbox = sandboxOf?.(row.session);
     const under = [
       ...(onBrowser === undefined
         ? []
         : browserRows({
             browsers: browsers?.get(row.session) ?? NO_BROWSER_ROWS,
             onOpen: onBrowser,
-            offers,
             onPress: press,
           })),
       ...node.under.map(chatRow),
@@ -943,7 +947,6 @@ export function ChatsSection({
         onReopen,
         onLook: onLookFinished,
         onChanges,
-        offers,
         onPress: press,
       }),
     ];
@@ -959,6 +962,8 @@ export function ChatsSection({
         shell={row.shell}
         report={row.report}
         outcome={row.outcome}
+        request={row.request ?? null}
+        requestRepo={row.requestRepo ?? null}
         harness={row.harness}
         runsOn={row.runsOn}
         // A handoff says the chat it came from, by what that chat is called now, or was when
@@ -983,7 +988,11 @@ export function ChatsSection({
         }
         stopping={stopping?.has(row.session) ?? false}
         wrapping={wrapping?.has(row.session) ?? false}
-        sandbox={sandboxOf?.(row.session) ?? null}
+        // Its sandbox as plain values: the object is made anew for each ask, and handed on as it
+        // is, it drew every row again with every draw of the list (#5615).
+        sandboxLevel={sandbox?.level ?? null}
+        sandboxWhy={sandbox?.why ?? null}
+        sandboxSites={sandbox?.sites ?? null}
         restartSaid={row.tab ? null : (restarts[row.session] ?? null)}
         asks={second?.session === row.session ? second.says : null}
         answer={second?.session === row.session ? second.answer : null}
@@ -993,7 +1002,6 @@ export function ChatsSection({
         atLimit={row.atLimit ?? null}
         waitingOnMemory={row.waitingOnMemory ?? null}
         onLimits={limits}
-        offers={offers}
         clock={clock}
         onOpen={onOpen}
         onPress={press}
@@ -1091,19 +1099,6 @@ export function ChatsSection({
               and they take no line of their own while they have nothing to say. */}
             {every.length > 0 && (
               <div className="chats-notes ui-text-secondary">
-                {hiddenFirst !== undefined && goesTo !== undefined && (
-                  <Button
-                    size="sm"
-                    data-leads-to={goesTo.session}
-                    aria-label={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
-                    tooltip={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
-                    onPress={() => onOpen(goesTo.session)}
-                    icon={<Hand aria-hidden="true" />}
-                    className="chats-hidden-go"
-                  >
-                    Go
-                  </Button>
-                )}
                 <Tooltip tip={hides || undefined}>
                   <p
                     className={said === undefined ? "chats-hidden" : "chats-hidden away"}
@@ -1188,6 +1183,21 @@ export function ChatsSection({
                   clear();
                 }}
               />
+              {/* **Go, beside the filter** (#10926): the title's line has no room for it in a
+                panel of a common width, and there it was cut away with its ring. */}
+              {hiddenFirst !== undefined && goesTo !== undefined && (
+                <Button
+                  size="sm"
+                  data-leads-to={goesTo.session}
+                  aria-label={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
+                  tooltip={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
+                  onPress={() => onOpen(goesTo.session)}
+                  icon={<Hand aria-hidden="true" />}
+                  className="chats-hidden-go"
+                >
+                  Go
+                </Button>
+              )}
             </div>
           )}
           {here !== undefined && every.length > 0 && (
@@ -1255,67 +1265,68 @@ export function ChatsSection({
                its browsers, the chats it asked for and its finished tasks, which fold with it.
                Its one Tab stop is the chat in front (`stopAt`) until the keyboard has been in;
                Space, F2 and Delete are the rows' own keys, heard before the tree's. */
-            <Tree
-              aria-label="Chats of this project"
-              size="sm"
-              stopAt={front}
-              expandedKeys={expanded}
-              onExpandedChange={unfold}
-              onRowKey={rowKey}
-            >
-              {grouped(tops, prefs.grouped).map((group) =>
-                group.workspace === null ? (
-                  group.nodes.map(chatRow)
-                ) : (
-                  // **A workspace's sessions stand together** (V100-47, a setting): the tree
-                  // family's group, under the frame's group head (#3484), its name and count.
-                  <TreeSection
-                    key={`group:${group.nodes[0].row.session}`}
-                    id={`group:${group.nodes[0].row.session}`}
-                    className="chats-group"
-                    aria-label={group.workspace}
-                    named
-                    title={
-                      <>
-                        <span className="chats-group-name">{group.workspace}</span>
-                        <span data-count="">{groupCounts.get(group.nodes[0].row.session)}</span>
-                      </>
-                    }
-                  >
-                    {group.nodes.map(chatRow)}
-                  </TreeSection>
-                ),
-              )}
-              {/* **Pinned browsers whose chat closed** (#2022): the workspace's now, after
+            <CatalogueProvider value={catalogue}>
+              <Tree
+                aria-label="Chats of this project"
+                size="sm"
+                stopAt={front}
+                expandedKeys={expanded}
+                onExpandedChange={unfold}
+                onRowKey={rowKey}
+              >
+                {grouped(tops, prefs.grouped).map((group) =>
+                  group.workspace === null ? (
+                    group.nodes.map(chatRow)
+                  ) : (
+                    // **A workspace's sessions stand together** (V100-47, a setting): the tree
+                    // family's group, under the frame's group head (#3484), its name and count.
+                    <TreeSection
+                      key={`group:${group.nodes[0].row.session}`}
+                      id={`group:${group.nodes[0].row.session}`}
+                      className="chats-group"
+                      aria-label={group.workspace}
+                      named
+                      title={
+                        <>
+                          <span className="chats-group-name">{group.workspace}</span>
+                          <span data-count="">{groupCounts.get(group.nodes[0].row.session)}</span>
+                        </>
+                      }
+                    >
+                      {group.nodes.map(chatRow)}
+                    </TreeSection>
+                  ),
+                )}
+                {/* **Pinned browsers whose chat closed** (#2022): the workspace's now, after
                   every chat, each by what its chat was called, handed to a chat or stopped
                   from its menu. One row over them, which is always open. */}
-              {onBrowser !== undefined && kept !== undefined && kept.length > 0 && (
-                <TreeRow
-                  id={PINNED}
-                  textValue="Pinned browsers"
-                  className="chat-browsers"
-                  alwaysOpen
-                  content={<RowLabel className="session">Pinned browsers</RowLabel>}
-                >
-                  {browserRows({
-                    browsers: kept,
-                    onOpen: onBrowser,
-                    offers,
-                    onPress: press,
-                    handTo: listed,
-                  })}
-                </TreeRow>
-              )}
-              {/* **Closed chats the filter finds** (#6484): after every open chat, as the pinned
+                {onBrowser !== undefined && kept !== undefined && kept.length > 0 && (
+                  <TreeRow
+                    id={PINNED}
+                    textValue="Pinned browsers"
+                    className="chat-browsers"
+                    alwaysOpen
+                    content={<RowLabel className="session">Pinned browsers</RowLabel>}
+                  >
+                    {browserRows({
+                      browsers: kept,
+                      onOpen: onBrowser,
+                      onPress: press,
+                      handTo: listed,
+                    })}
+                  </TreeRow>
+                )}
+                {/* **Closed chats the filter finds** (#6484): after every open chat, as the pinned
                   browsers whose chat closed stand; each opens its card. */}
-              {closedChatsRow({
-                closed: closedShown,
-                typed: closedTyped,
-                plane: chats.plane,
-                onPress: press,
-                onSay: setSaid,
-              })}
-            </Tree>
+                {closedChatsRow({
+                  closed: closedShown,
+                  typed: closedTyped,
+                  plane: chats.plane,
+                  onPress: press,
+                  onSay: setSaid,
+                })}
+              </Tree>
+            </CatalogueProvider>
           )}
         </div>
       )}
@@ -1463,8 +1474,14 @@ function sameNodes(was: ReactNode, now: ReactNode): boolean {
   );
 }
 
+/** What waiting on its request means for a task (#10654), after the state that says it does. */
+export function onRequestSaid(request: number, repo: string | null): string {
+  const where = repo === null ? "" : ` of \`${repo}\``;
+  return `Waiting on request ${request}${where}. Its asking chat can still send it fixes. It ends when the request merges or closes.`;
+}
+
 /** What a row says (#3886), each by its kind: what its card keys its lines by. */
-type Said = { kind: "needs" | "limit" | "memory" | "restart"; line: string };
+type Said = { kind: "request" | "needs" | "limit" | "memory" | "restart"; line: string };
 
 /**
  * One chat's row, **a row of the tree family** (#3198), with the rows under it as its children.
@@ -1500,6 +1517,8 @@ function ChatRowDrawn({
   shell,
   report,
   outcome,
+  request,
+  requestRepo,
   harness,
   runsOn,
   from,
@@ -1519,7 +1538,9 @@ function ChatRowDrawn({
   needsName,
   stopping,
   wrapping,
-  sandbox,
+  sandboxLevel,
+  sandboxWhy,
+  sandboxSites,
   restartSaid,
   asks,
   answer,
@@ -1529,7 +1550,6 @@ function ChatRowDrawn({
   atLimit,
   waitingOnMemory,
   onLimits,
-  offers,
   clock,
   onOpen,
   onPress,
@@ -1548,6 +1568,9 @@ function ChatRowDrawn({
   /** What its state is derived from beside the board's word for it (`ChatShownState`). */
   report: TaskFacts["report"] | null;
   outcome: string | null;
+  /** The request it waits on, and that request's repo where it is known (#10654). */
+  request: number | null;
+  requestRepo: string | null;
   harness: string | null;
   /** What it runs on (`ListedChat.runsOn`), said in its card (#1673). */
   runsOn?: string | null;
@@ -1584,8 +1607,11 @@ function ChatRowDrawn({
   stopping: boolean;
   /** Being smart-closed (ADR 0064): the breathing mark, where its tab's chip was (#4760). */
   wrapping: boolean;
-  /** Its sandbox, moved from its tab to its row and its pane head (#4760). */
-  sandbox: SandboxSaid | null;
+  /** Its sandbox, moved from its tab to its row and its pane head (#4760): its level, why it
+   *  runs at it, and how many sites its browser alone reaches (`SandboxSaid`). */
+  sandboxLevel: string | null;
+  sandboxWhy: string | null;
+  sandboxSites: number | null;
   /** What its restart says, where it has no pane to say it on (#1462). */
   restartSaid: string | null;
   /** The second step of ending this task, while it is asked here: what is asked, and the
@@ -1604,7 +1630,6 @@ function ChatRowDrawn({
   waitingOnMemory: number | null;
   /** Opens Settings where the limits are changed. */
   onLimits: () => void;
-  offers: Catalogued;
   clock: StateClock;
   onOpen: (session: number) => void;
   onPress: (offer: Offer) => void;
@@ -1637,12 +1662,14 @@ function ChatRowDrawn({
   // A task's tokens, in its card (#1500): read as the pointer or the keyboard rests on the
   // row, never polled.
   const used = useTokensOnHover({ chat: session });
-  const state: ShownFacts = { session, shell, report, outcome, harness };
+  const menu = useCatalogueMenu({ on: "chat", session }, onPress);
+  const state: ShownFacts = { session, shell, report, outcome, request, harness };
   // **What the row says** (#3658, #3759, #3886): a chat below it needs you, its task limit, its
   // dispatches waiting on memory and where they are named, and what its restart says. Said in
   // the row's description, after its persona and state, and drawn in its card, which describes
   // the row in its place while it is up.
   const sayings: (Said | null)[] = [
+    request === null ? null : { kind: "request", line: onRequestSaid(request, requestRepo) },
     needs !== null && needs !== session
       ? { kind: "needs", line: `${needsName ?? "A chat"} below it needs you` }
       : null,
@@ -1744,7 +1771,7 @@ function ChatRowDrawn({
         string
       >)}
       // **Its one list** (#4753): a right-click, Shift+F10 or the menu key, and its ⋯.
-      menu={catalogueMenu({ on: "chat", session }, offers, onPress)}
+      menu={menu}
       onAction={() => {
         // A press focuses the row too: that is no rest of the keyboard.
         away();
@@ -1816,6 +1843,9 @@ function ChatRowDrawn({
                 </span>
               </Tooltip>
             )}
+            {/* **Its disk is almost full** (#9010): said on the task's row, which may be all the
+                window draws of it. */}
+            <DiskFullMark session={session} />
             {/* **"2 new blocked"** (R-172, T1-30): its blocks since the person last looked; a
                 press opens its Chat log, filtered to blocks. A control of the row's, as the
                 hand below is, reached by → from it. */}
@@ -1823,7 +1853,7 @@ function ChatRowDrawn({
             {/* **Wrapping up, and its sandbox** (#4760): the row says what the strip's chip
                 and the tab said before; Cancel smart close is first in its list. */}
             <WrappingUp held={wrapping} />
-            <SandboxMark level={sandbox?.level} why={sandbox?.why} sites={sandbox?.sites} />
+            <SandboxMark level={sandboxLevel} why={sandboxWhy} sites={sandboxSites} />
             <QuestionOrTime clock={clock} session={session} />
             {needs !== null && needs !== session && (
               /* **A chat below this one needs you** (#1448): the hand, and a press goes to that
@@ -1845,7 +1875,7 @@ function ChatRowDrawn({
                 menu a right-click, Shift+F10 or the menu key on the row opens, asked for at the
                 row so the two are never two menus. Drawn on hover and while the row has the
                 keyboard, in room kept for it, so nothing moves. */}
-            {!menuIsEmpty({ on: "chat", session }, offers) && (
+            {menu !== undefined && (
               <span className="chat-more">
                 <IconButton
                   size="sm"
@@ -1854,6 +1884,9 @@ function ChatRowDrawn({
                   excludeFromTabOrder
                   icon={<Ellipsis aria-hidden="true" />}
                   onPress={() => {
+                    // A press on it is none on the row, which would take its card down: without
+                    // this the card stands, or comes up, beside the menu (#10826).
+                    away();
                     if (self.current !== null) askForAMenu(self.current);
                   }}
                 />

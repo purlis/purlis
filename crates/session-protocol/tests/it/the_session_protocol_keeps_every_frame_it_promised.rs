@@ -78,6 +78,37 @@
 //! `code_drop` by a 128-bit id (#9353, ids 241 to 243).
 //! 1.115's asks a host holds: given by the window, followed, answered once and carried out, and
 //! each outcome an answer may come to (#9756, ids 244 to 255).
+//! 1.116's phones paired with a host, listed, one removed, and told changed (#9758, ids 256 and
+//! 257), and the route they come in on, turned on, read and turned off (#9759, ids 258 to 260);
+//! and one paired by a code and a number, each way a pairing ends among them (#9760, ids 261 to
+//! 265).
+//! 1.117's message from a paired phone handed to the window and said delivered (#9764, id 266).
+//! 1.118's send that names the commits its bundle carries without their parents, for the host to
+//! record as cut (#9929, id 267).
+//! 1.119's summary a window gives of a project for a phone's screens, and a phone's read of a
+//! chat handed to the window and answered each way it may be (#9913, ids 268 to 273).
+//! 1.120's word that a phone has the person at its screen, the summary's snoozed and seen asks,
+//! and a phone's mark handed to the window and said kept (#9757, ids 274 and 275).
+//! 1.121's summary that says what a phone's Chats tab shows of each open chat (#10098, id 276).
+//! 1.123's page of a chat's conversation read for a phone, each kind of entry in it, and the page
+//! before and after an entry (#10104, id 277).
+//! 1.124's screen of a chat a phone watches, each way the window may show it, the refusal once
+//! nobody watches, and a page of its history (#9918, ids 278 to 284), a screen shown once the
+//! window learned a value, and the word that it still stands (ids 285 and 286).
+//! 1.126's chat a paired phone asks for, handed to the window and said started, with its number,
+//! or refused (#9914, ids 287 and 288).
+//! 1.127's conversation of a chat a phone follows, each way the window may answer it, the refusal
+//! once nobody follows, the word to forget those phones keep, a page that says where the
+//! conversation stood, and a message that names its action (#10351, ids 289 to 296).
+//! 1.128's window of another build asking the host to make way, answered and refused (#10478,
+//! ids 297 and 298).
+//! 1.129's paired phones with what each approves with, one of them with a new key that waits, a
+//! phone that pairs as reading only, and the press on that key (ADR 0136 as amended 2026-12-26,
+//! id 299).
+//! 1.130's word of what a window knows of a held project's chats, and what the home holds of them
+//! (#10617, id 300).
+//! 1.132's word of whose bytes are typed into a chat (#10601, id 305).
+//! 1.133's part of what a window masks, given to its home with the facts (#10619, id 306).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

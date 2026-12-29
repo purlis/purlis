@@ -9,7 +9,7 @@
  * is mocked; what each command does is the core's seam test.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { chooseMore, forgetStudio, openSkill, renderStudio } from "./SkillStudioTab.testkit";
@@ -453,6 +453,46 @@ describe("the Skill studio's changes", () => {
     );
   });
 
+  it("keeps the keyboard on Delete through a refusal, and is pressed once (#9850)", async () => {
+    let refuse: (why: unknown) => void = () => undefined;
+    const asked = core([deploy], null, {
+      skill_users: () => ({
+        root: true,
+        workspaces: [],
+        persona: null,
+        personas: [],
+        skills: [],
+        pinned_by: [],
+      }),
+      skill_delete: () => new Promise((_, no) => (refuse = no)),
+    });
+    const user = userEvent.setup();
+    renderStudio();
+
+    await openSkill("skill-deploy", user);
+    await chooseMore("deploy", /^Delete/, user);
+    const dialog = await screen.findByRole("dialog", { name: "Delete deploy?" });
+    // The dialog has placed the keyboard on one of its answers; the person moves to Delete and
+    // presses Return, which a danger act takes only from its own button.
+    await waitFor(() =>
+      expect(within(dialog).getAllByRole("button")).toContain(document.activeElement),
+    );
+    act(() => within(dialog).getByRole("button", { name: "Delete" }).focus());
+    await user.keyboard("{Enter}");
+    const deleting = await within(dialog).findByRole("button", { name: "Deleting…" });
+    expect(deleting).toHaveAttribute("aria-disabled", "true");
+    expect(deleting).toHaveAttribute("aria-busy", "true");
+    expect(deleting).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(asked.filter((one) => one.cmd === "skill_delete")).toHaveLength(1);
+
+    act(() => refuse("the skill is held by another change"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      "the skill is held by another change",
+    );
+    expect(within(dialog).getByRole("button", { name: "Delete" })).toHaveFocus();
+  });
+
   it("changes a project skill's grant beside the list", async () => {
     const asked = core([deploy], null);
     const user = userEvent.setup();
@@ -530,6 +570,29 @@ describe("the Skill studio's changes", () => {
     renderStudio();
     await openSkill("skill-deploy");
     expect(screen.queryByRole("switch", { name: /^Pin deploy/ })).toBeNull();
+  });
+
+  it("shows a persona's change at work on the button pressed, and keeps the others off (#10789)", async () => {
+    let done: (it: unknown) => void = () => undefined;
+    const held = () =>
+      new Promise((settle) => {
+        done = settle;
+      });
+    const asked = core([deploy], null, { persona_skill: held });
+    const user = userEvent.setup();
+    renderStudio(asPersona("reviewer"));
+    await openSkill("skill-deploy", user);
+    const add = await screen.findByRole("button", { name: /^Add .* to reviewer$/ });
+    await user.click(add);
+    await waitFor(() => expect(add.querySelector(".spinning")).not.toBeNull());
+    expect(add).toHaveFocus();
+    await user.click(add);
+    expect(asked.filter((one) => one.cmd === "persona_skill")).toHaveLength(1);
+    const more = screen.getByRole("button", { name: "More for deploy" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    expect(more).not.toHaveAttribute("aria-busy");
+    done(null);
+    await waitFor(() => expect(more).not.toHaveAttribute("aria-disabled"));
   });
 
   it("offers no pin on a built-in skill or on a hidden copy (SK-15d)", async () => {

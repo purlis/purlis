@@ -1,0 +1,657 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+name: dev-lane image
+
+run-name: ${{ format('{0}, {1}', github.event_name, github.ref_name) }}
+
+# **purlis's dev-lane image** (#9610): the runner image with the build toolchain a chat that
+# builds code needs (`runner-image/dev.Dockerfile`, docs/runner-image.md's "The dev-lane image"),
+# for linux/amd64 and linux/arm64, in the runner image's own public package under tags of its
+# own: `dev-lane-sha-<commit>`, and `dev-lane`, moved last. It is published as the runner image
+# is (`runner-image.yml`): built once into a file, checked, pushed by digest only into a package
+# the packages API shows public, indexed, signed keyless, attested, and pulled and checked with
+# no sign-in, before anything names it.
+#
+# Three ways in, and what each makes:
+#
+#   called by `release.yml` -> the dev-lane image of the release it publishes: built on that
+#                             release's runner image, `runner`, which `runner-image.yml` checked,
+#                             pushed, signed and checked from outside first, and whose
+#                             provenance is verified here again before anything is built on it.
+#                             Its line comes back as `image`, which the release signs with the
+#                             updater's key as the dev-lane image (`sign-runner-image
+#                             --dev-lane`) and its update manifest names as `devLaneImage`.
+#   a pull request         -> touching this workflow, the Dockerfile or the check: the same
+#                             build and checks, on the runner image `main` names, pushed nowhere.
+#   `workflow_dispatch`    -> the same, for any branch, pushed nowhere.
+#
+# **It never holds a release back.** `release.yml` calls it apart from the runner image, and
+# nothing the desktop or the runner image waits on waits on it: where it fails, the release's
+# manifest names no dev-lane image, says so on the run's summary, and pools stay on the image
+# they have.
+#
+# **Each architecture is built on a runner of its own architecture**, with no emulation. The
+# image jobs hold `packages: write`; only `index`, which signs, and `attest` can mint an OIDC
+# token. No job restores or saves a cache.
+
+on:
+  pull_request:
+    paths:
+      - runner-image/dev.Dockerfile
+      - tools/runner-image-dev-check.sh
+      - .github/workflows/runner-image-dev-lane.yml
+  workflow_call:
+    inputs:
+      # The commit the release builds, and the version it stamps every binary with.
+      sha:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      # The release's runner image, `<image>@sha256:<digest>`, as `runner-image.yml` handed it back.
+      runner:
+        type: string
+        required: true
+    outputs:
+      image:
+        description: The dev-lane image's line, `<image>@sha256:<digest>`, signed and verified.
+        value: ${{ jobs.index.outputs.image }}
+  workflow_dispatch:
+
+# One publish at a time for each ref the release runs on, never cancelled once started; a run that
+# publishes nothing is grouped by its ref apart from them. A pull request's run is superseded by
+# its next push.
+concurrency:
+  group: runner-image-dev-lane-${{ inputs.version && format('release-{0}', github.ref) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+env:
+  # The runner image's own package (#4498): public, and checked public before each push.
+  IMAGE: ghcr.io/${{ github.repository_owner }}/purlis-runner
+
+jobs:
+  plan:
+    name: what this run makes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      sha: ${{ steps.plan.outputs.sha }}
+      runner: ${{ steps.plan.outputs.runner }}
+      runner-ref: ${{ steps.plan.outputs.runner-ref }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          CALLED_SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          RUNNER: ${{ inputs.runner }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # A release's call is the one way in that publishes, on the runner image it built, which
+          # `runner-image.yml` signed as itself on the ref it releases. Any other run builds on
+          # the image `main` names, which a release from `main` signed.
+          if [ -n "$VERSION" ]; then
+            publish=true; sha=$CALLED_SHA; runner=$RUNNER; runner_ref=$GITHUB_REF
+          else
+            case "$EVENT" in
+              pull_request) publish=false; sha=$PR_SHA ;;
+              *) publish=false; sha=$GITHUB_SHA ;;
+            esac
+            digest=$(docker buildx imagetools inspect "$IMAGE:main" --format '{{json .Manifest}}' | jq -r .digest)
+            runner="$IMAGE@$digest"; runner_ref=refs/heads/main
+          fi
+          [[ "$runner" =~ ^"$IMAGE"@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::the runner image to build on is '$runner', not $IMAGE by digest"; exit 1; }
+          {
+            echo "publish=$publish"
+            echo "sha=$sha"
+            echo "runner=$runner"
+            echo "runner-ref=$runner_ref"
+          } >> "$GITHUB_OUTPUT"
+          echo "Dev-lane image of \`$sha\`, on \`$runner\`: $([ "$publish" = true ] && echo 'built, checked, pushed and signed' || echo 'built and checked, pushed nowhere')." >> "$GITHUB_STEP_SUMMARY"
+
+  image:
+    name: image (${{ matrix.arch }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # The dev-lane layer on a pulled runner image: its apt packages, Node and the toolchain, then
+    # the contract and the dev check's two small builds.
+    timeout-minutes: 20
+    # `attestations: read` is for checking the runner image's provenance before anything is built
+    # on it.
+    permissions:
+      attestations: read
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      RUNNER: ${{ needs.plan.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # Nothing is built on a runner image whose provenance does not verify as `runner-image.yml`'s,
+      # on the ref it was released from, on a GitHub-hosted runner.
+      - name: The runner image it is built on is purlis's own, released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_REF: ${{ needs.plan.outputs.runner-ref }}
+        run: |
+          gh attestation verify "oci://$RUNNER" --repo "$GITHUB_REPOSITORY" \
+            --cert-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image.yml@$RUNNER_REF" \
+            --deny-self-hosted-runners
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The build context holds only the repository's `rust-toolchain.toml`, which the Dockerfile
+      # installs the toolchain of.
+      - name: The build context
+        run: |
+          mkdir -p "$RUNNER_TEMP/dev-context"
+          cp rust-toolchain.toml "$RUNNER_TEMP/dev-context/"
+      # Built once, into a file, on every run alike (#4512): the checks below run on the image
+      # loaded from it, and a publishing run pushes this same file after they pass.
+      - name: Build the dev-lane image into a file
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ runner.temp }}/dev-context
+          file: runner-image/dev.Dockerfile
+          build-args: RUNNER=${{ env.RUNNER }}
+          platforms: linux/${{ matrix.arch }}
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SHA }}
+            org.opencontainers.image.title=purlis dev-lane runner
+            org.opencontainers.image.description=purlis serve, with the toolchain to build code
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.base.name=${{ env.RUNNER }}
+          outputs: type=docker,name=purlis-runner-dev:candidate,dest=${{ runner.temp }}/candidate.tar
+      - name: Why the build failed
+        if: failure() && steps.build.outcome == 'failure'
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/build.log"
+          docker buildx history logs > "$log" 2>&1 || : > "$log"
+          node tools/fixture-images.mjs cause "$log" \
+            || echo "::error title=The dev-lane image did not build::docker build of runner-image/dev.Dockerfile failed; its log is in the step before"
+      # The file's one manifest names the image by its digest; the image loaded has to be that
+      # manifest's (its config's digest, or the manifest's own on a containerd image store).
+      - name: Load the file, and name its digest
+        id: candidate
+        run: |
+          set -euo pipefail
+          digest=$(tar -xOf "$RUNNER_TEMP/candidate.tar" index.json \
+            | jq -r '.manifests | if length == 1 then .[0].digest else error("the file holds \(length) manifests") end')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::the file's manifest is '$digest'"; exit 1; }
+          config=$(tar -xOf "$RUNNER_TEMP/candidate.tar" "blobs/sha256/${digest#sha256:}" | jq -r .config.digest)
+          docker load --input "$RUNNER_TEMP/candidate.tar"
+          id=$(docker image inspect --format '{{.Id}}' purlis-runner-dev:candidate)
+          if [ "$id" != "$digest" ] && [ "$id" != "$config" ]; then
+            echo "::error::the image loaded is $id, not the file's $digest (config $config)"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # It is still a runner image, so it keeps the contract, and as a Docker pool runs it, it
+      # builds.
+      - name: The dev-lane image keeps the contract
+        run: node tools/runner-image-contract.mjs --carries gh,glab purlis-runner-dev:candidate
+      - name: A dev-lane runner builds as a Docker pool runs it
+        run: tools/runner-image-dev-check.sh purlis-runner-dev:candidate
+      - name: The image's size, layer by layer
+        run: docker history --format '{{.Size}}  {{.CreatedBy}}' purlis-runner-dev:candidate | cut -c1-120
+
+      - name: Sign in to the registry
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # No image is pushed into a package that is not public (#4498).
+      - name: The package is public before the image is pushed
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/image-registry.mjs visibility
+      # Pushed only now, after every check above passed, by digest only: untagged until `index`.
+      - name: Push the checked file by its digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+        run: skopeo copy --preserve-digests "oci-archive:$RUNNER_TEMP/candidate.tar" "docker://$IMAGE@$DIGEST"
+      - name: The checked file copies by its digest unchanged
+        if: env.PUBLISH != 'true'
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          skopeo copy --preserve-digests "oci-archive:$RUNNER_TEMP/candidate.tar" "dir:$RUNNER_TEMP/copied"
+          copied="sha256:$(sha256sum "$RUNNER_TEMP/copied/manifest.json" | cut -d' ' -f1)"
+          if [ "$copied" != "$DIGEST" ]; then
+            echo "::error::the copy's manifest is $copied, not $DIGEST"
+            exit 1
+          fi
+
+      - name: Record this architecture's digest
+        if: env.PUBLISH == 'true'
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "$DIGEST" > "$RUNNER_TEMP/digests/${{ matrix.arch }}"
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-lane-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+
+  # The multi-architecture image: both digests under one index, tagged, signed and recorded.
+  index:
+    name: index, sign and record
+    needs: [plan, image]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-digest-amd64
+          path: ${{ runner.temp }}/digests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-digest-arm64
+          path: ${{ runner.temp }}/digests
+      - name: Each architecture's digest is a sha256 digest
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            [[ "$(cat "$RUNNER_TEMP/digests/$arch")" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::digests/$arch holds no sha256 digest"; exit 1; }
+          done
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: The images are public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          state=$(node tools/image-registry.mjs visibility)
+          if [ "$state" != public ]; then
+            echo "::error::the package is $state, not public"
+            exit 1
+          fi
+          node tools/image-registry.mjs anonymous \
+            "$(cat "$RUNNER_TEMP/digests/amd64")" "$(cat "$RUNNER_TEMP/digests/arm64")"
+
+      # Tagged `dev-lane-sha-<commit>` only: `dev-lane` moves last, in `tag-dev-lane`.
+      - name: One index for both architectures, tagged dev-lane-sha-<commit>
+        id: index
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag "$IMAGE:dev-lane-sha-$SHA" \
+            "$IMAGE@$(cat "$RUNNER_TEMP/digests/amd64")" \
+            "$IMAGE@$(cat "$RUNNER_TEMP/digests/arm64")"
+          digest=$(docker buildx imagetools inspect "$IMAGE:dev-lane-sha-$SHA" --format '{{json .Manifest}}' | jq -r .digest)
+          platforms=$(docker buildx imagetools inspect "$IMAGE@$digest" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort | join(" ")')
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::the index holds $platforms"
+            exit 1
+          fi
+          children=$(docker buildx imagetools inspect "$IMAGE@$digest" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[].digest] | sort | join(" ")')
+          checked=$(printf '%s\n' "$(cat "$RUNNER_TEMP/digests/amd64")" "$(cat "$RUNNER_TEMP/digests/arm64")" | sort | paste -sd' ' -)
+          if [ "$children" != "$checked" ]; then
+            echo "::error::the index holds $children, not the images checked, $checked"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+
+      # Keyless, as this workflow: the certificate names it, not `runner-image.yml`.
+      - name: Sign by digest
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: cosign sign --yes --recursive "$IMAGE@$DIGEST"
+      - name: The signature verifies as this workflow's on the ref it releases
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+          RELEASED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          cosign verify "$IMAGE@$DIGEST" \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-dev-lane.yml@$RELEASED_REF" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            > /dev/null
+
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+          RUNNER: ${{ needs.plan.outputs.runner }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/record"
+          echo "$IMAGE@$DIGEST" > "$RUNNER_TEMP/record/dev-lane-image.txt"
+          {
+            echo "### Dev-lane image"
+            echo
+            echo "\`$IMAGE@$DIGEST\`"
+            echo
+            echo "Commit \`$SHA\`, on \`$RUNNER\`, tagged \`dev-lane-sha-$SHA\`, linux/amd64 and linux/arm64, signed and verified."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-lane-image
+          path: ${{ runner.temp }}/record/dev-lane-image.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  # An SBOM of each architecture's image, read from the pushed bytes, as `runner-image.yml`'s.
+  sbom:
+    name: SBOM of each architecture's image
+    needs: [plan, image]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-digest-amd64
+          path: ${{ runner.temp }}/digests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-digest-arm64
+          path: ${{ runner.temp }}/digests
+      - name: Each architecture's digest is a sha256 digest
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            [[ "$(cat "$RUNNER_TEMP/digests/$arch")" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::digests/$arch holds no sha256 digest"; exit 1; }
+          done
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The same two lines as `release.yml`'s and `runner-image.yml`'s `sbom`: moving to a new
+      # syft is all of them.
+      - name: syft, at one version and checksum, reads each architecture's image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYFT_VERSION: 1.52.0
+          SYFT_SHA256: caeedb81fb0491615f1ebd1761e4145d41ee86dd2cc7bf80669f9f5ad9d6133d
+        run: |
+          set -euo pipefail
+          for try in 1 2 3 4; do
+            gh release download "v${SYFT_VERSION}" --repo anchore/syft --pattern "syft_${SYFT_VERSION}_linux_amd64.tar.gz" --output "$RUNNER_TEMP/syft.tar.gz" --clobber && break
+            [ "$try" = 4 ] && exit 1
+            echo "::warning::try $try of 4 to fetch syft_${SYFT_VERSION}_linux_amd64.tar.gz failed"; sleep $((try * 15))
+          done
+          echo "$SYFT_SHA256  $RUNNER_TEMP/syft.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
+          "$RUNNER_TEMP/syft" version
+          mkdir -p out
+          "$RUNNER_TEMP/syft" scan "registry:$IMAGE@$(cat "$RUNNER_TEMP/digests/amd64")" -o "cyclonedx-json=out/purlis-runner-dev-lane-amd64.cdx.json"
+          "$RUNNER_TEMP/syft" scan "registry:$IMAGE@$(cat "$RUNNER_TEMP/digests/arm64")" -o "cyclonedx-json=out/purlis-runner-dev-lane-arm64.cdx.json"
+      # The runner image's components, and the packages the dev-lane layer adds by name.
+      - name: Each SBOM names the purlis binary and the image's packages
+        env:
+          REQUIRED_PURLS: pkg:cargo/purlis-cli@ pkg:deb/ pkg:deb/ubuntu/gh@ pkg:deb/ubuntu/glab@ pkg:deb/ubuntu/build-essential@ pkg:deb/ubuntu/curl@
+        run: |
+          set -euo pipefail
+          for sbom in out/*.cdx.json; do
+            purls=$(jq -r '.components[]?.purl // empty' "$sbom")
+            for want in $REQUIRED_PURLS; do
+              grep -q "^$want" <<<"$purls" \
+                || { echo "::error::$sbom has no $want component"; exit 1; }
+            done
+            echo "$sbom: $(grep -c '^pkg:cargo/' <<<"$purls") crates, $(grep -c '^pkg:deb/' <<<"$purls") packages"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dev-lane-image-sbom
+          path: out/
+          if-no-files-found: error
+          retention-days: 90
+
+  # Build provenance on the index and each architecture's SBOM on its image, pushed beside the
+  # image and verified here, as `runner-image.yml`'s `attest` does.
+  attest:
+    name: provenance and SBOM, attested and verified
+    needs: [plan, index, sbom]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-digest-amd64
+          path: ${{ runner.temp }}/digests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-digest-arm64
+          path: ${{ runner.temp }}/digests
+      - name: Each architecture's digest is a sha256 digest
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            [[ "$(cat "$RUNNER_TEMP/digests/$arch")" =~ ^sha256:[0-9a-f]{64}$ ]] \
+              || { echo "::error::digests/$arch holds no sha256 digest"; exit 1; }
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dev-lane-image-sbom
+          path: ${{ runner.temp }}/sbom
+      - name: The digests attested
+        id: digests
+        env:
+          LINE: ${{ needs.index.outputs.image }}
+        run: |
+          set -euo pipefail
+          [[ "$LINE" =~ ^"$IMAGE"@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::index handed back '$LINE'"; exit 1; }
+          {
+            echo "index=${LINE#*@}"
+            echo "amd64=$(cat "$RUNNER_TEMP/digests/amd64")"
+            echo "arm64=$(cat "$RUNNER_TEMP/digests/arm64")"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.digests.outputs.index }}
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.digests.outputs.amd64 }}
+          predicate-type: https://cyclonedx.org/bom
+          predicate-path: ${{ runner.temp }}/sbom/purlis-runner-dev-lane-amd64.cdx.json
+          push-to-registry: true
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.digests.outputs.arm64 }}
+          predicate-type: https://cyclonedx.org/bom
+          predicate-path: ${{ runner.temp }}/sbom/purlis-runner-dev-lane-arm64.cdx.json
+          push-to-registry: true
+      - name: The provenance and each SBOM verify against this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INDEX: ${{ steps.digests.outputs.index }}
+          AMD64: ${{ steps.digests.outputs.amd64 }}
+          ARM64: ${{ steps.digests.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          pinned=(--repo "$GITHUB_REPOSITORY"
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/runner-image-dev-lane.yml"
+            --signer-digest "$GITHUB_WORKFLOW_SHA"
+            --source-digest "$SHA"
+            --deny-self-hosted-runners)
+          gh attestation verify "oci://$IMAGE@$INDEX" "${pinned[@]}"
+          for digest in "$AMD64" "$ARM64"; do
+            gh attestation verify "oci://$IMAGE@$digest" "${pinned[@]}" --predicate-type https://cyclonedx.org/bom
+          done
+          {
+            echo "### Dev-lane image attestations"
+            echo
+            echo "Build provenance on \`$IMAGE@$INDEX\`; an SBOM on each architecture's image. Verified."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # What someone outside does, done here: no registry login and no permission on the package.
+  outside:
+    name: pulled and checked with no sign-in
+    needs: [plan, index, attest]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      attestations: read
+      contents: read
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Both architectures pull and the signature verifies, with no token
+        env:
+          LINE: ${{ needs.index.outputs.image }}
+          RELEASED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          index=$(docker buildx imagetools inspect "$LINE" --format '{{json .Manifest}}')
+          for platform in linux/amd64 linux/arm64; do
+            digest=$(jq -r --arg platform "$platform" \
+              '[.manifests[] | select("\(.platform.os)/\(.platform.architecture)" == $platform) | .digest]
+                | if length == 1 then .[0] else error("the index holds \(length) images for \($platform)") end' \
+              <<< "$index")
+            docker pull --platform "$platform" "${LINE%@*}@$digest"
+          done
+          cosign verify "$LINE" \
+            --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-dev-lane.yml@$RELEASED_REF" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            > /dev/null
+      - name: The provenance verifies, for this workflow on the ref it releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINE: ${{ needs.index.outputs.image }}
+          RELEASED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$LINE" \
+            --repo "$GITHUB_REPOSITORY" \
+            --cert-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/runner-image-dev-lane.yml@$RELEASED_REF" \
+            --deny-self-hosted-runners
+
+  # **`dev-lane`, moved last**, only once `outside` checked the index, and only forward, by the
+  # dev-lane image's own `dev-lane-sha-<commit>` tags (`tools/image-registry.mjs order SHA
+  # dev-lane`), as `main` moves for the runner image.
+  tag-dev-lane:
+    name: dev-lane, moved last
+    needs: [plan, index, outside]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SHA: ${{ needs.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: dev-lane moves to the checked index, when that moves it forward
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINE: ${{ needs.index.outputs.image }}
+        run: |
+          set -euo pipefail
+          [[ "$LINE" =~ ^"$IMAGE"@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::index handed back '$LINE'"; exit 1; }
+          order=$(node tools/image-registry.mjs order "$SHA" dev-lane)
+          echo "$order"
+          case "$order" in
+            dev-lane:*) ;;
+            sha-only:*) echo "::notice::dev-lane is not moved: ${order#sha-only: }"; exit 0 ;;
+            *) echo "::error::tools/image-registry.mjs answered neither dev-lane nor sha-only: $order"; exit 1 ;;
+          esac
+          docker buildx imagetools create --tag "$IMAGE:dev-lane" "$LINE"
+          tagged=$(docker buildx imagetools inspect "$IMAGE:dev-lane" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ "$tagged" != "${LINE#*@}" ]; then
+            echo "::error::dev-lane names $tagged, not ${LINE#*@}"
+            exit 1
+          fi
+          echo "\`dev-lane\` names \`$LINE\`." >> "$GITHUB_STEP_SUMMARY"

@@ -62,8 +62,9 @@ pub fn run(name: &str, args: &[String]) -> ExitCode {
     if name == PRE_COMMIT && scan.stages_what_a_chat_runs_under {
         eprint!("{}", diffscan::RUNS_UNDER_REFUSAL);
         tell_the_app(format!(
-            "commit refused in {}: it stages a change to the project's [sandbox], [chat_env] \
-             or [dispatch] that the file in the working tree does not hold",
+            "commit refused in {}: it stages a change to the project's [sandbox], [chat_env], \
+             [dispatch], [policy] or [merge_lineage] that the file in the working tree does not \
+             hold",
             named(&repo)
         ));
         return ExitCode::FAILURE;

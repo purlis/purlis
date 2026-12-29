@@ -42,6 +42,7 @@ use std::path::Path;
 use purlis_session_protocol::hostlink::Pinned;
 
 use crate::dockerpool::{Docker, Gone, Missing, Runner};
+use crate::profilestore::sign_in::Standing;
 use crate::runners::{self, Kept, Pool, Refused, Removed, Unpair};
 
 /// **Adds `pool` on this machine**, with `docker`: records it, makes and checks its runner,
@@ -76,6 +77,7 @@ fn add_with(
     draw: &runners::Draw<'_>,
 ) -> Result<Kept, Refused> {
     // Held across the whole add, so a removal of this pool, or another add of it, waits.
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     // Named after the pool, unless a runner left behind on another engine has that name
     // (#8473): read under the lock, which a removal that leaves one behind writes under.
@@ -536,8 +538,9 @@ pub fn keep_chat_on_pool(
                     // Only a Docker pool's runners drain, one at a time.
                     runner: match runner {
                         runners::Reached::Docker(kept) => Some(kept.name().to_owned()),
-                        runners::Reached::Cluster(..) => None,
+                        runners::Reached::Cluster(..) | runners::Reached::Host(..) => None,
                     },
+                    rest: Default::default(),
                 },
             );
         }
@@ -565,6 +568,7 @@ pub fn keep_chat_found_on_pool(
                     pool: pool.to_owned(),
                     workspace: workspace.to_owned(),
                     runner: None,
+                    rest: Default::default(),
                 },
             );
         }
@@ -1016,13 +1020,32 @@ pub fn pools_run_on(
 /// `desktop` and kept as the pool's runner, and every runner of the pool before it is kept
 /// draining ([`runners::succeed_locked`]). Nothing of the old runner's home is carried to it
 /// while the old runner has chats (#4055, ruled 2026-10-30): a new chat on it asks to sign in
-/// there, and the old runner's sign-ins follow once it drains ([`drain`]). The runner kept, or
-/// `None` where the pool is of `image` already.
+/// there, and the old runner's sign-ins follow once it drains ([`drain`]). Until then the new
+/// runner names the profiles to sign in again on it ([`runners::sign_ins_wanted`], #10174). The
+/// runner kept, or `None` where the pool is of `image` already.
 ///
 /// Refused, with nothing changed, for a pool of a team's own image, which is never moved, and
 /// for an `image` that is not purlis's own. What fails takes back the runner this made; the
 /// pool and its runner stay as they were.
+///
+/// `image` is the runner image, so a pool that builds code is refused ([`follow_as`]).
 pub fn follow(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    let kind = crate::runnerimage::Kind::Runner;
+    follow_as(kind, config_root, docker, name, image, desktop)
+}
+
+/// [`follow`], to the image of `kind`, `image` (#9610). **Refused where the pool is not of `kind`
+/// once this has the lock** (#10241): the caller chose `image` by the kind it read earlier, and the
+/// person may have changed the pool's kind since. Moved all the same, a pool said to build code
+/// would start its chats on the image with no tools.
+pub fn follow_as(
+    kind: crate::runnerimage::Kind,
     config_root: &Path,
     docker: &Docker,
     name: &str,
@@ -1033,31 +1056,212 @@ pub fn follow(
         config_root,
         docker,
         name,
-        image,
+        To::Same(kind, image),
         desktop,
         &crate::dockerpool::remade_name,
+        &|kept: &Kept, profile: &str| stands_on(docker, kept, profile),
     )
 }
 
-/// [`follow`], a name for the new runner drawn by `draw` where its own is taken
-/// ([`runners::name_for_a_new_runner`]).
-fn follow_with(
+/// **Moves the pool `name` to `image` after an update, only where its runner needs it** (#10066,
+/// the person's ruling of 2026-12-20): a runner whose image says this build's runner contract
+/// ([`crate::runnerimage::contract`]) speaks this desktop's protocols and does what it asks, so
+/// it is kept, with its home and the sign-ins in it, and `None` is answered. One whose image says
+/// another contract, or none, is moved as [`follow`] moves it. The person's own press moves a
+/// pool whatever its runner says ([`follow`]).
+pub fn follow_when_needed(
     config_root: &Path,
     docker: &Docker,
     name: &str,
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
-    draw: &runners::Draw<'_>,
 ) -> Result<Option<Kept>, Refused> {
+    let kind = crate::runnerimage::Kind::Runner;
+    follow_when_needed_as(kind, config_root, docker, name, image, desktop)
+}
+
+/// [`follow_when_needed`], to the image of `kind`, `image`, as [`follow_as`] moves a pool.
+pub fn follow_when_needed_as(
+    kind: crate::runnerimage::Kind,
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
+    let keeps = runners::pools(config_root)?
+        .into_iter()
+        .find(|pool| pool.name() == name)
+        .is_some_and(|pool| {
+            pool.image().is_purlis_own()
+                && docker
+                    .runner_contract(pool.image())
+                    .ok()
+                    .flatten()
+                    .is_some_and(|said| said == crate::runnerimage::contract())
+        });
+    if keeps {
+        return Ok(None);
+    }
+    follow_as(kind, config_root, docker, name, image, desktop)
+}
+
+/// **Moves the pool `name` to the image of `kind`, `image`, as the person changed it** (#9610):
+/// a runner of `image` is made beside the pool's as [`follow`] makes one, whatever the old
+/// runner's contract says, since the two kinds keep the same one; the old runner drains as it does
+/// after an update. The pool says it is of `kind` in the same write that keeps the new runner
+/// ([`runners::succeed_as_locked`]), so a change that fails leaves the pool as it was, and nothing
+/// reads the new image with the old kind (#10241). The runner kept, or `None` where the pool is of
+/// `image` already.
+///
+/// **`image` may be a team's own, and so may the one the pool leaves** (#10265): the person chose
+/// it, where an update never does. The caller has held a team's to the runner contract first
+/// ([`Docker::contract_problems`]), which pulls it and can take minutes the pools' lock must not.
+pub fn change_kind(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    kind: crate::runnerimage::Kind,
+    image: &crate::dockerpool::Image,
+    desktop: &Pinned,
+) -> Result<Option<Kept>, Refused> {
+    follow_with(
+        config_root,
+        docker,
+        name,
+        To::Changed(kind, image),
+        desktop,
+        &crate::dockerpool::remade_name,
+        &|kept: &Kept, profile: &str| stands_on(docker, kept, profile),
+    )
+}
+
+/// Where a profile stands on a runner, as its own harness says, fetching nothing there; `None`
+/// where the runner keeps none of that name.
+type Stands<'a> = dyn Fn(&Kept, &str) -> Result<Option<Standing>, String> + 'a;
+
+/// [`Stands`], asked of the runner `kept` over `docker`.
+fn stands_on(docker: &Docker, kept: &Kept, profile: &str) -> Result<Option<Standing>, String> {
+    let engine = match docker.forwarded() {
+        Some(socket) => socket.to_path_buf(),
+        None => Docker::engine_on_this_machine()?,
+    };
+    docker.standing_as_installed(&kept.made, &engine, profile)
+}
+
+/// **The profiles signed in on pool `pool`'s runner, read before another takes its place**
+/// (#10174): names alone, for the new runner to name as the ones to sign in again. Each profile
+/// chosen for the pool is asked, or, where none was, each of this machine's. One the runner itself
+/// still named is among them. A runner that cannot say, as a suspended one cannot, is asked no
+/// further, and each profile chosen for its pool is named: one may be signed in there, and none
+/// is on the new runner.
+fn signed_in_before(config_root: &Path, pool: &Pool, stands: &Stands<'_>) -> Vec<String> {
+    let Ok(old) = runners::runner_for(config_root, pool.name()) else {
+        return Vec::new();
+    };
+    let chosen = pool.profiles().unwrap_or_default();
+    let asked: Vec<String> = match pool.profiles() {
+        Some(chosen) => chosen.to_vec(),
+        None => crate::profilestore::list(config_root)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|profile| profile.name)
+            .collect(),
+    };
+    let mut wanted = old.sign_in_again.clone();
+    for profile in asked {
+        if wanted.contains(&profile) || old.signed_out.contains(&profile) {
+            continue;
+        }
+        match stands(&old, &profile) {
+            Ok(Some(Standing::SignedIn)) => wanted.push(profile),
+            // One it cannot tell of may be signed in there, as on a runner too old to be asked so.
+            Ok(Some(Standing::CannotTell | Standing::Fetching)) if chosen.contains(&profile) => {
+                wanted.push(profile);
+            }
+            Ok(_) => {}
+            Err(why) => {
+                tracing::warn!(
+                    "purlis: runner {} did not say which profiles are signed in there: {why}",
+                    old.name()
+                );
+                for name in chosen {
+                    if !wanted.contains(name) && !old.signed_out.contains(name) {
+                        wanted.push(name.clone());
+                    }
+                }
+                break;
+            }
+        }
+    }
+    wanted
+}
+
+/// **`kept`, a runner that took another's place, names `profiles` as the ones to sign in again**
+/// (#10174). What cannot be kept is said in the log and costs no runner.
+fn noted_sign_ins(
+    config_root: &Path,
+    mut kept: Kept,
+    profiles: Vec<String>,
+    locked: &runners::Locked,
+) -> Kept {
+    if profiles.is_empty() {
+        return kept;
+    }
+    match runners::note_sign_ins_wanted(config_root, kept.name(), profiles.clone(), locked) {
+        Ok(()) => kept.sign_in_again = profiles,
+        Err(why) => tracing::warn!(
+            "purlis: which profiles to sign in again on runner {} is not kept: {why}",
+            kept.name()
+        ),
+    }
+    kept
+}
+
+/// What [`follow_with`] moves a pool to.
+#[derive(Clone, Copy)]
+enum To<'a> {
+    /// A newer image of the kind the pool is of already, which it has to be of still.
+    Same(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
+    /// The image of this kind, whichever the pool is of: the pool is of it from then on.
+    Changed(crate::runnerimage::Kind, &'a crate::dockerpool::Image),
+}
+
+/// [`follow_as`] or [`change_kind`], as `to` says, a name for the new runner drawn by `draw` where
+/// its own is taken ([`runners::name_for_a_new_runner`]), and `stands` asked where each profile
+/// stands on the old one.
+fn follow_with(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    to: To<'_>,
+    desktop: &Pinned,
+    draw: &runners::Draw<'_>,
+    stands: &Stands<'_>,
+) -> Result<Option<Kept>, Refused> {
+    let (To::Same(kind, image) | To::Changed(kind, image)) = to;
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
         .find(|pool| pool.name() == name)
         .ok_or_else(|| Refused::Other(format!("no pool named {name} is on this machine")))?;
+    if matches!(to, To::Same(..)) && pool.image_kind() != kind {
+        let now = match pool.image_kind() {
+            crate::runnerimage::Kind::Runner => "runs chats and no longer builds code",
+            crate::runnerimage::Kind::DevLane => "builds code",
+        };
+        return Err(Refused::Other(format!(
+            "pool {name} {now}, so purlis did not move it to the {}",
+            kind.said()
+        )));
+    }
     if pool.image() == image {
+        runners::set_pool_image_kind_locked(config_root, name, kind, &locked)?;
         return Ok(None);
     }
-    if !pool.image().is_purlis_own() || !image.is_purlis_own() {
+    if matches!(to, To::Same(..)) && !(pool.image().is_purlis_own() && image.is_purlis_own()) {
         return Err(Refused::Other(format!(
             "pool {name} runs {}, which is not purlis's own runner image, so purlis does not \
              move it to another",
@@ -1082,6 +1286,7 @@ fn follow_with(
         Some(&desktop.device),
         &locked,
     )?;
+    let signed_in = signed_in_before(config_root, &pool, stands);
     let before = before_a_drain(config_root, docker, name);
     let made = docker
         .declared(image)
@@ -1098,9 +1303,18 @@ fn follow_with(
         .pair(&made, desktop)
         .map_err(|why| Refused::Other(why.0))
         .and_then(|answered| {
-            runners::succeed_locked(config_root, name, &made, &answered, desktop, &locked)
+            runners::succeed_as_locked(
+                Some(kind),
+                config_root,
+                name,
+                &made,
+                &answered,
+                desktop,
+                &locked,
+            )
         })
         .map(|kept| noted_where_made(config_root, docker, kept, &locked))
+        .map(|kept| noted_sign_ins(config_root, kept, signed_in, &locked))
         .inspect(|_| note_drains_began(config_root, &before, &locked));
     match kept {
         Ok(kept) => Ok(Some(kept)),
@@ -1140,6 +1354,7 @@ fn replace_as(
     next: &str,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     if runners::changes_waiting(config_root, name)?.is_empty() {
         return Ok(None);
@@ -1150,6 +1365,9 @@ fn replace_as(
         .ok_or_else(|| Refused::Other(format!("no pool named {name} is on this machine")))?;
     on_its_engine(docker, &runners::runner_for(config_root, name)?)?;
     clear_leftovers_locked(config_root, docker, next, Some(&desktop.device), &locked)?;
+    let signed_in = signed_in_before(config_root, &pool, &|kept: &Kept, profile: &str| {
+        stands_on(docker, kept, profile)
+    });
     let before = before_a_drain(config_root, docker, name);
     let made = docker
         .declared(pool.image())
@@ -1169,6 +1387,7 @@ fn replace_as(
             runners::succeed_locked(config_root, name, &made, &answered, desktop, &locked)
         })
         .map(|kept| noted_where_made(config_root, docker, kept, &locked))
+        .map(|kept| noted_sign_ins(config_root, kept, signed_in, &locked))
         // One already stopped goes as after an update: kept where its home holds a conversation
         // (#4633, ruled 2026-11-02).
         .inspect(|_| note_drains_began(config_root, &before, &locked));
@@ -1353,6 +1572,7 @@ fn make_again_as(
     again: &str,
     desktop: &Pinned,
 ) -> Result<MadeAgain, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -1400,13 +1620,23 @@ fn make_again_as(
         .map_err(|why| Refused::Other(own_time_said(&pool, why.0)))?;
     let sign_ins_kept =
         gone.home_kept && carried_from_its_own_home(config_root, docker, &old, &made, name);
+    // What was not carried is named, as after an update (#10174): the gone runner cannot be asked.
+    let mut unsigned = old.sign_in_again.clone();
+    if !sign_ins_kept {
+        for profile in pool.profiles().unwrap_or_default() {
+            if !unsigned.contains(profile) && !old.signed_out.contains(profile) {
+                unsigned.push(profile.clone());
+            }
+        }
+    }
     let kept = docker
         .pair(&made, desktop)
         .map_err(|why| Refused::Other(why.0))
         .and_then(|answered| {
             runners::succeed_locked(config_root, name, &made, &answered, desktop, &locked)
         })
-        .map(|kept| noted_where_made(config_root, docker, kept, &locked));
+        .map(|kept| noted_where_made(config_root, docker, kept, &locked))
+        .map(|kept| noted_sign_ins(config_root, kept, unsigned, &locked));
     let kept = match kept {
         Ok(kept) => kept,
         Err(why) => {
@@ -1701,6 +1931,42 @@ pub fn hold(config_root: &Path, name: &str) -> Result<(), Refused> {
     runners::note_locked(config_root, name, |kept| kept.held = true, &locked)
 }
 
+/// **Notes the stopped draining runner `name` as read before a look wakes it** (#10093, ruled
+/// 2026-12-21): its home was read and holds no chat's conversation
+/// ([`held_for_its_conversations`]), so nothing its stop ended is left to keep, and the look wakes
+/// it to check it as a running one. Its last stop, as Docker says now, is taken as one from before
+/// its drain, so once it runs a look asks it ([`DrainLook::Ask`]), and a stop after this holds it
+/// again. Refused where it is held, drains no more, runs, or Docker says no time it stopped: then
+/// it is not woken.
+pub fn note_before_its_wake(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<(), Refused> {
+    let locked = runners::lock(config_root);
+    let kept = runners::named(config_root, name)?
+        .filter(|kept| kept.draining && !kept.held)
+        .ok_or_else(|| {
+            Refused::Other(format!(
+                "no runner {name} drains unheld on this machine, so it is not woken"
+            ))
+        })?;
+    let ran = docker
+        .ran(&kept.made)
+        .map_err(|why| Refused::Other(why.0))?;
+    let Some(finished) = ran.finished.filter(|_| !ran.running) else {
+        return Err(Refused::Other(format!(
+            "runner {name} is not stopped as Docker says, so it is not woken"
+        )));
+    };
+    runners::note_locked(
+        config_root,
+        name,
+        |kept| kept.last_stop = Some(finished),
+        &locked,
+    )
+}
+
 /// What a look makes of a draining runner's container ([`drain_look`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrainLook {
@@ -1709,15 +1975,16 @@ pub enum DrainLook {
     /// Its removal began once no chat was left: it goes without being woken.
     NoChat,
     /// **It had stopped before its drain began and starts none since**, so no chat runs on it:
-    /// it is not woken, and is held where its home holds a conversation a stop before ended
-    /// ([`held_for_its_conversations`], #4633). Otherwise it stays unchecked for work a fetch
-    /// does not bring until it runs again or the person lets it go (ADR 0089, amended 2026-11-07).
+    /// it is held where its home holds a conversation a stop before ended
+    /// ([`held_for_its_conversations`], #4633). Otherwise a look wakes it to check it for work a
+    /// fetch does not bring, and drains it (#10093, ADR 0089 amended 2026-12-21).
     StoppedBefore,
-    /// **It stopped during its drain, or it may have**, so it stays with its home until the
-    /// person brings its chats' conversations back ([`bring_back`]) or discards them
-    /// ([`remove_held`]). Asking cannot say otherwise: the chats a stop
-    /// ended are not listed by the host that runs after it, so a runner a link started again
-    /// answers none.
+    /// **It stopped during its drain, or it may have**. Still stopped, its home is read as for
+    /// [`DrainLook::StoppedBefore`]: one that holds a conversation holds it, and one that holds
+    /// none is woken to be checked ([`note_before_its_wake`], #10093). Started again since, it
+    /// stays with its home until the person brings its chats' conversations back
+    /// ([`bring_back`]) or discards them ([`remove_held`]): the chats a stop ended are not
+    /// listed by the host that runs after it, so a runner a link started again answers none.
     Held,
 }
 
@@ -1774,10 +2041,9 @@ pub fn remove_held(
     drain_locked(config_root, docker, name, unpair, true, &locked)
 }
 
-/// **Holds the stopped draining runner `name` where its home holds a chat's conversation**
-/// (#4633, ruled 2026-11-02), before a look removes it: one that stopped before its drain began,
-/// after an update or a Replace, or whose container was removed outside purlis. Whether it is
-/// held now. Its home is read by a container of its pool's runner's image
+/// **Holds the draining runner `name` where its home holds a chat's conversation** (#4633, ruled
+/// 2026-11-02), before a look removes it: one that stopped, one that runs and whose last chat
+/// ended (#10737), or one whose container was removed outside purlis. Whether it is held now. Its home is read by a container of its pool's runner's image
 /// ([`Docker::conversations`]), so it is not started. A home made of its name since its container
 /// went is not its own and holds nothing of it. Refused where the home could not be read, which
 /// says nothing of it: the runner then stays as it is until a look reads it.
@@ -1792,6 +2058,27 @@ pub fn held_for_its_conversations(
     config_root: &Path,
     docker: &Docker,
     name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, true)
+}
+
+/// **Whether the home of the draining runner `name` holds a chat's conversation** (#10184), read
+/// as [`held_for_its_conversations`] reads it, and the runner left as it is: one that also holds
+/// work no fetch brings is not held, since a held runner goes by Bring back, which names no such
+/// work.
+pub fn holds_conversations(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, false)
+}
+
+fn look_in_its_home(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    hold: bool,
 ) -> Result<bool, Refused> {
     let before = runners::named(config_root, name)?
         .filter(|kept| kept.draining)
@@ -1816,40 +2103,327 @@ pub fn held_for_its_conversations(
     }
     let locked = runners::lock(config_root);
     let Some(now) = runners::named(config_root, name)? else {
-        // Removed while it was read: a home the read's mount made again of its name goes too.
-        // Nothing else claims that name: it was a draining runner, never its pool's runner now,
-        // though the pool may share it.
-        if let Err(why) = docker.remove_leftovers_of(
-            name,
-            &runners::desktop_label(config_root),
-            before.made.runner.tag(),
-            before.made.runner.home_volume_kept(),
-        ) {
-            tracing::warn!(
-                "purlis: what a read of runner {name}'s home left was not removed: {why}"
-            );
-        }
+        swept_after_a_mount(config_root, docker, &before);
         // Gone, it holds nothing to keep: the look goes on as for a home with none.
         return Ok(false);
     };
     if !holds? {
         return Ok(false);
     }
-    if now.held {
+    if now.held || !hold {
         return Ok(true);
     }
-    let stands = now == before
-        && runners::runner_for(config_root, before.pool())
-            .ok()
-            .as_ref()
-            == Some(&to);
-    if !stands {
+    if !both_stand(config_root, &before, &now, &to) {
         return Err(Refused::Other(format!(
             "runner {name} changed while its home was read, so it is read again at the next look"
         )));
     }
     runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
     Ok(true)
+}
+
+/// **Whether the older runner `before`, whose row says `now`, and its pool's runner `to` still stand
+/// as they did** when a container that mounted a home of theirs began: the same runners, and the
+/// older one drains, is held and last stopped as it was. What else a row says may change meanwhile,
+/// as a sign-in on the pool changes `sign_in_again`.
+fn both_stand(config_root: &Path, before: &Kept, now: &Kept, to: &Kept) -> bool {
+    let of = |kept: &Kept| (kept.draining, kept.held, kept.last_stop);
+    now.made == before.made
+        && of(now) == of(before)
+        && runners::runner_for(config_root, before.pool())
+            .is_ok_and(|runner| runner.made == to.made)
+}
+
+/// **What a container that mounted the home of `gone` left is removed**, the runner having been
+/// removed meanwhile: a home the mount made again of its name goes too. Nothing else claims that
+/// name: it was a draining runner, never its pool's runner now, though the pool may share it.
+fn swept_after_a_mount(config_root: &Path, docker: &Docker, gone: &Kept) {
+    if let Err(why) = docker.remove_leftovers_of(
+        gone.name(),
+        &runners::desktop_label(config_root),
+        gone.made.runner.tag(),
+        gone.made.runner.home_volume_kept(),
+    ) {
+        tracing::warn!(
+            "purlis: what a read of runner {}'s home left was not removed: {why}",
+            gone.name()
+        );
+    }
+}
+
+/// The newest runner of `kept`'s pool that drains and was made after it, where there is one: the
+/// rows are in the order the runners were made.
+fn newer_draining(config_root: &Path, kept: &Kept) -> Result<Option<String>, Refused> {
+    Ok(runners::draining(config_root)?
+        .iter()
+        .rev()
+        .take_while(|one| one.name() != kept.name())
+        .find(|one| one.pool() == kept.pool())
+        .map(|one| one.name().to_owned()))
+}
+
+/// **Why nothing at all is copied from an older runner's home** (#10753), whoever asks. A carry no
+/// one pressed for also leaves a runner made before the mark ([`made_before_the_mark`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCarry {
+    /// A chat ran on it, or on its pool's runner, without the sandbox, or may have.
+    WithoutTheSandbox,
+    /// The two run as different users.
+    AnotherUser,
+}
+
+/// The rule that keeps `from`'s conversations from `to`, where one does.
+fn no_carry(config_root: &Path, from: &Kept, to: &Kept) -> Option<NoCarry> {
+    if [&from.made, &to.made]
+        .iter()
+        .any(|made| crate::runnertaint::ran_unsandboxed(config_root, &made.container))
+    {
+        return Some(NoCarry::WithoutTheSandbox);
+    }
+    (from.made.runner.user() != to.made.runner.user()).then_some(NoCarry::AnotherUser)
+}
+
+/// **What became of an older runner's conversations** ([`carry_conversations`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Carry {
+    /// All `found` files of them are in the pool's runner's home, or its home holds none (`0`):
+    /// the runner is not held for them.
+    All { found: u32 },
+    /// Some are only in its home.
+    Kept(NotCarried),
+    /// Not tried now, and why: an earlier try left some or failed, and the next waits.
+    Waits(String),
+}
+
+/// **What keeps an older runner's conversations where they are** (#10753).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotCarried {
+    /// The rule that kept all of them, where one did.
+    pub rule: Option<NoCarry>,
+    /// Those left, as far as the read named them. None for a runner held whose home holds none.
+    pub left: Vec<crate::dockerpool::LeftConversation>,
+}
+
+/// How [`carry_conversations`] goes about it.
+pub struct Carrying<'a> {
+    /// Hold the runner where some are left ([`Kept::held`]).
+    pub hold: bool,
+    /// Wait after a try that left some, as the looks do. A person's press does not.
+    pub paced: bool,
+    /// Whether no chat runs on it, asked right before anything is copied, or why not: nothing is
+    /// copied from under one.
+    pub runs_none: &'a dyn Fn() -> Result<(), String>,
+    /// Has the pool's runner keep the profiles named, which it has no place for yet; whether it
+    /// keeps any of them now, so the copy is worth another try.
+    pub keeps: &'a dyn Fn(&[String]) -> bool,
+}
+
+/// **Carries the draining runner `name`'s conversations to its pool's runner** (#10753, ruled
+/// 2026-12-27, D-DISK-10), each to its place there with the script [`bring_back`] uses: nothing is
+/// written through a link or over a file, and one counts only once it is there and whole. Nothing
+/// is removed: with none left, the runner is held for them no more, and a look then checks it for
+/// work and drains it as any other. With some left it is held, where `how` says so.
+///
+/// Its home is read first, as [`held_for_its_conversations`] reads it. **The copy runs outside the
+/// runners lock**, as that read does (#4861), and is noted only where both runners still stand as
+/// they did. A copy cut short is an error that changes nothing here, and the next look finishes
+/// it; one that fails again waits longer each time ([`read_again_after`]).
+///
+/// A stopped home whose conversations were carried is not read again while it stays stopped.
+pub fn carry_conversations(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    how: &Carrying<'_>,
+) -> Result<Carry, Refused> {
+    let other = |why: crate::dockerpool::Refused| Refused::Other(why.0);
+    let before = runners::named(config_root, name)?
+        .filter(|kept| kept.draining)
+        .ok_or_else(|| Refused::Other(format!("no runner {name} is draining on this machine")))?;
+    let to = runners::runner_for(config_root, before.pool())?;
+    let whose = (
+        config_root.to_path_buf(),
+        before.made.container.as_str().to_owned(),
+    );
+    if how.paced
+        && let Some(why) = conversation_carries().waiting(&whose, std::time::Instant::now())
+    {
+        return Ok(Carry::Waits(why));
+    }
+    let still = stands_still(docker, &before)?;
+    let carried_at = (whose.clone(), to.made.container.as_str().to_owned());
+    if !before.held && still.is_some() && carried_homes().get(&carried_at) == Some(&still) {
+        return Ok(Carry::All { found: 0 });
+    }
+    // One held is not read by this: its copy finds what it holds.
+    if !look_in_its_home(config_root, docker, name, false)? {
+        return Ok(Carry::All { found: 0 });
+    }
+    // **The newest older runner goes first**: a chat that moved on with its pool has its later turns
+    // there, and a copy of an earlier runner's would stand in their place.
+    if let Some(newer) = newer_draining(config_root, &before)? {
+        return Ok(Carry::Waits(format!(
+            "newer runner {newer} of pool {} may hold later turns of the same chats, so its \
+             conversations go first",
+            before.pool()
+        )));
+    }
+    // A held one may have no home left, and a mount would make one.
+    let gone = docker.gone(&before.made).map_err(other)?;
+    if gone.is_some_and(|gone| !gone.home_kept)
+        || (gone.is_some() && !is_its_own_home(docker, &before).map_err(other)?)
+    {
+        return Err(Refused::Other(format!(
+            "Docker lists no home of runner {name}'s own, so nothing was carried from it"
+        )));
+    }
+    let desktop = runners::desktop_label(config_root);
+    // Nobody presses for this copy, so it has the rule of a carry of sign-ins whole: a runner made
+    // before the mark may have run a chat without the sandbox that nothing records.
+    let rule = no_carry(config_root, &before, &to).or_else(|| {
+        made_before_the_mark(docker, &before).map(|why| {
+            tracing::debug!(
+                "purlis: runner {name}'s conversations are not carried by a look, as it may be \
+                 made before purlis kept which runners ran a chat without the sandbox: {why}"
+            );
+            NoCarry::WithoutTheSandbox
+        })
+    });
+    let copied = if rule.is_some() {
+        // Only read again, for whose they are.
+        docker.conversations(&before.made, &to.made, &desktop)
+    } else {
+        (how.runs_none)().map_err(Refused::Other)?;
+        let copy = || docker.carry_conversations(&before.made, &to.made, &desktop);
+        copy().and_then(|copied| {
+            let no_place = profiles_without_a_place(&copied);
+            if no_place.is_empty() || !(how.keeps)(&no_place) {
+                return Ok(copied);
+            }
+            copy()
+        })
+    };
+    let copied = match copied {
+        Ok(copied) => copied,
+        Err(why) => {
+            // The next look finishes it. One that fails again waits.
+            conversation_carries().failed_after_the_first(
+                &whose,
+                &why.0,
+                std::time::Instant::now(),
+            );
+            return Err(Refused::Other(why.0));
+        }
+    };
+    let locked = runners::lock(config_root);
+    let Some(now) = runners::named(config_root, name)? else {
+        swept_after_a_mount(config_root, docker, &before);
+        return Ok(Carry::All { found: 0 });
+    };
+    if !both_stand(config_root, &before, &now, &to) {
+        return Err(Refused::Other(format!(
+            "runner {name} changed while its conversations were copied, so they are looked at \
+             again at the next look"
+        )));
+    }
+    // A runner held for a stop, whose home holds none, stays the person's.
+    if copied.left == 0 && rule.is_none() && (copied.found > 0 || !now.held) {
+        conversation_carries().cleared(&whose);
+        released(config_root, docker, &now, &locked)?;
+        if still.is_some() {
+            carried_homes().insert(carried_at, still);
+        }
+        return Ok(Carry::All {
+            found: copied.found,
+        });
+    }
+    if how.hold && !now.held {
+        runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
+    }
+    if how.paced {
+        conversation_carries().failed(
+            &whose,
+            "some of its chats' conversations could not be carried",
+            std::time::Instant::now(),
+        );
+    }
+    Ok(Carry::Kept(NotCarried {
+        rule,
+        left: copied.which,
+    }))
+}
+
+/// The profiles whose conversations were left as the pool's runner does not keep them, each once.
+fn profiles_without_a_place(copied: &crate::dockerpool::Conversations) -> Vec<String> {
+    copied
+        .which
+        .iter()
+        .filter(|one| one.why == crate::dockerpool::NotCopied::NoProfile)
+        .filter_map(|one| one.profile.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// **The draining runner `kept` is held no more**, its conversations carried: its last stop, as
+/// Docker says now, is taken as one from before its drain, since nothing it ended is only there
+/// now ([`drain_look`]). A stop after this holds it again.
+fn released(
+    config_root: &Path,
+    docker: &Docker,
+    kept: &Kept,
+    locked: &runners::Locked,
+) -> Result<(), Refused> {
+    let ran = docker.ran(&kept.made).ok();
+    let stopped_since = ran.is_some_and(|ran| drain_look(kept, ran) == DrainLook::Held);
+    if !kept.held && !stopped_since {
+        return Ok(());
+    }
+    runners::note_locked(
+        config_root,
+        kept.name(),
+        |kept| {
+            kept.held = false;
+            if let Some(ran) = ran {
+                kept.last_stop = Some(ran.finished.unwrap_or(0));
+            }
+        },
+        locked,
+    )
+}
+
+/// **Since when nothing can have changed `kept`'s home**: the time it stopped, or `0` for one
+/// whose container is gone. `None` for one that runs, or whose stop Docker does not say.
+fn stands_still(docker: &Docker, kept: &Kept) -> Result<Option<u64>, Refused> {
+    let gone = docker
+        .gone(&kept.made)
+        .map_err(|why| Refused::Other(why.0))?;
+    if gone.is_some() {
+        return Ok(Some(0));
+    }
+    Ok(docker
+        .ran(&kept.made)
+        .ok()
+        .filter(|ran| !ran.running)
+        .and_then(|ran| ran.finished))
+}
+
+/// The homes whose conversations were carried, each to one runner, and since when each stands
+/// still ([`stands_still`]). In memory: a restart looks at each again.
+type CarriedHomes = std::collections::HashMap<(Whose, String), Option<u64>>;
+
+fn carried_homes() -> std::sync::MutexGuard<'static, CarriedHomes> {
+    static CARRIED: std::sync::LazyLock<std::sync::Mutex<CarriedHomes>> =
+        std::sync::LazyLock::new(std::sync::Mutex::default);
+    CARRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The carries that failed or left some, paced as the reads are.
+fn conversation_carries() -> &'static ConversationReads {
+    static CARRIES: std::sync::OnceLock<ConversationReads> = std::sync::OnceLock::new();
+    CARRIES.get_or_init(ConversationReads::default)
 }
 
 /// **How long a read of a home that failed `failures` times in a row waits before the next**
@@ -1894,6 +2468,24 @@ impl ConversationReads {
     }
 
     fn failed(&self, whose: &Whose, why: &str, now: std::time::Instant) {
+        self.failed_waiting(whose, why, now, read_again_after);
+    }
+
+    /// [`Self::failed`], the first failure waiting for nothing (#10753).
+    fn failed_after_the_first(&self, whose: &Whose, why: &str, now: std::time::Instant) {
+        self.failed_waiting(whose, why, now, |failures| match failures {
+            0 | 1 => std::time::Duration::ZERO,
+            more => read_again_after(more - 1),
+        });
+    }
+
+    fn failed_waiting(
+        &self,
+        whose: &Whose,
+        why: &str,
+        now: std::time::Instant,
+        wait: impl Fn(u32) -> std::time::Duration,
+    ) {
         let mut held = self
             .held
             .lock()
@@ -1903,7 +2495,7 @@ impl ConversationReads {
         let failures = held.get(whose).map_or(0, |(failures, ..)| *failures) + 1;
         held.insert(
             whose.clone(),
-            (failures, now + read_again_after(failures), why.to_owned()),
+            (failures, now + wait(failures), why.to_owned()),
         );
     }
 
@@ -1955,11 +2547,15 @@ pub struct BroughtBack {
     pub found: u32,
     pub left: u32,
     pub seen: u32,
+    /// The profiles of those left that the pool's runner does not keep, each once: once it keeps
+    /// them, another try may bring theirs back.
+    pub no_place: Vec<String>,
     pub removed: Option<Removed>,
 }
 
 /// **Brings back the held runner `name`'s conversations to its pool's runner** (#4633, ruled
-/// 2026-11-02), the person's press alone: each at its place in that runner's home, where a chat
+/// 2026-11-02), at the person's press: a look carries what it can by itself
+/// ([`carry_conversations`]), and this tries what that left. Each at its place in that runner's home, where a chat
 /// that ended with the held runner resumes, and then, only once none is left behind, the held
 /// runner is removed as [`remove_held`] removes it, its sign-ins carried. One left behind keeps
 /// it held, for the person to bring back again or discard, and so does a home that holds none: a
@@ -1992,17 +2588,15 @@ pub fn bring_back(
             "runner {name} is pool {pool}'s runner, so nothing is brought back to it"
         )));
     }
-    if [&kept.made, &to.made]
-        .iter()
-        .any(|made| crate::runnertaint::ran_unsandboxed(config_root, &made.container))
-    {
+    let rule = no_carry(config_root, &kept, &to);
+    if rule == Some(NoCarry::WithoutTheSandbox) {
         return Err(Refused::Other(format!(
             "a chat ran on runner {name} or on pool {pool}'s runner {} without the sandbox, or \
              may have, so its conversations are not brought back",
             to.name()
         )));
     }
-    if kept.made.runner.user() != to.made.runner.user() {
+    if rule == Some(NoCarry::AnotherUser) {
         return Err(Refused::Other(format!(
             "runner {name} runs as {} and pool {pool}'s runner {} as {}, so its conversations \
              are not brought back",
@@ -2063,6 +2657,7 @@ pub fn bring_back(
         found: brought.found,
         left: brought.left,
         seen: brought.seen,
+        no_place: profiles_without_a_place(&brought),
         removed,
     })
 }
@@ -2266,7 +2861,7 @@ fn carry_once(
         Ok(true)
     };
     let dockers_failure = match its_own {
-        Ok(true) => carry_sign_ins(config_root, docker, kept),
+        Ok(true) => carry_sign_ins(config_root, docker, kept, locked),
         Ok(false) => false,
         Err(why) => {
             tracing::warn!("purlis: runner {name}'s home could not be read to carry from: {why}");
@@ -2290,7 +2885,12 @@ fn carry_once(
 /// **Carries the draining runner `drained`'s sign-ins to its pool's runner** (#4011, #4055),
 /// as it drains: what cannot be carried is said in the log and never holds the drain back.
 /// Whether what stopped it was Docker's failure, which may pass, and not a rule that holds.
-fn carry_sign_ins(config_root: &Path, docker: &Docker, drained: &Kept) -> bool {
+fn carry_sign_ins(
+    config_root: &Path,
+    docker: &Docker,
+    drained: &Kept,
+    locked: &runners::Locked,
+) -> bool {
     let pool = drained.pool();
     let Ok(to) = runners::runner_for(config_root, pool) else {
         return false;
@@ -2337,7 +2937,10 @@ fn carry_sign_ins(config_root: &Path, docker: &Docker, drained: &Kept) -> bool {
         &runners::desktop_label(config_root),
         &drained.signed_out,
     ) {
-        Ok(()) => false,
+        Ok(()) => {
+            carried_not_to_sign_in_again(config_root, drained, &to, locked);
+            false
+        }
         Err(why) => {
             tracing::warn!(
                 "purlis: the sign-ins of runner {} were not carried to pool {pool}'s runner {}, \
@@ -2348,6 +2951,42 @@ fn carry_sign_ins(config_root: &Path, docker: &Docker, drained: &Kept) -> bool {
             );
             true
         }
+    }
+}
+
+/// **`to` no longer names the profiles whose sign-ins `drained` carried to it** (#10174). One
+/// `drained` still named itself was never signed in on it, so it stays named, and so does one that
+/// another runner of the pool, still to carry its own, may hold.
+fn carried_not_to_sign_in_again(
+    config_root: &Path,
+    drained: &Kept,
+    to: &Kept,
+    locked: &runners::Locked,
+) {
+    let Ok(draining) = runners::draining(config_root) else {
+        return;
+    };
+    let others: Vec<&Kept> = draining
+        .iter()
+        .filter(|one| one.pool() == drained.pool() && one.name() != drained.name() && !one.carried)
+        .collect();
+    let left: Vec<String> = to
+        .sign_in_again
+        .iter()
+        .filter(|name| {
+            drained.sign_in_again.contains(name)
+                || others.iter().any(|one| !one.sign_in_again.contains(name))
+        })
+        .cloned()
+        .collect();
+    if left == to.sign_in_again {
+        return;
+    }
+    if let Err(why) = runners::note_sign_ins_wanted(config_root, to.name(), left, locked) {
+        tracing::warn!(
+            "purlis: runner {} may still name profiles to sign in again: {why}",
+            to.name()
+        );
     }
 }
 
@@ -2910,6 +3549,43 @@ pub fn add_cluster(
         }
     });
     kept.map_err(|why| forgotten_cluster(config_root, pool.name(), why))
+}
+
+/// **The cluster pool `name` signs in to its cluster with `context` of `kubeconfig` from now on**
+/// (#10265), through `kubectl`: a kubeconfig that changed, or a context renamed in it, without the
+/// pool being added again.
+///
+/// **It has to reach the pool's own Pool, in the cluster and under the operator key the pool
+/// pins** ([`crate::clusterpool::PoolPin::followed`]), so its runner, its claim and its pin stay as
+/// they are. What refuses it changes nothing. The pool keeps its own copy of the context and holds
+/// the programs its kubectl runs, as when it was added ([`add_cluster`]).
+pub fn reach_cluster_by(
+    config_root: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    name: &str,
+    kubeconfig: &Path,
+    context: &str,
+) -> Result<(), Refused> {
+    let said = |why: crate::clusterpool::Refused| Refused::Other(why.to_string());
+    let pool = runners::cluster_pools(config_root)?
+        .into_iter()
+        .find(|pool| pool.name() == name)
+        .ok_or_else(|| {
+            Refused::Other(format!("no cluster pool named {name} is on this machine"))
+        })?;
+    let taken_from = kubectl.clone().pointed_at(kubeconfig, context);
+    let seen = taken_from.pool(pool.pool()).map_err(said)?;
+    pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
+    let kept = taken_from.context_kept().map_err(said)?;
+    let kept = crate::clusterpool::plugins_pinned(&kept, &taken_from).map_err(said)?;
+    let holds = programs_run(
+        &taken_from,
+        &kept,
+        crate::profiles::home()
+            .map(|home| crate::sandbox::real(&home))
+            .as_deref(),
+    )?;
+    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)
 }
 
 /// `why`, once the cluster pool `name`'s record and its copy of the context are forgotten. The

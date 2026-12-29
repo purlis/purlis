@@ -14,7 +14,7 @@ pub(crate) const API: &str = "https://api.github.com/repos/acme/app";
 pub(crate) const HTML: &str = "https://github.com/acme/app";
 /// The repo's id, which [`crate::FakeForge`]'s `GET repos/acme/app` answers and GitHub's `Link`
 /// header names pages by (`repositories/41/…`).
-pub(crate) const REPO_ID: u64 = 41;
+pub const REPO_ID: u64 = 41;
 /// `acme/app`'s default branch: a closing keyword in a pull request's body links an issue only
 /// when the pull request is to it, and only a merge into it closes the issue.
 pub(crate) const DEFAULT_BRANCH: &str = "main";
@@ -308,6 +308,11 @@ pub(crate) struct Repo {
     pub(crate) queues: BTreeMap<String, Vec<super::queue::Entry>>,
     /// The base branches whose ruleset requires the merge queue: a direct merge is refused there.
     pub(crate) queue_required: BTreeSet<String>,
+    /// The checks each base branch's ruleset requires, by name (#10785).
+    pub(crate) checks_required: BTreeMap<String, Vec<String>>,
+    /// The branches the repo's one ruleset restricts, once a test asked for rulesets (#10785);
+    /// `None` leaves `rulesets` a path the fake does not model.
+    pub(crate) rulesets: Option<BTreeSet<String>>,
     /// How the queue merges a group.
     pub(crate) queue_method: MergeMethod,
     /// The repository's "automatically delete head branches" setting, off as GitHub's default.
@@ -348,6 +353,8 @@ impl Default for Repo {
             milestones: BTreeMap::new(),
             queues: BTreeMap::new(),
             queue_required: BTreeSet::new(),
+            checks_required: BTreeMap::new(),
+            rulesets: None,
             queue_method: MergeMethod::Merge,
             delete_branch_on_merge: false,
             auto_merge_allowed: false,

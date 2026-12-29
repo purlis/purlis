@@ -89,6 +89,7 @@ pub mod hostlink;
 pub mod link;
 #[cfg(unix)]
 pub mod local;
+pub mod phones;
 mod priority;
 pub mod probe;
 pub mod session;

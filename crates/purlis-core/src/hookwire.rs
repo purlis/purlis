@@ -64,6 +64,11 @@ pub const CHAT_ID_ENV: &str = "PURLIS_CHAT_ULID";
 /// chat another chat's shell starts gets its own.
 pub const PROMPT_KEY_ENV: &str = "PURLIS_PROMPT_KEY";
 
+/// The sandboxed chat's own read-here folder (#9961, `secrets::readherespool`): where its
+/// `secret exec` keeps the line no app heard. Set by its start, with the one grant its sandbox
+/// has for that folder ([`crate::sandbox::Applied::line`]); absent where it has none.
+pub const READ_HERE_ENV: &str = "PURLIS_READ_HERE_DIR";
+
 /// Set to `1` in the environment of a chat the app actually started under a sandbox, and in no
 /// other (#1338, #1345). Read through [`crate::sandbox::chat_is_sandboxed`]. The app sets it at
 /// the launch, so a chat's own shell cannot claim it for the harness the hooks run under.
@@ -133,6 +138,7 @@ pub const NOT_INHERITED: &[&str] = &[
     CHAT_ID_ENV,
     crate::enforcement::ENV,
     PROMPT_KEY_ENV,
+    READ_HERE_ENV,
     crate::sandbox::tools::POOL_IMAGE_VAR,
     HARNESS_INTERNAL_ENV,
     crate::shellguard::SHELL_TAB_ENV,
@@ -209,6 +215,14 @@ pub struct Report {
 }
 
 impl Report {
+    /// **Whether the chat's own harness is speaking**: no helper of it, and under the conversation
+    /// the board holds for the chat now (`now`, read after the board took the report). A harness
+    /// nested in the chat names another conversation, or one the board refused (ADR 0024).
+    pub fn is_the_chats_own(&self, now: Option<&str>) -> bool {
+        self.agent.is_none()
+            && matches!(&self.conversation, Conversation::Named(said) if now == Some(said.as_str()))
+    }
+
     /// The report a hook makes, read from its environment and its payload.
     ///
     /// `payload` is the harness's JSON on stdin. It is read for one field and never required:
@@ -243,7 +257,7 @@ impl Report {
                 started: Started::of(source.as_deref()),
                 ending: Ending::of(reason.as_deref()),
                 // One bit of the prompt, and only on the event that carries one: whether the
-                // person typed purlis's smart close (#1332). The prompt never leaves the hook.
+                // person typed purlis's smart close (#1332). The report never carries the prompt.
                 smart_close: event == Event::UserPromptSubmit
                     && field("prompt")
                         .is_some_and(|prompt| crate::state::smart_close_typed(&prompt)),
@@ -313,6 +327,16 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // And whether that was its sign-in (#10438).
+                sign_in_refused: event == Event::StopFailure
+                    && field("error").as_deref() == Some("authentication_failed"),
+                // Whether a hook had stopped this turn from ending before (#10601).
+                went_on: event == Event::Stop
+                    && read
+                        .as_ref()
+                        .and_then(|payload| payload.get("stop_hook_active"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)
@@ -825,6 +849,32 @@ impl ChatTokens {
         #[cfg(unix)]
         self.arm(chat);
         Ok(token)
+    }
+
+    /// **Chat `chat` runs on from the last host with the token that host gave it** (#10269): held
+    /// here as if issued here, with the spool key it signs with and the key its hook was armed
+    /// with, both of which the last host left on disk. One whose armed key is gone proves
+    /// nothing, and every mode it reports reads as asking, as where none was written.
+    #[cfg(unix)]
+    pub fn issued_before(&self, chat: u32, token: ChatToken) {
+        if let Some(dir) = &self.spool {
+            let mut unrecorded = self.waiting();
+            // One the last host recorded is left as it is, with what was drained under it.
+            if let Err(why) = spool::remember(dir, chat, &token) {
+                tracing::warn!(
+                    "purlis: chat {chat}'s spool key was not recorded ({why}); a line it spools \
+                     cannot be checked until it is"
+                );
+                if worth_another_try(&why) {
+                    unrecorded.insert(chat, token.clone());
+                }
+            }
+            drop(unrecorded);
+            if let Some(key) = armed::ArmedKey::kept(dir, chat) {
+                self.keys().insert(chat, key);
+            }
+        }
+        self.held().insert(chat, token);
     }
 
     /// Mints chat `chat`'s armed key and writes it where its hook reads it (#3822), replacing
@@ -1738,6 +1788,117 @@ pub enum Ask {
     /// diagnostics` asks in a chat. The app answers [`Answer::PoolStandings`], as it answers
     /// [`Ask::PoolStatus`] for each pool. No ticket: it reads.
     PoolStandings(PoolStandingsAsk),
+    /// **This sandboxed chat's word that it read a vault in its own process** (#9897): a
+    /// `secret exec` that no app took for it, so the chat's own process read the vault, which
+    /// its sandbox may deny. The app writes one line in its log, as the chat's claim, under its
+    /// own record of the chat, naming the vault, those of the key names the vault holds (and how
+    /// many others there were) and whether the chat's persona may use that vault, and nothing
+    /// else. It answers [`Answer::Said`] with no lines.
+    /// No ticket, for a record's reason: it changes nothing but the app's log.
+    VaultReadHere(VaultReadHereAsk),
+    /// **What of this chat's was ended for want of memory** (#10429): what a hook asks after a
+    /// command on a runner, whose host answers it itself with [`Answer::EndedForMemory`], each
+    /// kept until the hook says it was told ([`crate::runnermemory`]). A window ends nothing, and
+    /// answers none. No ticket: it reads.
+    EndedForMemory(EndedForMemoryAsk),
+    /// **A value a `purlis` command read from a vault, or stored in one, in this chat** (#9917,
+    /// [`crate::secrets::tells`]). The app masks it in what a phone is shown
+    /// ([`crate::secrets::seen::Teller`]), and keeps nothing else of it. It answers
+    /// [`Answer::Said`] with no lines, or [`Answer::No`] with why it did not take it. No ticket,
+    /// for a record's reason: all it can do is mask more on a phone.
+    VaultValueRead(VaultValueReadAsk),
+    /// **What this chat says of a request's head** (#10645): the `vouch` tool. The app takes who
+    /// vouches, and in which project, from its own record of the chat the line's token is, reads
+    /// the head from the forge on that chat's own route, judges whether the chat may vouch for
+    /// it, and only then records it ([`crate::forge::requestvouch`]). It answers
+    /// [`Answer::Said`], or [`Answer::No`] with why nothing was recorded and who can act. No
+    /// ticket, for a record's reason: the line can only name the chat whose token it carries.
+    Vouch(Box<VouchAsk>),
+}
+
+/// **What a chat says of the head of a request** ([`Ask::Vouch`]). It names no chat but the one
+/// asking and no project: both are the app's to say.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VouchAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The repo, `owner/name`, or `host/owner/name` where the chat's route serves two of one path.
+    pub repo: String,
+    /// The request's number.
+    pub request: u64,
+    /// The commit the chat looked at, a full commit id: recorded only where it is the head now.
+    pub sha: String,
+    pub verdict: crate::forge::requestvouch::Verdict,
+    /// One line on what the chat looked at.
+    pub summary: String,
+}
+
+/// The longest value one [`VaultValueReadAsk`] may carry, in bytes: well inside a line of the
+/// channel for a value of ordinary text.
+pub const A_VALUE_TOLD_IS_AT_MOST: usize = 32 * 1024;
+
+/// **A value read from a vault in a chat** ([`Ask::VaultValueRead`]). Its `Debug` never says the
+/// value, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultValueReadAsk {
+    /// The chat it was read in, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The value as it was read.
+    pub value: String,
+    /// The home of the chat that masks it already, by when it began ([`relay::Heard::Ask`]): never
+    /// read off a line of a chat's.
+    #[serde(skip)]
+    pub kept_at_home: Option<u64>,
+}
+
+impl std::fmt::Debug for VaultValueReadAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultValueReadAsk")
+            .field("chat", &self.chat)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for VaultValueReadAsk {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.value);
+    }
+}
+
+/// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
+/// with more, so a chat cannot fill its log through one. A boundary, never raised: a `secret
+/// exec` that hands over more keys than this is told in its first ones.
+pub const A_READ_HERE_NAMES_AT_MOST: usize = 64;
+
+/// **A sandboxed chat's word that it read a vault in its own process** ([`Ask::VaultReadHere`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultReadHereAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The vault, as the command named it.
+    pub vault: String,
+    /// The keys the command named, sorted, once each: only names that pass the key-name rule
+    /// (`secrets::needs::is_key`, at most its `MOST_KEY_BYTES`), at most
+    /// [`A_READ_HERE_NAMES_AT_MOST`] of them. What the chat typed for a key, so a value typed
+    /// there can pass that rule: the app names only those the vault holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+}
+
+/// **A hook's ask for what of its chat's was ended for want of memory**
+/// ([`Ask::EndedForMemory`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndedForMemoryAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The answer's `through`, once its chat was told all of it: nothing is asked then, and what
+    /// was told is let go of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_through: Option<u64>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -2679,12 +2840,18 @@ pub enum Answer {
     /// amended 2026-11-26): only then does the hook run this answer without its start's floor
     /// ([`crate::enforcement::in_force`]). Absent from an older app, which reads as no press, so
     /// the floor holds.
+    ///
+    /// **`unchecked`: nobody could verify what the person accepted** (#10617), so every family is
+    /// enforced and a refusal says that, never that the policy is not accepted. Said by a home that
+    /// is not purlis's app with no window there. An older asker ignores it and enforces the same.
     Policy {
         spelled: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unaccepted: Vec<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pressed: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unchecked: bool,
     },
     /// **The commits a remote's branches and tags are at** ([`Ask::RemoteRefs`], #7302), full
     /// object ids as `ls-remote` names them.
@@ -2727,7 +2894,12 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
-    Alive {},
+    /// `said` is why it waits, where it does (#10527), or how far a fetch has got (#10494), for the
+    /// asker to print as it comes; an older asker does not know the field and reads past it too.
+    Alive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
     /// A chat's theme draft is started or saved ([`Ask::ThemeDraft`], #2332): every line the
     /// app said, its exit status, and whether the draft was **made** by this ask, a copy of its
     /// kept folder or a new theme, rather than there already. The command makes its working copy
@@ -2766,6 +2938,14 @@ pub enum Answer {
     PoolStatus(Box<crate::poolstatus::Standing>),
     /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
     PoolStandings(Vec<crate::poolstatus::Standing>),
+    /// What of the asking chat's was ended for want of memory ([`Ask::EndedForMemory`]), oldest
+    /// first, each in the words the chat is told. None where nothing was.
+    EndedForMemory {
+        told: Vec<String>,
+        /// The number of the last of them, for [`EndedForMemoryAsk::told_through`].
+        #[serde(default)]
+        through: u64,
+    },
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -2790,6 +2970,16 @@ pub enum Answer {
         note: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         works: Option<String>,
+    },
+    /// **A task was let through and is still being started** (#10245): cutting its branch folder,
+    /// sending its code or a busy runner takes longer than a command waits. `chat` is the number
+    /// it will run under, which its list, a wait and a cancel take now. The asking chat is told
+    /// each stage, and then that it started or why it did not, on its later turns.
+    Starting {
+        chat: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        persona: Option<String>,
     },
     /// Nothing has started **yet**: the asking chat's persona has no dispatch grant for `to`,
     /// and the person is being asked for one on the asking chat's tab (#1434, #1437). `from`
@@ -2830,6 +3020,12 @@ pub enum Answer {
     /// put it. Nothing has started; the person approves or refuses it in the window. `to` is the
     /// persona it is for.
     HeldToMove { to: String, runs_on: String },
+    /// **Held for the person's answer on the sandbox** (#7612 part 2; ADR 0067 §7 as amended
+    /// 2026-12-18): the asking chat runs without the sandbox, the person started it so, and the
+    /// task is for its own persona, so the person is asked once whether its tasks of `to` run
+    /// without the sandbox too. Nothing has started. It starts on their answer, or sandboxed once
+    /// nobody has answered for [`crate::sandbox::passon::WAITS_FOR`].
+    HeldForTheSandbox { to: String },
 }
 
 /// How long a ticket lives unspent.
@@ -3044,6 +3240,10 @@ impl Ask {
             Self::Prerequisites(asked) => asked.chat,
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
+            Self::VaultReadHere(read) => read.chat,
+            Self::EndedForMemory(asked) => asked.chat,
+            Self::VaultValueRead(read) => read.chat,
+            Self::Vouch(asked) => asked.chat,
         }
     }
 }
@@ -3152,6 +3352,104 @@ pub struct CommitRefused {
 /// only an `Ok` is told to the hook as taken, so a line the host could not record is spooled
 /// (FD-30).
 pub type Refused = Box<dyn Fn(CommitRefused) -> std::io::Result<()> + Send + Sync + 'static>;
+
+/// **A runner's host made a commit for a chat it composed in a branch folder** (#9796): a prompt
+/// to fetch, with the chat still open, and no more. It names no commit, branch or folder, since
+/// the window takes none of them from a runner: what came is what its own fetch brought.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitMade {
+    /// The app's number for the chat it was made for.
+    pub chat: u32,
+}
+
+/// **A runner's host refused a chat's `secret exec` of a program its persona does not declare**
+/// (#9736): what the window needs to show the line that would declare it, and no more. It never
+/// carries a value: a run refused here was sent none, and the command's own words beyond the
+/// program's name (its arguments) are left out.
+///
+/// **The runner's word, and only that.** The window takes the persona from its own record of the
+/// chat, checks every field by the rules a declaration is read with, and builds the line itself
+/// ([`crate::settings::declaring`]); nothing here is shown as it came. It buys at most one Notice,
+/// on the chat's own pane, and the chat must be one that runs on the host that sent it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct UndeclaredProgram {
+    /// The app's number for the chat whose run was refused.
+    pub chat: u32,
+    /// The persona whose tools its host read, as that host has it.
+    pub persona: String,
+    /// The program's file name, as the command named it.
+    pub program: String,
+    /// The vault the command asked for.
+    pub vault: String,
+    /// Each value the command asked to be handed, by its variable and key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<HandOver>,
+}
+
+/// **The session host drained a prompt of a chat's own that nobody heard in time** (#10601): what
+/// the window's own copy of the chat's prompt is told by, and no more. It moves no board and is
+/// recorded as nothing: the event log has the prompt already.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PromptHeardLate {
+    /// The app's number for the chat.
+    pub chat: u32,
+    /// The harness run the prompt's hook ran under, judged against the run the chat adopted.
+    #[serde(default)]
+    pub speaker: Speaker,
+}
+
+impl PromptHeardLate {
+    /// The one drained `report` says, where it is a prompt of the chat's own and no helper's.
+    pub fn said_by(report: &Report) -> Option<Self> {
+        let prompt = report.event == crate::state::Event::UserPromptSubmit;
+        (prompt && report.agent.is_none()).then(|| Self {
+            chat: report.chat,
+            speaker: Speaker {
+                pid: report.pid,
+                conversation: report.conversation.clone(),
+            },
+        })
+    }
+}
+
+/// **A runner's host says a process was ended for want of memory** (#10429): what the window shows
+/// of it, on the pane of chat `chat`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemoryEnded {
+    /// The app's number for the chat.
+    pub chat: u32,
+    /// The runner's total, in bytes.
+    pub total: u64,
+    /// The chat's process purlis ended. None where the kernel ended one, which does not say whose
+    /// it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<ProcessEnded>,
+}
+
+/// **A process of a chat's that purlis ended** ([`MemoryEnded`]), named by its program alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessEnded {
+    /// The program's name, as the kernel keeps it.
+    pub program: String,
+    /// What the process held, in bytes.
+    pub used: u64,
+    /// What the chat's processes held together.
+    pub chat_used: u64,
+    /// The chat's share.
+    pub share: u64,
+    /// How many chats were running.
+    pub chats: u32,
+}
+
+/// **One value a refused command asked for** ([`UndeclaredProgram`]): the variable, the vault's key
+/// and how it is handed (`env` or `file`). Names only.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HandOver {
+    pub var: String,
+    pub key: String,
+    /// `env` or `file`, as a declaration's `as` spells it.
+    pub handed: String,
+}
 
 /// A tool hook ran: what the host's event log records of it (FD-9, #649).
 ///
@@ -3429,10 +3727,19 @@ pub struct TurnOutput {
     pub speaker: Speaker,
 }
 
-/// One thing a chat's turn put out ([`TurnOutput`]).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+/// One thing a chat's turn put out, or the prompt it began on ([`TurnOutput`]). A `Debug` print
+/// says which, and never its words.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Output {
+    /// **The prompt a turn begins on**, as its `UserPromptSubmit` hook is handed it (ADR 0138,
+    /// #10244): what the person typed, for the chat's turn record alone. Sent before the report
+    /// that begins the turn. **Kept in the window's memory only**: never spooled, never recorded,
+    /// and nothing is decided by it. The report still carries only digests of it.
+    Prompt {
+        /// The prompt, cut as a message is ([`Output::last_message`]).
+        text: String,
+    },
     /// The last message of a turn that has ended.
     Final {
         /// The message, cut to [`Output::MOST_BYTES`] by the hook.
@@ -3455,7 +3762,7 @@ pub enum Output {
     /// the prompt it waits on, so the waiting strip, the Inbox card and the quiz show the ask as
     /// asked. Never recorded: no audit entry or telemetry holds a question's words (ADR 0075).
     Asking {
-        /// The question, cut to [`Output::MOST_BYTES`] by the server.
+        /// The question, cut to [`Output::MOST_BYTES`] by the server ([`Output::asking`]).
         question: String,
     },
     /// The question the server said it asks is answered, refused or let go of (#4710).
@@ -3476,13 +3783,42 @@ pub enum Output {
     },
 }
 
+/// Which it is and its numbers: the words are the chat's or the person's, and never printed.
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Prompt { text } => f
+                .debug_struct("Prompt")
+                .field("bytes", &text.len())
+                .finish_non_exhaustive(),
+            Self::Final { text } => f
+                .debug_struct("Final")
+                .field("bytes", &text.len())
+                .finish_non_exhaustive(),
+            Self::Ran { exit, failed, .. } => f
+                .debug_struct("Ran")
+                .field("exit", exit)
+                .field("failed", failed)
+                .finish_non_exhaustive(),
+            Self::Asking { .. } => f.debug_struct("Asking").finish_non_exhaustive(),
+            Self::Asked => f.write_str("Asked"),
+            Self::OwnWorkStarted { .. } => f.debug_struct("OwnWorkStarted").finish_non_exhaustive(),
+            Self::OwnWorkInFlight { pieces } => f
+                .debug_struct("OwnWorkInFlight")
+                .field("pieces", &pieces.len())
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
 impl Output {
     /// The most bytes of a message the hook sends: a report's text is far shorter, and what is
     /// kept is cut again to it.
     pub const MOST_BYTES: usize = 16 * 1024;
 
-    /// The most bytes of a command line the hook sends.
-    pub const MOST_COMMAND_BYTES: usize = 1024;
+    /// The most bytes of a command line the hook sends. As many as of a message: the turn record
+    /// masks a command whole before it cuts it, and cannot vouch for one that came cut short.
+    pub const MOST_COMMAND_BYTES: usize = Self::MOST_BYTES;
 
     /// The command a shell tool's post hook `word` heard come back, from its `payload`, or none
     /// for any other hook or tool (#1981). `harness` is the chat's harness, by the word the
@@ -3512,10 +3848,7 @@ impl Output {
         if command.is_empty() {
             return None;
         }
-        let mut end = command.len().min(Self::MOST_COMMAND_BYTES);
-        while !command.is_char_boundary(end) {
-            end -= 1;
-        }
+        let end = Self::end_within(&command, Self::MOST_COMMAND_BYTES);
         let failure = word.starts_with("posttoolusefailure");
         let background = input["run_in_background"].as_bool() == Some(true);
         let exit = payload["exit_code"]
@@ -3536,6 +3869,16 @@ impl Output {
         })
     }
 
+    /// **The question purlis's MCP server asks the person**, as it sends it: masked whole as tool
+    /// output is, then cut at its end as a message is, never in its middle, so
+    /// [`Self::may_be_cut`] says of it what it says of a message.
+    pub fn asking(question: &str) -> Self {
+        let masked = crate::handback::masked_whole_and_by_line(question.trim());
+        Self::Asking {
+            question: masked[..Self::end_within(&masked, Self::MOST_BYTES)].to_owned(),
+        }
+    }
+
     /// The last message `text` of a turn, cut on a character to [`Self::MOST_BYTES`], or none
     /// for one with nothing in it.
     pub fn last_message(text: &str) -> Option<Self> {
@@ -3549,21 +3892,43 @@ impl Output {
         if text.is_empty() {
             return None;
         }
-        let most_written = A_LINE_IS_AT_MOST as usize - LINE_BESIDES_ITS_MESSAGE;
+        Some(Self::Final {
+            text: text[..Self::end_within(text, most)].to_owned(),
+        })
+    }
+
+    /// Where `text` is cut, on a character: at most `most` bytes, and what JSON writes of it no
+    /// longer than a line has room for.
+    fn end_within(text: &str, most: usize) -> usize {
         let (mut end, mut written) = (0, 0);
         for (at, ch) in text.char_indices() {
-            written += match ch {
-                '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
-                ch if u32::from(ch) < 0x20 => 6,
-                ch => ch.len_utf8(),
-            };
-            if at + ch.len_utf8() > most || written > most_written {
+            written += written_as(ch);
+            if at + ch.len_utf8() > most || written > MOST_WRITTEN {
                 break;
             }
             end = at + ch.len_utf8();
         }
-        Some(Self::Final {
-            text: text[..end].to_owned(),
+        end
+    }
+
+    /// **Whether a hook may have cut `text`**, a message, a prompt or a command as it came: one
+    /// more character might not have fitted. The line does not say, so a text that only just
+    /// fits is taken as cut.
+    pub fn may_be_cut(text: &str) -> bool {
+        text.len() + char::MAX.len_utf8() > Self::MOST_BYTES
+            || text.chars().map(written_as).sum::<usize>() + WRITTEN_AT_MOST > MOST_WRITTEN
+    }
+
+    /// The prompt a `UserPromptSubmit` hook's `payload` hands it, cut as a message is, or none
+    /// where it hands none.
+    pub fn of_prompt(payload: &str) -> Option<Self> {
+        let read = serde_json::from_str::<serde_json::Value>(payload).ok()?;
+        let text = read.get("prompt")?.as_str()?.trim();
+        if text.is_empty() {
+            return None;
+        }
+        Some(Self::Prompt {
+            text: text[..Self::end_within(text, Self::MOST_BYTES)].to_owned(),
         })
     }
 
@@ -3635,6 +4000,21 @@ impl Output {
 
 /// What a turn's output line holds beside its message: its keys, its chat and who said it.
 const LINE_BESIDES_ITS_MESSAGE: usize = 1024;
+
+/// The most bytes a message takes as JSON writes it, so that its line is one the app reads.
+const MOST_WRITTEN: usize = A_LINE_IS_AT_MOST as usize - LINE_BESIDES_ITS_MESSAGE;
+
+/// The most bytes JSON writes one character as ([`written_as`]).
+const WRITTEN_AT_MOST: usize = 6;
+
+/// How many bytes JSON writes `ch` as.
+fn written_as(ch: char) -> usize {
+    match ch {
+        '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+        ch if u32::from(ch) < 0x20 => WRITTEN_AT_MOST,
+        ch => ch.len_utf8(),
+    }
+}
 
 /// The status in a Claude Code `PostToolUseFailure` error: "Exit code N" at its start.
 fn exit_code_in(error: &str) -> Option<i32> {
@@ -4205,6 +4585,26 @@ pub const A_TOOL_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::f
         + 2 * A_NOTICE_IS_SEEN_WITHIN.as_millis()) as u64,
 );
 
+/// The longest a chat's report can take a hook, with an app that has stopped reading
+/// ([`deliver_report`], and the spool it falls back to): all that a session's start and a prompt
+/// tell it (#10297).
+#[cfg(unix)]
+pub const A_REPORT_IS_DELIVERED_WITHIN: std::time::Duration = std::time::Duration::from_millis(
+    (A_NOTICE_TAKES_AT_MOST.as_millis() + spool::A_LINE_IS_SPOOLED_WITHIN.as_millis()) as u64,
+);
+
+/// The longest any other hook that is not a guard can spend telling an app that has stopped
+/// reading (#10297): what a tool hook does ([`A_TOOL_HOOK_TELLS_WITHIN`]), then what the call put
+/// out, a piece of the chat's own work and each sandbox block of the call
+/// ([`crate::sandboxblock::AT_MOST_PER_RESULT`]), each a line nothing records. A turn's end tells
+/// it less.
+#[cfg(unix)]
+pub const A_REPORTING_HOOK_TELLS_WITHIN: std::time::Duration = std::time::Duration::from_millis(
+    (A_TOOL_HOOK_TELLS_WITHIN.as_millis()
+        + (2 + crate::sandboxblock::AT_MOST_PER_RESULT as u128)
+            * A_NOTICE_IS_SEEN_WITHIN.as_millis()) as u64,
+);
+
 /// One conversation with the app: lines written, and each answered on the same connection.
 ///
 /// **The same connection is the point.** A ticket is bound to the connection it was minted
@@ -4226,7 +4626,7 @@ const A_FULL_APP_IS_WAITED_FOR: std::time::Duration = std::time::Duration::from_
 /// Whether `why` is what [`turn_away`] says: the app is full, and **read nothing** of the
 /// connection, so what was sent on it can be sent again.
 #[cfg(unix)]
-fn turned_away(why: &str) -> bool {
+pub fn turned_away(why: &str) -> bool {
     [Busy::Peer, Busy::Channel]
         .iter()
         .any(|busy| why == busy.to_string())
@@ -4301,11 +4701,22 @@ impl Asking {
     /// ([`Asking::on`]): the app read none of it, so the ask is sent once however often the
     /// connection is made. For at most `within`, and at most [`A_FULL_APP_IS_WAITED_FOR`].
     pub fn ask(&mut self, ask: &Ask, within: std::time::Duration) -> io::Result<Answer> {
+        self.ask_hearing(ask, within, &mut |_| {})
+    }
+
+    /// [`Self::ask`], with the words an [`Answer::Alive`] line carries handed to `heard` as each
+    /// comes (#10527).
+    pub fn ask_hearing(
+        &mut self,
+        ask: &Ask,
+        within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
+    ) -> io::Result<Answer> {
         let line = line_with(self.token.as_ref(), ask)?;
         let began = std::time::Instant::now();
         let mut pause = A_PLACE_IS_LOOKED_FOR_AFTER;
         loop {
-            let answer = self.ask_on_this_connection(&line, within);
+            let answer = self.ask_on_this_connection(&line, within, heard);
             let Ok(Answer::No { why }) = &answer else {
                 return answer;
             };
@@ -4326,6 +4737,7 @@ impl Asking {
         &mut self,
         line: &[u8],
         within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
@@ -4354,7 +4766,11 @@ impl Asking {
             }
             read?;
             match serde_json::from_str(&said).map_err(io::Error::other)? {
-                Answer::Alive {} => {}
+                Answer::Alive { said } => {
+                    if let Some(said) = said {
+                        heard(said);
+                    }
+                }
                 answer => return Ok(answer),
             }
         }
@@ -4978,7 +5394,7 @@ const A_REPORT_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_se
 ///
 /// `cfg(unix)` for the same reason as the deadline above it.
 #[cfg(unix)]
-const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
+pub(crate) const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
 
 /// The most lines one connection may carry.
 ///

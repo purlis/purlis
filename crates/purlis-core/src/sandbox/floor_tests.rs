@@ -204,6 +204,148 @@ fn the_floor_keeps_a_chat_from_writing_a_folder_on_the_persons_path() {
     assert!(matches!(off, Some(Decided::Unsandboxed(_))), "{off:?}");
 }
 
+/// #10320: on Linux a chat at the full sandbox may write a later-code name where cargo unpacks, so
+/// one at the floor, which is given no cache home, moves nothing out of any project's.
+#[test]
+fn the_floor_on_linux_writes_no_projects_cache_home() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let (_dir, root) = project();
+    let machine = Machine {
+        os: Os::Linux,
+        ..machine_with(Path::new("/opt/none"))
+    };
+    let homes = caches::homes(&machine).expect("a data home");
+    for harness in [Harness::Codex, Harness::Opencode] {
+        let text = wrapped_floor(harness, &root, &machine, &[4040], None);
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let unlinks = |path: &Path| {
+            profile.allows(&Op::File {
+                what: FileOp::Unlink,
+                path,
+                kind: Kind::Directory,
+            })
+        };
+        assert!(!unlinks(
+            &homes.join("a-key/cargo/registry/src/index/a-crate")
+        ));
+        assert!(unlinks(Path::new("/srv/anything-else")), "{harness:?}");
+    }
+}
+
+/// #10270: the stand-ins for a project's tools are in its cache home, on the `PATH` of a harness
+/// that a Mac runs outside its sandbox, so a chat at the floor writes there on no system.
+#[test]
+fn the_floor_holds_every_projects_cache_home_on_every_system() {
+    let (_dir, root) = project();
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..machine_with(Path::new("/opt/none"))
+        };
+        let homes = real(&caches::homes(&machine).expect("a data home"));
+        let floor = Compiled::floor(&root, &machine, &grant::Grants::default());
+        assert!(floor.held.contains(&homes), "{os:?}: {:?}", floor.held);
+    }
+}
+
+/// #10543: a chat at the floor writes everywhere, the person's home included, where mise keeps what
+/// it installs in folders of its own name. Those stay written, so a plain `node` that is mise's
+/// still runs, while no `mise` folder is made or moved into place, and no config in one is written.
+#[test]
+fn the_floor_holds_a_mise_folders_config_and_leaves_mise_its_own_folders() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let (_dir, root) = project();
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..machine_with(Path::new("/opt/none"))
+        };
+        let home = machine.home.clone().expect("a home");
+        for harness in [Harness::Codex, Harness::Opencode] {
+            let text = wrapped_floor(harness, &root, &machine, &[4040], None);
+            let profile = Profile::parse(&text).expect("the wrap reads it");
+            let makes = |path: PathBuf, kind: Kind| {
+                profile.allows(&Op::File {
+                    what: FileOp::Create,
+                    path: &path,
+                    kind,
+                })
+            };
+            for own in [
+                ".local/share/mise/installs/node/24/bin/node",
+                ".local/state/mise/tracked-configs/x",
+                ".cache/mise/node/versions",
+            ] {
+                assert!(makes(home.join(own), Kind::Regular), "{harness:?}: {own}");
+            }
+            assert!(
+                !makes(root.join("web/mise"), Kind::Directory),
+                "{harness:?}"
+            );
+            for held in [
+                "web/mise/config.toml",
+                "web/mise/conf.d/a.toml",
+                "web/mise/tasks/build",
+                "web/.mise/a",
+            ] {
+                assert!(
+                    !makes(root.join(held), Kind::Regular),
+                    "{harness:?}: {held}"
+                );
+            }
+        }
+        // Claude Code's own rules hold a name only with all below it.
+        if os == Os::MacOs {
+            let settings = settings_of(&floor_of(decided(Harness::ClaudeCode, &root, &machine)));
+            let write = strings(&settings.sandbox["filesystem"]["denyWrite"]);
+            for (glob, held) in [
+                ("/**/mise", false),
+                ("**/mise", false),
+                ("/**/mise/config.toml", true),
+                ("/**/mise/conf.d", true),
+                ("/**/.mise", true),
+            ] {
+                assert_eq!(write.iter().any(|it| it == glob), held, "{glob}");
+            }
+        }
+    }
+}
+
+/// #10344: on Linux a chat at the full sandbox may write a later-code name in a `node_modules`, so
+/// one at the floor moves nothing out of any, and writes the names there itself.
+#[test]
+fn the_floor_on_linux_moves_nothing_out_of_a_node_modules() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let (_dir, root) = project();
+    let machine = Machine {
+        os: Os::Linux,
+        ..machine_with(Path::new("/opt/none"))
+    };
+    for harness in [Harness::Codex, Harness::Opencode] {
+        let text = wrapped_floor(harness, &root, &machine, &[4040], None);
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &Path| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind: Kind::Regular,
+            })
+        };
+        let package = root.join("app/node_modules/p");
+        assert!(makes(&package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(!makes(&package.join("mise.toml")), "{harness:?}");
+        assert!(!makes(&package.join(".git/config")), "{harness:?}");
+        assert!(!makes(&root.join("app/.vscode/tasks.json")), "{harness:?}");
+        assert!(
+            !makes(&root.join(".claude/plugins/x/node_modules/p/index.js")),
+            "{harness:?}: a held folder is held whatever is made in it"
+        );
+        assert!(!profile.may_move(&package, &root.join("app/p")));
+        assert!(!profile.may_move(&root.join("app/node_modules"), &root.join("app/nm")));
+        assert!(profile.may_move(&package, &root.join("app/node_modules/.p-a1B2c3")));
+    }
+}
+
 #[test]
 fn the_floor_never_holds_the_project_or_a_folder_above_the_home() {
     let (_dir, root) = project();
@@ -899,7 +1041,7 @@ fn a_claude_code_chat_at_the_floor_reaches_every_host_through_its_proxy() {
 fn a_later_code_name_is_held_in_either_case() {
     assert_eq!(
         seatbelt::either_case(r"\.ssh/rc"),
-        r"\.[sS][sS][hH]/[rR][cC]"
+        r"\.([sS][sS]|[sS]ſ|ſ[sS]|ſſ|ß|ẞ)[hH]/[rR][cC]"
     );
 }
 
@@ -1233,7 +1375,7 @@ fn every_projects_purlis_files_are_held_by_name_and_no_projects_vault_is_read() 
         );
     }
     assert!(
-        profile.contains(r#"[pP][uU][rR][lL][iI][sS]"#),
+        profile.contains(r#"[pP][uU][rR][lL][iI]([sS]|ſ)"#),
         "a name in either case"
     );
     // The floor, for Claude Code: every project's state folder and manifests unwritten, and no
@@ -1854,8 +1996,11 @@ fn no_planes_workspace_folder_is_moved_aside_and_any_other_workspaces_folder_is_
     for profile in [&floor, &full] {
         assert!(
             !profile.contains(
-                &seatbelt::string("^/(.*/)?[wW][oO][rR][kK][sS][pP][aA][cC][eE][sS](/[^/]+)?$")
-                    .expect("a string")
+                &seatbelt::string(&format!(
+                    "^/(.*/)?{}(/[^/]+)?$",
+                    seatbelt::either_case("workspaces")
+                ))
+                .expect("a string")
             ),
             "a folder called workspaces anywhere is held"
         );
@@ -1884,9 +2029,11 @@ fn a_wrapped_chat_at_the_floor_serves_on_its_own_socket_and_no_other() {
     for harness in [Harness::Codex, Harness::Opencode] {
         let compile = compiler(harness).expect("a compiler");
         let profile = match compile(&compiled).expect("compiled") {
-            Form::Codex(wrap) => codex::profile_serving(&wrap, &root, &tmp, &[4040], None, served),
+            Form::Codex(wrap) => {
+                codex::profile_serving(&wrap, &root, &tmp, &[4040], None, served, None)
+            }
             Form::Opencode(wrap) => {
-                opencode::profile_serving(&wrap, &root, &tmp, &[4040], None, served)
+                opencode::profile_serving(&wrap, &root, &tmp, &[4040], None, served, None)
             }
             Form::ClaudeCode(_) | Form::ClaudeWrapped(_) => unreachable!(),
         }

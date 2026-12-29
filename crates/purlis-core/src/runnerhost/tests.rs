@@ -13,6 +13,7 @@ fn versioned() -> Service {
         binary: PathBuf::from("/nonexistent-home/runner/.config/purlis/server/0.9.0-rc.1/purlis"),
         version: Some("0.9.0-rc.1".into()),
         config_home: Some(PathBuf::from("/nonexistent-home/runner/.config")),
+        landlock: None,
     }
 }
 
@@ -21,6 +22,7 @@ fn by_hand() -> Service {
         binary: PathBuf::from("/opt/pur lis/$purlis%"),
         version: None,
         config_home: None,
+        landlock: None,
     }
 }
 
@@ -115,6 +117,20 @@ fn each_installed_version_has_a_service_of_its_own_named_as_its_socket_is() {
     assert_ne!(by_hand().label(), loginitem::Names::RELEASE.host_label);
 }
 
+/// #10268: the Landlock version a native SSH host accepted is in what starts it, so a restart of
+/// the machine holds its chats the same.
+#[test]
+fn the_unit_says_the_older_landlock_its_machine_accepted() {
+    let unit = unit(&Service {
+        landlock: Some(4),
+        ..versioned()
+    });
+    assert!(
+        unit.contains(" \"serve\" \"--as-a-service\" \"--landlock\" \"4\"\n"),
+        "{unit}"
+    );
+}
+
 #[test]
 fn the_unit_starts_with_the_user_manager_whether_or_not_anyone_has_a_desktop() {
     let unit = unit(&versioned());
@@ -131,6 +147,64 @@ fn the_unit_starts_with_the_user_manager_whether_or_not_anyone_has_a_desktop() {
         "{unit}"
     );
     assert!(unit.contains("version 0.9.0-rc.1"), "{unit}");
+}
+
+/// #10269: systemd keeps the host's descriptors past it, handed over by the host alone.
+#[test]
+fn the_unit_has_what_the_hosts_chats_need_kept_past_it() {
+    let unit = unit(&versioned());
+    assert!(unit.contains("\nNotifyAccess=main\n"), "{unit}");
+    assert!(
+        unit.contains(&format!("\nFileDescriptorStoreMax={DESCRIPTORS_KEPT}\n")),
+        "{unit}"
+    );
+}
+
+/// #10269: only a job that is a restart leaves the chats running. Everything else, an answer
+/// that cannot be had among it, ends them.
+#[test]
+fn only_a_restart_job_says_the_host_is_started_again() {
+    for (job, kind, only_restarting) in [
+        ("2741", "s \"restart\"", true),
+        ("2741", "s \"stop\"", false),
+        ("2741", "", false),
+        ("", "s \"restart\"", false),
+        ("0; reboot", "s \"restart\"", false),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut here = here(
+            Keeper::SystemdUser,
+            folder.path(),
+            &Arc::new(Ran::default()),
+        );
+        here.runs = std::sync::Arc::new(move |program, args| {
+            let said = match program {
+                "systemctl" => {
+                    assert_eq!(
+                        args.last().map(String::as_str),
+                        Some(versioned().unit_name().as_str())
+                    );
+                    job
+                }
+                "busctl" => {
+                    assert!(args.contains(&"/org/freedesktop/systemd1/job/2741".to_owned()));
+                    kind
+                }
+                other => panic!("{other} was run"),
+            };
+            Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: format!("{said}\n").into_bytes(),
+                stderr: Vec::new(),
+            })
+        });
+
+        assert_eq!(
+            is_only_restarting(&here, &versioned()),
+            only_restarting,
+            "job {job:?}, {kind:?}"
+        );
+    }
 }
 
 /// #6700: a stop reaches the host alone, which ends its chats as a quit and exits; only then
@@ -334,6 +408,7 @@ fn a_new_versions_service_never_touches_the_old_ones() {
         binary: PathBuf::from("/nonexistent-home/runner/.config/purlis/server/0.9.0/purlis"),
         version: Some("0.9.0".into()),
         config_home: None,
+        landlock: None,
     };
     install(&here, &new, &nobody).unwrap();
     assert_eq!(
@@ -456,6 +531,10 @@ fn removing_stops_and_disables_the_service_and_leaves_linger_purlis_did_not_turn
         ran.take(),
         [
             format!("systemctl --user disable --now {name}"),
+            format!(
+                "systemctl --user stop {}",
+                chatunit::every_scope_of(&versioned())
+            ),
             "systemctl --user daemon-reload".to_owned(),
         ]
     );
@@ -676,6 +755,7 @@ fn the_last_remove_turns_linger_off_only_where_purlis_turned_it_on() {
         binary: PathBuf::from("/nonexistent-home/runner/.config/purlis/server/0.9.0/purlis"),
         version: Some("0.9.0".into()),
         config_home: None,
+        landlock: None,
     };
     install(&here, &versioned(), &nobody).unwrap();
     lingering(&here);
@@ -744,6 +824,10 @@ fn a_pruned_versions_service_is_removed_by_its_name_alone_without_its_binary() {
         ran.take(),
         [
             format!("systemctl --user disable --now {name}"),
+            format!(
+                "systemctl --user stop {}",
+                chatunit::every_scope_of(&versioned())
+            ),
             "systemctl --user daemon-reload".to_owned(),
         ],
         "systemd is told by the unit's name; the version's own binary is never run"
@@ -792,6 +876,7 @@ fn a_versions_service_is_started_at_boot_only_while_enabled_or_its_agent_is_ther
         binary: PathBuf::from("/x/purlis"),
         version: Some("2.0.0".into()),
         config_home: None,
+        landlock: None,
     };
     let unit = systemd.unit_path(&service);
     std::fs::create_dir_all(unit.parent().unwrap()).unwrap();
@@ -827,4 +912,24 @@ fn a_versions_service_is_started_at_boot_only_while_enabled_or_its_agent_is_ther
     let foreground = here(Keeper::Foreground(Why::Container), home.path(), &ran);
     assert!(!version_started_at_boot(&foreground, "2.0.0"));
     assert!(ran.take().is_empty(), "no manager was run");
+}
+
+/// #10452: a person learns that their chats end with the host before they lose one.
+#[test]
+fn a_host_started_by_hand_says_its_chats_end_with_it_and_what_keeps_them() {
+    for by_hand in [
+        Keeper::SystemdUser,
+        Keeper::Foreground(Why::NoServiceManager),
+    ] {
+        let said = chats_end_with_it(by_hand).expect("it is said");
+        assert!(said.contains("end when it stops or restarts"), "{said}");
+        assert!(said.contains("`purlis serve --install`"), "{said}");
+    }
+    for other in [
+        Keeper::Launchd,
+        Keeper::Foreground(Why::Container),
+        Keeper::Foreground(Why::Unsupported),
+    ] {
+        assert_eq!(chats_end_with_it(other), None, "{other:?}");
+    }
 }

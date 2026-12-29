@@ -36,8 +36,9 @@
   --space-7: calc(24rem / 14);
   --space-8: calc(32rem / 14);
 
-  /* The type scale, seven steps. `base` is the window's own text; `2xs` is for a tight
-     secondary label only (the Chats view's scope switch), under the words' 11px floor. */
+  /* The type scale, eight steps. `base` is the window's own text; `2xs` is for a tight
+     secondary label only (the Chats view's scope switch), under the words' 11px floor; `xl` is
+     for marks; `2xl` is the large title's, a phone tab's first screen (#10100). */
   --font-size-2xs: calc(10rem / 14);
   --font-size-xs: calc(11rem / 14);
   --font-size-sm: calc(12rem / 14);
@@ -45,6 +46,7 @@
   --font-size-base: 1rem;
   --font-size-lg: calc(16rem / 14);
   --font-size-xl: calc(20rem / 14);
+  --font-size-2xl: calc(26rem / 14);
 
   /* The words' weights, line heights and monospace family (#1920): what a text role
      (`primitives/text.css`) is built from beside a size and a theme's colour. Three weights:

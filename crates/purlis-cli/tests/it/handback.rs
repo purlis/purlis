@@ -105,6 +105,80 @@ fn the_chat_that_asked_is_handed_the_report_on_its_next_turn_as_quoted_data() {
     );
 }
 
+/// An app that takes a hook's connection and never answers it, as one on a machine with no
+/// time for it: it holds every connection open until the test ends. Answers its socket, and the
+/// connections it took.
+#[cfg(unix)]
+fn an_app_that_never_answers(
+    plane: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    std::sync::mpsc::Receiver<std::os::unix::net::UnixStream>,
+) {
+    let socket = plane.join("silent.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+    let (took, taken) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for connection in listener.incoming().flatten() {
+            if took.send(connection).is_err() {
+                return;
+            }
+        }
+    });
+    (socket, taken)
+}
+
+/// #10297: the hook's asks of the app each had a wait of their own, one after another, and with
+/// an app that was there and silent they outlasted the five seconds the harness gave the hook.
+/// The harness then discarded what it had already read off disk.
+///
+/// Now they share one wait. **Spent or not, the app is still told what the turn was handed**: a
+/// slow app takes it late, and it is the app that starts a question's clock and forgets what it
+/// was to say. So the hook never takes a report itself while the app is there. The time is held
+/// by `hookwait`'s own tests: two of the asks return at once here, where no app runs above this
+/// process.
+#[cfg(unix)]
+#[test]
+fn a_turn_is_handed_its_report_in_time_by_an_app_that_never_answers() {
+    let plane = a_plane();
+    handback::leave(plane.path(), For::Chat(3), &a_report("done")).unwrap();
+    let (socket, taken) = an_app_that_never_answers(plane.path());
+    let socket = socket.display().to_string();
+    let env = [
+        (purlis_core::hookwire::SOCKET_ENV, socket.as_str()),
+        // The router is asked too, so the hook asks the app everything it ever does.
+        (purlis_core::skills::PROMPT_ROUTER_ENV, "1"),
+    ];
+
+    let began = std::time::Instant::now();
+    let out = hook_as(plane.path(), "userpromptsubmit", "3", &env);
+    let took = began.elapsed();
+
+    let said: Vec<String> = taken
+        .try_iter()
+        .map(|mut connection| {
+            let mut said = String::new();
+            // What the hook wrote before it ended; it has ended, so this reads to the end.
+            let _ = std::io::Read::read_to_string(&mut connection, &mut said);
+            said
+        })
+        .collect();
+    assert!(context_of(&out, "UserPromptSubmit").contains("reported back"));
+    assert!(
+        said.iter().any(|said| said.contains("took_handbacks")),
+        "the app was not told that the turn has the report: {said:?}"
+    );
+    assert_eq!(
+        handback::waiting(plane.path(), For::Chat(3)).len(),
+        1,
+        "the hook took what is the app's to take"
+    );
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "the hook took {took:?}"
+    );
+}
+
 #[test]
 fn a_report_reaches_one_turn_and_not_every_turn_after_it() {
     let plane = a_plane();

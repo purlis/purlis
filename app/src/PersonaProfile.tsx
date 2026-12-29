@@ -68,11 +68,14 @@ export function PersonaProfile({
         </>
       }
       initialFocus="cancel"
-      cancel={{ isDisabled: saving && read !== undefined, onPress: onCancel }}
+      cancel={{ unavailable: saving && read !== undefined, onPress: onCancel }}
       main={{
         children: saving ? "Saving…" : "Save profile",
         reserve: ["Save profile", "Saving…"],
-        isDisabled: !read || value === undefined || saving,
+        // Unavailable while it saves, never disabled: the keyboard stays on it, for a refusal.
+        isDisabled: !read || value === undefined,
+        "aria-disabled": saving || undefined,
+        "aria-busy": saving,
         onPress: () => {
           if (read && value !== undefined && !saving) onSave(value === NONE ? null : value);
         },

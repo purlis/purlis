@@ -501,6 +501,73 @@ fn a_socket_pattern_that_does_not_compile_is_refused_never_allowed() {
     assert!(why.to_string().contains("the socket pattern"), "{why}");
 }
 
+/// #10320: a folder is moved whole, so a move across the edge of where a held name may be written
+/// would carry the name past its rule.
+#[test]
+fn a_move_stays_between_places_that_hold_the_same_names() {
+    let profile = read(
+        "(version 1)\n(deny default)\n(allow file-write* (subpath \"/w\") (subpath \"/c\"))\n\
+         (deny file-write* (regex \"^/w/(.*/)?\\\\.vscode(/.*)?$\"))\n\
+         (deny file-write* file-link (require-all (regex \"^/c/(.*/)?\\\\.vscode(/.*)?$\") (require-not (subpath \"/c/src\"))))\n\
+         (deny file-write* (require-all (subpath \"/h\") (require-not (subpath \"/h/packages\"))))\n",
+    );
+    assert!(profile.allows(&write("/c/src/a/.vscode/tasks.json")));
+    assert!(!profile.allows(&write("/c/a/.vscode/tasks.json")));
+    let moves = |from: &str, to: &str| profile.may_move(Path::new(from), Path::new(to));
+    for (from, to) in [
+        ("/c/src/a", "/w/a"),
+        ("/w/a", "/c/src/a"),
+        ("/c/src/a", "/c/a"),
+        ("/c/src", "/c/aside"),
+    ] {
+        assert!(!moves(from, to), "{from} to {to}");
+    }
+    for (from, to) in [
+        ("/c/src/a", "/c/src/b"),
+        ("/w/a", "/w/b"),
+        ("/c/a", "/c/src-beside"),
+        // A rule on a whole folder, and not on a name at any depth, is no such edge.
+        ("/h/packages/a", "/w/a"),
+    ] {
+        assert!(moves(from, to), "{from} to {to}");
+    }
+}
+
+/// #10344: the same edge round folders named by a pattern, as `node_modules` at any depth is. The
+/// folder itself is on the inside, as it would bring its packages with it; a folder that only
+/// holds one is not, since what is in it stays below that name.
+#[test]
+fn a_move_stays_on_its_side_of_every_folder_a_pattern_frees() {
+    let profile = read(
+        "(version 1)\n(deny default)\n(allow file-write* (subpath \"/w\"))\n\
+         (deny file-write* file-link (require-all (regex \"^/w/(.*/)?\\\\.vscode(/.*)?$\") \
+         (require-not (subpath \"/w/src\")) \
+         (require-not (regex \"^/w/(.*/)?node_modules(/.*)?$\"))))\n",
+    );
+    assert!(profile.allows(&write("/w/app/node_modules/p/.vscode/tasks.json")));
+    assert!(!profile.allows(&write("/w/app/.vscode/tasks.json")));
+    let moves = |from: &str, to: &str| profile.may_move(Path::new(from), Path::new(to));
+    for (from, to) in [
+        ("/w/app/node_modules/p", "/w/app/p"),
+        ("/w/app/p", "/w/app/node_modules/p"),
+        ("/w/app/node_modules", "/w/app/aside"),
+        ("/w/app/aside", "/w/app/node_modules"),
+        ("/w/app/node_modules/p", "/w/app/node_modules_old/p"),
+        ("/w/src/a", "/w/app/node_modules/a"),
+    ] {
+        assert!(!moves(from, to), "{from} to {to}");
+    }
+    for (from, to) in [
+        ("/w/app/node_modules/p", "/w/app/node_modules/.p-a1B2c3"),
+        ("/w/app/node_modules/p", "/w/lib/node_modules/p"),
+        ("/w/app/node_modules", "/w/lib/node_modules"),
+        ("/w/app", "/w/app-renamed"),
+        ("/w/src/a", "/w/src/b"),
+    ] {
+        assert!(moves(from, to), "{from} to {to}");
+    }
+}
+
 /// #7352: Codex's profile allows `file-lock` on its state stores for SQLite under Seatbelt. A
 /// Linux lock needs nothing beyond opening the file, so the rule reads and grants no path.
 #[test]

@@ -35,6 +35,8 @@ mod a_timer_merged_with_the_open_sweep_is_not_timer_only;
 mod an_old_reader_reads_an_unknown_removed_variant_without_error;
 mod as_poll_secs_is_the_one_conversion_to_the_poller;
 #[cfg(unix)]
+mod clearing;
+#[cfg(unix)]
 mod deleting;
 mod each_open_and_timer_trigger_yields_its_scope_delay_and_forge;
 mod fetching_the_base_moves_origin_s_branches;
@@ -248,6 +250,7 @@ fn swept_how(
         trigger: how.trigger,
         sizes: None,
         mounts: how.mounts,
+        agreed: None,
         trash: how.trash,
     };
     let mut said = Vec::new();

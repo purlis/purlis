@@ -104,6 +104,7 @@ fn opening(brief: &str) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -116,12 +117,14 @@ fn opening(brief: &str) -> Opening {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: dispatchrecord::Place {
             workspace: Some("alpha".to_owned()),
             folder: Some(WORKED_IN.to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: brief.to_owned(),
         report_owed: true,
@@ -656,6 +659,7 @@ fn reported_to_nobody(root: &Path) -> (dispatchrecord::Record, Handback) {
                 outcome: Outcome::Done,
                 text: report.summary.clone(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -690,7 +694,7 @@ fn an_orphaned_task_s_report_is_kept_on_its_record_and_handed_to_its_asker_reope
         "the workspace's copy is gone, so the reopened chat's start does not read it too"
     );
     // …and left for its own next turn, under the number it has now.
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
     assert_eq!(
         dispatchrecord::read(&root, &record.id).unwrap().undelivered,
@@ -711,7 +715,7 @@ fn a_report_another_chat_read_from_the_workspace_still_reaches_the_asker_reopene
     let owing = take_back(&root, by_the_steward);
 
     assert_eq!(owing.len(), 1);
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
 }
 
@@ -783,6 +787,7 @@ fn a_kept_name_off_disk_that_is_not_one_purlis_gives_takes_nothing() {
     let mut bent = record.clone();
     bent.undelivered = Some(dispatchrecord::Undelivered {
         kept: Some("../reopen.json".to_owned()),
+        rest: Default::default(),
     });
     assert!(!dispatchrecord::sound(&bent));
 }
@@ -824,6 +829,7 @@ fn a_task_the_person_stopped_is_told_as_a_stop_and_one_still_running_as_nothing(
                 outcome: Outcome::Stopped,
                 text: handback::STOPPED.to_owned(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -871,7 +877,10 @@ fn a_dispatch_whose_chat_neither_came_back_nor_waits_ends_and_is_kept_for_its_as
     );
     assert_eq!(
         record.undelivered,
-        Some(dispatchrecord::Undelivered { kept: None })
+        Some(dispatchrecord::Undelivered {
+            kept: None,
+            rest: Default::default(),
+        })
     );
     // The chat that asked, brought back later, is told it ended without one.
     let owing = take_back(&root, by_the_steward);
@@ -1148,7 +1157,7 @@ fn two_reopens_at_once_hand_a_report_over_once_between_them() {
             std::thread::spawn(move || {
                 barrier.wait();
                 let owing = take_back(&root, by_the_steward);
-                hand_to(&root, &owing, chat)
+                hand_to(&root, &owing, chat).len()
             })
         })
         .collect();
@@ -1184,7 +1193,7 @@ fn a_start_that_never_finished_leaves_the_report_owed_on_its_record_and_the_next
     );
     // The next reopen is handed it, from the record, once.
     let owing = take_back(&root, by_the_steward);
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
     assert!(take_back(&root, by_the_steward).is_empty());
 }
@@ -1224,7 +1233,7 @@ fn a_hand_over_that_cannot_be_written_is_given_back() {
     let blocked = handback::dir(&root).join("chat-12");
     std::fs::write(&blocked, "").unwrap();
 
-    assert_eq!(hand_to(&root, &owing, 12), 0);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 0);
 
     // Owed again on its record, and kept for its workspace again.
     let kept = dispatchrecord::read(&root, &record.id)
@@ -1237,7 +1246,7 @@ fn a_hand_over_that_cannot_be_written_is_given_back() {
     std::fs::remove_file(&blocked).unwrap();
     let owing = take_back(&root, by_the_steward);
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
 }
 
@@ -1249,7 +1258,7 @@ fn a_start_given_back_after_another_reopen_handed_it_over_keeps_nothing_again() 
     let second = take_back(&root, by_the_steward);
 
     // The second started and was handed it; the first did not start.
-    assert_eq!(hand_to(&root, &second, 12), 1);
+    assert_eq!(hand_to(&root, &second, 12).len(), 1);
     give_back(&root, &first);
 
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
@@ -1268,7 +1277,7 @@ fn a_copy_kept_again_while_another_reopen_started_goes_with_its_claim() {
 
     // The first did not start, and kept it for the workspace again; the second then started.
     give_back(&root, &first);
-    assert_eq!(hand_to(&root, &second, 12), 1);
+    assert_eq!(hand_to(&root, &second, 12).len(), 1);
 
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
@@ -1537,6 +1546,7 @@ fn pending_for_the_steward(root: &Path) -> Handback {
                 outcome: Outcome::Done,
                 text: report.summary.clone(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -2147,4 +2157,37 @@ fn a_plain_chat_marked_ended_with_its_runner_comes_back_ended_at_the_next_launch
 
     assert_eq!(launch.back, record, "it comes back, mark and all");
     assert!(launch.ended_with_its_runner(&marked));
+}
+
+#[test]
+fn a_copy_kept_after_its_host_marked_the_report_owed_is_named_and_goes_with_the_hand_over() {
+    let (_d, root) = project();
+    let made = dispatched(&root);
+    let worker = made.worker.chat.clone();
+    let ended = dispatchrecord::ended_unwatched(
+        &root,
+        worker.id.as_deref().expect("its id"),
+        worker.chat,
+        at("2026-10-09T08:30:00Z"),
+    );
+    assert_eq!(
+        ended, 1,
+        "precondition: the host marked it owed, with no copy kept"
+    );
+    let settled = dispatchrecord::read(&root, &made.id).unwrap();
+    let report = report_of(&root, &settled).expect("its report");
+    let file = handback::leave_at(&root, For::Place(&alpha()), &report).unwrap();
+    let kept = handback::kept_name(&root, &file).expect("a kept report has a name");
+
+    assert!(dispatchrecord::kept_undelivered(&root, &made.id, Some(&kept)).unwrap());
+
+    // The first name given is the one kept.
+    let other = format!("workspace-alpha/{}-{}.json", "0".repeat(24), "a".repeat(32));
+    assert!(handback::a_kept_name(&other), "precondition");
+    assert!(!dispatchrecord::kept_undelivered(&root, &made.id, Some(&other)).unwrap());
+
+    let owing = take_back(&root, by_the_steward);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
+    assert!(handback::take(&root, For::Place(&alpha())).is_empty());
+    assert_eq!(handback::take(&root, For::Chat(12)), [report]);
 }

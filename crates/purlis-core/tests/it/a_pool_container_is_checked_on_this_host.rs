@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use purlis_core::dockerpool::{self, ContainerId, Image, Made, Runner, User};
+use purlis_core::dockerpool::{self, ContainerId, Image, ImageRemoval, Made, Runner, User};
 
 /// What a host's `docker` answered `args` with: its status, what it printed and what it said.
 struct Answered {
@@ -303,4 +303,77 @@ fn a_container_made_the_pools_way_passes_the_check_here_and_a_loosened_one_does_
     assert!(loosened_taken.is_empty(), "{seen}");
     assert!(whole.is_ok(), "{seen}");
     assert!(checked.is_ok(), "{seen}");
+}
+
+/// **A runner image is removed by its digest only once no container is of it, on this host's own
+/// engine** (#10755): one that a container never started is of stays, whoever made it, and one
+/// already gone is no failure. The image is made for this test alone, so nothing else here loses
+/// its own.
+#[test]
+fn an_image_is_removed_here_only_once_no_container_is_of_it() {
+    purlis_core::unsteered!();
+    let Ok(base) = std::env::var("DOCKER_POOL_MEASURE_IMAGE") else {
+        return;
+    };
+    let engine =
+        PathBuf::from(std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()));
+    let asked = |program: &Path, args: &[&str]| {
+        let answered = run(program, &words(args));
+        assert!(answered.ok, "{args:?}: {}", answered.said);
+        answered.out.trim().to_owned()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(
+        folder.path().join("Dockerfile"),
+        format!("FROM {base}\nLABEL dev.purlis.removed-by-a-test=true\n"),
+    )
+    .unwrap();
+    // Built and pushed with this host's Docker, whichever engine is asked, then gone from it.
+    let docker = Path::new("docker");
+    let tag = "localhost:5000/pool-image-removed:measure";
+    let context = folder.path().display().to_string();
+    asked(docker, &["build", "--tag", tag, &context]);
+    asked(docker, &["push", tag]);
+    let named = asked(
+        docker,
+        &[
+            "image",
+            "inspect",
+            "--format",
+            "{{index .RepoDigests 0}}",
+            tag,
+        ],
+    );
+    asked(docker, &["image", "rm", tag]);
+
+    let image = Image::pinned(&named).expect("the image is named by digest");
+    let pool = dockerpool::Docker::at(engine.clone())
+        .with_settings_in(folder.path().join("docker-settings"))
+        .recording_pulls_in(folder.path());
+    if pool.is_podman_client() {
+        // Podman takes the registry of this job, which has no certificate, only when told to.
+        asked(&engine, &["pull", "--tls-verify=false", image.as_str()]);
+    } else {
+        pool.pull(&image).expect("purlis pulls it");
+        let recorded = purlis_core::pulledimages::read(folder.path()).expect("the record reads");
+        assert_eq!(recorded.len(), 1, "{recorded:?}");
+        assert_eq!(recorded[0].image, image);
+        assert_eq!(recorded[0].engine, pool.image_engine().unwrap());
+    }
+    assert_eq!(
+        pool.image_engine().expect("the engine says which it is"),
+        pool.image_engine().expect("and says so again"),
+    );
+
+    let container = asked(&engine, &["container", "create", image.as_str()]);
+    assert_eq!(pool.remove_image(&image), Ok(ImageRemoval::InUse));
+    asked(&engine, &["image", "inspect", image.as_str()]);
+    asked(&engine, &["container", "rm", &container]);
+    assert!(matches!(
+        pool.remove_image(&image),
+        Ok(ImageRemoval::Removed(Some(_)))
+    ));
+    assert!(!run(&engine, &words(&["image", "inspect", image.as_str()])).ok);
+    assert_eq!(pool.remove_image(&image), Ok(ImageRemoval::NotThere));
+    asked(&engine, &["image", "inspect", &base]);
 }

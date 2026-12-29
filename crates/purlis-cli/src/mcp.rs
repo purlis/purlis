@@ -254,6 +254,10 @@ impl ServerHandler for Server {
         if name == chattools::SECRET_ASK {
             return Ok(done(blocking(move || crate::secret::ask_tool(&args)).await));
         }
+        // What this chat says of a request's head (#10645): the app's to judge and record.
+        if name == chattools::VOUCH {
+            return Ok(done(blocking(move || crate::vouching::vouch(&args)).await));
+        }
         // The one tool that reads the forge (#6233): as this chat, on its own CLI login.
         if name == chattools::FORGE_MILESTONES {
             return Ok(done(blocking(move || forge_milestones(&args)).await));
@@ -675,9 +679,12 @@ fn task_tool(name: &str) -> Option<TaskTool> {
                 note.as_deref(),
             )
         },
-        chattools::DISPATCH_CANCEL => {
-            |args| dispatch::cancel(dispatch_task(args, chattools::DISPATCH_CANCEL)?)
-        }
+        // `waiting` names a task of this chat's waiting on a question about the sandbox, which
+        // has no chat number yet (#9940); `chat` every other task.
+        chattools::DISPATCH_CANCEL => |args| match chattools::dispatch_waiting_task(args)? {
+            Some(waiting) => dispatch::cancel_waiting(waiting),
+            None => dispatch::cancel(dispatch_task(args, chattools::DISPATCH_CANCEL)?),
+        },
         chattools::DISPATCH_CLOSE => {
             |args| dispatch::close(dispatch_task(args, chattools::DISPATCH_CLOSE)?)
         }
@@ -1050,8 +1057,8 @@ fn tell_the_app(waits: bool) {
 
 /// **The line that tells the app the question this server asks the person** (#4710), or with
 /// none that it waits on them no more, for the chat read from `env`; none where no chat of the
-/// app's runs this server. Its words are masked and bounded as a report's text is
-/// ([`purlis_core::handback::last_message_summary`]) before they leave, and again in the app.
+/// app's runs this server. Its words are masked and bounded
+/// ([`purlis_core::hookwire::Output::asking`]) before they leave, and again in the app.
 /// A turn's output: heard by the app only from the run the chat adopted, and never recorded.
 fn question_line(
     question: Option<&str>,
@@ -1060,9 +1067,7 @@ fn question_line(
     use purlis_core::hookwire;
     let chat = env(hookwire::CHAT_ENV)?.parse().ok()?;
     let turn_output = match question {
-        Some(question) => hookwire::Output::Asking {
-            question: purlis_core::handback::last_message_summary(Some(question)),
-        },
+        Some(question) => hookwire::Output::asking(question),
         None => hookwire::Output::Asked,
     };
     Some(hookwire::TurnOutput {

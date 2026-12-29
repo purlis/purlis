@@ -351,9 +351,9 @@ fn token_tested(
 ) -> Option<super::setup::SignIn> {
     use super::setup;
     let given = if io.stdin_is_terminal() {
-        io.read_hidden(&format!(
+        super::Zeroizing::new(io.read_hidden(&format!(
             "Service-account token for vault '{name}' (not shown): "
-        ))
+        )))
     } else {
         io.read_stdin()
     };

@@ -13,7 +13,8 @@
  *   R64). Its list stands on the popover family's `menu` surface and each option is the menu
  *   family's row, its tick the row's `indicator`. A screen gives a select a place (`className`
  *   for margin, width, flex, order), never a look.
- * - **Sizes**: `sm` 24, `md` 28 (the default), `lg` 32, as the text input's. One size per row.
+ * - **Sizes**: `sm` 24, `md` 28 (the default), `lg` 32 and `touch` (at least 44, a finger's, the
+ *   phone layout's, #10100), as the text input's. One size per row.
  * - **Keyboard first**: Space, Enter, ↑ or ↓ open it on the option it holds; ↑ and ↓ move and
  *   stop at the ends; Enter picks; Escape closes it and leaves the value as it was; a letter
  *   typed goes to the first option it starts. **A long list is filtered** ({@link FILTERED_FROM}
@@ -32,7 +33,12 @@
  * - **Options may stand in groups** (`group`, #5073): the list draws each group under its name,
  *   in the order the groups first appear, as the popover family's group and header (a name from
  *   data, written as given). A filter narrows within the groups, and a group nothing in matches
- *   is not drawn.
+ *   is not drawn. An option of no group stands where it is listed, under no name (#3186).
+ * - **A row that makes one** (`stays`, #3186): an option no filter leaves out, such as New secret…
+ *   under the entries it adds to.
+ * - **Required** (`isRequired`, #9812): the button says "Required" in its description, after its
+ *   own words. ARIA allows no `aria-required` on a button, and React Aria marks only its hidden
+ *   native select.
  * - **The button carries what it holds as `data-value`**, for the window's e2e specs to read the
  *   way they read a field's value.
  * - **Drawn only while its project is in front**: its list is the popover family's surface.
@@ -63,8 +69,9 @@ import { ErrorLine, TextField, describedBy, useFormSummary, type FieldSize } fro
 import { HeldAim, PopoverFilter, Surface } from "../popover/Popover";
 import { Tooltip } from "../tooltip/Tooltip";
 
-/** The select's sizes: the text input's, 24, 28 and 32 px at the default text size and density. */
-export const SELECT_SIZES = ["sm", "md", "lg"] as const satisfies readonly FieldSize[];
+/** The select's sizes: the text input's, 24, 28 and 32 px at the default text size and density,
+ *  and a finger's, at least 44 px at any. */
+export const SELECT_SIZES = ["sm", "md", "lg", "touch"] as const satisfies readonly FieldSize[];
 export type SelectSize = (typeof SELECT_SIZES)[number];
 
 /** **From how many options a select's list is filtered** (R165: a list of more than a few is
@@ -80,23 +87,26 @@ export type SelectOption = {
   isDisabled?: boolean;
   tooltip?: string;
   group?: string;
+  /** Drawn whatever the list's filter holds: a row that makes an option rather than is one. */
+  stays?: boolean;
 };
 
-/** The options by their group, in the order each group first appears; `undefined` where none
- *  has a group. */
-function grouped(
-  options: readonly SelectOption[],
-): { name: string; options: SelectOption[] }[] | undefined {
-  if (!options.some((one) => one.group !== undefined)) return undefined;
-  const groups: { name: string; options: SelectOption[] }[] = [];
+/** The options by their group, in the order each group first appears, an option of no group
+ *  alone in its place. */
+function grouped(options: readonly SelectOption[]): (SelectOption | Group)[] {
+  const out: (SelectOption | Group)[] = [];
   for (const one of options) {
-    const name = one.group ?? "";
-    const group = groups.find((g) => g.name === name);
+    if (one.group === undefined) {
+      out.push(one);
+      continue;
+    }
+    const group = out.find((g): g is Group => "options" in g && g.name === one.group);
     if (group) group.options.push(one);
-    else groups.push({ name, options: [one] });
+    else out.push({ name: one.group, options: [one] });
   }
-  return groups;
+  return out;
 }
+type Group = { name: string; options: SelectOption[] };
 
 export type SelectProps = {
   /** The button's id, which a row's `<label for>` points at. */
@@ -109,6 +119,11 @@ export type SelectProps = {
   /** What it shows while it holds a value none of the options has. */
   placeholder?: string;
   isDisabled?: boolean;
+  /** A pick has to be made before its form can go on (#9812). The button, a `button` role, can't
+   *  carry `aria-required`, and React Aria marks only its hidden native select, so the button
+   *  says "Required" in its description, after its own. Nothing more is drawn: a row says it in
+   *  its words where sight needs it. */
+  isRequired?: boolean;
   /** Why the form will not take what it holds, said under it in the field's error line and heard
    *  as it lands; `undefined` while it is taken. Given at all, set or not, the select stands in a
    *  field and the line's room is kept. */
@@ -122,6 +137,9 @@ export type SelectProps = {
   /** Filter its list whatever its length (`true`), or never (`false`); by its length when left
    *  out ({@link FILTERED_FROM}). */
   filtered?: boolean;
+  /** Whether its list is open, for a view that opens or closes it itself; its own when left out. */
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   "aria-label"?: string;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
@@ -144,15 +162,20 @@ export function Select({
   onValueChange,
   placeholder,
   isDisabled,
+  isRequired,
   isInvalid,
   tooltip,
   size = "md",
   filtered,
+  isOpen: open,
+  onOpenChange,
   ...rest
 }: SelectProps) {
   const held = options.some((one) => one.value === value);
   const long = filtered ?? options.length >= FILTERED_FROM;
-  const errorId = `${useId()}-error`;
+  const own = useId();
+  const errorId = `${own}-error`;
+  const requiredId = `${own}-required`;
   // A select that can be refused in words stands in a field, which its line is under.
   const refusable = "error" in rest;
   const { error: written, ...given } = rest;
@@ -168,7 +191,11 @@ export function Select({
   return (
     <AriaSelect
       {...aria}
-      aria-describedby={describedBy(given["aria-describedby"], errorId, error)}
+      aria-describedby={
+        [describedBy(given["aria-describedby"], errorId, error), isRequired ? requiredId : ""]
+          .filter(Boolean)
+          .join(" ") || undefined
+      }
       value={held ? into(value) : null}
       onChange={(key) => {
         if (key === null) return;
@@ -181,7 +208,10 @@ export function Select({
         end();
         onValueChange(to);
       }}
+      isOpen={open}
+      onOpenChange={onOpenChange}
       isDisabled={isDisabled}
+      isRequired={isRequired}
       isInvalid={invalid}
       validationBehavior="aria"
       placeholder={placeholder ?? ""}
@@ -235,6 +265,11 @@ export function Select({
               <ChevronDown />
             </span>
           </AriaButton>
+          {isRequired && (
+            <span id={requiredId} hidden>
+              Required
+            </span>
+          )}
           {refusable && <ErrorLine id={errorId} said={error} />}
           <Surface kind="menu" data-of="select" data-layout={long ? "list" : undefined}>
             {long ? <FilteredList options={options} /> : <OptionList options={options} />}
@@ -251,8 +286,13 @@ function FilteredList({ options }: { options: readonly SelectOption[] }) {
   const { contains } = useFilter({ sensitivity: "base" });
   const [typed, setTyped] = useState("");
   const list = useRef<HTMLDivElement>(null);
+  const stays = (key: Key) => options.some((one) => one.stays && into(one.value) === key);
   return (
-    <Autocomplete filter={contains} inputValue={typed} onInputChange={setTyped}>
+    <Autocomplete
+      filter={(words, sought, node) => stays(node.key) || contains(words, sought)}
+      inputValue={typed}
+      onInputChange={setTyped}
+    >
       <PopoverFilter>
         <TextField
           size="sm"
@@ -291,27 +331,31 @@ function OptionList({
         </span>
       )}
     >
-      {grouped(options)?.map((group) => (
-        <ListBoxSection
-          key={`group:${group.name}`}
-          id={`group:${group.name}`}
-          data-scope="popover"
-          data-part="group"
-        >
-          <AriaHeader
-            // A group named by data: the secondary, written as the name is (#1920).
-            className="ui-text-secondary"
+      {grouped(options).map((group) =>
+        "options" in group ? (
+          <ListBoxSection
+            key={`group:${group.name}`}
+            id={`group:${group.name}`}
             data-scope="popover"
-            data-part="header"
-            data-named=""
+            data-part="group"
           >
-            {group.name}
-          </AriaHeader>
-          {group.options.map((one) => (
-            <Option key={into(one.value)} one={one} />
-          ))}
-        </ListBoxSection>
-      )) ?? options.map((one) => <Option key={into(one.value)} one={one} />)}
+            <AriaHeader
+              // A group named by data: the secondary, written as the name is (#1920).
+              className="ui-text-secondary"
+              data-scope="popover"
+              data-part="header"
+              data-named=""
+            >
+              {group.name}
+            </AriaHeader>
+            {group.options.map((one) => (
+              <Option key={into(one.value)} one={one} />
+            ))}
+          </ListBoxSection>
+        ) : (
+          <Option key={into(group.value)} one={group} />
+        ),
+      )}
     </ListBox>
   );
 }

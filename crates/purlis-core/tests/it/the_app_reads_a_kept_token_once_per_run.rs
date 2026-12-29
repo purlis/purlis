@@ -41,8 +41,8 @@ impl Io for Heard {
     fn stdin_is_terminal(&self) -> bool {
         false
     }
-    fn read_stdin(&mut self) -> String {
-        String::new()
+    fn read_stdin(&mut self) -> purlis_core::secrets::Zeroizing<String> {
+        purlis_core::secrets::Zeroizing::default()
     }
     fn read_hidden(&mut self, _: &str) -> String {
         String::new()

@@ -347,6 +347,8 @@ pub(crate) fn finish(
     // What the chats queued while the app was away is delivered now that their tasks are back
     // (#3902), with nobody acting.
     crate::dispatched::deliver_all_queued(held);
+    // Last, with every chat that comes back known: a waiting task no chat is left to wake ends.
+    crate::waitends::put_back_settled(held, settles);
     opened
 }
 
@@ -482,6 +484,16 @@ fn tell_the_ledger(held: &Held, told: Vec<(u32, dispatchrestart::Ended)>) {
     }
 }
 
+/// Chat `chat`, which a launch could not start, is let go: no chat waits for it to start any more,
+/// so the tasks waiting on their requests below it are looked at (#10649).
+pub(crate) fn let_go(held: &Held, chat: &Chat) {
+    let ended = chat.identity.id.clone().map(|id| crate::waitends::Ended {
+        id,
+        name: purlis_core::reopen::shown_name(chat, None),
+    });
+    crate::waitends::chats_ended(held, ended.into_iter().collect());
+}
+
 /// **Forget on a chat a launch could not start** (#1513): `forget` lets it go, and where it was
 /// a task still owing its report, it has ended by itself and the chat that asked is told,
 /// once. Anything else is forgotten as it always was. Either keeps its closed record (#6487).
@@ -495,6 +507,8 @@ pub(crate) fn forgetting(
     let Some(chat) = chat else {
         return Ok(());
     };
+    // And its push asks go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, &chat);
     // It ends for good here, and keeps its card (#6487).
     crate::chatcard::keep_closed_records(
         held.root(),
@@ -507,6 +521,7 @@ pub(crate) fn forgetting(
     };
     tell_the_ledger(held, told.into_iter().collect());
     held.rows_changed();
+    let_go(held, &chat);
     Ok(())
 }
 
@@ -644,6 +659,10 @@ pub(crate) fn unread_at_close(
 /// one of its tasks that lands later reaches the new chat ([`kept_for_its_asker`]). The reports
 /// kept for it already are taken from the workspace before the start and left for the new
 /// chat's next turn once it has started. What `start` answers is answered.
+///
+/// **It carries the lineage root of the chat that wrote the record** (#10640), and that chat is
+/// the one the app's own records name. A session record is a file a chat may write, so where
+/// only the record says whose it is, or says another chat than the app does, the root is unknown.
 pub(crate) fn resuming(
     held: &Held,
     path: &str,
@@ -662,14 +681,32 @@ pub(crate) fn resuming(
         .and_then(|record| record.asker.chat.id)
         .or_else(|| dispatchrecord::askers::wrote(held.root(), path));
     if chat.identity.resumed_from.is_none() {
-        chat.identity.resumed_from = wrote.clone();
+        // One that cannot be named is said to be one, so the chat never reads as having resumed none.
+        chat.identity.resumed_from = wrote
+            .clone()
+            .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned()));
     }
+    let source = wrote
+        .as_deref()
+        .filter(|_| chat.identity.resumed_from == wrote);
+    chat.identity.root = Some(root_carried_from(held, source));
     let coming = AskerComing::take(held, |record| {
         named(record) || (wrote.is_some() && record.asker.chat.id == wrote)
     });
     let started = start(&chat);
     coming.back(held, started.as_ref().copied());
     started
+}
+
+/// The lineage root a chat started from chat `source` carries (#10640), by the app's records of
+/// it ([`purlis_core::lineageroot::read`]): unknown where they do not say, or name no chat.
+pub(crate) fn root_carried_from(
+    held: &Held,
+    source: Option<&str>,
+) -> purlis_core::reopen::CarriedRoot {
+    purlis_core::reopen::CarriedRoot::read(source.and_then(|id| {
+        purlis_core::lineageroot::read(held.root(), &held.chats().record().chats, id)
+    }))
 }
 
 /// **Retry now** (or a task row's **Try to start again**) on the chat with id `id` that a
@@ -698,6 +735,8 @@ pub(crate) fn retrying(
     }
     let started = coming_back_as(held, id, start);
     if let Ok(task) = &started {
+        // Its push asks, set aside while it waited to start, are listed again (#10508).
+        purlis_core::windowonly::came_back(held.root(), id, *task);
         crate::dispatched::question_brought_back(held, *task);
         crate::dispatched::askers_told_again(held);
     }
@@ -751,10 +790,16 @@ impl AskerComing {
     fn back(self, held: &Held, started: Result<u32, &String>) {
         let _deciding = held.chats().deciding();
         match started {
-            Ok(session) => {
-                dispatchrestart::hand_to(held.root(), &self.0, session);
-            }
+            Ok(session) => Self::hand_over(held, &self.0, session),
             Err(_) => dispatchrestart::give_back(held.root(), &self.0),
+        }
+    }
+
+    /// Each of `owing` is left for chat `session`'s next turn. Which file it waits in is kept: a
+    /// task's end this window is told of later is recorded with it (#2226).
+    fn hand_over(held: &Held, owing: &[Owing], session: u32) {
+        for one in dispatchrestart::hand_to(held.root(), owing, session) {
+            held.tasks().handed_over(one.id, session, one.file);
         }
     }
 
@@ -781,7 +826,7 @@ impl AskerComing {
                 .or_else(|| open.iter().find(|(_, known)| resumed(known)));
             match to {
                 Some((session, _)) => {
-                    dispatchrestart::hand_to(held.root(), std::slice::from_ref(&one), *session);
+                    Self::hand_over(held, std::slice::from_ref(&one), *session);
                 }
                 None => not_open.push(one),
             }

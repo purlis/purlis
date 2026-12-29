@@ -1116,6 +1116,51 @@ fn a_clone_that_shows_no_life_is_given_up_on_at_the_askers_bound() {
     );
 }
 
+/// #10494: what the work says of how far it has got reaches the command that waits on it.
+#[cfg(unix)]
+#[test]
+fn an_asker_hears_how_far_the_work_has_got_before_its_answer() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("hooks.sock");
+    let listener = Listener::bind(dir.path(), &path).expect("a socket");
+    let token = listener.tokens().issue_to_this_process(3).expect("a token");
+    let _reading = listener.each_answering(
+        Box::new(|_| {}),
+        Box::new(|_, _| {
+            if let Some(pulse) = alive::held() {
+                pulse.beat_saying(Some("Fetching from origin: Downloading, 40%"));
+            }
+            Answer::Said {
+                lines: vec![],
+                code: 0,
+            }
+        }),
+    );
+    let mut heard = Vec::new();
+
+    let answer = Asking::on(&path, Some(token))
+        .expect("connected")
+        .ask_hearing(
+            &Ask::Git(Box::new(GitAsk {
+                chat: 3,
+                workspace: "alpha".to_owned(),
+                work: GitWork::CloneUpdate {
+                    repo: "widget".to_owned(),
+                    step: UpdateStep::Start { base: None },
+                },
+                alive: true,
+            })),
+            std::time::Duration::from_secs(5),
+            &mut |said| heard.push(said),
+        );
+
+    assert!(
+        matches!(answer, Ok(Answer::Said { code: 0, .. })),
+        "{answer:?}"
+    );
+    assert_eq!(heard, ["Fetching from origin: Downloading, 40%"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn an_asker_that_does_not_read_alive_lines_is_sent_only_its_answer() {
@@ -1340,6 +1385,63 @@ fn a_notification_says_which_prompt_its_terminal_shows_or_that_it_only_informs()
         notified(Event::Stop, Some("permission_prompt")),
         Notified::Unsaid
     );
+}
+
+#[test]
+fn only_a_refused_sign_in_says_so_and_an_older_line_says_nothing_of_it() {
+    // #10438: by the same category, on the event that ends a turn alone.
+    let env = env_of(&[(SOCKET_ENV, "/tmp/s.sock"), (CHAT_ENV, "7")]);
+    let detail = |event: Event, error: &str| {
+        let payload = serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "error": error,
+        });
+        Report::read(event, &payload.to_string(), &env)
+            .expect("a report")
+            .detail
+    };
+    let refused = detail(Event::StopFailure, "authentication_failed");
+    assert!(refused.sign_in_refused);
+    assert_eq!(refused.failed, Some(crate::state::Failed::Other));
+    for error in ["rate_limit", "server_error", "billing_error"] {
+        assert!(
+            !detail(Event::StopFailure, error).sign_in_refused,
+            "{error}"
+        );
+    }
+    assert!(!detail(Event::Stop, "authentication_failed").sign_in_refused);
+
+    let line = serde_json::to_value(&refused).unwrap();
+    assert_eq!(line["sign_in_refused"], true);
+    let mut older = line;
+    older.as_object_mut().unwrap().remove("sign_in_refused");
+    let read: crate::state::Detail = serde_json::from_value(older).unwrap();
+    assert!(!read.sign_in_refused);
+}
+
+#[test]
+fn only_a_stop_after_one_a_hook_held_back_says_its_turn_went_on() {
+    let env = env_of(&[(SOCKET_ENV, "/tmp/s.sock"), (CHAT_ENV, "7")]);
+    let detail = |event: Event, active: serde_json::Value| {
+        let payload = serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "stop_hook_active": active,
+        });
+        Report::read(event, &payload.to_string(), &env)
+            .expect("a report")
+            .detail
+    };
+    let again = detail(Event::Stop, true.into());
+    assert!(again.went_on);
+    for active in [false.into(), serde_json::Value::Null, "true".into()] {
+        assert!(!detail(Event::Stop, active).went_on);
+    }
+    assert!(!detail(Event::UserPromptSubmit, true.into()).went_on);
+
+    let line = serde_json::to_value(&again).unwrap();
+    assert_eq!(line["went_on"], true);
+    let first = serde_json::to_value(detail(Event::Stop, false.into())).unwrap();
+    assert!(first.get("went_on").is_none(), "{first}");
 }
 
 #[test]
@@ -2905,7 +3007,11 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::RemoteRefs(_)
                 | Ask::Prerequisites(_)
                 | Ask::PoolStatus(_)
-                | Ask::PoolStandings(_) => Answer::No {
+                | Ask::PoolStandings(_)
+                | Ask::VaultReadHere(_)
+                | Ask::EndedForMemory(_)
+                | Ask::Vouch(_)
+                | Ask::VaultValueRead(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
             }
@@ -3754,6 +3860,64 @@ fn a_command_s_end_is_read_with_the_status_each_harness_says() {
         Output::of_ran("posttooluse", &edit, Some("claude-code")),
         None
     );
+}
+
+#[test]
+fn a_prompt_is_read_from_the_payload_and_a_text_a_hook_cut_is_known_as_cut() {
+    let of = |prompt: &str| Output::of_prompt(&serde_json::json!({"prompt": prompt}).to_string());
+    let whole = Output::Prompt {
+        text: "fix the build".to_owned(),
+    };
+    assert!(of(" fix the build\n") == Some(whole));
+    assert!(of("  ").is_none());
+    assert!(Output::of_prompt("{}").is_none());
+    assert!(!Output::may_be_cut("fix the build"));
+    // Cut by its length, and by how long JSON writes it.
+    for long in [
+        "é".repeat(Output::MOST_BYTES),
+        "\u{1}".repeat(Output::MOST_BYTES),
+    ] {
+        let Some(Output::Prompt { text }) = of(&format!("a{long}")) else {
+            panic!("a prompt");
+        };
+        assert!(text.len() <= Output::MOST_BYTES);
+        assert!(Output::may_be_cut(&text), "{} bytes", text.len());
+    }
+}
+
+#[test]
+fn a_question_past_the_bound_is_cut_at_its_end_and_known_as_cut() {
+    let Output::Asking { question } = Output::asking(&"é".repeat(Output::MOST_BYTES)) else {
+        panic!("a question");
+    };
+    assert!(question.len() <= Output::MOST_BYTES);
+    assert!(question.chars().all(|one| one == 'é'), "cut at its end");
+    assert!(Output::may_be_cut(&question));
+}
+
+#[test]
+fn no_debug_print_of_what_a_turn_put_out_shows_its_words() {
+    let words = || "words of the chat".to_owned();
+    for output in [
+        Output::Prompt { text: words() },
+        Output::Final { text: words() },
+        Output::Ran {
+            command: words(),
+            exit: Some(1),
+            failed: true,
+        },
+        Output::Asking { question: words() },
+    ] {
+        let shown = format!(
+            "{:?}",
+            TurnOutput {
+                chat: 4,
+                turn_output: output,
+                speaker: Speaker::default(),
+            }
+        );
+        assert!(!shown.contains("words"), "{shown}");
+    }
 }
 
 #[test]
@@ -5395,6 +5559,33 @@ fn a_chats_armed_key_is_on_disk_for_its_hook_while_the_chat_runs() {
     assert_eq!(armed::ArmedKey::read(&socket, 3), None);
 }
 
+/// #10269: the next host holds a chat that runs on by the token the last one gave it, with the
+/// key its hook was armed with and the key its spooled lines check under, and issues it nothing.
+#[test]
+fn a_chat_that_runs_on_is_held_by_the_next_host_with_the_keys_it_has() {
+    let root = tempfile::tempdir().expect("a directory");
+    let app = root.path().join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let spool = spool::dir_for(&app.join("hooks.sock"));
+    private_directory(&spool).unwrap();
+    let last = ChatTokens::spooling_into(spool.clone());
+    let token = last.issue_to_this_process(3).expect("a token");
+    let armed = last.armed_key(3).expect("armed");
+    let recorded = spool::chats_with_keys(&spool).unwrap();
+    drop(last);
+
+    let next = ChatTokens::spooling_into(spool.clone());
+    next.issued_before(3, token.clone());
+    next.bind(3, Program::of(std::process::id()).unwrap());
+
+    assert_eq!(
+        next.admission(3, Some(token.expose()), Some(std::process::id())),
+        Admission::Admitted
+    );
+    assert!(next.proves(3, Some(armed.expose())));
+    assert_eq!(spool::chats_with_keys(&spool).unwrap(), recorded);
+}
+
 /// #3822: only a report carries an armed key, as a string; any other kind that carries the
 /// field is not read.
 #[test]
@@ -5881,4 +6072,23 @@ fn a_back_off_sleeps_somewhere_in_the_second_half_of_its_pause_and_not_always_th
         jittered(std::time::Duration::ZERO),
         std::time::Duration::ZERO
     );
+}
+
+#[test]
+fn a_vouch_crosses_the_wire_unchanged_and_one_that_names_a_project_is_not_read() {
+    // #10645: which project it is for is the app's record of the chat, never a word of the line.
+    let ask = Ask::Vouch(Box::new(VouchAsk {
+        chat: 7,
+        repo: "acme/app".to_owned(),
+        request: 12,
+        sha: "a".repeat(40),
+        verdict: crate::forge::requestvouch::Verdict::NotReady,
+        summary: "The parser drops the last line.".to_owned(),
+    }));
+    assert_eq!(ask.chat(), 7);
+    let mut line = serde_json::to_value(&ask).unwrap();
+    assert_eq!(line["vouch"]["verdict"], "not ready");
+    assert_eq!(serde_json::from_value::<Ask>(line.clone()).unwrap(), ask);
+    line["vouch"]["project_id"] = "another".into();
+    assert!(serde_json::from_value::<Ask>(line).is_err());
 }

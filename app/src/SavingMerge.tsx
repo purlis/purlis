@@ -6,7 +6,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type PlaneId, type SaveMerge } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { FIX_STARTING_SIZE, PLANE_SAVED, tellFixStarted } from "./saving";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { AlertDialog } from "./ui/dialog/Dialog";
 
 /** Settings › You › Accounts, where a forge is signed in to. */
@@ -215,7 +216,12 @@ export function RequestMerge(of: RequestOf) {
     return (
       <Notice
         cause={`save-request-sign-in:${name}`}
-        fixes={[{ label: "Sign in…", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
+        fixes={[
+          {
+            label: "Sign in…",
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
+          },
+        ]}
         link={open}
       >
         {`purlis could not look at the ${numbered(of)} of ${name}: ${merge.why}.`}

@@ -55,7 +55,7 @@ pub mod vouch;
 pub const HELPER_ARG: &str = "purlis-git-credential";
 
 /// The most the helper reads of what git sends: a handful of `key=value` lines.
-const MOST_INPUT: u64 = 64 * 1024;
+pub(super) const MOST_INPUT: u64 = 64 * 1024;
 
 /// What the helper says, on its standard error, when a chat's process tree starts it.
 pub const REFUSED_IN_A_CHAT: &str =
@@ -474,7 +474,7 @@ fn helper_command(exe: &Path, config_root: &Path, id: &str) -> Option<String> {
 }
 
 /// `path` single-quoted for the shell, or `None` when it holds a quote or is not UTF-8.
-fn quoted(path: &Path) -> Option<String> {
+pub(super) fn quoted(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     (!text.contains('\'')).then(|| format!("'{text}'"))
 }
@@ -646,13 +646,13 @@ impl Named {
 
 /// What git asked: the protocol and host of the URL it is fetching or pushing.
 #[derive(Default)]
-struct Asked {
-    protocol: String,
-    host: String,
+pub(super) struct Asked {
+    pub(super) protocol: String,
+    pub(super) host: String,
 }
 
 impl Asked {
-    fn from(sent: &[u8]) -> Asked {
+    pub(super) fn from(sent: &[u8]) -> Asked {
         let mut asked = Asked::default();
         for line in String::from_utf8_lossy(sent).lines() {
             match line.split_once('=') {

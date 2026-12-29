@@ -578,6 +578,9 @@ impl FakeForge {
         if expected.is_some_and(|sha| sha != head_sha) {
             return Err(HEAD_MODIFIED.to_owned());
         }
+        if let Some(unmet) = self.unmet_check(number) {
+            return Err(unmet);
+        }
         let base_tip = tips.get(&base).cloned().unwrap_or_default();
         if git::merge_tree(&self.bare, &base_tip, &head_sha).is_none() {
             return Err("Pull request is not mergeable".to_owned());

@@ -40,6 +40,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::harness::model::{Said, Session, Turn};
 use crate::state::run::{Cause, RunState};
 
 pub mod blockedlog;
@@ -1721,6 +1722,9 @@ pub struct Recorder {
     /// is: when full, only the runs still some chat's own are kept, since only a chat's current
     /// run is ever ended again.
     ended_runs: std::collections::HashSet<String>,
+    /// The chats' own runs whose session said it was over for good, by id, until each ends or goes
+    /// on (#10603): what a program whose exit code is lost ended as (V27b, #10269).
+    over: std::collections::HashSet<String>,
     /// Each live sub-agent's child run, by chat id and the harness's agent id.
     children: HashMap<(String, String), (String, String)>,
     /// The sub-agents whose `SubagentStop` was heard, by chat id and agent id: a later line
@@ -1860,6 +1864,7 @@ impl Recorder {
             stopped: std::collections::HashSet::new(),
             taken_back: std::collections::HashSet::new(),
             ended_runs: std::collections::HashSet::new(),
+            over: std::collections::HashSet::new(),
             calls: HashMap::new(),
             kill_switch: None,
             kill_switch_skipped: None,
@@ -2036,11 +2041,25 @@ impl Recorder {
             (crate::state::Event::SessionEnd, None) => {
                 let cause = match report.detail.ending {
                     crate::state::Ending::Cleared => Cause::Superseded,
-                    crate::state::Ending::ForGood => Cause::Exited(crate::state::run::Exit::Lost {
-                        session_ended: true,
-                    }),
+                    crate::state::Ending::ForGood => {
+                        self.over.insert(under.run.clone());
+                        Cause::Exited(crate::state::run::Exit::Lost {
+                            session_ended: true,
+                        })
+                    }
                 };
                 self.end_children(&under.chat, RunState::Completed, cause)?;
+            }
+            // It went on in the same run after saying its session was over (#10603): the board
+            // takes that word back at the same two, and at no compaction.
+            (event, None)
+                if self.over.contains(&under.run)
+                    && matches!(
+                        event.said(report.detail.clone()),
+                        Said::Session(Session::Began(_)) | Said::Turn(Turn::Began)
+                    ) =>
+            {
+                self.over.remove(&under.run);
             }
             _ => {}
         }
@@ -2158,6 +2177,22 @@ impl Recorder {
         self.chats
             .get(&(plane.to_path_buf(), number))
             .map(|who| who.chat.clone())
+    }
+
+    /// The run chat `number` in `plane` is in now, where this recorder was told it: a `/clear`
+    /// begins another than its program was started for.
+    pub fn run_of(&self, plane: &Path, number: u32) -> Option<String> {
+        self.chats
+            .get(&(plane.to_path_buf(), number))
+            .map(|who| who.run.clone())
+    }
+
+    /// Whether chat `number` in `plane` said its session was over for good, in the run it is in,
+    /// and has begun no session or turn in it since (#10603).
+    pub fn session_is_over(&self, plane: &Path, number: u32) -> bool {
+        self.chats
+            .get(&(plane.to_path_buf(), number))
+            .is_some_and(|who| self.over.contains(&who.run))
     }
 
     /// Tells the recorder who chat `number` in `plane` is and which run it is in, without an
@@ -2333,6 +2368,20 @@ impl Recorder {
         Ok(event)
     }
 
+    /// **What a paired phone did** (#9758): one event of one of `entry::PHONE_KINDS`, under no
+    /// chat, naming the phone by its device id, made durable before it answers.
+    fn phone(&mut self, kind: &str, body: serde_json::Value) -> io::Result<Event> {
+        if !entry::PHONE_KINDS.contains(&kind) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{kind:?} is not a kind of a phone's event, so nothing was written"),
+            ));
+        }
+        let event = self.write(None, None, None, kind, body)?;
+        self.log.durable().through(event.seq)?;
+        Ok(event)
+    }
+
     /// **A human edit** (ADR 0084 §8): one event under chat `number`'s current run where a chat
     /// works in the folder, of its files and lines and never their contents, made durable before
     /// it answers.
@@ -2409,7 +2458,8 @@ impl Recorder {
     /// Chat `number`'s current run has ended, in `state` for `cause`: each of its sub-agents
     /// still live ends with it, in the same state and for the same cause (ADR 0076 §6), with a
     /// `run.ended` under its child run, and then **the chat's own run ends** with a `run.ended`
-    /// under it (R-233): its result, and the exit code where the program left one. What the
+    /// under it (R-233): its result, and the exit code where the program left one, `lost`
+    /// where it ran on past the host that started it and nothing could read it (V27b). What the
     /// host calls at the run's program's exit or its own stop; a `/clear`, a `SessionEnd` and
     /// a new run begun for the chat end its sub-agents there already. The events written, none
     /// for a chat the host was never told of, or one whose start is still held.
@@ -2432,6 +2482,7 @@ impl Recorder {
         let Some(who) = self.chats.get(&(plane.to_path_buf(), number)).cloned() else {
             return Ok(Vec::new());
         };
+        self.over.remove(&who.run);
         let children = self.end_children(&who.chat, state, cause);
         if self.ended_runs.len() >= RUNS_HELD {
             let current: std::collections::HashSet<&str> =
@@ -2442,8 +2493,10 @@ impl Recorder {
             return children;
         }
         let mut body = serde_json::json!({ "state": end_word(state), "cause": cause.word() });
-        if let Cause::Exited(crate::state::run::Exit::Code(code)) = cause {
-            body["code"] = code.into();
+        match cause {
+            Cause::Exited(crate::state::run::Exit::Code(code)) => body["code"] = code.into(),
+            Cause::Exited(crate::state::run::Exit::Lost { .. }) => body["code"] = "lost".into(),
+            _ => {}
         }
         let under = Under {
             chat: who.chat,

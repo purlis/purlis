@@ -1,13 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { memo, useCallback, type ComponentProps, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ComponentProps, type ReactNode } from "react";
 import type { NeedsApproval, NotStarted, OpenChat, PlaneId, SavedRecord, Shown } from "./bindings";
 import { Notice, NoticeInCentre, NoticeOf } from "./Notice";
 import { InboxAlerts, type WindowAlerts } from "./InboxAlerts";
 import { ReportDraftNotices, type SentDraft } from "./ReportDraftNotices";
 import { DoctorNotices, type useDoctor } from "./Doctor";
 import { StaleCloneNotices, type useStaleClones } from "./StaleCloneNotices";
+import { LowDiskNotices, type LowDiskLines } from "./LowDiskNotices";
 import { CloneVouchNotices } from "./CloneVouchNotice";
 import { ForgeReplacedNotice } from "./ForgeReplacedNotice";
 import { BrowsersAtQuitNotice } from "./BrowsersAtQuitNotice";
@@ -25,6 +26,7 @@ import { TeamSandboxOffNotice } from "./TeamSandboxOffNotice";
 import { ProjectPolicyNotice } from "./ProjectPolicyNotice";
 import { PrerequisiteDialog } from "./PrerequisiteDialog";
 import { PolicyWatchAnnounced } from "./PolicyWatchAnnounced";
+import { PersonaAnswersUnreadNotice } from "./PersonaAnswersUnreadNotice";
 import { PersonaHostsNotice } from "./PersonaHostsNotice";
 import {
   ChatNotices,
@@ -111,6 +113,7 @@ export const StandingNotices = memo(function StandingNotices({
   doctor,
   newBrowserAt,
   staleClones,
+  lowDisks,
   savedNotice,
   setSavedNotice,
   showView,
@@ -166,6 +169,7 @@ export const StandingNotices = memo(function StandingNotices({
   doctor: ReturnType<typeof useDoctor>;
   newBrowserAt: (address: string) => void;
   staleClones: ReturnType<typeof useStaleClones>;
+  lowDisks: LowDiskLines;
   /** The record the last smart close ended on, for the quiet "Session saved" notice. */
   savedNotice: { record: SavedRecord | null } | undefined;
   setSavedNotice: (to: undefined) => void;
@@ -306,13 +310,7 @@ export const StandingNotices = memo(function StandingNotices({
       />
       {/* **A runner's link that stays down past a blip** (#7134): said once for each pool, with
           why, Try now and Check pool, while its chats' panes say Reconnecting…. */}
-      <RunnerLinkDownNotice
-        plane={plane}
-        onCheckPool={(pool) => {
-          openSettingsAt({ group: "you.machine.pools" });
-          void checkPool(pool);
-        }}
-      />
+      <RunnerLinkDownNotice plane={plane} onCheckPool={(pool) => void checkPool(pool, plane)} />
       {/* **A task's runner kept, since its work is not all here** (#4569): never silent, with
           Fetch again and Discard. */}
       <FreshRunnerKeptNotice plane={plane} />
@@ -339,9 +337,14 @@ export const StandingNotices = memo(function StandingNotices({
       {/* **Blocks are off by default** (Q308a): the upgrade to `watch`, said once on this
           machine, in a project that names no policy. */}
       <PolicyWatchAnnounced plane={plane} />
+      {/* **Your answers about the personas could not be read** (#10239): why each asks again. */}
+      <PersonaAnswersUnreadNotice plane={plane} />
       {/* **A persona's hosts wait for you** (#1362): asked on each machine, never told. A
           Blocking ask too (ADR 0121, amended 2026-11-12), and drawn from that ask. */}
       <PersonaHostsNotice plane={plane} asked={personasAsked} />
+      {/* **A disk that holds the project's folders is low** (#10747): one line a disk, before
+          anything fails for want of room. Each workspace's chip says it too. */}
+      <LowDiskNotices low={lowDisks} />
       {/* The doctor's findings that stand as Notices, each with its fix (#1250). */}
       <DoctorNotices
         doctor={doctor}
@@ -434,28 +437,26 @@ export const StandingNotices = memo(function StandingNotices({
           Notices centre, each saying whose it is with Go to it, and a mark on its row while
           any stands. Its asks are the Inbox's own, from the registry, so none is drawn here. */}
       {paneless.map((session) => (
-        <CentredFor key={session} session={session} onHeld={centredHeld}>
-          <NoticeOf.Provider value={{ whose: nameOf(session), onGo: () => showChat(session) }}>
-            <ChatNotices
-              plane={plane}
-              session={session}
-              byHand={byHand[session]}
-              onByHand={(open) => answerByHand(session, open)}
-              startNotes={startNotes[session]}
-              onDismissStartNote={() => dismissStartNote(session)}
-              onRestart={() => askRestart(session)}
-              blocks={sandboxBlocks[session]}
-              onDismissBlock={(block) => dismissBlock(session, block)}
-              onWithoutSandbox={() => askWithoutSandbox(session)}
-              onAllowed={() => oweRestart(session)}
-              restartSaid={restartsSaid[session]}
-              onRestartAnswer={(act) => answerRestart(session, act)}
-              asks={NO_ASKS_HERE}
-              waiting={NO_ASKS_HERE}
-              onShowInbox={showInbox}
-            />
-          </NoticeOf.Provider>
-        </CentredFor>
+        <PanelessNotices
+          key={session}
+          plane={plane}
+          session={session}
+          name={nameOf(session)}
+          onHeld={centredHeld}
+          showChat={showChat}
+          byHand={byHand[session]}
+          answerByHand={answerByHand}
+          startNotes={startNotes[session]}
+          dismissStartNote={dismissStartNote}
+          askRestart={askRestart}
+          blocks={sandboxBlocks[session]}
+          dismissBlock={dismissBlock}
+          askWithoutSandbox={askWithoutSandbox}
+          oweRestart={oweRestart}
+          restartSaid={restartsSaid[session]}
+          answerRestart={answerRestart}
+          showInbox={showInbox}
+        />
       ))}
       {forgottenPins.map(({ name, after }) => (
         <Notice
@@ -541,22 +542,82 @@ export const StandingNotices = memo(function StandingNotices({
  * **Chat `session`'s Notices, said in the Notices centre** (#4759): its pane's Notices drawn
  * there (`NoticeInCentre`), each telling `onHeld` as it comes and goes, by one function per chat,
  * so they are not drawn again for a new one each render.
+ *
+ * **Memoised, and handed only what is this chat's**: a pane's Notices are some thirty components,
+ * so what one chat has to say draws its own again and no other chat's
+ * (`noticesDraws.cost.test.tsx`).
  */
-function CentredFor({
+const PanelessNotices = memo(function PanelessNotices({
+  plane,
   session,
+  name,
   onHeld,
-  children,
+  showChat,
+  byHand,
+  answerByHand,
+  startNotes,
+  dismissStartNote,
+  askRestart,
+  blocks,
+  dismissBlock,
+  askWithoutSandbox,
+  oweRestart,
+  restartSaid,
+  answerRestart,
+  showInbox,
 }: {
+  plane: PlaneId;
   session: number;
+  /** What the chat is called here, which its Notices say first. */
+  name: string;
   onHeld: (session: number, cause: string, held: boolean) => void;
-  children: ReactNode;
+  showChat: (session: number) => void;
+  byHand: ByHandNote | undefined;
+  answerByHand: (session: number, open: boolean) => void;
+  startNotes: StartNotes | undefined;
+  dismissStartNote: (session: number) => void;
+  askRestart: (session: number) => Promise<unknown>;
+  blocks: readonly HeldBlock[] | undefined;
+  dismissBlock: (session: number, block: HeldBlock) => void;
+  askWithoutSandbox: (session: number) => void;
+  oweRestart: (session: number) => void;
+  restartSaid: RestartSaid | undefined;
+  answerRestart: (session: number, act: RestartAct) => void;
+  showInbox: () => void;
 }) {
   const told = useCallback(
     (cause: string, held: boolean) => onHeld(session, cause, held),
     [onHeld, session],
   );
-  return <NoticeInCentre.Provider value={told}>{children}</NoticeInCentre.Provider>;
-}
+  const of = useMemo(
+    () => ({ whose: name, onGo: () => showChat(session) }),
+    [name, session, showChat],
+  );
+  return (
+    <NoticeInCentre.Provider value={told}>
+      <NoticeOf.Provider value={of}>
+        <ChatNotices
+          plane={plane}
+          session={session}
+          byHand={byHand}
+          onByHand={(open) => answerByHand(session, open)}
+          startNotes={startNotes}
+          onDismissStartNote={() => dismissStartNote(session)}
+          onRestart={() => askRestart(session)}
+          blocks={blocks}
+          onDismissBlock={(block) => dismissBlock(session, block)}
+          onWithoutSandbox={() => askWithoutSandbox(session)}
+          onAllowed={() => oweRestart(session)}
+          restartSaid={restartSaid}
+          onRestartAnswer={(act) => answerRestart(session, act)}
+          asks={NO_ASKS_HERE}
+          waiting={NO_ASKS_HERE}
+          onShowInbox={showInbox}
+        />
+      </NoticeOf.Provider>
+    </NoticeInCentre.Provider>
+  );
+});
 
 /** No asks: a chat in no pane has its asks in the Inbox's own list (#4759), not drawn twice. */
 const NO_ASKS_HERE: readonly Shown[] = [];

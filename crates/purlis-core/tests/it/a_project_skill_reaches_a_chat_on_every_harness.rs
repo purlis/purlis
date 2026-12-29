@@ -90,6 +90,7 @@ fn host_armed_on(
         git_hooks: None,
         skill_sets: Some(here.sets.clone()),
         chat_settings: None,
+        read_here: None,
     };
     let linked = purlis_core::hoststart::plane_skills_laid_out(
         on,

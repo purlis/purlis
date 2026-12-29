@@ -1164,6 +1164,7 @@ impl crate::planes::Held {
         let said = came_back_said(one.from.as_deref(), &came);
         let mut moved = Vec::new();
         for (was, new) in started {
+            // Its tab says it runs in its runner's sandbox where it ran without one (#9939).
             match self.chats().took_over(was, new) {
                 Ok(new) => {
                     if was == session
@@ -1172,6 +1173,7 @@ impl crate::planes::Held {
                         self.chats().note_on_its_tab(new, said.clone());
                     }
                     self.in_its_place_after_a_move(was, new);
+                    crate::dispatches::moved(self, new);
                     moved.push((was, new));
                 }
                 Err(why) => tracing::warn!("purlis: chat {was} did not take its move ({why})"),

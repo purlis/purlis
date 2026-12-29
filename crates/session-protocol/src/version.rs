@@ -20,6 +20,10 @@
 //! version, and to a person reading a capture. Fields a version does not know are ignored, so
 //! a later minor may add some.
 //!
+//! **Each end may say which build it is** ([`Build`], #10478), beside the versions in its hello
+//! or its answer. It decides nothing here: what the ends can do together is the version's to
+//! say. An end that says none is of a build from before the field, or one with no reason to say.
+//!
 //! The magic is PNG's trick: a first byte with the high bit set, then `\r\n`, `\x1a` and `\n`,
 //! so a stream that strips the eighth bit, rewrites line endings or stops at a DOS end-of-file
 //! fails at the first message instead of later and stranger.
@@ -58,9 +62,71 @@ pub struct Version {
     pub minor: u16,
 }
 
-/// The versions one end speaks: for each major, the highest minor it has.
+/// **Which build of purlis an end is** (#10478): the version it announces, a dev build's
+/// `<version>-dev.<run>` included, and the commit it was built from, where its build knew one.
+/// Two ends are the same build where both are the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Build {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+impl Build {
+    /// The longest version or commit read from the other end.
+    pub const MOST_BYTES: usize = 64;
+
+    /// The build of `version`, from `commit` where one was named: a blank one is none.
+    pub fn of(version: &str, commit: Option<&str>) -> Build {
+        Build {
+            version: version.to_owned(),
+            commit: commit
+                .filter(|commit| !commit.is_empty())
+                .map(str::to_owned),
+        }
+    }
+
+    /// Whether each part is a word a build says: short, and only what a version or a commit is
+    /// made of, so it can be logged and shown as it came.
+    fn reads(&self) -> bool {
+        let word = |said: &str| {
+            !said.is_empty()
+                && said.len() <= Build::MOST_BYTES
+                && said
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+        };
+        word(&self.version) && self.commit.as_deref().is_none_or(word)
+    }
+}
+
+/// The version, then the start of the commit: `0.5.2-dev.41 (1f9fb0daac)`.
+impl std::fmt::Display for Build {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.version)?;
+        match &self.commit {
+            Some(commit) => write!(f, " ({})", commit.get(..10).unwrap_or(commit)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The build the other end said, or none where what it said is no build this version reads: it
+/// is said for people and for choosing a host, and never a reason to refuse a link.
+fn build_said<'de, D: serde::Deserializer<'de>>(said: D) -> Result<Option<Build>, D::Error> {
+    let said = serde_json::Value::deserialize(said)?;
+    Ok(serde_json::from_value::<Build>(said)
+        .ok()
+        .filter(Build::reads))
+}
+
+/// The versions one end speaks: for each major, the highest minor it has; and the build it says
+/// it is, where it says one.
 #[derive(Debug, Clone)]
-pub struct Speaks(Vec<Version>);
+pub struct Speaks {
+    versions: Vec<Version>,
+    build: Option<Build>,
+}
 
 impl Speaks {
     /// Highest major first, one entry per major (the highest minor given for it wins).
@@ -68,16 +134,30 @@ impl Speaks {
         let mut all: Vec<Version> = versions.into_iter().collect();
         all.sort_by(|a, b| b.major.cmp(&a.major).then(b.minor.cmp(&a.minor)));
         all.dedup_by_key(|v| v.major);
-        Speaks(all)
+        Speaks {
+            versions: all,
+            build: None,
+        }
+    }
+
+    /// These versions, said by `build`.
+    pub fn of_build(self, build: Build) -> Self {
+        Speaks {
+            build: Some(build),
+            ..self
+        }
     }
 
     /// The majors, highest first.
     pub fn majors(&self) -> Vec<u16> {
-        self.0.iter().map(|v| v.major).collect()
+        self.versions.iter().map(|v| v.major).collect()
     }
 
     fn minor_of(&self, major: u16) -> Option<u16> {
-        self.0.iter().find(|v| v.major == major).map(|v| v.minor)
+        self.versions
+            .iter()
+            .find(|v| v.major == major)
+            .map(|v| v.minor)
     }
 }
 
@@ -129,13 +209,43 @@ pub enum Refused {
 #[derive(Serialize, Deserialize)]
 struct Hello {
     versions: Vec<Version>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "build_said"
+    )]
+    build: Option<Build>,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Answer {
-    Accept(Version),
+    Accept(Accepted),
     Refuse { speaks: Vec<u16> },
+}
+
+/// The version agreed on, as a [`Version`] is written, and the host's build beside it: a client
+/// from before the build reads the version alone.
+#[derive(Serialize, Deserialize)]
+struct Accepted {
+    major: u16,
+    minor: u16,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "build_said"
+    )]
+    build: Option<Build>,
+}
+
+/// What one end knows of the other once a version is agreed.
+#[derive(Debug, Clone)]
+pub(crate) struct Agreed {
+    pub(crate) version: Version,
+    /// The versions the client's hello offered, as it offered them.
+    pub(crate) offered: Vec<Version>,
+    /// The build the other end said it is.
+    pub(crate) theirs: Option<Build>,
 }
 
 /// The client's side: offer what `speaks` names, and return the version the host agreed to,
@@ -145,7 +255,8 @@ pub async fn offer<S: AsyncRead + AsyncWrite>(
     io: S,
     speaks: &Speaks,
 ) -> Result<(Version, Negotiated<S>), Refused> {
-    within_the_deadline(offer_unbounded(io, speaks)).await
+    let (agreed, io) = within_the_deadline(offer_unbounded(io, speaks)).await?;
+    Ok((agreed.version, io))
 }
 
 /// [`offer`] with no deadline of its own, for a caller that holds one over the whole handshake
@@ -153,27 +264,20 @@ pub async fn offer<S: AsyncRead + AsyncWrite>(
 pub(crate) async fn offer_unbounded<S: AsyncRead + AsyncWrite>(
     io: S,
     speaks: &Speaks,
-) -> Result<(Version, Negotiated<S>), Refused> {
-    offer_opening_with(io, speaks, MAGIC)
-        .await
-        .map(|(version, _, io)| (version, io))
+) -> Result<(Agreed, Negotiated<S>), Refused> {
+    offer_opening_with(io, speaks, MAGIC).await
 }
 
 /// [`offer_unbounded`] for another protocol that negotiates the same way and opens each message
-/// with its own `magic`: the link between hosts (`crate::hostlink`). It also says the versions
-/// the hello offered, as it offered them.
+/// with its own `magic`: the link between hosts (`crate::hostlink`).
 pub(crate) async fn offer_opening_with<S: AsyncRead + AsyncWrite>(
     io: S,
     speaks: &Speaks,
     magic: &[u8; 8],
-) -> Result<(Version, Vec<Version>, Negotiated<S>), Refused> {
+) -> Result<(Agreed, Negotiated<S>), Refused> {
     let (mut reads, mut writes) = split(io);
-    let (version, offered, left) = offer_now(&mut reads, &mut writes, speaks, magic).await?;
-    Ok((
-        version,
-        offered,
-        join(Cursor::new(left).chain(reads), writes),
-    ))
+    let (agreed, left) = offer_now(&mut reads, &mut writes, speaks, magic).await?;
+    Ok((agreed, join(Cursor::new(left).chain(reads), writes)))
 }
 
 /// The host's side: read a client's hello, and agree to the highest major both speak or
@@ -183,7 +287,30 @@ pub async fn answer<S: AsyncRead + AsyncWrite>(
     io: S,
     speaks: &Speaks,
 ) -> Result<(Version, Negotiated<S>), Refused> {
-    within_the_deadline(answer_unbounded(io, speaks)).await
+    let (agreed, io) = within_the_deadline(answer_unbounded(io, speaks)).await?;
+    Ok((agreed.version, io))
+}
+
+/// [`answer`], for another protocol that opens as this one does, behind a `magic` of its own: a
+/// phone's link, whose peer speaks the client protocol (ADR 0135 §1, #9758). A stream that opens
+/// with any other magic, this protocol's included, is refused before a byte of it is parsed.
+pub async fn answer_to<S: AsyncRead + AsyncWrite>(
+    io: S,
+    speaks: &Speaks,
+    magic: &[u8; 8],
+) -> Result<(Version, Negotiated<S>), Refused> {
+    let (agreed, io) = within_the_deadline(answer_opening_with(io, speaks, magic)).await?;
+    Ok((agreed.version, io))
+}
+
+/// [`offer`], as [`answer_to`] answers it.
+pub async fn offer_to<S: AsyncRead + AsyncWrite>(
+    io: S,
+    speaks: &Speaks,
+    magic: &[u8; 8],
+) -> Result<(Version, Negotiated<S>), Refused> {
+    let (agreed, io) = within_the_deadline(offer_opening_with(io, speaks, magic)).await?;
+    Ok((agreed.version, io))
 }
 
 /// [`answer`] with no deadline of its own, for a caller that holds one over the whole
@@ -191,27 +318,20 @@ pub async fn answer<S: AsyncRead + AsyncWrite>(
 pub(crate) async fn answer_unbounded<S: AsyncRead + AsyncWrite>(
     io: S,
     speaks: &Speaks,
-) -> Result<(Version, Negotiated<S>), Refused> {
-    answer_opening_with(io, speaks, MAGIC)
-        .await
-        .map(|(version, _, io)| (version, io))
+) -> Result<(Agreed, Negotiated<S>), Refused> {
+    answer_opening_with(io, speaks, MAGIC).await
 }
 
 /// [`answer_unbounded`] for another protocol that negotiates the same way and opens each
-/// message with its own `magic` ([`offer_opening_with`]). It also says the versions the
-/// client's hello offered, as they were read.
+/// message with its own `magic` ([`offer_opening_with`]).
 pub(crate) async fn answer_opening_with<S: AsyncRead + AsyncWrite>(
     io: S,
     speaks: &Speaks,
     magic: &[u8; 8],
-) -> Result<(Version, Vec<Version>, Negotiated<S>), Refused> {
+) -> Result<(Agreed, Negotiated<S>), Refused> {
     let (mut reads, mut writes) = split(io);
-    let (version, offered, left) = answer_now(&mut reads, &mut writes, speaks, magic).await?;
-    Ok((
-        version,
-        offered,
-        join(Cursor::new(left).chain(reads), writes),
-    ))
+    let (agreed, left) = answer_now(&mut reads, &mut writes, speaks, magic).await?;
+    Ok((agreed, join(Cursor::new(left).chain(reads), writes)))
 }
 
 pub(crate) async fn within_the_deadline<T>(
@@ -227,26 +347,35 @@ async fn offer_now<S: AsyncRead + AsyncWrite>(
     writes: &mut WriteHalf<S>,
     speaks: &Speaks,
     magic: &[u8; 8],
-) -> Result<(Version, Vec<Version>, BytesMut), Refused> {
+) -> Result<(Agreed, BytesMut), Refused> {
     send_opening_with(
         writes,
         &Hello {
-            versions: speaks.0.clone(),
+            versions: speaks.versions.clone(),
+            build: speaks.build.clone(),
         },
         magic,
     )
     .await?;
     let (answer, left) = receive_opening_with::<_, Answer>(reads, magic).await?;
     match answer {
-        Answer::Accept(version) => match speaks.minor_of(version.major) {
-            Some(minor) if version.minor <= minor => Ok((version, speaks.0.clone(), left)),
+        Answer::Accept(Accepted {
+            major,
+            minor,
+            build,
+        }) => match speaks.minor_of(major) {
+            Some(ours) if minor <= ours => Ok((
+                Agreed {
+                    version: Version { major, minor },
+                    offered: speaks.versions.clone(),
+                    theirs: build,
+                },
+                left,
+            )),
             Some(_) => Err(Refused::Malformed(format!(
-                "the host agreed to minor {} of major {}, past this client's",
-                version.minor, version.major
+                "the host agreed to minor {minor} of major {major}, past this client's"
             ))),
-            None => Err(Refused::NotOffered {
-                major: version.major,
-            }),
+            None => Err(Refused::NotOffered { major }),
         },
         Answer::Refuse { speaks } => Err(Refused::ByPeer { speaks }),
     }
@@ -257,11 +386,11 @@ async fn answer_now<S: AsyncRead + AsyncWrite>(
     writes: &mut WriteHalf<S>,
     speaks: &Speaks,
     magic: &[u8; 8],
-) -> Result<(Version, Vec<Version>, BytesMut), Refused> {
+) -> Result<(Agreed, BytesMut), Refused> {
     let (hello, left): (Hello, _) = receive_opening_with(reads, magic).await?;
     let offered = hello.versions;
     let theirs = Speaks::new(offered.clone());
-    let agreed = speaks.0.iter().find_map(|ours| {
+    let agreed = speaks.versions.iter().find_map(|ours| {
         theirs.minor_of(ours.major).map(|minor| Version {
             major: ours.major,
             minor: minor.min(ours.minor),
@@ -269,8 +398,20 @@ async fn answer_now<S: AsyncRead + AsyncWrite>(
     });
     match agreed {
         Some(version) => {
-            send_opening_with(writes, &Answer::Accept(version), magic).await?;
-            Ok((version, offered, left))
+            let accepted = Accepted {
+                major: version.major,
+                minor: version.minor,
+                build: speaks.build.clone(),
+            };
+            send_opening_with(writes, &Answer::Accept(accepted), magic).await?;
+            Ok((
+                Agreed {
+                    version,
+                    offered,
+                    theirs: hello.build,
+                },
+                left,
+            ))
         }
         None => {
             send_opening_with(

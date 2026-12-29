@@ -24,6 +24,7 @@ impl MergeForge for Forge {
         Ok(At {
             base: "main".try_into().unwrap(),
             squash: *self.squash.lock().unwrap(),
+            conflicts: false,
         })
     }
 
@@ -51,12 +52,16 @@ fn facts(squash: bool) -> purlis_core::mergehold::Facts {
             ci: purlis_core::forge::checks::Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset: purlis_core::mergehold::Ruleset::None,
         gaps: String::new(),
         approved_by: None,
         squash,
         read_at: 40,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     }
 }
 

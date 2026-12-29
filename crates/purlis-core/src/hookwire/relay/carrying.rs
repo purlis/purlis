@@ -298,6 +298,8 @@ impl Relaying {
             connection,
             ask,
             alive: false,
+            tells: false,
+            kept_at_home: None,
         }) else {
             return Came::Waits;
         };

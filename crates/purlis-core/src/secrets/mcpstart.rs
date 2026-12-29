@@ -362,6 +362,12 @@ pub fn masked_also(text: &str, also: Option<std::ops::Range<usize>>) -> String {
             .into_iter()
             .map(|(span, _)| span),
     );
+    replaced(text, spans)
+}
+
+/// `text` with each of `spans` replaced by `***`, each first widened to the characters it touches
+/// and those that meet joined into one.
+pub(crate) fn replaced(text: &str, spans: Vec<std::ops::Range<usize>>) -> String {
     // Byte ranges of `text`, each widened to the characters it touches so nothing of a value is
     // left, then joined where they meet.
     let mut joined: Vec<std::ops::Range<usize>> = Vec::new();

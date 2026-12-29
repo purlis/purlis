@@ -63,13 +63,17 @@ export function ChatAsk({
         </>
       }
       afterClose={afterClose}
-      cancel={{ isDisabled: busy }}
+      cancel={{ unavailable: busy }}
       main={{
         children: answer,
         variant: "danger",
-        isDisabled: busy,
+        // Unavailable while it is carried out, never disabled: the keyboard stays on it, for a
+        // refusal.
+        "aria-disabled": busy || undefined,
         "aria-busy": busy,
-        onPress: onAnswer,
+        onPress: () => {
+          if (!busy) onAnswer();
+        },
       }}
     >
       {trouble && (

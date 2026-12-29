@@ -41,6 +41,7 @@ pub mod studio_chats;
 pub use studio::{StudioJob, StudioWork};
 pub mod layout;
 pub use layout::Layout;
+mod settings_gone;
 pub mod upgrade;
 pub mod worked;
 
@@ -201,6 +202,14 @@ pub struct Chat {
     /// chat, and every record written before this field — not a format change, for
     /// [`Self::pinned`]'s reason.
     pub held_from_clusters: bool,
+    /// **Whether this chat came from the person's paired phone** (#9914): they started it there,
+    /// or a chat that came from there asked for it. Every start of it, the first and each one
+    /// after (a relaunch, a restart, a wake, its Reopen), says so
+    /// ([`crate::sandbox::Made::came_from_a_phone`]), so a later one reads the sandbox as the
+    /// first did.
+    /// `false` is every other chat, and every record written before this field — not a format
+    /// change, for [`Self::pinned`]'s reason.
+    pub from_a_phone: bool,
     /// **Whether the chat's attendance fact says nobody is at it** (T1-18, #6409; Q271): the
     /// fact the app holds for it ([`crate::attendance::Fact`]), kept so a relaunch after the
     /// app's restart carries it forward ([`crate::attendance::Fact::resumed`]) and never starts
@@ -457,6 +466,28 @@ impl Chat {
 }
 
 impl Chat {
+    /// **The lineage this chat is in, by the stable id of the chat the person started**
+    /// (#10640): the one it was given when it was dispatched, the one it carries from the chat a
+    /// Resume or a Reopen started it from, or its own id for a chat the person started.
+    ///
+    /// `None` where that is not known: a chat with no id yet, one dispatched before roots were
+    /// kept or by a chat that had none, and **a chat resumed or reopened that carries none**.
+    /// The last is never its own root: it goes on from a chat of some lineage, and only which
+    /// one is not known.
+    pub fn lineage_root(&self) -> Option<&str> {
+        if let Some(from) = &self.from {
+            return from.root.as_deref();
+        }
+        match &self.identity.root {
+            Some(CarriedRoot::Of(root)) => Some(root),
+            Some(CarriedRoot::Unknown) => None,
+            None if self.identity.resumed_from.is_some() || self.reopened.is_some() => None,
+            None => self.identity.id.as_deref(),
+        }
+    }
+}
+
+impl Chat {
     /// **Whether a chat another chat started is announced to the person** (#4759, ADR 0090 as
     /// amended 2026-11-02): a handoff always, since the person reads it themselves; a task only
     /// where it can't say when it needs them (`cannot_report`: its harness's card says so, or it
@@ -502,9 +533,53 @@ pub struct Identity {
     /// one it moved to since (a `/clear`).
     pub run: Option<String>,
     /// The chat a **Resume** from a session record started this one from (ADR 0064), by its
-    /// id. `None` is `unknown` or none: a record that names no chat id leaves it so.
+    /// id, or [`A_CHAT_NOT_NAMED`] where that record names none. `None` for every other chat, and
+    /// for one an older build started from a record that names no chat id.
     pub resumed_from: Option<String>,
+    /// **The lineage root this chat carries from the chat it was started from** by Resume or
+    /// Reopen (#10640): written by the app at the press, from its own records, and never from
+    /// anything a chat sent. `None` for every other chat, and for one started so before this was
+    /// kept, which has no root either ([`Chat::lineage_root`]).
+    pub root: Option<CarriedRoot>,
 }
+
+/// The lineage root of the chat a **Resume** or a **Reopen** started this one from (#10640).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CarriedRoot {
+    /// That chat's root, by its stable id.
+    Of(String),
+    /// That chat's root could not be read. A fact of its own, so that this chat is never taken
+    /// for one the person started, whose root is its own id.
+    Unknown,
+}
+
+/// What a record's `lineage_root` holds for [`CarriedRoot::Unknown`].
+const ROOT_UNKNOWN: &str = "unknown";
+
+impl CarriedRoot {
+    /// `root` as it was read from the chat this one is started from.
+    pub fn read(root: Option<String>) -> Self {
+        root.map_or(Self::Unknown, Self::Of)
+    }
+
+    /// The word a record keeps it under.
+    fn word(&self) -> &str {
+        match self {
+            Self::Of(root) => root,
+            Self::Unknown => ROOT_UNKNOWN,
+        }
+    }
+
+    /// A record's word read back. **Any word that is not a ULID is a root not known**, never no
+    /// word at all: a value somebody else wrote never makes a chat its own root.
+    fn of_word(word: &str) -> Option<Self> {
+        (!word.is_empty()).then(|| Self::read(a_ulid(word)))
+    }
+}
+
+/// **What [`Identity::resumed_from`] holds for a chat resumed from a record that names no chat id**:
+/// an id no chat has, of the time 0, so whatever asks when that chat began reads it as before all.
+pub const A_CHAT_NOT_NAMED: &str = "00000000000000000000000000";
 
 /// A finished task the person reopened as an ordinary chat ([`Chat::reopened`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -540,7 +615,7 @@ impl ReopenedTask {
 }
 
 /// The chat a handoff came from, as the chat it opened keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HandedFrom {
     /// The app's number for that chat — the key its reports are left under.
     pub chat: u32,
@@ -642,7 +717,8 @@ pub fn chain_lifted_by_a_press(
 }
 
 /// How one chat started another (the spec's two modes of a dispatch, #1434).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     /// The work moved: the chat is a session of its own. Every record written before modes existed.
     #[default]
@@ -683,7 +759,8 @@ pub struct HeldGrants {
 }
 
 /// What a handed-off chat owes the chat that opened it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Owed {
     /// Nothing: the handoff was fire-and-forget.
     Nothing,
@@ -703,13 +780,26 @@ pub enum Owed {
     /// the asking chat so in its place (#1443): `failed: ended without a report`. That is the
     /// task's one report, as [`Self::Sent`] is.
     Failed,
+    /// **It reported `done` while its request was open, and waits on it**: request `request` of
+    /// the branch its dispatch record names. It has reported, as [`Self::Sent`] has, but its
+    /// dispatch has not ended: its asking chat may still send it a fix, and it ends when the
+    /// request merges or closes, or a cancel ends it.
+    Waiting { request: u64 },
 }
 
 impl Owed {
     /// Whether it has sent its report: [`Self::Sent`], or [`Self::Again`], which may send one
-    /// more and has reported all the same.
+    /// more and has reported all the same, or [`Self::Waiting`].
     pub fn reported(self) -> bool {
-        matches!(self, Self::Sent | Self::Again)
+        matches!(self, Self::Sent | Self::Again | Self::Waiting { .. })
+    }
+
+    /// The number of the request it waits on ([`Self::Waiting`]).
+    pub fn request(self) -> Option<u64> {
+        match self {
+            Self::Waiting { request } => Some(request),
+            _ => None,
+        }
     }
 
     fn word(self) -> &'static str {
@@ -719,11 +809,17 @@ impl Owed {
             Self::Sent => "sent",
             Self::Again => "again",
             Self::Failed => "failed",
+            Self::Waiting { .. } => "waiting",
         }
     }
 
-    fn of(word: &str) -> Self {
+    /// `word` as a record says it, beside the `request` it names. **A wait that names no request
+    /// has reported and waits on nothing**: nothing could ever end it.
+    fn of(word: &str, request: Option<u64>) -> Self {
         match word {
+            "waiting" => request
+                .filter(|number| *number > 0)
+                .map_or(Self::Sent, |request| Self::Waiting { request }),
             "owed" => Self::Due,
             "sent" => Self::Sent,
             "again" => Self::Again,
@@ -928,6 +1024,20 @@ impl Record {
         !self.chats.is_empty()
             || !self.views.is_empty()
             || self.layout.as_ref().is_some_and(Layout::holds_a_view)
+    }
+
+    /// **Whether the chat of id `id` is open** (#10635): whether it has an entry here, be it
+    /// running, hibernated or waiting to start. What a caller of [`crate::dispatchrecord::above`]
+    /// that needs an open chat asks. By its ULID alone, never by its number, which another launch
+    /// deals again.
+    ///
+    /// **As fresh as this record is, and no fresher**: a chat closed since it was read is still
+    /// open by it. So a caller reads the record at the act it decides, and never answers from one
+    /// it kept.
+    pub fn holds_open(&self, id: &str) -> bool {
+        self.chats
+            .iter()
+            .any(|chat| chat.identity.id.as_deref() == Some(id))
     }
 
     /// The record a launch puts back once the operator has answered.
@@ -1984,6 +2094,9 @@ struct ChatOnDisk {
     /// a project that never asked Pool setup for help writes the record it always wrote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held_from_clusters: bool,
+    /// [`Chat::from_a_phone`]: a chat that came from a paired phone. Absent for every other chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_a_phone: bool,
     /// [`Chat::unattended`]: the chat's attendance fact says nobody is at it. Absent for every
     /// attended chat, so a project with none writes the record it always wrote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2022,6 +2135,10 @@ struct ChatOnDisk {
     run: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     resumed_from: String,
+    /// The lineage root the chat carries, a ULID or `"unknown"`, or absent — see
+    /// [`Identity::root`]. Any other word reads as `"unknown"`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    lineage_root: String,
     /// The process the chat's program runs as, or absent — see [`Chat::pid`]. Zero, the
     /// whole process group to `kill(2)`, is never one and reads as absent.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -2157,10 +2274,13 @@ struct FromOnDisk {
     name: String,
     #[serde(default)]
     workspace: String,
-    /// `"owed"`, `"sent"`, `"again"` (#1768), `"failed"`, or absent for a handoff that asked for
-    /// nothing.
+    /// `"owed"`, `"sent"`, `"again"` (#1768), `"waiting"` (#10636), `"failed"`, or absent for a
+    /// handoff that asked for nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     report: String,
+    /// The number of the request a `"waiting"` task waits on, or absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request: Option<u64>,
     /// `"task"`, or absent for a handoff (#1436).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     mode: String,
@@ -2215,6 +2335,7 @@ impl From<&HandedFrom> for FromOnDisk {
             name: from.name.clone(),
             workspace: from.workspace.word().to_owned(),
             report: from.report.word().to_owned(),
+            request: from.report.request(),
             mode: match from.mode {
                 Mode::Handoff => String::new(),
                 Mode::Task => from.mode.word().to_owned(),
@@ -2258,7 +2379,7 @@ impl FromOnDisk {
     /// chat"). No other chat may. A handoff that asked for nothing, or has sent its one report,
     /// is the handoff it was. The next write of the record writes it in the newer shape.
     fn owed_by_an_older_handoff(&self) -> bool {
-        self.mode.is_empty() && Owed::of(&self.report) == Owed::Due
+        self.mode.is_empty() && Owed::of(&self.report, self.request) == Owed::Due
     }
 
     /// Held to what the app would have written: a number a chat can have, a name [`label`]
@@ -2283,7 +2404,7 @@ impl FromOnDisk {
             id: a_ulid(&self.id),
             name: label(&self.name).ok().flatten()?,
             workspace: crate::active::Place::read(&self.workspace)?,
-            report: Owed::of(&self.report),
+            report: Owed::of(&self.report, self.request),
             mode: if older {
                 Mode::Task
             } else {
@@ -2396,6 +2517,7 @@ impl From<&Chat> for ChatOnDisk {
             unseen: chat.unseen,
             graded: chat.graded,
             held_from_clusters: chat.held_from_clusters,
+            from_a_phone: chat.from_a_phone,
             unattended: chat.unattended,
             shows: chat.shows.unwrap_or_default(),
             beside: chat.beside.unwrap_or_default(),
@@ -2416,6 +2538,12 @@ impl From<&Chat> for ChatOnDisk {
             device: chat.identity.device.clone().unwrap_or_default(),
             run: chat.identity.run.clone().unwrap_or_default(),
             resumed_from: chat.identity.resumed_from.clone().unwrap_or_default(),
+            lineage_root: chat
+                .identity
+                .root
+                .as_ref()
+                .map(|root| root.word().to_owned())
+                .unwrap_or_default(),
             pid: chat.pid.unwrap_or_default(),
             model: chat.model.clone().unwrap_or_default(),
             plane_skills: chat.plane_skills,
@@ -2484,6 +2612,7 @@ impl From<ChatOnDisk> for Chat {
             unseen: chat.unseen,
             graded: chat.graded,
             held_from_clusters: chat.held_from_clusters,
+            from_a_phone: chat.from_a_phone,
             unattended: chat.unattended,
             from,
             reopened: ReopenedTask::read(&chat.reopened),
@@ -2506,6 +2635,7 @@ impl From<ChatOnDisk> for Chat {
                 device: a_ulid(&chat.device),
                 run: a_ulid(&chat.run),
                 resumed_from: a_ulid(&chat.resumed_from),
+                root: CarriedRoot::of_word(&chat.lineage_root),
             },
             pid: (chat.pid > 0).then_some(chat.pid),
             model: crate::state::Model::new(&chat.model).map(|model| model.as_str().to_owned()),

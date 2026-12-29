@@ -177,7 +177,7 @@ function On({
   const [keys, setKeys] = useState<Keys>({ at: "reading" });
   const [asked, setAsked] = useState(0);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"replaced" | "removed">();
   const [did, setDid] = useState<Did>();
   useEffect(() => {
     let live = true;
@@ -204,12 +204,14 @@ function On({
   );
   const holding = accounts.filter((account) => keysOf(account)?.has_key === true);
   const act = (what: "replaced" | "removed") => {
-    setBusy(true);
+    setBusy(what);
     setConfirming(false);
     const run =
       what === "replaced" ? commands.signingReplaceKey() : commands.signingRemoveEverywhere();
-    void run.then((done) => {
-      setBusy(false);
+    // A call that never reached the core is said as a refusal is, and leaves nothing turning.
+    const said = run.catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    void said.then((done) => {
+      setBusy(undefined);
       setDid(done.status === "ok" ? { what, done: done.data } : { why: done.error });
       setAsked((was) => was + 1);
       onChanged();
@@ -298,11 +300,19 @@ function On({
         </OtherKeys>
       )}
       <SettingActions>
-        <Button isDisabled={busy} onPress={() => act("replaced")}>
+        <Button
+          pending={busy === "replaced"}
+          unavailable={busy !== undefined}
+          onPress={() => act("replaced")}
+        >
           Replace key
         </Button>
         {/* Opens the one confirmation, whose own Remove signing is the act. */}
-        <Button isDisabled={busy} onPress={() => setConfirming(true)}>
+        <Button
+          pending={busy === "removed"}
+          unavailable={busy !== undefined}
+          onPress={() => setConfirming(true)}
+        >
           Remove signing…
         </Button>
       </SettingActions>

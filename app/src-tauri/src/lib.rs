@@ -82,6 +82,7 @@ mod gitlabaccess;
 mod finishedturns;
 // A block's Tell the chat… (T1-33, Q267): purlis's own line, typed through T1-36's way in.
 mod blockways;
+mod dispatchlost;
 mod heldacts;
 mod heldlost;
 mod layout;
@@ -106,6 +107,10 @@ mod doing;
 #[cfg(feature = "e2e")]
 mod e2eforge;
 mod editortab;
+#[cfg(unix)]
+mod nativefollow;
+#[cfg(unix)]
+mod nativehosts;
 // The browser engine's first download, shown as it goes (#2207).
 mod enginedownload;
 // When the browser engine cannot make its sandbox here (#2835).
@@ -116,6 +121,7 @@ mod findfiles;
 mod finished;
 mod firstrun;
 mod firsttask;
+mod foldersapply;
 mod forgeaccounts;
 mod forgepkce;
 #[cfg(feature = "forge-wiring")]
@@ -155,8 +161,11 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homefacts;
+mod homepush;
 mod hooks;
 mod host;
+mod hostforge;
 mod inboxupdates;
 mod machineprofiles;
 mod mainwatch;
@@ -167,6 +176,7 @@ mod regenerate;
 mod routergrade;
 mod scriptless;
 mod signingsetup;
+mod signinsended;
 mod signinwatch;
 mod skillchange;
 mod skilldrafts;
@@ -224,16 +234,26 @@ mod oldplugins;
 mod onboarding;
 mod opener;
 mod overlimit;
+#[cfg(unix)]
+pub mod ownbuild;
 mod panels;
 mod panics;
+mod passon;
 mod pasteread;
 mod pausing;
 mod personas;
+mod phonefollows;
+mod phonereads;
+mod phones;
+mod phonescreens;
+mod phonestart;
 mod piecefiles;
 mod pin;
 mod pinproposals;
 mod planes;
 mod planewatch;
+mod poolchange;
+mod poolconnection;
 mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
@@ -263,6 +283,7 @@ mod personcommands;
 mod reposacts;
 mod reposevents;
 mod reposmodel;
+mod requestends;
 mod restored;
 mod restoring;
 #[cfg(unix)]
@@ -273,6 +294,7 @@ mod runnerdispatches;
 mod runnerfiles;
 mod runnerlinks;
 mod runnerlog;
+mod runnerresume;
 mod runnerwrites;
 mod sandboxchoose;
 mod sandboxing;
@@ -294,6 +316,7 @@ mod smartclose;
 mod specimen;
 mod staleclones;
 mod startkept;
+mod startnotes;
 mod startstep;
 mod starttiming;
 mod statecache;
@@ -307,20 +330,25 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
 mod themewatch;
 mod thismachine;
 mod todos;
+mod turnfeed;
+mod typingtimed;
 mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
 mod views;
+mod waitends;
 mod watchset;
 mod windowevents;
 mod windowprefs;
@@ -1049,6 +1077,26 @@ pub struct HandedFromNote {
     /// a chat whose asker is open, or closed.
     #[specta(optional)]
     pub asker_waiting: Option<bool>,
+    /// The number of the request it waits on, as a task that reported while that request was
+    /// open (`Owed::Waiting`). Absent for every other chat.
+    #[specta(optional, type = Option<u32>)]
+    pub request: Option<u64>,
+    /// What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+    /// chat that waits on no request.
+    #[specta(optional)]
+    pub waiting: Option<WaitingNote>,
+}
+
+/// What a waiting task's dispatch record says of its wait, as its row and its Update say it
+/// (#10654).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct WaitingNote {
+    /// The dispatch record's id: what its finished row is keyed by once it ends.
+    pub id: String,
+    /// The repo its request is in, or `null` where the record says none.
+    pub repo: Option<String>,
+    /// When it last reported, UTC, or `null` where the record keeps no report of it.
+    pub reported: Option<String>,
 }
 
 impl HandedFromNote {
@@ -1069,6 +1117,11 @@ impl HandedFromNote {
             by_person: (from.mode == purlis_core::reopen::Mode::Task && from.by_person)
                 .then_some(true),
             asker_waiting: None,
+            request: (from.mode == purlis_core::reopen::Mode::Task)
+                .then(|| from.report.request())
+                .flatten(),
+            // As its outcome is: from its dispatch record, for a list of rows.
+            waiting: None,
         }
     }
 }
@@ -1128,6 +1181,9 @@ fn with_task_standing(
         && (from.reported || from.unreported)
     {
         from.outcome = outcomes.of_task(session).map(str::to_owned);
+        if from.request.is_some() {
+            from.waiting = outcomes.waiting_of(session);
+        }
     }
     drawn
 }
@@ -2838,7 +2894,7 @@ fn close_session(
     plane: PlaneId,
     session: u32,
 ) -> Result<(), String> {
-    planes.held(&plane)?.close_chat(session)
+    planes.held(&plane)?.close_chat_by_the_person(session)
 }
 
 /// Drops a chat's request for the operator until it asks again — the needs-you item's Ignore
@@ -3351,6 +3407,63 @@ async fn chats_level_why(
     .await
 }
 
+/// **What each chat the person runs without the sandbox passes on to its own persona's tasks**
+/// (#7612 part 2): which way its question went, the tasks waiting on it, and a policy that keeps
+/// every task sandboxed. A read of this app's memory, and of the project's policy, on a blocking
+/// thread.
+#[tauri::command]
+#[specta::specta]
+async fn chats_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<Vec<passon::PassOnShown>, String> {
+    let held = planes.held(&plane)?;
+    crate::answer(
+        "chats_pass_on",
+        "reading what the chats pass on",
+        move || Ok(passon::shown(&held)),
+    )
+    .await
+}
+
+/// **The person's answer to root chat `root`'s question** (#7612 part 2): `run` to run its tasks
+/// of its persona without the sandbox too, else keep them sandboxed, having read the tasks `seen`
+/// waiting on it, by their numbers in it (#9842). Their press in the window alone, audited once it
+/// is accepted; the tasks waiting then start, and the asking chats are told.
+#[tauri::command]
+#[specta::specta]
+async fn answer_pass_on(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    run: bool,
+    seen: Vec<u32>,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("answer_pass_on", "answering about the sandbox", move || {
+        passon::answer(&held, root, run, &seen)
+    })
+    .await
+}
+
+/// **The person's Cancel of task `id`, waiting on root chat `root`'s question** (#9842): it
+/// never starts, and the chat that asked for it is told on its next turn. Their press in the
+/// window alone.
+#[tauri::command]
+#[specta::specta]
+async fn cancel_pass_on_task(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    root: u32,
+    id: u32,
+) -> Result<String, String> {
+    let held = planes.held(&plane)?;
+    crate::answer("cancel_pass_on_task", "cancelling the task", move || {
+        passon::cancel(&held, root, id)
+    })
+    .await
+}
+
 /// **Starts chat `session` again without the sandbox** (#1342, #7612): the person's answer to
 /// the one question every place a chat is shown asks, for this one chat's next run, on its
 /// conversation. Audited as any opt-out is (`trust.sandbox.off`), with the `reason` they typed, and
@@ -3657,7 +3770,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[tauri::command]
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
-    let _ = window.hide();
+    windows::put_away(&window);
     crate::measure::windows_changed(window.app_handle());
 }
 
@@ -4042,6 +4155,8 @@ fn commands() -> Builder<tauri::Wry> {
         // What `project-ready` carries, and the event's name (#5322).
         .typ::<projectready::ProjectReady>()
         .constant("PROJECT_READY", projectready::EVENT)
+        // Sent as purlis owes chats a restart by itself, its payload the project (#10472).
+        .constant("RESTARTS_OWED", poolprofiles::RESTARTS_OWED)
         // What `projects_not_held` answers, read again on `projects-not-held` (#2846).
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).
@@ -4074,6 +4189,10 @@ fn commands() -> Builder<tauri::Wry> {
         )
         // The event a pool's pin found changed, or holding again, raises its Notice on (#6270).
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
+        // The event the profiles to sign in again on a pool's new runner moved on (#10174).
+        .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
+        // The event something of the paired phones changed on.
+        .constant("PHONES_CHANGED", phones::PHONES_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
         // Every step of the step contract, by its name in the log (#7865): what the window's
@@ -4410,12 +4529,25 @@ pub fn serve_as_a_login_item_if_asked() -> Option<i32> {
 /// it: the window, or the service manager.
 #[cfg(unix)]
 fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
-    {
-        // The core's warnings raised in this host go to its standard error, which the window
-        // reads into its own log (#2745): this process installs no log of its own.
-        purlis_core::applog::install_for_a_terminal();
+    // The core's warnings raised in this host go to its standard error, which the window
+    // reads into its own log (#2745): this process installs no log of its own.
+    purlis_core::applog::install_for_a_terminal();
+    hosting_in(
+        place,
         // The event log, opened as the host first holds a project (#2003).
-        let kept = purlis_core::hookchannel::EventLog::on_this_machine();
+        purlis_core::hookchannel::EventLog::on_this_machine(),
+        purlis_core::machine::config_root(),
+    )
+}
+
+/// [`hosting_here`], with its event log `kept` and what this machine keeps read in `config`.
+#[cfg(unix)]
+fn hosting_in(
+    place: &purlis_host::Place,
+    kept: purlis_core::hookchannel::EventLog,
+    config: Option<PathBuf>,
+) -> purlis_host::Hosting {
+    {
         let hosting = purlis_host::Hosting::kept(
             &place.credentials,
             sessionhost::Composes::shipped(),
@@ -4424,11 +4556,18 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostedconfinement::ConfinesHere,
         )
         .recording_with(kept)
-        .saving_with(hostsaving::InTheHost);
+        .saving_with(hostsaving::InTheHost)
+        // Said to each window that links, which may be of another build (#10478).
+        .built_as(ownbuild::here())
+        .making_way()
+        // Its chats' quick questions are answered here, a window there or not (#10617).
+        .deciding_with(purlis_core::decider::Decides::as_the_app(
+            hostsaving::as_the_window,
+        ));
         // `purlis stop --all` is heard with no window there (#2190).
-        let hosting = match purlis_core::machine::config_root() {
+        let hosting = match config {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
-            Some(config) => hosting
+            Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
                 .relaying_with(runnerlinks::relays_to(config.clone()))
                 // The kill switch reaches every runner this machine keeps (#2051).
@@ -4438,6 +4577,25 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             None => hosting,
         };
         purlis_core::browsers::given_to(hosting)
+    }
+}
+
+/// `hosting`, keeping the phones paired with this machine and the route they come in on (#9758,
+/// #9759, ADR 0136): the person's own host's alone, never a runner's, which `purlis serve` builds.
+/// Where this machine has no id to name itself by, it pairs none.
+#[cfg(unix)]
+fn keeping_phones(hosting: purlis_host::Hosting, config: &std::path::Path) -> purlis_host::Hosting {
+    match purlis_core::machine::device_id(config) {
+        Ok(home) => hosting
+            .keeping_phones_in(&purlis_core::machine::dir(config), &home)
+            // Listens on nothing until the person turns it on (#9759).
+            .routing_phones(phones::Here {
+                config: config.to_path_buf(),
+            }),
+        Err(why) => {
+            tracing::warn!("purlis: no phone is let in, as this machine has no id: {why}");
+            hosting
+        }
     }
 }
 
@@ -4655,6 +4813,8 @@ pub fn run() {
         .manage(artifact_links::Links::default())
         // The device's RAM class, read when the app starts (ADR 0082 §3, SC-4f #7635).
         .manage(diagnostics::Device::default())
+        // The windows that time typing (Settings › You › Diagnostics): none as purlis starts.
+        .manage(typingtimed::TypingTimed::default())
         .manage(pane_links::PaneLinkAsks::default())
         .register_uri_scheme_protocol(purlis_core::artifact::serve::SCHEME, |ctx, request| {
             mainwatch::command("artifact page request", || {
@@ -4704,6 +4864,8 @@ pub fn run() {
                         }
                         // And a vault set-up it began lets go of its token (#1527).
                         vaults::window_gone(window, window.label());
+                        // Nor does it time typing.
+                        typingtimed::window_gone(window, window.label());
                         // And it has no Inbox open to hold a notification back (#1694).
                         asknotify::window_gone(window, window.label());
                         // And its artifacts' webviews go with it (#5952).
@@ -4726,6 +4888,8 @@ pub fn run() {
             mainwatch::command("page load", || {
                 if payload.event() == tauri::webview::PageLoadEvent::Started {
                     vaults::window_gone(webview, webview.label());
+                    // Nor does it time typing: its page begins with that off.
+                    typingtimed::window_gone(webview, webview.label());
                     // Nor does it keep the artifacts its last load laid over its tabs (#5952).
                     if windows::is_charter_window(webview.label()) {
                         artifacts::close_window_children(webview.app_handle(), webview.label());
@@ -4803,6 +4967,8 @@ pub fn run() {
             // The local project out of the config home a chat's sandbox denies (#1670), after
             // rename-local named the folders and before any project opens.
             firstrun::move_the_local_project();
+            // What the masks knew before this start, before any chat is taken back (#10390).
+            purlis_core::secrets::seen::keep_across_restarts();
             // The copies of Docker's settings that runs which ended outright left behind
             // (#2893): off the launch's path, and only those older than a day.
             #[cfg(unix)]
@@ -4869,6 +5035,13 @@ pub fn run() {
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |why: hostfailing::NotInTheBackground| {
                         let _ = window.emit(hostfailing::NOT_IN_THE_BACKGROUND, why);
+                    })
+                });
+                // And when the host it runs its chats in is of another build (#10478).
+                failing.telling_another_build({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(move |now: Option<hostfailing::AnotherBuild>| {
+                        let _ = window.emit(hostfailing::ANOTHER_BUILD, now);
                     })
                 });
                 app.manage(failing);
@@ -4960,6 +5133,30 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::poolsetup::pinchange::telling(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_PIN_CHANGED, ());
+                }));
+            }
+            // A runner that took another's place names the profiles to sign in again, and a sign-in
+            // or a carry puts its Notice away (#10174).
+            {
+                let window = app.handle().clone();
+                purlis_core::runners::telling_of_sign_ins(Box::new(move || {
+                    let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
+                }));
+            }
+            // A paired phone's new key raises its Notice, and a press on it puts it away.
+            {
+                let window = app.handle().clone();
+                phones::telling_of_changes(Box::new(move || {
+                    let _ = window.emit(phones::PHONES_CHANGED, ());
+                }));
+            }
+            // A pool that gained its proof is no longer said to wait for a first chat in a Pools
+            // already open (#9952).
+            #[cfg(unix)]
+            {
+                let window = app.handle().clone();
+                purlis_core::poolsetup::telling_of_tried(Box::new(move || {
+                    let _ = window.emit(poolsetuptab::POOL_TRIED, ());
                 }));
             }
             // A finish leans on that lock, and is refused without it.
@@ -5384,7 +5581,7 @@ pub fn run() {
                 .telling_noticed({
                     let batches = batches.clone();
                     std::sync::Arc::new(move |told: stuck::ChatNoticed| {
-                        batches.tell(chatevents::ChatEvent::Noticed(told));
+                        batches.tell(chatevents::ChatEvent::Noticed(Box::new(told)));
                     })
                 })
                 // Each chat's router extension is asked with the app's one executor (SK-15b),
@@ -5610,6 +5807,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({
@@ -5675,6 +5875,10 @@ pub fn run() {
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())
+                // The asks to let a chat push a branch, kept on this machine (#10507).
+                .keeping_push_asks(purlis_core::pushasks::Store::here())
+                // The rules made from the person's answers (#9922 review).
+                .keeping_ask_rules(purlis_core::askrules::Store::here())
                 .telling_queue_unread({
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |told: mergeholds::QueuedMergesUnread| {
@@ -5830,6 +6034,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and
@@ -5982,6 +6188,8 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             // Letting go of every plane also saves each one whose auto-save is on, and gives
             // its push a few seconds (`Planes::let_go_of_every_plane`, ADR 0051).
             app.state::<Planes>().let_go_of_all();
+            // What was learned since the last write (#10390).
+            purlis_core::secrets::seen::write_what_is_owed();
             // Then the session host, once every plane has written its record and ended its
             // chats, wherever they ran (#1998): it is told the window quits, and ends what is
             // left as it stops. A window that goes without this crashed, and the host keeps

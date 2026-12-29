@@ -316,6 +316,21 @@ const PLACES: readonly Place[] = [
       /\b(?:pub )?fn (?:said|of_kept|in_window|ahead_unasked|unread|linked_into|git_busy|held|held_not_known|gone|of_removal|restored|proposed|failed|set_aside_could_not_finish|set_aside_said)\([^)]*\)[^{;]*\{/g,
   },
   {
+    file: "crates/purlis-core/src/reposmodel/confirm.rs",
+    what: "the list of what a Remove takes and leaves (F2.2, R-312, R-633)",
+    opener: /\b(?:pub )?fn (?:not_found|back_said|restore_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
+    file: "crates/purlis-core/src/reposmodel/proposing.rs",
+    what: "why purlis only proposes here (F2.2, R-190, R-633)",
+    opener: /\bpub fn in_window\([^)]*\)[^{;]*\{/g,
+  },
+  {
+    file: "crates/purlis-core/src/sweep/sweeper/applying.rs",
+    what: "what a list carried out came to (F2.2, R-191, R-633)",
+    opener: /\bmod said \{/g,
+  },
+  {
     file: "app/src-tauri/src/panels.rs",
     what: "purlis's own panels' empty states",
     opener: EMPTY,
@@ -457,6 +472,8 @@ const NOT_FOLLOWED: Readonly<Record<string, string>> = {
   "app/src-tauri/src/dispatchaway.rs: with":
     "a parameter: the closure `reading` and `grounded` run over the ground they read",
   "app/src-tauri/src/dispatchaway.rs: Shown::default": "a derived Default: it writes no words",
+  "app/src-tauri/src/handoff.rs: purlis_core::unknownkeys::Unknown::default":
+    "a derived Default, of the fields a newer build wrote: it writes no words",
   "app/src-tauri/src/skillgrade/batch.rs: with":
     "a parameter: the closure `batches` runs over the batches held; it writes no words",
   "app/src-tauri/src/curation.rs: StartRefused::from":

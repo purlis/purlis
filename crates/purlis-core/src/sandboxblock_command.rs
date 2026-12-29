@@ -50,6 +50,7 @@ const TOP: &[&str] = &[
     "migrate",
     "gl-refresh",
     "propose",
+    "phone",
     "pool",
     "signing",
     "statusline",

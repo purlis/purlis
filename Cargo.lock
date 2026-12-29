@@ -2294,12 +2294,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "field-offset"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38e2275cc4e4fc009b0669731a1e5ab7ebf11f469eaede2bab9309a5b4d6057f"
+checksum = "ad8997c5852f91b33ca373ba3682ce7bb3f17e42f92b801a138cd9ecec0b596c"
 dependencies = [
  "memoffset",
- "rustc_version",
 ]
 
 [[package]]
@@ -6399,6 +6398,7 @@ dependencies = [
  "psl",
  "purlis-same-user",
  "purlis-session-protocol",
+ "purlis-terminal",
  "purlis-unicode",
  "ring",
  "rustls",
@@ -6442,6 +6442,17 @@ dependencies = [
  "stand-in",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "purlis-client-protocol"
+version = "0.5.2"
+dependencies = [
+ "base64 0.23.1",
+ "p256 0.14.0",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -6495,6 +6506,7 @@ dependencies = [
  "nucleo-matcher",
  "percent-encoding",
  "plist",
+ "proc-macro2",
  "proptest",
  "psl",
  "purlis-browser-engine",
@@ -6507,6 +6519,7 @@ dependencies = [
  "purlis-skills",
  "purlis-terminal",
  "purlis-unicode",
+ "purlis-usage-data",
  "quick-xml",
  "rcgen",
  "regex",
@@ -6574,23 +6587,30 @@ dependencies = [
 name = "purlis-host"
 version = "0.5.2"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "futures",
  "getrandom 0.4.4",
  "hmac 0.13.0",
+ "httparse",
  "nix 0.32.0",
+ "p256 0.14.0",
+ "purlis-client-protocol",
  "purlis-host",
  "purlis-same-user",
  "purlis-session-protocol",
  "purlis-terminal",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "tungstenite",
  "ulid",
 ]
 
@@ -6602,6 +6622,7 @@ dependencies = [
  "libc",
  "nix 0.32.0",
  "regex",
+ "regex-syntax",
  "rustix",
  "seccompiler",
  "tempfile",
@@ -6682,6 +6703,19 @@ dependencies = [
 [[package]]
 name = "purlis-unicode"
 version = "0.5.2"
+
+[[package]]
+name = "purlis-usage-data"
+version = "0.5.2"
+dependencies = [
+ "jiff 0.2.46",
+ "purlis-usage-data",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "uuid",
+]
 
 [[package]]
 name = "quick-error"
@@ -9418,6 +9452,18 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "tungstenite"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22"
+dependencies = [
+ "bytes",
+ "log",
+ "rand 0.10.3",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "typed-builder"

@@ -3,7 +3,7 @@
 
 import { $, browser, expect } from "@wdio/globals";
 import { closesTheTabsItOpens } from "../reach.js";
-import { SETTINGS_GROUPS, openProjectSettings } from "../settingsTab.js";
+import { SETTINGS_GROUPS, openProjectSettings } from "../settings.js";
 import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
 
 /**
@@ -28,8 +28,8 @@ import { theWindowHoldsTheRail, WINDOW_1280, windowAt } from "../rail.js";
  *
  * What jsdom cannot say: where WebKit lays these out. Ranges, never exact pixels.
  * `SettingsPage.test.tsx` holds the behaviour. **Nothing is written** but the fold of a group,
- * which the layout file keeps and the spec puts back as it was; it closes the Settings tab it
- * opened.
+ * which the layout file keeps and the spec puts back as it was; it leaves Settings, which it
+ * opened, with Done.
  */
 
 const SET = "[memory] share";
@@ -53,7 +53,6 @@ async function laidOut() {
     );
     return {
       side: box(side),
-      whole: box(document.querySelector(".ui-settings")),
       switcher: side?.querySelector('[role="radiogroup"][aria-label="Level"]') != null,
       heading: page?.querySelector("h2")?.textContent ?? "",
       file: page?.querySelector(".ui-setting-where code")?.textContent ?? "",
@@ -181,14 +180,13 @@ describe("a Settings page, the aligned form, in the real WebView", () => {
       timeout: 20_000,
       timeoutMsg: `Saving never drew ${SET}`,
     });
-    const { side, whole, switcher, heading, file, edit } = await laidOut();
-    if (!side || !whole) throw new Error("the side column was not drawn");
+    const { side, switcher, heading, file, edit } = await laidOut();
+    if (!side) throw new Error("the side column was not drawn");
 
     expect(switcher).toBe(true);
-    // 236 px (R37) in a pane of 944 px or more; narrower, a quarter of it, never under 180 px
-    // (#1859): a pixel either way for rounding.
-    const wanted = Math.min(236, Math.max(180, whole.width / 4));
-    expect(Math.abs(side.width - wanted)).toBeLessThanOrEqual(1);
+    // 236 px (R37) at the default text size, whatever the window's width (#10161, #10008): a pixel
+    // either way for rounding.
+    expect(Math.abs(side.width - 236)).toBeLessThanOrEqual(1);
     expect(heading).toBe("Saving");
     expect(file).toBe("charter.toml");
     expect(edit).toBe("Edit as TOML");

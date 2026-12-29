@@ -113,6 +113,9 @@ pub(crate) fn asker(held: &Held, chat: u32) -> Result<Asker, Answer> {
         roots_git_held: held.chats().runs_sandboxed(chat)
             && confines.as_ref().and_then(|c| c.roots_git.as_deref())
                 == Some(held.root().join(".git").as_path()),
+        // The window's own record of the chat's sandbox decides: only a runner's host, which
+        // reads it from the chat's start, says a chat is confined by itself (#9923).
+        confined: false,
         unreadable: confines
             .map(|c| c.denied)
             .unwrap_or_default()
@@ -160,15 +163,29 @@ pub(crate) fn live_chats(held: &Held) -> Vec<purlis_core::piececlaim::Live> {
 /// branch folder or commit here for it, as it writes nothing here for it unasked
 /// (`crate::brokered`). By the link the line came over, else the router's record of the chat on
 /// a pool. The refusal for chat `chat`, where it runs on one.
+///
+/// **It never sends the chat back to the command it ran** (#9923): the runner's purlis commits,
+/// updates and pushes (#10175) a branch folder it made for the chat itself, so an ask that
+/// reaches the window came from a folder the runner did not make, or from a runner's purlis older
+/// than that.
 fn on_a_runner(held: &Held, chat: u32) -> Option<Answer> {
     let pool = crate::runnerdispatches::heard_from_a_pool(held, chat)?;
-    Some(Answer::No {
+    Some(refused_on_a_runner(&pool))
+}
+
+/// [`on_a_runner`]'s refusal, for a chat on pool `pool`. A push is the one ask the window takes
+/// for such a chat, from the branch it fetched from the runner (`crate::homepush`, #10175).
+pub(crate) fn refused_on_a_runner(pool: &str) -> Answer {
+    Answer::No {
         why: format!(
             "this chat runs on pool {pool}'s runner, and its git work is done there: purlis \
-             makes no clone, branch folder or commit on the person's machine for it. Run git on \
-             the runner; its branches come back here when its work is fetched"
+             makes no clone, branch folder or commit on the person's machine for it. The \
+             runner's purlis commits, updates and pushes only a branch folder it made for the \
+             chat, so this came from another folder, or the runner's purlis is older than this \
+             window's. Nothing was run. Work in the chat's own branch folder, or ask the person \
+             to update the pool; its branches come back here when its work is fetched"
         ),
-    })
+    }
 }
 
 /// Commits what `ask` names in the branch folder its chat stands in (#1055), or says why not.
@@ -215,11 +232,9 @@ pub fn commit(held: &Held, ask: &CommitAsk) -> Answer {
 }
 
 /// What a chat is told when the app is asked to push or update for it and it has no forge route,
-/// where why is not known.
+/// where why is not known: the core's sentence, which a runner's host says too (#9923).
 #[cfg(feature = "forge-wiring")]
-const NO_ROUTE: &str = "This chat has no forge route, so the app does not push or update for it \
-    with a login of yours. Sign in under Settings › You › Accounts, trust this clone, and start \
-    the chat again. Nothing was sent.";
+const NO_ROUTE: &str = purlis_core::gitbroker::NO_ROUTE;
 
 /// [`NO_ROUTE`], naming why the chat has no route and the fix (#8359), where `cause` says.
 #[cfg(feature = "forge-wiring")]
@@ -242,7 +257,7 @@ fn no_route(cause: Option<purlis_core::forgelock::NoRoute>) -> String {
 /// person's. `found` is what [`crate::forgeroute::git_route`] said of the chat, and `cause` reads
 /// why a chat has none, asked only for that sentence.
 #[cfg(feature = "forge-wiring")]
-fn route_for(
+pub(crate) fn route_for(
     work: &GitWork,
     found: Option<std::io::Result<purlis_core::worktree::git::NetworkRoute>>,
     cause: &dyn Fn() -> Option<purlis_core::forgelock::NoRoute>,
@@ -268,8 +283,13 @@ fn route_for(
 
 /// Runs `ask` for its chat, or says why not.
 pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
-    if let Some(no) = on_a_runner(held, ask.chat) {
-        return no;
+    // A chat on a pool's runner: a push its runner could not make is made from here, from the
+    // branch this machine fetched from it (#10175); any other git is refused.
+    if let Some(pool) = crate::runnerdispatches::heard_from_a_pool(held, ask.chat) {
+        return match ask.work {
+            GitWork::WorktreePush { .. } => crate::homepush::answer(held, ask, &pool),
+            _ => refused_on_a_runner(&pool),
+        };
     }
     let asker = match asker(held, ask.chat) {
         Ok(asker) => asker,
@@ -310,8 +330,10 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
     // whose token, and the person's gh or glab login is never used for it. A chat with no route
     // gets no push or update from the app: that is said, never a silent fall back to the login.
     #[cfg(feature = "forge-wiring")]
+    let session = crate::forgeroute::ChatSession::new(held.root(), ask.chat);
+    #[cfg(feature = "forge-wiring")]
     let (isolation, through_route) =
-        match route_for(&ask.work, crate::forgeroute::git_route(ask.chat), &|| {
+        match route_for(&ask.work, crate::forgeroute::git_route(&session), &|| {
             crate::forgeaccounts::config_root()
                 .ok()
                 .map(|config_root| purlis_core::forgelock::no_route_in(held.root(), &config_root))

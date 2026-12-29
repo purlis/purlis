@@ -6,7 +6,7 @@ import { commands, type PlaneId } from "./bindings";
 import { seenElsewhereOnThisMachine, useSeenOnThisMachine } from "./dismissals";
 import { Notice } from "./Notice";
 import { useHeldPolicy } from "./projectPolicy";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { POLICY } from "./settings/policy";
 
 /** The Notice's cause: what the person has seen, kept on this machine (`dismissals.ts`). */
@@ -47,7 +47,7 @@ export function PolicyWatchAnnounced({ plane }: { plane: PlaneId }) {
           label: "Open policy settings",
           onPress: () => {
             see();
-            askSettingsLink(plane, { group: POLICY });
+            showSettingsLink({ group: POLICY }, plane);
           },
         },
       ]}

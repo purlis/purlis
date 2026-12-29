@@ -21,6 +21,7 @@ import {
   ControlRowHeading,
   ControlTable,
 } from "../ui/table/ControlTable";
+import { tellWritten } from "./written";
 
 /**
  * **You › Profiles** (#2034, ADR 0095): this machine's own profiles, each available in every
@@ -131,6 +132,8 @@ async function acting<T>(act: () => Promise<Done<T>>, says: (done: T) => string 
     refused: done.status === "error" ? done.error : undefined,
     said: done.status === "ok" ? says(done.data) : undefined,
   }));
+  // A profile is taken at a chat's start: Back's chat may offer to restart (`written.ts`).
+  if (done.status === "ok") tellWritten();
   await reread();
 }
 
@@ -222,21 +225,17 @@ function offeredVersion(profile: MachineProfileRow): string | undefined {
 function EntryButton({
   label,
   spoken,
-  disabled,
+  busy,
   onClick,
 }: {
   label: string;
   spoken: string;
-  disabled: boolean;
-  onClick: () => void;
+  busy: boolean;
+  /** One that gives its promise back is at work until that settles. */
+  onClick: () => unknown;
 }) {
   return (
-    <Button
-      aria-label={spoken}
-      isDisabled={disabled}
-      onPress={onClick}
-      className="ui-setting-reset"
-    >
+    <Button aria-label={spoken} unavailable={busy} onPress={onClick} className="ui-setting-reset">
       {label}
     </Button>
   );
@@ -345,7 +344,7 @@ const listed = (plane: string | undefined): LiveSetting => ({
                                   key={plan.id}
                                   label={`Sign in to ${plan.title}`}
                                   spoken={`Sign in to ${plan.title}: ${profile.name}`}
-                                  disabled={now.busy}
+                                  busy={now.busy}
                                   onClick={() => askProfileSignIn(plane, profile.name, plan.id)}
                                 />
                               ))
@@ -355,7 +354,7 @@ const listed = (plane: string | undefined): LiveSetting => ({
                                   profile.standing === "signed-in" ? "Sign in again" : "Sign in"
                                 }
                                 spoken={`${profile.standing === "signed-in" ? "Sign in again" : "Sign in"}: ${profile.name}`}
-                                disabled={now.busy}
+                                busy={now.busy}
                                 onClick={() => askProfileSignIn(plane, profile.name)}
                               />
                             ))}
@@ -375,10 +374,10 @@ const listed = (plane: string | undefined): LiveSetting => ({
                             <EntryButton
                               label="Update the pin"
                               spoken={`Update the pin of ${profile.name} to ${offeredVersion(profile)}`}
-                              disabled={now.busy}
+                              busy={now.busy}
                               onClick={() => {
                                 const version = offeredVersion(profile) ?? "";
-                                void acting(
+                                return acting(
                                   () => commands.machineProfilePin(profile.name, version),
                                   () =>
                                     `${profile.name}: its chats run on ${profile.harness} ${version} from now on.`,
@@ -394,9 +393,9 @@ const listed = (plane: string | undefined): LiveSetting => ({
                             <EntryButton
                               label="Import again"
                               spoken={`Import again: ${profile.name}`}
-                              disabled={now.busy}
+                              busy={now.busy}
                               onClick={() =>
-                                void acting(
+                                acting(
                                   () => commands.machineProfileImport(profile.name),
                                   (done) => importedSays(profile.name, done),
                                 )
@@ -406,8 +405,8 @@ const listed = (plane: string | undefined): LiveSetting => ({
                           <EntryButton
                             label="Remove…"
                             spoken={`Remove ${profile.name}`}
-                            disabled={now.busy}
-                            onClick={() => void askRemove(profile)}
+                            busy={now.busy}
+                            onClick={() => askRemove(profile)}
                           />
                         </span>
                       </ControlCell>
@@ -485,9 +484,11 @@ const add: LiveSetting = {
     const [name, setName] = useState("");
     const [kind, setKind] = useState("claude");
     const [sandboxOnly, setSandboxOnly] = useState(false);
+    const [adding, setAdding] = useState(false);
     const submit = () => {
       const named = name.trim();
       if (named === "" || now.busy) return;
+      setAdding(true);
       void acting(
         () => commands.machineProfileCreate(named, kind, sandboxOnly),
         (done) => {
@@ -496,7 +497,7 @@ const add: LiveSetting = {
             ? `${named}: made for sandboxed chats only, with nothing imported. Its first chat signs in through the harness's own sign-in.`
             : importedSays(named, done);
         },
-      );
+      ).finally(() => setAdding(false));
     };
     return {
       grouped: true,
@@ -550,7 +551,12 @@ const add: LiveSetting = {
             )}
           />
           <SettingActions>
-            <Button type="submit" isDisabled={now.busy || name.trim() === ""}>
+            <Button
+              type="submit"
+              isDisabled={name.trim() === ""}
+              pending={adding}
+              unavailable={now.busy}
+            >
               Add profile
             </Button>
           </SettingActions>

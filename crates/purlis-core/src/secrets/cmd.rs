@@ -47,8 +47,8 @@ pub trait Io {
     fn stdout_is_terminal(&self) -> bool;
     /// Whether stdin is a terminal.
     fn stdin_is_terminal(&self) -> bool;
-    /// All of stdin, for `secret set`.
-    fn read_stdin(&mut self) -> String;
+    /// All of stdin, for `secret set`, held where it is wiped as it is let go of (#9747).
+    fn read_stdin(&mut self) -> Zeroizing<String>;
     /// One line typed at the terminal with echo off, after `prompt` — `getpass.getpass`.
     fn read_hidden(&mut self, prompt: &str) -> String;
     /// Stdin as a stream, for a brokered `secret exec` to hand its child as it comes (#1407).
@@ -173,7 +173,8 @@ fn provider_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, V
     }
 }
 
-/// The value the vault's own provider holds under `key`, remembered as read.
+/// The value the vault's own provider holds under `key`, remembered as read, and told to the app
+/// where this runs in a chat ([`super::tells`]).
 fn stored_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     let value = match v.provider.as_str() {
         "keyring" => keyring::get(ctx, v, key),
@@ -182,6 +183,7 @@ fn stored_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, Vau
         _ => onepassword::get(ctx, v, key),
     }?;
     super::seen::remember(&value);
+    super::tells::the_app(ctx, &value);
     Ok(value)
 }
 
@@ -228,6 +230,7 @@ pub(crate) fn set_reserved(ctx: &Ctx, v: &Vault, key: &str, value: &str) -> Resu
 fn store_value(ctx: &Ctx, v: &Vault, key: &str, value: &str) -> Result<(), VaultError> {
     if v.provider != "reference" {
         super::seen::remember(value);
+        super::tells::the_app(ctx, value);
     }
     match v.provider.as_str() {
         "keyring" => keyring::set(ctx, v, key, value),
@@ -563,6 +566,10 @@ pub fn get(ctx: &Ctx, vault: &str, key: &str, reveal: bool, force: bool, io: &mu
         ));
         return 2;
     }
+    if let Err(e) = super::tells::before_it_is_printed(ctx, &value) {
+        io.say(Say::Err(e.said()));
+        return 1;
+    }
     trace_secret_use(
         ctx,
         "secret-reveal",
@@ -692,9 +699,8 @@ pub fn read_value(
         let bytes = std::fs::File::open(&p)
             .and_then(super::wipe::read_whole_wiped)
             .map_err(|e| cannot(&e))?;
-        return std::str::from_utf8(&bytes)
-            .map(|text| Zeroizing::new(text.to_owned()))
-            .map_err(|_| cannot(&"stream did not contain valid UTF-8"));
+        return super::wipe::text_of(bytes)
+            .ok_or_else(|| cannot(&"stream did not contain valid UTF-8"));
     }
     if let Some(v) = &from.value {
         io.say(Say::Warn(
@@ -705,7 +711,7 @@ pub fn read_value(
         return Ok(Zeroizing::new(v.clone()));
     }
     if from.stdin || !io.stdin_is_terminal() {
-        let mut data = Zeroizing::new(io.read_stdin());
+        let mut data = io.read_stdin();
         if data.ends_with('\n') {
             data.pop();
         }

@@ -80,6 +80,33 @@ describe("an artifact's History", () => {
     );
   });
 
+  it("keeps the keyboard on Compare while it compares and through a refusal, pressed once (#9953)", async () => {
+    let refuse: (why: unknown) => void = () => {};
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === "artifact_history") return HISTORY;
+      if (cmd === "artifact_compare") return new Promise((_, no) => (refuse = no));
+      return null;
+    });
+    draw();
+    await userEvent.click(screen.getByRole("button", { name: "History…" }));
+    const compare = await screen.findByRole("button", { name: "Compare" });
+    await waitFor(() => expect(compare).toBeEnabled());
+    compare.focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(compare).toHaveAttribute("aria-busy", "true"));
+    expect(compare).toHaveAttribute("aria-disabled", "true");
+    expect(compare).not.toBeDisabled();
+    expect(compare).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(calls.filter((cmd) => cmd === "artifact_compare")).toHaveLength(1);
+
+    refuse("that version is gone");
+    expect(await screen.findByRole("alert")).toHaveTextContent("that version is gone");
+    expect(screen.getByRole("button", { name: "Compare" })).toHaveFocus();
+  });
+
   it("says a refused read of its versions, and what to do about it", async () => {
     mockIPC((cmd) => {
       if (cmd === "artifact_history") throw "the history store is unreadable";

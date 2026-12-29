@@ -58,7 +58,8 @@ export function PinToWorkspace({
 }) {
   const [name, setName] = useState(ask.name);
   const [icon, setIcon] = useState(ask.icon);
-  const ready = name.trim() !== "" && !pinning;
+  // What the act lacks; while it works it is unavailable, never disabled (#9953).
+  const ready = name.trim() !== "";
   return (
     <Dialog
       onClose={onCancel}
@@ -85,8 +86,10 @@ export function PinToWorkspace({
         children: pinning ? "Pinning…" : "Pin to workspace",
         reserve: ["Pin to workspace", "Pinning…"],
         isDisabled: !ready,
+        "aria-disabled": pinning || undefined,
+        "aria-busy": pinning,
         onPress: () => {
-          if (ready) onPin(name.trim(), icon);
+          if (ready && !pinning) onPin(name.trim(), icon);
         },
       }}
     >
@@ -259,8 +262,12 @@ export function UnpinArtifact({
       main={{
         children: unpinning ? "Unpinning…" : "Unpin",
         reserve: ["Unpin", "Unpinning…"],
-        isDisabled: unpinning,
-        onPress: onUnpin,
+        // Unavailable, never disabled, while it works: the keyboard stays on it (#9953).
+        "aria-disabled": unpinning || undefined,
+        "aria-busy": unpinning,
+        onPress: () => {
+          if (!unpinning) onUnpin();
+        },
       }}
     >
       {trouble && (

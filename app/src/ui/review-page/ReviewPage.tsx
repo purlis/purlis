@@ -45,7 +45,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { DialogAnswerRow, returnFinds, type DialogAction } from "../dialog/Dialog";
+import { DialogAnswerRow, pressesNow, returnFinds, type DialogAction } from "../dialog/Dialog";
 import { Reserved } from "../dialog/Reserved";
 import { Form } from "../field/Field";
 import { submits as chordSends } from "../field/submitKey";
@@ -145,7 +145,7 @@ export function ReviewPage({
     // Only the page's own form: a submit from anything inside it is that thing's.
     if (event.target !== event.currentTarget) return;
     event.preventDefault();
-    if (main !== undefined && returnFinds(main) && !main.isDisabled) main.onPress?.();
+    if (main !== undefined && returnFinds(main) && pressesNow(main)) main.onPress?.();
   };
   // ⌘⏎ (Ctrl+Enter off macOS) presses a main action that says so, as a dialog's does: never a
   // grant, never what cannot be taken back, never one that cannot be pressed now.
@@ -154,7 +154,7 @@ export function ReviewPage({
       return;
     if (
       main?.byChord !== true ||
-      main.isDisabled === true ||
+      !pressesNow(main) ||
       main.variant === "grants" ||
       main.variant === "danger"
     )

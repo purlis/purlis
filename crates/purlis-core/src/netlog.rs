@@ -39,10 +39,12 @@
 //! **A sandboxed chat's own process cannot add to it.** Its sandbox denies writes under
 //! `<config>/charter/` (the human-powers class, ADR 0067), so a `charter` a chat runs lists
 //! nothing, and a chat cannot write a line that was never a call. A chat's traffic is the egress
-//! proxy's to list.
+//! proxy's to list. **Nor can it read it** (#10806): a send of Usage data in it says that the
+//! person said yes, and when this machine sent, which are not a chat's to know.
 //!
 //! **Recording never fails a call.** A line that cannot be written is dropped; the call it
-//! describes has already been made.
+//! describes has already been made. Usage data alone asks first ([`can_list`]), and is not sent
+//! where the log cannot be written to.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -74,6 +76,9 @@ pub enum Feature {
     /// the EU, the third party ruling O9 names. Its line names the intake's host and the
     /// envelope endpoint, never the project's id or anything of the report.
     ReportIntake,
+    /// Usage data sent to its one recipient, after the person's yes (#10706, ADR 0083 §9). Its
+    /// line names the host and nothing of what was sent.
+    UsageData,
 }
 
 impl Feature {
@@ -81,9 +86,11 @@ impl Feature {
     /// line says Charter only when its address is Charter's too ([`is_charters`]).
     pub fn party(self) -> Party {
         match self {
-            Feature::Forge | Feature::Git | Feature::BrowserEngine | Feature::ReportIntake => {
-                Party::ThirdParty
-            }
+            Feature::Forge
+            | Feature::Git
+            | Feature::BrowserEngine
+            | Feature::ReportIntake
+            | Feature::UsageData => Party::ThirdParty,
             Feature::Updater | Feature::Report => Party::Charter,
         }
     }
@@ -373,9 +380,12 @@ pub fn is_charters(host: &str, path: &str) -> bool {
     }
 }
 
+/// The log's folder, in purlis's machine directory. A chat neither reads nor writes it.
+pub const DIR: &str = "network-log";
+
 /// The directory the log is kept in, under the machine store `config_root`.
 pub fn dir(config_root: &Path) -> PathBuf {
-    crate::machine::dir(config_root).join("network-log")
+    crate::machine::dir(config_root).join(DIR)
 }
 
 /// Every line kept under `config_root`, oldest first. A line that does not read is skipped.
@@ -504,7 +514,7 @@ fn git_host(remote: &str) -> Option<String> {
 }
 
 /// `uri`'s host and port, and never the user information an authority can carry.
-fn host_of(uri: &http::Uri) -> Option<String> {
+pub(crate) fn host_of(uri: &http::Uri) -> Option<String> {
     let authority = uri.authority()?;
     Some(match authority.port() {
         Some(port) => format!("{}:{port}", authority.host()),
@@ -548,8 +558,25 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// Append `entry` to today's file, pruning old files when a new day's is made.
+/// Whether a call made now could be listed: today's file opens to be written. For a call that is
+/// not to be made where it could not be.
+pub(crate) fn can_list() -> bool {
+    let today = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
+    store_root().is_some_and(|root| open_day(&root, &today).is_ok())
+}
+
+/// Append `entry` to its day's file.
 fn append(config_root: &Path, entry: &Entry) -> std::io::Result<()> {
+    let mut opened = open_day(config_root, entry.at.get(..10).unwrap_or("unknown"))?;
+    let mut line = serde_json::to_string(entry).map_err(std::io::Error::other)?;
+    line.push('\n');
+    // One write of the whole line, so lines from the app and a terminal's `charter` appending
+    // to one file at once never interleave.
+    opened.write_all(line.as_bytes())
+}
+
+/// `day`'s file, opened to append to, pruning old files when a new one is made.
+fn open_day(config_root: &Path, day: &str) -> std::io::Result<std::fs::File> {
     let dir = dir(config_root);
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
@@ -557,7 +584,6 @@ fn append(config_root: &Path, entry: &Entry) -> std::io::Result<()> {
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&dir)?;
     owner_only(&dir, 0o700)?;
-    let day = entry.at.get(..10).unwrap_or("unknown");
     let file = dir.join(format!("{day}.jsonl"));
     let new = !file.exists();
     let mut options = std::fs::OpenOptions::new();
@@ -570,7 +596,7 @@ fn append(config_root: &Path, entry: &Entry) -> std::io::Result<()> {
             .mode(0o600)
             .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
     }
-    let mut opened = options.open(&file)?;
+    let opened = options.open(&file)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -579,15 +605,10 @@ fn append(config_root: &Path, entry: &Entry) -> std::io::Result<()> {
             opened.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         }
     }
-    let mut line = serde_json::to_string(entry).map_err(std::io::Error::other)?;
-    line.push('\n');
-    // One write of the whole line, so lines from the app and a terminal's `charter` appending
-    // to one file at once never interleave.
-    opened.write_all(line.as_bytes())?;
     if new {
         prune(&dir);
     }
-    Ok(())
+    Ok(opened)
 }
 
 /// `dir` as a real directory of `mode`, tightened if it was looser, and refused if it is a link.

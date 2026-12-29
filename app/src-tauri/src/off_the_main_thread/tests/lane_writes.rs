@@ -70,6 +70,12 @@ const LANE_FILE_WRITES: &[(&str, &[&str])] = &[
     ("dispatcharrival", &["told_gone"]),
     // A grant for a dispatch that names a pool (#9677), in the same file.
     ("dispatchpool", &["grant", "revoke"]),
+    // The person's yes to a project, written to this machine's store by the core's one gate
+    // (#10618).
+    (
+        "projectgate",
+        &["approve", "approve_with", "approve_the_shown"],
+    ),
     (
         "machine",
         &[
@@ -92,6 +98,7 @@ const LANE_FILE_WRITES_BEGINNING: &[(&str, &[&str])] = &[
 /// machine's sandbox file, so one added later is a write until it is listed here.
 const LOCAL_READS: &[&str] = &[
     "allowed_persona_hosts",
+    "answers_to_give_again",
     "browser_always",
     "browser_always_here",
     "browsers_always",
@@ -122,6 +129,7 @@ const LOCAL_READS: &[&str] = &[
     "presets_changed_read_as",
     "services_everywhere",
     "sockets_everywhere",
+    "takes_answers",
     "tally",
     "dispatch_seals_unread",
     "dispatch_unsealed",

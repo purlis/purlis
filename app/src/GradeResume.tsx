@@ -101,7 +101,7 @@ export function ResumeQuestion({
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const resume = () => {
-    if (plan.consent === null) return;
+    if (plan.consent === null || busy) return;
     setBusy(true);
     setRefused(null);
     void commands
@@ -140,7 +140,10 @@ export function ResumeQuestion({
       main={{
         children: busy ? "Resuming…" : "Resume",
         reserve: ["Resume", "Resuming…"],
-        isDisabled: busy || plan.consent === null,
+        // Unavailable while it works, never disabled: the keyboard stays on it, for a refusal.
+        isDisabled: plan.consent === null,
+        "aria-disabled": busy || undefined,
+        "aria-busy": busy,
         onPress: resume,
       }}
     />

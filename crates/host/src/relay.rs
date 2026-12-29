@@ -1977,7 +1977,19 @@ async fn push_on(
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } | Pushed::GradeStep { .. } => {}
             // Nor these: asks are held by the window's own host, and one that says otherwise is
             // never believed, so no runner has the window answer an ask (1.115).
-            Pushed::Asks(_) | Pushed::AskChanged(_) | Pushed::CarryAnswer(_) => {}
+            Pushed::Asks(_)
+            | Pushed::AskChanged(_)
+            | Pushed::CarryAnswer(_)
+            | Pushed::DeliverMessage(_)
+            | Pushed::ReadForAPhone(_)
+            | Pushed::WatchForAPhone(_)
+            | Pushed::UnwatchForAPhone { .. }
+            | Pushed::FollowForAPhone(_)
+            | Pushed::UnfollowForAPhone { .. }
+            | Pushed::MarkForAPhone(_)
+            | Pushed::StartForAPhone(_)
+            | Pushed::PhonesChanged {}
+            | Pushed::AtAPhone { .. } => {}
             pushed => client.tell(pushed).await,
         }
     }
@@ -2212,6 +2224,28 @@ impl session::Host for Relay {
                 why: format!(
                     "`{}` is for the host on the window's own machine, which holds a runner \
                      chat's asks too, and is relayed to no other",
+                    command.word()
+                ),
+                data: None,
+            });
+        }
+        // A runner is no project's home (1.131, #10618): its projects are its desktop's.
+        if command.power() == Power::Home {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: format!(
+                    "`{}` is for the host on the person's own machine, and is relayed to no other",
+                    command.word()
+                ),
+                data: None,
+            });
+        }
+        // The phones are this machine's own (1.116, ADR 0136 §5): a runner has none.
+        if matches!(command.power(), Power::Phones | Power::LetPhonesIn) {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: format!(
+                    "`{}` is for the host on the person's own machine, and is relayed to no other",
                     command.word()
                 ),
                 data: None,

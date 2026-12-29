@@ -36,7 +36,11 @@ export const FRAME_P95_MS = 33;
  */
 export const P95_SAMPLES = 40;
 
-/** How many chats the window keeps the terminal of once shown (#4724, item 5). */
+/**
+ * How many chats the window keeps the terminal of once shown (#4724, item 5), **with one chat to
+ * a tab**, as this bench opens them. A tab of several panes is kept whole as it is left, however
+ * many it has (`src/keptTerminals.ts`, #8820).
+ */
 export const KEPT = 3;
 
 /** A target's burst, as `--loops` of the recorded corpus: the spec's 2 MB and 13 MB. */

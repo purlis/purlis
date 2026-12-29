@@ -65,7 +65,9 @@ In the Actions list a release run on `main` is titled `dev build of <sha>`, the 
 builds.
 
 A machine switches with `purlis update --channel dev` (or `stable`). The app checks a minute
-after launch and every six hours after that. The week's first check reads the channel's weekly
+after launch and every six hours after that. A system notification tells of each version it finds
+once, and never while you are Quiet or already at purlis: the next check after that tells you. The
+title bar offers the update either way. The week's first check reads the channel's weekly
 manifest instead, which is how purlis counts weekly users without an identifier (below). It **installs only when asked**, because
 installing restarts purlis and purlis owns every running session.
 
@@ -234,7 +236,7 @@ missing. A dev build with the notarization group set does not notarize and says 
 |---|---|---|
 | `APPLE_CERTIFICATE` | the Developer ID Application certificate and its private key, as a `.p12`, base64 on one line | signing, every build |
 | `APPLE_CERTIFICATE_PASSWORD` | the password the `.p12` was exported with | signing, every build |
-| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: Purlis, Inc (TEAMID)` | signing, every build |
+| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: EasyDMARC, Inc. (TEAMID)` | signing, every build |
 | `APPLE_API_ISSUER` | the App Store Connect issuer ID (a UUID) | notarizing, stable only |
 | `APPLE_API_KEY` | the API key's **key ID** (ten characters, not the file name) | notarizing, stable only |
 | `APPLE_API_KEY_P8` | the text of the `AuthKey_<KEYID>.p8` file | notarizing, stable only |
@@ -250,7 +252,7 @@ as a base64 `.p12`.** Only the account holder can create a Developer ID certific
 2. On developer.apple.com: **Certificates, Identifiers & Profiles → Certificates → +**, choose
    **Developer ID Application**, upload the request and download the `.cer`. Double-click it to
    add it to the login keychain, the same one that holds the request's private key.
-3. In Keychain Access, under **My Certificates**, find **Developer ID Application: Purlis, Inc
+3. In Keychain Access, under **My Certificates**, find **Developer ID Application: EasyDMARC, Inc.
    (TEAMID)** with the key nested under it. Right-click it and **Export**, as `purlis-devid.p12`,
    with a password you will keep. Exporting the certificate without its key gives a `.p12` that
    cannot sign.
@@ -269,10 +271,10 @@ your keychain:
 
 ```sh
 security find-identity -v -p codesigning
-#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Purlis, Inc (ABCDE12345)"
+#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 
 gh secret set APPLE_SIGNING_IDENTITY --repo purlis/purlis --env release \
-  --body "Developer ID Application: Purlis, Inc (ABCDE12345)"
+  --body "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 ```
 
 Copy what is between the quotes, whole. The signing job refuses to start if the string matches no
@@ -662,16 +664,24 @@ builds behind still finds its own image (#8650). Where its own is gone, the app 
 channel's. A pool made in Pool setup is offered the same image, so it starts on the desktop's
 version. Where a sign-in is refused because a pool's runner runs another version, the sign-in
 offers **Replace the runner…**, which asks first, as everywhere a runner is replaced, then
-moves the pool as below and signs in again. A Docker pool of
+moves the pool as below and signs in again.
+
+**A pool's runner moves only when it needs to** (#10066, ruled 2026-12-20). While its runner's
+image has the same runner contract as the desktop's build (its `dev.purlis.runner-contract`
+label, [runner-image.md](runner-image.md#purliss-own-image)), an update keeps the runner, with
+its home and the sign-ins in it. The pool's row then says a newer runner image is available and
+offers **Update runner**. The pool moves after an update past that contract, or when the person
+presses Update runner or Replace the runner…. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
-chats ran for has brought back what they did there. Only a project open in a window does, so the
+chats ran for has brought back what they did there and its home holds none of their conversations. Only a project open in a window does, so the
 pool's row in Settings names each project the old runner waits on, says when a closed one was last
-opened, and says that opening it, or removing the pool, lets the runner go. If it stops during that, it is
-kept with its home. If it had stopped already, for a suspend, or its container was removed outside
-purlis, it is kept only where its home holds a chat's conversation. Devices then offers to bring
-those conversations back to the new runner, where their chats pick up again, or to discard them,
-which asks twice. A pool of a team's
+opened, and says that opening it, or removing the pool, lets the runner go. purlis carries its chats' conversations
+to the new runner by itself, where those chats pick up again, whether the old one runs, stopped or
+had its container removed outside purlis (#10753). Where some can't be carried, it is kept: Devices
+names their chats and why, and offers to bring them back, which tries again, or to discard them,
+which asks twice. The pool's **Older runners** tab in Settings lists each old runner with how it
+stands, and **Remove…** there removes any of them by hand, asking first (#10184). A pool of a team's
 own image is never moved: its row in the window says its runner is behind. A manifest of another
 version, or one from before the image was named, moves nothing.
 
@@ -680,6 +690,31 @@ publish jobs ask for the jobs the desktop needs by name, so a release whose runn
 not be built or signed still ships the desktop, with no `runnerImage` in its manifest. Every
 pool then stays on the runner it has, and the Pools group says a pool of purlis's own image does
 not move to that version.
+
+### The dev-lane image beside it
+
+Each release also builds the **dev-lane image** on its runner image (`runner-image-dev-lane.yml`,
+#9610): the same image with a build toolchain, in the same package. The manifest names it under
+a key of its own, beside `runnerImage`:
+
+```json
+"devLaneImage": {
+  "image": "ghcr.io/purlis/purlis-runner@sha256:<digest>",
+  "signature": "<base64 minisign signature>"
+}
+```
+
+Its line is signed the same way, by `runner-image-dev-lane-signature`, and the trusted comment
+names which image it is: `file:dev-lane-image`, where the runner image's says
+`file:runner-image`. Both lines are of one package, so only that says which a line is: the app
+takes a line only under the key its signature names (`purlis_core::runnerimage::Kind`), so
+neither image can stand in for the other.
+
+**A dev-lane image that fails never holds the release back.** Nothing the desktop or the runner
+image waits on waits on it. A release whose dev-lane image could not be built, checked or signed
+ships with no `devLaneImage`, and so does one whose line the app would not take:
+`release-manifest` leaves it out with a warning rather than refusing the release. The run's
+summary says which images the manifest names.
 
 ## Counting weekly users, without an identifier
 
@@ -771,5 +806,8 @@ or `codex` you run in a terminal is untouched, and an update to the app updates 
 ## What an operator on Linux gets
 
 The **AppImage** updates itself. A **`.deb`** does not: `dpkg` owns it, and the manifest
-deliberately has no entry a `.deb` install would match. An Intel Mac and arm64 Linux get no
-updates at all, because the release has no runner for them.
+deliberately has no entry a `.deb` install would match.
+
+There is no desktop build for an Intel Mac or for arm64 Linux, so neither gets updates: purlis
+supports Apple silicon and x86_64 Linux ([the platforms](platforms.md)). That is a decision, not a
+gap ([ADR 0042, amended 2026-12-26](adr/0042/2026-12-26-no-desktop-build-for-intel-macs-or-arm64-linux.md)).

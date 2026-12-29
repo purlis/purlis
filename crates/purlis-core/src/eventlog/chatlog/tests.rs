@@ -922,12 +922,14 @@ fn a_protection_change_a_hold_and_a_loop_pause_are_rows() {
                 change,
                 actor_kind,
                 actor,
+                reason,
                 ..
             } => Row::ProtectionChanged {
                 at_ms: None,
                 change,
                 actor_kind,
                 actor,
+                reason,
             },
             Row::Held {
                 hold, sub_agent, ..
@@ -949,12 +951,14 @@ fn a_protection_change_a_hold_and_a_loop_pause_are_rows() {
                 change: "off".to_owned(),
                 actor_kind: "human".to_owned(),
                 actor: "operator".to_owned(),
+                reason: None,
             },
             Row::ProtectionChanged {
                 at_ms: None,
                 change: "on".to_owned(),
                 actor_kind: "host".to_owned(),
                 actor: "charter".to_owned(),
+                reason: None,
             },
             Row::Held {
                 at_ms: None,

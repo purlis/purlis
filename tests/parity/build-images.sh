@@ -15,11 +15,14 @@ cp -R app/src-tauri/plugin "$context/plugin"
 # On the base runner-image/base.json pins, by digest, so Ubuntu's archive is not asked (#8248).
 runner-image/build-here.sh "$context" purlis-runner:parity
 # The runner image as it ships, with no harness, and one an update moves it to, for the
-# test of a person's whole way through a pool (`behaviour::pool_journey`).
-docker tag purlis-runner:parity localhost:5000/purlis-runner:shipped
+# test of a person's whole way through a pool (`behaviour::pool_journey`). Both say a runner
+# contract older than this build's, so each update the journey makes is one the runner has to
+# follow, as one past the contract is (#10066); an update within it keeps the runner.
+printf 'FROM purlis-runner:parity\nLABEL dev.purlis.runner-contract="session-1.link-1.runner-0"\n' \
+  | docker build --tag localhost:5000/purlis-runner:shipped -
 docker push localhost:5000/purlis-runner:shipped
 echo "DOCKER_POOL_JOURNEY_IMAGE=$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/purlis-runner:shipped | sed 's/.*@//')" >> "$GITHUB_ENV"
-printf 'FROM purlis-runner:parity\nLABEL dev.purlis.parity.next=true\n' \
+printf 'FROM localhost:5000/purlis-runner:shipped\nLABEL dev.purlis.parity.next=true\n' \
   | docker build --tag localhost:5000/purlis-runner:next -
 docker push localhost:5000/purlis-runner:next
 echo "DOCKER_POOL_JOURNEY_NEXT_IMAGE=$(docker image inspect --format '{{index .RepoDigests 0}}' localhost:5000/purlis-runner:next | sed 's/.*@//')" >> "$GITHUB_ENV"

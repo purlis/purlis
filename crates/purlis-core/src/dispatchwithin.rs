@@ -210,6 +210,7 @@ impl Limited {
             any: self.any(),
             workspace: self.workspace.clone(),
             seen,
+            rest: Default::default(),
         }
     }
 

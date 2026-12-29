@@ -306,9 +306,12 @@ describe("App", () => {
     // The line under its heading says the resolver's words. Every command fails here, so the
     // recent list says it could not be read too (#1719), in its own status.
     expect(heading.nextElementSibling).toHaveTextContent(/no charter.toml in \/tmp/);
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "could not read the recent projects",
-    );
+    // By its words: the window also keeps an empty status of its own for a note to come (#10262).
+    expect(
+      await screen.findByText(/could not read the recent projects/, {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Open a folder on this machine…" }),
     ).toBeInTheDocument();

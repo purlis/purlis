@@ -145,6 +145,7 @@ fn an_answer_that_does_not_carry_the_press_keeps_the_floor() {
         spelled: accepted_open().spelled(),
         unaccepted: Vec::new(),
         pressed: false,
+        unchecked: false,
     })
     .expect("written");
     assert!(!none.to_string().contains("pressed"), "{none}");

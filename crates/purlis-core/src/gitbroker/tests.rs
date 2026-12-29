@@ -12,6 +12,7 @@ fn asker(cwd: Option<&Path>) -> Asker {
         unsandboxed: false,
         open: crate::gitbroker::Open::FromAsker,
         roots_git_held: false,
+        confined: false,
         policy: None,
         unreadable: Vec::new(),
         config: None,
@@ -245,6 +246,22 @@ fn a_holder_not_back_since_a_restart_is_answered_no_and_not_held() {
         panic!("{answer:?}");
     };
     assert!(why.contains("has not come back"), "{why}");
+}
+
+/// **A chat its host started confined is sandboxed, whatever the project says** (#9923): a
+/// runner's project may name no sandbox while the runner's host confines the chat, and the
+/// brokered git judges what it would write as the chat's sandbox would.
+#[test]
+fn a_chat_its_host_started_confined_is_sandboxed_whatever_the_project_says() {
+    let (_dir, root) = tree();
+    std::fs::write(crate::names::manifest(&root), "").unwrap();
+    let mut confined = asker(Some(&root));
+    assert_eq!(commit::sandboxed(&root, &confined), Ok(false));
+    confined.confined = true;
+    assert_eq!(commit::sandboxed(&root, &confined), Ok(true));
+    // Started without the sandbox by the person, it is not, however it was held.
+    confined.unsandboxed = true;
+    assert_eq!(commit::sandboxed(&root, &confined), Ok(false));
 }
 
 #[test]
@@ -861,6 +878,7 @@ fn held_chat(root: &Path) -> Asker {
     Asker {
         open: crate::gitbroker::Open::FromAsker,
         roots_git_held: true,
+        confined: false,
         policy: None,
         ..asker(Some(root))
     }

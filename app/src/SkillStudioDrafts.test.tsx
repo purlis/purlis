@@ -9,7 +9,7 @@
  * the core's seam test.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SkillStudioTab } from "./SkillStudioTab";
@@ -41,12 +41,15 @@ const draft = (name: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** A core with `drafts` waiting, recording every ask. */
-function core(drafts: unknown[]) {
+/** A core with `drafts` waiting, recording every ask, and answering `cmd` with `answers[cmd]()`
+ *  where it is given. */
+function core(drafts: unknown[], answers: Record<string, () => unknown> = {}) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC((cmd, args) => {
     const given = (args ?? {}) as Record<string, unknown>;
     asked.push({ cmd, args: given });
+    const answer = answers[cmd];
+    if (answer !== undefined) return answer();
     if (cmd === "skill_studio")
       return {
         on: true,
@@ -119,6 +122,38 @@ describe("the Drafts page", () => {
     );
     // Accepted, it is a skill: the Library is shown, at it.
     expect(await screen.findByRole("heading", { name: "Library" })).toBeInTheDocument();
+  });
+
+  it("keeps the keyboard on Accept through a refusal, and is pressed once (#9850)", async () => {
+    let refuse: (why: unknown) => void = () => undefined;
+    const asked = core([draft("triage")], {
+      skill_draft_accept: () => new Promise((_, no) => (refuse = no)),
+    });
+    const user = userEvent.setup();
+    renderStudio(AT_THE_ROOT, "drafts");
+
+    const page = await openDraft("triage", user);
+    act(() => within(page).getByRole("button", { name: "Accept triage" }).focus());
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(within(page).getByRole("button", { name: "Accept triage" })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      ),
+    );
+    const accepting = within(page).getByRole("button", { name: "Accept triage" });
+    expect(accepting).toHaveAttribute("aria-disabled", "true");
+    expect(accepting).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(asked.filter((one) => one.cmd === "skill_draft_accept")).toHaveLength(1);
+
+    act(() => refuse("the project's copy moved"));
+    expect(
+      await screen.findByRole("status", { name: /The draft was not accepted/ }),
+    ).toHaveTextContent("the project's copy moved");
+    const accept = within(page).getByRole("button", { name: "Accept triage" });
+    expect(accept).not.toHaveAttribute("aria-disabled", "true");
+    expect(accept).toHaveFocus();
   });
 
   it("lands on the Library of the chats a workspace's accepted draft reaches", async () => {

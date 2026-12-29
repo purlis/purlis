@@ -46,6 +46,17 @@ impl Stamp {
     /// The stamp of `set`'s plane skills for a chat whose harness takes in `reload` by itself.
     /// A `SKILL.md` that cannot be read is stamped as no text, so it reads as changed once it can.
     pub fn of(set: &SkillSet, reload: Reload) -> Stamp {
+        Self::of_reading(set, reload, |path| std::fs::read(path).unwrap_or_default())
+    }
+
+    /// [`Self::of`], with each `SKILL.md`'s text from `read`, which answers an empty text for one
+    /// it cannot read: for a caller stamping many chats whose sets share skills, each text read
+    /// once for all of them (#8320).
+    pub fn of_reading(
+        set: &SkillSet,
+        reload: Reload,
+        mut read: impl FnMut(&std::path::Path) -> Vec<u8>,
+    ) -> Stamp {
         if reload == Reload::Everything {
             return Stamp::default();
         }
@@ -54,9 +65,7 @@ impl Stamp {
             .map(|effective| {
                 let body = match reload {
                     Reload::Bodies | Reload::Everything => None,
-                    Reload::Nothing => {
-                        Some(std::fs::read(&effective.skill.path).unwrap_or_default())
-                    }
+                    Reload::Nothing => Some(read(&effective.skill.path)),
                 };
                 Stamped {
                     name: effective.skill.name.clone(),

@@ -24,7 +24,10 @@ import {
   type ChipNotices,
   type StandingNotice,
 } from "./ChipNotices";
-import { untilFocused, untilSettled } from "./stories.testkit";
+import { expectFocusInSight, pictureNow, untilFocused, untilSettled } from "./stories.testkit";
+import { lowDiskSays } from "./lowDisk";
+import { lowDiskChips } from "./LowDiskNotices";
+import type { DiskPressure } from "./bindings";
 import { TitleBarSwitch, type SwitchProject } from "./TitleBarSwitch";
 
 /** What `purlis workspace create` says of a workspace made with no vision. */
@@ -48,6 +51,24 @@ const OFF_MAIN = (workspace: string): Said => ({
  *  off its default branch and a layout behind (#3650). */
 type Stack = "ready" | "stacked" | "failed" | "findings";
 
+/** A low disk (#10747): 38 GB free, the only one, or, at the floor, 12 GB on one of two. */
+const LOW_DISK: Record<"low" | "almost full", DiskPressure> = {
+  low: {
+    mount: "/",
+    pressure: { kind: "on", threshold: 50e9 },
+    free_bytes: 38e9,
+    hysteresis: 5e9,
+    named: false,
+  },
+  "almost full": {
+    mount: "/Volumes/Work",
+    pressure: { kind: "floor" },
+    free_bytes: 12e9,
+    hysteresis: 5e9,
+    named: true,
+  },
+};
+
 function TheWindow({
   pins,
   hasNotice,
@@ -57,7 +78,10 @@ function TheWindow({
   stack = "ready",
   asking,
   fresh = false,
+  disk,
 }: {
+  /** The disk that holds `hasNotice`'s folders is low (#10747): its line alone on the card. */
+  disk?: keyof typeof LOW_DISK;
   /** Something on `hasNotice`'s chip the person has not seen: its "new" pip (#6004). */
   fresh?: boolean;
   /** A workspace chat 7 asks the person to remove (#3652): a ✋ on its chip. */
@@ -77,105 +101,116 @@ function TheWindow({
   /** The standing line was dismissed: the per-project record's, not the kept list's. */
   const [putAway, setPutAway] = useState(false);
   const [kept, setKept] = useState<readonly ChipNotice[]>(() => [
-    ...(dormant
-      ? [
-          {
-            id: dormantCause(hasNotice),
-            kind: "info" as const,
-            standing: {
-              workspace: hasNotice,
-              cause: dormantCause(hasNotice),
-              says: dormantSays(hasNotice),
-              fixes: [
-                { label: "Forget", onPress: () => setSaid(`Forgot the pin to ${hasNotice}`) },
-              ],
-              dismiss: () => setPutAway(true),
+    ...(disk !== undefined
+      ? lowDiskChips(
+          [
+            {
+              mount: LOW_DISK[disk].mount,
+              says: lowDiskSays(LOW_DISK[disk]),
+              workspaces: [hasNotice],
             },
-          },
-        ]
-      : [
-          ...(stack === "stacked"
-            ? [
-                {
-                  id: 3,
-                  kind: "info" as const,
-                  said: reposCloning(hasNotice, ["api", "web"], 1, 1),
-                },
-                { id: 2, kind: "warning" as const, said: OFF_MAIN(hasNotice) },
-              ]
-            : stack === "failed"
+          ],
+          () => setPutAway(true),
+        ).map((standing) => ({ id: standing.cause, kind: "warning" as const, standing }))
+      : dormant
+        ? [
+            {
+              id: dormantCause(hasNotice),
+              kind: "info" as const,
+              standing: {
+                workspace: hasNotice,
+                cause: dormantCause(hasNotice),
+                says: dormantSays(hasNotice),
+                fixes: [
+                  { label: "Forget", onPress: () => setSaid(`Forgot the pin to ${hasNotice}`) },
+                ],
+                dismiss: () => setPutAway(true),
+              },
+            },
+          ]
+        : [
+            ...(stack === "stacked"
               ? [
                   {
-                    id: 2,
+                    id: 3,
+                    kind: "info" as const,
+                    said: reposCloning(hasNotice, ["api", "web"], 1, 1),
+                  },
+                  { id: 2, kind: "warning" as const, said: OFF_MAIN(hasNotice) },
+                ]
+              : stack === "failed"
+                ? [
+                    {
+                      id: 2,
+                      kind: "warning" as const,
+                      said: reposNotCloned(
+                        hasNotice,
+                        [{ repo: "web", said: "web: clone failed — no access to acme/web." }],
+                        () => setSaid("Asked to clone web again"),
+                        1,
+                      ),
+                    },
+                  ]
+                : []),
+            {
+              id: 1,
+              kind: "info" as const,
+              said:
+                hasNotice === OUTSIDE
+                  ? {
+                      from: "story",
+                      refused: false,
+                      title: "The root's layout is up to date",
+                      words: "Its layout was read again.",
+                      workspace: OUTSIDE,
+                    }
+                  : workspaceMade(hasNotice, LINES, {
+                      onAddVision: () => setSaid("Asked for a vision"),
+                    }),
+            },
+            // A standing line follows the results, as the window appends them (#3650).
+            ...(stack === "findings"
+              ? [
+                  {
+                    id: `stale-clone:${hasNotice}/web|branch:spike/search`,
                     kind: "warning" as const,
-                    said: reposNotCloned(
-                      hasNotice,
-                      [{ repo: "web", said: "web: clone failed — no access to acme/web." }],
-                      () => setSaid("Asked to clone web again"),
-                      1,
-                    ),
+                    standing: {
+                      workspace: hasNotice,
+                      cause: `stale-clone:${hasNotice}/web|branch:spike/search`,
+                      says: (
+                        <p>
+                          <code>web</code> in {hasNotice} is on <code>spike/search</code>, not{" "}
+                          <code>main</code>. A chat that starts in this repo works on{" "}
+                          <code>spike/search</code>.
+                        </p>
+                      ),
+                      fixes: [
+                        { label: "Switch to main", onPress: () => setSaid("Asked to switch web") },
+                      ],
+                      kind: "warning" as const,
+                      label: `web in ${hasNotice}`,
+                      dismiss: () => setPutAway(true),
+                    } satisfies StandingNotice,
+                  },
+                  {
+                    id: `alert:reinit:${hasNotice}`,
+                    kind: "warning" as const,
+                    standing: {
+                      workspace: hasNotice,
+                      cause: `alert:reinit:${hasNotice}`,
+                      says: `${hasNotice} is behind the current layout. Update workspace layout brings it up to date.`,
+                      fixes: [
+                        {
+                          label: "Update workspace layout",
+                          onPress: () => setSaid("Asked to update the layout"),
+                        },
+                      ],
+                      kind: "warning" as const,
+                    } satisfies StandingNotice,
                   },
                 ]
               : []),
-          {
-            id: 1,
-            kind: "info" as const,
-            said:
-              hasNotice === OUTSIDE
-                ? {
-                    from: "story",
-                    refused: false,
-                    title: "The root's layout is up to date",
-                    words: "Its layout was read again.",
-                    workspace: OUTSIDE,
-                  }
-                : workspaceMade(hasNotice, LINES, {
-                    onAddVision: () => setSaid("Asked for a vision"),
-                  }),
-          },
-          // A standing line follows the results, as the window appends them (#3650).
-          ...(stack === "findings"
-            ? [
-                {
-                  id: `stale-clone:${hasNotice}/web|branch:spike/search`,
-                  kind: "warning" as const,
-                  standing: {
-                    workspace: hasNotice,
-                    cause: `stale-clone:${hasNotice}/web|branch:spike/search`,
-                    says: (
-                      <p>
-                        <code>web</code> in {hasNotice} is on <code>spike/search</code>, not{" "}
-                        <code>main</code>. A chat that starts in this repo works on{" "}
-                        <code>spike/search</code>.
-                      </p>
-                    ),
-                    fixes: [
-                      { label: "Switch to main", onPress: () => setSaid("Asked to switch web") },
-                    ],
-                    kind: "warning" as const,
-                    label: `web in ${hasNotice}`,
-                    dismiss: () => setPutAway(true),
-                  } satisfies StandingNotice,
-                },
-                {
-                  id: `alert:reinit:${hasNotice}`,
-                  kind: "warning" as const,
-                  standing: {
-                    workspace: hasNotice,
-                    cause: `alert:reinit:${hasNotice}`,
-                    says: `${hasNotice} is behind the current layout. Update workspace layout brings it up to date.`,
-                    fixes: [
-                      {
-                        label: "Update workspace layout",
-                        onPress: () => setSaid("Asked to update the layout"),
-                      },
-                    ],
-                    kind: "warning" as const,
-                  } satisfies StandingNotice,
-                },
-              ]
-            : []),
-        ]),
+          ]),
   ]);
   const projects = useMemo<SwitchProject[]>(
     () => [
@@ -644,6 +679,50 @@ export const FindingsOnTheChip: Story = {
     await userEvent.click(within(card).getByRole("button", { name: "Switch to main" }));
     await expect(canvas.getByText("Asked to switch web")).toBeInTheDocument();
     await untilSettled(card);
+  },
+};
+
+/**
+ * **The disk is low** (#10747, D-DISK-13): amber, with its mark and a ▲ on the chip, so never by
+ * colour alone. It offers Dismiss and nothing else: the view that would clear anything is not
+ * there yet.
+ */
+export const DiskIsLow: Story = {
+  args: { disk: "low", startOpen: false },
+  play: async ({ canvas, userEvent }) => {
+    const dot = canvas.getByRole("button", {
+      name: "Show the notice on 3rd-try, most urgent: warning",
+    });
+    await expect(dot).toHaveAttribute("data-kind", "warning");
+    dot.focus();
+    await userEvent.keyboard("{Enter}");
+    const card = await waitFor(() => cardOf() as HTMLElement);
+    await untilFocused(() => card, "the card the ▲ dot brought");
+    expectFocusInSight();
+    await expect(card).toHaveTextContent("Disk is low: 38 GB free.");
+    await expect(within(card).getAllByRole("button")).toHaveLength(1);
+    await untilSettled(card);
+    await userEvent.tab();
+    await expect(within(card).getByRole("button", { name: "Dismiss" })).toHaveFocus();
+    expectFocusInSight();
+  },
+};
+
+/** **The disk is almost full** (#10747): under the floor, on the one of two disks that is, which
+ *  is then named. Its Dismiss takes the line and the card with it. */
+export const DiskIsAlmostFull: Story = {
+  args: { disk: "almost full" },
+  play: async ({ canvas, userEvent }) => {
+    const card = await waitFor(() => cardOf() as HTMLElement);
+    await expect(card).toHaveTextContent("Disk is almost full: 12 GB free on /Volumes/Work.");
+    await untilSettled(card);
+    await pictureNow();
+    const dismiss = within(card).getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(cardOf()).toBeNull());
+    await expect(canvas.queryByRole("button", { name: /^Show the notice/ })).toBeNull();
   },
 };
 

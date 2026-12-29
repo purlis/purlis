@@ -240,3 +240,7 @@ its cursor and writes the notification itself, or shows a general line where it 
 | #9758 | the scope a client is admitted as, and its device key |
 | #9759 | a direct route |
 | #9766 | a client's queue of actions made with no connection |
+
+## Amendments
+
+Each is a file of its own, by its date, in [`0135/`](0135/).

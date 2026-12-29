@@ -12,6 +12,7 @@ use std::time::Duration;
 use purlis_session_protocol::hostlink::Pinned;
 
 use crate::dockerpool::{Docker, Image, PURLIS_RUNNER_IMAGE};
+use crate::driver::{Driver as _, Here, OnDocker};
 use crate::runners::{Pool, Refused, Set};
 
 /// What a pool is asked to be. Empty is purlis's default, as in the add pool form it replaces.
@@ -41,6 +42,8 @@ pub struct Asked {
     pub tls: Option<crate::tlsroute::Files>,
     /// **The Docker context `on` and `tls` were read from** (#6268), kept with the pool by name.
     pub docker_context: Option<String>,
+    /// **Which of purlis's two images it is of** (#9610): the runner image, unless it builds code.
+    pub kind: crate::runnerimage::Kind,
 }
 
 impl Asked {
@@ -165,7 +168,9 @@ impl Asked {
                 .transpose()?,
             chosen: Default::default(),
         };
-        Pool::new(self.name.trim(), image, set).map_err(|why| why.to_string())
+        Pool::new(self.name.trim(), image, set)
+            .map(|pool| pool.of_kind(self.kind))
+            .map_err(|why| why.to_string())
     }
 
     /// **The command that does what the button does**: only what the person changed, and only
@@ -246,6 +251,9 @@ impl Asked {
                     with("--tls-key-in", Some(format!("{vault}/{key}")));
                 }
             }
+        }
+        if self.kind == crate::runnerimage::Kind::DevLane {
+            words.push("--builds-code".to_owned());
         }
         words.join(" ")
     }
@@ -502,7 +510,8 @@ fn make(
         .marked(owned);
     let through = crate::sshroute::pool::docker_of(docker, &pool)
         .map_err(|finding| Refused::Other(super::connect_said(&finding)))?;
-    let docker = &through;
+    let here = Here::with_docker(config, docker);
+    let docker = &through.recording_pulls_in(config);
     if !asked.is_ours() {
         let problems = docker
             .contract_problems(pool.image())
@@ -511,7 +520,7 @@ fn make(
             return Ok(Created::Breaks(problems));
         }
     }
-    crate::pools::add(config, docker, &pool, desktop)?;
+    OnDocker::adding(here, pool.clone(), docker.clone()).prepare(desktop)?;
     if pool.on_another_machine() {
         // What Connect kept is the pool's now.
         super::forget_machine(config)?;

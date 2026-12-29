@@ -153,10 +153,17 @@ pub enum DispatchCommand {
     /// Cancel a task this chat dispatched: its turn is ended and it is asked for one short
     /// report of what it did, which arrives with the outcome `cancelled`. Only a task this
     /// chat dispatched can be cancelled by it, and not one the person typed in: that one is
-    /// theirs. A task that reported while its program still runs can be cancelled too.
+    /// theirs. A task that reported while its program still runs can be cancelled too. A task
+    /// of this chat's that waits on a question about running without the sandbox has no chat
+    /// yet: `--waiting <number>` cancels it by the number its row gives it, and it never starts.
     Cancel {
         /// The task's chat, by its number in `purlis dispatch list`.
-        chat: u32,
+        #[arg(required_unless_present = "waiting", conflicts_with = "waiting")]
+        chat: Option<u32>,
+        /// A task of this chat's waiting on a question about the sandbox, by the number its row
+        /// in `purlis dispatch list` gives it.
+        #[arg(long)]
+        waiting: Option<u32>,
     },
     /// Send a follow-up to a task this chat dispatched that is still working, quoted as data
     /// from this chat: `tell <chat> "<text>"`, or `tell --all "<text>"` for every task still
@@ -529,6 +536,24 @@ pub fn send(
                 "{SAYS} started '{name}'{who} (chat {chat}), {works}.{note}\n{waited}"
             ))
         }
+        // Let through, and still being started (#10245): said as that, never as started.
+        Ok(Answer::Starting {
+            chat,
+            name,
+            persona,
+        }) => {
+            let said = still_starting(chat, persona.as_deref(), &name);
+            let Some(within) = waits else {
+                return Ok(said);
+            };
+            // Its start goes on whatever the wait says, as for one that has started.
+            let waited = wait(chat, Some(within)).unwrap_or_else(|failed| {
+                failed
+                    .refused()
+                    .unwrap_or_else(|internal| internal.to_string())
+            });
+            Ok(format!("{said}\n{waited}"))
+        }
         // Held, not refused: the dispatch is accepted and waits on the person, so this is not
         // a failure and is not said as one.
         // Held because this chat runs on a pool, whatever the persona (#4148).
@@ -544,6 +569,9 @@ pub fn send(
             held_by: None,
         }) => Ok(held_for_the_person(from.as_deref(), &to, &name)),
         Ok(Answer::HeldToMove { runs_on, .. }) => Ok(held_to_move(&runs_on, &name)),
+        // Held, not refused: the person is asked whether this chat's tasks run without the
+        // sandbox, as it does (#7612).
+        Ok(Answer::HeldForTheSandbox { to }) => Ok(held_for_the_sandbox(&to, &name)),
         // Not held: the person is already being asked about this pair for another task, and
         // this one was dropped. Nothing of it will start, so it is a refusal.
         Ok(Answer::NeedsGrant {
@@ -570,7 +598,7 @@ pub fn send(
             | Answer::Recorded { .. }
             | Answer::Written { .. }
             | Answer::Said { .. }
-            | Answer::Alive {}
+            | Answer::Alive { .. }
             | Answer::Drafted { .. }
             | Answer::Vaults { .. }
             | Answer::Keys { .. }
@@ -580,6 +608,7 @@ pub fn send(
             | Answer::Prerequisites { .. }
             | Answer::PoolStatus(_)
             | Answer::PoolStandings(_)
+            | Answer::EndedForMemory { .. }
             | Answer::Pointed { .. }
             | Answer::Task(_),
         ) => Err(no_answer(&name, cuts_a_worktree, tries)),
@@ -599,7 +628,9 @@ pub(crate) fn may_cut_a_worktree(
 ) -> bool {
     use purlis_core::dispatchplace::{Where, asked, isolates};
     match asked(place) {
-        Ok(Some(Where::Worktree(_) | Where::WorktreeThere { .. })) => true,
+        Ok(Some(Where::Worktree(_) | Where::WorktreeThere { .. } | Where::WorktreeOn { .. })) => {
+            true
+        }
         Ok(None) => persona.is_some_and(|persona| isolates(root, persona)),
         Ok(Some(Where::Here | Where::Workspace(_))) | Err(_) => false,
     }
@@ -686,6 +717,23 @@ fn held_to_move(runs_on: &str, task: &str) -> String {
     )
 }
 
+/// What a chat is told where its task waits for the person's answer on whether this chat's tasks
+/// of `to` run without the sandbox, as it does (#7612 part 2).
+fn held_for_the_sandbox(to: &str, task: &str) -> String {
+    let one = purlis_core::personas::one_line;
+    format!(
+        "{SAYS} held for the person. This chat runs without the sandbox, so the person is asked \
+         once, on this chat's pane and in the Inbox, whether its '{}' tasks run without the \
+         sandbox too. Nothing has started. '{}' starts once they answer, without the sandbox or \
+         in it, or in the sandbox if nobody has answered within {} minutes, and its report \
+         reaches this chat as context on a later turn. Carry on with other work, and do not \
+         dispatch it again.",
+        one(to),
+        one(task),
+        purlis_core::sandbox::passon::WAITS_FOR.as_secs() / 60
+    )
+}
+
 /// What a chat on pool `pool` is told where its task waits for the person's Approve (#4148).
 fn held_on_a_pool(pool: &str, task: &str) -> String {
     let one = purlis_core::personas::one_line;
@@ -696,6 +744,20 @@ fn held_on_a_pool(pool: &str, task: &str) -> String {
          they refuse it, this chat is told on its next turn. Carry on with other work, and do \
          not dispatch it again.",
         one(pool),
+        one(task)
+    )
+}
+
+/// What a chat is told where its task was let through and its start takes longer than this command
+/// waits (#10245): its number, that it has not started yet, and that the rest is told to it.
+fn still_starting(chat: u32, persona: Option<&str>, task: &str) -> String {
+    let one = purlis_core::personas::one_line;
+    let who = persona.map_or_else(String::new, |persona| format!(" as {}", one(persona)));
+    format!(
+        "{SAYS} '{}'{who} is being started (chat {chat}), and has not started yet. This chat is \
+         told each stage, and then that it started or why it did not, as context on later turns; \
+         `purlis dispatch list` says where it has got to. Its report reaches this chat as any \
+         task's does. Carry on with other work, and do not dispatch it again.",
         one(task)
     )
 }
@@ -882,7 +944,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::Recorded { .. }
             | Answer::Written { .. }
             | Answer::Said { .. }
-            | Answer::Alive {}
+            | Answer::Alive { .. }
             | Answer::Drafted { .. }
             | Answer::Vaults { .. }
             | Answer::Keys { .. }
@@ -892,10 +954,13 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::Prerequisites { .. }
             | Answer::PoolStatus(_)
             | Answer::PoolStandings(_)
+            | Answer::EndedForMemory { .. }
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
+            | Answer::Starting { .. }
             | Answer::NeedsGrant { .. }
             | Answer::HeldToMove { .. }
+            | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
             | Answer::Task(_)
             | Answer::Browsed { .. }
@@ -956,7 +1021,12 @@ pub fn run(command: &DispatchCommand) -> ExitCode {
         DispatchCommand::List => said(list()),
         DispatchCommand::Read { chat } => said(read(*chat)),
         DispatchCommand::Close { chat } => said(close(*chat)),
-        DispatchCommand::Cancel { chat } => said(cancel(*chat)),
+        DispatchCommand::Cancel { chat, waiting } => said(match (chat, waiting) {
+            (_, Some(waiting)) => cancel_waiting(*waiting),
+            (Some(chat), None) => cancel(*chat),
+            // Clap requires one of the two.
+            (None, None) => Err(not_asked_for("cancel")),
+        }),
         DispatchCommand::Tell { all, words } => said(tell_words(*all, words)),
         DispatchCommand::Answer { chat, text } => said(answer(Via::Command, *chat, text)),
         DispatchCommand::PassOn { chat, note } => said(pass_on(*chat, note.as_deref())),
@@ -1122,6 +1192,7 @@ struct SentTo {
     name: String,
     instruction: Option<u32>,
     not_woken: Option<String>,
+    not_handed: Option<String>,
 }
 
 /// The app's answer to a message it delivered.
@@ -1131,11 +1202,13 @@ fn sent_to(answered: Answered) -> Result<SentTo, CliError> {
             to,
             instruction,
             not_woken,
+            not_handed,
             ..
         } => Ok(SentTo {
             name: purlis_core::personas::one_line(&to),
             instruction,
             not_woken,
+            not_handed,
         }),
         _ => Err(not_asked_for("message")),
     }
@@ -1190,11 +1263,34 @@ pub fn tell(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         text: text.clone(),
     };
     let answered = match sent(via, What::Tell { to, text }, queued)? {
+        Fate::Answered(Answered::WaitsForRoom {
+            name,
+            instruction,
+            why,
+            ..
+        }) => {
+            return Ok(waits_for_room(to, &name, instruction, &why));
+        }
         Fate::Answered(answered) => answered,
         Fate::Queued => return Ok(queued_said(&format!("follow-up to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("follow-up to chat {to}"))),
     };
     Ok(told_text(to, sent_to(answered)?))
+}
+
+/// What a tell to sleeping task `to`, called `name`, says where a task limit leaves no room to
+/// wake it (#10646), for `why`.
+fn waits_for_room(to: u32, name: &str, instruction: Option<u32>, why: &str) -> String {
+    let number = instruction
+        .map(|number| format!(" {}", acknowledged_by(number)))
+        .unwrap_or_default();
+    format!(
+        "{SAYS} follow-up queued for '{}' (chat {to}), quoted as data from this chat. The task \
+         sleeps while it waits on its request, and a task limit leaves no room to wake it: {why}. \
+         purlis sends it, in order, once there is room, and tells this chat when it goes out. Do \
+         not send it again.{number}",
+        purlis_core::personas::one_line(name)
+    )
 }
 
 /// What a tell to chat `to` says it became of it, from the app's answer.
@@ -1203,6 +1299,7 @@ fn told_text(to: u32, sent: SentTo) -> String {
         name,
         instruction,
         not_woken,
+        not_handed,
     } = sent;
     let number = instruction
         .map(|number| format!(" {}", acknowledged_by(number)))
@@ -1213,6 +1310,13 @@ fn told_text(to: u32, sent: SentTo) -> String {
              hibernated, and the last wake purlis tried was refused ({}); purlis tries again for \
              this tell. If `purlis dispatch wait {to}` still answers hibernated, it reads the \
              message at its next wake: the person's Resume on its tab, or a later tell.{number}",
+            why.trim_end_matches('.')
+        );
+    }
+    if let Some(why) = not_handed {
+        return format!(
+            "{SAYS} follow-up kept for '{name}' (chat {to}), quoted as data from this chat, and \
+             purlis can't say the task will be handed its text: {}.{number}",
             why.trim_end_matches('.')
         );
     }
@@ -1245,7 +1349,7 @@ pub fn tell_all(via: Via, text: &str) -> Result<String, CliError> {
                 "'{}' (chat {}) {}",
                 purlis_core::personas::one_line(&to.name),
                 to.chat,
-                to.state.say()
+                to.say()
             )
         })
         .collect();
@@ -1269,10 +1373,22 @@ pub fn answer(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         Fate::Queued => return Ok(queued_said(&format!("answer to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("answer to chat {to}"))),
     };
-    let SentTo { name, .. } = sent_to(answered)?;
-    Ok(format!(
-        "{SAYS} answer sent to '{name}' (chat {to}), which carries on with it."
-    ))
+    Ok(answered_text(to, sent_to(answered)?))
+}
+
+/// What an answer to chat `to` says it became of it, from the app's answer.
+fn answered_text(to: u32, sent: SentTo) -> String {
+    let SentTo {
+        name, not_handed, ..
+    } = sent;
+    match not_handed {
+        Some(why) => format!(
+            "{SAYS} answer kept for '{name}' (chat {to}), and purlis can't say the task will be \
+             handed its text: {}.",
+            why.trim_end_matches('.')
+        ),
+        None => format!("{SAYS} answer sent to '{name}' (chat {to}), which carries on with it."),
+    }
 }
 
 /// `purlis dispatch pass-on <chat>`: a question a task asked this chat goes on to the person,
@@ -1553,9 +1669,13 @@ fn answer_waited_for(
 }
 
 /// How long a turn's hook waits on the app for what the person said, for each of the ask and
-/// the answer: it holds the turn, so an app that is slow costs the turn nothing, and what the
-/// person said is handed to the next one.
+/// the answer, inside what its asks have together ([`crate::hookwait`]): it holds the turn, so an
+/// app that is slow costs the turn nothing, and what the person said is handed to the next one.
 const A_HOOK_WAITS: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// The longest [`FromThePerson::handed_over`] holds a turn's hook, which has printed by then.
+pub(crate) const AN_ACKNOWLEDGEMENT_TAKES_AT_MOST: std::time::Duration =
+    std::time::Duration::from_millis(500);
 
 /// What the person said to this chat, as its turn is told it, and the means of saying the
 /// turn has it ([`from_the_person`]).
@@ -1581,7 +1701,9 @@ impl FromThePerson {
                 numbers: self.numbers,
             },
         }));
-        let _ = self.asking.ask(&has, A_HOOK_WAITS / 3);
+        let _ = crate::hookwait::bounded(AN_ACKNOWLEDGEMENT_TAKES_AT_MOST, move || {
+            let _ = self.asking.ask(&has, AN_ACKNOWLEDGEMENT_TAKES_AT_MOST / 2);
+        });
     }
 }
 
@@ -1596,6 +1718,13 @@ impl FromThePerson {
 /// **Reading is not having.** The app keeps each one until the turn says it has it
 /// ([`FromThePerson::handed_over`]), which the hook does after it has printed.
 pub fn from_the_person() -> Option<FromThePerson> {
+    crate::hookwait::asked(what_the_person_said)
+        .answer()
+        .flatten()
+}
+
+/// The ask [`from_the_person`] makes.
+fn what_the_person_said() -> Option<FromThePerson> {
     let (mut asking, chat) = the_app()?;
     let asked = Ask::Task(Box::new(Asked {
         chat,
@@ -1620,6 +1749,13 @@ pub fn from_the_person() -> Option<FromThePerson> {
 /// 0084 §8): asked of the app, which holds the event log. `None` for none, outside a chat the
 /// app started, and where the app does not answer.
 pub fn human_edits() -> Option<String> {
+    crate::hookwait::asked(what_the_operator_edited)
+        .answer()
+        .flatten()
+}
+
+/// The ask [`human_edits`] makes.
+fn what_the_operator_edited() -> Option<String> {
     let (mut asking, chat) = the_app()?;
     let asked = Ask::Task(Box::new(Asked {
         chat,
@@ -1662,16 +1798,37 @@ impl Reports {
     }
 }
 
+/// The longest one take ([`taken_by_the_app`]) holds a hook, which has printed by then.
+pub(crate) const A_TAKE_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Says `what`, a take, to the app that started this chat: whether the taking is the app's.
 /// `false` where no app can be reached or it refuses, and the caller's to do. An app that
-/// answers late carries it out all the same, and one that never does leaves the files, which
-/// the next turn is handed again.
+/// answers while the hook still runs carries it out all the same, and one that is full or never
+/// answers leaves the files, which the next turn is handed again.
+///
+/// **Said however long the hook's asks took** (#10297), on a time of its own beside what they
+/// share ([`crate::hookwait`]): only the app starts a question's clock and forgets what it was to
+/// tell the chat, so a hook that took the files itself would leave a task waiting for ever.
 fn taken_by_the_app(what: What) -> bool {
-    let Some((mut asking, chat)) = the_app() else {
-        return false;
-    };
-    let said = asking.ask(&Ask::Task(Box::new(Asked { chat, what })), A_HOOK_WAITS);
-    !matches!(said, Ok(Answer::No { .. }))
+    let said = crate::hookwait::bounded(A_TAKE_TAKES_AT_MOST, move || {
+        let (mut asking, chat) = the_app()?;
+        Some(asking.ask(
+            &Ask::Task(Box::new(Asked { chat, what })),
+            A_TAKE_TAKES_AT_MOST / 2,
+        ))
+    });
+    is_the_app_s(said.as_ref().map(Option::as_ref))
+}
+
+/// Whether a take is the app's, by what came of saying it: `None` for one still being said, and
+/// `Some(None)` where there is no app to say it to.
+fn is_the_app_s(said: Option<Option<&std::io::Result<Answer>>>) -> bool {
+    match said {
+        Some(None) => false,
+        // Full, so it read nothing: still the app's to take, on the next turn.
+        Some(Some(Ok(Answer::No { why }))) => purlis_core::hookwire::turned_away(why),
+        Some(Some(Ok(_) | Err(_))) | None => true,
+    }
 }
 
 /// **The reports waiting for `whose` that this turn is handed**, read and left where they are
@@ -1693,14 +1850,13 @@ pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) 
         return Reports::default();
     };
     let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
-    let by_the_app = the_app().and_then(|(mut asking, chat)| {
-        let asked = Ask::Task(Box::new(Asked {
-            chat,
-            what: What::OwnHandbacks {
-                folder: folder.clone(),
-                names: names.clone(),
-            },
-        }));
+    let what = What::OwnHandbacks {
+        folder: folder.clone(),
+        names: names.clone(),
+    };
+    let by_the_app = crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        let asked = Ask::Task(Box::new(Asked { chat, what }));
         match asking.ask(&asked, A_HOOK_WAITS) {
             Ok(Answer::Task(answered)) => match *answered {
                 Answered::Took { taken } => Some(taken),
@@ -1708,7 +1864,9 @@ pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) 
             },
             _ => None,
         }
-    });
+    })
+    .answer()
+    .flatten();
     let judged = match by_the_app {
         Some(judged) => judged,
         None if purlis_core::sandbox::writes_are_sandboxed() => return Reports::default(),
@@ -1753,16 +1911,65 @@ impl Messages {
 ///
 /// Inside the chat's sandbox, where no app can be reached, nothing is handed and they wait for a
 /// turn the app answers, as the reports do (#7178).
+///
+/// **Where none waits on this disk, the app is asked for them** (#9718): it leaves them on its
+/// own machine, and a chat on a pool's runner works in that runner's copy of the project, where
+/// nothing is left. It hands them over with nothing taken, so an answer that comes too late
+/// loses none.
 pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
-    if purlis_core::sandbox::writes_are_sandboxed() && the_app().is_none() {
+    let an_app_is_there = || {
+        crate::hookwait::asked(|| the_app().is_some())
+            .answer()
+            .unwrap_or(false)
+    };
+    if purlis_core::sandbox::writes_are_sandboxed() && !an_app_is_there() {
         return Messages {
             said: Vec::new(),
             chat,
             names: Vec::new(),
         };
     }
-    let (names, said) = dispatchtalk::waiting(root, chat).into_iter().unzip();
+    let by_the_app = || {
+        crate::hookwait::asked(the_app_s_messages)
+            .answer()
+            .flatten()
+    };
+    let (names, said) = here_or_at_the_app(root, chat, by_the_app)
+        .into_iter()
+        .unzip();
     Messages { said, chat, names }
+}
+
+/// Messages waiting for a chat, each with its file's name.
+type Named = Vec<(String, dispatchtalk::Message)>;
+
+/// The messages waiting for chat `chat` on this disk; where there are none, `by_the_app`'s.
+fn here_or_at_the_app(
+    root: &std::path::Path,
+    chat: u32,
+    by_the_app: impl FnOnce() -> Option<Named>,
+) -> Named {
+    let here = dispatchtalk::waiting(root, chat);
+    if here.is_empty() {
+        return by_the_app().unwrap_or_default();
+    }
+    here
+}
+
+/// The ask [`messages`] makes where nothing waits on its own disk.
+fn the_app_s_messages() -> Option<Named> {
+    let (mut asking, chat) = the_app()?;
+    let asked = Ask::Task(Box::new(Asked {
+        chat,
+        what: What::Messages,
+    }));
+    match asking.ask(&asked, A_HOOK_WAITS) {
+        Ok(Answer::Task(answered)) => match *answered {
+            Answered::Messages { waiting } => Some(waiting),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// **What this chat's router points `prompt` at** (SK-15c): asked of the app that started the
@@ -1770,16 +1977,18 @@ pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
 /// nothing in time, or the router points at nothing.
 pub fn pointed(prompt: &str) -> Option<String> {
     use purlis_core::hookwire::PromptAsk;
-    let (mut asking, chat) = the_app()?;
     // Cut here, so no more of it crosses to the app than the router is handed.
-    let asked = Ask::Prompt(Box::new(PromptAsk {
-        chat,
-        prompt: purlis_core::extension::studio::prompt_handed(prompt).to_owned(),
-    }));
-    match asking.ask(&asked, A_ROUTER_IS_ANSWERED_WITHIN) {
-        Ok(Answer::Pointed { pointer }) => pointer,
-        _ => None,
-    }
+    let prompt = purlis_core::extension::studio::prompt_handed(prompt).to_owned();
+    crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        let asked = Ask::Prompt(Box::new(PromptAsk { chat, prompt }));
+        match asking.ask(&asked, A_ROUTER_IS_ANSWERED_WITHIN) {
+            Ok(Answer::Pointed { pointer }) => pointer,
+            _ => None,
+        }
+    })
+    .answer()
+    .flatten()
 }
 
 /// How long a prompt hook waits for the app's answer about its router: the router's own 100 ms
@@ -1827,7 +2036,7 @@ fn asked(what: What, within: std::time::Duration) -> Result<Answered, String> {
     // What changes something, as the sentence for a later try's refusal names it.
     let changes = match what {
         What::Close { .. } => Some("close"),
-        What::Cancel { .. } => Some("cancel"),
+        What::Cancel { .. } | What::CancelWaiting { .. } => Some("cancel"),
         What::PassOn { .. } => Some("pass-on"),
         _ => None,
     };
@@ -1872,6 +2081,7 @@ fn may_ask_twice(what: &What) -> bool {
             | What::Read { .. }
             | What::Close { .. }
             | What::Cancel { .. }
+            | What::CancelWaiting { .. }
             | What::PassOn { .. }
     ) || matches!(what, What::Wait { within_secs: 0, .. })
 }
@@ -2216,9 +2426,10 @@ pub fn list() -> Result<String, CliError> {
 /// `purlis dispatch close <chat>`: closes finished task `of` (#1981 D-4).
 pub fn close(of: u32) -> Result<String, CliError> {
     match asked(What::Close { of }, crate::handoff::A_TICKET_TAKES_AT_MOST)? {
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, left } => Ok(format!(
             "{SAYS} closed '{name}' (chat {of}). Its report stays on its dispatch record; the \
-             Dispatches tab shows it."
+             Dispatches tab shows it.{}",
+            left.map(|left| format!(" {left}")).unwrap_or_default()
         )),
         _ => Err(not_asked_for("close")),
     }
@@ -2266,10 +2477,27 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
         )),
         // **Its chat never started** (#8371): the app ended its dispatch, and there is no
         // turn to end and no report to come.
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, .. } => Ok(format!(
             "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
              dispatch as one that did not start. No report comes from it. A branch folder cut \
              for it can be removed now.",
+            purlis_core::personas::one_line(&name)
+        )),
+        _ => Err(not_asked_for("cancel")),
+    }
+}
+
+/// `purlis dispatch cancel --waiting <number>` (#9940): cancels this chat's own task waiting on
+/// a question about the sandbox, by its number there. It never starts.
+pub fn cancel_waiting(waiting: u32) -> Result<String, CliError> {
+    match asked(
+        What::CancelWaiting { waiting },
+        crate::handoff::A_TICKET_TAKES_AT_MOST,
+    )? {
+        Answered::CancelledWaiting { waiting, name } => Ok(format!(
+            "{SAYS} cancelled '{}' (waiting as number {waiting}): it waited on the person's \
+             answer about the sandbox and never started, so it never will. No report comes \
+             from it.",
             purlis_core::personas::one_line(&name)
         )),
         _ => Err(not_asked_for("cancel")),

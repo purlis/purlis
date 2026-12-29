@@ -217,7 +217,7 @@ fn through(
     };
     // A forward that keeps failing is tried at most once a wait, and looked at again at most
     // once in [`FINDING_KEPT_FOR`]: each look meets the machine several times.
-    let kept = failing(pool, &remote.pin);
+    let kept = failing(pool, remote);
     if let Some(Ask::Answer(finding)) = kept.as_ref().map(|kept| kept.ask(Instant::now())) {
         return Err(finding);
     }
@@ -243,7 +243,7 @@ fn through(
             let finding = failed.finding.clone();
             // Try now was pressed while this try ran: its failure is not remembered.
             if keeps == Keeps::Failing && !cleared_since(pool, began) {
-                note_failing(pool, &remote.pin, failed);
+                note_failing(pool, remote, failed);
             }
             return Err(finding);
         }
@@ -293,7 +293,7 @@ fn through(
                 Some(kept) => kept.failed_again(now, Some(finding.clone())),
                 None => Failing::first(finding.clone(), now),
             };
-            note_failing(pool, &remote.pin, failed);
+            note_failing(pool, remote, failed);
         }
         return Err(finding);
     }
@@ -500,27 +500,27 @@ fn forget_checked(pool: &str) {
         .remove(pool);
 }
 
-/// Each pool's failing forward, by the pin it was tried with, in this process.
-type FailingByPool = std::collections::BTreeMap<String, (crate::sshroute::Pin, Failing)>;
+/// Each pool's failing forward, by the machine and pin it was tried with, in this process.
+type FailingByPool = std::collections::BTreeMap<String, (Remote, Failing)>;
 static FAILING: std::sync::Mutex<FailingByPool> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// Pool `pool`'s failing forward, where it was tried with `pin`: a pin changed since is tried at
-/// once.
-fn failing(pool: &str, pin: &crate::sshroute::Pin) -> Option<Failing> {
+/// Pool `pool`'s failing forward, where it was tried at `remote`: an address (#10265) or a pin
+/// changed since is tried at once.
+fn failing(pool: &str, remote: &Remote) -> Option<Failing> {
     FAILING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(pool)
-        .filter(|(tried, _)| tried == pin)
+        .filter(|(tried, _)| tried == remote)
         .map(|(_, failed)| failed.clone())
 }
 
-fn note_failing(pool: &str, pin: &crate::sshroute::Pin, failed: Failing) {
+fn note_failing(pool: &str, remote: &Remote, failed: Failing) {
     FAILING
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(pool.to_owned(), (pin.clone(), failed));
+        .insert(pool.to_owned(), (remote.clone(), failed));
 }
 
 fn forget_failing(pool: &str) {
@@ -568,8 +568,8 @@ fn forget_cleared(pool: &str) {
         .remove(pool);
 }
 
-/// **Pool `pool` is gone from this machine** (removed or forgotten): what this process kept of
-/// it, its failing forward, its checked engine and its Try now mark, goes with it.
+/// **Pool `pool` is gone from this machine** (removed or forgotten), or gone from where it was
+/// reached (#10265): what this process kept of it, its failing forward, its checked engine and its Try now mark, goes with it.
 pub fn pool_gone(pool: &str) {
     forget_failing(pool);
     forget_checked(pool);

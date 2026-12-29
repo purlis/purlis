@@ -103,6 +103,8 @@ pub enum Admitted {
     FleetMcp,
     /// `charter inbox` and approvals from a shell.
     Approval,
+    /// A paired phone, by the keys in its record (#9758, ADR 0136).
+    Phone,
     /// The editor's charter extension.
     Editor,
     /// A chat: its hook socket, or a level-3 agent's stdio.
@@ -115,6 +117,7 @@ pub enum Admitted {
 pub enum HumanScope {
     LocalUi,
     Approval,
+    Phone,
 }
 
 /// Who sends an answer: the operator, through a connection the host admitted as a human
@@ -125,11 +128,13 @@ pub struct Answerer(HumanScope);
 
 impl Answerer {
     /// The answerer a connection admitted as `scope` is, or `None` for a scope that never
-    /// answers: a chat, and every client scope but the window and `charter inbox`.
+    /// answers: a chat, and every client scope but the window, `charter inbox` and a paired
+    /// phone.
     pub fn admitted(scope: Admitted) -> Option<Self> {
         match scope {
             Admitted::LocalUi => Some(Self(HumanScope::LocalUi)),
             Admitted::Approval => Some(Self(HumanScope::Approval)),
+            Admitted::Phone => Some(Self(HumanScope::Phone)),
             Admitted::Terminal | Admitted::FleetMcp | Admitted::Editor | Admitted::Chat => None,
         }
     }
@@ -218,11 +223,21 @@ pub struct Asks {
 struct Held {
     /// Waiting, in the order they were raised.
     open: Vec<Open>,
-    /// Closed, the chat that raised each, and why: what a late answer is refused with.
-    closed: HashMap<AskId, (String, Refused)>,
+    /// Closed: what a late answer is refused with.
+    closed: HashMap<AskId, Closed>,
     closed_order: VecDeque<AskId>,
     /// How long each applied answer took, for the median (QA-16's bar for HP-5).
     waits: VecDeque<Duration>,
+}
+
+/// An ask no longer open.
+#[derive(Debug)]
+struct Closed {
+    /// The chat that raised it.
+    chat: String,
+    why: Refused,
+    /// Who answered it, where somebody did.
+    by: Option<Answerer>,
 }
 
 #[derive(Debug)]
@@ -260,12 +275,21 @@ impl Open {
 
 impl Held {
     fn close(&mut self, id: AskId, chat: String, why: Refused) {
-        self.closed.insert(id.clone(), (chat, why));
+        let by = None;
+        self.closed.insert(id.clone(), Closed { chat, why, by });
         self.closed_order.push_back(id);
         while self.closed_order.len() > REMEMBERED {
             if let Some(old) = self.closed_order.pop_front() {
                 self.closed.remove(&old);
             }
+        }
+    }
+
+    /// Closed ask `id` was answered, by `by`.
+    fn answered(&mut self, id: &AskId, by: Answerer) {
+        if let Some(closed) = self.closed.get_mut(id) {
+            closed.why = Refused::AnsweredElsewhere;
+            closed.by = Some(by);
         }
     }
 
@@ -334,15 +358,14 @@ impl Asks {
     ) -> Result<Applied, Refused> {
         let mut held = self.held();
         let Some(open) = held.open.iter().find(|open| open.raised.id == *id) else {
-            let closed = held.closed.get(id).filter(|(of, _)| of == chat);
-            return Err(closed.map_or(Refused::Unknown, |(_, why)| why.clone()));
+            let closed = held.closed.get(id).filter(|closed| closed.chat == chat);
+            return Err(closed.map_or(Refused::Unknown, |closed| closed.why.clone()));
         };
         if open.raised.chat != chat {
             return Err(Refused::Unknown);
         }
+        // It stays until it expires, so what expires it still has the ask whole (#6007).
         if open.past_deadline(now) {
-            held.take(id);
-            held.close(id.clone(), chat.to_owned(), Refused::TimedOut);
             return Err(Refused::TimedOut);
         }
         let ask = &open.raised.ask;
@@ -368,6 +391,7 @@ impl Asks {
         }
         let open = held.take(id).expect("found above, under the same lock");
         held.close(id.clone(), chat.to_owned(), Refused::AnsweredElsewhere);
+        held.answered(id, by);
         let waited = now.saturating_duration_since(open.at);
         held.waits.push_back(waited);
         if held.waits.len() > REMEMBERED {
@@ -381,6 +405,18 @@ impl Asks {
             by,
             waited,
         })
+    }
+
+    /// Ask `id`, which timed out here, was answered since, by `by` (#6007): an answer after it is
+    /// refused as any second one is.
+    pub(super) fn answered_late(&self, id: &AskId, by: Answerer) {
+        self.held().answered(id, by);
+    }
+
+    /// Who answered ask `id` of chat `chat`, where somebody did.
+    pub fn answered_by(&self, chat: &str, id: &AskId) -> Option<Answerer> {
+        let held = self.held();
+        held.closed.get(id).filter(|one| one.chat == chat)?.by
     }
 
     /// Withdraws ask `id`: its turn moved on, its hook went away, or its chat was stopped.
@@ -453,6 +489,15 @@ impl Asks {
             .map(|open| open.raised.chat.clone())
     }
 
+    /// Every ask not yet closed, oldest first, its deadline passed or not.
+    pub fn open(&self) -> Vec<AskId> {
+        self.held()
+            .open
+            .iter()
+            .map(|open| open.raised.id.clone())
+            .collect()
+    }
+
     /// Every ask still waiting at `now`, oldest first.
     pub fn pending(&self, now: Instant) -> Vec<Raised> {
         self.held()
@@ -497,17 +542,20 @@ fn lasts(option: &super::model::Choice) -> bool {
 }
 
 /// Whether `by` may answer `ask`: any human scope, but only the window for an ask that elicits
-/// a secret, whose value goes through a dialog the app owns (ADR 0080 §2).
+/// a secret, whose value goes through a dialog the app owns (ADR 0080 §2). A paired phone may
+/// deny one: [`may_choose`] refuses it the rest (ADR 0136 §6).
 fn may_answer(ask: &Ask, by: Answerer) -> bool {
-    !ask.elicits_secret || by.scope() == HumanScope::LocalUi
+    !ask.elicits_secret || matches!(by.scope(), HumanScope::LocalUi | HumanScope::Phone)
 }
 
 /// Whether `by` may give `chosen` to `ask`: an Allow on an edit, and an answer to a chat's
 /// question, only from the window, which offers each on what it drew whole (#1146, #1703); no
-/// other client draws it. A deny or a cancel, which lets nothing run, from any human scope.
+/// other client draws it. An Allow of an ask that elicits a secret, only from the window too. A
+/// deny or a cancel, which lets nothing run, from any human scope.
 fn may_choose(ask: &Ask, chosen: &Choice, by: Answerer) -> bool {
     chosen.kind != ChoiceKind::Allow
-        || !matches!(ask.action, Action::Edit { .. } | Action::Question { .. })
+        || !(ask.elicits_secret
+            || matches!(ask.action, Action::Edit { .. } | Action::Question { .. }))
         || by.scope() == HumanScope::LocalUi
 }
 

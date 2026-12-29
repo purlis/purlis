@@ -28,7 +28,9 @@
 //!   handling of those signals depends on.
 //!
 //! **What that leaves:** a `purlis` command's own deadline still ends git alone, so what
-//! that git started can outlive it there.
+//! that git started can outlive it there. **Not a git that reads with a token that may be taken
+//! back** (`super::OnLoan`, a native SSH host's, whose host is that command): it leads a group of
+//! its own there too ([`lead_always`]).
 //!
 //! # A new group and the terminal
 //!
@@ -80,6 +82,11 @@ pub(crate) fn lead(command: &mut Command) {
     lead_if(command, leads());
 }
 
+/// [`lead`], whatever this process does with the rest: [`stop`] ends all that one started.
+pub(crate) fn lead_always(command: &mut Command) {
+    lead_if(command, true);
+}
+
 fn lead_if(command: &mut Command, leads: bool) {
     #[cfg(unix)]
     if leads {
@@ -115,7 +122,20 @@ const STOP_GRACE: Duration = Duration::from_secs(2);
 /// the wait for the leader looks without reaping, and the leader is reaped last. An id of 0
 /// or 1 is never signalled: those are this process's own group and every process there is.
 pub(crate) fn stop(child: &mut Child) {
-    let _ = end(child, leads(), STOP_GRACE);
+    let leads = leads() || leads_itself(child);
+    let _ = end(child, leads, STOP_GRACE);
+}
+
+/// Whether `child`, not yet waited for, was started as a leader ([`lead_always`]).
+#[cfg(unix)]
+fn leads_itself(child: &Child) -> bool {
+    let its = rustix::process::Pid::from_child(child);
+    rustix::process::getpgid(Some(its)) == Ok(its)
+}
+
+#[cfg(not(unix))]
+fn leads_itself(_child: &Child) -> bool {
+    false
 }
 
 /// Who a signal is for.
@@ -276,6 +296,18 @@ mod tests {
             stand_in::is_gone(background, SOON),
             "what the child started was left running"
         );
+    }
+
+    /// So a git told to lead in a `purlis` command is ended whole, and no other there is.
+    #[test]
+    fn a_child_is_seen_to_lead_a_group_only_where_it_was_started_to() {
+        for leads in [true, false] {
+            let mut child = started("exec sleep 30", leads);
+
+            assert_eq!(leads_itself(&child), leads);
+
+            let _ = end(&mut child, leads, SOON);
+        }
     }
 
     #[test]

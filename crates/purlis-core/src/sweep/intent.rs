@@ -1016,16 +1016,16 @@ impl Records for StateRecords {
         }
     }
 
-    /// The Removed line, in the workspace its mark's `marked` names (B-3): a mark that cannot
-    /// be read writes none.
+    /// The Removed line, in the workspace its mark's `marked` or `clearing` names (B-3): a mark
+    /// that cannot be read writes none.
     fn removed(&self, line: &RemovedLine) -> io::Result<()> {
         let ws = match self.read(line.id)? {
-            Some(MarkFile::Lines(lines)) => match lines.first().map(|l| &l.step) {
-                Some(Step::Marked(marked)) => marked.ws.clone(),
-                _ => {
+            Some(MarkFile::Lines(lines)) => match folder_of(&lines) {
+                Some(folder) => folder.ws,
+                None => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("the mark {} begins with no marked line", line.id),
+                        format!("the mark {} names no folder", line.id),
                     ));
                 }
             },
