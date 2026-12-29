@@ -924,6 +924,11 @@ impl Requests for GitHub {
             conflicts: record["state"] != "closed"
                 && (record["mergeable_state"] == "dirty"
                     || record["mergeable"] == Value::Bool(false)),
+            from: super::pr::HeadBranch::of(
+                repo["id"].as_u64(),
+                record["head"]["repo"]["id"].as_u64(),
+                record["head"]["ref"].as_str(),
+            ),
         })
     }
 
