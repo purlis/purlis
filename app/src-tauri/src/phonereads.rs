@@ -663,14 +663,28 @@ fn conversation(held: &Held, chat: u32, run: &str, page: Option<PhonePage>) -> P
     };
     PhoneRead::Conversation {
         cursor: Some(crate::phonefollows::cursor_told(&read.cursor)),
-        entries: read.entries.into_iter().map(entry).collect(),
+        entries: read
+            .entries
+            .into_iter()
+            .map(|one| entry(one, &|task, name| task_named(held.chats(), task, name)))
+            .collect(),
         earlier: read.earlier,
         from_start: began_here && read.from_start,
     }
 }
 
-/// One entry of a turn record, already masked, as the session protocol says it.
-pub(crate) fn entry(entry: turns::Entry) -> PhoneEntry {
+/// The name a phone is shown of the task `task`, kept as `name`: a mask for one that may repeat a value
+/// that is not masked, as in a list.
+pub(crate) fn task_named(chats: &crate::chats::Chats, task: u32, name: String) -> String {
+    if chats.may_repeat_one_not_masked(task) {
+        return forphone::MASK.to_owned();
+    }
+    name
+}
+
+/// One entry of a turn record, already masked, as the session protocol says it. `task_named` says what
+/// a task is named, from its number and the name kept.
+pub(crate) fn entry(entry: turns::Entry, task_named: &dyn Fn(u32, String) -> String) -> PhoneEntry {
     PhoneEntry {
         id: entry.id,
         at: entry.at / 1000,
@@ -703,7 +717,7 @@ pub(crate) fn entry(entry: turns::Entry) -> PhoneEntry {
             },
             turns::Kind::Task { chat, name, ended } => PhoneEntryKind::Task {
                 chat,
-                name,
+                name: task_named(chat, name),
                 ended: ended.map(|ended| PhoneTaskEnded {
                     outcome: ended.outcome,
                     says: ended.says,
@@ -1840,6 +1854,29 @@ mod tests {
         assert_eq!(name(lead).as_ref(), Some(&shown[0]));
         let by_number = [shown[0].clone(), format!("chat {task}")];
         assert_eq!(chain(held.chats(), task), by_number);
+    }
+
+    #[test]
+    fn a_task_that_may_repeat_what_is_not_masked_is_a_mask_in_the_chat_that_started_it() {
+        let (_dir, held, lead, task) = two_chats();
+        answered(&held, lead, "I start a task.");
+        crate::turnfeed::task_started(&held, task);
+        let named = || match reads(&held, lead, PhoneReads::Conversation) {
+            PhoneRead::Conversation { entries, .. } => entries
+                .into_iter()
+                .filter_map(|one| match one.kind {
+                    PhoneEntryKind::Task { chat, name, .. } => Some((chat, name)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            other => panic!("no conversation: {other:?}"),
+        };
+        let shown = held.chats().shown_name(task).expect("it has one");
+        assert_eq!(named(), [(task, shown)]);
+
+        held.chats().handed_one_not_masked(task, None);
+
+        assert_eq!(named(), [(task, forphone::MASK.to_owned())]);
     }
 
     /// Whether the calling test, `name` here, has this process to itself: where it has not, it was run

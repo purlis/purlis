@@ -6,8 +6,8 @@
 //!
 //! **In a small file of their own**, [`FILE`] in the folder of what the app remembers
 //! ([`super::DIR`]), which no chat reads or writes. A chat's id is no secret, so the file has no key,
-//! and it is kept on every platform. A mark is on the disk before [`handed_one_not_masked`] returns,
-//! which is before anything that rests on it is given.
+//! and it is kept on every platform. A mark is written before [`handed_one_not_masked`] returns, which is
+//! before anything that rests on it is given.
 //!
 //! **Where marks may be missing, each chat from before then counts as marked** ([`is_marked`]): the
 //! file could not be read or written, or had more than [`MOST`]. A chat this app saw begin since is
@@ -63,7 +63,7 @@ impl Marks {
     /// marks may be missing from the first one.
     fn starts(dir: Option<PathBuf>) -> Self {
         let read = match &dir {
-            Some(dir) => read(&dir.join(FILE)),
+            Some(dir) => read(dir),
             None => Err(io::Error::other("there is no folder to keep it in")),
         };
         let mut marks = Self {
@@ -87,7 +87,7 @@ impl Marks {
         self.is_behind = true;
     }
 
-    /// Writes what the file does not say yet. **One that cannot be written is emptied**, which the
+    /// Writes the file where it may say less. **One that cannot be written is emptied**, which the
     /// next start cannot read, and all of now count as marked: what is marked here may not be there.
     fn write(&mut self) {
         let Some(dir) = self.dir.clone().filter(|_| self.is_behind) else {
@@ -98,11 +98,7 @@ impl Marks {
             return;
         }
         self.some_are_missing();
-        let emptied = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(dir.join(FILE));
+        let emptied = crate::contain::create_no_link(&dir, &dir.join(FILE));
         let _ = emptied.and_then(|file| file.sync_all());
     }
 
@@ -139,12 +135,16 @@ impl Marks {
     }
 }
 
-/// The file at `path`: none where there is none, and an error where it is no file of this version.
-fn read(path: &Path) -> io::Result<Option<File>> {
-    let file = match std::fs::File::open(path) {
+/// The file in `dir`: none where there is none, and an error where it is no file of this version, or a
+/// link stands in its place.
+fn read(dir: &Path) -> io::Result<Option<File>> {
+    let file = match crate::contain::open_no_link(dir, &dir.join(FILE)) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
         file => file?,
     };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("it is no plain file"));
+    }
     let mut bytes = Vec::new();
     file.take(MOST_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MOST_BYTES {
@@ -157,7 +157,7 @@ fn read(path: &Path) -> io::Result<Option<File>> {
     Ok(Some(file))
 }
 
-/// `file` in `dir`, on the disk as this returns.
+/// `file` in `dir`, written as this returns, and synced where the platform can ([`sync_folder`]).
 fn write(dir: &Path, file: &File) -> io::Result<()> {
     let text = serde_json::to_vec(&File {
         v: V,
@@ -201,8 +201,8 @@ pub(super) fn begins(id: &str) {
     }
 }
 
-/// **Chat `id` was handed a value that is not masked**: marked from now on, and after a restart. On the
-/// disk once this returns, or every chat there is now counts as marked.
+/// **Chat `id` was handed a value that is not masked**: marked from now on, and after a restart. Written
+/// once this returns, or every chat there is now counts as marked.
 pub fn handed_one_not_masked(id: &str) {
     marks().get_or_insert_default().marks(id);
 }

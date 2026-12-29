@@ -2252,11 +2252,11 @@ and its tab says so (#3787).
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat
   is marked, before anything is given that rests on the mark, and, while `some_missing` is true, as a
   chat begins. One that cannot be written is emptied.
-- **Status:** **internal**. A missing file has no chat marked. One that is empty, past 1 MiB, of another
-  `v` or no JSON reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a
-  marked chat, and of one that goes on from it, a phone is shown a mask for its name, its branch and
-  its asks, and nothing else it may repeat.
-- **Tier:** Machine, never synced, and never in a plane.
+- **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
+  file reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a marked chat,
+  and of one that goes on from it, a phone is shown a mask for its name, its branch and its asks, and
+  nothing else it may repeat.
+- **Tier:** Machine, device-bound — never synced, and never in a plane.
 - **Written by:** `purlis_core::secrets::seen`, in the app's own process.
 - **Read by:** the same, once, as the app starts.
 

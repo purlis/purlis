@@ -88,6 +88,31 @@ fn with_no_folder_what_came_before_a_start_is_marked_and_what_begins_is_not() {
     assert!(marks.has(&id(2)));
 }
 
+/// The file is the app's own, so what another puts in its place is not taken for it.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_files_place_is_neither_read_nor_written_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = dir.path().join("elsewhere");
+    let says = serde_json::json!({ "v": V, "chats": [id(1)] }).to_string();
+    std::fs::write(&elsewhere, &says).unwrap();
+    let folder = dir.path().join("remembered");
+    std::fs::create_dir(&folder).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, folder.join(FILE)).unwrap();
+
+    for start in 0..2 {
+        let mut marks = started(&folder);
+        assert!(
+            marks.has(&id(2)),
+            "start {start}: what it says is not known"
+        );
+        marks.marks(&id(3));
+        assert!(marks.has(&id(3)), "start {start}");
+        let kept = std::fs::read_to_string(&elsewhere).unwrap();
+        assert_eq!(kept, says, "start {start}");
+    }
+}
+
 /// A mark that could not be written is not forgotten by the next start.
 #[cfg(unix)]
 #[test]
