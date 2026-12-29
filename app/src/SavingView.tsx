@@ -24,6 +24,7 @@ import { StatusItem } from "./ui/status/StatusItem";
 import {
   askWayOut,
   behindness,
+  repoFilesToSave,
   repoSavable,
   repoSaveGoesTo,
   repoStageText,
@@ -537,7 +538,7 @@ export function SavingView({
  * request it waits on, and its own Save. A table for the reason the bottom bar's is one:
  * "which of these is unsaved" is a column question.
  */
-function RepoRows({
+export function RepoRows({
   workspace,
   repos,
   atWork,
@@ -679,7 +680,7 @@ function planeTakes(plane: PlaneSaving): string {
 
 /** What a repo's save would take: its changed files, else the commits a push would carry. */
 function repoTakes(repo: RepoSaving): string {
-  if (repo.changed > 0) return filesSaid(repo.changed);
+  if (repoFilesToSave(repo) > 0) return filesSaid(repoFilesToSave(repo));
   if (repo.stage === "blocked") return "trying its blocked save again";
   if (repo.ahead === null) return "a branch never pushed";
   return `${repo.ahead} ${repo.ahead === 1 ? "commit" : "commits"} not pushed`;

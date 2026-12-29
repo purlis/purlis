@@ -565,6 +565,7 @@ function repo(over: Partial<RepoSaving> = {}): RepoSaving {
     stage: "saved",
     branch: "main",
     changed: 0,
+    held: 0,
     ahead: 0,
     pr: null,
     request: "pull request",
@@ -721,6 +722,74 @@ describe("SavingView, with the workspace's repos (charter-app#299)", () => {
       "Commits on feature/w, then stops: purlis does not know where a pull request goes — set [repos.who] branch",
       "Nowhere — the clone is not on a branch; check one out first",
     ]);
+  });
+
+  it("offers no Save for a repo whose one change is the allowlist's, and says how to keep it", async () => {
+    coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [repo({ stage: "changed", changed: 1, held: 1 })],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    const table = await findGrid(screen, "Repos in alpha");
+    const row = within(table).getAllByRole("row")[1];
+    expect(row.textContent).toContain("Allowlist edit held back");
+    expect(row.textContent).not.toContain("1 changed");
+    expect(within(row).getByTestId("save-goes-to").textContent).toBe(
+      "Nowhere — a save leaves the secret scan's allowlist out; to keep the edit, commit it yourself in a terminal",
+    );
+    expect(within(row).getByRole("button", { name: "Save widget" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Save all" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("leaves a repo whose one change is the allowlist's out of Save all", async () => {
+    const asked = coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [
+        repo({ name: "api", stage: "changed", changed: 1, held: 1 }),
+        repo({ name: "web", stage: "changed", changed: 2 }),
+      ],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Save all" }));
+    const asking = await screen.findByRole("alertdialog", { name: "Save 1 repo?" });
+    await userEvent.click(within(asking).getByRole("button", { name: "Save all 1" }));
+
+    await waitFor(() =>
+      expect(asked.filter((a) => a.cmd === "save_repo").map((a) => a.args.name)).toEqual(["web"]),
+    );
+  });
+
+  it("counts only the files a repo's save takes, and still names the allowlist edit it leaves", async () => {
+    coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [repo({ stage: "changed", changed: 3, held: 1 })],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    const table = await findGrid(screen, "Repos in alpha");
+    const row = within(table).getAllByRole("row")[1];
+    expect(row.textContent).toContain("2 changed, allowlist edit held back");
+    expect(within(row).getByTestId("save-goes-to").textContent).toMatch(/^Commits on main/);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save all" }));
+    const asking = await screen.findByRole("alertdialog", { name: "Save 1 repo?" });
+    expect(within(asking).getByRole("listitem").textContent).toContain("— 2 files changed —");
+  });
+
+  it("still saves a repo's unpushed commits beside a held allowlist edit, counting no file", async () => {
+    coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [repo({ stage: "committed", ahead: 2, changed: 1, held: 1 })],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Save all" }));
+    const asking = await screen.findByRole("alertdialog", { name: "Save 1 repo?" });
+    expect(within(asking).getByRole("listitem").textContent).toContain("— 2 commits not pushed —");
   });
 
   it("asks before Save all, naming each repo, its branch, its files and where it goes", async () => {

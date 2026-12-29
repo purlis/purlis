@@ -15486,6 +15486,8 @@ export type RepoSaving = {
 	branch: string | null,
 	/**  Files changed in it. A save takes all but the scan's allowlist. */
 	changed: number,
+	/**  Of those, how many no save takes: a change to the scan's allowlist (ADR 0141). */
+	held: number,
 	/**  Commits the remote's copy of the branch lacks; `null` for a branch never pushed. */
 	ahead: number | null,
 	pr: string | null,

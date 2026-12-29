@@ -409,12 +409,19 @@ export function behindness(stage: string): number {
   return at === -1 ? STAGES.length : at;
 }
 
-/** Whether pressing a repo's Save could do anything: it is saved at all, and it has files to
- *  commit, a blocked save to try again, or commits a push would carry. */
+/** How many changed files a repo's save takes: all but the secret scan's allowlist (ADR 0141). */
+export function repoFilesToSave(repo: RepoSaving): number {
+  return Math.max(0, repo.changed - repo.held);
+}
+
+/** Whether pressing a repo's Save could do anything: it is saved at all, and it has files a save
+ *  takes, a blocked save to try again, or commits a push would carry. */
 export function repoSavable(repo: RepoSaving): boolean {
   return (
     repo.stage !== "off" &&
-    (repo.changed > 0 || repo.stage === "blocked" || (repo.stage === "committed" && repo.pushes))
+    (repoFilesToSave(repo) > 0 ||
+      repo.stage === "blocked" ||
+      (repo.stage === "committed" && repo.pushes))
   );
 }
 
@@ -481,7 +488,10 @@ export function repoStageText(repo: RepoSaving): string {
     case "blocked":
       return `Blocked: ${repo.blocked ?? "the last save could not finish"}`;
     case "changed":
-      return `${repo.changed} changed`;
+      if (repo.held === 0) return `${repo.changed} changed`;
+      return repoFilesToSave(repo) === 0
+        ? "Allowlist edit held back"
+        : `${repoFilesToSave(repo)} changed, allowlist edit held back`;
     case "committed":
       return repo.ahead === null ? "Committed, not pushed" : `${repo.ahead} committed, not pushed`;
     case "pr-open":
@@ -494,7 +504,8 @@ export function repoStageText(repo: RepoSaving): string {
 /**
  * **Where a repo's Save goes**, said before anyone presses it (ADR 0051, amended 2026-09-25):
  * the steps `reposave::save_as` takes, by mode, including where it stops short. A save always
- * commits every changed file on the branch the clone is on; in a request mode on the request's
+ * commits every changed file but the secret scan's allowlist (ADR 0141) on the branch the clone
+ * is on, and goes nowhere where that is the one change; in a request mode on the request's
  * base or the default branch, that commit is then pushed as a branch of charter's own, never to
  * the branch itself.
  */
@@ -502,6 +513,8 @@ export function repoSaveGoesTo(repo: RepoSaving, workspace: string): string {
   if (repo.mode === "off") return "Nowhere — purlis does not save it";
   const on = repo.branch;
   if (on === null) return "Nowhere — the clone is not on a branch; check one out first";
+  if (repo.held > 0 && !repoSavable(repo))
+    return "Nowhere — a save leaves the secret scan's allowlist out; to keep the edit, commit it yourself in a terminal";
   const noForge = "its origin is not on a forge purlis knows";
   switch (repo.mode) {
     case "commit":

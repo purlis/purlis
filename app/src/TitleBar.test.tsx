@@ -337,6 +337,7 @@ describe("the save indicator (charter-app#294)", () => {
       stage,
       branch: "feature",
       changed: 0,
+      held: 0,
       ahead: 0,
       pr: null,
       request,
