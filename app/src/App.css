@@ -7699,6 +7699,12 @@ nav.piece-files-head {
   gap: var(--space-3);
 }
 
+/* The keyboard's ring where a setting took the place of its own button (#10942): outside, since
+   the setting has no padding and a ring inside it would be drawn over its words. */
+:is(.ui-setting-status, .ui-setting-entries):focus-visible {
+  outline-offset: var(--focus-ring-offset);
+}
+
 .ui-setting-status p {
   margin: 0;
 }
