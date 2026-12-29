@@ -49,11 +49,8 @@ fn quiet_hours(root: &Path, on: bool) {
         "version": purlis_core::windowprefs::LAYOUT_VERSION,
         "notifications": { "quiet": { "on": on, "from": at(-1), "to": at(1) } },
     });
-    std::fs::write(
-        root.join(purlis_core::windowprefs::LAYOUT),
-        layout.to_string(),
-    )
-    .expect("the layout file is written");
+    purlis_core::windowprefs::write_layout(root, &layout.to_string())
+        .expect("the layout file is written");
 }
 
 #[test]
