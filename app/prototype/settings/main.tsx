@@ -29,7 +29,7 @@ import { CHOICES, choicesOf, OFFERS, versionOf, type Choices, type V } from "./v
 import { Drawn as DrawnAs } from "./parts";
 import { Settings } from "./Settings";
 import { Round } from "./two/Round";
-import { find, todayFinds } from "./two/find";
+import { find, missing, todayFinds } from "./two/find";
 import { allowDevops, DEVOPS_SAYS } from "./two/pages";
 import { VIEWS } from "../whole/views";
 import { allowExpected, goTo, now, onChange, put, restart, useSettings, type Speed } from "./state";
@@ -45,7 +45,7 @@ second(true);
 bridgeTips();
 Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted" });
 Object.assign(globalThis, { purlisTipClose: 16 });
-Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() }, settings: { now, put, finds: (words: string) => find({ ...now(), words, setHere: false }).n, todayFinds }, whole: { get, set } });
+Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() }, settings: { now, put, finds: (words: string) => find({ ...now(), words, setHere: false }).n, todayFinds, missing: (words: string) => missing(now(), words) }, whole: { get, set } });
 // Again, now that every page has said what it sets on arrival.
 restart();
 put({ view: asked.get("for") ?? "project", pool: asked.get("pool") ?? "build-box", tab: asked.get("tab") ?? "overview", inPool: asked.has("pool"), setHere: asked.has("set") });

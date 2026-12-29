@@ -18,10 +18,10 @@
 .sf-settings[data-v="c"] .sf-rows { border: 1px solid var(--edge); border-radius: var(--panel-corner-radius); background: var(--front); }
 .sf-settings[data-v="c"] .sf-rows > :first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
 /* ---- A row: name, its help under it, one control in the column ---- */
-.sf-settings[data-v="c"] .sf-row { grid-template-columns: minmax(0, 1fr) auto var(--column); column-gap: 12px; padding: 8px var(--in); }
+.sf-settings[data-v="c"] .sf-row { grid-template-columns: minmax(0, 1fr) auto var(--column); grid-template-rows: auto 1fr; column-gap: 12px; padding: 8px var(--in); }
 .sf-settings[data-v="c"] .sf-words { display: contents; }
 .sf-settings[data-v="c"] .sf-words > :is(label, h3) { grid-area: 1 / 1; border-radius: var(--radius-control); }
-.sf-settings[data-v="c"] h3:focus-visible, .sf-settings[data-v="c"] h1:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+.sf-settings[data-v="c"] h3:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
 .r2-help { grid-area: 2 / 1 / 3 / 3; margin-block: -2px 4px; }
 .r2-state { grid-area: 1 / 2; display: flex; flex-direction: row-reverse; align-items: center; justify-self: end; align-self: start; min-block-size: 28px; }
 .sf-settings[data-v="c"] .sf-control { grid-area: 1 / 3 / 3 / 4; }
@@ -55,7 +55,6 @@
 .sf-said > svg, .r2-force > svg { flex: none; inline-size: 16px; block-size: 16px; stroke-width: 1.5; color: var(--calm-grey); }
 .r2-counted { display: flex; align-items: center; gap: 8px; min-block-size: 28px; font-size: 12px; color: var(--calm-grey); }
 .r2-whose { min-inline-size: 0; }
-.r2-counted > .r2-whose:not(:nth-child(2)) { margin-inline-start: 0; }
 .sf-settings[data-v="c"] .sf-control .sf-number { flex: none; inline-size: 80px; }
 .r2-force { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; min-block-size: 28px; }
 .r2-force b { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -67,6 +66,8 @@
 /* High contrast: what is set here is heavier, besides its word. */
 [data-contrast="more"] .sf-settings[data-v="c"] .sf-row:not([data-beneath]) :is(.sf-number input, .sf-field input, [data-scope="select"] [data-part="value"]) { font-weight: 600; }
 /* ---- Across ---- */
+.r2-across > * { margin-block-end: 0 !important; }
+.r2-across .sf-lines { gap: 0; }
 .sf-settings[data-v="c"] .r2-across .sf-target { display: flex; flex-wrap: wrap; column-gap: 8px; }
 .sf-settings[data-v="c"] .sf-add { max-inline-size: 400px; }
 .sf-settings[data-v="c"] .sf-list { max-inline-size: 400px; }
@@ -112,4 +113,5 @@
 @media (prefers-reduced-motion: no-preference) { .r2-changed > span { transition: opacity 100ms ease-out; } }
 
 /* ==== The window round it (#10906): only the hand and the marks on chats are red ======================= */
+html[data-round="two"] .w-unsaved .calm-shape { margin-inline-end: 4px; }
 html[data-round="two"] :is(.w-unsaved .calm-shape, .w-doctor > svg) { color: var(--text-secondary); }

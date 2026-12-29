@@ -122,7 +122,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
         {!one && <div className="r2-beside"><p className="calm-heading">Pools</p><PoolList /><AddPool /></div>}
         <div className="r2-main">
           <PageTabs label={`Pool ${pool.name}`} tabs={tabs} selected={tab} onSelect={(to) => put({ tab: to })}>{() => <Sheets sheets={poolSheets(s, pool.name, tab)} />}</PageTabs>
-          {head(pool.name, `${pool.where}. ${SCOPE.you}.`, { back: one })}
+          {head(pool.name, pool.where, { back: one })}
         </div>
       </div>
     );
@@ -138,7 +138,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
 }
 const Sheets = ({ sheets }: { sheets: Sheet[] }) => <>{sheets.map((one) => (
   <section key={one.title} className="sf-group" aria-label={one.title}>
-    <div className="sf-group-head"><h2 className="calm-heading">{one.title}</h2><Help says={one.says} more={one.more} about={one.title} /></div>
+    <div className={one.bare ? "sf-heard" : "sf-group-head"}><h2 className="calm-heading">{one.title}</h2><Help says={one.says} more={one.more} about={one.title} /></div>
     <SheetIn sheet={one} />
   </section>
 ))}</>;

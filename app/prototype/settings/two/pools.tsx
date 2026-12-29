@@ -51,8 +51,8 @@ for (const pool of POOLS) {
   }
   add("price", { label: "Price per hour", kind: "text", placeholder: "0.12 EUR", help: "An amount and its currency's three-letter code. Leave it empty if this machine costs nothing by the hour.", beneath: "", beneathSays: "empty",
     refuses: (to) => (to === "" || /^\d+(\.\d+)? [A-Z]{3}$/.test(to) ? undefined : `“${to}” is not a price. Write an amount and a currency, as 0.12 EUR.`) });
-  add("frames", { label: "Frames a second, at most", kind: "number", unit: "a second", help: "Empty is the default.", beneath: "15", beneathSays: "15", refuses: count("Frames a second", "frames", 1, 60, "15") });
-  add("width", { label: "Widest picture, in pixels", kind: "number", unit: "pixels", help: "Empty is the default.", beneath: "1280", beneathSays: "1,280", refuses: count("Widest picture", "pixels", 320, 3840, "1,280") });
+  add("frames", { label: "Frames a second, at most", kind: "number", help: "Empty is the default.", beneath: "15", beneathSays: "15", refuses: count("Frames a second", "frames", 1, 60, "15") });
+  add("width", { label: "Widest picture, in pixels", kind: "number", help: "Empty is the default.", beneath: "1280", beneathSays: "1,280", refuses: count("Widest picture", "pixels", 320, 3840, "1,280") });
   for (const group of GROUPS) for (const [what, label, unit, unset, least, most] of group.limits)
     add(what, { label, kind: "number", unit: label === "CPUs" ? undefined : unit, beneath: String(unset), beneathSays: fmt(unset), refuses: count(label, unit, least, most, fmt(unset)) });
   add("codeTries", { label: "Most tries of a code send", kind: "select", options: Array.from({ length: 10 }, (_, at) => ({ value: String(at + 1), label: String(at + 1) })), beneath: "3", beneathSays: "3",
@@ -114,14 +114,14 @@ export function poolSheets(s: S, name: string, asked: string): Sheet[] {
         plain(id("runner"), "Runner", undefined, newerOn(s, pool) ? "0.61.0" : "0.61.2, up to date"),
         plain(id("runs"), "Runs", undefined, <div className="r2-pair"><span className="sf-said">{RUNS[String(s.set[id("kind")] ?? (name === "build-box" ? "dev_lane" : "runner"))][1]}</span><Button size="sm" variant="ghost" aria-label={`Change what pool ${name} runs`} onPress={() => show("settings", id("kind"))}>Change</Button></div>, "Chats and code builds"),
         plain(id("resources"), "Resources", undefined, `${fmt(Number(valueOf(s, id("cpus"))))} CPUs, ${memory < 1024 ? `${memory} MiB` : `${Number((memory / 1024).toFixed(1))} GB`} of memory`),
-        plain(id("suspends"), "Suspends", undefined, `After ${fmt(Number(valueOf(s, id("suspendAfter"))) / 60)} hours without a link`),
+        plain(id("suspends"), "Suspends", undefined, `After ${fmt(Number((Number(valueOf(s, id("suspendAfter"))) / 60).toFixed(1)))} hours without a link`),
       ] },
     ];
   }
   if (tab === "settings")
     return [
       ...held,
-      { title: "What it runs", rows: [{ id: id("kind"), words: "What it runs chats builds code My team's own image Rust Node compiler digest", draw: () => <Kind pool={pool} /> }] },
+      { title: "Runner", rows: [{ id: id("kind"), words: "What it runs chats builds code My team's own image Rust Node compiler digest", draw: () => <Kind pool={pool} /> }, setting(id("price"))] },
       ...(pool.machine ? [
         { title: "Connection", says: `Nothing changes until you check the machine and trust it. On another machine than ${pool.machine}, the pool needs a new runner: its old one stays on ${pool.machine}.`, rows: [
           setting(id("route")), setting(id("identity")), { id: id("check"), words: "Check this machine trust key", draw: () => <Check pool={pool} /> }, setting(id("warms")),
@@ -129,9 +129,8 @@ export function poolSheets(s: S, name: string, asked: string): Sheet[] {
         { title: "Saved logins", rows: [{ id: id("who"), words: `Who can sign in to ${pool.machine} saved logins Only me, and people I trust with my logins`, draw: () => <Who pool={pool} /> }] },
       ] : []),
       ...(pool.cluster ? [{ title: "Connection", rows: [setting(id("kubeconfig")), setting(id("context"))] }] : []),
-      { title: "Price", rows: [setting(id("price"))] },
       { title: "Browsers on this pool", rows: [setting(id("frames")), setting(id("width"))] },
-      { title: "Remove", rows: [{ id: id("remove"), words: "Remove pool deletes its runner", draw: () => <Remove pool={pool} /> }] },
+      { title: "Remove", bare: true, rows: [{ id: id("remove"), words: "Remove pool deletes its runner", draw: () => <Remove pool={pool} /> }] },
     ];
   if (tab === "limits")
     return [
@@ -207,10 +206,10 @@ function Kind({ pool }: { pool: Pool }) {
   const work = s.work[id] !== undefined;
   return (
     <Row
-      id={id} name="What this pool runs" help={picked === is ? undefined : "New chats start on a new runner. Chats running now finish on the old one."}
+      id={id} name="What it runs" help={picked === is ? undefined : "New chats start on a new runner. Chats running now finish on the old one."}
       across={<RadioGroup aria-labelledby={`sf-${id}`} value={picked} isDisabled={work} onChange={pick}>{Object.entries(RUNS).map(([value, [says, , more]]) => <Radio key={value} value={value} description={more}>{says}</Radio>)}</RadioGroup>}
     >
-      {picked === is ? <span className="sf-said">{RUNS[is][0]}</span> : (
+      {picked === is ? null : (
         <Stays of={id}><div className="r2-pair"><Button variant="primary" pending={work} pendingSays="Changing" onPress={() => void save({ id, now: (all) => ({ set: { ...all.set, [id]: picked } }), was: {}, says: "Runner changed", undoable: false }).then((ok) => ok || pick(is))}>Change runner</Button><Button onPress={() => pick(is)}>Put back</Button></div></Stays>
       )}
     </Row>

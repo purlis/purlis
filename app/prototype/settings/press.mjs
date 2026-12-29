@@ -1,10 +1,10 @@
 // PROTOTYPE (#10906), throwaway: never merged. Presses through Settings and says what did not answer.
-//   node prototype/settings/press.mjs [a|b]
+//   node prototype/settings/press.mjs [a|b|c]
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../shoot.mjs";
 
 const at = pathToFileURL(fileURLToPath(new URL("../dist/settings.html", import.meta.url))).href;
-const versions = process.argv[2] ? [process.argv[2]] : ["a", "b"];
+const versions = process.argv[2] ? [process.argv[2]] : ["a", "b", "c"];
 const browser = await launch(process.env.BROWSER ?? "chromium");
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.setDefaultTimeout(4000);
@@ -26,6 +26,113 @@ async function check(v, name, query, run) {
     failed++;
     console.log("FAIL", v, name, String(error).split("\n").slice(0, 3).join(" | "));
   }
+}
+/** Round two alone: its pools, its limits at 700, and a walk by Tab. */
+async function two() {
+  const v = "c";
+  const pools = "page=you.machine.pools";
+  const at = () => page.evaluate(() => { const on = document.activeElement; return `${on?.closest("[data-setting]")?.dataset.setting ?? ""}|${on?.getAttribute("aria-label") ?? on?.textContent ?? ""}`; });
+  await check(v, "pools: the list and the tabs by keyboard", pools, async () => {
+    await page.locator('.r2-pools [role="row"]').first().focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await wait(200);
+    holds("workbench", (await page.locator(".sf-page h1").innerText()) === "workbench");
+    await page.getByRole("tab", { name: "Overview" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await wait(200);
+    holds("Settings", (await page.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")) === "true" && (await row("pool:workbench:price").count()) === 1);
+  });
+  await check(v, "pools: a runner's limit waits for the runner, and Replace asks first", `${pools}&tab=limits`, async () => {
+    const box = row("pool:build-box:processes").locator("input");
+    await box.fill("9");
+    await box.press("Enter");
+    await wait(250);
+    holds("refused in its row", (await row("pool:build-box:processes").locator(".sf-why").innerText()).includes("64 to"));
+    holds("said in the list", (await page.locator('.r2-pools [role="row"]').first().innerText()).includes("not saved"));
+    await box.fill("2048");
+    await box.press("Enter");
+    await wait(250);
+    holds("waits", (await row("pool:build-box:replace").innerText()).includes("Processes 2,048"));
+    await row("pool:build-box:replace").getByRole("button").focus();
+    await page.keyboard.press("Enter");
+    await wait(200);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Replace the runner" }).click();
+    await wait(500);
+    holds("replaced", (await row("pool:build-box:replace").count()) === 0);
+    holds(`the keyboard: ${await at()}`, (await at()).startsWith("pool:build-box:"));
+  });
+  await check(v, "pools: a sign-in under its row, by keyboard", `${pools}&tab=profiles`, async () => {
+    await row("pool:build-box:profile-evenings").getByRole("button", { name: /^Sign in/ }).focus();
+    await page.keyboard.press("Enter");
+    await wait(300);
+    holds(`on Open the page: ${await at()}`, (await at()).endsWith("Open the page"));
+    await page.keyboard.press("Enter");
+    await wait(2900);
+    holds("signed in", (await row("pool:build-box:profile-evenings").innerText()).includes("Signed in"));
+    holds(`the keyboard: ${await at()}`, (await at()).startsWith("pool:build-box:profile-evenings"));
+  });
+  await check(v, "pools: saying others sign in forgets logins, and says so before", `${pools}&tab=settings`, async () => {
+    await row("pool:build-box:who").getByText("Others might").click();
+    holds("said", (await row("pool:build-box:who").innerText()).includes("forgets the logins you allowed"));
+    await row("pool:build-box:who").getByRole("button", { name: "Put back" }).click();
+    await wait(150);
+    holds("back", await row("pool:build-box:who").locator('input[value="mine"]').isChecked());
+  });
+  await check(v, "pools: Remove asks, and the keyboard goes to a pool that is left", `${pools}&tab=settings`, async () => {
+    await row("pool:build-box:remove").getByRole("button").focus();
+    await page.keyboard.press("Enter");
+    await wait(200);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove pool" }).click();
+    await wait(700);
+    holds("gone", (await page.locator('.r2-pools [role="row"]').count()) === 2);
+    holds(`the keyboard: ${await at()}`, /workbench/.test(await at()));
+  });
+  for (const [name, query] of [["general", "page=project.general"], ["dispatch", "page=project.dispatch"], ["sandbox", "page=project.sandbox"], ["pool settings", `${pools}&tab=settings`], ["pool limits", `${pools}&tab=limits`]])
+    await check(v, `Tab goes through ${name}: each stop seen, ringed, under no head, and none twice`, query, async () => {
+      await page.locator(".sf-page h1").focus();
+      const seen = [];
+      const bad = [];
+      for (let n = 0; n < 120; n++) {
+        await page.keyboard.press("Tab");
+        const on = await page.evaluate(() => {
+          const e = document.activeElement;
+          if (!e?.closest(".sf-page")) return null;
+          e.dataset.stop ??= String(document.querySelectorAll("[data-stop]").length);
+          // What is drawn for it: a switch, a box and a choice have their ring round their own part.
+          const shown = e.matches("input") ? e.closest("label, [data-part=root]") ?? e : e;
+          const r = shown.getBoundingClientRect();
+          const scroll = document.querySelector(".sf-scroll").getBoundingClientRect();
+          const head = e.closest(".r2-head, [data-part=list]") ? scroll.top : Math.max(document.querySelector(".r2-head").getBoundingClientRect().bottom, document.querySelector(".r2-main [data-part=list]")?.getBoundingClientRect().bottom ?? 0);
+          const ring = [shown, ...shown.querySelectorAll("*")].some((one) => { const s = getComputedStyle(one); return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 1.5 && s.outlineColor !== "rgba(0, 0, 0, 0)"; }) || getComputedStyle(shown).boxShadow !== "none";
+          return { stop: e.dataset.stop, name: e.getAttribute("aria-label") ?? e.getAttribute("aria-labelledby") ?? e.textContent, hidden: r.width === 0 || r.top < head - 1 || r.bottom > scroll.bottom + 1, ring };
+        });
+        if (on === null) break;
+        if (seen.includes(on.stop)) { bad.push(`${on.name}: twice`); break; }
+        seen.push(on.stop);
+        if (on.hidden) bad.push(`${on.name}: not seen`);
+        if (!on.ring) bad.push(`${on.name}: no ring`);
+      }
+      holds(`${seen.length} stops, ${bad.join("; ")}`, seen.length > 5 && bad.length === 0);
+    });
+  await page.setViewportSize({ width: 700, height: 900 });
+  await check(v, "pools at 700: the list first, a pool as a page, and back to its line", pools, async () => {
+    holds("the list", (await page.locator(".sf-page h1").innerText()) === "Pools");
+    await page.locator('.r2-pools [role="row"]').nth(1).focus();
+    await page.keyboard.press("Enter");
+    await wait(250);
+    holds("the pool", (await page.locator(".sf-page h1").innerText()) === "workbench");
+    await page.getByRole("button", { name: "All pools" }).focus();
+    await page.keyboard.press("Enter");
+    await wait(300);
+    holds(`back: ${await at()}`, /workbench/.test(await at()));
+  });
+  for (const tab of ["overview", "settings", "limits", "profiles", "older"])
+    await check(v, `nothing is wider than the page at 700: a pool's ${tab}`, `${pools}&pool=build-box&tab=${tab}`, async () => {
+      const over = await page.evaluate(() => { const s = document.querySelector(".sf-scroll"); const out = [...document.querySelectorAll(".sf-rows *")].filter((e) => e.checkVisibility() && e.getBoundingClientRect().right > e.closest(".sf-rows").getBoundingClientRect().right + 1).map((e) => e.textContent.slice(0, 30)); return [s.scrollWidth - s.clientWidth, ...out]; });
+      holds(JSON.stringify(over), over[0] <= 0 && over.length === 1);
+    });
+  await page.setViewportSize({ width: 1440, height: 900 });
 }
 for (const v of versions) {
   await check(v, "a press on its name goes to its select, keys open and pick, Undo takes it back", "page=project.general", async () => {
@@ -93,11 +200,13 @@ for (const v of versions) {
     holds("taken", !(await on()));
   });
   await check(v, "policy holds its switch, and says who", "page=project.sandbox", async () => {
-    holds("off limits", await row("certificates").locator('input[role="switch"], [role="switch"]').first().isDisabled());
+    // Round two's takes the keyboard, to say why: `mend.mjs` holds that it does not turn.
+    if (v !== "c") holds("off limits", await row("certificates").locator('input[role="switch"], [role="switch"]').first().isDisabled());
     holds("who", (await row("certificates").innerText()).includes("platform team"));
   });
   await check(v, "a view of the rail puts Settings away and stays open", "page=project.general", async () => {
-    await page.locator(".w-joined .w-view-icon[data-on]").first().click();
+    // The view open under Settings: round two lights none while it is covered.
+    await page.locator(v === "c" ? ".w-joined .w-view-icon" : ".w-joined .w-view-icon[data-on]").first().click();
     await wait(300);
     holds("Settings away", (await page.locator(".sf-settings").count()) === 0);
     holds("the view open", (await page.locator(".w-joined .w-view-icon[data-on]").count()) > 0);
@@ -113,6 +222,7 @@ for (const v of versions) {
     await page.keyboard.press("Enter");
     await wait(300);
     holds("the hand counts one less", (await asksLeft()) === had - 1);
+    if (v === "c") { await row("devops").getByRole("button", { name: "Allow again" }).click(); await wait(250); holds("both gone from the hand", (await asksLeft()) === had - 2); }
     holds("no mark in the list", (await page.locator(".sf-pages .calm-shape").count()) === 0);
   });
   await check(v, "allowed from Asks, its row says so", "page=project.sandbox", async () => {
@@ -188,6 +298,7 @@ for (const v of versions) {
     });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  if (v === "c") await two();
 }
 if (troubles.length) console.log("errors on the page:", [...new Set(troubles)]);
 console.log(failed === 0 ? "all answered" : `${failed} did not`);

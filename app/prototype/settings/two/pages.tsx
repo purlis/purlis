@@ -25,7 +25,7 @@ export type RowDef = {
   /** Rows of one table are drawn together, by the ones that are wanted. */
   table?: "grants";
 };
-export type Sheet = { title: string; says?: string; more?: string; rows: RowDef[]; foot?: () => ReactNode; /** Under the title before it. */ small?: boolean };
+export type Sheet = { title: string; says?: string; more?: string; rows: RowDef[]; foot?: () => ReactNode; /** Its one row says it all: the title is for a screen reader. */ bare?: boolean };
 export type Page2 = { id: string; label: string; level: Level; sheets: (s: S) => Sheet[] };
 
 export const setting = (id: string): RowDef => {

@@ -21,15 +21,23 @@ const holds = (words: string, ...texts: string[]) => texts.some((one) => one.toL
 export function find(s: S): Found {
   const words = s.words.trim().toLocaleLowerCase();
   const pages = listed(all());
+  // What the app's own search finds on a page: its settings are sheets here, by the same name.
+  const theirs = words === "" || s.setHere ? [] : listed(today(all(), words));
   const places = everyPlace(s).flatMap((place) => {
     const listing = LISTED.find((one) => one.id === place.page.id);
     // A page looked for by its name shows whole, as today; so does a group.
-    const whole = words !== "" && !s.setHere && holds(words, place.page.label, place.sheet.title, place.sheet.says ?? "", place.under?.pool ?? "", pages.find((one) => one.id === place.page.id)?.help ?? "", ...(listing?.also ?? []));
+    const whole = words !== "" && !s.setHere && holds(words, place.page.label, place.sheet.title, place.sheet.says ?? "", place.under?.pool ?? "", pages.find((one) => one.id === place.page.id)?.help ?? "", ...(listing?.also ?? [])) || (words !== "" && !s.setHere && theirs.some((one) => one.id === place.page.id && one.rows.some((row) => row.label === place.sheet.title)));
     const ids = place.sheet.rows.filter((one) => (!s.setHere || one.set?.(s) === true) && (words === "" || whole || holds(words, one.words))).map((one) => one.id);
     return ids.length > 0 ? [{ ...place, ids }] : [];
   });
-  const others = s.setHere || words === "" ? [] : listed(today(all(), words)).filter((one) => !isDrawn(one.id));
+  const others = theirs.filter((one) => !isDrawn(one.id) || !places.some((place) => place.page.id === one.id));
   return { places, others, n: places.reduce((sum, one) => sum + one.ids.length, 0) + others.reduce((sum, one) => sum + Math.max(1, one.rows.length), 0) };
+}
+/** The pages today's search finds that this one does not: none, for any word. */
+export function missing(s: S, words: string): string[] {
+  const mine = find({ ...s, words, setHere: false });
+  const has = new Set([...mine.places.map((one) => one.page.id), ...mine.others.map((one) => one.id)]);
+  return listed(today(all(), words)).map((one) => one.id).filter((one) => !has.has(one));
 }
 /** How many today's search finds, for the check that this one finds no fewer. */
 export const todayFinds = (words: string) => listed(today(all(), words)).reduce((sum, one) => sum + Math.max(1, one.rows.length), 0);

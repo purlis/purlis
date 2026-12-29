@@ -171,12 +171,12 @@ function Control({ one, label, said, refused }: { one: Setting; label: string; s
       </CheckboxGroup>
     );
   }
-  const box = <Typed id={one.id} value={isSet(s, one.id) || one.kind === "text" ? String(value) : ""} placeholder={one.kind === "number" ? one.beneathSays ?? String(one.beneath) : one.placeholder} number={one.kind === "number"} tied={tied} save={(to) => change(one.id, to)} />;
+  const box = <Typed id={one.id} value={isSet(s, one.id) || one.kind === "text" ? String(value) : ""} placeholder={one.kind === "number" ? String(one.beneath) : one.placeholder} number={one.kind === "number"} tied={tied} save={(to) => change(one.id, to)} />;
   return one.kind === "text" ? box : <Counted unit={one.unit} says={isSet(s, one.id) ? undefined : "default"}>{box}</Counted>;
 }
 /** A number, what it counts, and whose it is where it is not set here. */
 export const Counted = ({ unit, says, children }: { unit?: string; says?: ReactNode; children: ReactNode }) => (
-  <div className="r2-counted">{children}{unit && <span>{unit}</span>}{says && <span className="r2-whose">{says}</span>}</div>
+  <div className="r2-counted">{children}{(unit || says) && <span className="r2-whose">{unit}{unit && says ? ", " : ""}{says}</span>}</div>
 );
 /** What is typed is saved on Enter or on leaving; Esc puts back what is saved. Kept by its id, so a
  *  refused value is there again, and still refused, when its page is. */

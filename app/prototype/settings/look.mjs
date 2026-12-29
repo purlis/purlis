@@ -37,7 +37,7 @@ try {
     await page.mouse.move(700, 1);
     await page.goto(`${page_}?${asked}`);
     await page.waitForFunction(() => document.querySelector("#root")?.childElementCount > 0, undefined, { timeout: 12_000 }).catch(() => { console.log(name, "never drew", troubles); process.exitCode = 1; throw new Error("nothing drawn"); });
-    if (process.env.CSS) for (const one of ["settings.css", "places.css"]) await page.addStyleTag({ content: readFileSync(join(here, one), "utf8") });
+    if (process.env.CSS) for (const one of ["settings.css", "places.css", "two/two.css"]) await page.addStyleTag({ content: readFileSync(join(here, one), "utf8") });
     await page.waitForTimeout(asked.get("v") === "today" ? 5000 : 350);
     try {
       for (const step of steps) {
