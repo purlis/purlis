@@ -140,6 +140,14 @@ fn holder(plane: &Path, at: &Located) -> Option<Holder> {
     holder_in(plane, at, &pieces::events(plane, &at.workspace))
 }
 
+/// **The stable id of the chat whose claim holds the folder `at`**, open or not: `None` where no
+/// claim holds it. The log is read as [`claim_hold`] reads it, whose answer says whether it could
+/// be.
+#[cfg(unix)]
+pub(crate) fn holder_id(plane: &Path, at: &Located) -> Option<String> {
+    holder(plane, at).map(|holder| holder.id)
+}
+
 /// [`holder`], by the workspace's piece log lines `events`, already read.
 fn holder_in(plane: &Path, at: &Located, events: &[Value]) -> Option<Holder> {
     let text = |e: &Value, key: &str| {

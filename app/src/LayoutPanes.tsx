@@ -234,6 +234,7 @@ export function PaneTasksWord({
       shell={chat.shell}
       report={chat.report}
       outcome={chat.outcome}
+      request={chat.request}
       harness={chat.harness}
       heardOnly={!said}
     />
@@ -509,6 +510,7 @@ export function PaneFrame({
                     shell={head.chat.shell}
                     report={head.chat.report}
                     outcome={head.chat.outcome}
+                    request={head.chat.request}
                     harness={head.chat.harness}
                   />
                 </span>

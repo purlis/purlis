@@ -11,7 +11,8 @@
         "threshold": 50000000000.0
       },
       "waiting_for_disk": [],
-      "hysteresis": 5000000000.0
+      "hysteresis": 5000000000.0,
+      "cleared": null
     },
     {
       "mount": "<beta's disk>",
@@ -22,7 +23,8 @@
         "kind": "off"
       },
       "waiting_for_disk": [],
-      "hysteresis": 5000000000.0
+      "hysteresis": 5000000000.0,
+      "cleared": null
     }
   ],
   "proposal": null,

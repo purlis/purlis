@@ -1091,7 +1091,9 @@ function App() {
         return { ok: true };
       }
       const said = reportsNow.current[plane];
-      if (said?.settled && said.ending.length === 0) return letGoOf(plane);
+      // A task that waits on its request ends with the project, and most have no tab (#10654).
+      if (said?.settled && said.ending.length === 0 && (said.waitingOnRequests ?? 0) === 0)
+        return letGoOf(plane);
       setClosing(plane);
       return { ok: true };
     },
@@ -4272,6 +4274,7 @@ function App() {
             <ClosingProject
               name={calledOn(closing)}
               chats={reports[closing]?.ending ?? []}
+              waiting={reports[closing]?.waitingOnRequests}
               heard={reports[closing]?.settled ?? false}
               onClose={() => {
                 const plane = closing;

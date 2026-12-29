@@ -139,6 +139,25 @@ impl HeldDirectory {
         })
     }
 
+    /// **The file `name` in this folder, opened to read** through the held descriptor and never
+    /// through a link: what tries the lock another program keeps there (a build's own). It never
+    /// waits on what is there, and a link, or anything that is no regular file, is refused.
+    pub fn open_file(&self, name: &str) -> io::Result<File> {
+        plain_name(name)?;
+        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK;
+        let file = File::from(
+            nix::fcntl::openat(&self.opened, name, flags, Mode::empty())
+                .map_err(io::Error::from)?,
+        );
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} is not a regular file", self.path.join(name).display()),
+            ));
+        }
+        Ok(file)
+    }
+
     /// **Unlinks `name` from this folder**, through the held descriptor: a link goes as itself,
     /// never what it points at, and a folder of that name is refused with the system's own
     /// error, never emptied.
