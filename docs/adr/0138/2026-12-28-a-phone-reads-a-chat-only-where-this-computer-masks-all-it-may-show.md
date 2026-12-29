@@ -16,7 +16,8 @@ handed. Of any other chat it is told to open it on the computer.
   it goes on from is taken as one too.
 - **Words given to another chat carry it.** Where purlis gives a report, a message, a brief or a task's
   output of such a chat to another, that one is such a chat from then on.
-- **What the phone says** is that it can't be shown on a phone, and to open the chat on the computer.
+- **What the phone says** is what it says of any chat it can't read: that it may hold a secret purlis
+  can't mask, and to open the chat on the computer.
 - **For how long:** for the chat's life, over restarts. `remembered/values` keeps the ids of these
   chats and nothing else of them, the newest 4,096, and is marked and written as it is for a value
   learned. Past that number, what came before is unknown, as it is past the file's other bounds. Where

@@ -37,7 +37,11 @@ fn a_chat_given_words_of_one_that_may_repeat_what_is_not_masked_may_repeat_it_to
     type Given = (&'static str, bool, fn(String, u32) -> What);
     let text = || "It is done.".to_owned();
     let ways: [Given; 4] = [
-        ("a note", true, |text, _| What::Note { text }),
+        ("a note", true, |text, _| What::Note {
+            text,
+            ack: None,
+            waiting: None,
+        }),
         ("a question", true, |text, _| What::Question { text }),
         ("a follow-up", false, |text, to| What::Tell { to, text }),
         ("its output", true, |_, of| What::Output { of }),
@@ -63,6 +67,18 @@ fn a_chat_given_words_of_one_that_may_repeat_what_is_not_masked_may_repeat_it_to
             assert_eq!(kept, may_repeat, "{how}");
         }
     }
+}
+
+#[test]
+fn a_chat_refused_a_tasks_output_was_given_nothing_of_it() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_a_working_task();
+    held.chats().handed_one_not_masked(steward, None);
+
+    // It dispatched no such task.
+    let said = asks(&held, &id, task, What::Output { of: steward });
+
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    assert!(!held.chats().may_repeat_one_not_masked(task));
 }
 
 #[test]

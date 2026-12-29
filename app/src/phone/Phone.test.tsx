@@ -1262,8 +1262,7 @@ describe("what a chat made", () => {
     await openChat(user, /^Footer links/);
     if (what === "changes") await showTab(user, "Changes");
     await screen.findByText(said);
-    // And nothing of why.
-    expect(screen.getByText("Open the chat on your computer to read it.")).toBeInTheDocument();
+    expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
   });
 
   /** A home whose screen says what the test says, and how many of its watches are open. */

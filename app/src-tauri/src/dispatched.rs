@@ -781,10 +781,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 })
             })
             .unwrap_or_else(no),
-        What::Output { of } => {
-            held.chats().hands_words_to(*of, asker, None);
-            output(held, asker, *of).unwrap_or_else(no)
-        }
+        What::Output { of } => output(held, asker, *of).unwrap_or_else(no),
         What::Close { of } => {
             let mut steps = CloseSteps::default();
             let answer = close(held, asker, *of, &mut steps).unwrap_or_else(no);
@@ -5413,6 +5410,8 @@ fn output(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         },
     };
     let heard = held.tasks().ledger().heard(asker, of).unwrap_or_default();
+    // Once it may read them, and with them read: a refused call hands nothing over.
+    held.chats().hands_words_to(of, asker, None);
     Ok(task(Answered::Output {
         of,
         name,
