@@ -18,6 +18,7 @@ import { lay, leastOf, space, type Laid } from "./fold";
 import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
 import { details } from "./quiet";
+import { Joined, Lead, PageIn, pageOf, useTabs } from "./Tabs";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Handle, Icon, More, useAll, useLook } from "./ui";
 
@@ -40,11 +41,12 @@ export function Work() {
   const tab = tabOf(s);
   const single = tab?.tree.kind === "chat";
   const inHead = choices.buttons === "head";
+  const { way, head } = useTabs(tab);
   const inBar = !inHead && (choices.buttons === "bar" || (choices.says === "tab" && single));
   return (
     <main className="w-work" aria-label="Editor">
       <header className="bar w-tabs" data-tips={two ? "below" : undefined}>
-        <Tabs />
+        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><BellOf id={tab.focus} /><PaneButtons id={tab.focus} always /></> : undefined} />}
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
@@ -148,7 +150,7 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
         label={`More for ${chat.name}`} tab={tab}
         groups={[
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
-          { rows: [{ id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
+          { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
           { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ]}
       />
@@ -172,12 +174,18 @@ function RefusedSplit({ refused }: { refused: Refused }) {
   );
 }
 
+const BellOf = ({ id }: { id: string }) => { const s = useAll(); return <Held id={id} open={s.bell === id} turn={() => set({ bell: s.bell === id ? null : id })} />; };
+
 function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const s = useAll();
   const { theme, choices, two } = useLook();
   const inHead = choices.buttons === "head";
   const asking = two && choices.card === "ask";
-  const [holding, setHolding] = useState(false);
+  // In the store, since a pane whose tab is its head has its bell up there.
+  const holding = s.bell === id;
+  const setHolding = (to: boolean) => set({ bell: to ? id : null });
+  const { head } = useTabs(tab);
+  const page = pageOf(s.chats[id]);
   const chat = s.chats[id];
   const front = frontOf(s) === id;
   const single = tab.tree.kind === "chat";
@@ -191,15 +199,15 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const come = (on: EventTarget) => { if (!(two && !front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   return (
     <section
-      className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
+      className="w-pane" data-head={head} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
       onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}
     >
-      {inHead ? (
+      {head === "none" ? null : inHead ? (
         <header className="w-pane-head" data-tips="below">
           {/* One pane: its tab says who it is, so the head says what it does. */}
-          {choices.says === "tab" && single
+          {head === "doing" || (choices.says === "tab" && single)
             ? <span className="w-pane-words w-now">{chat.doing}</span>
-            : <>{asking ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip> : <Mark who={chat.who} state={chat.state} theme={theme} />}<span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
+            : <>{asking ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Lead chat={chat} /></button></Tooltip> : <Mark who={chat.who} state={chat.state} theme={theme} />}<span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
           {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
           <span className="w-space" />
           <PaneButtons id={id} always={front} />
@@ -212,7 +220,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
           {!inBar && <PaneButtons id={id} always={choices.buttons === "always" || (choices.buttons === "front" && front)} />}
         </header>
       )}
-      <Terminal id={id} front={front} />
+      {page ? <PageIn page={page} /> : <Terminal id={id} front={front} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {peek && !(holding && front) && s.refused?.id !== id && (

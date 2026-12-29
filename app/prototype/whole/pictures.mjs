@@ -22,7 +22,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.mouse.move(700, 1);
     await show(page, { v: "m", ...asked });
-    if (process.env.CSS) await page.addStyleTag({ content: ["./pick.css", "./tips.css", "../calm/working.css", "../calm/letters.css"].map((one) => readFileSync(new URL(one, import.meta.url), "utf8")).join("\n") });
+    if (process.env.CSS) await page.addStyleTag({ content: ["./pick.css", "./tips.css", "./joints.css", "./tabs.css", "../calm/working.css", "../calm/letters.css"].map((one) => readFileSync(new URL(one, import.meta.url), "utf8")).join("\n") });
     for (const step of steps) {
       const [, kind, what] = step.match(/^(?:(hover|press|key|js):)?([\s\S]*)$/);
       if (kind === "hover") await page.locator(what).first().hover({ timeout: 4000 });

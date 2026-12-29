@@ -218,8 +218,9 @@ const mendings = {
     check("⌘K stops a chat with everything under it", before > 1 && offered.startsWith("Stop this chat and everything under it") && (await under()) === 0, `${before} worked, ${await under()} do; ${offered}`);
     await press(".w-result button");
     check("with Undo", (await under()) === before);
+    if (V === "m") check("a split tab has the mark of each pane", await page.locator(".w-tab-panes .calm-mark").count() === 3, String(await page.locator(".w-tab-panes .calm-mark").count()));
     const tiles = await store(() => [...document.querySelectorAll(".w-tab [data-part='picture'] rect")].map((one) => [Number(one.getAttribute("width")), Number(one.getAttribute("height"))]));
-    check("a split tab has its small picture, a tile for each pane", tiles.length === 3 && tiles.flat().every((one) => one > 2), JSON.stringify(tiles));
+    if (V !== "m") check("a split tab has its small picture, a tile for each pane", tiles.length === 3 && tiles.flat().every((one) => one > 2), JSON.stringify(tiles));
     check("and says it", (await page.locator('[role="tab"][aria-selected="true"]').getAttribute("aria-label")).includes("split, 3 panes"));
     await page.locator('[data-view="chats"] [data-row]').first().focus();
     await page.keyboard.press("Meta+j");
@@ -233,9 +234,9 @@ const mendings = {
     check("and brings it back above the other", (await views()) === (V === "m" ? "chats" : "chats,repos"), await views());
   },
   async "mending 8: letters hold still"() {
-    const up = () => store(() => { const by = {}; for (const one of document.querySelectorAll(".calm-mark")) { const at = getComputedStyle(one.querySelector(".calm-who"), "::before").translate; (by[at] ??= new Set()).add(one.dataset.state ?? "none"); } return Object.entries(by).map(([at, states]) => `${at}: ${[...states].join(" ")}`); });
+    const up = () => store(() => { const by = {}; for (const one of document.querySelectorAll(".calm-mark")) { const who = one.querySelector(".calm-who"); const kind = who.dataset.pair !== undefined ? "two at 16" : who.dataset.short && getComputedStyle(who, "::before").content === `"${who.dataset.short}"` ? "one at 16" : "at 20"; const at = `${kind} ${getComputedStyle(who, "::before").translate}`; (by[at] ??= new Set()).add(one.dataset.state ?? "none"); } return Object.entries(by).map(([at, states]) => `${at}: ${[...states].join(" ")}`); });
     const all = await up();
-    check("2 px up in every state", all.length === 1 && all[0].includes("-2px"), all.join("; "));
+    check("a letter stands in one place in every state", new Set(all.map((one) => one.split(" -")[0])).size === all.length && all.every((one) => /-(1\.5|2)px:/.test(one)), all.join("; "));
   },
   async "mending 9: the open ask's mark"() {
     const mark = await store(() => { const s = window.whole.get(); const on = document.querySelector(".w-asker .calm-mark"); const name = document.querySelector(".w-asker .w-from").textContent; return [on.dataset.state ?? "none", Object.values(s.chats).find((one) => one.name === name.trim()).state]; });
@@ -342,7 +343,7 @@ const steps = {
     check("on a tab too", (await count(".w-card")) === 1);
   },
   async "a pane's buttons, and nothing moves"() {
-    const all = () => page.evaluate(() => [...document.querySelectorAll(".w-pane *, .w-tabs *, .w-side *")].filter((one) => !one.closest(".calm-more")).map((one) => { const r = one.getBoundingClientRect(); return `${r.x},${r.y},${r.width}`; }).join("|"));
+    const all = () => page.evaluate(() => [...document.querySelectorAll(".w-pane *, .w-tabs *, .w-side *")].filter((one) => !one.closest(".calm-more, .working")).map((one) => { const r = one.getBoundingClientRect(); return `${r.x},${r.y},${r.width}`; }).join("|"));
     await page.mouse.move(700, 890);
     await settle(200);
     const before = await all();
@@ -385,7 +386,7 @@ const steps = {
     await settle(500);
     check("the button shows its work", (await count('.w-ask [data-pending], .w-ask [aria-disabled="true"]')) > 0);
     await settle(1500);
-    check("then it is saved, and one less waits", (await page.locator(".w-saved").innerText()) === "Saved" && (V === "m" ? (await page.locator(".w-hand").getAttribute("aria-label")).startsWith("30") : (await page.locator(".w-hand").innerText()).trim() === "30"), await page.locator(".w-hand").innerText());
+    check("then it is saved, and one less waits", (await page.locator(".w-saved").innerText()) === "Saved" && (V === "m" ? (await page.locator(".w-hand").getAttribute("aria-label")).includes("30 need") : (await page.locator(".w-hand").innerText()).trim() === "30"), await page.locator(".w-hand").innerText());
     check("and the keyboard is on the next ask", (await store(() => document.activeElement.closest(".w-ask") !== null)), await focus());
   },
   async "command K: tile, projects, pin, clear finished"() {

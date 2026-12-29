@@ -27,6 +27,8 @@ export type S = {
   result: Result | null; typed: Record<string, string>; said: Record<string, string>;
   /** The second round's: finished chats cleared, the projects out of the bar, bells emptied. */
   cleared: boolean; noRail: boolean; heard: string[];
+  /** The chat whose bell is open. */
+  bell: string | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
@@ -67,7 +69,7 @@ export function begin(size: Size) {
   state = {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
-    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, cleared: false, noRail: false, heard: [], answered: null, refused: null, quiet: false, stopped: null,
+    wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0,
   };
   set({ scope: narrowest(state) });

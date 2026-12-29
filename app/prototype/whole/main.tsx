@@ -6,6 +6,9 @@ import "./whole.css";
 import "./two.css";
 import "./pick.css";
 import "./tips.css";
+import "./joints.css";
+import "./tabs.css";
+import { furnish } from "./Tabs";
 import "../calm/working.css";
 import "../calm/letters.css";
 import { useEffect, useLayoutEffect, useState } from "react";
@@ -33,6 +36,7 @@ const scene = SCENES[asked.get("scene") ?? "busy"] ?? SCENES.busy;
 /** `projects=15`: more or fewer projects in the rail. */
 begin({ ...scene.size, projects: Number(asked.get("projects")) || scene.size.projects });
 second(choicesOf(versionOf()).acts === "two");
+furnish(asked);
 bridgeTips();
 /** What the shooting script waits on, as it does for today's window. */
 Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });

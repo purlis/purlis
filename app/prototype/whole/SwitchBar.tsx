@@ -8,7 +8,7 @@ import { CHOICES, VERSIONS, type Choices, type V } from "./versions";
 
 const PICKS = ["a", "b", "c", "was"] as const;
 const PICK_SAYS = { was: "As D was", a: "A Hug", b: "B Ring", c: "C Piece" };
-const SHORT = { pitch: "Rows", icons: "Squares", tight: "", low: "Lower view's icons", signs: "Memory and Skills", work: "Working" } as const;
+const SHORT = { pitch: "Rows", icons: "Squares", tight: "", low: "Lower view's icons", signs: "Memory and Skills", work: "Working", tabs: "Tabs" } as const;
 const KEYS = ["m", "d", "today", "a", "b", "c"] as const;
 export function SwitchBar({ v, look, choices, scene, onVersion, onLook, onChoice }: {
   v: V; look: Look; choices: Choices; scene: string; onVersion: (to: V) => void; onLook: (to: Look) => void; onChoice: (key: keyof Choices, to: string) => void;
@@ -52,7 +52,7 @@ export function SwitchBar({ v, look, choices, scene, onVersion, onLook, onChoice
       <div>
         <b>Selected</b>
         {PICKS.map((one, at) => <button key={one} type="button" aria-pressed={choices.pick === one} title={at < 3 ? `⌥${at + 7}` : undefined} onClick={() => onChoice("pick", one)}>{PICK_SAYS[one]}</button>)}
-        {(["pitch", "icons", "tight", "low", "signs", "work"] as const).map((key) => (
+        {(["pitch", "icons", "tight", "low", "signs", "work", "tabs"] as const).map((key) => (
           <label key={key}>{SHORT[key]} <select aria-label={CHOICES[key].says} value={choices[key]} onChange={(event) => onChoice(key, event.target.value)}>
             {Object.entries(CHOICES[key].options).map(([value, says]) => <option key={value} value={value}>{says}</option>)}
           </select></label>

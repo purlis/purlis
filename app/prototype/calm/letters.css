@@ -5,6 +5,4 @@
 .w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short]::before { content: attr(data-short); translate: -0.5px -1.5px; }
 .w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short][data-pair] { font-size: 10px; letter-spacing: -0.6px; }
 .w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short][data-pair]::before { translate: -0.5px -2px; }
-/* Nothing in the corner: the letter stands in the middle. */
-.w-window[data-icons="16"]:is([data-work="light"], [data-work="line"]) [data-part="root"] .calm-mark[data-state="working"] .calm-who[data-short]::before,
-.w-window[data-icons="16"]:is([data-work="ring"], [data-work="light"], [data-work="line"]) [data-part="root"] .calm-mark[data-state="idle"] .calm-who[data-short]::before { translate: 0 0; }
+/* It stands there in every state, a mark in the corner or none: a chat that goes idle must not move its letter. */
