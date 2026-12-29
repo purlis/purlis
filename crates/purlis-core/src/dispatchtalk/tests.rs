@@ -2122,3 +2122,21 @@ fn a_word_kept_for_a_chat_not_back_yet_stays_kept_until_a_launch_says_it_is_gone
     assert!(last.words_restored(3, "the-steward").is_empty());
     assert_eq!(last.words_restored(4, "another").len(), 1);
 }
+
+/// A key this build does not know is kept (#10653), so what a newer one keeps there outlives a
+/// downgrade.
+#[test]
+fn a_key_a_newer_build_put_in_the_record_of_messages_is_kept_as_it_is_written_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("records.json");
+    std::fs::write(&path, br#"{"v": 2, "from-a-newer-build": {"a": [1]}}"#).unwrap();
+    let mut talk = Talk::default();
+    talk.keep_at(&path);
+
+    talk.wait_word(3, a_wait_word(12));
+    talk.keep_words(3, "the-steward");
+
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(kept["from-a-newer-build"], serde_json::json!({"a": [1]}));
+    assert!(kept["words"]["the-steward"].is_array(), "it was written");
+}

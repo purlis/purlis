@@ -295,6 +295,118 @@ fn a_waiting_task_whose_record_ended_as_purlis_went_is_not_put_back_and_is_told_
     assert!(!was_started(&relaunched, task));
     let told = told_once(&held, steward);
     assert!(told.contains("request 12"), "{told}");
+    assert!(!told.contains("as purlis restarted"), "before it: {told}");
+}
+
+// ---- a deliberate end, and then the restart -----------------------------------------------------
+
+/// What chat `chat` is told of purlis's own once the app has been restarted.
+fn told_after_a_restart(
+    plane: &Plane,
+    quit: (Pretend, Planes, Arc<Held>),
+    chat: u32,
+) -> Vec<String> {
+    crate::dispatched::woke_later::settled();
+    let at_quit = quits(&quit.2);
+    let (_host, _planes, _again, held, _opened) = launches_again(plane, quit, &at_quit);
+    words_for(&held, chat)
+}
+
+#[test]
+fn a_waiting_task_its_asker_closed_is_said_in_that_answer_and_not_again_after_a_restart() {
+    let (plane, host, planes, id, held, steward, task) = a_steward_and_a_waiting_task();
+    let said = asks(&held, &id, steward, What::Close { of: task });
+    assert!(format!("{said:?}").contains("equest 12"), "{said:?}");
+    assert!(!is_open(&held, task), "precondition: it is closed");
+
+    let told = told_after_a_restart(&plane, (host, planes, held), steward);
+    assert_eq!(told, Vec::<String>::new());
+}
+
+#[test]
+fn a_cancelled_waiting_task_is_not_said_to_have_ended_after_a_restart() {
+    let (plane, host, planes, id, held, steward, task) = a_steward_and_a_waiting_task();
+    assert!(held.hibernate_chat(task).is_ok(), "precondition: it sleeps");
+    let record = record_of(&held, task).id;
+    let said = asks(&held, &id, steward, What::Cancel { of: task });
+    assert!(matches!(said, Answer::Task(_)), "{said:?}");
+    crate::dispatched::woke_later::settled();
+    let ended = dispatchrecord::read(held.root(), &record).expect("its record");
+    assert!(!ended.running(), "precondition: its wait ended");
+
+    let told = told_after_a_restart(&plane, (host, planes, held), steward);
+    assert_eq!(told, Vec::<String>::new(), "its cancel's answer said it");
+}
+
+#[test]
+fn a_waiting_task_the_person_stopped_waits_on_and_its_asker_is_told_once_across_a_restart() {
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_waiting_task();
+    crate::stopping::press_in_a_test(&held, task, false).expect("stopped");
+    assert!(sleeps(&held, task), "precondition: it waits on");
+    let told = told_once(&held, steward);
+    assert!(told.contains("dispatch_tell"), "precondition: {told}");
+    let at_quit = quits(&held);
+
+    let (_host, _planes, _again, held, _opened) =
+        launches_again(&plane, (host, planes, held), &at_quit);
+
+    assert_eq!(owes(&held, task), Some(Owed::Waiting { request: REQUEST }));
+    assert_eq!(told_once(&held, steward), told);
+}
+
+#[test]
+fn a_waiting_task_its_stop_closed_is_told_of_once_across_a_restart() {
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_waiting_task();
+    host.hibernates_not(task, Some("the host said no"));
+    crate::stopping::press_in_a_test(&held, task, false).expect("stopped");
+    let told = told_once(&held, steward);
+    assert!(!is_open(&held, task), "precondition: it is closed");
+    assert!(told.contains("the person closed"), "precondition: {told}");
+
+    let after = told_after_a_restart(&plane, (host, planes, held), steward);
+    assert_eq!(after, [told]);
+}
+
+#[test]
+fn a_waiting_task_stopped_with_its_asker_is_told_of_once_to_the_chat_above_across_a_restart() {
+    let (plane, host, planes, id, held, steward, asker) = a_steward_and_a_working_task();
+    let task = a_task_of(&held, &id, asker, "check staging");
+    works(&held, task);
+    the_board_hears(&held, task, Event::Stop);
+    held.chats().owes(task, Owed::Waiting { request: REQUEST });
+    crate::dispatches::reported_while_waiting(&held, task, Said::Done, "Built.", None);
+
+    let way = crate::stopping::Way::Now;
+    crate::stopping::end_task_in_a_test(&held, asker, way, true).expect("stopped");
+    crate::dispatched::woke_later::settled();
+    assert!(!is_open(&held, asker) && !is_open(&held, task), "both");
+
+    let after = told_after_a_restart(&plane, (host, planes, held), steward);
+    let [told] = after.as_slice() else {
+        panic!("told once: {after:?}");
+    };
+    assert!(told.contains("the person closed `check staging`"), "{told}");
+    assert!(told.contains("only the person can merge it"), "{told}");
+}
+
+#[test]
+fn a_waiting_task_stopped_at_a_limit_is_told_of_once_across_a_restart() {
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_waiting_task();
+    host.hibernates_not(task, Some("the host said no"));
+    let reached = purlis_core::dispatchlimits::Reached::Time {
+        limit: 30,
+        worked: 30,
+    };
+    assert_eq!(crate::stopping::stop_at_a_limit(&held, task, reached), 1);
+    crate::dispatched::woke_later::settled();
+    assert!(!is_open(&held, task), "precondition: it is closed");
+
+    let after = told_after_a_restart(&plane, (host, planes, held), steward);
+    let [told] = after.as_slice() else {
+        panic!("told once: {after:?}");
+    };
+    assert!(told.contains("at its time limit"), "{told}");
+    assert!(told.contains("equest 12"), "{told}");
 }
 
 // ---- a tell queued for room ---------------------------------------------------------------------
@@ -347,12 +459,11 @@ fn a_request_closed_while_purlis_was_off_ends_its_task_though_no_list_names_it()
         launches_again(&plane, (host, planes, held), &at_quit);
     on_a_branch_of_app(&held, task);
     let project: Arc<dyn crate::requestends::Waiting> = Arc::new(OfAProject(Arc::downgrade(&held)));
-    let waiting: Vec<_> = project
-        .waiting()
-        .into_iter()
-        .map(|one| (Arc::clone(&project), one))
-        .collect();
-    assert_eq!(waiting.len(), 1, "precondition: it waits");
+    let waiting = || -> Vec<_> {
+        let all = project.waiting().into_iter();
+        all.map(|one| (Arc::clone(&project), one)).collect()
+    };
+    assert_eq!(waiting().len(), 1, "precondition: it waits");
     let key = WatchKey {
         account: Account {
             kind: Kind::GitHub,
@@ -365,12 +476,21 @@ fn a_request_closed_while_purlis_was_off_ends_its_task_though_no_list_names_it()
 
     // The list's page has moved past it.
     let empty = Polled::Changed(Vec::new());
-    Reader::default().heard(&key, &empty, waiting, &|number| {
-        asked.lock().expect("asked").push(number);
-        Ok(Stands::Closed)
-    });
+    let answers = |reader: &Reader, stands: Stands| {
+        reader.heard(&key, &empty, waiting(), &|number| {
+            asked.lock().expect("asked").push(number);
+            Ok(stands.clone())
+        });
+        std::mem::take(&mut *asked.lock().expect("asked"))
+    };
+    // Still open: read once for the launch, and not at each read of its repo.
+    let reader = Reader::default();
+    assert_eq!(answers(&reader, Stands::Open), [REQUEST], "read once");
+    let again = answers(&reader, Stands::Open);
+    assert_eq!(again, Vec::<u64>::new(), "no second read");
+    // Closed, as the next launch's reader asks.
+    assert_eq!(answers(&Reader::default(), Stands::Closed), [REQUEST]);
 
-    assert_eq!(*asked.lock().expect("asked"), [REQUEST], "read once");
     let told = told_once(&held, steward);
     assert!(told.contains("closed without merging"), "{told}");
     assert_ne!(owes(&held, task), Some(Owed::Waiting { request: REQUEST }));
