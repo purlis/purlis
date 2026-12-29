@@ -1193,7 +1193,8 @@ item families (`purlis/tooltip-family`, an error). A frame's `title` is its name
   scroll in one place, `AnchoredTooltip`, which tells its drawer (`onDismiss`); none listens for its
   own. It comes back once the pointer rests there again. A press before it is up keeps it from
   coming (#10826, `onTooltipRest`): it would stand over the menu the press opened. Enter, Space,
-  Shift+F10 and the menu key are presses too, but not one typed in a field; the arrows only move.
+  Shift+F10 and the menu key are presses too, but not one typed in a field,
+  nor Enter or Space on what can't run, whose tooltip says why; the arrows only move.
 - **A tooltip the keyboard opened takes no pointer** (`data-pointer` is the pointer's), so it never
   stands between the pointer and what is under it. One the pointer opened takes it, in the title
   bar too, where it is a drag region of its own: a press on it moves the window as the bar does.

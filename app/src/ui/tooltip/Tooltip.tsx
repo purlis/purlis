@@ -165,12 +165,14 @@ if (typeof window !== "undefined") {
 }
 
 /** Whether a key presses what has the keyboard (Enter, Space) or asks for its menu (Shift+F10, the
- *  menu key). One typed in a field is neither, and the arrows only move. */
+ *  menu key). One typed in a field is neither, nor is one on what can't run: it opens nothing, and
+ *  its tooltip is what says why. The arrows only move. */
 function pressesByKey(event: KeyboardEvent): boolean {
   if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) return true;
   if (event.key !== "Enter" && event.key !== " ") return false;
   const on = event.target;
-  return !(on instanceof HTMLElement && (on.isContentEditable || on.matches("input, textarea")));
+  if (!(on instanceof HTMLElement)) return true;
+  return !on.isContentEditable && !on.matches('input, textarea, [aria-disabled="true"]');
 }
 
 /** Tells `dismiss` of each press while it is held; hands back what lets it go. */

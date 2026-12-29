@@ -683,6 +683,27 @@ describe("a tree row's tooltip, as its description (#6123)", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("stays on Enter and Space on a row that can't run, since it says why (#10826)", async () => {
+    render(
+      <Tree aria-label="Files">
+        <TreeRow
+          id="shared"
+          textValue="shared"
+          unavailable
+          tip="A link, which purlis does not open"
+          content={<RowLabel>shared</RowLabel>}
+        />
+      </Tree>,
+    );
+    await userEvent.tab();
+    expect(screen.getByRole("row", { name: "shared" })).toHaveFocus();
+    expect(screen.getByRole("tooltip")).toHaveTextContent("A link, which purlis does not open");
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("A link, which purlis does not open");
+    await userEvent.keyboard(" ");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("A link, which purlis does not open");
+  });
+
   it("keeps what else describes the row as its tooltip comes and goes", async () => {
     // An id written by something outside the family, as React Aria might write its own.
     render(
