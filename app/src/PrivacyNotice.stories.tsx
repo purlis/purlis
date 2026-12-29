@@ -13,7 +13,7 @@ import { expectFocusInSight, untilFocused } from "./stories.testkit";
 const meta = {
   component: PrivacyNoticeDialog,
   args: { onClose: fn() },
-  parameters: { layout: "fullscreen" },
+  parameters: { layout: "fullscreen", screenshot: "page" },
 } satisfies Meta<typeof PrivacyNoticeDialog>;
 
 export default meta;

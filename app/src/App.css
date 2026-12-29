@@ -5182,8 +5182,10 @@ body {
   margin-block-start: var(--space-5);
 }
 
+/* Its focus ring is drawn inside its edge, clear of the words. */
 .reading-pane {
   align-items: stretch;
+  padding: var(--space-3);
 }
 
 :is(.usage-data-more, .reading-pane) > p {

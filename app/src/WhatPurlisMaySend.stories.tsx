@@ -20,7 +20,7 @@ let core: Core;
 
 const meta = {
   component: AskWhatPurlisMaySend,
-  parameters: { layout: "fullscreen" },
+  parameters: { layout: "fullscreen", screenshot: "page" },
   beforeEach: ({ parameters }) => {
     core = standIn(parameters.held as Partial<Core> | undefined);
     return () => clearMocks();
