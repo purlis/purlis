@@ -3810,3 +3810,43 @@ fn a_merge_that_waited_as_purlis_stopped_is_told_its_chat_as_lost() {
     again.keep_record_in(record());
     assert!(again.told_lost(|_| Some(9)).is_empty(), "told once");
 }
+
+/// #10977: a press of Merge asks the forge several things, one after another. Each step is timed
+/// by name, so a press that takes long names the one that did.
+#[test]
+fn a_press_times_each_step_it_waits_for_the_forge_in() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let transport = recorded(a_github_merge_at_head());
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+
+    let timed = purlis_core::opening::timed(|| {
+        super::pressed_in(
+            &project,
+            4,
+            "o/r",
+            12,
+            HEAD,
+            Seen::Protects,
+            &project.holds.every()[0].digest(),
+            &backend_of,
+        )
+    });
+
+    assert_eq!(timed.out, Ok(None));
+    let steps: Vec<&str> = timed.phases.iter().map(|step| step.name.as_str()).collect();
+    assert_eq!(
+        steps,
+        [
+            "reading the request again",
+            "reading where it stands",
+            "landing it",
+            "reading its merge commit",
+        ]
+    );
+}

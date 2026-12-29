@@ -152,9 +152,9 @@ fn code_over_a_new_pools_limit_is_offered_a_limit_that_holds_it() {
 
     let hit = over_the_limit(config.path(), "docker-contabo", 2550)
         .unwrap()
-        .expect("2550 MiB is over the default 1024");
+        .expect("2550 MiB is over the default 2048");
 
-    assert_eq!((hit.in_force, hit.needed), (1024, 2550));
+    assert_eq!((hit.in_force, hit.needed), (2048, 2550));
     assert!(
         hit.suggested.is_some_and(|raise_to| raise_to >= 2550),
         "{hit:?}"

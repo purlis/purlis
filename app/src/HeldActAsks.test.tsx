@@ -186,7 +186,7 @@ describe("a press that is still running (#10789)", () => {
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
     const busy = busyButton();
     // It only reads the forge again: nothing is pushed yet.
-    await waitFor(() => expect(busy).toHaveTextContent(/^Checking…$/));
+    await waitFor(() => expect(busy).toHaveTextContent(/^Checking with the forge…$/));
     expect(busy).toHaveAttribute("aria-disabled", "true");
     expect(busy).toHaveFocus();
     await user.click(busy);

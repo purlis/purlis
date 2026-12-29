@@ -166,6 +166,19 @@ pub struct Tasks {
     /// The waiting tasks, by id, whose records do not say who is above them, once the log says so
     /// (#10649).
     not_known: Mutex<std::collections::HashSet<String>>,
+    /// The requests of the waiting tasks that ended with a chat, by its id, whichever look ended
+    /// them, until that chat comes back: its one Update names them all (#10653).
+    ended_with: Mutex<HashMap<String, crate::waitends::Requests>>,
+    /// The dispatches whose wait a launch found ended and has not said yet, since the chats above
+    /// them have not started (#10653).
+    unsaid: Mutex<Vec<crate::waitback::Unsaid>>,
+    /// The waits that ended in this app and are not written down as said (#10653).
+    waits_over: Mutex<crate::waitback::WaitsOver>,
+    /// The waiting tasks a launch brought back, by id: the request of each is asked of once,
+    /// whatever its repo's list says (#10653).
+    waited_before: Mutex<std::collections::HashSet<String>>,
+    /// The requests the tasks of a chat that came back left open, by its number (#10653).
+    left_open: Mutex<HashMap<u32, Vec<crate::waitback::RequestOpen>>>,
     /// The reports of earlier runs handed to a chat that came back (`crate::restored`), by their
     /// dispatch record's id: the chat, and the file each was left in for its next turn (#2226).
     handed_over: Mutex<HashMap<String, (u32, std::path::PathBuf)>>,
@@ -235,6 +248,118 @@ impl Tasks {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(id.to_owned())
+    }
+
+    /// What [`Self::first_not_known`] keeps of task `id` goes, as it closed.
+    fn known_no_more(&self, id: &str) {
+        for ids in [&self.not_known, &self.waited_before] {
+            ids.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(id);
+        }
+    }
+
+    /// The task that waited on `request` ended with the chat whose id is `ended`.
+    pub(crate) fn ended_with(&self, ended: &str, request: (Option<String>, u64)) {
+        let mut all = self
+            .ended_with
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let requests = all.entry(ended.to_owned()).or_default();
+        if !requests.contains(&request) {
+            requests.push(request);
+        }
+    }
+
+    /// The requests [`Self::ended_with`] keeps of the chat whose id is `ended`.
+    pub(crate) fn all_ended_with(&self, ended: &str) -> crate::waitends::Requests {
+        self.ended_with
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(ended)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The chat whose id is `id` is back: what ended with it before is not its next end's.
+    pub(crate) fn back_again(&self, id: &str) {
+        self.ended_with
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
+
+    /// The waits that ended in this app and are not written down as said. Never held while another
+    /// lock is taken.
+    pub(crate) fn waits_over(&self) -> MutexGuard<'_, crate::waitback::WaitsOver> {
+        self.waits_over
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The waits of `later` ended with nothing said of it, which is left for later.
+    pub(crate) fn unsaid(&self, later: Vec<crate::waitback::Unsaid>) {
+        self.unsaid
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(later);
+    }
+
+    /// What [`Self::unsaid`] kept, taken.
+    pub(crate) fn take_unsaid(&self) -> Vec<crate::waitback::Unsaid> {
+        std::mem::take(&mut *self.unsaid.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The waiting task with id `id` was brought back by a launch.
+    pub(crate) fn waited_before(&self, id: &str) {
+        self.waited_before
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned());
+    }
+
+    /// Whether [`Self::waited_before`] was said of the task with id `id`.
+    pub(crate) fn has_waited_before(&self, id: &str) -> bool {
+        self.waited_before
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(id)
+    }
+
+    /// Chat `chat` came back, and its tasks left `requests` open.
+    pub(crate) fn left_open(&self, chat: u32, requests: Vec<crate::waitback::RequestOpen>) {
+        let mut left = self
+            .left_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if requests.is_empty() {
+            left.remove(&chat);
+        } else {
+            left.insert(chat, requests);
+        }
+    }
+
+    /// The requests [`Self::left_open`] kept of chat `chat`, where there is one.
+    pub(crate) fn requests_open(&self, chat: u32) -> Option<Vec<crate::waitback::RequestOpen>> {
+        self.left_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&chat)
+            .cloned()
+    }
+
+    /// Request `request` of clone `repo` merged or closed: no chat is said to have left it open.
+    pub(crate) fn open_no_more(&self, repo: &str, request: u64) {
+        let mut left = self
+            .left_open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        left.retain(|_, requests| {
+            requests.retain(|one| {
+                u64::from(one.request) != request || one.repo.as_deref() != Some(repo)
+            });
+            !requests.is_empty()
+        });
     }
 
     fn for_room(&self) -> MutexGuard<'_, Vec<ForRoom>> {
@@ -2051,7 +2176,7 @@ enum Wake {
     Waits {
         launch: bool,
     },
-    /// The person closed a task that waited on its request (#10649).
+    /// The person closed a task that waited on its request (#10649), or a limit of theirs did.
     WaitClosed(crate::waitends::Closing),
     /// The merge watch is told which requests tasks wait on now (#10650).
     Requests,
@@ -2123,8 +2248,8 @@ pub(crate) fn look_at_waits(held: &Held, launch: bool) {
     }
 }
 
-/// The person closed `waited`, a task that waited on its request, where it was one: the chat above
-/// it is told, on a thread of its own.
+/// The person closed `waited`, a task that waited on its request, where it was one, or purlis did at
+/// a limit of theirs: the chat above it is told, on a thread of its own.
 pub(crate) fn waiting_task_closed(held: &Held, waited: Option<crate::waitends::Closing>) {
     if let Some(closed) = waited {
         woken_later(held, Wake::WaitClosed(closed));
@@ -2420,6 +2545,67 @@ fn wake_tried(held: &Held, task: u32) {
     room_later(held);
 }
 
+/// **purlis's words of the waiting tasks of chat `chat` are kept until a turn of it has them**
+/// (#10653), a restart of the app included: called as one is left for it.
+pub(crate) fn words_kept(held: &Held, chat: u32) {
+    let key = key(held, chat);
+    ledger(held).talk.keep_words(chat, &key);
+}
+
+/// Chat `chat` is back from a restart: the words kept for it are its again. Answers whether there
+/// were any.
+pub(crate) fn words_back(held: &Held, chat: u32) -> bool {
+    let key = key(held, chat);
+    ledger(held).words_brought_back(chat, &key)
+}
+
+/// **The tells that waited for room to wake one of `tasks` before a restart wait for it again**
+/// (#10653), in the order they were told, by the messages left for each: where its sender was told
+/// that it waits, it is told as it goes out.
+pub(crate) fn room_again(held: &Held, tasks: &[u32]) {
+    let mut waited: Vec<(String, ForRoom)> = Vec::new();
+    for task in tasks {
+        if held.hibernated().of(*task).is_none() {
+            continue;
+        }
+        let left = dispatchtalk::waiting(held.root(), *task);
+        let Some((first, _)) = left.first() else {
+            continue;
+        };
+        let mut senders: Vec<u32> = Vec::new();
+        for (_, message) in &left {
+            if !senders.contains(&message.chat)
+                && held.chats().recorded_chat(message.chat).is_some()
+            {
+                senders.push(message.chat);
+            }
+        }
+        let key = key(held, *task);
+        let why = ledger(held)
+            .talk
+            .is_queued(&key)
+            .then(|| "a task limit left no room to wake it".to_owned());
+        let one = ForRoom {
+            task: *task,
+            key,
+            senders,
+            why,
+            granted: false,
+        };
+        waited.push((first.clone(), one));
+    }
+    waited.sort_by(|(one, _), (other, _)| one.cmp(other));
+    {
+        let mut waiting = held.tasks().for_room();
+        for (_, one) in waited {
+            if !waiting.iter().any(|kept| kept.task == one.task) {
+                waiting.push(one);
+            }
+        }
+    }
+    room_later(held);
+}
+
 /// What `one` held for its task, chat `now`, has gone out, or `not_woken` says why the task was
 /// not started: each sender told that it waited is told so, by purlis's own note and its line.
 fn went_out(held: &Held, one: &ForRoom, now: u32, not_woken: Option<String>) {
@@ -2447,6 +2633,9 @@ fn went_out(held: &Held, one: &ForRoom, now: u32, not_woken: Option<String>) {
         ledger.landed(*sender, Landed::WentOut(now));
     }
     drop(ledger);
+    for sender in &one.senders {
+        words_kept(held, *sender);
+    }
     for sender in &one.senders {
         woken_later(held, Wake::ToldOrSettled(*sender));
     }
@@ -2563,6 +2752,7 @@ pub(crate) fn program_stopped(held: &Held, task: u32, below: Vec<String>) {
         ledger.talk.stopped_word(from.chat, word);
         ledger.landed(from.chat, dispatched::Landed::StoppedWaiting(task));
     }
+    words_kept(held, from.chat);
     wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
 }
 
@@ -2579,14 +2769,13 @@ pub(crate) fn wait_over(held: &Held, task: u32) -> bool {
     held.tasks().ledger().wait_over(task, seen, asleep)
 }
 
-/// **The chat that asked for task `word.chat` is told its request ended** (#10650), where it is
-/// open: purlis's own note, for its next turn, and its line where it takes one. The task, unless
-/// it is `in_a_turn`, is looked at to end once it has had its moment.
-pub(crate) fn request_ended(
+/// **The chat that asked for task `word.chat` is left purlis's note that its request ended**
+/// (#10650), where it is open, for its next turn: under the caller's hold of the lock a report is
+/// taken under, before anything is written of the wait's end that a launch would read as said.
+pub(crate) fn request_ended_word(
     held: &Held,
     from: &HandedFrom,
     word: purlis_core::requestended::Word,
-    in_a_turn: bool,
 ) {
     let task = word.chat;
     if held.chats().recorded_chat(from.chat).is_some() {
@@ -2595,6 +2784,15 @@ pub(crate) fn request_ended(
             ledger.talk.request_ended_word(from.chat, word);
             ledger.landed(from.chat, dispatched::Landed::RequestEnded(task));
         }
+        words_kept(held, from.chat);
+    }
+}
+
+/// **The request task `task` waited on ended** (#10650): the chat that asked is typed its line for
+/// the note left for it, where it takes one. The task, unless it is `in_a_turn`, is looked at to
+/// end once it has had its moment.
+pub(crate) fn request_ended(held: &Held, from: &HandedFrom, task: u32, in_a_turn: bool) {
+    if held.chats().recorded_chat(from.chat).is_some() {
         wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
     }
     held.tasks().changed();
@@ -4105,6 +4303,8 @@ pub(crate) fn cancelled_without_a_report(held: &Held, task: u32) {
             _ => false,
         }
     };
+    // Whoever cancelled it knows that its wait ended.
+    crate::waitback::write_told(held);
     if ends {
         end_look_after(
             held,
@@ -4252,12 +4452,13 @@ pub fn started(held: &Held, task: u32) {
 /// Chat `task` was put back by a launch (#1463): where it is a dispatch's running task among
 /// `records`, the ledger keeps the start its record says, so its row says its age again. And
 /// where it is a task, how it came back (#3900): `kept` that its program ran on in the session
-/// host and was reattached, else that the restart ended it and it was started again.
+/// host and was reattached, else that the restart ended it and it was started again; `None` for
+/// one that waits on its request asleep (#10653), which no start brought back.
 pub fn brought_back(
     held: &Held,
     task: u32,
     records: &[purlis_core::dispatchrecord::Record],
-    kept: bool,
+    kept: Option<bool>,
 ) {
     use purlis_core::dispatchliveness::Restart;
     let is_a_task = held
@@ -4273,14 +4474,20 @@ pub fn brought_back(
     if record.is_none() && !is_a_task {
         return;
     }
-    let restart = if kept {
-        Restart::KeptRunning
-    } else {
-        Restart::StartedAgain
+    let restart = match kept {
+        Some(true) => Restart::KeptRunning,
+        Some(false) => Restart::StartedAgain,
+        None => Restart::StartedHere,
     };
     question_brought_back(held, task);
     let mut ledger = held.tasks().ledger();
     ledger.brought_back(task, record.map(|record| record.started.as_str()), restart);
+    if record
+        .and_then(|record| record.waits.as_ref())
+        .is_some_and(|waits| waits.fix_owed)
+    {
+        ledger.still_owes_a_fix(task);
+    }
     // The last note it sent is on its record, which a restart keeps (#3900): it was heard from
     // then, though not by this app. What it ran is kept in memory only. And its list row says
     // that note again, with its words where the record kept them (#3956).
@@ -5319,7 +5526,12 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
     }) {
         crate::finished::clear_asked_by(held, asker, &record.id);
     }
-    let left = waited.map(|closed| closed.left(held, held.chats().id_of(asker).as_deref()));
+    let left = waited.map(|closed| {
+        let left = closed.left(held, held.chats().id_of(asker).as_deref());
+        // The answer below says it.
+        closed.told(held);
+        left
+    });
     steps.row = clearing.elapsed();
     Ok(task(Answered::Closed { of, name, left }))
 }
@@ -5542,6 +5754,7 @@ pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
         end_look(held, asker, Looked::Moved);
         rest_later(held, asker);
     }
+    held.tasks().left_open(chat, Vec::new());
     // What waited for room to wake it reaches nobody, and it may leave room for another (#10646).
     if let Some(gone) = held.tasks().room_forgets(chat) {
         never_woken(held, &gone.key);
@@ -5556,6 +5769,7 @@ pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
 /// tell stays queued with nothing here waiting for it after a wake that was refused, or a restart
 /// of the app.
 pub(crate) fn never_woken(held: &Held, key: &str) {
+    held.tasks().known_no_more(key);
     ledger(held).talk.queued_became(
         key,
         &dispatchtalk::Delivered::Undeliverable {
@@ -5573,6 +5787,9 @@ pub fn followed(held: &Held, old: u32, new: u32) {
         purlis_core::dispatchqueue::moved(socket, old, new);
     }
     held.tasks().ledger().followed(old, new);
+    let left = held.tasks().requests_open(old).unwrap_or_default();
+    held.tasks().left_open(old, Vec::new());
+    held.tasks().left_open(new, left);
     crate::taskdisk::followed(held, old, new);
     crate::turnfeed::task_followed(held, old, new);
     // A cancel under way goes on, as a cancel of the new run (#1459).
