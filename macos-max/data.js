@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798520185000,
+  "lastUpdate": 1798524596666,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -60022,6 +60022,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 128, 125, 128, 128, 117, 105, 125, 124, 111, 127 ms; worst 128 ms; commit c559f640e83b004bd897968ec9a643443c46e543, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "28c48a71a773ac3a72735167f7710597c78a9c97",
+          "message": "The session host follows what a chat's prompt is known to hold (#10601) (#10876)\n\n* A phone is told why a chat's prompt is not known, and the log names the cause (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Measure what Claude Code's prompt hook reports of a typed line (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* The phone's refusal says what clears each cause, and a turn counts only from the chat's own run (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Take the prompt hook's measurement out again: it guards nothing (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A report the session host does not take leaves a chat's prompt known (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A phone's message checks the prompt again at the moment it is typed (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Name two tests by the rule they hold (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A phone is told what its message came to, and other review fixes (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Name the count of turns begun apart from the turn record (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* The session host follows what a chat's prompt is known to hold (#10601)\n\nThe host follows every key it types into a chat, by the window's own rules,\nnow shared in `purlis_core::promptline`, and holds one value for a chat's\nrun in memory. `Write` says whose the bytes are (session protocol 1.131);\nbytes that do not say leave the prompt not known until the person sends a\nline. Nothing reads the host's value yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A prompt hook that came late counts for the turn it belongs to (#10601)\n\nA prompt drained from what a chat's hooks kept pays for a turn that ended\nwith no beginning heard, in the session host and, told by it, in the window.\nA prompt made up from a tool takes its line once, and nothing where a turn\nruns already. A chat's prompt counts as empty only when purlis knows that no\nturn is running.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A phone hears at once when a chat still takes what was sent before (#10601)\n\nWhere the chat's input lane never came free, nothing was typed for certain:\nwhat was left for the chat is kept, and the phone is not left waiting. A\nrefusal of the session host's own is as it was, since the line may have\nbeen typed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Measure what Claude Code's prompt hook reports of a typed line (#10601)\n\nA measurement on CI's own Claude Code, with a stand-in model. It is taken\nout again before this lands, once CI has shown what it reports of a line\nsent with work out and of one sent during a tool call.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* purlis is more careful about when a chat's prompt counts as empty (#10601)\n\nA line sent in a turn that a chat does not show as running is one sent in a turn. What the prompt holds is then not known until the next line sent at rest is taken. A tool the chat begins says which turn the prompts heard so far belong to, in the window and in the session host.\n\nA test plays random orders of keys, hooks, ends of turns, tools and late prompts to a simple model of a chat.\n\nThe session host keeps no words typed, only how many characters there are and which are backslashes. It follows the bytes of two links in the order the program reads them. The window hears a late prompt in its place among the reports.\n\nThe measurement of Claude Code's prompt hook is taken out, now that its result is in.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A turn that was interrupted leaves its chat's prompt not known (#10601)\n\nIt is not known until the next line sent there is taken, whoever pressed the key and whether the prompt was empty before. The random orders play interrupts too.\n\nA program taken over from an earlier host gets its typing lock as well, which the last commit left out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* purlis takes more care before it counts a chat's prompt as empty (#10601)\n\nCtrl+C counts as clearing it only a minute after the last turn ended, or once the harness says the chat sits idle. A Stop hook's word that its turn went on is read. After Ctrl+S, two later lines are to be taken. A line of purlis's that the session host refused leaves the prompt not known.\n\nA chat whose turn was interrupted is known again after a minute at rest and a line sent there, also where its turns use no tool.\n\nADR 0139 is amended, and the random orders play all of it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A terminal's own report that was refused leaves the prompt as it was known (#10601)\n\nA focus report, a device's answer or the mouse puts nothing in the prompt, so it changes nothing of it where the session host does not take it, in the window and in the host alike. Keys, and a report with a key beside it, still do.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T04:02:18Z",
+          "tree_id": "2328a5c1d4b38bf4e1dbf7c74a151b44ff553ca2",
+          "url": "https://github.com/purlis/purlis/commit/28c48a71a773ac3a72735167f7710597c78a9c97"
+        },
+        "date": 1798524578870,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 42, 39, 45, 38, 45, 42, 46, 40 ms; worst 47 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 45, 43, 46, 44, 43, 44, 43, 42, 46 ms; worst 57 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 52, 46, 50, 65, 54, 66, 55, 50, 51 ms; worst 66 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 34, 54, 51, 50, 50, 58, 47, 54, 53, 51 ms; worst 58 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 44, 37, 43, 56, 43, 39, 40, 38 ms; worst 56 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 92,
+            "unit": "ms",
+            "extra": "median of 10 switches: 102, 88, 93, 91, 88, 93, 93, 91, 95, 91 ms; worst 102 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 44, 46, 44, 42, 38, 44, 37, 52, 42 ms; worst 52 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 133.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 118, 120, 127, 135, 133, 135, 129, 135, 134 ms; worst 137 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 38, 41, 39, 40, 43, 39, 41, 37 ms; worst 45 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 41, 40, 41, 39, 39, 39, 39, 41 ms; worst 41 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 43, 43, 43, 44, 44, 45, 42, 44, 42 ms; worst 45 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 35, 44, 40, 40, 44, 41, 39, 44, 40 ms; worst 44 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 45, 42, 50, 44, 44, 42, 52, 55 ms; worst 55 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 83,
+            "unit": "ms",
+            "extra": "median of 10 switches: 95, 80, 84, 83, 78, 83, 83, 83, 84, 81 ms; worst 95 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 48, 44, 54, 38, 51, 71, 45, 37 ms; worst 71 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 123, 124, 122, 135, 127, 127, 129, 141, 128, 142 ms; worst 142 ms; commit 28c48a71a773ac3a72735167f7710597c78a9c97, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
