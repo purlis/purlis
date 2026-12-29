@@ -189,12 +189,16 @@ fn the_runner(machine: &Machine, pool: &str) -> OnTheRunner {
 /// image with a layer more (`tests/remote-docker/up.sh`), so a pool there can move to it.
 const REMOTE_NEXT_IMAGE: &str = "REMOTE_DOCKER_TEST_REGISTRY_DOWN_IMAGE";
 
-/// Moves a pool on another machine to its next image, its old runner draining with no look at it
-/// yet. An update goes only between images of purlis's own name, so this is the person's change of
-/// image.
+/// Moves a pool on another machine to its next image, as [`moved_to`] does.
 fn moved_there(machine: &Machine, pool: &str) {
     let next = std::env::var(REMOTE_NEXT_IMAGE).expect("tests/remote-docker/up.sh names it");
-    let next = purlis_core::dockerpool::Image::pinned(&next).expect("named by digest");
+    moved_to(machine, pool, &next);
+}
+
+/// Moves a pool to the image `next`, its old runner draining with no look at it yet. An update
+/// goes only between images of purlis's own name, so this is the person's change of image.
+fn moved_to(machine: &Machine, pool: &str, next: &str) {
+    let next = purlis_core::dockerpool::Image::pinned(next).expect("named by digest");
     let docker = machine.for_pool(pool).expect("its engine answers").docker;
     docker.declared(&next).expect("it is there");
     purlis_core::pools::change_kind(
@@ -1491,14 +1495,21 @@ set -- $(df -P -B1 "$HOME" | tail -n 1)
 
     #[test]
     fn in_a_docker_pool() {
-        let Some((image, next)) = the_journeys_images() else {
+        // The image that carries the chat's program, as the one that ships does not. The pool
+        // moves from it to the one that ships.
+        let (Ok(image), Ok(next)) = (std::env::var(DOCKER_POOL_IMAGE), std::env::var(NEXT_IMAGE))
+        else {
+            assert!(
+                std::env::var_os(PARITY).is_none(),
+                "{PARITY} is set and {DOCKER_POOL_IMAGE} or {NEXT_IMAGE} names no runner image"
+            );
             return;
         };
-        let scripts = tempfile::tempdir().expect("a folder for its docker");
-        let docker = a_docker_of_the_jobs_registry(scripts.path());
+        let docker =
+            Docker::at(std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()));
         let (target, machine, pool, again) = a_window_again_on_a_pool_of(&image, docker);
         it_does(&target, &machine, &pool, &again, || {
-            moved_here(&machine, &next)
+            moved_to(&machine, &pool, &format!("{REGISTRY_NAME}@{next}"));
         });
     }
 
@@ -1607,18 +1618,19 @@ set -- $(df -P -B1 "$HOME" | tail -n 1)
 
         let project =
             purlis_core::scaffold::planefile::id_to_hold_by(&target.root).expect("its id");
+        // Words of a shell: its data home is a pattern, which quotes would keep as it is.
         let folder = format!(
             "{}/{}/{project}/workspaces/{WORKSPACE}/.worktrees/{CLONE}/{TASK}",
             purlis_core::datahome::IN_A_RUNNER_CONTAINER,
             purlis_core::datahome::PROJECTS,
         );
         let work = format!(
-            "cd '{folder}' && git rev-parse HEAD '{TASK}' && git log -1 --format=%s && \
+            "cd {folder} && git rev-parse HEAD '{TASK}' && git log -1 --format=%s && \
              git status --porcelain && cat task.txt Cargo.toml notes.md && \
              cd \"$HOME\" && cat '{}' '{}' && ls fills-the-disk",
             kept[0], kept[1]
         );
-        let built = format!("ls -d '{folder}/target' 2>/dev/null || echo none");
+        let built = format!("ls -d {folder}/target 2>/dev/null || echo none");
         let before = in_its_home(&docker, &disk.there, &work);
         assert!(
             before.contains("the task\n M Cargo.toml\n?? notes.md\n"),

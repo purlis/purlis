@@ -160,7 +160,8 @@ fn a_home_that_could_not_be_cleared_says_why_and_waits() {
 
     let config = tempfile::tempdir().unwrap();
     let _made = a_stopped_runner(config.path(), runners::now() - 3600);
-    let no_engine = crate::dockerpool::Docker::at(config.path().join("no-docker"));
+    let no_engine = crate::dockerpool::Docker::at(config.path().join("no-docker"))
+        .with_settings_in(config.path().join("settings"));
     assert!(clear_stopped_home(config.path(), &no_engine, "first").is_err());
 }
 
