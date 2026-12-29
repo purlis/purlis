@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798543969453,
+  "lastUpdate": 1798544098279,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "stress (macos-latest)": [
@@ -19234,6 +19234,40 @@ window.BENCHMARK_DATA = {
             "value": 1272.5,
             "unit": "MB",
             "extra": "median of 6 samples: 1249.2, 1263.8, 1281.2, 1301.3, 1301.8, 718.9 MB; window 881.4 MB, session host 389.9 MB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "383c62aef002a12fb8a433c2c95cfcadf435ba50",
+          "message": "Pool setup shows each reading's answer, however fast Continue is pressed (#10966) (#10972)\n\nA reading's answer was dropped whenever a later reading had started, so\npresses faster than a reading dropped every answer and the tab never moved\non. An answer is now dropped only when a newer one is already shown.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB09E3P52TZ1AH2HSMWH137E\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T08:03:34Z",
+          "url": "https://github.com/purlis/purlis/commit/383c62aef002a12fb8a433c2c95cfcadf435ba50"
+        },
+        "date": 1798544081172,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "M2 web content at fifty hot chats, fresh app (resident)",
+            "value": 1673.2,
+            "unit": "MB",
+            "extra": "median of 3 samples: 1261.3, 1673.2, 2529.9 MB"
+          },
+          {
+            "name": "M3 native side with no chats, fresh app (window + session host, resident)",
+            "value": 934.5,
+            "unit": "MB",
+            "extra": "median of 6 samples: 693.7, 858, 912.4, 956.7, 958.7, 1006.1 MB; window 533.1 MB, session host 386.3 MB"
           }
         ]
       }
