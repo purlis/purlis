@@ -11,7 +11,8 @@
 //! and the end of the screen where a case looks at it. After a key a case types [`AFTER`] and
 //! Enter, so the next prompt the hook reports is what the key left, with that at its end. None fails
 //! on what Claude Code did: a step never reached is printed too, and ends its case. What is
-//! asserted is the version, and that it came up.
+//! asserted is the version, and that it came up. Each case is run twice, so one whose timing changes
+//! its answer is seen to.
 //!
 //! The model is a stand-in, so no model is called and no credential is used. The words typed are
 //! made up. `#[ignore]`d everywhere but CI's two Claude Code steps, which run the ignored ones too.
@@ -434,7 +435,7 @@ fn end_of(session: &Session) -> Vec<String> {
 }
 
 /// Runs one case on a Claude Code of its own, and answers its `measured:` lines.
-fn measured(program: &Path, case: &Case) -> String {
+fn measured(program: &Path, case: &Case, run: usize) -> String {
     let name = &case.name;
     let scratch = tempfile::tempdir().expect("a folder");
     let at = scratch.path().canonicalize().expect("a real folder");
@@ -488,7 +489,7 @@ fn measured(program: &Path, case: &Case) -> String {
     });
     reported
         .chain(missed)
-        .map(|line| format!("measured: {name}: {line}\n"))
+        .map(|line| format!("measured: Claude Code, {name}, run {run}: {line}\n"))
         .collect()
 }
 
@@ -584,30 +585,33 @@ fn told(noted: &Value) -> Option<String> {
         .then(|| "a suggestion was asked for".to_owned())
 }
 
-/// Measures `cases` at once, each on its own Claude Code: they mostly wait.
+/// Measures `cases` twice, each time at once and each on its own Claude Code: they mostly wait.
 fn measure(cases: &[Case]) {
     purlis_core::unsteered!();
     let scratch = tempfile::tempdir().expect("a folder");
     let program = claude_code(scratch.path());
-    let said: Vec<_> = std::thread::scope(|scope| {
-        let running: Vec<_> = cases
-            .iter()
-            .map(|case| {
-                let program = &program;
-                scope.spawn(move || measured(program, case))
-            })
-            .collect();
-        running.into_iter().map(|case| case.join()).collect()
-    });
-    // What the others saw is printed, whichever case could not be measured.
-    for said in said.iter().flatten() {
-        println!("{said}");
+    println!("measured: Claude Code, the version is {}", SUPPORTED.trim());
+    for run in 1..=2 {
+        let said: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = cases
+                .iter()
+                .map(|case| {
+                    let program = &program;
+                    scope.spawn(move || measured(program, case, run))
+                })
+                .collect();
+            running.into_iter().map(|case| case.join()).collect()
+        });
+        // What the others saw is printed, whichever case could not be measured.
+        for said in said.iter().flatten() {
+            println!("{said}");
+        }
+        let missed = said.iter().filter(|said| said.is_err()).count();
+        assert_eq!(
+            missed, 0,
+            "Claude Code did not come up for a case: see above"
+        );
     }
-    let missed = said.iter().filter(|said| said.is_err()).count();
-    assert_eq!(
-        missed, 0,
-        "Claude Code did not come up for a case: see above"
-    );
 }
 
 const INTERRUPTS: [(&str, &[u8]); 2] = [("Escape", ESCAPE), ("Ctrl+C", CTRL_C)];
