@@ -565,6 +565,35 @@ fn what_a_chat_open_at_the_restart_told_stays_however_many_chats_close_after_it(
     assert_eq!(next.unknown_before, None);
 }
 
+/// #10619: a home that was given this app's masks makes what it learns alone under the file's key.
+#[test]
+fn what_a_window_takes_from_a_home_is_kept_across_a_restart_once_it_says_so() {
+    use seen::given::{FromAHome, Masks, take_from_a_home};
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    a_file_with(dir.path(), "a-value-from-before-9p");
+    starts(dir.path());
+    let told = "told-to-a-home-alone-9q and in words";
+    let (_, key) = searched_with_its_raw_key().expect("it is open");
+    let masks = Masks::of_a_told(told, Some(key)).expect("it is made");
+    assert!(seen::found_for_a_phone(told).is_empty());
+    {
+        let _full = crate::rewrite::hook::set(|_, _| Err(io::Error::other("the disk is full")));
+        assert_eq!(take_from_a_home(&masks), FromAHome::NotWritten);
+    }
+
+    assert_eq!(take_from_a_home(&masks), FromAHome::Kept);
+
+    // It is stopped with no more written.
+    is_stopped();
+    assert!(seen::found_for_a_phone(told).is_empty());
+    starts(dir.path());
+    assert!(!seen::found_for_a_phone(told).is_empty());
+    assert_eq!(unknown_before(), None);
+}
+
 #[test]
 fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
     let dir = tempfile::tempdir().unwrap();

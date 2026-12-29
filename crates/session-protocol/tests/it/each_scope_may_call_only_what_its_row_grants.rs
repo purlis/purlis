@@ -305,6 +305,12 @@ fn every_command() -> Vec<Command> {
                 "a part".into(),
             )),
         },
+        // And what that home alone masks, to the window alone (1.137).
+        Command::HomeMasks {
+            project: "01J9PRJCT00000000000000000".into(),
+            list: "a list".into(),
+            at: 0,
+        },
         // Which projects the host is the home of: a device with full rights alone (1.131).
         Command::OpenAtHome {
             path: "/home/dev/ledger".into(),
@@ -739,6 +745,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "board_moved",
             "board",
             "tell_home",
+            "home_masks",
             "open_at_home",
             "leave_home",
             "home_projects",

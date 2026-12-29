@@ -5764,6 +5764,24 @@ impl Planes {
                 asks(asking);
             }
         }));
+        // An ask given before its chat was marked is given again, and the home told (#10619).
+        held.chats.tells_what_is_read_to(Box::new({
+            let held = Arc::downgrade(&held);
+            move || {
+                if let Some(held) = held.upgrade() {
+                    held.chats.sessions().asks_moved();
+                    held.hooks.home().changed();
+                }
+            }
+        }));
+        held.hooks.when_a_value_is_untaken(Arc::new({
+            let held = Arc::downgrade(&held);
+            move |untaken| {
+                if let Some(held) = held.upgrade() {
+                    held.chats.is_named_by_its_host(untaken.chat);
+                }
+            }
+        }));
         // A request in a merge queue from before is watched on until it lands or leaves (#9491).
         crate::mergeholds::opened(&Arc::downgrade(&held));
         // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).

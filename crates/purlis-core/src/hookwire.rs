@@ -3362,6 +3362,14 @@ pub struct CommitMade {
     pub chat: u32,
 }
 
+/// **A chat read a value its window did not say it took** (#10619), said by its host before the chat
+/// is answered: the chat alone, and nothing of the value.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ValueUntaken {
+    /// The app's number for the chat that read it.
+    pub chat: u32,
+}
+
 /// **A runner's host refused a chat's `secret exec` of a program its persona does not declare**
 /// (#9736): what the window needs to show the line that would declare it, and no more. It never
 /// carries a value: a run refused here was sent none, and the command's own words beyond the

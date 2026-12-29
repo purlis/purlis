@@ -923,9 +923,20 @@ use crate::view::{Limits, Views};
 /// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
 /// answers is the one it asked before the start. A host before 1.135 refuses both
 /// `unknown_command`.
+///
+/// 1.137 has the home give a window what it masks alone (#10619): what its chats read while no window
+/// was there. The home's answer names the list, and the window takes it part by part
+/// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
+/// repeat what it does not know, as it did.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 135,
+    minor: 137,
+};
+
+/// The version that first gives a window what the home alone masks ([`Command::HomeMasks`], #10619).
+pub const GIVES_MASKS: Version = Version {
+    major: 1,
+    minor: 137,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -935,8 +946,9 @@ pub const KNOWS_MASKS: Version = Version {
     minor: 133,
 };
 
-/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
-/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+/// **One part of what a window masks, for its project's home, or of what that home alone masks, for the
+/// window** (#10619), as the core says it. Kept in memory alone: no `Debug` prints it, and it is wiped
+/// as it is let go of.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct GivenMasks(String);
@@ -1941,6 +1953,14 @@ pub enum Command {
         /// One part of what the window masks ([`KNOWS_MASKS`]), taken after `facts`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         masks: Option<GivenMasks>,
+    },
+    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.137, #10619), which
+    /// the home named in its answer to [`Self::TellHome`]. Answered [`Answer::HomeMasks`]. The window's
+    /// alone, and refused to one that has not given the home its own.
+    HomeMasks {
+        project: String,
+        list: String,
+        at: usize,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
@@ -3830,6 +3850,8 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
+    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.137).
+    HomeMasks(GivenMasks),
     /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
     AtHome(AtHome),
     /// The projects this host is the home of: [`Command::HomeProjects`] (1.131).
@@ -4867,6 +4889,7 @@ wire_words!(Command {
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
     TellHome => "tell_home",
+    HomeMasks => "home_masks",
     OpenAtHome => "open_at_home",
     LeaveHome => "leave_home",
     HomeProjects => "home_projects",
@@ -4981,9 +5004,10 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
-                Power::Board
-            }
+            Command::BoardMoved { .. }
+            | Command::Board { .. }
+            | Command::TellHome { .. }
+            | Command::HomeMasks { .. } => Power::Board,
             Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
                 Power::Home
             }
@@ -5113,6 +5137,7 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     HomeHolds => "home_holds",
+    HomeMasks => "home_masks",
     AtHome => "at_home",
     HomeProjects => "home_projects",
     Programs => "programs",
@@ -5736,6 +5761,7 @@ impl Lane {
             // And what a window takes back follows them too (1.13).
             Command::BoardMoved { project, .. }
             | Command::TellHome { project, .. }
+            | Command::HomeMasks { project, .. }
             | Command::Board { project }
             | Command::ProgramsOf { project } => Some(Lane::Board(project.clone())),
             // A login is one more of the browser's acts, in their order.

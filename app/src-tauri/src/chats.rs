@@ -462,10 +462,55 @@ const ORIGIN_LOOKED_UP_EVERY: std::time::Duration = std::time::Duration::from_se
 
 /// The chat that words are given to, where they may hold a value that is not masked: by its number,
 /// and by its id ([`Chats::words_of`]). Neither where they may not.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Words {
     number: Option<u32>,
     id: Option<String>,
+    /// The chat they are of, where that is only known once the home was heard ([`ToHear`]).
+    from: Option<Of>,
+    /// When they were given, where they wait for that.
+    since: Option<std::time::Instant>,
+}
+
+/// How long words that were given wait for the home to say what the chat they are of may repeat. Past it
+/// that one is taken as one that may ([`Chats::ends_waits_of`]).
+pub(crate) const JUDGED_WITHIN: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The chat that words are of.
+#[derive(Debug, Clone)]
+enum Of {
+    /// One of this run, by its number.
+    Number(u32),
+    /// The one with this lasting id, as a report that was kept says.
+    Id(String),
+    /// Nothing says which: taken as one that may repeat a value, where any is.
+    NotKnown,
+}
+
+/// **What this window has still to hear of what its chats may repeat** (#10619): the project's home may
+/// know a value that no window took. Until then nothing of a chat it is so of is read on a phone.
+#[derive(Debug, Default)]
+struct ToHear {
+    /// The home has not answered this window yet, so it is so of every chat.
+    awaits_the_home: bool,
+    /// Each chat that read one this window has still to take, by its number and its id.
+    to_come: std::collections::BTreeSet<(u32, Option<String>)>,
+    /// Each chat its host named since the home was last asked, and whether it was asked again since
+    /// ([`Chats::asks_its_home`]): what it answered before says nothing of one.
+    named: std::collections::BTreeMap<(u32, Option<String>), bool>,
+    /// The words given meanwhile of a chat it is so of: each says which, and who they were given to.
+    given: Vec<Words>,
+}
+
+impl ToHear {
+    /// Each chat it is so of by itself.
+    fn of_them(&self) -> std::collections::BTreeSet<(u32, Option<String>)> {
+        self.to_come
+            .iter()
+            .chain(self.named.keys())
+            .cloned()
+            .collect()
+    }
 }
 
 /// When this process started a chat: by the time that only goes on, and by the clock then.
@@ -1083,8 +1128,12 @@ pub struct Chats {
     /// The chats handed a value that is not masked, by their numbers in this run
     /// ([`Self::handed_one_not_masked`]).
     not_masked: Mutex<std::collections::BTreeSet<u32>>,
-    /// The project's home has not answered this window yet ([`Self::awaits_its_home`]).
-    awaits_the_home: AtomicBool,
+    to_hear: Mutex<ToHear>,
+    /// Held as [`ToHear::given`] is judged, so only one takes any off it.
+    judging: Mutex<()>,
+    /// Told each time a phone may read another chat, or one chat less ([`Self::tells_what_is_read_to`]).
+    #[allow(clippy::type_complexity)]
+    what_is_read: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// When each open chat's runner last said it made a commit for it (#9796), which only a fetch
     /// begun since can have brought. In memory alone: a window started since knows of none.
     made_there: Mutex<HashMap<u32, std::time::Instant>>,
@@ -2172,7 +2221,9 @@ impl Chats {
             let_go: Mutex::new(HashMap::new()),
             origins: Mutex::default(),
             not_masked: Mutex::default(),
-            awaits_the_home: AtomicBool::new(false),
+            to_hear: Mutex::default(),
+            judging: Mutex::default(),
+            what_is_read: std::sync::OnceLock::new(),
             made_there: Mutex::default(),
             asking_home: Mutex::default(),
             never_started: Mutex::new(None),
@@ -4201,6 +4252,280 @@ impl Chats {
     /// goes on from was, whether it is open or closed. Where any chat of this app was, so may one of
     /// which it cannot be told who it is or what it goes on from.
     pub(crate) fn may_repeat_one_not_masked(&self, session: u32) -> bool {
+        self.is_to_be_heard_of(session) || self.is_marked(session)
+    }
+
+    /// The project's home is asked what it knows: until it answers, any chat may repeat a value this
+    /// window does not mask.
+    pub(crate) fn awaits_its_home(&self) {
+        lock(&self.to_hear).awaits_the_home = true;
+    }
+
+    /// **The home was heard**: the chats `to_come` read a value this window has still to take, and
+    /// nothing of any other is to come. None are where there is no home to ask.
+    pub(crate) fn home_is_heard(&self, to_come: std::collections::BTreeSet<(u32, Option<String>)>) {
+        let moved = {
+            let mut to_hear = lock(&self.to_hear);
+            let awaited = std::mem::take(&mut to_hear.awaits_the_home);
+            let before = to_hear.of_them();
+            to_hear.to_come = to_come;
+            to_hear.named.retain(|_, was_asked_since| !*was_asked_since);
+            awaited || before != to_hear.of_them()
+        };
+        self.judges_what_was_given();
+        if moved {
+            self.what_is_read_moved();
+        }
+    }
+
+    /// The home is about to be asked: its answer says of each chat named until now.
+    pub(crate) fn asks_its_home(&self) {
+        lock(&self.to_hear)
+            .named
+            .values_mut()
+            .for_each(|was_asked_since| *was_asked_since = true);
+    }
+
+    /// **The host says that chat `session` read a value this window did not take**: until the home was
+    /// asked since, that is so of it.
+    pub(crate) fn is_named_by_its_host(&self, session: u32) {
+        let one = (session, self.id_of(session));
+        let is_new = lock(&self.to_hear).named.insert(one, false).is_none();
+        if is_new {
+            self.what_is_read_moved();
+        }
+    }
+
+    /// **`told` is told each time a phone may read another chat, or one chat less**: what was given of
+    /// their asks is given again. Set once. Told whatever lock is held, so it returns at once.
+    pub(crate) fn tells_what_is_read_to(&self, told: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.what_is_read.set(told);
+    }
+
+    /// A phone may read another chat now, or one chat less.
+    pub(crate) fn what_is_read_moved(&self) {
+        if let Some(told) = self.what_is_read.get() {
+            told();
+        }
+    }
+
+    /// Whether what chat `session` may repeat is known only once the home was heard.
+    fn is_to_be_heard_of(&self, session: u32) -> bool {
+        self.may_be_named(&Of::Number(session))
+    }
+
+    /// [`Self::is_to_be_heard_of`], of the chat that words are `of`.
+    fn may_be_named(&self, of: &Of) -> bool {
+        let (to_come, given) = {
+            let to_hear = lock(&self.to_hear);
+            if to_hear.awaits_the_home {
+                return true;
+            }
+            (to_hear.of_them(), to_hear.given.clone())
+        };
+        self.is_of_one_named(of, &to_come, &given.iter().collect::<Vec<_>>())
+    }
+
+    /// Whether chat `session`, or one it goes on from, is one of `to_come` or was given one of `given`.
+    fn is_named(
+        &self,
+        session: u32,
+        to_come: &std::collections::BTreeSet<(u32, Option<String>)>,
+        given: &[&Words],
+    ) -> bool {
+        if to_come.is_empty() && given.is_empty() {
+            return false;
+        }
+        to_come.contains(&(session, None))
+            || given.iter().any(|words| words.number == Some(session))
+            || self.is_one_of(session, &|id| {
+                to_come.iter().any(|(_, one)| one.as_deref() == Some(id))
+                    || given.iter().any(|words| words.id.as_deref() == Some(id))
+            })
+    }
+
+    /// [`Self::is_named`], of the chat that words are `of`.
+    fn is_of_one_named(
+        &self,
+        of: &Of,
+        to_come: &std::collections::BTreeSet<(u32, Option<String>)>,
+        given: &[&Words],
+    ) -> bool {
+        let id = match of {
+            Of::Number(session) => return self.is_named(*session, to_come, given),
+            _ if to_come.is_empty() && given.is_empty() => return false,
+            Of::NotKnown => return true,
+            Of::Id(id) => id,
+        };
+        // One named by its number alone is any whose id is not known.
+        let is_it = |number: u32, named: Option<&str>, id: &str| match named {
+            Some(named) => named == id,
+            None => self.logged_id_of(number).is_none_or(|its| its == id),
+        };
+        self.goes_on_from_one(id.clone(), &|id| {
+            to_come
+                .iter()
+                .any(|(number, named)| is_it(*number, named.as_deref(), id))
+                || given.iter().any(|words| match words.number {
+                    Some(number) => is_it(number, words.id.as_deref(), id),
+                    None => words.id.as_deref() == Some(id),
+                })
+        })
+    }
+
+    /// Whether the chat that words are `of` was handed a value that is not masked, or one it goes on from
+    /// was.
+    fn is_of_one_marked(&self, of: &Of) -> bool {
+        use purlis_core::secrets::seen;
+        let any = || !lock(&self.not_masked).is_empty() || seen::any_is_marked();
+        match of {
+            Of::Number(session) => self.is_marked(*session),
+            Of::Id(id) => any() && self.goes_on_from_one(id.clone(), &seen::is_marked),
+            Of::NotKnown => any(),
+        }
+    }
+
+    /// Judges the words given while the home was not heard: where the chat they are of may repeat a value
+    /// that is not masked, so may the one they were given to; and they are kept only while the one is still
+    /// to be heard of, by itself or by the words it was given. None is off the list before it is judged,
+    /// so a chat that is asked after meanwhile is still to be heard of.
+    fn judges_what_was_given(&self) {
+        let _one_at_a_time = lock(&self.judging);
+        let (to_come, given) = {
+            let to_hear = lock(&self.to_hear);
+            if to_hear.awaits_the_home || to_hear.given.is_empty() {
+                return;
+            }
+            (to_hear.of_them(), to_hear.given.clone())
+        };
+        // Each one marked may make the next.
+        let mut left: Vec<usize> = (0..given.len()).collect();
+        let from = |at: &usize| given[*at].from.as_ref().unwrap_or(&Of::NotKnown);
+        loop {
+            let (marked, rest): (Vec<usize>, Vec<usize>) =
+                left.iter().partition(|at| self.is_of_one_marked(from(at)));
+            left = rest;
+            if marked.is_empty() {
+                break;
+            }
+            for at in marked {
+                self.marks_the_reader_of(&given[at]);
+            }
+        }
+        // As may each one kept.
+        let mut kept: Vec<usize> = Vec::new();
+        loop {
+            let words: Vec<&Words> = kept.iter().map(|at| &given[*at]).collect();
+            let (more, rest): (Vec<usize>, Vec<usize>) = left
+                .iter()
+                .partition(|at| self.is_of_one_named(from(at), &to_come, &words));
+            left = rest;
+            if more.is_empty() {
+                break;
+            }
+            kept.extend(more);
+        }
+        let mut at = 0;
+        self.keeps_waiting(|_| {
+            // One given since is judged the next time.
+            let stays = at >= given.len() || kept.contains(&at);
+            at += 1;
+            stays
+        });
+    }
+
+    /// The chat `words` were given to may repeat a value that is not masked.
+    fn marks_the_reader_of(&self, words: &Words) {
+        self.is_handed_words(&Words {
+            from: None,
+            ..words.clone()
+        });
+        if let Some(number) = words.number {
+            // It may have its id only since.
+            self.handed_one_not_masked(number, words.id.as_deref());
+        }
+    }
+
+    /// Of the words given, those that `stays` says wait on. A chat none of them was given to is judged.
+    fn keeps_waiting(&self, mut stays: impl FnMut(&Words) -> bool) {
+        let mut to_hear = lock(&self.to_hear);
+        let given = std::mem::take(&mut to_hear.given);
+        let (wait, judged): (Vec<Words>, Vec<Words>) =
+            given.into_iter().partition(|words| stays(words));
+        to_hear.given = wait;
+        // While that is held, as another word to the same chat waits by the same id.
+        for words in &judged {
+            let Some(id) = words.id.as_deref() else {
+                continue;
+            };
+            // Marked by its number alone, where it got its id as it was judged.
+            let number = words.number;
+            if number.is_some_and(|number| lock(&self.not_masked).contains(&number)) {
+                purlis_core::secrets::seen::handed_one_not_masked(id);
+            }
+            let waits = |words: &Words| words.id.as_deref() == Some(id);
+            if !to_hear.given.iter().any(waits) {
+                purlis_core::secrets::seen::is_judged(id);
+            }
+        }
+    }
+
+    /// **Chat `number` has the id `id` from now on**: it was known by its number alone until now. Where it
+    /// waits to be judged it does so by its id too, and where it is marked, so is its id. Told before its
+    /// program runs.
+    pub(crate) fn is_known_by(&self, number: u32, id: &str) {
+        use purlis_core::secrets::seen;
+        {
+            let mut to_hear = lock(&self.to_hear);
+            for words in &mut to_hear.given {
+                if words.number == Some(number) && words.id.is_none() {
+                    words.id = Some(id.to_owned());
+                    seen::waits_to_be_judged(id);
+                }
+            }
+        }
+        // After it: one judged in between is marked by its number by now.
+        if lock(&self.not_masked).contains(&number) {
+            seen::handed_one_not_masked(id);
+        }
+    }
+
+    /// How long until the first of the words that wait for the home has waited for `longest`
+    /// ([`Self::ends_waits_of`]). None where none wait.
+    pub(crate) fn waits_end_in(&self, longest: std::time::Duration) -> Option<std::time::Duration> {
+        let to_hear = lock(&self.to_hear);
+        let waited = |words: &Words| words.since.map_or(longest, |since| since.elapsed());
+        let left = |words: &Words| longest.saturating_sub(waited(words));
+        to_hear.given.iter().map(left).min()
+    }
+
+    /// **Words that waited for the home for `longest` or more wait no more**: the chat they were given to
+    /// is marked, as though the one they are of may repeat a value. Asked at each telling.
+    pub(crate) fn ends_waits_of(&self, longest: std::time::Duration) {
+        let _one_at_a_time = lock(&self.judging);
+        let now = std::time::Instant::now();
+        let is_over = |words: &Words| {
+            let waited = words
+                .since
+                .map(|since| now.saturating_duration_since(since));
+            waited.is_none_or(|waited| waited >= longest)
+        };
+        let over: Vec<Words> = lock(&self.to_hear)
+            .given
+            .iter()
+            .filter(|words| is_over(words))
+            .cloned()
+            .collect();
+        if over.is_empty() {
+            return;
+        }
+        over.iter()
+            .for_each(|words| self.marks_the_reader_of(words));
+        self.keeps_waiting(|words| !is_over(words));
+    }
+
+    /// Whether chat `session` was handed a value that is not masked, or a chat it goes on from was.
+    fn is_marked(&self, session: u32) -> bool {
         use purlis_core::secrets::seen;
         {
             let by_number = lock(&self.not_masked);
@@ -4211,6 +4536,12 @@ impl Chats {
                 return false;
             }
         }
+        self.is_one_of(session, &seen::is_marked)
+    }
+
+    /// Whether `is_one` says so of the id of chat `session`, or of a chat it goes on from, whether it is
+    /// open or closed; and where it cannot be told which chat it is or what it goes on from.
+    fn is_one_of(&self, session: u32, is_one: &dyn Fn(&str) -> bool) -> bool {
         let is_open = lock(&self.open).contains_key(&session);
         if is_open && self.that_names_no_session(session).is_none() {
             return true;
@@ -4218,84 +4549,39 @@ impl Chats {
         let Some(id) = self.logged_id_of(session) else {
             return true;
         };
-        if seen::is_marked(&id) {
+        if is_one(&id) {
             return true;
         }
         // One open here that goes on from none is known whole.
         if is_open && self.goes_on_from(session).is_none() {
             return false;
         }
-        self.goes_on_from_one_marked(id)
+        self.goes_on_from_one(id, is_one)
     }
 
-    /// Whether the chat with id `id`, or one it goes on from, was handed a value that is not masked, or
-    /// that cannot be told.
-    fn goes_on_from_one_marked(&self, id: String) -> bool {
-        use purlis_core::secrets::seen;
+    /// Whether `is_one` says so of `id`, or of a chat that one goes on from; and where that cannot be told.
+    fn goes_on_from_one(&self, id: String, is_one: &dyn Fn(&str) -> bool) -> bool {
         let origin = self.origin_of(id);
-        !origin.is_whole || origin.ids.iter().any(|id| seen::is_marked(id))
-    }
-
-    /// The project's home is about to be asked which chats read a value this window does not mask: until
-    /// it answered, a report that was kept, or that it settled, is taken as one of such a chat.
-    pub(crate) fn awaits_its_home(&self) {
-        self.awaits_the_home.store(true, Ordering::SeqCst);
-    }
-
-    /// The home answered, and each chat it named is marked, and each that had one's report from it
-    /// ([`Self::had_a_report_at_home`]); or there is no home to answer.
-    pub(crate) fn home_is_heard(&self) {
-        self.awaits_the_home.store(false, Ordering::SeqCst);
+        !origin.is_whole || origin.ids.iter().any(|id| is_one(id))
     }
 
     /// **Chat `to`, of id `id` where that is known, is handed a report that was kept**, of `whose`
     /// words: what it may repeat goes by the chat that report is of. Told before it is handed over.
-    /// Whether that one may repeat a value that is not masked.
+    /// Whether that one may repeat a value that is not masked, or that is still to be heard.
     pub(crate) fn is_handed_a_kept_report(
         &self,
         whose: &purlis_core::handback::Whose,
         to: u32,
         id: Option<&str>,
     ) -> bool {
-        let may_hold_one =
-            self.awaits_the_home.load(Ordering::SeqCst) || self.may_hold_one_not_masked(whose);
-        self.is_handed_words(&self.words_for(to, id, may_hold_one));
-        may_hold_one
-    }
-
-    /// **Chat `to`, of id `id` where that is known, had a report of `whose` words from the home**, with no
-    /// window there. As [`Self::is_handed_a_kept_report`], by what is known now alone: it is asked once
-    /// the home has said what it knows, and before the wait for that ends.
-    pub(crate) fn had_a_report_at_home(
-        &self,
-        whose: &purlis_core::handback::Whose,
-        to: u32,
-        id: Option<&str>,
-    ) -> bool {
-        let may_hold_one = self.may_hold_one_not_masked(whose);
-        self.is_handed_words(&self.words_for(to, id, may_hold_one));
-        may_hold_one
-    }
-
-    /// Whether `whose` words may hold a value that is not masked, by what is known now.
-    fn may_hold_one_not_masked(&self, whose: &purlis_core::handback::Whose) -> bool {
         use purlis_core::handback::Whose;
-        if lock(&self.not_masked).is_empty() && !purlis_core::secrets::seen::any_is_marked() {
-            return false;
-        }
-        match whose {
-            Whose::Chat(of) => self.goes_on_from_one_marked(of.clone()),
-            Whose::NotNamed | Whose::NotKnown => true,
-        }
-    }
-
-    /// **Chat `to`, of id `id` where that is known, has the report of chat `from` that their home
-    /// settled**: as [`Self::hands_words_to`], and while the home has not answered, as one of a chat that
-    /// may repeat a value that is not masked.
-    pub(crate) fn hands_a_settled_report_to(&self, from: u32, to: u32, id: Option<&str>) {
-        let may_hold_one =
-            self.awaits_the_home.load(Ordering::SeqCst) || self.may_repeat_one_not_masked(from);
-        self.is_handed_words(&self.words_for(to, id, may_hold_one));
+        let of = match whose {
+            Whose::Chat(id) => Of::Id(id.clone()),
+            Whose::NotNamed | Whose::NotKnown => Of::NotKnown,
+        };
+        let words = self.words_said(of, to, id);
+        self.is_handed_words(&words);
+        words.number.is_some() || words.id.is_some()
     }
 
     /// Words given to chat `to`, of id `id` where that is known, of a chat that may repeat a value that
@@ -4308,6 +4594,7 @@ impl Chats {
         Words {
             number: (id.is_none() || id == its_own.as_deref()).then_some(to),
             id: id.map(str::to_owned).or(its_own),
+            ..Words::default()
         }
     }
 
@@ -4315,18 +4602,50 @@ impl Chats {
     /// message or a brief. Asked before any lock of the talk is held, and told as they are given
     /// ([`Self::is_handed_words`]).
     pub(crate) fn words_of(&self, from: u32, to: u32, id: Option<&str>) -> Words {
-        self.words_for(to, id, self.may_repeat_one_not_masked(from))
+        self.words_said(Of::Number(from), to, id)
+    }
+
+    /// [`Self::words_of`], of the chat they are `of`.
+    fn words_said(&self, of: Of, to: u32, id: Option<&str>) -> Words {
+        let is_marked = self.is_of_one_marked(&of);
+        let is_to_be_heard_of = !is_marked && self.may_be_named(&of);
+        Words {
+            from: is_to_be_heard_of.then_some(of),
+            ..self.words_for(to, id, is_marked || is_to_be_heard_of)
+        }
     }
 
     /// **`words` are given now**: where the chat they are of may repeat a value that is not masked, so
     /// may the one they are given to, from now on. Told once they are allowed, and before they are
     /// there to be read. It takes no lock but its own.
     pub(crate) fn is_handed_words(&self, words: &Words) {
+        use purlis_core::secrets::seen;
+        if words.from.is_some() {
+            // Judged as the home is next heard, though it was meanwhile: more locks are taken for that.
+            {
+                let mut to_hear = lock(&self.to_hear);
+                if let Some(id) = &words.id {
+                    // An app that stops first starts with it marked.
+                    seen::waits_to_be_judged(id);
+                }
+                to_hear.given.push(Words {
+                    since: Some(std::time::Instant::now()),
+                    ..words.clone()
+                });
+            }
+            self.what_is_read_moved();
+            return;
+        }
+        let mut is_new = false;
         if let Some(number) = words.number {
-            lock(&self.not_masked).insert(number);
+            is_new |= lock(&self.not_masked).insert(number);
         }
         if let Some(id) = &words.id {
-            purlis_core::secrets::seen::handed_one_not_masked(id);
+            is_new |= !seen::is_marked(id);
+            seen::handed_one_not_masked(id);
+        }
+        if is_new {
+            self.what_is_read_moved();
         }
     }
 
@@ -6628,11 +6947,8 @@ impl Chats {
         };
         // **A chat whose brief may hold a value that is not masked is marked by its id before its
         // program runs**: it was known by its number alone until now.
-        let by_number = chat
-            .number
-            .is_some_and(|number| lock(&self.not_masked).contains(&number));
-        if by_number && let Some(id) = identity.id.as_deref() {
-            purlis_core::secrets::seen::handed_one_not_masked(id);
+        if let (Some(number), Some(id)) = (chat.number, identity.id.as_deref()) {
+            self.is_known_by(number, id);
         }
         // The run's forge route (ADR 0128 J), held by a guard: stopped by any return below until
         // the chat is open, then by the session's close, its program's end or its project's.
@@ -9597,9 +9913,7 @@ impl Chats {
         if session == started {
             return;
         }
-        if self.may_repeat_one_not_masked(session) {
-            self.handed_one_not_masked(started, None);
-        }
+        self.hands_words_to(session, started, None);
         let mut moved = false;
         // **And the lineage it is the first chat of is still one** (#1456): where the chat the
         // person started was started again under an id of its own (it had none, or the old one

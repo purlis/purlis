@@ -3934,6 +3934,25 @@ fn a_commit_is_heard_from_the_runner_its_chat_is_on_alone_and_at_once() {
     assert_eq!(*told.lock().unwrap(), [made]);
 }
 
+/// #10619: told as the line is taken, for its chat is answered next, and only by that chat's host.
+#[test]
+fn a_chat_named_for_an_untaken_value_is_heard_from_its_own_host_alone_and_at_once() {
+    use purlis_core::hookwire::{ValueUntaken, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<ValueUntaken>>> = Arc::default();
+    hooks.when_a_value_is_untaken({
+        let told = Arc::clone(&told);
+        Arc::new(move |untaken| told.lock().unwrap().push(untaken))
+    });
+    let untaken = ValueUntaken { chat: 7 };
+
+    here.take(1, 1, Heard::ValueUntaken(untaken.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::ValueUntaken(untaken.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [untaken]);
+}
+
 /// A runner's host's report of an undeclared run (#9736) is heard only from the host its chat runs
 /// on: one host can't draw a Notice on another's chat.
 #[test]
@@ -4019,6 +4038,23 @@ fn a_desktop_chats_secret_exec_still_runs_once_a_runner_chat_has_started() {
     // The pool's link ending leaves this machine's as it was.
     builds.unlinked(2);
     assert_eq!(exec_through(&here, 1, 20, 3).len(), 2);
+}
+
+/// The home is this machine's host: a pool's link that ends is none to it, nor is one from before.
+#[test]
+fn a_projects_home_is_waited_for_as_the_link_its_lines_come_over_ends_and_no_other() {
+    let (_hooks, here, builds) = routed_hearing();
+    here.linked(1);
+    builds.linked(2);
+    let awaited = || here.home().awaited_for_tests();
+
+    builds.unlinked(2);
+    assert_eq!(awaited(), 0, "a pool's");
+    here.linked(3);
+    here.unlinked(1);
+    assert_eq!(awaited(), 0, "the lines come over another by now");
+    here.unlinked(3);
+    assert_eq!(awaited(), 1);
 }
 
 #[test]

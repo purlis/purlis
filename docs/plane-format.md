@@ -2267,8 +2267,9 @@ and its tab says so (#3787).
 - **Format:** `remembered/marked-chats` in purlis's data home on the machine ([ADR 0138 as amended
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
   one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
-  `some_missing`, true where there may be more; and `begun_since`, the ids of the chats the app saw
-  begin since then, the newest 4,096. It holds no value, and nothing of one.
+  `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
+  begin since then, the newest 4,096; and `waiting`, the ids of the chats it is not known of yet, at most
+  4,096, which the next start marks. It holds no value, and nothing of one.
 - **Platforms:** all. It has no key and no epoch.
 - **Access:** as `remembered/values`: no chat reads or writes the folder.
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone: as it starts, as a chat

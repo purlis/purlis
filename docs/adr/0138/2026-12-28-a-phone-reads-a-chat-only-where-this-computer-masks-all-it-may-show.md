@@ -23,7 +23,8 @@ not mask is marked, and a phone reads nothing of a marked chat. It is told to op
   does not say, or whose seal does not hold, it is taken as one of such a chat where there is any. With
   no app there to judge it, it waits, and that chat's next turn asks again. One that a project's home
   handed over is judged as a window is back, by the dispatch's record. Until the home has answered the
-  window that is back, either is taken as one of such a chat.
+  window that is back, its reader waits to be judged, as [the amendment of 2026-12-29 to ADR
+  0134](../0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md) says.
 - **What the phone says** is what it says of any chat it can't read: that it may hold a secret purlis
   can't mask, and to open the chat on the computer.
 - **For how long:** for the chat's life, over restarts, on every platform. A file of their own,

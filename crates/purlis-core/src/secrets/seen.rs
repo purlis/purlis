@@ -53,12 +53,17 @@ pub mod given;
 mod kept;
 mod marked;
 
+pub(crate) use kept::{folder, make_a_mark};
+
 pub use kept::{
     DIR, began, began_here, keep_across_restarts, root, unknown_before, write_what_is_owed,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
-pub use marked::{any_is_marked, handed_one_not_masked, is_marked};
+pub use marked::{
+    any_is_marked, handed_one_not_masked, is_judged, is_marked, some_marks_are_missing,
+    waits_to_be_judged,
+};
 
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;
@@ -215,6 +220,34 @@ impl Told {
         mine.runs.extend(telling.runs);
         next.chats.insert(chat, Arc::new(mine));
         Ok(Some(next))
+    }
+
+    /// This with `told`, which another process learned, kept as what a chat of before this start told: none
+    /// where there is no room for it.
+    fn taking_from_another(&self, told: OfAChat) -> Option<Self> {
+        let mut next = self.clone();
+        while next.bytes().saturating_add(told.bytes) > TOLD_AT_MOST {
+            if let Some(gone) = next.closed.pop_first() {
+                next.chats.remove(&gone);
+            } else if !next.lets_go_of_one_from_before() {
+                return None;
+            }
+        }
+        let last = next.chats.range(..FIRST_TELLER).next_back();
+        let at = last.map_or(0, |(at, _)| at + 1);
+        next.before.insert(at);
+        next.chats.insert(at, Arc::new(told));
+        Some(next)
+    }
+
+    /// Whether one of its chats told all of `told`.
+    fn has_all_of(&self, told: &OfAChat) -> bool {
+        self.chats.values().any(|one| {
+            let has = |(length, some): (&usize, &BTreeSet<Digest>)| {
+                one.short.get(length).is_some_and(|its| some.is_subset(its))
+            };
+            told.runs.is_subset(&one.runs) && told.short.iter().all(has)
+        })
     }
 
     /// This once `chat` is closed.
@@ -573,10 +606,13 @@ fn others() -> Vec<(Arc<Seen>, Hmac<Sha256>)> {
 #[derive(Debug)]
 pub struct Teller(u64);
 
+/// The number of the first [`Teller`]: past that of any chat read back from before a restart, or taken
+/// from another process, which began to tell first.
+const FIRST_TELLER: u64 = 1 << 32;
+
 impl Default for Teller {
     fn default() -> Self {
-        // Past the number of any chat read back from before a restart, which began to tell first.
-        static NEXT: AtomicU64 = AtomicU64::new(1 << 32);
+        static NEXT: AtomicU64 = AtomicU64::new(FIRST_TELLER);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
@@ -916,6 +952,30 @@ mod tests {
             told.closing(chat)
         });
         assert_eq!(many.chats.len(), CLOSED_KEPT);
+    }
+
+    #[test]
+    fn what_another_process_learned_takes_the_room_of_no_open_chat() {
+        let another = || OfAChat {
+            bytes: A_CHAT_TELLS_AT_MOST,
+            whole: BTreeSet::from([telling(9, 0).whole]),
+            ..OfAChat::default()
+        };
+        assert!(full().taking_from_another(another()).is_none());
+
+        let told = full().closing(2).taking_from_another(another());
+
+        let told = told.expect("the closed chat's room is free");
+        assert_eq!(told.bytes(), TOLD_AT_MOST);
+        assert!(!told.chats.contains_key(&2));
+        assert!([1, 3, 4].iter().all(|open| told.chats.contains_key(open)));
+        assert_eq!((told.before.len(), told.lost), (1, 0));
+        // And makes room itself, which is counted.
+        let told = told
+            .taking(FIRST_TELLER, telling(1, A_CHAT_TELLS_AT_MOST))
+            .expect("there is room")
+            .expect("it is new");
+        assert_eq!((told.before.len(), told.lost), (0, 1));
     }
 
     #[test]

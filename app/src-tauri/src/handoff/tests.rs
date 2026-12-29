@@ -3461,21 +3461,25 @@ fn a_chat_is_answered_of_the_reports_of_the_place_the_app_recorded_and_no_other(
 }
 
 /// The window is back, and takes a task's settled report over before its home said which chats read a
-/// value it does not mask.
+/// value it does not mask: the chat that has it waits for that, and is judged by it.
 #[test]
-fn a_report_taken_over_before_its_home_has_answered_is_one_of_a_chat_not_known() {
+fn a_report_taken_over_before_its_home_has_answered_is_judged_once_it_has() {
     use purlis_core::dispatchrecord::Outcome;
 
-    for is_awaited in [false, true] {
+    for is_named in [false, true] {
         let (_plane, _host, _planes, held, asking, task) = a_pretend_task();
         its_home_settles(&held, task, Outcome::Done, Owed::Sent, false);
-        if is_awaited {
-            held.chats().awaits_its_home();
-        }
+        held.chats().awaits_its_home();
 
         super::settled_at_home(&held, task);
+        assert!(held.chats().may_repeat_one_not_masked(asking));
+        if is_named {
+            held.chats().handed_one_not_masked(task, None);
+        }
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
 
-        assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_awaited);
+        assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_named);
     }
 }
 
@@ -3518,9 +3522,9 @@ fn each_chat_that_had_a_named_chats_words_at_home_is_judged_before_any_report_is
     }
 }
 
-/// The chats that had a report from the home are judged by what is marked, though it is waited for.
+/// The chats that had a report from the home wait for what it says too, and are judged by their task alone.
 #[test]
-fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_while_the_home_is_waited_for() {
+fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_once_the_home_is_heard() {
     use purlis_core::dispatchrecord::Outcome;
 
     for is_marked in [false, true] {
@@ -3532,6 +3536,8 @@ fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_while_the_home_i
         }
 
         super::handed_over_at_home(&held);
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
 
         assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_marked);
     }
@@ -3730,15 +3736,18 @@ fn the_home_is_told_as_a_task_is_stopped_and_as_one_is_cancelled() {
     for stopped in [true, false] {
         let (_plane, _planes, id, held, asking, task) = a_dispatched_task();
         let here = Arc::new(Mutex::new(None));
-        held.hooks().home().tell_through(Arc::new({
-            let here = Arc::clone(&here);
-            move |telling: purlis_core::decider::Telling, _| {
-                if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
-                    *here.lock().unwrap() = Some(one.settles_here);
+        held.hooks().home().tell_through(
+            Arc::new({
+                let here = Arc::clone(&here);
+                move |telling: purlis_core::decider::Telling, _| {
+                    if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
+                        *here.lock().unwrap() = Some(one.settles_here);
+                    }
+                    Ok(purlis_core::decider::HomeHolds::default())
                 }
-                Ok(purlis_core::decider::HomeHolds::default())
-            }
-        }));
+            }),
+            Arc::new(|_, _| Err("it has no such list".to_owned())),
+        );
         let comes_to = |wanted: bool| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while *here.lock().unwrap() != Some(wanted) {

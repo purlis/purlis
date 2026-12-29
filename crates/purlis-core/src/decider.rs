@@ -44,6 +44,7 @@ use crate::prerequisites::{self, Reason};
 use crate::reopen::{HandedFrom, Mode, Owed};
 use crate::state::{Board, State};
 
+pub mod alone;
 pub mod gives;
 mod home;
 mod settles;

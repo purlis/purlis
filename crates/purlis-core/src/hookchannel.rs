@@ -1205,8 +1205,8 @@ impl HookChannels {
         });
         relaying.telling_of_values_untaken({
             let holds = Arc::clone(&holds);
-            Box::new(move |chat| {
-                holds.telling(|decider| decider.no_window_took_the_value(chat));
+            Box::new(move |chat, value| {
+                holds.telling(|decider| decider.no_window_took_the_value(chat, value));
             })
         });
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
@@ -1678,6 +1678,12 @@ impl purlis_host::Channel for HookChannel {
         self.holds
             .telling(|decider| decider.takes_masks(link, part))
             .unwrap_or_else(|| Err("this host takes no masks".to_owned()))
+    }
+
+    fn home_gives_masks(&self, link: u64, list: &str, at: usize) -> Result<String, String> {
+        self.holds
+            .telling(|decider| decider.gives_masks(link, list, at))
+            .unwrap_or_else(|| Err("this host has no masks to give".to_owned()))
     }
 
     fn asks(&self) -> Vec<purlis_session_protocol::asks::AskShown> {

@@ -820,7 +820,7 @@ fn a_chat_that_read_a_value_no_window_took_is_named_to_the_next_one() {
     home.let_go_by(WINDOW);
 
     reads(&asks, "read-with-no-window-there-Xe8");
-    asks.telling(|home| home.no_window_took_the_value(CHAT));
+    asks.telling(|home| home.no_window_took_the_value(CHAT, "read-with-no-window-there-Xe8"));
 
     // Named to one that has not put the chat back yet, and again once it did.
     let named = [(CHAT, id)];

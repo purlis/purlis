@@ -214,6 +214,11 @@ pub trait Channel: Send + Sync + 'static {
     fn home_takes_masks(&self, _link: u64, _part: &str) -> Result<(), String> {
         Err("this host takes no masks".to_owned())
     }
+    /// **Part `at` of the list `list` of what the project's home alone masks** (#10619), for the
+    /// window on `link`, or why it is given none, in a sentence that quotes none of it.
+    fn home_gives_masks(&self, _link: u64, _list: &str, _at: usize) -> Result<String, String> {
+        Err("this host has no masks to give".to_owned())
+    }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the
     /// chats it hears, answered [`Answer::TurnUndone`] or [`Answer::UndoWaits`]. A channel that
     /// records no turns refuses it.

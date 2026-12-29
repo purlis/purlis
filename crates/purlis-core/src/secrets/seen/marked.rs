@@ -45,6 +45,9 @@ struct File {
     begun_since: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     chats: BTreeSet<String>,
+    /// The chats it is not known of yet, by their ids ([`waits_to_be_judged`]).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    waiting: BTreeSet<String>,
 }
 
 /// What this process knows of the marks.
@@ -76,6 +79,10 @@ impl Marks {
             Ok(None) => {}
             Err(_) => marks.some_are_missing(),
         }
+        // What they waited for ended with the last run.
+        for id in std::mem::take(&mut marks.file.waiting) {
+            marks.adds(id);
+        }
         marks.write();
         marks
     }
@@ -103,13 +110,32 @@ impl Marks {
     }
 
     fn marks(&mut self, id: &str) {
-        if self.file.chats.insert(id.to_owned()) {
-            self.is_behind = true;
-        }
+        self.adds(id.to_owned());
+        self.write();
+    }
+
+    /// [`Self::marks`], to be written.
+    fn adds(&mut self, id: String) {
+        self.is_behind |= self.file.chats.insert(id);
         if self.file.chats.len() > MOST {
             self.file.chats.pop_first();
             self.some_are_missing();
         }
+    }
+
+    /// Chat `id` waits to be judged. One more than [`MOST`] is marked instead.
+    fn waits(&mut self, id: &str) {
+        if self.file.waiting.len() >= MOST && !self.file.waiting.contains(id) {
+            self.marks(id);
+            return;
+        }
+        self.is_behind |= self.file.waiting.insert(id.to_owned());
+        self.write();
+    }
+
+    /// Chat `id` waits no more.
+    fn is_judged(&mut self, id: &str) {
+        self.is_behind |= self.file.waiting.remove(id);
         self.write();
     }
 
@@ -205,6 +231,29 @@ pub(super) fn begins(id: &str) {
 /// once this returns, or every chat there is now counts as marked.
 pub fn handed_one_not_masked(id: &str) {
     marks().get_or_insert_default().marks(id);
+}
+
+/// **Whether chat `id` was handed a value that is not masked is not known yet**: written as this returns,
+/// so an app that stops first starts with it marked. Whoever asks keeps it from a phone until
+/// [`is_judged`].
+pub fn waits_to_be_judged(id: &str) {
+    marks().get_or_insert_default().waits(id);
+}
+
+/// Chat `id` waits no more: it was marked first where it is to be.
+pub fn is_judged(id: &str) {
+    if let Some(marks) = marks().as_mut() {
+        marks.is_judged(id);
+    }
+}
+
+/// **Any chat there is now may have been handed a value that is not masked**: each counts as marked from
+/// now on, and one that begins after does not.
+pub fn some_marks_are_missing() {
+    let mut held = marks();
+    let marks = held.get_or_insert_default();
+    marks.some_are_missing();
+    marks.write();
 }
 
 /// **Whether chat `id` was handed a value that is not masked** ([`handed_one_not_masked`]), or may have

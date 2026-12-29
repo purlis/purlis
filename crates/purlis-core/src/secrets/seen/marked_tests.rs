@@ -88,6 +88,23 @@ fn with_no_folder_what_came_before_a_start_is_marked_and_what_begins_is_not() {
     assert!(marks.has(&id(2)));
 }
 
+#[test]
+fn a_chat_still_waiting_to_be_judged_as_the_app_stops_is_marked_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut marks = started(dir.path());
+    marks.waits(&id(1));
+    marks.waits(&id(2));
+    assert!(!marks.has(&id(1)), "it is not marked yet");
+    marks.is_judged(&id(2));
+
+    // Not written again as the app ends: it is stopped here.
+    for start in 0..2 {
+        let marks = started(dir.path());
+        assert!(marks.has(&id(1)), "start {start}");
+        assert!(!marks.has(&id(2)), "start {start}");
+    }
+}
+
 /// The file is the app's own, so what another puts in its place is not taken for it.
 #[cfg(unix)]
 #[test]

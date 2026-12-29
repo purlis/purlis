@@ -131,10 +131,104 @@ fn a_list_adds_only_to_the_one_it_was_made_from() {
 
     give(&given, 1, &more.as_a_list(Some(list.name)));
     assert!(holds(one) && holds(two));
+}
 
-    // A window that comes says all it knows, in place of what the last one said.
-    give(&given, 2, &window("window-dy", &[two], &[]).as_a_list(None));
-    assert!(!holds(one) && holds(two));
+/// Another window process has another key, and does not know all the last one did, while a chat may
+/// still repeat it.
+#[test]
+fn what_the_last_window_knew_is_looked_for_still_once_another_gives_its_own() {
+    let (one, two) = (
+        "given-by-the-last-Gx9-value",
+        "given-by-the-next-Gx10-value",
+    );
+    let given = Given::default();
+    give(&given, 1, &window("window-gx", &[one], &[]).as_a_list(None));
+
+    let next = window("window-gy", &[two], &[]).as_a_list(None);
+    assert_eq!(give(&given, 2, &next), [Taken::Whole]);
+
+    assert!(holds(one) && holds(two));
+}
+
+#[test]
+fn a_window_past_the_most_whose_masks_are_kept_says_that_less_is_looked_for() {
+    let given = Given::default();
+    let value = |at: usize| format!("given-by-window-{at}-Hx11-value");
+    let of = |at: usize| window(&format!("window-hx-{at}"), &[&value(at)], &[]).as_a_list(None);
+    for at in 0..KEYS_KEPT_AT_MOST {
+        assert_eq!(give(&given, 1, &of(at)), [Taken::Whole], "window {at}");
+    }
+    assert!((0..KEYS_KEPT_AT_MOST).all(|at| holds(&value(at))));
+
+    assert_eq!(
+        give(&given, 1, &of(KEYS_KEPT_AT_MOST)),
+        [Taken::WholeWithLess]
+    );
+    assert!(holds(&value(KEYS_KEPT_AT_MOST)), "its own are");
+}
+
+/// #10619: a home alone knew it, as its chat read it with no window there.
+#[test]
+fn what_a_window_takes_from_a_home_is_looked_for_here_and_given_to_the_home_that_comes_next() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let told = "given-by-a-home-alone-Kx1 in words";
+    let masks = window("a-home-kx", &[], &[told]);
+    assert!(found_for_a_phone(told).is_empty());
+    let before = generation();
+
+    assert_eq!(take_from_a_home(&masks), FromAHome::Kept);
+
+    assert!(!found_for_a_phone(told).is_empty());
+    assert!(!holds(told), "what a chat told is a phone's alone");
+    assert_ne!(generation(), before);
+    let next = Masks::now().expect("it remembers all it read");
+    assert!(masks.is_all_in(&next));
+    let given = next.as_a_list(None);
+    assert_eq!(give(&Given::default(), 1, &given), [Taken::Whole]);
+    // Taken again, as where the home was not told that it was.
+    let after = generation();
+    assert_eq!(take_from_a_home(&masks), FromAHome::Kept);
+    assert_eq!(generation(), after);
+}
+
+#[test]
+fn a_window_takes_from_a_home_only_what_a_chat_told_and_only_of_so_many_homes() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let read = window("a-home-lx", &["read-by-a-home-Lx1-value"], &[]);
+    assert_eq!(take_from_a_home(&read), FromAHome::Refused);
+    assert!(!holds("read-by-a-home-Lx1-value"));
+
+    let told = |at: usize| format!("told-to-home-{at}-Lx2-value");
+    let of = |at: usize| window(&format!("a-home-lx-{at}"), &[], &[&told(at)]);
+    for at in 0..KEYS_TAKEN_AT_MOST {
+        assert_eq!(take_from_a_home(&of(at)), FromAHome::Kept, "home {at}");
+    }
+    assert_eq!(
+        take_from_a_home(&of(KEYS_TAKEN_AT_MOST)),
+        FromAHome::Refused
+    );
+    assert!((0..KEYS_TAKEN_AT_MOST).all(|at| !found_for_a_phone(&told(at)).is_empty()));
+    assert!(found_for_a_phone(&told(KEYS_TAKEN_AT_MOST)).is_empty());
+}
+
+#[test]
+fn the_parts_of_a_list_are_the_masks_they_were_made_of_and_with_one_missing_none() {
+    let values = many("given-and-read-whole-Mx1");
+    let read: Vec<&str> = values.iter().map(String::as_str).collect();
+    let masks = window("window-mx", &read, &[]);
+    let parts = masks.as_a_list(None).parts;
+    assert!(parts.len() > 1);
+
+    let whole = Part::whole(&parts).expect("they are all here");
+
+    assert!(whole.is_all_in(&masks) && masks.is_all_in(&whole));
+    assert!(Part::whole(&parts[1..]).is_none());
+    assert!(Part::whole(&parts[..1]).is_none());
+    assert!(Part::whole(&[]).is_none());
 }
 
 #[test]
