@@ -10832,6 +10832,12 @@ impl Chats {
         self.going.taking_away(folder)
     }
 
+    /// **The folders chats are starting in now** ([`crate::goingaway::Going::starts`]): none of
+    /// those chats is in [`Self::open_now`] yet.
+    pub(crate) fn starting_in_folders(&self) -> Vec<PathBuf> {
+        self.going.starts()
+    }
+
     /// What is open, in the strip's order.
     pub fn open_now(&self) -> Vec<Open> {
         // In the strip's order (`in_order`), so the window comes back with its tabs the way

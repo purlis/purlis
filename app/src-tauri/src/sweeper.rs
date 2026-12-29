@@ -426,6 +426,8 @@ fn starting(
         };
         let arrival_followed = held.arrival_followed();
         let real_time = Arc::clone(&time);
+        #[cfg(unix)]
+        let clearing = clearing(&told, &open);
         let built = Built {
             plane: root.clone(),
             state: Box::new(move || {
@@ -446,6 +448,8 @@ fn starting(
                     deleting: deleting.clone(),
                     arrival_followed: Arc::clone(&arrival_followed),
                     time: Arc::clone(&real_time),
+                    #[cfg(unix)]
+                    clearing: Some(clearing.clone()),
                 });
                 let inner = match &wrap {
                     Some(wrap) => wrap(real),
@@ -480,6 +484,116 @@ fn starting(
             })
             .ok()
     })
+}
+
+/// **What the sweeper clears build outputs with** (D4.2, #8207): who is open here and which chat
+/// stands where, the event log its chats' turns are read from, this machine's id, which the
+/// person's yes must name, and how a chat is told at its next turn.
+#[cfg(unix)]
+fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep::sweeper::Clearer {
+    let (who, open) = (held.clone(), Arc::clone(open));
+    let (events, told) = (held.clone(), held.clone());
+    // The whole log is read once, and after that what was written since.
+    let turns = std::sync::Mutex::new(purlis_core::eventlog::turns::Turns::default());
+    purlis_core::sweep::sweeper::Clearer {
+        who: Arc::new(move || open_now(&who, &*open)),
+        events: Arc::new(move || {
+            let logs = events
+                .upgrade()
+                .and_then(|held| held.hooks().event_log_dir())
+                .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
+            turns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .now(&logs)
+        }),
+        device: Arc::new(|| {
+            purlis_core::machine::known_device_id(&purlis_core::machine::config_root()?)
+        }),
+        told: Arc::new(move |cleared| {
+            let Some(held) = told.upgrade() else {
+                return;
+            };
+            if let Err(why) = held.hooks().record_outputs_cleared(held.root(), cleared) {
+                tracing::warn!("purlis: a chat is not told its build outputs were cleared: {why}");
+            }
+        }),
+    }
+}
+
+/// **Who is open in `held`, and which chat stands where** (R-237): `open`'s answer, with each
+/// chat the window holds, one with no program among them. What is not told apart keeps its
+/// folder: a chat still starting is in no list of open chats, so it stands here with no id, and
+/// where the host does not say who builds, every chat does. A chat whose own background work goes
+/// on after its turn counts as building. None says since when it is idle: the app does not know
+/// how long a chat has been open, so one with no finish in the event log keeps its folder's.
+#[cfg(unix)]
+pub(crate) fn open_now(
+    held: &Weak<Held>,
+    open: &dyn WhoIsOpen,
+) -> purlis_core::sweep::clearing::OpenNow {
+    use purlis_core::sweep::clearing::{OpenChat, OpenNow};
+    let Some(held) = held.upgrade() else {
+        return OpenNow {
+            open: not_known(),
+            chats: Vec::new(),
+        };
+    };
+    // Before the open chats: a start that ends meanwhile is then in one of the two.
+    let starting = held.chats().starting_in_folders();
+    let open = open.open_chats();
+    let building = held
+        .chats()
+        .sessions_kept()
+        .upgrade()
+        .ok_or_else(|| "its session host is gone".to_owned())
+        .and_then(|sessions| sessions.building_in_a_slot());
+    // Its turn ended, and a helper or a command of its own goes on: it works there still.
+    let works_on = |number: u32| {
+        let glance = held.board().glance(number);
+        glance.own_work
+            || glance.wakes_on_its_own_work
+            || held.hooks().board().own_work(number).is_some()
+    };
+    let builds = |number: Option<u32>| match (&building, number) {
+        (_, Some(number)) if works_on(number) => true,
+        (Ok(building), Some(number)) => building.contains(&number),
+        (Ok(_), None) => false,
+        (Err(_), _) => true,
+    };
+    let mut chats: Vec<OpenChat> = held
+        .chats()
+        .open_now()
+        .into_iter()
+        .filter_map(|chat| {
+            Some(OpenChat {
+                id: held.chats().id_of(chat.session),
+                at: chat.cwd?,
+                builds: builds(Some(chat.session)),
+                idle_since: None,
+            })
+        })
+        .collect();
+    chats.extend(
+        held.without_a_program()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|chat| {
+                Some(OpenChat {
+                    id: chat.id,
+                    at: chat.cwd?,
+                    builds: builds(chat.number),
+                    idle_since: None,
+                })
+            }),
+    );
+    chats.extend(starting.into_iter().map(|at| OpenChat {
+        id: None,
+        at,
+        builds: false,
+        idle_since: None,
+    }));
+    OpenNow { open, chats }
 }
 
 /// **The StateCache's asks, telling the project's Repos view's model** once a round's answers
@@ -857,6 +971,20 @@ impl Steps for Telling {
         limiter: &purlis_core::sweep::sweeper::Limiter,
     ) {
         self.inner.measure(pending, swept, limiter);
+    }
+
+    fn clear(
+        &self,
+        pending: &purlis_core::sweep::Pending,
+        swept: &purlis_core::sweep::Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        self.inner.clear(pending, swept, clocks_agree, stopped);
+    }
+
+    fn clears_under(&self, pressure: &purlis_core::reposmodel::Pressure) -> bool {
+        self.inner.clears_under(pressure)
     }
 }
 
