@@ -1,6 +1,6 @@
 # How the whole window is protected
 
-For [#10914](https://github.com/purlis/purlis/issues/10914), part of [#10887](https://github.com/purlis/purlis/issues/10887). Written 2026-12-29 against `e19e37b86`. First version, before a second session argues against it..
+For [#10914](https://github.com/purlis/purlis/issues/10914), part of [#10887](https://github.com/purlis/purlis/issues/10887). Written 2026-12-29 against `e19e37b86`. First version, before a second session argues against it. Nothing was run for it.
 
 **In short:** open the real window on invented busy data in CI, press everything in it, and measure what a person would see. That would have caught four of tonight's six bugs. Machines stop the window getting worse; only people can say it is good. Retiring Purlis Classic pays for the CI time.
 
@@ -20,7 +20,7 @@ For [#10914](https://github.com/purlis/purlis/issues/10914), part of [#10887](ht
 
 **`stories` does not stop a merge.** It is not among the ten checks the merge queue waits for. From 22 to 28 December, 30 of its queue runs were red against 294 green, and 16 of those red commits are on `main`. Of the six I opened, three were hangs or browser errors and three failed on what the story asserts. Two of those say a menu lies under a tooltip, which looks like the real bug [#10826](https://github.com/purlis/purlis/issues/10826).
 
-**Nobody is told when speed drops.** The benchmark Mac records one budget row, L2. Its points count as evidence only, because its screen is not the pinned one. I found no code that reads the series and files a ticket.
+**Nobody is told when speed drops.** The benchmark Mac records one budget row, L2. Its points count as evidence only, because its screen is not the pinned one. I found no code that files a ticket from them.
 
 **Decided:**
 
@@ -43,7 +43,7 @@ For [#10914](https://github.com/purlis/purlis/issues/10914), part of [#10887](ht
 
 **A check must be seen to fail.** `window:count` counted 14 clipped controls as visible. So the walk must find six planted flaws on every run: a 0 px button, a clipped one, a covered one, a broken word, a jump and a throw.
 
-An error boundary (#10944) limits the harm. The walk counts a pane that says it failed as a failure.
+The walk counts a pane that says it failed as a failure.
 
 ## 2. The scenes and their pictures
 
@@ -88,7 +88,7 @@ The busy window of #10888, the real `main.tsx` on an invented core, moves into `
 
 ## 3. The gates
 
-**Fail from the first day.** Today's failures go on a named list that may only shrink, as the design system's guards already do.
+**Fail from the first day.** Today's failures go on a named list that may only shrink.
 
 | Gate | Number |
 | --- | --- |
@@ -214,7 +214,7 @@ From last night:
 - **Net:** about 45 runner minutes less for each queue run, and about 25 less for each ready pull request that runs stories. At 204 merges a week, some 9,000 in the queue.
 - The saving is worked out, not measured: Classic is a third of what is not setup.
 - **The 8 minutes are an estimate.** `window` gets a budget of 10 in `ci/job-budgets.toml`. Past it, WebKit's measuring moves to the nightly run and its pictures stay.
-- Every press is walked in Chromium on a change, and in WebKit each night.
+- Presses are walked in Chromium on a change, in WebKit each night.
 
 **The maintainer's time:** about 10 min a week (changed scenes 5, agents' findings 5), and 40 min for a release or a month.
 
