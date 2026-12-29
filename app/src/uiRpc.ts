@@ -21150,7 +21150,7 @@ export type UsageDataQuestion = {
 	terms: UsageDataTerms,
 	/**
 	 *  What a send holds, byte for byte, with made-up values: made by the code that makes a real
-	 *  one, for every fact there is.
+	 *  one, for every kind of fact there is.
 	 */
 	sample: string,
 };
