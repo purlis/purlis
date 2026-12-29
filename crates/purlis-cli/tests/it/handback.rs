@@ -68,7 +68,12 @@ fn hook_with(
         .expect("charter runs");
     stand_in::feed(&mut child, payload.as_bytes());
     let out = child.wait_with_output().expect("charter finishes");
-    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8(out.stdout).expect("UTF-8")
 }
 

@@ -537,15 +537,30 @@ pub fn sessionstart(payload: &str, now: Option<&str>) {
     });
 }
 
-/// What the briefing reads of the session `hook` is run in.
+/// What the briefing reads of the session `hook` is run in. It asks the app whether anyone is at the chat.
 fn briefing_ask<'a>(hook: &'a Hook) -> purlis_core::briefing::Ask<'a> {
+    briefing_ask_as(hook, attendance(hook))
+}
+
+/// Where the session `hook` is run in is, as its briefing says ([`purlis_core::briefing::place_of`]). It
+/// is the same whether anyone is at the chat or not, so the app is not asked that.
+fn place_of(hook: &Hook) -> purlis_core::active::Place {
+    let not_read = purlis_core::dispatchunattended::Attendance::Unattended;
+    purlis_core::briefing::place_of(&briefing_ask_as(hook, not_read))
+}
+
+/// [`briefing_ask`], of a chat whose attendance is `attendance`.
+fn briefing_ask_as<'a>(
+    hook: &'a Hook,
+    attendance: purlis_core::dispatchunattended::Attendance,
+) -> purlis_core::briefing::Ask<'a> {
     purlis_core::briefing::Ask {
         root: hook.root,
         cwd: hook.cwd,
         payload: hook.payload,
         env: &env,
         now: hook.now,
-        attendance: attendance(hook),
+        attendance,
     }
 }
 
@@ -737,10 +752,7 @@ pub fn userpromptsubmit(payload: &str, now: Option<&str>) {
             )
         });
         // And what waited for its place as it began, where its start was not handed it.
-        let late = chat.map(|_| {
-            let place = purlis_core::briefing::place_of(&briefing_ask(hook));
-            crate::dispatch::late_handbacks(hook.root, &place)
-        });
+        let late = chat.map(|_| crate::dispatch::late_handbacks(hook.root, &place_of(hook)));
         // What the operator changed since this chat's last turn (ADR 0084 §8): context on a
         // turn it began anyway. The report made after this hook is what closes those edits.
         let edits = chat.and_then(|_| crate::dispatch::human_edits());

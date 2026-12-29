@@ -839,7 +839,7 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 }),
             ];
             if !its_own.iter().flatten().any(|own| own == folder) {
-                return no("those reports are not this chat's to take".to_owned());
+                return no(purlis_core::handback::NOT_ITS_PLACE.to_owned());
             }
             let is_for_any = its_own[0].as_ref() != Some(folder);
             let waited: Vec<String>;
@@ -923,8 +923,7 @@ fn waited_as_it_began(held: &Held, chat: u32, names: &[String]) -> Option<Vec<St
     if !held.chats().began_its_conversation_here(chat) {
         return None;
     }
-    let ago = held.chats().started_here_at(chat)?.elapsed();
-    let began = SystemTime::now().checked_sub(ago)?;
+    let began = held.chats().clock_as_it_started_here(chat)?;
     let waited = names
         .iter()
         .filter(|name| purlis_core::handback::left_by(name, began));

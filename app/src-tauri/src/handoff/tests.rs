@@ -3376,6 +3376,23 @@ fn a_chat_is_answered_of_its_places_reports_while_it_starts_and_of_those_from_be
     assert_eq!(names().len(), 2);
     assert_eq!(late(begun, &folder), waited, "and not the one left since");
     assert!(held.chats().may_repeat_one_not_masked(begun));
+
+    // The computer slept, which the time since the start leaves out; or its clock was set back since,
+    // which its clock at the start does not know of.
+    let (now, clock) = (std::time::Instant::now(), std::time::SystemTime::now());
+    let hour = std::time::Duration::from_secs(3600);
+    let began = held.chats().clock_as_it_started_here(begun).expect("here");
+    for (at, clock_then) in [
+        (now, began),
+        (
+            held.chats().started_here_at(begun).expect("here"),
+            clock + hour,
+        ),
+    ] {
+        held.chats().started_here_for_tests(begun, at, clock_then);
+        assert_eq!(late(begun, &folder), waited, "and not the one left since");
+    }
+
     // Its own folder is asked for as ever, and not so.
     let own = folder_of(For::Chat(begun)).expect("a folder");
     assert!(late(begun, &own).is_empty());
@@ -3475,6 +3492,25 @@ fn each_chat_that_had_a_named_chats_words_at_home_is_judged_before_any_report_is
             record_of(&held, task).settled_at_home.is_none(),
             "taken over"
         );
+    }
+}
+
+/// The chats that had a report from the home are judged by what is marked, though it is waited for.
+#[test]
+fn a_chat_that_had_a_report_at_home_is_judged_by_its_task_alone_while_the_home_is_waited_for() {
+    use purlis_core::dispatchrecord::Outcome;
+
+    for is_marked in [false, true] {
+        let (_plane, _host, _planes, held, asking, task) = a_pretend_task();
+        its_home_settles(&held, task, Outcome::Done, Owed::Sent, false);
+        held.chats().awaits_its_home();
+        if is_marked {
+            held.chats().handed_one_not_masked(task, None);
+        }
+
+        super::handed_over_at_home(&held);
+
+        assert_eq!(held.chats().may_repeat_one_not_masked(asking), is_marked);
     }
 }
 

@@ -3531,7 +3531,7 @@ fn a_chat_the_app_has_at_another_place_is_told_that_the_reports_kept_there_wait(
     let place = For::Place(&kept.to_workspace);
     handback::leave(&root, place, &kept).expect("left");
     let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
-        why: "those reports are not this chat's to take".to_owned(),
+        why: handback::NOT_ITS_PLACE.to_owned(),
     });
     let of_alpha = |word: &str, payload: &str| {
         let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", word], None);
@@ -3551,6 +3551,30 @@ fn a_chat_the_app_has_at_another_place_is_told_that_the_reports_kept_there_wait(
     );
     assert!(!next.contains(says_so), "{next}");
     assert!(!next.contains("Forty are stuck."), "{next}");
+    assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
+}
+
+/// Any other refusal says nothing of where the chat is, so neither does its start.
+#[test]
+fn a_chat_refused_its_places_reports_for_another_reason_is_told_nothing_of_its_place() {
+    purlis_core::unsteered!();
+    let tmp = daily();
+    let root = root(&tmp);
+    let kept = the_report();
+    let place = For::Place(&kept.to_workspace);
+    handback::leave(&root, place, &kept).expect("left");
+    let (app, _reading, _asked) = an_app_answering_tasks(&tmp, |_| Answer::No {
+        why: "this chat is not one the app has open".to_owned(),
+    });
+    let mut command = purlis_command(&root, Some(&app), ASKING, &["hook", "sessionstart"], None);
+    command.env("CHARTER_WORKSPACE", "alpha");
+
+    let out = finished(command, r#"{"session_id":"s-1","source":"startup"}"#);
+
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let started = text(&out.stdout);
+    assert!(!started.contains("Reports are kept for"), "{started}");
+    assert!(!started.contains("Forty are stuck."), "{started}");
     assert_eq!(handback::waiting(&root, place).len(), 1, "it waits");
 }
 

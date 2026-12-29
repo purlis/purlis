@@ -355,13 +355,28 @@ impl HomeTold {
     /// not: until that home answered its first telling, a report it settled or that was kept is taken as
     /// one of a chat that may repeat a value that is not masked.
     pub(crate) fn is_awaited(&self) {
-        let held = {
-            let mut state = self.state();
-            state.awaited = state.next + 1;
-            state.held.upgrade()
-        };
-        if let Some(held) = held {
+        let mut state = self.state();
+        state.awaited = state.next + 1;
+        let held = state.held.upgrade();
+        // Under the lock, so that no home before it ends this wait ([`Self::ends_the_wait`]).
+        if let Some(held) = &held {
             held.chats().awaits_its_home();
+        }
+        drop(state);
+    }
+
+    /// The home of teller `of` answered a whole telling, and each chat it named is marked. Where it is the
+    /// one waited for, `judges` marks those that had their reports from it, and then the wait ends: until
+    /// then a report of one of them is taken as one of a chat not known. Nothing for a home from before.
+    fn ends_the_wait(&self, held: &Held, of: u64, judges: impl FnOnce(&Held)) {
+        if of < self.state().awaited {
+            return;
+        }
+        judges(held);
+        // Another may be waited for since.
+        let state = self.state();
+        if of >= state.awaited {
+            held.chats().home_is_heard();
         }
     }
 
@@ -530,11 +545,7 @@ impl HomeTold {
                     again |= unknown.insert(one);
                 }
                 if is_whole {
-                    // Each chat it named is marked. One held anew meanwhile is waited for still.
-                    if of >= self.state().awaited {
-                        held.chats().home_is_heard();
-                    }
-                    crate::handoff::handed_over_at_home(held);
+                    self.ends_the_wait(held, of, crate::handoff::handed_over_at_home);
                 }
                 self.takes_over(held, holds.wrote, holds.settled);
                 if holds.writing {

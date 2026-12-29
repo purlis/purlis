@@ -468,6 +468,31 @@ pub(crate) struct Words {
     id: Option<String>,
 }
 
+/// When this process started a chat: by the time that only goes on, and by the clock then.
+#[derive(Clone, Copy)]
+struct StartedHere {
+    at: std::time::Instant,
+    clock: std::time::SystemTime,
+}
+
+impl StartedHere {
+    fn now() -> Self {
+        Self {
+            at: std::time::Instant::now(),
+            clock: std::time::SystemTime::now(),
+        }
+    }
+
+    /// That start by the clock of now: the time since leaves out what the
+    /// computer slept, and the clock may have been set back since. Only where it did both is this too late,
+    /// by the shorter of the two at most.
+    fn by_the_clock_of_now(self) -> std::time::SystemTime {
+        std::time::SystemTime::now()
+            .checked_sub(self.at.elapsed())
+            .map_or(self.clock, |by_now| by_now.min(self.clock))
+    }
+}
+
 /// When the conversation of a chat another goes on from began, as it was looked up.
 #[derive(Clone)]
 struct Origin {
@@ -969,7 +994,7 @@ pub struct Chats {
     /// **The chats this process started itself**, by number, and when (#9913): not one it took
     /// back from the session host, whose secrets an earlier process may have handed it. A phone
     /// reads only these, and only what each said since its start.
-    started_here: Mutex<HashMap<u32, std::time::Instant>>,
+    started_here: Mutex<HashMap<u32, StartedHere>>,
     /// Told of the run each start begins, before its program runs (ADR 0066).
     beginning: Mutex<Option<Beginning>>,
     /// Told the number of a run about to be replaced at once ([`Self::when_a_run_is_replaced`]).
@@ -4206,7 +4231,8 @@ impl Chats {
         self.awaits_the_home.store(true, Ordering::SeqCst);
     }
 
-    /// The home answered, and each chat it named is marked; or there is no home to answer.
+    /// The home answered, and each chat it named is marked, and each that had one's report from it
+    /// ([`Self::had_a_report_at_home`]); or there is no home to answer.
     pub(crate) fn home_is_heard(&self) {
         self.awaits_the_home.store(false, Ordering::SeqCst);
     }
@@ -4220,17 +4246,36 @@ impl Chats {
         to: u32,
         id: Option<&str>,
     ) -> bool {
-        use purlis_core::handback::Whose;
-        let any =
-            || !lock(&self.not_masked).is_empty() || purlis_core::secrets::seen::any_is_marked();
-        let may_hold_one = self.awaits_the_home.load(Ordering::SeqCst)
-            || (any()
-                && match whose {
-                    Whose::Chat(of) => self.goes_on_from_one_marked(of.clone()),
-                    Whose::NotNamed | Whose::NotKnown => true,
-                });
+        let may_hold_one =
+            self.awaits_the_home.load(Ordering::SeqCst) || self.may_hold_one_not_masked(whose);
         self.is_handed_words(&self.words_for(to, id, may_hold_one));
         may_hold_one
+    }
+
+    /// **Chat `to`, of id `id` where that is known, had a report of `whose` words from the home**, with no
+    /// window there. As [`Self::is_handed_a_kept_report`], by what is known now alone: it is asked once
+    /// the home has said what it knows, and before the wait for that ends.
+    pub(crate) fn had_a_report_at_home(
+        &self,
+        whose: &purlis_core::handback::Whose,
+        to: u32,
+        id: Option<&str>,
+    ) -> bool {
+        let may_hold_one = self.may_hold_one_not_masked(whose);
+        self.is_handed_words(&self.words_for(to, id, may_hold_one));
+        may_hold_one
+    }
+
+    /// Whether `whose` words may hold a value that is not masked, by what is known now.
+    fn may_hold_one_not_masked(&self, whose: &purlis_core::handback::Whose) -> bool {
+        use purlis_core::handback::Whose;
+        if lock(&self.not_masked).is_empty() && !purlis_core::secrets::seen::any_is_marked() {
+            return false;
+        }
+        match whose {
+            Whose::Chat(of) => self.goes_on_from_one_marked(of.clone()),
+            Whose::NotNamed | Whose::NotKnown => true,
+        }
     }
 
     /// **Chat `to`, of id `id` where that is known, has the report of chat `from` that their home
@@ -8084,7 +8129,7 @@ impl Chats {
             if reattaching {
                 started_here.remove(&session);
             } else {
-                started_here.insert(session, std::time::Instant::now());
+                started_here.insert(session, StartedHere::now());
             }
         }
         open.insert(
@@ -10356,7 +10401,25 @@ impl Chats {
     /// **When this process started chat `session`** (#9913): none for a chat it took back from
     /// the session host.
     pub fn started_here_at(&self, session: u32) -> Option<std::time::Instant> {
-        lock(&self.started_here).get(&session).copied()
+        lock(&self.started_here).get(&session).map(|one| one.at)
+    }
+
+    /// **What the clock said as this process started chat `session`** ([`StartedHere::by_the_clock_of_now`]):
+    /// what the name of a file written before that start is held against.
+    pub(crate) fn clock_as_it_started_here(&self, session: u32) -> Option<std::time::SystemTime> {
+        let started = lock(&self.started_here).get(&session).copied()?;
+        Some(started.by_the_clock_of_now())
+    }
+
+    /// Chat `session` was started at `at`, when the clock said `clock`, for a test.
+    #[cfg(test)]
+    pub(crate) fn started_here_for_tests(
+        &self,
+        session: u32,
+        at: std::time::Instant,
+        clock: std::time::SystemTime,
+    ) {
+        lock(&self.started_here).insert(session, StartedHere { at, clock });
     }
 
     /// **Whether chat `session` began its conversation in the run it is in, as this process started

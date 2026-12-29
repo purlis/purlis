@@ -1891,7 +1891,7 @@ fn handbacks_the_app_says(
                 Answered::Took { taken } => Some((Some(taken), false)),
                 _ => None,
             },
-            Ok(Answer::No { why }) => Some((None, !purlis_core::hookwire::turned_away(&why))),
+            Ok(Answer::No { why }) => Some((None, why == purlis_core::handback::NOT_ITS_PLACE)),
             _ => None,
         }
     })

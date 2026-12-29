@@ -1136,7 +1136,8 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
 /// **The chats that asked for what their home settled while no window was there have read it**, or will
 /// as they come back: each was handed words of the task's (ADR 0138). Read from the dispatches'
 /// records, so of a task that is not open here too. Asked once the home has said which chats read a
-/// value this window does not mask, and before [`settled_at_home`] takes a record's word off.
+/// value this window does not mask, and before the wait for that ends and [`settled_at_home`] takes a
+/// record's word off.
 pub(crate) fn handed_over_at_home(held: &Held) {
     use purlis_core::handback::Whose;
     let mut left: Vec<_> = purlis_core::dispatchrecord::list(held.root())
@@ -1153,7 +1154,7 @@ pub(crate) fn handed_over_at_home(held: &Held) {
         let before = left.len();
         left.retain(|(whose, (asker, id))| {
             let chats = held.chats();
-            !chats.is_handed_a_kept_report(whose, *asker, id.as_deref())
+            !chats.had_a_report_at_home(whose, *asker, id.as_deref())
         });
         if left.len() == before {
             return;

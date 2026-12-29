@@ -644,20 +644,23 @@ fn named_by(value: &serde_json::Value) -> Option<String> {
 /// says itself, as that a dispatch started or that a task ended without a report.
 fn whose_words_in(root: &Path, waiting: &Waiting) -> Option<Whose> {
     let report = sound(&waiting.text)?;
-    if sealed(root, waiting) {
-        let is_purlis_s = report.summary.is_empty()
-            || report.answered.is_some()
-            || report.task.as_ref().is_some_and(|task| task.unreported);
-        if is_purlis_s {
-            return None;
-        }
-        let id = serde_json::from_str(&waiting.text)
-            .ok()
-            .and_then(|value| named_by(&value));
-        return Some(id.map_or(Whose::NotNamed, Whose::Chat));
+    let whose = of_whom(root, waiting);
+    let is_purlis_s = report.summary.is_empty()
+        || report.answered.is_some()
+        || report.task.as_ref().is_some_and(|task| task.unreported);
+    (whose == Whose::NotKnown || !is_purlis_s).then_some(whose)
+}
+
+/// The chat `waiting` is of, as its file says: also of what purlis says itself of that chat.
+fn of_whom(root: &Path, waiting: &Waiting) -> Whose {
+    if !sealed(root, waiting) {
+        // Written by another program, so what it says of itself is not known.
+        return Whose::NotKnown;
     }
-    // Written by another program, so what it says of itself is not known.
-    Some(Whose::NotKnown)
+    serde_json::from_str(&waiting.text)
+        .ok()
+        .and_then(|value| named_by(&value))
+        .map_or(Whose::NotNamed, Whose::Chat)
 }
 
 /// Whose words a report holds ([`whose_words`]).
@@ -970,8 +973,8 @@ pub fn take(root: &Path, whose: For<'_>) -> Vec<Handback> {
         .collect()
 }
 
-/// [`take`], with whose words each report holds.
-fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Option<Whose>)> {
+/// [`take`], with the chat each report is of.
+fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Whose)> {
     let waiting = waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
         return Vec::new();
@@ -981,25 +984,25 @@ fn take_of(root: &Path, whose: For<'_>) -> Vec<(Handback, Option<Whose>)> {
     waiting
         .iter()
         .flat_map(|one| {
-            let of = whose_words_in(root, one);
+            let of = of_whom(root, one);
             let handed = taken.handed(std::slice::from_ref(one));
             handed.into_iter().map(move |report| (report, of.clone()))
         })
         .collect()
 }
 
-/// Leaves `report`, which [`take_of`] took and said is `of` that chat's words, for `whose`. One of which
-/// that is not known is so there too.
+/// Leaves `report`, which [`take_of`] took and said is `of` that chat, for `whose`. One of which that is
+/// not known is so there too.
 fn leave_again(
     root: &Path,
     whose: For<'_>,
     report: &Handback,
-    of: Option<&Whose>,
+    of: &Whose,
 ) -> std::io::Result<PathBuf> {
     let of = match of {
-        Some(Whose::Chat(id)) => Of::Said(Some(id.as_str())),
-        Some(Whose::NotNamed) | None => Of::Said(None),
-        Some(Whose::NotKnown) => Of::NotKnown,
+        Whose::Chat(id) => Of::Said(Some(id.as_str())),
+        Whose::NotNamed => Of::Said(None),
+        Whose::NotKnown => Of::NotKnown,
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
     leave_named(root, whose, report, of, &id)
@@ -1036,7 +1039,7 @@ pub fn orphan_kept(root: &Path, chat: u32) -> Vec<(Handback, Option<PathBuf>)> {
         })
         .map(|(report, of)| {
             let place = For::Place(&report.to_workspace);
-            let kept = leave_again(root, place, &report, of.as_ref()).ok();
+            let kept = leave_again(root, place, &report, &of).ok();
             (report, kept)
         })
         .collect()
@@ -1049,7 +1052,7 @@ pub fn moved(root: &Path, old: u32, new: u32) {
         return;
     }
     for (report, of) in take_of(root, For::Chat(old)) {
-        let _ = leave_again(root, For::Chat(new), &report, of.as_ref());
+        let _ = leave_again(root, For::Chat(new), &report, &of);
     }
 }
 
@@ -1700,6 +1703,10 @@ fn answer_on_a_dispatch(report: &Handback, answered: Answered, quoted: &[String]
 /// they did, so the result is not from the brief alone, and nothing of what they typed.
 pub const STEPPED_IN: &str = "\nThe person stepped in: they typed in that chat while it worked, \
     so this is not the result of your brief alone. What they typed is not part of this report.";
+
+/// What the app refuses a chat with that asks for reports kept for a place it is not at, or for another
+/// chat: the one refusal that says so ([`not_handed`]).
+pub const NOT_ITS_PLACE: &str = "those reports are not this chat's to take";
 
 /// What a chat is told as it starts where reports are kept for `place`, which its hook takes it to be at,
 /// and the app that started it has it at no such place, so that it is handed none of them.
@@ -3604,6 +3611,27 @@ mod tests {
         assert_eq!(whose_wait(root, For::Place(&ops())), its);
         // It is the app's report still, and says what it said.
         assert_eq!(take(root, For::Place(&ops())), vec![a_report("done")]);
+    }
+
+    #[test]
+    fn what_purlis_says_of_a_chat_is_still_of_that_chat_wherever_it_is_kept() {
+        let plane = tempfile::tempdir().unwrap();
+        let root = plane.path();
+        let its = "01K5XWB3QZ0000000000000000";
+        let of_it = |whose: For<'_>| -> Vec<Option<String>> {
+            let waiting = waiting(root, whose);
+            assert!(waiting.iter().all(|one| sealed(root, one)));
+            let read = |one: &Waiting| named_by(&serde_json::from_str(&one.text).unwrap());
+            waiting.iter().map(read).collect()
+        };
+        leave_of(root, For::Chat(3), &stopped(true), Some(its)).unwrap();
+
+        moved(root, 3, 4);
+        assert_eq!(of_it(For::Chat(4)), [Some(its.to_owned())]);
+        orphan(root, 4);
+        assert_eq!(of_it(For::Place(&ops())), [Some(its.to_owned())]);
+        // They are none of that chat's words, so no reader is judged by it.
+        assert!(whose_wait(root, For::Place(&ops())).is_empty());
     }
 
     #[test]
