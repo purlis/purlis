@@ -981,9 +981,11 @@ pub(crate) fn deliver(
     let settlement = crate::dispatches::chat_ref(held, chat)
         .and_then(|me| purlis_core::dispatchrecord::latest_for(held.root(), &me))
         .map(|record| purlis_core::dispatchrecord::settlement_of(&record));
+    let id = held.chats().id_of(chat);
+    let by = id.as_deref();
     let kept = match settlement {
-        Some(it) => handback::leave_settling(held.root(), whose, &report, &it),
-        None => handback::leave_at(held.root(), whose, &report),
+        Some(it) => handback::leave_settling(held.root(), whose, &report, by, &it),
+        None => handback::leave_of(held.root(), whose, &report, by),
     }
     .map_err(|why| format!("the report could not be kept ({why})"))?;
     // **Kept for a workspace because the chat that asked has gone**: a task's record says so,
@@ -1131,6 +1133,25 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
     }
 }
 
+/// **The chats that asked for what their home settled while no window was there have read it**, or will
+/// as they come back: each was handed words of the task's (ADR 0138). Read from the dispatches'
+/// records, so of a task that is not open here too. Asked once the home has said which chats read a
+/// value this window does not mask, and before [`settled_at_home`] takes a record's word off.
+pub(crate) fn handed_over_at_home(held: &Held) {
+    for record in purlis_core::dispatchrecord::list(held.root()) {
+        if record.settled_at_home.is_none() {
+            continue;
+        }
+        let (task, asker) = (record.worker.chat, record.asker.chat);
+        let whose = task.id.map_or(
+            purlis_core::handback::Whose::NotKnown,
+            purlis_core::handback::Whose::Chat,
+        );
+        held.chats()
+            .is_handed_a_kept_report(&whose, asker.chat, asker.id.as_deref());
+    }
+}
+
 /// **Takes over what task `chat`'s home settled while no window was there** (#2226), if it did:
 /// what follows a report follows it now, as it does one taken here ([`after_a_report`]). Asked
 /// before anything of the task is decided here, and as its home says so ([`crate::homefacts`]):
@@ -1158,6 +1179,8 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
     let me = crate::dispatches::chat_ref(held, chat)?;
     let record = dispatchrecord::latest_for(held.root(), &me)?;
     let settled = record.settled_at_home.as_ref()?;
+    held.chats()
+        .hands_words_to(chat, from.chat, from.id.as_deref());
     // Read as it was settled, or handed since to the chat that asked, as that one came back: one
     // the person started is kept for no workspace, so nothing hands it over later.
     let reached = !settled.unread || (record.undelivered.is_none() && !from.by_person);

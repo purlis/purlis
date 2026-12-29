@@ -152,7 +152,8 @@ impl Home {
         let left = whose
             .map(|whose| {
                 let settlement = dispatchrecord::settlement_of(record);
-                handback::leave_settling(&self.root, whose, &report, &settlement)
+                let by = me.id.as_deref();
+                handback::leave_settling(&self.root, whose, &report, by, &settlement)
             })
             .transpose()
             .map_err(|why| format!("the report could not be kept ({why})"))?;

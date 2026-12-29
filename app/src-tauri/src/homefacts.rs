@@ -478,6 +478,7 @@ impl HomeTold {
                 .unsaid(of, &chats, &project, accepted)
                 .unwrap_or_default()
         };
+        let is_whole = facts.whole;
         if let Some(since) = since {
             held.values_told().home_is(since);
         }
@@ -497,6 +498,9 @@ impl HomeTold {
                     held.chats().handed_one_not_masked(one.0, one.1.as_deref());
                     // Told of these chats what this changes, at once.
                     again |= unknown.insert(one);
+                }
+                if is_whole {
+                    crate::handoff::handed_over_at_home(held);
                 }
                 self.takes_over(held, holds.wrote, holds.settled);
                 if holds.writing {

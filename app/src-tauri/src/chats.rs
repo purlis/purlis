@@ -4186,8 +4186,33 @@ impl Chats {
         if is_open && self.goes_on_from(session).is_none() {
             return false;
         }
+        self.goes_on_from_one_marked(id)
+    }
+
+    /// Whether the chat with id `id`, or one it goes on from, was handed a value that is not masked, or
+    /// that cannot be told.
+    fn goes_on_from_one_marked(&self, id: String) -> bool {
+        use purlis_core::secrets::seen;
         let origin = self.origin_of(id);
         !origin.is_whole || origin.ids.iter().any(|id| seen::is_marked(id))
+    }
+
+    /// **Chat `to`, of id `id` where that is known, is handed a report that was kept**, of `whose`
+    /// words: what it may repeat goes by the chat that report is of. Told before it is handed over.
+    pub(crate) fn is_handed_a_kept_report(
+        &self,
+        whose: &purlis_core::handback::Whose,
+        to: u32,
+        id: Option<&str>,
+    ) {
+        use purlis_core::handback::Whose;
+        let any = !lock(&self.not_masked).is_empty() || purlis_core::secrets::seen::any_is_marked();
+        let may_hold_one = any
+            && match whose {
+                Whose::Chat(of) => self.goes_on_from_one_marked(of.clone()),
+                Whose::NotKnown => true,
+            };
+        self.is_handed_words(&self.words_for(to, id, may_hold_one));
     }
 
     /// Words given to chat `to`, of id `id` where that is known, of a chat that may repeat a value that

@@ -848,6 +848,14 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             if !its_own.iter().flatten().any(|own| own == folder) {
                 return no("those reports are not this chat's to take".to_owned());
             }
+            // Before it is told that it may read them. What waits for this chat alone was noted as it
+            // was left, so one of those that says nothing of whose it is changes nothing.
+            let is_for_any = its_own[0].as_ref() != Some(folder);
+            for whose in purlis_core::handback::whose_words(held.root(), folder, names) {
+                if is_for_any || whose != purlis_core::handback::Whose::NotKnown {
+                    held.chats().is_handed_a_kept_report(&whose, asker, None);
+                }
+            }
             if !take {
                 return task(Answered::Took {
                     taken: purlis_core::handback::own_waiting(held.root(), folder, names),

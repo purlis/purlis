@@ -915,6 +915,8 @@ pub struct Owing {
     pub id: String,
     /// The chat that asked, as the record names it: whose chat it is handed to.
     pub asker: ChatRef,
+    /// The task's chat, by its lasting id, where the record names one.
+    pub by: Option<String>,
     /// The report, as the chat that asked is told it.
     pub report: Handback,
 }
@@ -1071,6 +1073,7 @@ pub fn take_back(root: &Path, asked: impl Fn(&dispatchrecord::Record) -> bool) -
             Some(Owing {
                 id: record.id,
                 asker: record.asker.chat,
+                by: record.worker.chat.id,
                 report,
             })
         })
@@ -1103,7 +1106,8 @@ pub fn hand_to(root: &Path, owing: &[Owing], chat: u32) -> Vec<HandedOver> {
         if !owed {
             continue;
         }
-        let Ok(file) = handback::leave_at(root, For::Chat(chat), &one.report) else {
+        let left = handback::leave_of(root, For::Chat(chat), &one.report, one.by.as_deref());
+        let Ok(file) = left else {
             give_back(root, std::slice::from_ref(one));
             continue;
         };
@@ -1153,7 +1157,8 @@ pub fn give_back(root: &Path, owing: &[Owing]) {
 
 /// `one`'s report, kept for the workspace it was asked from again: the name it is kept under.
 fn kept_for_its_workspace(root: &Path, one: &Owing) -> Option<String> {
-    let file = handback::leave_at(root, For::Place(&one.report.to_workspace), &one.report).ok()?;
+    let place = For::Place(&one.report.to_workspace);
+    let file = handback::leave_of(root, place, &one.report, one.by.as_deref()).ok()?;
     handback::kept_name(root, &file)
 }
 

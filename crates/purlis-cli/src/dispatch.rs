@@ -1844,6 +1844,10 @@ fn is_the_app_s(said: Option<Option<&std::io::Result<Answer>>>) -> bool {
 /// itself. Inside the chat's sandbox (a harness whose hooks run in it: Codex, opencode, a chat
 /// purlis wraps whole) that key is denied (#7178): nothing is handed, and the reports wait for
 /// a turn the app answers.
+///
+/// **So does a report kept for a workspace, for a chat of the app's**: the app notes whose words that
+/// chat is handed before it is (ADR 0138). One left for the chat itself was noted as it was left, or
+/// is as the home that left it says so.
 pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) -> Reports {
     let waiting = purlis_core::handback::waiting(root, whose);
     let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
@@ -1869,7 +1873,9 @@ pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) 
     .flatten();
     let judged = match by_the_app {
         Some(judged) => judged,
-        None if purlis_core::sandbox::writes_are_sandboxed() => return Reports::default(),
+        None if purlis_core::sandbox::writes_are_sandboxed() || waits_for_the_app(whose) => {
+            return Reports::default();
+        }
         None => purlis_core::handback::own_waiting(root, &folder, &names),
     };
     Reports {
@@ -1877,6 +1883,12 @@ pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) 
         folder,
         names: judged.taken,
     }
+}
+
+/// Whether the reports waiting for `whose` are handed over only as the app says so: those kept for a
+/// place, to a chat an app started.
+fn waits_for_the_app(whose: purlis_core::handback::For<'_>) -> bool {
+    matches!(whose, purlis_core::handback::For::Place(_)) && crate::handoff::names_an_app()
 }
 
 /// The messages waiting that this turn is handed ([`messages`]), and the means of taking them

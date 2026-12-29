@@ -3206,9 +3206,91 @@ fn a_blocked_task_whose_parent_has_closed_still_waits_for_the_person() {
     );
 }
 
+/// A report kept for a workspace is words of the chat that sent it, so the chat that reads it there
+/// may repeat what that one may. One of another chat changes nothing for its reader.
+#[test]
+fn a_report_kept_for_a_workspace_carries_whether_its_chat_may_repeat_what_is_not_masked() {
+    use purlis_core::handback::{For, folder_of, waiting};
+
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let [first, second] =
+        ["check prod", "check the rest"].map(|name| a_task_of(&held, &id, steward, name));
+    let alpha = held.root().join("workspaces").join("alpha");
+    let place = purlis_core::active::Place::Workspace("alpha".to_owned());
+    let may_repeat = |chat| held.chats().may_repeat_one_not_masked(chat);
+    // The next chat to start there, which reads what is kept.
+    let reads = || {
+        let reader = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+        let names: Vec<String> = waiting(held.root(), For::Place(&place))
+            .into_iter()
+            .map(|one| one.name)
+            .collect();
+        assert_eq!(names.len(), 1);
+        assert!(!may_repeat(reader), "nothing was handed yet");
+        let folder = folder_of(For::Place(&place)).expect("a folder");
+        let (folder_again, names_again) = (folder.clone(), names.clone());
+        let judged = asks(&held, &id, reader, What::OwnHandbacks { folder, names });
+        assert!(matches!(judged, Answer::Task(_)), "{judged:?}");
+        let before_it_is_taken = may_repeat(reader);
+        let took = What::TookHandbacks {
+            folder: folder_again,
+            names: names_again,
+        };
+        asks(&held, &id, reader, took);
+        before_it_is_taken
+    };
+    held.chats().close(steward).unwrap();
+    held.chats().handed_one_not_masked(second, None);
+
+    reports(&held, &id, first);
+    assert!(!reads(), "the report of a chat that may repeat none");
+    reports(&held, &id, second);
+    assert!(reads(), "the report of one that may");
+}
+
+/// Its home handed the report over with no window there to note it, and the task may be closed by the
+/// time one is back.
+#[test]
+fn a_report_its_home_handed_over_carries_whether_its_chat_may_repeat_what_is_not_masked() {
+    use purlis_core::dispatchrecord::Outcome;
+
+    for is_closed in [false, true] {
+        let (_plane, _host, _planes, held, asking, task) = a_pretend_task();
+        let may_repeat = |chat| held.chats().may_repeat_one_not_masked(chat);
+        its_home_settles(&held, task, Outcome::Done, Owed::Sent, false);
+        super::handed_over_at_home(&held);
+        assert!(!may_repeat(asking), "its task may repeat none");
+
+        held.chats().handed_one_not_masked(task, None);
+        if is_closed {
+            held.chats().close(task).unwrap();
+            super::handed_over_at_home(&held);
+        } else {
+            super::settled_at_home(&held, task);
+        }
+
+        assert!(may_repeat(asking), "closed: {is_closed}");
+    }
+}
+
 /// Task `task` reported `outcome` to its project's home while no window was there (#2226), and
 /// this window takes it over. `unread` says it reached no chat.
 fn settled_at_its_home(
+    held: &Held,
+    task: u32,
+    outcome: purlis_core::dispatchrecord::Outcome,
+    owes: Owed,
+    unread: bool,
+) {
+    its_home_settles(held, task, outcome, owes, unread);
+    super::settled_at_home(held, task);
+}
+
+/// [`settled_at_its_home`], before a window takes it over.
+fn its_home_settles(
     held: &Held,
     task: u32,
     outcome: purlis_core::dispatchrecord::Outcome,
@@ -3241,7 +3323,6 @@ fn settled_at_its_home(
         jiff::Timestamp::now(),
     );
     assert!(matches!(settled, Ok(true)), "{settled:?}");
-    super::settled_at_home(held, task);
 }
 
 #[test]
