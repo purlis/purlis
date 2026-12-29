@@ -1,5 +1,5 @@
 // PROTOTYPE (#10907), throwaway: never merged. The one signal: a hand in the title bar.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ComponentPropsWithRef } from "react";
 import { Hand } from "lucide-react";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { set, wsOf } from "../whole/store";
@@ -17,8 +17,8 @@ const HOPS: Keyframe[] = [
  *  to have a way to stop it (WCAG 2.2.2), and once a second is far under what can cause harm. */
 const BLINK: Keyframe[] = [{ opacity: 1 }, { opacity: 1, offset: 0.45 }, { opacity: 0.2, offset: 0.55 }, { opacity: 0.2, offset: 0.9 }, { opacity: 1 }];
 
-export function HandButton({ n, mode, beat, quiet, says, onPress, nine }: {
-  n: number; mode: string; /** Moves once each time it goes up. */ beat: number; quiet?: boolean; says: string; onPress?: () => void; nine?: boolean;
+export function HandButton({ n, mode, beat, quiet, nine, ref, ...rest }: ComponentPropsWithRef<"button"> & {
+  n: number; mode: string; /** Moves once each time it goes up. */ beat: number; quiet?: boolean; nine?: boolean;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const was = useRef(beat);
@@ -30,7 +30,10 @@ export function HandButton({ n, mode, beat, quiet, says, onPress, nine }: {
     if (mode === "blink") button.current!.animate(BLINK, { duration: 1000, iterations: 5 });
   }, [beat, mode, quiet]);
   return (
-    <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={quiet || undefined} aria-label={says} onClick={onPress}>
+    <button
+      // The tooltip hands its own props and ref through.
+      {...rest} ref={(on) => { button.current = on; if (typeof ref === "function") ref(on); else if (ref) ref.current = on; }}
+      type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={quiet || undefined}>
       <Hand aria-hidden="true" />{n > 0 && <span>{nine && n > 9 ? "9+" : n > 99 ? "99+" : n}</span>}
     </button>
   );
@@ -64,7 +67,7 @@ export function TheHand() {
   const says = n === 0 ? `Nothing needs you here${far > 0 ? `, ${far} in other projects` : ""}, open Asks` : `${n} need you, open Asks${s.quiet ? ". Quiet is on" : ""}`;
   return (
     <Tooltip tip={tip}>
-      <HandButton n={n} mode={switches.hand} beat={q().hops} quiet={s.quiet} says={says} onPress={() => openAsks()} nine={switches.count === "nine"} />
+      <HandButton n={n} mode={switches.hand} beat={q().hops} quiet={s.quiet} aria-label={says} onClick={() => openAsks()} nine={switches.count === "nine"} />
     </Tooltip>
   );
 }

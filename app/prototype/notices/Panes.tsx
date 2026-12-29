@@ -19,7 +19,7 @@ type Place = "high" | "low" | "bell" | "head";
 /** Decided once, as it arrives, so nothing jumps under the pointer afterwards. */
 function placeFor(id: string, box: HTMLElement): Place {
   const term = terms.get(id);
-  if (!term || term.rows < 10) return "head";
+  if (!term || term.rows < 10 || term.cols < 30) return "head";
   const now = term.buffer.active;
   const at = box.getBoundingClientRect();
   const row = at.height / term.rows;
@@ -52,6 +52,8 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const place: Place | undefined = first && (all.folded.includes(first.id) || !opensLine(first) ? "bell" : places[first.id]);
   const asked = open && mine.find((one) => one.id === open.ask);
   const show = (ask: Ask, on: Element) => setOpen(open ? null : { ask: ask.id, from: on.getBoundingClientRect() });
+  // All of this pane's: × would otherwise bring the next one under the pointer.
+  const fold = () => put({ folded: [...all.folded, ...mine.map((one) => one.id)] });
   const shell = program === "shell";
   const result = front ? s.result : null;
   const shut = () => { setOpen(null); requestAnimationFrame(() => (body.current?.parentElement?.querySelector<HTMLElement>("[data-opens]") ?? body.current?.querySelector<HTMLElement>("textarea"))?.focus()); };
@@ -76,14 +78,14 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       {mode === "float" && first && (place === "high" || place === "low") && (
         <div
           className="n-line" data-at={place} data-shell={shell || undefined} data-under={open ? "" : undefined} role="group" aria-label="Asked in this chat"
-          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); put({ folded: [...all.folded, first.id] }); body.current?.querySelector<HTMLElement>("textarea")?.focus(); } }}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); fold(); body.current?.querySelector<HTMLElement>("textarea")?.focus(); } }}
         >
           <Shape state="needs" alone />
           <span className="n-line-says">{first.short}</span>
           {mine.length > 1 && <span className="n-line-more" aria-label={`${mine.length - 1} more`}><span>{mine.length - 1} more</span><span>+{mine.length - 1}</span></span>}
           {first.until !== undefined && <Left until={first.until} says="" />}
           <Button size="sm" data-opens="" onPress={(event) => show(first, event.target.closest(".n-line")!)}>Answer</Button>
-          <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => put({ folded: [...all.folded, first.id] })} />
+          <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => fold()} />
         </div>
       )}
       {asked && open && (

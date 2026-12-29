@@ -41,11 +41,11 @@ function page(program: Program, cols: number, rows: number): string {
     const body = CODE.slice(0, rows - 2).map((one, at) => `${dim(String(at + 1).padStart(3))} ${one.slice(0, cols - 4)}`);
     while (body.length < rows - 2) body.push(ink(34, "~"));
     const at = Math.min(8, rows - 3);
-    return `${E}?1049h${E}2J${E}H${E}7m${cut(" session.ts  keep.ts  session.test.ts").padEnd(cols)}${E}0m\r\n${body.join("\r\n")}\r\n${E}7m${cut(" INSERT  src/login/session.ts").padEnd(cols - 7)}  8,12 ${E}0m${E}${at + 1};16H`;
+    return `${E}?1049h${E}2J${E}H${E}7m${cut(" session.ts  keep.ts  session.test.ts").padEnd(cols)}${E}0m\r\n${body.join("\r\n")}\r\n${E}7m${cut(" INSERT  src/login/session.ts").slice(0, cols - 7).padEnd(cols - 7)}  8,12 ${E}0m${E}${at + 1};16H`;
   }
   if (program === "diff") return `${E}?1049h${E}2J${E}H${DIFF.slice(0, rows - 1).map((one) => clip(one, cols)).join("\r\n")}${E}${rows};1H:`;
-  if (program === "fresh") return `${dim("Claude Code, in checkout-flow")}\r\n${dim("Say what to do.")}\r\n\r\n> `;
-  if (program === "shell") return `${TALK.slice(4, 6).map((one) => clip(one, cols)).join("\r\n")}\r\n${ink(32, "web-shop")} $ npm test\r\n\r\n ${ink(32, "✓")} src/login/session.test.ts ${dim("(3 tests)")}\r\n ${ink(32, "✓")} src/login/keep.test.ts ${dim("(5 tests)")}\r\n\r\n 8 passed\r\n\r\n${ink(32, "web-shop")} $ `;
+  if (program === "fresh") return `${dim(cut("Claude Code, in checkout-flow. Say what to do."))}\r\n\r\n> `;
+  if (program === "shell") return `${ink(32, "web-shop")} $ npm test\r\n\r\n ${ink(32, "✓")} ${clip(`src/login/session.test.ts ${dim("(3 tests)")}`, cols - 3)}\r\n ${ink(32, "✓")} src/login/keep.test.ts ${dim("(5 tests)")}\r\n\r\n 8 passed\r\n\r\n${ink(32, "web-shop")} $ `;
   const asks = [ruled(cols), `${E}1mRun this command?${E}0m`, "", "  npm test -- --coverage", "", `${ink(36, "❯ 1. Yes")}`, "  2. Yes, and don't ask again for npm test", "  3. No, and say what to do instead"];
   return `${[...TALK, ...asks].map((one) => clip(one, cols)).join("\r\n")} `;
 }
@@ -61,6 +61,12 @@ function clip(line: string, cols: number) {
   return `${out}${E}0m`;
 }
 
+/** See-through, in the theme's own colour: text on an inverse bar takes the ground's colour. */
+const clear = (theme: Theme) => {
+  const own = xtermTheme(theme);
+  return { ...own, background: `${(own.background ?? "#000000").slice(0, 7)}00`, overviewRulerBorder: "#00000000" };
+};
+
 export function Term({ id, name, program, theme, front }: { id: string; name: string; program: Program; theme: Theme; front: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const looks = useRef(theme);
@@ -68,7 +74,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
   const made = useRef<Terminal>(null);
   useLayoutEffect(() => {
     const pane = new Terminal({
-      fontFamily: terminalFont(), theme: { ...xtermTheme(looks.current), background: "#00000000" }, ...xtermLook(looks.current, true),
+      fontFamily: terminalFont(), theme: clear(looks.current), ...xtermLook(looks.current, true),
       fontSize: 13, allowTransparency: true, allowProposedApi: true, scrollback: 2000, overviewRuler: { width: 6 }, cursorBlink: false,
     });
     const fit = new FitAddon();
@@ -96,6 +102,6 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
     });
     return () => { seen.disconnect(); if (terms.get(id) === pane) terms.delete(id); pane.dispose(); };
   }, [id, program]);
-  useLayoutEffect(() => { if (made.current) made.current.options.theme = { ...xtermTheme(theme), background: "#00000000" }; }, [theme]);
+  useLayoutEffect(() => { if (made.current) made.current.options.theme = clear(theme); }, [theme]);
   return <div ref={box} className="n-term" data-front={front || undefined} role="group" aria-label={`Terminal of ${name}`} />;
 }

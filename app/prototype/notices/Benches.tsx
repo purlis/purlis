@@ -5,6 +5,7 @@ import { Bell, Copy, FilePlus, FolderPlus, Hand, ListFilter, Pencil, RefreshCw, 
 import type { HeldActShown } from "../../src/bindings";
 import { HeldActRow, type FirstPress, type RowPress } from "../../src/HeldActAsks";
 import { Button } from "../../src/ui/button/Button";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { frontOf, get } from "../whole/store";
 import { ViewIn } from "../whole/views";
 import { Icon, useAll } from "../whole/ui";
@@ -36,7 +37,7 @@ export function Hands() {
   const { hops } = useQ();
   const [own, setOwn] = useState(0);
   const end = (mode: string, n: number) => (
-    <div className="n-title-end"><span className="w-saved">Saved</span><HandButton n={n} mode={mode} beat={hops + own} says={`${n} need you`} onPress={() => setOwn(own + 1)} /></div>
+    <div className="n-title-end"><span className="w-saved">Saved</span><HandButton n={n} mode={mode} beat={hops + own} aria-label={`${n} need you`} onClick={() => setOwn(own + 1)} /></div>
   );
   return (
     <div className="n-bench n-hands">
@@ -46,7 +47,7 @@ export function Hands() {
           {end(mode, 1)}{end(mode, 30)}
         </div>
       ))}
-      <div><Says><b>Empty, and two wait in another project</b> point at it</Says><div className="n-title-end"><span className="w-saved">Saved</span><HandButton n={0} mode="hop" beat={0} says="Nothing needs you here, 2 in other projects" /></div></div>
+      <div><Says><b>Empty, and two wait in another project</b> point at it</Says><div className="n-title-end"><span className="w-saved">Saved</span><Tooltip tip="Nothing here. 2 in other projects"><HandButton n={0} mode="hop" beat={0} aria-label="Nothing needs you here, 2 in other projects" /></Tooltip></div></div>
     </div>
   );
 }
@@ -79,7 +80,7 @@ function actOf(ask: Ask): HeldActShown {
   return {
     ask: 1, session: 41, kind: "CI-file push", repo: "acme/web-shop", digest: "d1",
     rows: [
-      { label: "Repo", value: "acme/web-shop" }, { label: "Branch", value: ask.q.split("`")[1] }, { label: "New tip", value: full("4be1c07d92aa") },
+      { label: "Repo", value: "acme/web-shop" }, { label: "Branch", value: ask.q.split("`").at(-2) ?? "" }, { label: "New tip", value: full("4be1c07d92aa") },
       { label: "Compared with", value: `the tip of the default branch (${full("9f30b1d4c5e8")}). main is on the forge already, so a CI file the push leaves as main has it there is not counted` },
       { label: "CI files", value: files.map((one) => one.path).join(", ") }, { label: "Commit message", value: ask.quote ?? "" },
       { label: "Other files in this commit", value: ask.others?.length ? `${ask.others.length}, which are not CI files and are not shown here. They are in the commit that is pushed` : "None" },
