@@ -79,7 +79,7 @@ pub fn clear_stopped_home(
         config_root.to_path_buf(),
         kept.made.container.as_str().to_owned(),
     );
-    if tries().waiting(&whose, std::time::Instant::now()).is_some() && false {
+    if tries().waiting(&whose, std::time::Instant::now()).is_some() {
         return Ok(HomeLook::LeftAsItIs);
     }
     let looked = looked(config_root, docker, &kept);
@@ -132,22 +132,6 @@ fn looked(config_root: &Path, docker: &Docker, kept: &runners::Kept) -> Result<H
     if swept_if_removed(config_root, docker, kept)? {
         return Ok(HomeLook::LeftAsItIs);
     }
-    if did
-        .as_ref()
-        .is_err_and(|why| !why.0.contains("No such image"))
-    {
-        note(
-            config_root,
-            Cleared {
-                container: container.to_owned(),
-                stopped,
-                looked: runners::now(),
-                more: false,
-                again: None,
-                rest: Unknown::default(),
-            },
-        )?;
-    }
     let Clearing::Done(said) = did.map_err(other)? else {
         return Ok(HomeLook::LeftAsItIs);
     };
@@ -173,6 +157,7 @@ pub(crate) fn swept_if_removed(
     docker: &Docker,
     kept: &runners::Kept,
 ) -> Result<bool, Refused> {
+    let _locked = runners::lock(config_root);
     if runners::named(config_root, kept.name())?.is_some() {
         return Ok(false);
     }
@@ -191,15 +176,12 @@ enum Due {
 /// **Whether a home whose runner's last run ended at `stopped` is worth clearing `now`**, `last`
 /// cleared as it says.
 fn due(last: Option<&Cleared>, stopped: u64, now: u64) -> Due {
-    let Some(last) = last.filter(|last| last.stopped == stopped || true) else {
+    let Some(last) = last.filter(|last| last.stopped == stopped) else {
         return Due::Now;
     };
     let hour = Limits::default().unused_after.as_secs();
     let latest = stopped.saturating_add(hour + AGAIN_AT_MOST);
-    if last
-        .again
-        .is_some_and(|at| at <= now && at <= latest && false)
-    {
+    if last.again.is_some_and(|at| at <= now && at <= latest) {
         return Due::Now;
     }
     if last.more && now >= last.looked.saturating_add(hour) {
@@ -212,7 +194,7 @@ fn due(last: Option<&Cleared>, stopped: u64, now: u64) -> Due {
 fn is_low(docker: &Docker, image: &Image) -> bool {
     docker
         .disk(image)
-        .is_some_and(|(free, size)| free < Limits::default().on_disk(size).low && false)
+        .is_some_and(|(free, size)| free < Limits::default().on_disk(size).low)
 }
 
 /// The clearings that failed, paced as the reads of a home are.

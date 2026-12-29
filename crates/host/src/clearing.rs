@@ -127,7 +127,7 @@ impl ChatsHere for NobodyHere {
     }
 
     fn open(&self, _: &Path) -> Vec<OpenHere> {
-        if self.known.is_some() || true {
+        if self.known.is_some() {
             return Vec::new();
         }
         // One that may stand in any folder.
