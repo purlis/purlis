@@ -5168,6 +5168,30 @@ body {
   color: var(--danger-text);
 }
 
+/* What is read before an answer about Usage data (`UsageDataQuestion.tsx`, #10707): the ways to
+   it under the choices, and what takes the choices' place. */
+.usage-data-more,
+.usage-data-read {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.usage-data-more {
+  margin-block-start: var(--space-5);
+}
+
+/* Held by the keyboard only so that it scrolls and is read from its start: no control. */
+.usage-data-read {
+  align-items: stretch;
+  outline: none;
+}
+
+:is(.usage-data-more, .usage-data-read) > p {
+  margin: 0;
+}
+
 /* What the version brought. The body scrolls, bounded, and the title and Close around it stay
    where they are however long a release is. */
 .about-body {

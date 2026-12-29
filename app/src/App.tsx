@@ -58,8 +58,9 @@ import {
 } from "./HostFailingNotice";
 import { VaultsWaitingNotice } from "./VaultsWaitingNotice";
 import { Notice, NoticeList } from "./Notice";
-import { ReportConsentAsk } from "./ReportConsent";
 import { ReportCrashNotice } from "./ReportCrashNotice";
+import { UsageDataNotice } from "./UsageDataNotice";
+import { AskWhatPurlisMaySend } from "./WhatPurlisMaySend";
 import { ForgeSignInEnded } from "./ForgeSignInEnded";
 import { AddDockerPoolHost } from "./AddDockerPool";
 import { ActionResultNotice, ResultsGroup, SaidAloud } from "./ActionResultNotice";
@@ -4016,11 +4017,13 @@ function App() {
                   ))}
                 {/* A browser sign-in a forge ended, with Sign in again (#729). */}
                 <ForgeSignInEnded />
-                {/* Whether purlis may send reports, asked once on this machine (#5688), once the
+                {/* What purlis may send, asked once on this machine (#5688, #10707), once the
                 launch has settled and while no other question has the window. */}
                 {launch !== undefined && !restoring && !settings.shows && (
-                  <ReportConsentAsk quiet={approving.length > 0 || asking} />
+                  <AskWhatPurlisMaySend quiet={approving.length > 0 || asking} />
                 )}
+                {/* Usage data, asked once of someone who already answered about reports (#10707). */}
+                <UsageDataNotice />
                 {/* Asked again once, after the next crash, for someone who chose Not now (#5700). */}
                 <ReportCrashNotice
                   onOpenSettingsAt={(group, setting) => openSettingsAt(group, undefined, setting)}
