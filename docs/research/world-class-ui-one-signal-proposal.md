@@ -2,8 +2,8 @@
 
 For [#10912](https://github.com/purlis/purlis/issues/10912), part of
 [#10887](https://github.com/purlis/purlis/issues/10887). Written 2026-12-29 against `e19e37b86`.
-**A proposal: a second session argues against it next.** Nothing is built before the maintainer has seen
-the prototype ([#10907](https://github.com/purlis/purlis/issues/10907)).
+**A proposal, to be argued against.** Nothing is built before the maintainer has seen the prototype
+([#10907](https://github.com/purlis/purlis/issues/10907)).
 
 ## The card
 
@@ -21,9 +21,9 @@ coloured and numbered when something does. It hops once when something new needs
 five minutes, and never blinks. A press opens Asks.
 
 **The maintainer's question, answered.** Each Settings page draws its own warnings, and nothing carries
-them out. The Notices button shows no number by design, and the window's own lines never reach its dot.
-The hand does hop today, but only for asks, and on the right bar, which Settings covers. **What was missing
-is what reaches the signal, more than how it moves.**
+them out. The Notices button shows no number by design. A hand does hop today, but only for asks, and on
+the right bar, which Settings covers. **What was missing is what reaches the signal, more than how it
+moves.**
 
 ## 1. Every source, sorted
 
@@ -68,25 +68,25 @@ to no project. The same request from three chats is one row and counts one. 1 to
 number of the queue comes from this one function: another project's number on the rail, "29 more" in Asks,
 and the Dock.
 
-**When it moves.** Today's hop: three small hops of the icon, then still.
+**When it moves.** Today's three small hops, then still.
 
 - **When something starts to need you**, unless you are looking at that chat, and never within five
   minutes of the last hop. More arrivals change only the number.
 - **As a reminder**, after 5, 10, 20, 40 and then every 60 minutes, as today (Off, Gently, Often).
 - **It stops** at zero. Opening Asks or answering starts the wait again from five minutes.
 
-**Does blinking help?** Once, and then it harms. Movement at the edge of the eye is seen, so the hop stays.
-But with 30 waiting, a blinking icon never stops: it soon means only "purlis is running", and it pulls at
-the eye of someone reading a terminal. WCAG 2.2.2 also asks for a way to stop anything that blinks for more
-than five seconds. This is judgement, not a study. **What blinking is wanted for is to miss
-nothing.** Four things give that: everything that needs you reaches the hand; it looks different for as
-long as that is true; it hops again if ignored; and outside the window a notification says it.
+**Does blinking help?** Once, then it harms (judgement, not a study). Movement at the edge of the eye is seen, so the hop stays.
+With 30 waiting, a blinking icon never stops: it soon means only "purlis is running", and it pulls at the
+eye of someone reading. WCAG 2.2.2 also asks for a way to stop blinking after five seconds.
+**Blinking is wanted to miss
+nothing.** So everything that needs you reaches the hand, it looks different for as
+long as that is true, it hops again if ignored, and a notification says it outside the window.
 
 | | |
 | --- | --- |
 | **Quiet** | It fills and counts, and does not move. The hand shows that Quiet is on. If typing held a hop back, one hop comes when typing has stopped, if it still waits. After scheduled Quiet, the summary in Asks says it |
-| **Reduced motion** | Fill and number change at once. Nothing else |
-| **Screen reader** | Its name is "5 need you, open Asks", with the true number. A new one is said once, politely: "writer needs you: permission". Several within five seconds are one sentence |
+| **Reduced motion** | Fill and number just change |
+| **Screen reader** | Its name is "5 need you, open Asks", with the true number. A new one is said once: "writer needs you: permission". Several within five seconds are one sentence |
 
 ## 3. Three views, each with its own way to end
 
@@ -98,23 +98,21 @@ With all that needs an action in Asks, the three lists **empty in different ways
 | **Updates** | What happened | You dismiss it, or after a day |
 | **Notices** | What is still so about your setup | It is mended, or you dismiss it |
 
-**Why not one list?** ADR 0119 left it because what waits was found by reading past what did not. **Why not
-Updates with Notices?** Updates gets a line from every busy chat and clears itself. "This clone is off its
-branch" would sink there, and Dismiss all would sweep it away. **Would change this:** Notices holding fewer
-than three rows on most days. Then it becomes a group in Updates.
+**Why not one list?** ADR 0119 left it because what waits got lost among the rest. **Why not Updates with
+Notices?** Updates gets a line from every busy chat and clears itself. "This clone is off its branch" would
+sink there, or go with Dismiss all. **Would change this:** fewer than three rows
+in Notices on most days. Then it becomes a group in Updates.
 
 - **A press on the hand** opens Asks in the right side. In Settings, it puts Settings away first.
 - **Asks opens on the narrowest scope that has a row**, not always on Chat, so a press on "9+" never shows
   an empty list.
-- **Notices keeps its two doors:** the icon, and the status bar's item, where result cards open. Neither
-  has a number.
-- **Nothing arriving opens a view**, refusals and Undo lines included.
+- **Notices keeps its two doors:** the icon, and the status bar's item. Neither has a number.
 
 | Waiting | What you see | What you do |
 | --- | --- | --- |
 | **1** | The hand fills, says 1 and hops. If its pane is on screen, one line opens there | Answer in the pane, or press the hand: one row. |
 | **5** | The first one hopped, the others changed the number. At rest on the hand: "3 here, 2 in docs-site" | Press the hand. Answering moves you to the next. "3 more in this project ›" |
-| **30** | "9+", and a hop at most every five minutes. One notification: "12 chats need you" | Same requests are one row with Allow for all. First what runs out, then what holds the most, then the longest wait. Snooze all for the rest |
+| **30** | "9+", and a hop at most every five minutes. One notification: "12 chats need you" | Same requests are one row with Allow for all. First what runs out, then what holds the most, then the longest wait |
 
 ## 4. In a pane: one floating line
 
@@ -136,7 +134,7 @@ terminal, so the terminal never changes size.
 | --- | --- |
 | Typing | The cursor is normally at the bottom, the peek at the top. If the cursor is in the peek's rows or the one below, as in a new chat, the peek opens at the bottom right |
 | Reading further up | Scrolled back, text selected, or the pointer in the top four rows: it stays folded, and only the bell takes the hand's colour |
-| Reading the top right corner, with none of these signs | It covers that corner until you press × or Esc. **purlis cannot know where you look** |
+| Reading that corner, with none of these signs | It covers it until × or Esc. **purlis cannot know where you look** |
 
 It never takes the keyboard, and its Allow waits to settle, as today.
 
@@ -145,7 +143,7 @@ coloured while the chat waits. Only a new ask opens it again.
 
 | Case | Answer |
 | --- | --- |
-| **Two at once** | One line: the first by Asks' order, then "1 more". Answered, the next takes its place. |
+| **Two at once** | One line: the first by Asks' order, then "1 more". The next follows |
 | **35 columns wide** (273 px) | 257 px: a mark, about 25 letters, the button. All the words after Answer |
 | **140 px high** (about five rows) | No peek under ten rows. The bell becomes **Answer** in the head. A press opens the box as a popover of the window, which may reach past the pane |
 | **Pane not on screen** | No peek. Its tab, or its row, has the hand |
@@ -160,8 +158,7 @@ hibernated chat stays.
   home. A button opens Settings **at the row it is about**.
 - **On the page:** no banner on top. It is said once, on its row, with its fix. If the whole list could not be
   read, it stands in the list's place.
-- **In Settings' own list:** the page's name has one mark while a row in it needs you or went wrong. No
-  number.
+- **In Settings' own list:** one mark on the page's name while a row in it needs you or went wrong.
 
 ## 6. Outside the window
 
@@ -169,22 +166,19 @@ hibernated chat stays.
 | --- | --- | --- |
 | **Notification** | Something needs you: one per chat, replaced in place; three or more at once are one. A failure of your own chat or task. A turn of over five minutes that ended while you were away. A new app version, once ([#10935](https://github.com/purlis/purlis/issues/10935)) | You are looking at it; Quiet; snoozed. Never for anything else |
 | **Dock** | The number that needs you, in all projects, this machine's once | Nothing else. The bounce for a `purlis` command's question goes: it has a notification |
-| **Sound** | Only an ask about to run out, off by default | As now |
+| **Sound** | An ask about to run out; off by default | As now |
 
 ## 7. Never shown
 
 - Good and usual ends: saved, resumed, moved, restarted. The thing itself shows it.
-- A second line for one event: "turn finished" beside its question, a sign-in line in every chat that
-  needed it, "another project has alerts".
+- A second line for one event: "turn finished" beside its question, a sign-in line in every chat.
 - "New" pips on icons, and the Notices icon's amber dot. Colour means needs you or went wrong.
-- First-time tips, and purlis's own bookkeeping.
+- First-time tips and purlis's own bookkeeping.
 
 ## 8. Workspaces, and the dot
 
 **A workspace that waits gets no mark.** The hand's tooltip names
-the workspaces, Asks names one on each row that is not in front, and a press goes there. The switcher
-may show numbers. **Would change this:** people pressing the hand only to learn which
-workspace.
+the workspaces, Asks names one on each row that is not in front, and a press goes there. **Would change this:** people pressing the hand only to learn which.
 
 **The dot on Updates** means something of yours ended badly or looks stuck, and you have not seen its row:
 a failed chat; a failed task, unless the chat that asked for it still runs and reads the report; a report
@@ -198,26 +192,37 @@ is mended or dismissed.
 
 | Moment | Today | After |
 | --- | --- | --- |
-| It asks | Up to 22 places, about 17 marks in the window. The Asks icon hops | **Four:** the hand (hops), the chat's row, its tab, its row in Asks. Outside: one notification, the Dock |
+| It asks | Up to 22 places, about 17 marks in the window. The Asks icon hops | **Four:** the hand (hops), the chat's row, its tab, its row in Asks. Outside: a notification, the Dock |
 | You go to its pane | Band, bell, head word, "Answer below" | Still four: the pane (head and peek) takes the tab's place |
-| A second ask, a minute later | Every number changes, another hop | The hand says 2. The peek says "1 more" |
-| About 58 s: the harness asks in its own terminal | Band line, strip, "Answer below" | The peek goes, as the terminal asks. The other three stay |
+| About 58 s: the harness asks in its own terminal | Band line, "Answer below" | The peek goes. The rest stays |
 | You answer, anywhere | They clear | They clear together. Activity keeps the record |
 
 **One failed save** (an automatic save the forge refuses):
 
 | Moment | Today | After |
 | --- | --- | --- |
-| purlis will try again by itself | The saving control says the work is unsaved | The same. Nothing else |
-| The save is blocked, and automatic saving pauses | Red control, amber dot on the rail, the Saving view, for some causes a line in Notices. No hand, no notification | **Two:** the hand hops, with a row in Asks: "Save is blocked", the reason, one button; and the saving control. Outside: one notification, the Dock |
-| You press Save again, and it fails | Words in the Saving view | The reason beside the button. No hop |
-| It works | The control says Saved | The same, and everything else goes |
+| purlis will try again by itself | The control says unsaved | The same |
+| The save is blocked, and automatic saving pauses | Red control, amber dot on the rail, the Saving view, for some causes a line in Notices. No hand, no notification | **Two:** the hand hops, with a row in Asks: "Save is blocked", the reason, one button; and the saving control. Outside: a notification, the Dock |
+| You press Save again: it fails, or works | Words in the Saving view; "Saved" | The reason beside the button, no hop; or both clear |
 
-## Results and Undo
+## 9. The result line, and Undo
 
-Their place is #10903's. This fits it: a result, with its Undo for eight seconds, stands where you pressed.
-Where there is no such place, as with Tile all from the palette, it is today's **result card** above
-Notices in the status bar, kept off the cursor's line. A failed one stays until retried or dismissed.
+[#10903](https://github.com/purlis/purlis/issues/10903) decided that a result, with its Undo for eight
+seconds, stands where you pressed. Where there is no such place, as with Tile all from the palette, it is
+**one line on the foot of the pane in front**: what was done, Undo, ×.
+
+- **Why the foot:** always there and never typed on, so no terminal row is covered. The line is as
+  high as the foot and stays within its pane. Long words are cut, Undo never.
+- **A pane with no foot,** such as a shell: it covers the last row. If the cursor is in the last two, it
+  stands at the top left instead.
+- **Beside the peek:** that is at the top right, or just above the foot.
+- **What it leaves in view:** a foot's warning, such as "No sandbox". The line starts after it.
+- **Time:** eight seconds, which wait while the pointer or the keyboard is on it. A failed one stays until
+  retried or dismissed. A newer result takes its place, and the older one is in Notices, under Results,
+  with its Undo for the time it has left.
+- **Quiet** does not hold it. It takes no focus, is said once, and Undo is also a palette row meanwhile.
+
+It replaces the card above the status bar's Notices item, which stays and opens Notices.
 
 ## Earlier rulings this changes
 
@@ -232,31 +237,27 @@ Notices in the status bar, kept off the cursor's line. A failed one stays until 
 | A policy that waits adds nothing to the hand (ADR 0130; 2026-11-26) | It counts one, in its project. Its dialog stays; the rail's own dot goes | One signal |
 | Nothing draws over the terminal; asks stay full cards; one setting for all panes (#4754, #5215) | The peek | The maintainer's words, and a terminal that keeps its size |
 | The waiting strip always stands (#4563) | Only when the question may have scrolled away | Said already |
-| Refusals and Undo open Notices (D-1695-3) | They stand where you pressed | A view should not open itself |
+| Refusals and Undo open Notices (D-1695-3); a result is a card above the status bar (kept by #10902) | Where you pressed, or the result line | Seen without opening a view |
 
 ## Strongest objections I see
 
 | Objection | Answer | Would change my mind |
 | --- | --- | --- |
 | "Asks" is the wrong name for a failed save | purlis asks you to fix it; sign-ins are there already | People looking in Notices |
-| More kinds make the hand louder | 8 asks go out, and a fault is one row for all the chats it holds | The hand standing above zero all day because of faults |
+| More kinds make the hand louder | 8 asks go out, and a fault is one row | Faults keeping it above zero all day |
 | A popup over a terminal covers something | Yes: two rows, top right | The maintainer closing it more than using it: then only the bell |
-| My failed chat does need me | It has a dot and a notification | People finding failures late |
 
 ## What the prototype has to show
 
-1. One, five and thirty waiting; the hand hopping by this rule, beside one that blinks.
-2. An ask arriving while you type; while you read scrolled back; in a new chat with the cursor at the top.
-3. Two asks in one pane; a pane 35 columns wide; one 140 px high.
-4. An ask for a pane that is not on screen.
-5. A failed save and a runner that is gone, seen from Settings, and the way to the row.
-6. Tile all from the palette, with its Undo.
-7. Quiet on, and reduced motion.
+1. One, five and thirty waiting: this hop beside a blink.
+2. An ask arriving while you type, while you read scrolled back, and in a new chat.
+3. Two asks in one pane; 35 columns wide; 140 px high; a pane not on screen.
+4. A blocked save and a runner that is gone, seen from Settings, and the way to the row.
+5. Tile all from the palette: Undo on the foot, in a shell, and beside a peek.
+6. Quiet, and reduced motion.
 
 ## What I could not check
 
-- Nothing was run or drawn: pane sizes are worked out from a 7.8 x 17 px cell.
-- What a terminal shows while purlis holds a permission, and whether full-screen programs keep
-  the cursor where a person types.
-- How many rows Notices would hold, and how often a fault would light the hand.
+- Nothing was run or drawn: sizes are worked out from a 7.8 x 17 px cell.
+- What a terminal shows while purlis holds a permission, and where full-screen programs keep the cursor.
 - System notifications, and WebKit.
