@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798503832018,
+  "lastUpdate": 1798504273809,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91140,6 +91140,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2608395,
             "unit": "ms",
             "extra": "median of 5 runs: 101.836, 102.066, 102.261, 103.308, 103.771 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0016d981f65e2ed804083771e4f6f4c288268043",
+          "message": "A row with an action of its own runs only that: a press on a chat with sub-chats only opens it (#10885) (#10918)\n\nReact Aria's useGridListItem folds a row with rows under it on a press wherever the\ntree has no onAction and chooses nothing, and chains that after the row's own action.\nThe tree family now lets that fold go when the row's own action ran.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T23:34:14Z",
+          "tree_id": "36fc168e07cea12c6b3a18350831252fcaa3f3e1",
+          "url": "https://github.com/purlis/purlis/commit/0016d981f65e2ed804083771e4f6f4c288268043"
+        },
+        "date": 1798504253106,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.528396,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.517, 0.524, 0.528, 0.537, 0.557 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.362367,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.270, 16.307, 16.362, 16.453, 16.570 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.293338,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.438, 101.235, 101.293, 101.298, 101.390 ms"
           }
         ]
       }
