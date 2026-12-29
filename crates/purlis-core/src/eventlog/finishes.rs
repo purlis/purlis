@@ -42,9 +42,11 @@ use super::stops::{
 use super::{Event, Phase};
 
 /// The kind a turn's prompt is recorded under.
-const PROMPT: &str = "hook.userpromptsubmit";
+pub(super) const PROMPT: &str = "hook.userpromptsubmit";
 /// The kind a turn's end is recorded under.
-const TURN_ENDED: &str = "hook.stop";
+pub(super) const TURN_ENDED: &str = "hook.stop";
+/// The kind the end of a run is recorded under.
+pub(super) const RUN_ENDED: &str = "run.ended";
 /// The start of a failed call's post-tool words, which are no call that came back.
 const FAILED: &str = "posttoolusefailure";
 
@@ -236,7 +238,7 @@ impl Record {
             ),
             PROMPT if own => Step::Prompt,
             TURN_ENDED if own => Step::TurnEnded(ending()),
-            "run.ended" if own => Step::RunEnded(
+            RUN_ENDED if own => Step::RunEnded(
                 (event.body.get("state").and_then(serde_json::Value::as_str) == Some("failed"))
                     .then(ending),
             ),
@@ -317,17 +319,6 @@ pub enum TurnNow {
     Ended(Option<u64>),
     /// It has no finish: nothing says when it last worked.
     NoFinish,
-}
-
-/// **The events of the log in `dir` that [`turn_now`] judges by**: each prompt and each end, of
-/// every chat. The rest of the log, nearly all of it, is not parsed.
-pub fn turns(dir: &Path) -> io::Result<Vec<Event>> {
-    let kinds = [PROMPT, TURN_ENDED, "run.ended"].map(|kind| format!("\"{kind}\""));
-    super::read_where(dir, |line| {
-        kinds
-            .iter()
-            .any(|kind| line.windows(kind.len()).any(|part| part == kind.as_bytes()))
-    })
 }
 
 /// **Whether chat `chat` is in a turn, and when its last one ended** (R-237): its latest

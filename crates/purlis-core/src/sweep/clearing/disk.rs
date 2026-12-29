@@ -6,33 +6,18 @@
 //! through what it is handed, so a test drives it on fakes.
 //!
 //! - **One folder at a time** (R-613): free space is read again after each, before the next.
-//! - **The stop** (R-238, R-614) is free space plus what already waits in this disk's trash. With
-//!   the person's yes it is the threshold plus the step; before it, where a waiting task resumes
-//!   ([`super::super::DiskLimits::resume`]), since the floor is then the only reason to clear.
+//! - **Which go, in what order and until when** (R-238, R-614) is [`crate::sweep::order`]'s one
+//!   rule, a runner's too: here it is asked for a person's computer, with their yes or without.
 //! - **[`may_clear`] is asked before every clearing**, at the pressure the pass began under: one
 //!   that began at the floor goes on to its stop, and one that did not never begins there.
 //! - **What cannot be read ends the pass** (fail closed): nothing more goes on that disk.
 
 use std::io;
 
-use super::order::{self, Rank};
+use jiff::Timestamp;
+
 use super::{ClearedBecause, Consent, Folder, Limits, Pressure, may_clear};
-
-/// **A folder that may lose build outputs**, and where it comes in the order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Candidate {
-    pub folder: Folder,
-    pub rank: Rank,
-}
-
-/// One reading of the disk, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Room {
-    pub free: u64,
-    pub size: u64,
-    /// What is in its trash and not deleted yet.
-    pub in_trash: u64,
-}
+use crate::sweep::order::{Candidate, Room, Whose, order};
 
 /// **What a pass over one filesystem did.**
 #[derive(Debug, Clone, PartialEq)]
@@ -49,47 +34,45 @@ pub struct Passed {
     pub bytes: u64,
 }
 
-/// **Clears `candidates`, all of one filesystem, in order, until its stop** (see the module).
-/// `was` is the pressure last known of it. `room` reads the disk; `clear` clears one folder for a
-/// reason and answers the bytes that went, `None` where nothing did. `Err` where the disk could
-/// not be read before anything was cleared.
+/// **Clears `candidates`, all of one filesystem, in order, until its stop** (see the module), as
+/// they stand at `at`. `was` is the pressure last known of it. `room` reads the disk; `clear`
+/// clears one folder for a reason and answers the bytes that went, `None` where nothing did. `Err`
+/// where the disk could not be read before anything was cleared.
 pub fn pass(
-    mut candidates: Vec<Candidate>,
+    candidates: &[Candidate],
     consent: Option<&Consent>,
     was: &Pressure,
     limits: &Limits,
+    at: Timestamp,
     room: &mut dyn FnMut() -> io::Result<Room>,
     clear: &mut dyn FnMut(&Folder, ClearedBecause) -> Option<u64>,
 ) -> io::Result<Passed> {
     let mut now = read(room)?;
     let pressure = Pressure::next(now.free, now.size, was, limits);
-    let disk = limits.on_disk(now.size);
-    let stop = if consent.is_some() {
-        disk.low.saturating_add(disk.step)
-    } else {
-        disk.resume()
+    let whose = Whose::Computer {
+        yes: consent.is_some(),
     };
     let mut passed = Passed {
         pressure: pressure.clone(),
         room: now,
-        threshold: disk.low,
+        threshold: limits.on_disk(now.size).low,
         folders: 0,
         bytes: 0,
     };
-    candidates.sort_by(|a, b| order::first(&a.rank, &b.rank));
-    for candidate in &candidates {
-        let short = pressure.is_on() && now.free.saturating_add(now.in_trash) < stop;
-        let (because, under) = if short {
-            (ClearedBecause::Pressure, &pressure)
-        } else if candidate.rank.reached_base {
-            (ClearedBecause::ReachedBase, &Pressure::Off)
-        } else {
+    for due in order(candidates, whose, &pressure, limits, at) {
+        let Some(because) = due.reason(|| now.is_short(whose, limits)) else {
             continue;
+        };
+        // Only what goes for the disk's sake goes by the floor's leave, with no yes.
+        let under = if because == ClearedBecause::Pressure {
+            &pressure
+        } else {
+            &Pressure::Off
         };
         if !may_clear(consent, under, because) {
             continue;
         }
-        if let Some(bytes) = clear(&candidate.folder, because) {
+        if let Some(bytes) = clear(&due.folder, because) {
             passed.folders += 1;
             passed.bytes = passed.bytes.saturating_add(bytes);
         }

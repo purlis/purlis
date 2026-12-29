@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -284,6 +285,42 @@ describe("PoolSetup", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Continue with Docker" }));
     expect(await screen.findByRole("heading", { name: "Name your pool" })).toBeTruthy();
     expect(calls.some((call) => call.cmd === "pool_setup_choose_docker")).toBe(true);
+  });
+
+  /** The tab on Where with Continue pressed twice, each reading left for the test to answer. */
+  const pressedTwice = async () => {
+    const answers: ((shown: PoolSetupShown) => void)[] = [];
+    mockIPC((cmd) => {
+      if (cmd !== "pool_setup") return null;
+      return new Promise<PoolSetupShown>((answer) => answers.push(answer));
+    });
+    render(<PoolSetup plane="p" />);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    answers[0]?.(READY);
+    const go = await screen.findByRole("button", { name: "Continue with Docker" });
+    await userEvent.click(go);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await userEvent.click(go);
+    await waitFor(() => expect(answers).toHaveLength(3));
+    return answers;
+  };
+
+  it("moves on with a reading's answer though Continue was pressed again before it came (#10966)", async () => {
+    const answers = await pressedTwice();
+    // The second press's reading is still on its way, as one always is where presses are faster.
+    answers[1]?.(CHOSEN);
+    expect(await screen.findByRole("heading", { name: "Name your pool" })).toBeInTheDocument();
+  });
+
+  it("never goes back to an older reading that answers after a newer one (#10966)", async () => {
+    const answers = await pressedTwice();
+    answers[2]?.(CHOSEN);
+    await screen.findByRole("heading", { name: "Name your pool" });
+    await act(async () => {
+      answers[1]?.(READY);
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(screen.getByRole("heading", { name: "Name your pool" })).toBeInTheDocument();
   });
 
   it("makes a real pool on the step's own button and goes on", async () => {

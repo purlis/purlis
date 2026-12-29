@@ -18,18 +18,18 @@ use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 
-use super::changes_within;
-use super::disk::{self, Candidate, Passed, Room};
-use super::order::Rank;
+use super::disk::{self, Passed};
 use super::{
     ClearedBecause, Clearing, Clocks, Consent, Event, Folder, InUse, Limits, OpenNow, Pressure,
-    Records, Sizes, Step, StepKind, TrashPath, Trigger, before, clear, git, takes, unused,
+    Records, Sizes, Step, StepKind, TrashPath, Trigger, before, clear, committed_on, git,
+    last_used, takes, unused,
 };
 use crate::measure::{self, Mount, Volume};
 use crate::sweep::child::Found;
 use crate::sweep::intent::StateRecords;
+use crate::sweep::order::{Candidate, Room};
 use crate::sweep::trash::{self, Places};
-use crate::sweep::{Clearable, LastCommit, Place, PlaceRoot};
+use crate::sweep::{Clearable, LastCommit, Place, PlaceRoot, ReachedBase};
 use crate::worktree;
 
 /// **What a pass over the folders a run read is given.**
@@ -100,38 +100,32 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
         let mut outputs = BTreeMap::new();
         let mut candidates = Vec::new();
         for one in folders {
-            if let Ok((rank, paths)) = ranked(with, one, &open, &events, now) {
-                candidates.push(Candidate {
-                    folder: one.folder.clone(),
-                    rank,
-                });
-                outputs.insert(one.folder.clone(), (one, paths));
+            if let Ok((candidate, paths)) = candidate(with, one, &open, &events, now) {
+                outputs.insert(one.folder.clone(), (one, candidate.reached_base, paths));
+                candidates.push(candidate);
             }
         }
         let mut waits = Waits::default();
         let mut room = || {
             // The trash first: a deletion between the two reads is then counted twice, which
             // stops early, and never missed, which would clear one folder too many.
-            let in_trash = waits.on(with, mount.device)?;
+            let coming = waits.on(with, mount.device)?;
             let (free, size) = with.volume.free(&mount.name)?;
-            Ok(Room {
-                free,
-                size,
-                in_trash,
-            })
+            Ok(Room { free, coming, size })
         };
         let mut one = |folder: &Folder, because| {
             if (with.stopped)() {
                 return None;
             }
-            let (one, paths) = outputs.get(folder)?;
-            clear_one(with, one, paths, because, now)
+            let (one, reached_base, paths) = outputs.get(folder)?;
+            clear_one(with, one, *reached_base, paths, because, now)
         };
         match disk::pass(
-            candidates,
+            &candidates,
             with.consent,
             &was,
             with.limits,
+            now,
             &mut room,
             &mut one,
         ) {
@@ -140,7 +134,7 @@ pub fn run(with: &Clears<'_>, now: Timestamp) -> Vec<(Mount, Passed)> {
                 tracing::info!(
                     mount = %mount.name.display(),
                     free = done.room.free,
-                    in_trash = done.room.in_trash,
+                    in_trash = done.room.coming,
                     threshold = done.threshold,
                     folders = done.folders,
                     bytes = done.bytes,
@@ -214,41 +208,58 @@ fn path_of(plane: &Path, folder: &Folder) -> Option<PathBuf> {
     worktree::path_for(plane, &folder.ws, &folder.repo, &folder.piece).ok()
 }
 
-/// **Where `one` comes in the order, and the build outputs of it that may go**: `Err` where a
+/// **`one` as the order reads it, and the build outputs of it that may go**: `Err` where a
 /// chat uses it, or none of them may. An output used in the last hour is not one of them.
-fn ranked(
+fn candidate(
     with: &Clears<'_>,
     one: &Clearable,
     open: &OpenNow,
     events: &dyn Fn() -> io::Result<Vec<Event>>,
     now: Timestamp,
-) -> Result<(Rank, Vec<PathBuf>), InUse> {
+) -> Result<(Candidate, Vec<PathBuf>), InUse> {
     let folder = &one.folder;
     let unread = || InUse::NotKnown("its build outputs were not read".to_owned());
     let ignored = with.ignored.get(folder).ok_or_else(unread)?;
     let (root, outputs) = measure::outputs(with.plane, folder, ignored).ok_or_else(unread)?;
+    if outputs.is_empty() {
+        return Err(InUse::Changed);
+    }
+    let reached_base = match one.reached_base {
+        ReachedBase::No => false,
+        ReachedBase::Yes => true,
+        ReachedBase::IfCommitted => one
+            .branch
+            .as_deref()
+            .is_some_and(|branch| committed_on(with.plane, folder, branch, with.isolation)),
+    };
     let used_after = before(now, with.limits.unused_after);
-    let mut rank = Rank {
-        reached_base: one.reached_base,
+    let mut candidate = Candidate {
+        folder: folder.clone(),
+        reached_base,
+        // What an ended chat leaves goes as an idle one's does here, until #10749.
+        ended: false,
         unused_since: Timestamp::MIN,
         bytes: 0,
     };
     let mut paths = Vec::new();
     for (path, kind) in outputs {
-        if !takes(ClearedBecause::Pressure, one.reached_base, kind) {
+        if !takes(ClearedBecause::Pressure, reached_base, kind) {
             continue;
         }
         // One gone, or that cannot be read, is `clear`'s to refuse: it is not offered.
-        let Ok(changed) = last_changed(&path, changes_within(kind)) else {
+        let Ok(used) = last_used(with.plane, folder, &root, (&path, kind)) else {
             continue;
         };
-        if changed.as_nanosecond() > used_after {
+        if used > used_after {
             continue;
         }
-        rank.unused_since = rank.unused_since.max(changed);
+        let Ok(used) = Timestamp::from_nanosecond(used) else {
+            continue;
+        };
+        candidate.unused_since = candidate.unused_since.max(used);
         let below = path.strip_prefix(&root).ok().and_then(Path::to_str);
         let bytes = below.and_then(|below| with.sizes.output(folder, below));
-        rank.bytes = rank.bytes.saturating_add(bytes.unwrap_or(0));
+        candidate.bytes = candidate.bytes.saturating_add(bytes.unwrap_or(0));
         paths.push(path);
     }
     if paths.is_empty() {
@@ -264,31 +275,16 @@ fn ranked(
         now,
     )?;
     if let Some(since) = idle.since {
-        rank.unused_since = rank.unused_since.max(since);
+        candidate.unused_since = candidate.unused_since.max(since);
     }
-    Ok((rank, paths))
-}
-
-/// When the output at `path`, or anything at most `within` folders below it, last changed: what
-/// `clear` reads of it. No link is followed.
-fn last_changed(path: &Path, within: usize) -> io::Result<Timestamp> {
-    use std::os::unix::fs::MetadataExt as _;
-    let meta = std::fs::symlink_metadata(path)?;
-    let at = |secs: i64, nanos: i64| i128::from(secs) * 1_000_000_000 + i128::from(nanos);
-    let latest = at(meta.ctime(), meta.ctime_nsec()).max(at(meta.mtime(), meta.mtime_nsec()));
-    let mut latest = Timestamp::from_nanosecond(latest).map_err(io::Error::other)?;
-    if within > 0 && meta.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            latest = latest.max(last_changed(&entry?.path(), within - 1)?);
-        }
-    }
-    Ok(latest)
+    Ok((candidate, paths))
 }
 
 /// **One folder's clearing**: what went, in bytes as last measured, `None` where nothing did.
 fn clear_one(
     with: &Clears<'_>,
     one: &Clearable,
+    reached_base: bool,
     paths: &[PathBuf],
     because: ClearedBecause,
     now: Timestamp,
@@ -317,7 +313,7 @@ fn clear_one(
         &Clearing {
             folder,
             because,
-            reached_base: one.reached_base,
+            reached_base,
             branch: &branch,
             base: &base,
             title: None,

@@ -22,7 +22,10 @@ use crate::finished::{self, Commits, NotFinished};
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, git, standing};
 
-use super::{Asked, Because, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept};
+use super::{
+    Asked, Because, BranchFate, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, ReachedBase,
+    Removal, Swept,
+};
 
 /// **Where a folder's git runs**: inside its checked clone and folder, with the run's
 /// isolation. The real one is [`Checked`]; a test's records what it is asked.
@@ -112,7 +115,7 @@ struct Read {
     /// not read or git would not say.
     ignored: Option<Vec<String>>,
     /// Whether its commits reached its base, for a clearing of its build outputs ([`Beside`]).
-    reached_base: Option<bool>,
+    reached_base: Option<ReachedBase>,
 }
 
 /// **What judging a folder read beside its answer.**
@@ -124,21 +127,22 @@ struct Beside {
     /// **Whether its commits reached its base** (R-234), for a clearing of its build outputs.
     /// `None` where that, or who holds it, could not be read, and where git's own lock keeps it
     /// from every cleanup: nothing of it is cleared then.
-    reached_base: Option<bool>,
+    reached_base: Option<ReachedBase>,
 }
 
 /// Whether commits that stand so reached their own base (R-234); `None` where they were not read.
-fn reached_base(commits: &Result<Commits, NotFinished>) -> Option<bool> {
+fn reached_base(commits: &Result<Commits, NotFinished>) -> Option<ReachedBase> {
     match commits {
-        Ok(Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_)) => Some(true),
+        Ok(Commits::OnBase) => Some(ReachedBase::IfCommitted),
+        Ok(Commits::Carried | Commits::InMergedRequest(_)) => Some(ReachedBase::Yes),
         Ok(
             Commits::InHistory
             | Commits::NoBranch
             | Commits::InRequestMergedElsewhere(_)
             | Commits::InClosedRequestOnOrigin(_),
-        ) => Some(false),
+        ) => Some(ReachedBase::No),
         Err(NotFinished::Unread(_)) => None,
-        Err(_) => Some(false),
+        Err(_) => Some(ReachedBase::No),
     }
 }
 
@@ -240,13 +244,7 @@ pub(crate) fn run_through(
             (AfterReading::Propose, None)
         }
     };
-    let because = match (asked.records.unrecorded(), asked.records.newer_version()) {
-        (Some(super::Unrecorded::NoDataHome), _) => Because::NoDataFolder,
-        (Some(super::Unrecorded::NoApp), _) => Because::NotChosenYet,
-        (None, Ok(true)) => Because::NewerVersion,
-        (None, Ok(false)) => Because::NotChosenYet,
-        (None, Err(why)) => Because::StateUnwritable(why.to_string()),
-    };
+    let because = Because::of_records(asked.records);
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
         // Before it reads: the marks this run can take that stopped after their folder went are
@@ -288,6 +286,19 @@ pub(crate) fn run_through(
         swept.proposed.extend(aside.iter().cloned());
         swept.ignored.extend(std::mem::take(&mut reading.ignored));
         let clearable = std::mem::take(&mut reading.clearable);
+        // What becomes of each branch if its folder is removed, told with the answers (R-314).
+        let fates: Vec<(Folder, BranchFate)> = reading
+            .candidates
+            .iter()
+            .map(|one| {
+                let its = super::its_branch(one.commits, super::BranchPolicy::DeleteReached);
+                let fate = match its {
+                    super::ItsBranch::Deleted(_) => BranchFate::Deleted,
+                    super::ItsBranch::Kept(_) | super::ItsBranch::None => BranchFate::Kept,
+                };
+                (one.folder.clone(), fate)
+            })
+            .collect();
         let mut kept =
             match act {
                 AfterReading::Propose => {
@@ -306,6 +317,7 @@ pub(crate) fn run_through(
                     heard(Heard::Read {
                         ws: ws.to_owned(),
                         answers,
+                        fates,
                     });
                     swept.proposed.extend(
                         proposed
@@ -330,6 +342,7 @@ pub(crate) fn run_through(
                             }))
                             .chain(held_answers())
                             .collect(),
+                        fates,
                     });
                     swept.proposed.extend(settled.proposed);
                     settled.kept
@@ -968,7 +981,7 @@ fn judged(
         Some(InFolder::Task(record)) if record.running() => {
             // Its commits are not asked after: it is taken as ahead of its base, so low disk alone
             // clears its `target/`, and only once no chat has worked there for an hour.
-            beside.reached_base = locked.is_none().then_some(false);
+            beside.reached_base = locked.is_none().then_some(ReachedBase::No);
             return Judged::Stays(PruneKept::TaskNotEnded(crate::shown::short(
                 &record.task.unwrap_or(record.worker.chat.name),
             )));

@@ -1544,6 +1544,8 @@ impl Held {
         ) {
             self.chats.stop_below_on_close(session, false);
         }
+        // The home is told which chats' tabs wait on a record (#2226).
+        self.hooks.home().changed();
         (self.smart)(crate::smartclose::SmartClosing {
             plane: self.id.clone(),
             session,
@@ -2129,6 +2131,13 @@ impl Held {
         // that asking again asks the person again (#8265).
         for (session, lost) in self
             .held_acts()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            self.chats.tell_outcome(session, lost.outcome());
+        }
+        // And each whose held merge waited (#10656).
+        for (session, lost) in self
+            .merge_holds()
             .told_lost(|id| self.chats.session_of_id(id))
         {
             self.chats.tell_outcome(session, lost.outcome());
@@ -4037,6 +4046,36 @@ impl Held {
         mid_turn
     }
 
+    /// What `hand` answers of its sweeper, asked under its lock, so `hand` only hands over
+    /// (F2.2, `folders_apply`); `None` where it has none.
+    pub(crate) fn with_sweeper<T>(
+        &self,
+        hand: impl FnOnce(&purlis_core::sweep::sweeper::Sweeper) -> T,
+    ) -> Option<T> {
+        self.sweeper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(hand)
+    }
+
+    /// **An act `window` asked has come to `result`** (R-303): the next Repos view event carries
+    /// it to that window. Said in the log where nothing follows the view.
+    pub(crate) fn repos_acted(
+        &self,
+        window: &str,
+        result: purlis_core::reposmodel::changed::ActResult,
+    ) {
+        match self.repos_events() {
+            Some(events) => events.acted(window, result),
+            None => tracing::warn!(
+                window,
+                act = result.id.as_str(),
+                "an act's result was told with no Repos view events to carry it"
+            ),
+        }
+    }
+
     /// Tells its sweeper `trigger` for `scope`, which it runs on its own thread; `None` where it
     /// has none. A merge the watch saw hands it its `PrMergeSeen` (C3.1).
     pub fn hand_to_sweeper(
@@ -4853,11 +4892,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
         Some(crate::hostedasks::shown(
             held.hooks.asks(),
             std::time::Instant::now(),
-            &|session| {
-                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
-                    crate::asking::asker_in(&held.chats, chat)
-                })
-            },
+            &|session| crate::phonereads::chain(&held.chats, session),
             &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }
@@ -6567,6 +6602,15 @@ impl Planes {
         // the handoff's reason.
         held.held_acts()
             .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
+        // And which held merges wait (#10656).
+        held.merge_holds()
+            .keep_record_in(Arc::new(crate::heldlost::Record::of_merges(
                 held.root().to_path_buf(),
                 {
                     let weak = Arc::downgrade(&held);

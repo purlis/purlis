@@ -60,12 +60,48 @@ pub struct Asked<'a> {
     /// machine's (Linux's mount table; elsewhere the manifest walk's device comparison). A test
     /// passes a fake.
     pub mounts: Option<&'a (dyn mounts::Mounts + Sync)>,
+    /// **What the person agreed to of each folder** (R-191, R-314): where it is given, a folder
+    /// it does not name, or one on another branch than it says, is kept, and a branch it says
+    /// is kept is kept whatever `branches` would do. `None` for a run nobody chose a list for.
+    pub agreed: Option<&'a Agreed>,
     /// **The trash path** (A3b.2, design §3.4 steps 10 and 11, §3.5): where it is given, a
     /// folder is moved into a trash place, checked there against M0, and deleted through the
     /// `Deleter` seam. `None` keeps today's guarded removal (`remove_as`): every caller in
     /// production passes `None` until A4.2's switch, so nothing fills a trash that nothing
     /// empties (B-12, D24.7); the trash path runs in tests.
     pub trash: Option<&'a TrashPath<'a>>,
+}
+
+/// **What the person agreed to of one folder of their list** (R-191, R-314): the branch it was
+/// shown on, `None` for no branch, and what they were told becomes of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgreedTo {
+    pub branch: Option<String>,
+    pub fate: BranchFate,
+}
+
+/// Each folder the person agreed to remove, and what they saw of it.
+pub type Agreed = std::collections::BTreeMap<Folder, AgreedTo>;
+
+impl Asked<'_> {
+    /// Which policy `folder`'s own branch goes by: every branch the person was not told is
+    /// deleted is kept.
+    fn branches_of(&self, folder: &Folder) -> BranchPolicy {
+        match self.agreed.map(|agreed| agreed.get(folder)) {
+            None => self.branches,
+            Some(Some(to)) if to.fate == BranchFate::Deleted => self.branches,
+            Some(_) => BranchPolicy::KeepAll,
+        }
+    }
+
+    /// Whether a folder found on `branch` is as the person agreed to it.
+    fn is_as_agreed(&self, folder: &Folder, branch: Option<&str>) -> bool {
+        self.agreed.is_none_or(|agreed| {
+            agreed
+                .get(folder)
+                .is_some_and(|to| to.branch.as_deref() == branch)
+        })
+    }
 }
 
 /// **What the trash path moves and deletes with** (A3b.2): the two trash places, the rename
@@ -355,12 +391,22 @@ pub struct Swept {
     pub clearable: Vec<Clearable>,
 }
 
+/// **Whether a folder's commits reached its base** (R-234), as a run read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachedBase {
+    No,
+    /// `Carried` or `InMergedRequest`: commits of its own did.
+    Yes,
+    /// `OnBase`: every commit of its branch is on its base, as those of a branch just cut are
+    /// too. It counts once a commit was made on the branch, which only a clearing asks.
+    IfCommitted,
+}
+
 /// **A folder whose build outputs may be judged for clearing**, as a run read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clearable {
     pub folder: Folder,
-    /// Whether its commits reached its base (R-234): `OnBase`, `Carried` or `InMergedRequest`.
-    pub reached_base: bool,
+    pub reached_base: ReachedBase,
     /// The branch it is on, and the commit that was at, where they were read.
     pub branch: Option<String>,
     pub tip: Option<String>,
@@ -501,9 +547,15 @@ pub enum ClearedBecause {
     Pressure,
     /// Its commits reached its base, and something keeps the folder.
     ReachedBase,
+    /// Every chat known to have worked in the folder ended (#10748).
+    ChatEnded,
     /// The person's **Clear build outputs**.
     You,
 }
+
+/// The kind of the event log's line for a clearing a runner did by itself (#10748): its folder,
+/// why, and the bytes that went.
+pub const CLEARED_KIND: &str = "build_outputs.cleared";
 
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
@@ -708,6 +760,37 @@ pub enum Because {
     StateUnwritable(String),
     DiskFull,
     NewerVersion,
+}
+
+impl Because {
+    /// **Why a run over `records` proposes** (R-190): the one reading of it, which a run, the
+    /// Repos view's proposal and `purlis doctor` share.
+    pub fn of_records(records: &dyn Records) -> Self {
+        match (records.unrecorded(), records.newer_version()) {
+            (Some(Unrecorded::NoDataHome), _) => Self::NoDataFolder,
+            (Some(Unrecorded::NoApp), _) => Self::NotChosenYet,
+            (None, Ok(true)) => Self::NewerVersion,
+            (None, Ok(false)) => Self::NotChosenYet,
+            (None, Err(why)) => Self::StateUnwritable(why.to_string()),
+        }
+    }
+
+    /// **Whether it stops the person's own Remove too**: purlis cannot record a removal here, or
+    /// another purlis manages these folders. The rest only stop purlis removing by itself.
+    pub fn stops_the_person(&self) -> bool {
+        match self {
+            Self::AnotherWindowSweeps
+            | Self::NoDataFolder
+            | Self::StateUnwritable(_)
+            | Self::DiskFull
+            | Self::NewerVersion => true,
+            Self::NotChosenYet
+            | Self::Listed
+            | Self::TurnedOff { .. }
+            | Self::SettingsUnreadable
+            | Self::SettingUnsaved(_) => false,
+        }
+    }
 }
 
 /// Why an entry purlis stopped working on was set aside (design §3.4).
@@ -1837,6 +1920,7 @@ pub mod said {
         let why = match because {
             B::Pressure => "Build outputs cleared · disk was low".to_owned(),
             B::ReachedBase => format!("Build outputs cleared · its commits are on {base}"),
+            B::ChatEnded => "Build outputs cleared · its chat ended".to_owned(),
             B::You => "You cleared its build outputs".to_owned(),
         };
         match bytes {
@@ -2070,6 +2154,9 @@ pub enum Heard {
     Read {
         ws: String,
         answers: Vec<(Folder, Result<Removal, Kept>)>,
+        /// What becomes of the branch of each finished one, if its folder is removed
+        /// ([`its_branch`], R-314).
+        fates: Vec<(Folder, BranchFate)>,
     },
     /// A workspace's open removal marks, as the intent record reads them now (F1.2's
     /// `view_marks`; #8803, R-033): each folder a removal has marked, and how the Repos view
@@ -2515,6 +2602,7 @@ pub mod manifest;
 mod memory;
 pub mod merges;
 pub mod mounts;
+pub mod order;
 #[cfg(unix)]
 pub mod queue;
 mod reading;
@@ -2523,6 +2611,8 @@ pub mod removed;
 mod removing;
 #[cfg(unix)]
 pub mod restore;
+#[cfg(unix)]
+pub mod runner;
 mod schedule;
 #[cfg(unix)]
 pub mod small;

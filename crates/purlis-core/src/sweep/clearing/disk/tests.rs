@@ -11,10 +11,14 @@ use std::io;
 
 use jiff::Timestamp;
 
-use super::super::order::Rank;
 use super::{Candidate, ClearedBecause, Consent, Folder, Limits, Passed, Pressure, Room, pass};
 
 const GB: u64 = 1_000_000_000;
+
+/// When a pass runs: long after every folder was last used.
+fn at() -> Timestamp {
+    Timestamp::from_second(1_000 * 3_600).unwrap()
+}
 
 /// Where a cleared folder's bytes go.
 #[derive(Clone, Copy)]
@@ -39,7 +43,7 @@ impl Kept {
             room: Room {
                 free: free * GB,
                 size: size * GB,
-                in_trash: 0,
+                coming: 0,
             },
             goes: Goes::Free,
             each: Vec::new(),
@@ -54,12 +58,14 @@ impl Kept {
             repo: "api".to_owned(),
             piece: piece.to_owned(),
         };
-        let rank = Rank {
+        let candidate = Candidate {
+            folder,
             reached_base,
+            ended: false,
             unused_since: Timestamp::from_second(hours * 3_600).unwrap(),
             bytes: gb * GB,
         };
-        self.each.push((Candidate { folder, rank }, gb));
+        self.each.push((candidate, gb));
         self
     }
 
@@ -80,14 +86,15 @@ impl Kept {
 
     fn passed(&mut self, consent: bool, was: &Pressure) -> io::Result<Passed> {
         let each = self.each.clone();
-        let candidates = each.iter().map(|(one, _)| one.clone()).collect();
+        let candidates: Vec<_> = each.iter().map(|(one, _)| one.clone()).collect();
         let yes = Consent::of_a_test();
         let disk = RefCell::new(self);
         pass(
-            candidates,
+            &candidates,
             consent.then_some(&yes),
             was,
             &Limits::default(),
+            at(),
             &mut || {
                 let mut disk = disk.borrow_mut();
                 disk.did.push("read".to_owned());
@@ -108,7 +115,7 @@ impl Kept {
                 disk.did.push(format!("{}{low}", folder.piece));
                 match disk.goes {
                     Goes::Free => disk.room.free += gb,
-                    Goes::Trash => disk.room.in_trash += gb,
+                    Goes::Trash => disk.room.coming += gb,
                 }
                 Some(gb)
             },
@@ -142,7 +149,7 @@ fn clearing_goes_reached_base_then_longest_unused_then_largest_and_stops_at_its_
     // What waits in the trash counts as much as what is free.
     assert_eq!(on(20, 1).into_the_trash().pass(true), order[..4]);
     let mut waits = on(1_000, 90);
-    waits.room.in_trash = 15 * GB;
+    waits.room.coming = 15 * GB;
     assert_eq!(waits.pass(true), ["reached-old", "reached-new"]);
 }
 
@@ -243,19 +250,21 @@ fn a_disk_that_cannot_be_read_clears_nothing_more() {
                 Ok(Room {
                     free: 0,
                     size: 0,
-                    in_trash: 0,
+                    coming: 0,
                 })
             },
         ] {
             let disk = Kept::of(1_000, 1)
                 .with("a", true, 1, 1)
                 .with("b", true, 2, 1);
+            let candidates: Vec<_> = disk.each.iter().map(|(one, _)| one.clone()).collect();
             let (mut reads, mut cleared) = (0, 0);
             let passed = pass(
-                disk.each.iter().map(|(one, _)| one.clone()).collect(),
+                &candidates,
                 Some(&yes),
                 &Pressure::Off,
                 &Limits::default(),
+                at(),
                 &mut || {
                     reads += 1;
                     if reads > good { bad() } else { Ok(disk.room) }

@@ -225,7 +225,7 @@ function Body({ shown }: { shown: Shown }): ReactNode {
                 key={label}
                 label={label}
                 help="What a chat starts on when nothing else names it."
-                reset={{ label: "Reset", disabled: false, onReset: () => undefined }}
+                reset={{ label: "Reset", nothing: false, onReset: () => undefined }}
                 control={(ids) => (
                   <Field kind="text" ids={ids} value="" onChange={() => undefined} />
                 )}

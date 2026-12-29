@@ -493,6 +493,8 @@ fn starting(
 fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep::sweeper::Clearer {
     let (who, open) = (held.clone(), Arc::clone(open));
     let (events, told) = (held.clone(), held.clone());
+    // The whole log is read once, and after that what was written since.
+    let turns = std::sync::Mutex::new(purlis_core::eventlog::turns::Turns::default());
     purlis_core::sweep::sweeper::Clearer {
         who: Arc::new(move || open_now(&who, &*open)),
         events: Arc::new(move || {
@@ -500,7 +502,10 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
                 .upgrade()
                 .and_then(|held| held.hooks().event_log_dir())
                 .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
-            purlis_core::eventlog::finishes::turns(&logs)
+            turns
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .now(&logs)
         }),
         device: Arc::new(|| {
             purlis_core::machine::known_device_id(&purlis_core::machine::config_root()?)
@@ -520,7 +525,8 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
 /// chat the window holds, one with no program among them. What is not told apart keeps its
 /// folder: a chat still starting is in no list of open chats, so it stands here with no id, and
 /// where the host does not say who builds, every chat does. A chat whose own background work goes
-/// on after its turn counts as building.
+/// on after its turn counts as building. None says since when it is idle: the app does not know
+/// how long a chat has been open, so one with no finish in the event log keeps its folder's.
 #[cfg(unix)]
 pub(crate) fn open_now(
     held: &Weak<Held>,
@@ -564,6 +570,7 @@ pub(crate) fn open_now(
                 id: held.chats().id_of(chat.session),
                 at: chat.cwd?,
                 builds: builds(Some(chat.session)),
+                idle_since: None,
             })
         })
         .collect();
@@ -576,6 +583,7 @@ pub(crate) fn open_now(
                     id: chat.id,
                     at: chat.cwd?,
                     builds: builds(chat.number),
+                    idle_since: None,
                 })
             }),
     );
@@ -583,6 +591,7 @@ pub(crate) fn open_now(
         id: None,
         at,
         builds: false,
+        idle_since: None,
     }));
     OpenNow { open, chats }
 }
@@ -933,6 +942,21 @@ impl Steps for Telling {
         heard: &(dyn Fn(purlis_core::sweep::Heard) + Sync),
     ) -> purlis_core::sweep::Swept {
         self.inner.sweep(pending, limiter, stopped, &|one| {
+            heard(one);
+            if let Some(held) = self.held.upgrade() {
+                held.repos_model_moved();
+            }
+        })
+    }
+
+    fn remove(
+        &self,
+        agreed: &purlis_core::sweep::Agreed,
+        limiter: &purlis_core::sweep::sweeper::Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(purlis_core::sweep::Heard) + Sync),
+    ) -> purlis_core::sweep::Swept {
+        self.inner.remove(agreed, limiter, stopped, &|one| {
             heard(one);
             if let Some(held) = self.held.upgrade() {
                 held.repos_model_moved();

@@ -16,6 +16,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import type { FinishedTask, Moved, OpenChat } from "./bindings";
+import { drawnWith } from "./cascade.testkit";
 import { setChatsListPrefs } from "./chatsListPrefs";
 import { cardOf, theCard } from "./chatCard.testkit";
 import type { State } from "./chatState";
@@ -908,6 +909,19 @@ describe("the filter over the Chats list (V100-49)", () => {
       }),
     );
     await waitFor(() => expect(shownInFront()).toBe("session 2"));
+  });
+
+  it("keeps Go whole, in no box that cuts it or its ring (#10926)", async () => {
+    const { move } = await up();
+    move(2, "running");
+    await userEvent.click(screen.getByRole("checkbox", { name: "working" }));
+    move(2, "waiting", [2]);
+
+    const go = screen.getByRole("button", { name: /^Go to live check talk/ });
+    expect(drawnWith(go, "flex")).toBe("none");
+    const view = go.closest(".chats-section") as Element;
+    for (let box = go.parentElement; box !== null && box !== view; box = box.parentElement)
+      expect(drawnWith(box, "overflow") ?? "visible", box.className).toBe("visible");
   });
 
   it("finds a finished task by how it ended, under the chat that asked for it", async () => {

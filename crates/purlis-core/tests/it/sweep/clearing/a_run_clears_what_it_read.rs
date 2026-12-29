@@ -152,9 +152,19 @@ fn ahead(at: &Path) {
     git(at, &["commit", "-q", "-m", "work"]);
 }
 
+/// A commit of the folder `piece`'s own that its base has.
+fn reaches_its_base(bench: &Bench, piece: &str) {
+    let (at, done) = (bench.at(piece), format!("{piece}-done.txt"));
+    std::fs::write(at.join(&done), "done\n").unwrap();
+    git(&at, &["add", &done]);
+    git(&at, &["commit", "-q", "-m", "done"]);
+    git(&bench.f.clone, &["merge", "-q", "--no-edit", piece]);
+}
+
 /// `one`, with `target/` and `node_modules/`, reached its base; `two`, with both, is ahead of it.
 fn both() -> (Bench, [PathBuf; 4]) {
     let bench = Bench::new(&["one", "two"]);
+    reaches_its_base(&bench, "one");
     ahead(&bench.at("two"));
     let outputs = [
         bench.build("one", "target"),
@@ -198,6 +208,25 @@ fn a_reached_base_folder_loses_its_unused_build_outputs_after_the_yes_or_under_t
         assert_eq!(outputs[1].exists(), why.is_none(), "node_modules: {case}");
         assert_eq!(std::fs::read_to_string(&work).unwrap(), "uncommitted");
         assert!(bench.at("one").join(".git").exists(), "the folder stays");
+    }
+}
+
+/// **R-234**: a branch just cut is on its base whole, but no commit was made on it: its work is
+/// all uncommitted. It is no folder whose commits reached their base, so it keeps everything
+/// while there is room, and all but `target/` when there is not.
+#[test]
+fn a_folder_with_no_commit_of_its_own_did_not_reach_its_base() {
+    purlis_core::unsteered!();
+    for (free, goes) in [(ROOM, false), (LOW, true)] {
+        let bench = Bench::new(&["one"]);
+        let outputs = ["target", "node_modules"].map(|name| bench.build("one", name));
+        std::fs::write(bench.at("one").join("notes.txt"), "uncommitted").unwrap();
+        let now = hours_later(&bench, &outputs);
+
+        Pass::of(&bench, free, true).run(&bench, &reads(&bench), now);
+
+        assert_eq!(!outputs[0].exists(), goes, "target, {free} GB free");
+        assert!(outputs[1].exists(), "node_modules, {free} GB free");
     }
 }
 
@@ -280,6 +309,7 @@ fn a_run_tells_the_chats_of_a_folder_cleared_for_low_disk_only() {
         (ROOM, Vec::new()),
     ] {
         let bench = Bench::new(&["one"]);
+        reaches_its_base(&bench, "one");
         let outputs = [bench.build("one", "target")];
         let now = hours_later(&bench, &outputs);
         let idle = Pass {
@@ -370,6 +400,8 @@ fn pressure_clearing_runs_only_on_the_pressured_filesystem() {
 fn a_run_counts_what_waits_in_the_trash_as_free() {
     purlis_core::unsteered!();
     let bench = Bench::new(&["one", "two"]);
+    reaches_its_base(&bench, "one");
+    reaches_its_base(&bench, "two");
     let outputs = [bench.build("one", "target"), bench.build("two", "target")];
     let now = hours_later(&bench, &outputs);
     let read = reads(&bench);

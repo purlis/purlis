@@ -51,13 +51,14 @@ function doing({
   act,
   running,
   done,
-  disabled,
+  lacks,
   onAct,
 }: {
   act: string;
   running: boolean;
   done: boolean;
-  disabled?: boolean;
+  /** What the act needs is not there: never that it runs. */
+  lacks?: boolean;
   onAct: () => void;
 }): Pick<DialogProps, "cancel" | "main"> {
   return {
@@ -73,7 +74,7 @@ function doing({
       ) : undefined,
       variant: "danger",
       // Unavailable while it runs, never disabled: the keyboard stays on it, for a refusal.
-      isDisabled: disabled || done,
+      isDisabled: lacks || done,
       "aria-disabled": running || undefined,
       "aria-busy": running,
       onPress: () => {
@@ -180,7 +181,7 @@ export function PushAsk({
         act: "Push",
         running,
         done,
-        disabled:
+        lacks:
           question === undefined || "refused" in question || question.ok.destinations.length === 0,
         onAct: () => {
           if (question !== undefined && "ok" in question) push(question.ok.destinations);
@@ -278,7 +279,7 @@ export function LandAsk({
         act: q.through === "record" ? "Record" : "Land",
         running,
         done,
-        disabled: !askable,
+        lacks: !askable,
         onAct: land,
       })}
     >

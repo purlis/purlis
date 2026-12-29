@@ -642,8 +642,9 @@ Low disk turns on the clearing of unused build outputs, on that disk alone and o
 (#8207): the `target/` of a folder whose commits have not reached its base, after an hour no chat has
 worked in it, and never an active chat's build. It runs once the person has said yes to removing
 finished folders (#8194), or before that under the floor. A folder whose commits reached its base goes
-first and loses every build output, after the yes at any free space. Clearing stops one step above low,
-or one step above the floor before the yes, counting what already waits in the trash.
+first and loses every build output, after the yes at any free space; one with no commit of its own has
+not reached it. Clearing stops one step above low, or one step above the floor before the yes, counting
+what already waits in the trash.
 
 ## Milestones
 

@@ -367,8 +367,9 @@ fn trust_kind(kind: &str) -> io::Result<()> {
 }
 
 /// What an audited entry may be written as: a [`trust_kind`], one of the three skill changes an
-/// org's project audits (SK-11, [`crate::skills::source::policy`]), or a chat's build outputs
-/// cleared while disk was low ([`crate::outputscleared`]), never any other.
+/// org's project audits (SK-11, [`crate::skills::source::policy`]), a chat's build outputs
+/// cleared while disk was low ([`crate::outputscleared`]), or a runner's own clearing
+/// ([`crate::sweep::CLEARED_KIND`], #10748), never any other.
 fn audited_kind(kind: &str) -> io::Result<()> {
     use crate::skills::source::policy::{INSTALL_KIND, REMOVE_KIND, UPDATE_KIND};
     if [
@@ -376,6 +377,7 @@ fn audited_kind(kind: &str) -> io::Result<()> {
         UPDATE_KIND,
         REMOVE_KIND,
         crate::outputscleared::KIND,
+        crate::sweep::CLEARED_KIND,
     ]
     .contains(&kind)
     {

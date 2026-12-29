@@ -789,3 +789,52 @@ fn a_stop_that_is_neither_a_merge_nor_a_rebase_is_named_and_left_as_it_is() {
         assert!(git_dir.join("CHERRY_PICK_HEAD").exists(), "{step:?}");
     }
 }
+
+#[test]
+fn a_sequence_paused_between_picks_is_named_with_gits_own_ways_out_and_left_as_it_is() {
+    purlis_core::unsteered!();
+    let w = world();
+    let (code, cut) = add(&w, "p1", None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece("p1");
+    let git_dir = PathBuf::from(out(&piece, &["rev-parse", "--absolute-git-dir"]));
+
+    for verb in ["cherry-pick", "revert"] {
+        commit_in(&piece, "shared.txt", &format!("a\n{verb} one\nc\n"));
+        commit_in(&piece, "shared.txt", &format!("a\n{verb} two\nc\n"));
+        // The older commit first: either verb conflicts on it, with the newer still to come.
+        let stopped = support::git_tried(&piece, &[verb, "HEAD~1", "HEAD"]);
+        assert!(!stopped.status.success(), "{verb} conflicts");
+        commit_in(&piece, "shared.txt", &format!("a\n{verb} settled\nc\n"));
+        assert!(git_dir.join("sequencer/todo").exists(), "{verb}");
+        assert!(!git_dir.join("CHERRY_PICK_HEAD").exists());
+        assert!(!git_dir.join("REVERT_HEAD").exists());
+        let head = out(&piece, &["rev-parse", "HEAD"]);
+
+        let steps = [
+            start(None),
+            merge(None),
+            UpdateStep::Continue,
+            UpdateStep::Abort,
+        ];
+        let mut answers: Vec<(u8, String)> = steps
+            .iter()
+            .map(|step| update(&w, "p1", step, &Reach::default()))
+            .collect();
+        answers.push(push(&w, "p1"));
+        for (code, said) in answers {
+            assert_eq!(code, 1, "{verb}: {said}");
+            assert!(said.contains(&format!("a {verb} is stopped")), "{said}");
+            for way in ["--continue", "--abort", "--quit"] {
+                assert!(said.contains(&format!("git {verb} {way}")), "{said}");
+            }
+            assert!(!said.contains("worktree update --continue"), "{said}");
+        }
+        assert!(git_dir.join("sequencer/todo").exists(), "{verb}");
+        assert_eq!(out(&piece, &["rev-parse", "HEAD"]), head, "{verb}");
+
+        git(&piece, &[verb, "--quit"]);
+        let (code, said) = update(&w, "p1", &merge(None), &Reach::default());
+        assert_eq!(code, 0, "{verb}: {said}");
+    }
+}

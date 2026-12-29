@@ -43,10 +43,13 @@ use crate::pieces::Who;
 use crate::reposmodel::Pressure;
 use crate::worktree::git;
 
+mod applying;
+pub use applying::Applying;
+
 use super::clocks::Steady;
 use super::{
-    Asked, Asker, Because, BranchPolicy, Folder, Freshness, Heard, Kept, Limits, ListedFolder,
-    Mode, Pending, Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
+    Agreed, Asked, Asker, Because, BranchPolicy, Folder, Freshness, Heard, Kept, Limits,
+    ListedFolder, Mode, Pending, Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
 };
 #[cfg(not(unix))]
 use super::{Mark, RemovedLine, Step};
@@ -458,6 +461,38 @@ pub fn run_once_through(
     heard: &(dyn Fn(Heard) + Sync),
     trash: Option<&super::TrashPath<'_>>,
 ) -> Swept {
+    run_through(pending, with, heard, trash, None)
+}
+
+/// **The person's Remove of the folders they `agreed` to** (R-191): `pending` run in
+/// `Mode::You`, through `trash`. A branch goes only where they were told it does.
+pub fn remove_agreed(
+    pending: &Pending,
+    with: &Run<'_>,
+    heard: &(dyn Fn(Heard) + Sync),
+    trash: Option<&super::TrashPath<'_>>,
+    agreed: &Agreed,
+) -> Swept {
+    run_through(pending, with, heard, trash, Some(agreed))
+}
+
+/// [`run_once_through`], or, where `agreed` names what the person agreed to, their Remove.
+fn run_through(
+    pending: &Pending,
+    with: &Run<'_>,
+    heard: &(dyn Fn(Heard) + Sync),
+    trash: Option<&super::TrashPath<'_>>,
+    agreed: Option<&Agreed>,
+) -> Swept {
+    let (mode, branches) = match agreed {
+        None => (Mode::Propose, BranchPolicy::KeepAll),
+        Some(_) => (
+            Mode::You {
+                judge: super::Judge::Finished,
+            },
+            BranchPolicy::DeleteReached,
+        ),
+    };
     let who = Who::here(None, None, None);
     let open = || {
         if (with.stopped)() {
@@ -469,8 +504,8 @@ pub fn run_once_through(
     let at_start = open();
     let asked = Asked {
         scope: pending.scope.clone(),
-        mode: Mode::Propose,
-        branches: BranchPolicy::KeepAll,
+        mode,
+        branches,
         open: &open,
         asker: Asker {
             who: &who,
@@ -488,6 +523,7 @@ pub fn run_once_through(
         trigger: pending.trigger,
         sizes: None,
         mounts: None,
+        agreed,
         trash,
     };
     let now = trash
@@ -601,6 +637,20 @@ pub trait Steps: Send + Sync {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept;
+    /// **Removes the folders the person `agreed` to**, all of one workspace (R-191): a run of
+    /// `Mode::You` that judges each again by the full protocol. Steps that remove nothing answer
+    /// that nothing went.
+    fn remove(
+        &self,
+        agreed: &Agreed,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
+        let _ = (agreed, limiter, stopped, heard);
+        Swept::default()
+    }
+
     /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
     /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
     fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
@@ -694,53 +744,30 @@ impl Steps for Real {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept {
-        // Every place free: the measure worker's `du` holds the others (R-072).
-        let places = limiter.take_free();
-        let limits = Limits {
-            readers: places.count(),
-            ..Limits::default()
-        };
-        // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
-        // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
-        let records = self.records();
-        let queue = self
-            .deleting
-            .as_deref()
-            .map(|queue| queue as &dyn super::Later);
-        // Before the app state has followed the project's arrival, no mark is read: the open
-        // sweep goes through no trash and rolls nothing forward (R-147).
+        self.run(limiter, stopped, |run, trash| {
+            run_once_through(pending, run, heard, trash)
+        })
+    }
+
+    fn remove(
+        &self,
+        agreed: &Agreed,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
+        // Nothing goes before the app state has followed the project's arrival: its records may
+        // still be where the project was (R-147).
         if !self.arrival_followed.load(Ordering::SeqCst) {
-            return run_once_heard(
-                pending,
-                &Run {
-                    plane: &self.plane,
-                    open: &*self.open,
-                    records: &records,
-                    isolation: &self.isolation,
-                    limits: &limits,
-                    stopped,
-                    cache: &self.cache,
-                    ask: &*self.ask,
-                },
-                heard,
-            );
+            return Swept::default();
         }
-        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
-            run_once_through(
-                pending,
-                &Run {
-                    plane: &self.plane,
-                    open: &*self.open,
-                    records: &records,
-                    isolation: &self.isolation,
-                    limits: &limits,
-                    stopped,
-                    cache: &self.cache,
-                    ask: &*self.ask,
-                },
-                heard,
-                trash,
-            )
+        let pending = Pending::new(
+            Scope::Folders(agreed.keys().cloned().collect()),
+            Trigger::You,
+            super::Freshness::Fresh,
+        );
+        self.run(limiter, stopped, |run, trash| {
+            remove_agreed(&pending, run, heard, trash, agreed)
         })
     }
 
@@ -880,6 +907,47 @@ impl Real {
 }
 
 impl Real {
+    /// **`go` with this machine's records, places and trash**, reading as many folders at once
+    /// as `limiter` has places free.
+    fn run(
+        &self,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        go: impl FnOnce(&Run<'_>, Option<&super::TrashPath<'_>>) -> Swept,
+    ) -> Swept {
+        // Every place free: the measure worker's `du` holds the others (R-072).
+        let places = limiter.take_free();
+        let limits = Limits {
+            readers: places.count(),
+            ..Limits::default()
+        };
+        // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
+        // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
+        let records = self.records();
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
+        let run = Run {
+            plane: &self.plane,
+            open: &*self.open,
+            records: &records,
+            isolation: &self.isolation,
+            limits: &limits,
+            stopped,
+            cache: &self.cache,
+            ask: &*self.ask,
+        };
+        // Before the app state has followed the project's arrival, no mark is read: the open
+        // sweep goes through no trash and rolls nothing forward (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return go(&run, None);
+        }
+        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+            go(&run, trash)
+        })
+    }
+
     /// Its records: on unix with the project's own state and the plane, so a mark that went
     /// through the trash can be read where its entry is.
     fn records(&self) -> StateRecords {
@@ -995,6 +1063,16 @@ pub struct Seen {
     /// What needs the person in each folder beyond the sweep's reading, read after the last
     /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
     pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
+    /// What becomes of each finished folder's branch if its folder is removed, as its last
+    /// reading said (R-314). None of a folder not read since this launch: its branch is listed
+    /// as kept, and then is kept.
+    pub fates: BTreeMap<Folder, super::BranchFate>,
+    /// Why the person's own Remove of a folder last failed (R-195): it reads
+    /// `Finished(Failed(why))` at once, with nothing counted and nothing tried again.
+    pub failures: BTreeMap<Folder, super::FailWhy>,
+    /// **The branches an earlier tidy left with no folder** (R-186): the first list shows them.
+    /// Nothing fills it before phase 3's B1.4, which finds and deletes them.
+    pub left_behind: Vec<crate::reposmodel::LeftBehind>,
 }
 
 /// **The reads of the open marks, in order** (#8803; the #8929 review's Must 2): every read of a
@@ -1126,10 +1204,18 @@ impl Seen {
                 };
                 self.answers
                     .retain(|folder, _| folder.ws != ws || unchanged(folder));
+                self.fates
+                    .retain(|folder, _| folder.ws != ws || unchanged(folder));
+                self.failures
+                    .retain(|folder, _| folder.ws != ws || unchanged(folder));
                 self.listings.insert(ws, Listing { at, repos, folders });
             }
-            Heard::Read { answers, .. } => {
+            Heard::Read { answers, fates, .. } => {
                 for (folder, answer) in answers {
+                    self.fates.remove(&folder);
+                    if answer.is_err() {
+                        self.failures.remove(&folder);
+                    }
                     self.answers.insert(
                         folder,
                         Answer {
@@ -1139,6 +1225,7 @@ impl Seen {
                         },
                     );
                 }
+                self.fates.extend(fates);
             }
             Heard::Marks {
                 ws,
@@ -1154,6 +1241,16 @@ impl Seen {
                 }
             }
         }
+    }
+
+    /// **`folder` was removed**: nothing of it is listed until git lists it again.
+    fn removed(&mut self, folder: &Folder) {
+        if let Some(listing) = self.listings.get_mut(&folder.ws) {
+            listing.folders.retain(|listed| listed.folder != *folder);
+        }
+        self.answers.remove(folder);
+        self.fates.remove(folder);
+        self.failures.remove(folder);
     }
 
     /// **Takes in the kept readings** (R-078): each workspace it reads that has no listing yet
@@ -1274,6 +1371,8 @@ struct Shared {
     /// Set by [`Sweeper::repos_view`], so the waiting thread wakes for it.
     viewed: AtomicBool,
     handed: Mutex<Vec<(Trigger, Scope)>>,
+    /// The lists a person said yes to that no turn of the thread has taken yet.
+    applying: Mutex<Vec<Applying>>,
     /// Folders [`Sweeper::hand_once`] handed that no run has taken yet.
     waiting: Mutex<Vec<Folder>>,
     seen: Mutex<Seen>,
@@ -1350,6 +1449,7 @@ impl Sweeper {
             view_open: AtomicBool::new(false),
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
+            applying: Mutex::default(),
             waiting: Mutex::default(),
             seen: Mutex::default(),
             state: Mutex::default(),
@@ -1465,6 +1565,12 @@ impl Sweeper {
     /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
+    }
+
+    /// Hands it left-behind branches, as phase 3's B1.4 will find them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_left_behind(&self, branches: Vec<crate::reposmodel::LeftBehind>) {
+        lock(&self.shared.seen).left_behind = branches;
     }
 
     /// The project's measure worker, beside it (D2); none where it did not start.
@@ -1835,10 +1941,69 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         }
     };
     note(&held, &state, &mut stamp);
+    // What a run hears is kept as it comes.
+    let listed = built.listed.as_deref();
+    let heard = |one: Heard| {
+        let at = wall(time);
+        let ws = match &one {
+            Heard::Listed { ws, .. } => Some(ws.clone()),
+            Heard::Read { .. } | Heard::Marks { .. } => None,
+        };
+        let mut seen = lock(&shared.seen);
+        seen.heard(one, at);
+        let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
+        drop(seen);
+        if let (Some(listed), Some((listing, ws))) = (listed, listing) {
+            listed(&ws, &listing);
+        }
+    };
+    // What needs the person in each listed folder, read again after anything lists them (D28.35).
+    let read_needs = || {
+        if let Some(status) = &built.status {
+            let needs = counts.enter(|| needs_of(&**status, &shared.seen, &built.plane));
+            lock(&shared.seen).needs = needs;
+        }
+    };
     while !stopped() {
         let now = Timestamp::read(time);
         for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
             schedule.told(trigger, scope, now);
+        }
+        // The lists a person said yes to come before anything purlis does by itself (R-191).
+        let acts = std::mem::take(&mut *lock(&shared.applying));
+        if !acts.is_empty() {
+            for act in acts {
+                let outcome = match applying::may_not(&held.standing()) {
+                    Some(refused) => Some(refused),
+                    None => {
+                        let steps = steps.get_or_insert_with(|| {
+                            (built.steps)(state.clone().unwrap_or_default())
+                        });
+                        let with = applying::With {
+                            steps: &**steps,
+                            limiter: &limiter,
+                            stopped: &stopped,
+                            heard: &heard,
+                            seen: &shared.seen,
+                            read_marks: &|wss| read_marks(shared, time, wss),
+                        };
+                        let outcome =
+                            counts.enter(|| applying::carry_out(&act.shown, &*act.model, &with));
+                        // It listed whole workspaces again, as a run does: the rows it left
+                        // are read against their new commits.
+                        read_needs();
+                        asking.ran();
+                        outcome
+                    }
+                };
+                if let Some(outcome) = outcome {
+                    (act.tell)(outcome);
+                }
+            }
+            if let Some(data) = &built.data {
+                keep(shared, data, &built.plane, &mut kept);
+            }
+            continue;
         }
         // The Repos view's StateCache asks (R-281): only while a window holds it open, on
         // this thread, in its count scope.
@@ -1897,21 +2062,6 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
-            let listed = built.listed.as_deref();
-            let heard = |one: Heard| {
-                let at = wall(time);
-                let ws = match &one {
-                    Heard::Listed { ws, .. } => Some(ws.clone()),
-                    Heard::Read { .. } | Heard::Marks { .. } => None,
-                };
-                let mut seen = lock(&shared.seen);
-                seen.heard(one, at);
-                let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
-                drop(seen);
-                if let (Some(listed), Some((listing, ws))) = (listed, listing) {
-                    listed(&ws, &listing);
-                }
-            };
             let swept = counts.enter(|| {
                 steps.recover(&limiter);
                 // Every workspace's open marks, once recovery has settled what it settles, in
@@ -1939,15 +2089,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             if clocks_agree {
                 pressing.ran(&pressed, &pending.scope, ended);
             }
-            let needs = built
-                .status
-                .as_ref()
-                .map(|status| counts.enter(|| needs_of(&**status, &shared.seen, &built.plane)));
+            read_needs();
             {
                 let mut seen = lock(&shared.seen);
-                if let Some(needs) = needs {
-                    seen.needs = needs;
-                }
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
@@ -1957,7 +2101,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking.ran();
             continue;
         }
-        let handed = || !lock(&shared.handed).is_empty();
+        let handed = || !lock(&shared.handed).is_empty() || !lock(&shared.applying).is_empty();
         // The pressure is read as a number, under no lock: the clock asks this under its own.
         let woken =
             || stopped() || handed() || shared.viewed.load(Ordering::SeqCst) || moves() != moved;
