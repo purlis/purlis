@@ -696,3 +696,62 @@ fn a_merge_after_an_earlier_update_rewrote_the_branch_still_pushes_over_its_copy
     assert_eq!(code, 0, "{said}");
     assert_eq!(forge_has(&w, "p1"), out(&piece, &["rev-parse", "HEAD"]));
 }
+
+/// A merge purlis started, stopped on a conflict in `shared.txt`, in a folder that still holds
+/// the `REBASE_HEAD` of an earlier rebase: git leaves that file behind when a rebase that
+/// stopped is finished with `--continue`, and does not read it as a rebase under way (#10850).
+fn a_stopped_merge_beside_a_leftover_rebase_head(w: &World, name: &str) -> PathBuf {
+    let (code, cut) = add(w, name, None);
+    assert_eq!(code, 0, "{cut}");
+    let piece = w.piece(name);
+    commit_in(&piece, "shared.txt", "a\nmine\nc\n");
+    w.they_commit("shared.txt", "a\ntheirs\nc\n");
+    let git_dir = PathBuf::from(out(&piece, &["rev-parse", "--absolute-git-dir"]));
+    let replayed = out(&piece, &["rev-parse", "HEAD"]);
+    write(&git_dir, "REBASE_HEAD", &format!("{replayed}\n"));
+
+    let (code, said) = update(w, name, &merge(None), &Reach::default());
+    assert_eq!(code, 1, "{said}");
+    assert!(merging(&piece), "{said}");
+    assert!(git_dir.join("REBASE_HEAD").exists());
+    assert!(
+        said.contains("the merge of main") && said.contains("conflict in shared.txt"),
+        "{said}"
+    );
+    piece
+}
+
+#[test]
+fn a_stopped_merge_beside_a_leftover_rebase_head_is_finished_by_continue() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = a_stopped_merge_beside_a_leftover_rebase_head(&w, "p1");
+    let mine = out(&piece, &["rev-parse", "HEAD"]);
+    let main = out(&w.theirs, &["rev-parse", "HEAD"]);
+    write(&piece, "shared.txt", "a\nboth\nc\n");
+
+    let (code, said) = update(&w, "p1", &UpdateStep::Continue, &Reach::default());
+
+    assert_eq!(code, 0, "{said}");
+    assert!(!merging(&piece));
+    assert_eq!(parents(&piece), [mine, main]);
+    assert_eq!(out(&piece, &["show", "HEAD:shared.txt"]), "a\nboth\nc");
+}
+
+#[test]
+fn a_stopped_merge_beside_a_leftover_rebase_head_is_put_back_by_abort() {
+    purlis_core::unsteered!();
+    let w = world();
+    let piece = a_stopped_merge_beside_a_leftover_rebase_head(&w, "p1");
+    let mine = out(&piece, &["rev-parse", "HEAD"]);
+
+    let (code, said) = update(&w, "p1", &UpdateStep::Abort, &Reach::default());
+
+    assert_eq!(code, 0, "{said}");
+    assert!(!merging(&piece));
+    assert_eq!(out(&piece, &["rev-parse", "HEAD"]), mine);
+    assert_eq!(
+        std::fs::read_to_string(piece.join("shared.txt")).unwrap(),
+        "a\nmine\nc\n"
+    );
+}
