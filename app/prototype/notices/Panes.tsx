@@ -15,9 +15,9 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase } from "./Act";
 import { AskList } from "./AskList";
-import { Left, Rich } from "./Card";
-import { firstOf, goBack, keyTo } from "./place";
-import { dismiss, hold, inOrder, put, q, tooSoon, urgent, useQ, type Ask, type Work } from "./queue";
+import { Breaks, Left, Rich } from "./Card";
+import { goBack, hold, keyTo } from "./place";
+import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work } from "./queue";
 import { switches } from "./switches";
 import { Term, terms, type Program } from "./Term";
 
@@ -111,12 +111,12 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   }, [id, program, covers]);
 
   const show = (on: Element) => { hold(); setKept(null); setOpen(open ? null : on.getBoundingClientRect()); };
-  // All of this pane's: × would otherwise bring the next one under the pointer.
-  const fold = () => { if (tooSoon()) return; hold(); setKept(null); if (!first && over) dismiss(over.ask.id); else put({ folded: [...all.folded, ...mine.map((one) => one.id)] }); };
-  const shut = useCallback(() => { setOpen(null); if (document.activeElement === document.body || document.activeElement?.closest(".n-over")) goBack(); }, []);
+  // One press folds one ask; the next one's × takes no press of the same pointer for a moment.
+  const fold = () => { hold(); setKept(null); if (!first && over) dismiss(over.ask.id); else if (first) put({ folded: [...all.folded, first.id] }); };
+  const shut = useCallback((answered = false) => { setOpen(null); if (document.activeElement === document.body || document.activeElement?.closest(".n-over")) goBack(answered); }, []);
   const card = open !== null && all.shows === null;
   const work = first && all.works[first.id];
-  const trouble = first && all.troubles[first.id];
+  const trouble = first && (all.troubles[first.id] ?? all.stops[first.id]?.says);
   const result = front ? s.result : null;
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && lined;
@@ -148,9 +148,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         <div
           ref={line} className="n-line" data-at={place} data-over={!first || undefined} role="group" aria-label="Asked in this chat"
           onPointerEnter={() => setKept(first ? { id: first.id, more: told.length - 1 } : null)} onPointerLeave={() => setKept(null)}
-          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); hold(); if (first) put({ folded: [...q().folded, ...mine.map((one) => one.id)] }); else if (over) dismiss(over.ask.id); goBack(); } }}
+          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (first) put({ folded: [...q().folded, first.id] }); else if (over) dismiss(over.ask.id); goBack(); } }}
         >
-          {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: {over!.ask.short}</span></span>}
+          {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
           <span className="n-line-acts">
             {first && <Count ask={first} work={work} more={kept?.id === first.id ? kept.more : told.length - 1} />}
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target.closest(".n-line")!)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
@@ -160,7 +160,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       )}
       {card && (
         <Over from={open} close={shut}>
-          <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={shut} shut={shut} />
+          <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={() => shut(true)} shut={() => shut()} />
         </Over>
       )}
       <footer className="w-foot">
@@ -178,7 +178,7 @@ function LineSays({ ask, work, trouble }: { ask: Ask; work?: Work; trouble?: str
   return (
     <span className="n-line-what">
       {phase === "marked" ? <Busy /> : <Shape state={trouble ? "failed" : "needs"} alone />}
-      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : ask.short}</span>
+      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <Breaks text={ask.short} />}</span>
     </span>
   );
 }
@@ -193,7 +193,7 @@ function Result() {
   return (
     <span className="w-result" role="status" onPointerEnter={stay} onPointerLeave={go} onFocus={stay} onBlur={go}>
       <span>{result.says}</span>
-      {result.undo && <Button size="sm" onPress={() => { set({ ...result.undo, result: null }); toTerminal(); }}>Undo</Button>}
+      {result.undo && <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); toTerminal(); }}>Undo</Button>}
     </span>
   );
 }
@@ -211,8 +211,8 @@ export function Over({ from, close, children }: { from: DOMRect; close: () => vo
     el.style.insetInlineStart = `${Math.max(8, Math.min(innerWidth - w - 8, from.right - w))}px`;
     el.style.insetBlockStart = `${top}px`;
     el.style.maxBlockSize = `${end - top}px`;
-    // Pressed, so the keyboard may go in: to the first answer that is no Allow.
-    keyTo(() => firstOf(el.querySelector(".n-ask, .n-row")));
+    // Pressed, so the keyboard may go in: to the ask itself, so a second Enter answers nothing.
+    keyTo(() => el.querySelector<HTMLElement>("[data-ask], [data-ghost]"));
   }, [from]);
   useEffect(() => {
     const out = (event: PointerEvent) => { if (!(event.target as Element).closest(".n-over, [role='menu'], [data-opens]")) close(); };

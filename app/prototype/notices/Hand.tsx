@@ -5,8 +5,8 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { ends, get, set, showEnd, wsOf } from "../whole/store";
 import { useAll, useLook } from "../whole/ui";
 import { reduced } from "./Act";
-import { firstOf, goBack, keyTo } from "./place";
-import { hold, inOrder, inScope, narrowest, put, q, urgent, useQ } from "./queue";
+import { byKey, firstOf, goBack, keyTo } from "./place";
+import { inOrder, inScope, narrowest, put, q, urgent, useQ } from "./queue";
 import { Left } from "./Card";
 import { switches } from "./switches";
 
@@ -44,7 +44,6 @@ export function HandButton({ n, mode, beat, quiet, nine, ref, ...rest }: Compone
 /** Asks opens at the narrowest scope that has a row of its own, what runs out first on top. From a
  *  terminal the keyboard goes to that terminal's own ask, else to the first one's refusal. */
 export function openAsks(scope = narrowest(), own?: string) {
-  hold();
   const s = get();
   if (ends.on) showEnd("right", "asks");
   else if (s.right.low !== "asks") set({ right: { ...s.right, top: "asks" } });
@@ -54,7 +53,8 @@ export function openAsks(scope = narrowest(), own?: string) {
     const mine = own === undefined ? undefined : inOrder(q().asks.filter((one) => one.chat === own))[0];
     const to = (mine && column?.querySelector<HTMLElement>(`[data-ask="${mine.id}"]`)) ?? column?.querySelector<HTMLElement>("[data-ask], .w-rest");
     to?.scrollIntoView({ block: "nearest" });
-    return firstOf(to) ?? document.querySelector<HTMLElement>('[aria-label="Attention"] .w-scopes button');
+    // ⌘⇧I is no Enter: it may go to the first answer. A pointer leaves the choice open.
+    return (byKey ? firstOf(to) : to) ?? document.querySelector<HTMLElement>('[aria-label="Attention"] .w-scopes button');
   });
 }
 /** ⌘⇧I, from anywhere: to the asks, and from them back to where the keyboard was. */

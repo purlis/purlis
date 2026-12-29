@@ -7,6 +7,9 @@ import "../calm/calm.css";
 import "../whole/whole.css";
 import "../whole/two.css";
 import "../whole/pick.css";
+import "../whole/tips.css";
+import "../calm/working.css";
+import "../calm/letters.css";
 import "../notices/notices.css";
 import "../settings/settings.css";
 import "../settings/places.css";
@@ -48,7 +51,7 @@ fetchFacesWith(async (asset) => {
 const asked = new URLSearchParams(location.search);
 Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
 Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted", round: "two", press: switches.press });
-Object.assign(globalThis, { purlisTipClose: 16 });
+Object.assign(globalThis, { purlisTipClose: 16, purlisTipDelay: 800 });
 switches.count = "nine";
 switches.card = "ci6";
 bridgeTips();

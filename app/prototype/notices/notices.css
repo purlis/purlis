@@ -64,11 +64,26 @@ body textarea { overscroll-behavior-y: none; }
 .n-details { margin-block-start: 4px !important; padding-block-start: 8px; border-block-start: 1px solid var(--border-subtle); font-size: 12px; }
 .n-details > div { display: flex; gap: 8px; }
 .n-details dt { flex: none; inline-size: 88px; color: var(--text-muted); }
-.n-brief { margin-block: 4px; padding-inline-start: 8px; border-inline-start: 2px solid var(--border-strong); }
+.n-brief { font-size: 13px; line-height: 20px; user-select: text; }
+.w-window .n-brief > p { margin: 0; }
 .n-left { flex: none; min-inline-size: 38px; text-align: end; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .n-left[data-soon] { color: var(--text-primary); font-weight: 600; }
 .n-foot, .n-once { display: grid; gap: 4px; }
-.n-foot { margin-block-start: 4px; }
+.n-foot { position: relative; margin-block-start: 4px; }
+.n-foot-in { display: grid; gap: 4px; min-inline-size: 0; }
+.n-foot[data-reading] > .n-foot-in { visibility: hidden; }
+.w-window .n-ask .n-elsewhere { position: absolute; inset: 0 0 auto; }
+.w-window .n-ask .n-reads { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-warn { color: var(--state-unreadable) !important; inline-size: 13px !important; block-size: 13px !important; }
+/* Room for what comes: the words after the forge was read are no longer than this. */
+.n-stopped { min-block-size: 36px; margin-block-start: 4px; color: var(--text-primary); font-size: 13px; line-height: 18px; }
+.w-window .n-stopped > p { margin: 0; color: var(--text-primary); }
+[data-rest]:focus { outline: none; }
+[data-rest]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+:is(.n-trouble, .n-stopped):focus-visible { outline-offset: 2px; border-radius: var(--radius-control); }
+/* Said beside a press that did nothing. It lies over everything and moves nothing. */
+.n-told { position: fixed; z-index: 60; margin: 0; padding: 3px 8px; border-radius: var(--radius-control); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); color: var(--text-primary); font: 12px/18px var(--font-ui); white-space: nowrap; pointer-events: none; }
+.n-told:empty { display: none; }
 .n-foot .w-answers { gap: 6px; margin: 0; }
 .n-again { color: var(--text-primary) !important; }
 .w-window .n-more { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: 8px; color: inherit; font-size: inherit; vertical-align: top; }
@@ -86,11 +101,13 @@ body textarea { overscroll-behavior-y: none; }
 .n-row .w-second > b { font-weight: 400; color: var(--text-primary); }
 .n-row .n-left { display: inline-block; }
 /* Where an ask stood: its room, held while somebody is in the list, with a word in it. */
-.n-ghost { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-block-size: 44px; margin-block-end: 6px; padding: 4px 12px; border-radius: var(--radius-lg); color: var(--text-muted); font-size: 12px; line-height: 16px; animation: w-fade 100ms ease-out; }
+/* Its word stands at the top under a hairline: done, not a hole. */
+.n-ghost { flex: none; box-sizing: border-box; display: flex; align-items: flex-start; gap: 8px; min-block-size: 44px; margin-block-end: 6px; padding: 8px 12px 4px; border-block-start: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 12px; line-height: 16px; animation: w-fade 100ms ease-out; }
 .n-ghost > svg { flex: none; inline-size: 14px; block-size: 14px; stroke-width: 1.5; }
 .n-ghost > span { flex: 1 1 0; min-inline-size: 0; }
 .n-ghost b { display: block; font-weight: 400; color: var(--text-secondary); }
 .n-ghost span > span { display: block; }
+.n-area { display: contents; }
 .n-below { flex: none; block-size: 36px; box-sizing: border-box; padding: 4px 8px; }
 .n-below:empty { visibility: hidden; }
 .w-window .n-below > button { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; min-block-size: 28px; padding-inline: 8px; border-radius: var(--radius-control); background: var(--step-1); color: var(--text-secondary); font-size: 12px; animation: w-fade 100ms ease-out; }
@@ -112,6 +129,9 @@ body textarea { overscroll-behavior-y: none; }
 .n-lines > [data-is="new"] { background: color-mix(in srgb, var(--terminal-ansi-green) 14%, transparent); }
 .n-lines > [data-is="gone"] { background: color-mix(in srgb, var(--terminal-ansi-red) 14%, transparent); }
 .n-lines > [data-is] i { color: var(--text-primary); }
+.n-lines > [data-fresh] { box-shadow: inset 3px 0 0 var(--focus-ring); }
+.n-lines > [data-fresh] > span { flex: 1 1 0; }
+.n-lines > [data-fresh] > b { flex: none; padding-inline-start: 8px; font: 600 12px/18px var(--font-ui); }
 .n-small { display: grid; gap: 4px; }
 .n-view { position: relative; flex: 1 1 0; min-block-size: 0; display: flex; flex-direction: column; border-radius: var(--round); background: var(--front); box-shadow: inset 0 0 0 1px var(--edge-front); overflow: hidden; }
 .n-view > header { flex: none; display: flex; align-items: center; gap: 8px; block-size: 44px; padding-inline: 8px 16px; }
@@ -187,12 +207,12 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-bell { display: flex; align-items: center; }
 .n-bell [data-scope="button"] { color: var(--needs-you-base) !important; }
 .n-over { position: fixed; z-index: 14; inset: 0 auto auto 0; box-sizing: border-box; inline-size: 320px; display: flex; flex-direction: column; overflow: hidden; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); animation: w-fade 100ms ease-out; }
-.n-over > .n-asks { flex: 0 1 auto; gap: 0; padding: 0; }
-.n-over > .n-asks > .n-ask { margin: 0; background: none; }
-.n-over > .n-asks > .n-ghost { margin: 0; }
-.n-over > .n-asks > .n-row { margin: 4px; }
-.n-over > .n-asks > :is(.n-ask, .n-ghost) + * { border-block-start: 1px solid var(--border-subtle); border-radius: 0; }
-.n-over > .n-below:empty { display: none; }
+.n-over .n-asks { flex: 0 1 auto; gap: 0; padding: 0; }
+.n-over .n-asks > .n-ask { margin: 0; background: none; }
+.n-over .n-asks > .n-ghost { margin: 0; }
+.n-over .n-asks > .n-row { margin: 4px; }
+.n-over .n-asks > :is(.n-ask, .n-ghost) + * { border-block-start: 1px solid var(--border-subtle); border-radius: 0; }
+.n-over .n-below:empty { display: none; }
 .w-foot > .w-result > [data-scope="button"] { flex: none; }
 .n-today-strip { flex: none; }
 
@@ -246,5 +266,5 @@ html[data-press="strong"] { --step-3: color-mix(in srgb, var(--text-primary) 30%
 .n-bar button[aria-pressed="true"] { background: #111; color: #ffe27a; }
 .n-bar :is(button, select):focus-visible { outline: 2px solid #111; outline-offset: 1px; }
 /* High contrast: whatever floats or stands as a card has a line round it. */
-html[data-contrast="more"] :is(.n-asks[data-from="asks"] > :is(.n-ask, .n-ghost), .n-measured .n-ask, .n-line, .n-over) { box-shadow: inset 0 0 0 1px var(--text-muted); }
+html[data-contrast="more"] :is(.n-asks[data-from="asks"] > :is(.n-ask, .n-ghost), .n-measured .n-ask, .n-line, .n-over, .n-told) { box-shadow: inset 0 0 0 1px var(--text-muted); }
 @media (forced-colors: active) { .n-ask, .n-line, .n-over, .n-view { border: 1px solid CanvasText; } }

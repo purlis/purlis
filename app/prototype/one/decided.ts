@@ -62,6 +62,8 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "An ask floats over its own pane as one line.", show: ask("question", ".n-line") },
     { says: "A push takes two presses: see the changes, then push.", show: ask("ci6", ".n-line") },
     { says: "What is urgent and the first three asks are open. The rest are rows.", show: () => { work(); openAsks("project"); point('[data-view="asks"] .n-asks') } },
+    { says: "An ask nobody answers makes the hand hop again after 5, 10, 20 and 40 minutes, then each hour.", show: () => { work(); put({ hops: q().hops + 1 }); point(".w-hand"); } },
+    { says: "After an answer the keyboard goes to the next ask, never onto one of its answers.", show: () => { work(); openAsks("project"); point('[data-view="asks"] .n-asks') } },
     { says: "A busy sign that was shown stays at least a second." },
   ] },
   { title: "Settings", lines: [

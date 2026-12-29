@@ -209,6 +209,8 @@ const parts = {
     await page.keyboard.press("Meta+Shift+I");
     await wait(600);
     for (let n = 0; n < 3; n++) {
+      // Since the second score the keyboard is on the ask itself: one Tab goes to its first answer.
+      if (await run(() => document.activeElement.matches("[data-rest]"))) await page.keyboard.press("Tab");
       await page.keyboard.press("Enter");
       await wait(900);
       const left = (await ids()).length;
@@ -223,7 +225,11 @@ const parts = {
     await wait(300);
     await runOut((await ids())[0]);
     await wait(900);
-    said("5 a time that ran out gives it back", await inTerm(), await where());
+    // Turned round by the second score: it stays on the word, and a key goes back.
+    const stays = !(await inTerm());
+    await page.keyboard.press("Meta+Shift+I");
+    await wait(300);
+    said("5 a time that ran out leaves it on the word, and ⌘⇧I gives it back", stays && (await inTerm()), await where());
     await term.click({ position: { x: 60, y: 200 } });
     await page.keyboard.press("F6");
     await wait(200);

@@ -3,6 +3,8 @@
 **Second round.** The first is on the switch "Round one" of the striped bar (`notices-one.html`,
 its files in `../notices-one/`, unchanged but for the way back).
 
+**Mended after its score** (comment 8198680926): its nine rules and eight small faults, no new look.
+
 Throwaway, never merged. Drawn inside version D of the whole window (#10905). Everything in it is
 made up, and nothing it does leaves the page.
 
@@ -32,7 +34,8 @@ has the switches and acts for that. Every switch is in the address, so a view ca
   written, and when the hand moves
 - `AskList.tsx`: the list that keeps every place while somebody is in it; the same one in Asks and in
   a pane's card
-- `place.ts`: where the keyboard was, and the way back
+- `place.ts`: where the keyboard was, and the way back; the place that was just pressed, which takes no
+  second press; the Enter that is kept out of a terminal; and the word that says a press did nothing
 - `Card.tsx`: one part that draws every kind of ask, and the changes in the main area
 - `Panes.tsx`: the floating line and where it stands; `Term.tsx`: the xterm
 - `Act.tsx`: the busy button; `Hand.tsx`: the signal; `Inbox.tsx`: the list
@@ -41,10 +44,22 @@ has the switches and acts for that. Every switch is in the address, so a view ca
 
 `npm run notices:rules -- [1 … 11]` presses the eleven rules of the score, each a part of its own.
 `DIST=<another build's dist>` in front of it presses that one: round one's fails every part.
+`node prototype/notices/mend.mjs [1 … 9 small]` presses the nine rules of the second score, and
+`node prototype/notices/attack.mjs [list|pane|last]` every answer of every kind twice. `last` is an
+ask with no other after it, so the keyboard goes back to the terminal.
 `node prototype/notices/try.mjs [hand|line|mine|places|asks|buttons|tips|axe-<theme>]` presses the
 rest; `places` counts what a line hides at the top and at the bottom. `npm run notices:shoot -- <folder> "<name>?stop=asks&card=ci2"` takes pictures.
 
+## To see the mending
+
+- **Stop:** stop 4, the card "CI push, 20 seconds", or "A push of 20 s" in stop 1. Stop comes after
+  10 s. Before 14 s nothing was sent; after it, it was. "After a Stop" makes the forge not answer.
+- **Withdrawn:** stop 1, "one is answered elsewhere in 4 s", with the pointer on an answer.
+- **The Enter:** stop 3, answer the last ask by a key and press Enter again. The pane's foot says so.
+- **New lines:** stop 4, open the changes, "The branch moves, other lines", then Push.
+
 ## Not in it
+
 
 - What a real harness draws while purlis holds a permission, and where a full-screen program
   leaves its cursor: the terminals here show written pages.

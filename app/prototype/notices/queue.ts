@@ -2,9 +2,10 @@
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
 import { useSyncExternalStore } from "react";
-import { get, listen as onWindow, panesOf, set as setWindow, tabOf, wsOf, type S, type Scope } from "../whole/store";
+import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, wsOf, type S, type Scope } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
+import { here, hold } from "./place";
 import { switches } from "./switches";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
 
@@ -20,15 +21,21 @@ export function make(card: string, chat: string | null, project = 0, since = Dat
 
 // ---- The queue ---------------------------------------------------------------------------------
 /** A press under way. It belongs to the ask, so it outlives the place it was made in. */
-export type Work = { act: string; working: string; since: number; steps?: [number, string][]; stop?: () => void };
-/** How one ended: answered, or its time ran out, which leaves a word where it stood. */
-export type Ended = { ask: Ask; says: string; how: "answered" | "over"; at: number };
+export type Work = { act: string; working: string; since: number; steps?: [number, string][]; stop?: () => void; /** It ends the ask. */ ends?: boolean };
+/** How one ended: answered, its time ran out, or it was taken back by something else. Each leaves a
+ *  word where it stood. */
+export type Ended = { ask: Ask; says: string; how: "answered" | "over" | "gone"; at: number; /** A rule that lasts, until it is undone. */ lasts?: boolean };
+/** What is known after a Stop: the forge is read before the same act is offered again. */
+export type Stopped = { says: string; state: "reading" | "known" | "unknown" };
 export type Q = {
   asks: Ask[]; scope: Scope;
   /** Rows the person opened, and cards they folded. */
   turned: Record<string, boolean>;
   works: Record<string, Work>;
   troubles: Record<string, string>;
+  stops: Record<string, Stopped>;
+  /** Lines that are new since the person read them, and whether they still have to be in view. */
+  fresh: Record<string, { path: string; lines: string[]; waits: boolean }>;
   ended: Ended[];
   /** What is half written, by ask, and whose field is open. Closing the field keeps the words. */
   drafts: Record<string, string>; writing: Record<string, boolean>;
@@ -43,7 +50,7 @@ export type Q = {
   inSight: string[];
   hops: number; folded: string[]; presses: number; settings: false | "page" | "row"; said: string;
 };
-const NONE = { works: {}, troubles: {}, ended: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
+const NONE = { works: {}, troubles: {}, stops: {}, fresh: {}, ended: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
 let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], hops: 0, presses: 0, settings: false, said: "" };
 const heard = new Set<() => void>();
 export const q = () => state;
@@ -52,7 +59,8 @@ export const q = () => state;
 let mirrored: InD[] = [];
 export function put(next: Partial<Q> | ((s: Q) => Partial<Q>)) {
   const was = state.asks;
-  state = { ...state, ...(typeof next === "function" ? next(state) : next) };
+  const given = typeof next === "function" ? next(state) : next;
+  state = { ...state, ...given };
   if (state.asks !== was) {
     mirrored = state.asks.map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));
     setWindow({ asks: mirrored });
@@ -64,8 +72,24 @@ onWindow(() => {
   if (now === mirrored) return;
   mirrored = now;
   const left = new Set(now.map((one) => one.id));
-  if (state.asks.some((one) => !left.has(one.id))) put((was) => ({ asks: was.asks.filter((one) => left.has(one.id)) }));
+  const lost = state.asks.filter((one) => !left.has(one.id));
+  if (lost.length) withdraw(lost.map((one) => one.id), (one) => (get().chats[one.chat ?? ""]?.doing === "Stopped by you" ? "stopped" : "ended"));
+  // An Undo of the window brings them back to the same place.
+  const back = state.ended.filter((one) => one.how === "gone" && left.has(one.ask.id) && !state.asks.some((two) => two.id === one.ask.id));
+  if (back.length) put((was) => ({ asks: [...was.asks, ...back.map((one) => one.ask)], ended: was.ended.filter((one) => !back.includes(one)) }));
 });
+const GONE = { elsewhere: "Answered elsewhere", ended: "Its chat ended", stopped: "Its chat was stopped", closed: "Its workspace was closed" };
+/** Taken back by something else than an answer here: it keeps its room, and the room says why. */
+export function withdraw(which: readonly string[], how: keyof typeof GONE | ((ask: Ask) => keyof typeof GONE)) {
+  const gone = state.asks.filter((one) => which.includes(one.id));
+  if (gone.length === 0) return;
+  const over = gone.map((ask): Ended => ({ ask, says: GONE[typeof how === "string" ? how : how(ask)], how: "gone", at: Date.now() }));
+  put((was) => ({
+    asks: was.asks.filter((one) => !which.includes(one.id)), shows: was.shows && which.includes(was.shows.ask) ? null : was.shows,
+    ended: [...was.ended, ...over].slice(-40), said: gone.length === 1 ? `${gone[0].short}: ${over[0].says}` : `${gone.length} asks are over: ${over[0].says}`,
+  }));
+  if (how === "elsewhere") for (const one of gone) marked(one.chat);
+}
 export const clear = () => put({ ...NONE, asks: [] });
 export const listen = (one: () => void) => (heard.add(one), () => void heard.delete(one));
 export const useQ = () => useSyncExternalStore(listen, q);
@@ -109,40 +133,39 @@ export function fill(n: number) {
 }
 
 // ---- A press -----------------------------------------------------------------------------------
-/** The belt: for a moment after one ends, nothing is answered. The cure is that nothing moves. */
-let heldUntil = 0;
-export const hold = () => { heldUntil = performance.now() + 400; };
-export const tooSoon = () => performance.now() < heldUntil;
-/** For a page that starts again: nothing waits, and nothing is told. */
 const without = <T,>(all: Record<string, T>, id: string) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
 
 /** One press of one ask. `job` resolves with why it was refused, or nothing. */
 export async function act(ask: Ask, name: string, working: string, done: string | null, job: () => Promise<string | void>, more: Pick<Work, "steps" | "stop"> = {}) {
-  if (tooSoon() || state.works[ask.id] || !state.asks.some((one) => one.id === ask.id)) return;
+  const at = here();
+  if (state.works[ask.id] || !state.asks.some((one) => one.id === ask.id)) return;
   const since = performance.now();
-  put((was) => ({ presses: was.presses + 1, works: { ...was.works, [ask.id]: { act: name, working, since, ...more } }, troubles: without(was.troubles, ask.id) }));
+  put((was) => ({ presses: was.presses + 1, works: { ...was.works, [ask.id]: { act: name, working, since, ends: done !== null, ...more } }, troubles: without(was.troubles, ask.id), stops: without(was.stops, ask.id) }));
   let why: string | void;
   try { why = await job(); } catch (error) { why = String(error); }
   // A sign that was shown stays at least a second (decided), whatever the answer.
   const shown = performance.now() - since - Number(switches.after);
   if (shown > 0 && shown < LEAST) await wait(LEAST - shown);
+  // Under a press that was refused or stopped stands the same act again: it takes no second press.
+  if (state.stops[ask.id]) { hold(at, "Not counted. Read what the branch has first"); return put((was) => ({ works: without(was.works, ask.id) })); }
   if (why) {
     const says = why;
+    hold(at, "Not counted. Read why first");
     return put((was) => ({ works: without(was.works, ask.id), troubles: { ...was.troubles, [ask.id]: says }, said: `${ask.short}: ${says.replaceAll("`", "")}` }));
   }
   put((was) => ({ works: without(was.works, ask.id) }));
-  if (done === null) hold(); else finish(ask.id, done);
+  if (done === null) hold(at); else finish(ask.id, done, "answered", at);
 }
-/** Its yes: read again, then sent. A Stop says only what is known. */
+/** Its yes: read again, then sent. A Stop reads what the forge has now, and only then is the same
+ *  act offered again. */
 export function yes(ask: Ask) {
   const { ms, steps, working, done } = ask.yes!;
   let stop = () => undefined as void;
   let stopped = false;
-  const halt = new Promise<void>((end) => { stop = () => { stopped = true; end(); }; });
-  const from = performance.now();
+  const halt = new Promise<void>((end) => { stop = () => { if (stopped) return; stopped = true; hold(here(), "Not counted. Read what the branch has first", 6000); end(); }; });
   return act(ask, "yes", working, done, async () => {
     await Promise.race([wait(ms), halt]);
-    if (stopped) return (performance.now() - from) / 1000 < SENDING[1][0] ? "Stopped before anything was sent." : "Stopped. Part of it may have been sent.";
+    if (stopped) return afterStop(ask);
     const moved = readAgain(ask);
     if (moved) return moved;
     if (!ask.refuses) return undefined;
@@ -150,6 +173,28 @@ export function yes(ask: Ask) {
     return ask.refuses;
   }, { steps, stop: steps && stop });
 }
+/** The branch a push goes to. */
+export const branchOf = (ask: Ask) => ask.q.split("`").at(-2) ?? "";
+const HAD = "7c2e91a";
+async function afterStop(ask: Ask) {
+  const s = (performance.now() - state.works[ask.id].since) / 1000;
+  const to = branchOf(ask);
+  const say = (one: Stopped) => put((was) => ({ stops: { ...was.stops, [ask.id]: one }, said: one.says.replaceAll("`", "") }));
+  say({ says: `Stopped. Reading what \`${to}\` has now…`, state: "reading" });
+  put((was) => ({ works: { ...was.works, [ask.id]: { act: "stop", working: "Stopping", since: performance.now() } } }));
+  await wait(1200);
+  if (switches.halt === "lost") return say({ says: `Stopped, but the forge does not answer. Push may have been sent, so it stays off.`, state: "unknown" });
+  if (s >= SENDING[2][0]) { finish(ask.id, `Sent before the Stop: \`${to}\` has your push now`); return undefined; }
+  return say({ says: `Stopped. Nothing was sent: \`${to}\` still has \`${HAD}\`.`, state: "known" });
+}
+/** After a Stop with no answer: asked once more, this time it answers. */
+export const askForge = (ask: Ask) => {
+  const to = branchOf(ask);
+  put((was) => ({ stops: { ...was.stops, [ask.id]: { says: `Reading what \`${to}\` has now…`, state: "reading" } } }));
+  void wait(1200).then(() => { hold(); put((was) => (was.stops[ask.id] ? { stops: { ...was.stops, [ask.id]: { says: `Nothing was sent: \`${to}\` still has \`${HAD}\`.`, state: "known" } } } : {})); });
+};
+/** Whether its yes is off until the forge was read. */
+export const unsure = (id: string) => { const one = state.stops[id]; return one !== undefined && one.state !== "known"; };
 export const no = (ask: Ask) => act(ask, "no", ask.no!.says, ask.no!.done, () => wait(60));
 
 /** What the forge says as a press reads it again: nothing when all is as it was shown. */
@@ -164,6 +209,7 @@ export function readAgain(ask: Ask): string | undefined {
     forge: { lines: lines + 1, moved: null }, opened: without(was.opened, ask.id),
     // Read before, and not as it is now.
     seen: { ...was.seen, [ask.id]: (was.seen[ask.id] ?? []).filter((one) => one !== CI_MOVED.path) },
+    fresh: { ...was.fresh, [ask.id]: { path: CI_MOVED.path, waits: true, lines: CI_MOVED.lines.filter((one) => !ask.files?.find((file) => file.path === CI_MOVED.path)?.lines.includes(one)) } },
     asks: was.asks.map((one) => (one.id === ask.id ? { ...one, files: one.files?.map((file) => (file.path === CI_MOVED.path ? CI_MOVED : file)) } : one)),
   }));
   return "The branch moved, and `ci.yml` has other lines now. Nothing was pushed. Read it again.";
@@ -181,7 +227,9 @@ export const openView = (ask: Ask, from: "asks" | "pane") => act(ask, "view", "R
 const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 export const opened = (id: string) => put((was) => ({ opened: { ...was.opened, [id]: { at: clock(), lines: was.forge.lines } } }));
 /** The CI files that nobody had in view yet. */
-export const unseen = (ask: Ask) => (ask.files ?? []).filter((one) => !(state.seen[ask.id] ?? []).includes(one.path));
+export const unseen = (ask: Ask) => (ask.files ?? []).filter((one) => !(state.seen[ask.id] ?? []).includes(one.path) || (state.fresh[ask.id]?.waits && state.fresh[ask.id].path === one.path));
+/** Whether its brief's end was never in view. */
+export const unread = (ask: Ask) => ask.brief !== undefined && !(state.seen[ask.id] ?? []).includes("brief");
 
 // ---- The signal --------------------------------------------------------------------------------
 let typedAt = 0;
@@ -233,19 +281,33 @@ export function add(ask: Ask) {
   }, 800);
 }
 /** Its end, said where it stood. */
-export function finish(id: string, says: string, how: Ended["how"] = "answered") {
+export function finish(id: string, says: string, how: Ended["how"] = "answered", at = here()) {
   const ask = state.asks.find((one) => one.id === id);
   if (!ask) return;
-  hold();
+  if (how === "answered") hold(at);
   const who = ask.chat === null ? "" : `, ${get().chats[ask.chat]?.name ?? ""}`;
   put((was) => ({
     asks: was.asks.filter((one) => one.id !== id), shows: was.shows?.ask === id ? null : was.shows,
-    ended: [...was.ended, { ask, says, how, at: Date.now() }].slice(-40), said: how === "over" ? `${ask.short}: its time ran out` : says + who,
-    drafts: without(was.drafts, id), troubles: without(was.troubles, id),
+    ended: [...was.ended, { ask, says, how, at: Date.now() }].slice(-40), said: how === "over" ? `${ask.short}: its time ran out` : says.replaceAll("`", "") + who,
+    drafts: without(was.drafts, id), troubles: without(was.troubles, id), stops: without(was.stops, id), works: without(was.works, id),
   }));
   marked(ask.chat);
 }
 export const drop = (id: string) => finish(id, "Answered");
+/** An answer that lasts, such as "Always allow": it stands at once, with a way to take it back. */
+export const lasting = (ask: Ask, says: string) => act(ask, "more", says, says, () => wait(90)).then(() => {
+  put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true } : one)) }));
+  const undo = {};
+  undoes.set(undo, () => takeBack(ask.id));
+  tellFoot(says, undo);
+});
+/** What the Undo of a pane's foot does, by what the window keeps for it. */
+export const undoes = new WeakMap<object, () => void>();
+export function takeBack(id: string) {
+  const says = "Taken back. It asks again next time";
+  put((was) => ({ ended: was.ended.map((one) => (one.ask.id === id ? { ...one, lasts: false, says } : one)), said: says }));
+  tellFoot(says);
+}
 export const dismiss = (id: string) => put((was) => ({ ended: was.ended.filter((one) => one.ask.id !== id) }));
 
 /** Nobody answered in time. An ask at work is being answered, so its time no longer runs. */
