@@ -2732,12 +2732,13 @@ fn a_look(
 ) {
     let machine = a_machine(config);
     let looked = a_machine(config);
-    let drains = async move {
+    // On a blocking thread, as a look's own work is.
+    let drains = tauri::async_runtime::spawn_blocking(move || {
         follow_and_drain(&looked, None, &|_| Ok(chats), &nothing_held, &lists_nothing)
-    };
+    });
     let mut kept = None;
     let clears = a_machine(config);
-    let (_, clearing) = tauri::async_runtime::block_on(async {
+    let (drained, clearing) = tauri::async_runtime::block_on(async {
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
             homes_cleared_after(
@@ -2751,6 +2752,7 @@ fn a_look(
         .await
     })
     .expect("a look does not wait for the clearing");
+    drained.expect("the drains were looked at");
     (kept, clearing)
 }
 
