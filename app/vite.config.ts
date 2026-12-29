@@ -43,6 +43,24 @@ function ownLicence(): Plugin {
 }
 
 /**
+ * **The privacy notice, as `virtual:purlis-privacy`** (#10707): `PRIVACY.md` at the repository's
+ * root, read here for the reason `ownLicence` is.
+ */
+function privacyNotice(): Plugin {
+  const id = "virtual:purlis-privacy";
+  const file = fileURLToPath(new URL("../PRIVACY.md", import.meta.url));
+  return {
+    name: "purlis-privacy-notice",
+    resolveId: (asked) => (asked === id ? `\0${id}` : undefined),
+    load(loading) {
+      if (loading !== `\0${id}`) return undefined;
+      this.addWatchFile(file);
+      return `export const PRIVACY = ${JSON.stringify(readFileSync(file, "utf8"))};\n`;
+    },
+  };
+}
+
+/**
  * **Every third-party crate and npm package the build ships, as `virtual:purlis-third-party`**
  * (#1784): generated from the locked dependency graph when `vite build` starts
  * (`tools/third-party-notices.mjs`), so the notices are the graph this build was made from and
@@ -129,6 +147,7 @@ export default defineConfig(async ({ command }) => ({
     familyStylesheets(),
     tailwind(),
     ownLicence(),
+    privacyNotice(),
     thirdPartyNotices(),
   ],
   // Each part's classes beside its attributes, and every rule keyed on them (#4351,
