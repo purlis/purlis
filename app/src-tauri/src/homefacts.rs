@@ -248,6 +248,7 @@ impl Said {
                 .collect(),
             project: (whole || self.project.as_ref() != Some(project)).then(|| project.clone()),
             accepted,
+            ..Telling::default()
         };
         (telling != Telling::default()).then_some(telling)
     }
