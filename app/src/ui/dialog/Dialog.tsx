@@ -69,6 +69,7 @@ import {
 import { Overlay, useOverlay } from "react-aria";
 import { createPortal } from "react-dom";
 import { LockOpen } from "lucide-react";
+import { DrawEdge } from "../../DrawEdge";
 import { useProjectShown } from "../../projectShown";
 import {
   Button,
@@ -964,7 +965,28 @@ function DialogFrame({
       testId={props["data-testid"]}
       busy={busy}
     >
-      <DialogRows props={props} names={names} reachableBody={raised} />
+      {/* **An error in what the dialog holds is held here** (#10944): the dialog stays up and says
+          so, with Close, and without its own main action, whose question is no longer on screen. */}
+      <DrawEdge
+        fallback={({ reason, again, landing }) => (
+          <DialogRows
+            names={names}
+            props={{
+              onClose: props.onClose,
+              title: "Dialog not drawn",
+              cancel: { children: "Close" },
+              main: { children: "Try again", onPress: again },
+              children: (
+                <div ref={landing} tabIndex={-1} className="ui-text-body">
+                  {`purlis could not draw this dialog${reason === "" ? "" : `: ${reason}`}.`}
+                </div>
+              ),
+            }}
+          />
+        )}
+      >
+        <DialogRows props={props} names={names} reachableBody={raised} />
+      </DrawEdge>
     </DialogModal>
   );
 }

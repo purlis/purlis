@@ -353,6 +353,23 @@ wide one. Everything the window draws is ordered inside `#root`, which is one st
 context, so no `z-index` in the window is over a dialog or a menu: those are portaled to the
 body and need no number.
 
+## An error in one part stays in that part (#10944)
+
+A part of the window that cannot be drawn says so in its own place, and what is beside it stays:
+`PartEdge` (`app/src/PartEdge.tsx`), a `Notice` with Try again and, in a pane, Close pane. It adds
+no look and no family. The table of the edges, and what each protects, is that file's own comment.
+
+- **A new kind of pane or side view is inside an edge already**: `LayoutPanes` and `RegionFrame`
+  draw them all. `app/src/edges.guard.test.tsx` fails on one drawn anywhere else.
+- **A dialog goes in `DialogsInFront` (a project's) or `DialogEdges` (the window's)**. One whose way
+  out is not its `onCancel` or `onClose` gets a `DialogEdge` that names it, so an answer something
+  waits on is still given.
+- **Add no edge for a smaller part.** Each is a place that can be missing while the rest looks
+  whole, so a part gets one only where it can be done without.
+- **An edge hears drawing and effects only.** An error in an event handler or a timer, and a
+  promise nobody handled, take nothing down: `windowErrors.ts` hears them on the window, and an
+  edge's own error too, and hands each to the core once.
+
 ## Tables, list rows and tree rows share one style each (DS-3)
 
 Before #1835 the window drew **4 tables and 8 kinds of list row**, each with its own padding,

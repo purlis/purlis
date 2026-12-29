@@ -61,6 +61,7 @@ import { IconButton } from "./ui/button/Button";
 import { PanelTitle, panelRoot, resizablePanelRoot } from "./ui/panel/Panel";
 import { ActivityBarFrame } from "./ui/activity/ActivityItem";
 import { Measured } from "./slowLog";
+import { PartEdge } from "./PartEdge";
 
 /**
  * **The window, drawn from the arrangement** (ADR 0038, and `regions.ts` for why the
@@ -694,7 +695,12 @@ function ViewHost({
   return createPortal(
     <HeadActions.Provider value={actions}>
       {/* What the view costs to draw, by its name, for a stall to name (`slowLog.ts`, H9). */}
-      <Measured id={view}>{children}</Measured>
+      <Measured id={view}>
+        {/* Every view is drawn here, so every one is held at its own edge (#10944). */}
+        <PartEdge what="this view" cause={`view:${view}`}>
+          {children}
+        </PartEdge>
+      </Measured>
     </HeadActions.Provider>,
     host,
   );

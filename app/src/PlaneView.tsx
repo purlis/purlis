@@ -41,13 +41,8 @@ import { MAIN, thisWindow } from "./windows";
 import { clearedHere, keptOutside, letGoHere } from "./notesClearedEverywhere";
 import { frontTabIs, useMarkedOnChange } from "./slowLog";
 import { createPortal } from "react-dom";
-import {
-  AsLastShown,
-  InTheWindow,
-  OnlyInFront,
-  ProjectShownProvider,
-  useProjectHost,
-} from "./projectShown";
+import { AsLastShown, InTheWindow, ProjectShownProvider, useProjectHost } from "./projectShown";
+import { DialogEdge, DialogsInFront } from "./PartEdge";
 import {
   commands,
   PROJECT_READY,
@@ -774,13 +769,7 @@ import {
   type StartNotes,
   withNote,
 } from "./ChatNotices";
-import {
-  type EndedChat,
-  LayoutPanes,
-  type PaneFace,
-  type TasksOn,
-  type UsingOn,
-} from "./LayoutPanes";
+import { type EndedChat, TabPanes, type PaneFace, type TasksOn, type UsingOn } from "./LayoutPanes";
 import { drawnOf } from "./paneFold";
 import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
@@ -13201,7 +13190,7 @@ export const PlaneView = memo(function PlaneView({
                           <TaskEndContext.Provider value={taskEndHand}>
                             <OfferOpeningContext.Provider value={offerOpening}>
                               <QuizPlaces.Provider value={quizPlaces}>
-                                <LayoutPanes
+                                <TabPanes
                                   plane={plane}
                                   restoring={restoringChats}
                                   withoutAScreen={withoutAScreen}
@@ -13345,7 +13334,7 @@ export const PlaneView = memo(function PlaneView({
           drawn over the whole window, wherever the project that opened it is. One left open in
           a project that is no longer in front is put away with it and is there again when the
           project is. */}
-              <OnlyInFront>
+              <DialogsInFront>
                 {makingWorkspace && (
                   <NewWorkspace
                     plane={plane}
@@ -13645,10 +13634,17 @@ export const PlaneView = memo(function PlaneView({
 
                 {/* The one question a close asks about a view's unsaved work (#3929). */}
                 {unsavedAsk && (
-                  <UnsavedWorkQuestion
-                    asked={unsavedAsk}
-                    onAnswered={() => askUnsaved(undefined)}
-                  />
+                  <DialogEdge
+                    onClose={() => {
+                      askUnsaved(undefined);
+                      unsavedAsk.kept?.();
+                    }}
+                  >
+                    <UnsavedWorkQuestion
+                      asked={unsavedAsk}
+                      onAnswered={() => askUnsaved(undefined)}
+                    />
+                  </DialogEdge>
                 )}
 
                 {removing && (
@@ -13857,14 +13853,18 @@ export const PlaneView = memo(function PlaneView({
                 )}
 
                 {keptOnClose.length > 0 && (
-                  <KeepAsk
+                  <DialogEdge
                     key={`${keptOnClose[0].folder} ${keptOnClose.length}`}
-                    plane={plane}
-                    folder={keptOnClose[0].folder}
-                    workspace={keptOnClose[0].workspace}
-                    keptTo={keptOnClose[0].keptTo}
-                    onDone={() => setKeptOnClose((was) => was.slice(1))}
-                  />
+                    onClose={() => setKeptOnClose((was) => was.slice(1))}
+                  >
+                    <KeepAsk
+                      plane={plane}
+                      folder={keptOnClose[0].folder}
+                      workspace={keptOnClose[0].workspace}
+                      keptTo={keptOnClose[0].keptTo}
+                      onDone={() => setKeptOnClose((was) => was.slice(1))}
+                    />
+                  </DialogEdge>
                 )}
 
                 {picking && (
@@ -13998,7 +13998,7 @@ export const PlaneView = memo(function PlaneView({
                     }}
                   />
                 )}
-              </OnlyInFront>
+              </DialogsInFront>
               {/* While a pane is dragged or placed (#4763, #4764): where it would land and what
                 it would do, drawn over everything at fixed places, placement mode's targets,
                 and what a reader is told. At the window's root, never inside a section that

@@ -8,6 +8,7 @@ import { askToOpenChatLog, BlockedMarkers, type BlockedMarkersHeld } from "../bl
 import { ReadOnlyMendable, ReadOnlySaid, useReadOnly } from "../ReadOnlyLine";
 import { inAChat, inAnEditor, SETTINGS_COVER } from "../keys/contexts";
 import { handSaid, type Hand } from "../NeedsYou";
+import { PartEdge } from "../PartEdge";
 import { Button } from "../ui/button/Button";
 import { Select } from "../ui/select/Select";
 import type { Level } from "./groups";
@@ -218,14 +219,17 @@ export function SettingsCover({
               {/* A pool's sign-in outlives its page, until Settings is left (#10005). */}
               <SignInsHeld plane={plane}>
                 <ForTheTarget plane={plane}>
-                  <SettingsTab
-                    key={editing}
-                    plane={plane}
-                    workspace={workspace}
-                    level={level}
-                    onLevelChange={onLevelChange}
-                    projectName={projectName}
-                  />
+                  {/* Its head, with Done, is outside the edge, so there is a way back (#10944). */}
+                  <PartEdge what="Settings" cause="settings" resetOn={editing}>
+                    <SettingsTab
+                      key={editing}
+                      plane={plane}
+                      workspace={workspace}
+                      level={level}
+                      onLevelChange={onLevelChange}
+                      projectName={projectName}
+                    />
+                  </PartEdge>
                 </ForTheTarget>
               </SignInsHeld>
             </StepBackHeld.Provider>

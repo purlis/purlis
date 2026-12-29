@@ -7,6 +7,7 @@ import App from "./App";
 import { menuRowKey } from "./keys/registry";
 import { MenuShortcuts } from "./ui/menu/Menu";
 import { attach } from "./bench";
+import { LastPage } from "./PartEdge";
 import { listenForLayoutChanges, settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
@@ -119,7 +120,10 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
     <MenuShortcuts.Provider value={menuRowKey}>
-      <App />
+      {/* What nothing nearer could hold leaves a page to act on, never an empty window (#10944). */}
+      <LastPage>
+        <App />
+      </LastPage>
     </MenuShortcuts.Provider>
   </React.StrictMode>,
 );

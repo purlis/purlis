@@ -63,6 +63,7 @@ import { EVEN, shareOf, WHOLE } from "./laidOut";
 import { floorAlong, type Size } from "./paneDrop";
 import { drawnOf, offerInRoom, type Drawn, type Folded } from "./paneFold";
 import { PaneRail, type RailPane } from "./PaneRail";
+import { PartEdge } from "./PartEdge";
 import { dropPane, GRIP, PaneGrip } from "./paneDrag";
 import { paneNamesOf } from "./panePlaces";
 import { type Crumbs } from "./tabChats";
@@ -1249,8 +1250,101 @@ function railOf(
     }));
 }
 
-/** A tab's layout, as panes with a handle between each split. */
-export function LayoutPanes({
+/**
+ * **What a pane shows, by name**: a pane that fell is drawn again when this changes, so it never
+ * stays fallen over a chat or a view that has since taken its place.
+ */
+function shownIn(tab: number, pane: number, content: Content): string {
+  const what =
+    content.kind === "session"
+      ? content.session
+      : content.kind === "view"
+        ? JSON.stringify(content.view)
+        : content.workspace;
+  return `${tab}/${pane}/${content.kind}/${what}`;
+}
+
+/** A tab's panes and how they are split, by name. Not the shares, which a drag changes many
+ *  times a second. */
+function treeOf(layout: Layout): string {
+  return layout.kind === "pane"
+    ? String(layout.pane)
+    : `${layout.direction}(${layout.children.map(treeOf).join(" ")})`;
+}
+
+/**
+ * **The panes of the tab in front, held at the tab's own edge** (#10944): an error in the split
+ * around the panes (#10932), or in a pane as it goes, which React hands past that pane's own edge.
+ * It draws the tab again once for each way its panes are laid out, and says so if that fails too.
+ */
+export function TabPanes(props: ComponentProps<typeof LayoutPanes>) {
+  return (
+    <PartEdge
+      what="this tab"
+      cause="tab"
+      more="Nothing in it was stopped."
+      redraws
+      resetOn={`${props.tab}/${treeOf(props.layout)}`}
+    >
+      <LayoutPanes {...props} />
+    </PartEdge>
+  );
+}
+
+/**
+ * A tab's layout, as panes with a handle between each split.
+ *
+ * **Every pane is held at its own edge** (#10944): this is the one way to draw one, whatever it
+ * shows and wherever it is in the tab, so an error in it takes that pane and no other. Fallen, it
+ * keeps its place: a click focuses it, a drop lands on it, and it closes as it would have. Its
+ * chat's program is the session host's and its terminal is kept (`keptTerminals.ts`), so Try
+ * again brings it back with what it printed.
+ */
+export function LayoutPanes(props: ComponentProps<typeof PanesDrawn>) {
+  const { layout, tab, focused, onFocus, closeOf, onPaneDoes, alone = false } = props;
+  if (layout.kind !== "pane") return <PanesDrawn {...props} />;
+  const { pane, content } = layout;
+  const close = alone ? undefined : closeOf(pane);
+  return (
+    <PartEdge
+      what="this pane"
+      cause={`pane:${pane}`}
+      more={
+        content.kind === "session"
+          ? "Nothing in it was stopped: Try again brings it back with what it printed."
+          : undefined
+      }
+      way={
+        close?.available === true
+          ? { label: "Close pane", onPress: () => onPaneDoes(pane, close) }
+          : undefined
+      }
+      resetOn={shownIn(tab, pane, content)}
+      takesKeyboard={pane === focused}
+      frame={(said) => (
+        <div
+          className="pane-frame pane-viewed"
+          data-focused={pane === focused || undefined}
+          onPointerDown={() => onFocus(pane)}
+          {...dropPane(tab, pane)}
+        >
+          <div
+            className={pane === focused ? "pane view focused" : "pane view"}
+            onFocus={() => onFocus(pane)}
+          >
+            {said}
+          </div>
+        </div>
+      )}
+    >
+      <PanesDrawn {...props} />
+    </PartEdge>
+  );
+}
+
+/** The layout itself: one pane, or a split and what is on each side of it. Drawn only by
+ *  {@link LayoutPanes}, which gives each pane its edge. */
+function PanesDrawn({
   plane,
   restoring = NONE_RESTORING,
   withoutAScreen = NONE_RESTORING,
