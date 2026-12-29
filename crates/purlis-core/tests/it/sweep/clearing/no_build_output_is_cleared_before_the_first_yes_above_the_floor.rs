@@ -16,7 +16,11 @@ const GB: u64 = 1_000_000_000;
 fn no_build_output_is_cleared_before_the_first_yes_above_the_floor() {
     purlis_core::unsteered!();
     let at = |free: u64| Pressure::next(free * GB, 400 * GB, &Pressure::Off, &Limits::default());
-    for because in [ClearedBecause::ReachedBase, ClearedBecause::Pressure] {
+    for because in [
+        ClearedBecause::ReachedBase,
+        ClearedBecause::Pressure,
+        ClearedBecause::ChatEnded,
+    ] {
         assert!(!may_clear(None, &at(300), because), "{because:?}, roomy");
         assert!(!may_clear(None, &at(16), because), "{because:?}, low");
         assert!(may_clear(None, &at(14), because), "{because:?}, the floor");

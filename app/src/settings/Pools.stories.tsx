@@ -23,6 +23,8 @@ import type {
   ClusterPoolRow,
   NativeHostRow,
   PoolChange,
+  PoolLimitRow,
+  PoolLimitsPage,
   PoolLink,
   PoolProfileRow,
   PoolRemoval,
@@ -103,6 +105,8 @@ type Kept = {
   removal?: PoolRemoval;
   /** A new pool's setup, once Add a pool… starts it. */
   setup?: PoolSetupShown;
+  /** Every pool's limits and code settings, where a story draws them. */
+  limits?: PoolLimitsPage;
   /** What the runner of the pool so named answers, where it is not what the others do. */
   of?: Record<string, { link?: PoolLink; version?: PoolVersion; profiles?: PoolProfileRow[] }>;
 };
@@ -119,6 +123,7 @@ function theCore({
   profiles = SIGNED_IN,
   removal = { state: "removed", left: null },
   setup,
+  limits,
   of = {},
 }: Kept) {
   let kept = pools;
@@ -126,6 +131,7 @@ function theCore({
     (cmd, args) => {
       if (cmd === "remove_docker_pool") return removal;
       if (cmd === "pool_setup") return setup;
+      if (cmd === "pool_limits" && limits !== undefined) return limits;
       if (cmd === "pool_setup_add") return { left: null, unpicked: null };
       if (cmd === "pool_connection")
         return {
@@ -609,6 +615,118 @@ export const ChangingAMachineWithoutDocker: Story = {
     await expect(within(detail).getByText(/It has to be the same machine/)).toBeVisible();
     await tabInto(() => address);
     expectFocusInSight();
+  },
+};
+
+const a_limit = (
+  key: string,
+  plain: string,
+  unit: string,
+  by: number,
+  over: Partial<PoolLimitRow> = {},
+): PoolLimitRow => ({
+  key,
+  plain,
+  unit,
+  default: by,
+  default_said: `${by} ${unit}`,
+  set: null,
+  applies: null,
+  refused: null,
+  highest_said: null,
+  default_by_team: false,
+  suggested: null,
+  suggested_said: null,
+  ...over,
+});
+
+/** A native host's limits as the core hands them: the groups any pool has, and no runner's shape,
+ *  since purlis makes no runner there. */
+const BOX_LIMITS: PoolLimitsPage = {
+  groups: [
+    {
+      label: "Code",
+      help: "What purlis sends to the runner.",
+      applies: "Applies from the next attempt.",
+      code_file: null,
+      settings: [
+        {
+          key: "codeTries",
+          plain: "Most tries of a code send",
+          help: "How many times purlis sends a chat's code to this pool's runner before it gives up, when the link drops during a send.",
+          value: "3",
+          value_said: "3",
+          default_said: "3",
+          choices: ["1", "2", "3", "4", "5"],
+          choices_said: ["1", "2", "3", "4", "5"],
+          origin: "default",
+        },
+        {
+          key: "codeSource",
+          plain: "Where history comes from",
+          help: "Where this pool's runner gets a repository's history.",
+          value: "link",
+          value_said: "Always over the link",
+          default_said: "Always over the link",
+          choices: ["auto", "link"],
+          choices_said: ["From the forge when it's faster", "Always over the link"],
+          origin: "default",
+        },
+      ],
+      limits: [
+        a_limit("codeSize", "Largest code sent to a runner", "MiB", 2048, { set: 2944 }),
+        a_limit("codeSendTime", "Longest code send", "minutes", 10),
+      ],
+    },
+    {
+      label: "Sign-in",
+      help: "Profiles going to the runner and signing in there.",
+      applies: "Applies from the next attempt.",
+      code_file: null,
+      settings: [],
+      limits: [
+        a_limit("profileSize", "Most a profile may send: size", "MiB", 128),
+        a_limit("profileFiles", "Most a profile may send: files", "files", 8192),
+        a_limit("signInWait", "Longest wait for a sign-in", "minutes", 15),
+      ],
+    },
+  ],
+  advanced: [
+    a_limit("answerWait", "Longest wait for a runner's answer", "seconds", 30, {
+      applies: "Applies from the next attempt.",
+    }),
+  ],
+  waiting: [],
+};
+
+/** **Such a machine's limits** (#10847): the same Code group a Docker pool has, where an error
+ *  that names Largest code sent to a runner sends the person, and nothing that shapes a runner. */
+export const TheLimitsOfAMachineWithoutDocker: Story = {
+  args: { plane: "p" },
+  parameters: { kept: { native: [BOX], limits: BOX_LIMITS } satisfies Kept },
+  play: async ({ canvas, userEvent }) => {
+    const { detail } = await thePool(canvas, "box");
+    await openTab(detail, /^Settings/);
+    const limits = await within(detail).findByRole("button", { name: /^Limits of pool box/ });
+    await tabInto(() => limits);
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    const code = await within(detail).findByRole("region", { name: "Code" });
+    await expect(within(code).getByText("Where history comes from")).toBeVisible();
+    const size = within(code).getByRole("textbox", { name: "Largest code sent to a runner MiB" });
+    await expect(size).toHaveValue("2944");
+    await expect(within(detail).queryByRole("region", { name: "Runner" })).toBeNull();
+    // The browser's own focus, as the Docker pool's stories give this box: it starts below the
+    // fold, and WebKit left it there after user-event's Tab, which also resets the selection.
+    size.focus();
+    await untilFocused(() => size, "the largest code's box");
+    await untilFocusInSight("Largest code sent to a runner");
+    await userEvent.tab();
+    await untilFocused(
+      () => within(code).getByRole("button", { name: /^Reset to 2048 MiB: Largest code sent/ }),
+      "Tab goes on to its Reset",
+    );
+    await untilFocusInSight("its Reset");
   },
 };
 

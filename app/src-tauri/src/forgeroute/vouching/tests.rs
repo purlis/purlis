@@ -29,6 +29,8 @@ use super::super::{
 use super::*;
 use crate::forgeroute::tests::logged;
 
+mod at_the_merge;
+
 const STEWARD: &str = "01K6R00T00000000000000000A";
 const TASK: &str = "01K6R00T00000000000000000B";
 const OTHER_TASK: &str = "01K6R00T00000000000000000C";
@@ -649,7 +651,15 @@ fn a_vouch_whose_comment_cannot_be_posted_is_not_recorded() {
     };
     let mut world = World::with_a_task(vec![]);
     let in_the_project = format!("See {}/notes", world.project.display());
-    for summary in ["one\ntwo", "/merge", "lgtm", in_the_project.as_str()] {
+    for summary in [
+        "one\ntwo",
+        "/merge",
+        "/label ~bug",
+        "lgtm",
+        "lgtm.",
+        in_the_project.as_str(),
+        "See /opt/x",
+    ] {
         let why = world
             .vouched(STEWARD, &head, Verdict::Ready, summary)
             .expect_err("it can't be posted");
@@ -658,15 +668,18 @@ fn a_vouch_whose_comment_cannot_be_posted_is_not_recorded() {
             "{why}"
         );
     }
-    world.open[0].label = Some("one\ntwo".to_owned());
-    let why = world
-        .vouched(STEWARD, &head, Verdict::Ready, "Read it through.")
-        .expect_err("its title can't be posted");
-    assert!(
-        why.starts_with("Nothing was recorded: this chat's title has a line break."),
-        "{why}"
-    );
     assert_eq!(world.vouches(), []);
+    // Its own title is the person's to mend, so it is left out and the vouch stands.
+    world.open[0].label = Some("one\ntwo".to_owned());
+    let said = world
+        .vouched(STEWARD, &head, Verdict::Ready, "Read it through.")
+        .expect("it may vouch")
+        .comment;
+    assert!(
+        said.starts_with(&format!("purlis: the chat `{STEWARD}` said ")),
+        "{said}"
+    );
+    assert_eq!(world.vouches().len(), 1);
 }
 
 // ---- what the vouches come to at a merge (#10655) ----
@@ -692,25 +705,25 @@ fn head_at(sha: &str) -> HeadToMerge<'_> {
 }
 
 impl World {
-    /// The project's record of open chats, as the app writes it, says what is open now.
-    fn written(&self) {
+    /// The project's record of open chats, as the app writes it behind the window, names `chats`.
+    fn on_disk(&self, chats: Vec<Chat>) {
         let record = reopen::Record {
-            chats: self.open.clone(),
+            chats,
             dealt: 40,
             ..Default::default()
         };
         reopen::write(&self.project, &record).expect("the record of open chats");
     }
 
-    /// What the vouches come to at a merge of `head` the steward sends now.
+    /// What the vouches come to at a merge of `head` the steward sends now, with the chats the
+    /// window has open.
     fn at_a_merge_of(&self, head: &HeadToMerge<'_>) -> Vouched {
         ConfirmedRecorded::new(self.config.path().to_owned())
-            .standing(&self.project, STEWARD, head)
+            .standing(&self.project, STEWARD, head, &self.open)
             .vouched
     }
 
     fn at_the_merge(&self) -> Vouched {
-        self.written();
         self.at_a_merge_of(&head_at(&head_sha()))
     }
 
@@ -733,14 +746,19 @@ fn a_ready_vouch_from_above_or_from_another_lineage_stands_at_the_merge_of_that_
         assert_eq!(world.at_the_merge(), ready(chat));
 
         let (sha, elsewhere) = (head_sha(), "cd".repeat(20));
-        for (what, head) in [
-            ("another commit", head_at(&elsewhere)),
+        for (what, head, comes_to) in [
+            (
+                "another commit",
+                head_at(&elsewhere),
+                Vouched::EarlierHead(sha.clone()),
+            ),
             (
                 "another request",
                 HeadToMerge {
                     request: Some(REQUEST + 1),
                     ..head_at(&sha)
                 },
+                Vouched::Nobody,
             ),
             (
                 "a base changed since",
@@ -748,6 +766,7 @@ fn a_ready_vouch_from_above_or_from_another_lineage_stands_at_the_merge_of_that_
                     base_ref: Some("release"),
                     ..head_at(&sha)
                 },
+                Vouched::BaseChanged,
             ),
             (
                 "a base not read",
@@ -755,9 +774,10 @@ fn a_ready_vouch_from_above_or_from_another_lineage_stands_at_the_merge_of_that_
                     base_ref: None,
                     ..head_at(&sha)
                 },
+                Vouched::Nobody,
             ),
         ] {
-            assert_eq!(world.at_a_merge_of(&head), Vouched::Nobody, "{what}");
+            assert_eq!(world.at_a_merge_of(&head), comes_to, "{what}");
         }
     }
 }
@@ -768,6 +788,7 @@ fn a_line_with_no_project_or_no_repo_vouches_for_nothing_at_the_merge() {
     world.said(STEWARD, Verdict::Ready);
     let path = requestvouch::file_in(world.config.path());
     let whole = std::fs::read_to_string(&path).expect("the record");
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "as it was recorded");
     let project = format!("\"project_id\":\"{}\",", world.project_id());
     for key in [project, format!("\"repo_id\":{REPO_ID},")] {
         let without = whole.replace(&key, "");
@@ -808,23 +829,32 @@ fn a_not_ready_stands_once_its_chat_has_closed_whatever_another_said_before_or_a
     }
 }
 
+/// R-144: every chat in the window's list is open, whichever of its three states it is in, and
+/// the record on disk, which is written behind the window, says nothing.
 #[test]
-fn a_record_of_open_chats_that_is_not_there_or_does_not_read_counts_no_ready() {
-    let world = World::with_a_task(vec![mine(ANOTHER)]);
+fn a_ready_counts_by_the_chats_the_window_has_open_whatever_the_record_on_disk_says() {
+    let mut world = World::with_a_task(vec![mine(ANOTHER)]);
     world.said(STEWARD, Verdict::Ready);
-    let (sha, path) = (head_sha(), reopen::path(&world.project));
-    assert!(!path.exists());
-    assert_eq!(world.at_a_merge_of(&head_at(&sha)), Vouched::Nobody, "none");
-    assert_eq!(world.at_the_merge(), ready(STEWARD));
-    std::fs::write(&path, "{\"version\":").expect("cut short");
-    assert_eq!(
-        world.at_a_merge_of(&head_at(&sha)),
-        Vouched::Nobody,
-        "garbled"
-    );
+    world.on_disk(Vec::new());
+    world.open[0].pid = Some(1);
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "running");
+    world.open[0].hibernated = Some(Hibernation {
+        by: reopen::HibernatedBy::Idle,
+        at: 1,
+    });
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "hibernated");
+    world.open[0].hibernated = None;
+    world.open[0].pid = None;
+    assert_eq!(world.at_the_merge(), ready(STEWARD), "waiting to start");
+
+    world.on_disk(world.open.clone());
+    let open = std::mem::take(&mut world.open);
+    assert_eq!(world.at_the_merge(), Vouched::Nobody, "open on disk alone");
+    world.open = open;
     world.said(ANOTHER, Verdict::NotReady);
+    world.open.clear();
     assert_eq!(
-        world.at_a_merge_of(&head_at(&sha)),
+        world.at_the_merge(),
         not_ready(ANOTHER),
         "a not ready needs no open chat"
     );
@@ -904,7 +934,8 @@ fn a_copied_projects_chat_never_vouches_for_the_head_its_original_pushed() {
         earlier: vec![9],
         ..mine(STEWARD)
     });
-    world.written();
+    // By which the copy is told from the project itself moved.
+    world.on_disk(world.open.clone());
 
     let mut copy = World::new(Vec::new());
     std::fs::write(copy.project.join("charter.toml"), toml).expect("its stored id");
@@ -927,7 +958,10 @@ fn a_copied_projects_chat_never_vouches_for_the_head_its_original_pushed() {
     assert_ne!(copied, STEWARD);
 
     // As a chat that hands its vouch to the app itself would have it recorded.
-    let refused = copy.says(&copied, Verdict::Ready);
+    let why = copy
+        .says(&copied, Verdict::Ready)
+        .expect_err("the copy of the chat that pushed the head");
+    assert!(why.contains("purlis can't tell which lineage"), "{why}");
     let sha = head_sha();
     let line = Vouch {
         project_id: copy.project_id(),
@@ -949,9 +983,6 @@ fn a_copied_projects_chat_never_vouches_for_the_head_its_original_pushed() {
     world.open.push(mine(ANOTHER));
     world.said(ANOTHER, Verdict::Ready);
     assert_eq!(world.at_the_merge(), ready(ANOTHER));
-
-    let why = refused.expect_err("the copy of the chat that pushed the head");
-    assert!(why.contains("purlis can't tell which lineage"), "{why}");
 }
 
 // ---- on a chat's own route: which repo, which commit, and as whom ----
@@ -1381,6 +1412,22 @@ fn a_head_the_forge_did_not_say_whole_records_nothing_and_says_to_vouch_again() 
         let routed = Routed::with(says);
         routed.refuses(3, REPO, &head_sha(), "Nothing was recorded. Vouch again.");
     }
+}
+
+/// Vouching again would say the same, so the chat is told what is missing.
+#[test]
+fn a_head_the_forge_names_no_base_for_is_refused_as_that() {
+    let routed = Routed::with(Says {
+        at: Some((head_sha(), String::new())),
+        ..Says::at_the_head()
+    });
+    routed.refuses(
+        3,
+        REPO,
+        &head_sha(),
+        "Nothing was recorded: the forge names no branch request 12 merges into, so no chat can \
+         vouch for it. The person can look at it on the forge.",
+    );
 }
 
 #[test]

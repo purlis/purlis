@@ -94,7 +94,7 @@ function machine({
 /** What the plane does for the tab, with no run started this launch. */
 const DOES: FirstTaskDoes = {
   start: () => Promise.resolve("not in this test"),
-  showDiff: () => {},
+  showDiff: () => Promise.resolve(),
   runs: {},
 };
 
@@ -262,7 +262,7 @@ describe("the First task tab after a relaunch (#945)", () => {
       <FirstTaskTab
         plane={PLANE}
         clone={CLONE}
-        does={{ ...DOES, showDiff: (run) => shown.push(run) }}
+        does={{ ...DOES, showDiff: async (run) => void shown.push(run) }}
       />,
     );
 

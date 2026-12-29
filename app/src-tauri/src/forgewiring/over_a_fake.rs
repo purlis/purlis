@@ -127,10 +127,8 @@ impl HeldSinks for OverAFake {
     }
 
     fn floors(&self, project: &Path, chat: &str, chain: Option<&str>) -> ChatFloors {
-        match self.planes().and_then(|planes| planes.held_at(project)) {
-            Some(held) => held.chats().route_floors(chat, chain),
-            None => ChatFloors::fixed(chain),
-        }
+        let held = self.planes().and_then(|planes| planes.held_at(project));
+        super::floors_in(held, chat, chain)
     }
 
     fn merge_waits(
@@ -158,5 +156,9 @@ impl HeldSinks for OverAFake {
             parent: self.folders.quarantines.clone(),
             cache_parent: Some(self.folders.caches.clone()),
         }))
+    }
+
+    fn open_chats(&self, project: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        super::open_chats_in(&*self.planes()?, project)
     }
 }

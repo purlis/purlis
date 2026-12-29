@@ -487,7 +487,7 @@ fn may_lack_a_base(refused: &NotSent) -> bool {
 /// kept or a successor runner, and on which kind of pool. Never the pool's or the runner's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Bound {
-    /// `docker` (this machine's), `remote-docker`, `cluster`; `none` on a link to no pool, and
+    /// `docker` (this machine's), `remote-docker`, `cluster`, `ssh-host`; `none` on a link to no pool, and
     /// `unknown` where the pool is not found among those this machine keeps.
     pub(crate) pool: &'static str,
     /// `fresh` (a chat's own), `successor` (made after an update beside the runner it replaces,

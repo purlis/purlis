@@ -151,6 +151,7 @@ function core(rows: FinishedTask[], open: OpenChat[] = [STEWARD], refuses?: stri
       if (cmd === "finished_tasks")
         return unanswered === undefined ? listed : unanswered.then(() => listed);
       if (cmd === "clear_finished_tasks") {
+        if (refuses !== undefined) throw refuses;
         const ids = a.ids as string[];
         const before = listed.length;
         listed = listed.filter((row) => !ids.includes(row.id));
@@ -460,6 +461,18 @@ describe("a chat's finished tasks", () => {
     const group = await theirs();
     expect(heard(theRow(group, "probe"))).toContain("failed");
     expect(names()).toEqual(["steward 4", "steward 12"]);
+  });
+
+  it("says on the row why Clear finished was refused, and the rows stay (#10931)", async () => {
+    const why = "purlis could not clear them: the project's record is locked.";
+    core([...FIVE_DONE, FAILED], [STEWARD], why);
+    render(<App />);
+    const group = await theirs();
+
+    await userEvent.click(within(group).getByRole("button", { name: "Clear finished" }));
+
+    expect(await within(group).findByRole("alert")).toHaveTextContent(why);
+    expect(foldRows(group)).toHaveLength(1);
   });
 
   it("clears the finished rows and nothing else: the failure stays, and no chat is touched", async () => {

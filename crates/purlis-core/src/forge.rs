@@ -65,6 +65,7 @@ pub mod http;
 mod itemlist;
 pub mod lock;
 pub mod loopback;
+pub mod mergeending;
 pub mod mergestance;
 #[cfg(unix)]
 pub mod mintport;

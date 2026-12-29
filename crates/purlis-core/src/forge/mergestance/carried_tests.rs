@@ -81,9 +81,9 @@ fn a_carried_merge_has_its_line_in_the_chats_log_before_it_is_sent_under_log_and
         let expected = serde_json::json!({
             "at": line["at"], "rule": RULE_MERGE_HOLD, "family": "guards.merge",
             "chat": "chat-1", "host": "github.com/acme/app",
-            "request": 7, "head": "1".repeat(40),
+            "request": 7, "head": "1".repeat(40), "voucher": "01JB0000000000000000000009",
         });
-        // Nobody vouched and nothing has come of it yet, so neither is said.
+        // Nothing has come of it yet, so no ending is said.
         assert_eq!(lines[0], expected, "{mode}");
         // It is counted under Would have blocked, once.
         assert_eq!(enforcement::read_log(root.path(), "chat-1").len(), 1);
@@ -135,6 +135,103 @@ fn a_merge_whose_log_has_no_room_for_its_line_and_its_ending_is_held() {
     }
 }
 
+/// #10662: the room for a merge's ending is kept from every other line, before a restart of the app
+/// and after it.
+#[test]
+fn no_other_line_takes_the_room_of_an_ending_that_has_not_come() {
+    use crate::enforcement::MOST_LINES;
+    let (root, _home) = accepted("log");
+    a_log_of(root.path(), MOST_LINES - 3);
+    let (out, _) = merged(root.path());
+    assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
+    let other = |root: &Path| {
+        enforcement::write_line(root, "chat-1", Family::Asks, "host-ask", None);
+        on_disk(root).lines().count()
+    };
+    assert_eq!(other(root.path()), MOST_LINES - 1, "there is room for one");
+    assert_eq!(
+        other(root.path()),
+        MOST_LINES - 1,
+        "the last is the ending's"
+    );
+    // A copy is a log this run of the app has not counted.
+    let (again, _home) = accepted("log");
+    let copy = enforcement::log_file(again.path(), "chat-1").expect("a log file");
+    std::fs::create_dir_all(copy.parent().expect("its folder")).expect("its folder");
+    std::fs::write(&copy, on_disk(root.path())).expect("the log");
+    assert_eq!(other(again.path()), MOST_LINES - 1);
+    // Nor does another merge, whose line and ending need two.
+    assert!(held(again.path()).contains("enforcement log is full"));
+}
+
+/// A teller that can tell of a merge or not, and keeps what it told or not.
+struct Tells {
+    can: bool,
+    keeps: bool,
+    told: std::sync::Mutex<Vec<(String, Option<String>, MergeEnding)>>,
+}
+
+impl MergeTeller for Tells {
+    fn can_tell(&self) -> bool {
+        self.can
+    }
+
+    fn tell(
+        &self,
+        chat: &str,
+        _: &CarriedMerge<'_>,
+        pushed_by: Option<&str>,
+        ending: &MergeEnding,
+    ) -> bool {
+        self.told.lock().unwrap().push((
+            chat.to_owned(),
+            pushed_by.map(str::to_owned),
+            ending.clone(),
+        ));
+        self.keeps
+    }
+}
+
+/// #10662: no merge goes without the person where they could not be told of it, and one they were
+/// not told of keeps its line open.
+#[test]
+fn a_merge_the_person_cannot_be_told_of_is_held_and_one_not_told_keeps_its_line_open() {
+    enforcement::set_in_the_app_for_this_test(true);
+    let merging = Merging::Carried {
+        request: 7,
+        head: "1".repeat(40),
+        voucher: "01JB0000000000000000000009".to_owned(),
+        pushed_by: Some("task".to_owned()),
+    };
+    for (can, keeps, lines) in [(false, true, 0), (true, false, 1), (true, true, 2)] {
+        let root = tempfile::tempdir().expect("a project");
+        let teller = std::sync::Arc::new(Tells {
+            can,
+            keeps,
+            told: std::sync::Mutex::default(),
+        });
+        let floors = ChatFloors {
+            chat: Some("lasting".to_owned()),
+            teller: Some(teller.clone()),
+            ..ChatFloors::fixed(None)
+        };
+        let stance = PolicyMergeStance::reading_into(root.path(), &floors, || Mode::Off);
+        let sent = stance.forwarded("run-1", "github.com", "acme/app", &merging);
+        if can {
+            assert_eq!(sent, Ok(()));
+            let ending = MergeEnding::Merged;
+            stance.answered("run-1", "github.com", "acme/app", &merging, &ending);
+            let told = ("lasting".to_owned(), Some("task".to_owned()), ending);
+            assert_eq!(*teller.told.lock().unwrap(), [told]);
+        } else {
+            assert_eq!(sent, Err(MergeHeldBy::UpdateUnkept));
+        }
+        let log = enforcement::log_file(root.path(), "lasting").expect("a log file");
+        let written = std::fs::read_to_string(log).unwrap_or_default();
+        assert_eq!(written.lines().count(), lines, "{written}");
+    }
+}
+
 /// Taking a request out of the queue merges nothing, so a log that takes no line holds none of
 /// it, and `off` writes nothing of it.
 #[test]
@@ -179,9 +276,13 @@ fn an_older_build_still_reads_a_carried_merges_line() {
     assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
     let text = on_disk(root.path());
     assert!(text.contains("\"request\":7"), "{text}");
+    assert!(
+        text.contains("\"voucher\":\"01JB0000000000000000000009\""),
+        "{text}"
+    );
     let text = text.trim_end();
     // With every field a later line may hold.
-    let whole = text.replace('}', ",\"voucher\":\"chat-2\",\"ending\":\"merged\"}");
+    let whole = text.replace('}', ",\"ending\":\"merged\"}");
     for line in [text, &whole] {
         let read: LoggedBefore = serde_json::from_str(line).expect("an older build reads it");
         assert!(!read.at.is_empty());

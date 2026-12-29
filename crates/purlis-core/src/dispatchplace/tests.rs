@@ -864,6 +864,7 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
         undelivered: None,
         settled_at_home: None,
         earlier: Vec::new(),
+        waits: None,
         asker_last_record: None,
         from_a_phone: false,
         rest: Default::default(),

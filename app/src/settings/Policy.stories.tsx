@@ -12,7 +12,7 @@ import { expect } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PolicyState, SettingsFile } from "../bindings";
 import { forgetPolicies } from "../projectPolicy";
-import { CARRIED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import { CARRIED_MERGES, ENDED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { SettingGroup } from "./components";
 import type { LiveSetting } from "./groups";
@@ -124,6 +124,24 @@ export const CarriedMerges: Story = {
       "Tab reaches Open the enforcement log",
     );
     expectFocusInSight();
+  },
+};
+
+/** **What became of each merge carried without the person** (#10662): merged, queued, refused, not
+ *  answered, and not known yet. */
+export const CarriedMergesAndWhatBecameOfThem: Story = {
+  render: () => (
+    <div style={{ inlineSize: 720 }}>
+      <span id="policy-label">Enforcement log</span>
+      <PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />
+    </div>
+  ),
+  beforeEach: () => {
+    mockIPC((cmd) => (cmd === "policy_log" ? ENDED_MERGES : null));
+  },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findAllByText(/^Carried for #12/)).toHaveLength(5);
+    await canvas.findByText(/It merged\.$/);
   },
 };
 

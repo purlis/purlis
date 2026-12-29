@@ -62,6 +62,7 @@ use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use crate::dispatchdecision::Mode;
+use crate::dispatchtalk::PersonSaid;
 use crate::handback::{Handback, Outcome};
 use crate::reopen::{HandedFrom, Owed};
 
@@ -1768,6 +1769,30 @@ impl Ledger {
         if entry.started.is_none() {
             entry.started = Some(SystemTime::from(at));
         }
+    }
+
+    /// Task `task` waits on its request and was put back owing a report of a fix it was told
+    /// before the restart (#10653), so it is asked for one as its turn ends.
+    pub fn still_owes_a_fix(&mut self, task: u32) {
+        self.tasks.entry(task).or_default().told_since = true;
+    }
+
+    /// **Chat `chat`, known by `key`, is back from a restart** (#10653): purlis's words of its
+    /// waiting tasks that no turn of it had read are its again, and it is typed its line for them.
+    /// Answers whether there were any.
+    pub fn words_brought_back(&mut self, chat: u32, key: &str) -> bool {
+        let back = self.talk.words_restored(chat, key);
+        for said in &back {
+            let what = match said {
+                PersonSaid::StoppedWaiting { word, .. } => Landed::StoppedWaiting(word.chat),
+                PersonSaid::RequestEnded { word, .. } => Landed::RequestEnded(word.chat),
+                PersonSaid::WentOut { word, .. } => Landed::WentOut(word.chat),
+                PersonSaid::Wait { word, .. } => Landed::Wait(word.chat),
+                _ => continue,
+            };
+            self.landed(chat, what);
+        }
+        !back.is_empty()
     }
 
     /// Task `task` did `did` at `at` (#3900): it ran a command, or sent its asking chat a note.

@@ -9,8 +9,8 @@
 //! `targetBranch` is GitLab's documented field, not yet seen in a live answer.
 
 use super::*;
-use crate::forge::createdbranches::{OwnedTip, Standing};
-use crate::forge::proxy::{ChatPolicy, Decision, ForgeRepoId};
+use crate::forge::createdbranches::{AtMerge, OwnedTip, Standing};
+use crate::forge::proxy::{ChatPolicy, Decision, ForgeRepoId, MergeHeldBy, Merging};
 use crate::forge::transport::{Endpoint, NoAnswer};
 
 /// The request each forge has, and the branch it merges into.
@@ -150,13 +150,13 @@ fn merges(kind: Kind) -> Vec<(&'static str, RequestHead, Vec<u8>)> {
 type Told = Vec<(Option<u64>, Option<String>)>;
 
 /// The decision on `merge` where the forge holds `pull`, what it was told of the request, and
-/// how long each read of the head was given. The head is the chat's own push.
+/// how long each read of the head was given, and what the merge came to. The head is the chat's own push.
 fn decided(
     kind: Kind,
     merge: &(&'static str, RequestHead, Vec<u8>),
     pull: serde_json::Value,
     late: bool,
-) -> (Decision, Told, Vec<Duration>) {
+) -> (Decision, Told, Vec<Duration>, Merging) {
     let host = match kind {
         Kind::GitHub => "github.com",
         Kind::GitLab => "gitlab.com",
@@ -185,17 +185,18 @@ fn decided(
             told.lock()
                 .unwrap()
                 .push((head.request, head.base_ref.map(str::to_owned)));
-            Standing::Own(OwnedTip {
+            let own = Standing::Own(OwnedTip {
                 tip: HEAD.to_owned(),
                 fast_forward_only: false,
-            })
+            });
+            AtMerge::vouched_by(own, "01JB0000000000000000000009")
         }))
     };
     let (_, head, body) = merge;
-    let (decision, _) = policy.decide_merging(head, body, &objects);
+    let (decision, merging) = policy.decide_merging(head, body, &objects);
     let told = told.lock().unwrap().clone();
     let reads = forge.head_reads.lock().unwrap().clone();
-    (decision, told, reads)
+    (decision, told, reads, merging)
 }
 
 /// A forge's request, whose head it deletes once merged where the flag says so.
@@ -207,11 +208,11 @@ const FORGES: [(Kind, Pull); 2] = [(Kind::GitHub, github), (Kind::GitLab, gitlab
 fn a_merges_one_read_of_its_head_names_the_request_and_the_branch_it_merges_into() {
     for (kind, pull) in FORGES {
         for merge in merges(kind) {
-            let (decision, told, reads) = decided(kind, &merge, pull(true), false);
+            let (decision, told, reads, merging) = decided(kind, &merge, pull(true), false);
             assert_eq!(
                 told,
                 [(Some(NUMBER), Some(BASE.to_owned()))],
-                "{}: {decision:?}",
+                "{}: {merging:?}",
                 merge.0
             );
             assert!(matches!(decision, Decision::Allow(_)), "{}", merge.0);
@@ -233,11 +234,17 @@ fn a_merge_whose_read_does_not_say_the_base_is_held() {
                 };
                 assert!(pull[base].is_string());
                 pull[base] = unsaid;
-                let (decision, ..) = decided(kind, &merge, pull, false);
+                let (decision, _, _, merging) = decided(kind, &merge, pull, false);
                 assert_eq!(
                     decision,
                     Decision::Refuse(Refusal::Merge),
                     "{} is carried into a base nobody read",
+                    merge.0
+                );
+                assert_eq!(
+                    merging,
+                    Merging::Held(MergeHeldBy::HeadUnread),
+                    "{}",
                     merge.0
                 );
             }
@@ -251,11 +258,17 @@ fn a_merge_by_node_id_whose_read_does_not_say_the_number_is_held() {
     for merge in &merges(Kind::GitHub)[1..] {
         let mut pull = github(false);
         pull["number"] = serde_json::Value::Null;
-        let (decision, ..) = decided(Kind::GitHub, merge, pull, false);
+        let (decision, _, _, merging) = decided(Kind::GitHub, merge, pull, false);
         assert_eq!(
             decision,
             Decision::Refuse(Refusal::Merge),
             "{} is carried for a request nobody read",
+            merge.0
+        );
+        assert_eq!(
+            merging,
+            Merging::Held(MergeHeldBy::HeadUnread),
+            "{}",
             merge.0
         );
     }
@@ -266,9 +279,15 @@ fn a_merge_by_node_id_whose_read_does_not_say_the_number_is_held() {
 fn a_merge_whose_read_runs_past_the_routes_limit_is_held() {
     for (kind, pull) in FORGES {
         for merge in merges(kind) {
-            let (decision, told, reads) = decided(kind, &merge, pull(false), true);
+            let (decision, told, reads, merging) = decided(kind, &merge, pull(false), true);
             assert_eq!(reads, [Duration::from_secs(10)], "{}", merge.0);
             assert_eq!(decision, Decision::Refuse(Refusal::Merge), "{}", merge.0);
+            assert_eq!(
+                merging,
+                Merging::Held(MergeHeldBy::HeadUnread),
+                "{}",
+                merge.0
+            );
             assert!(told.is_empty(), "{}", merge.0);
         }
     }

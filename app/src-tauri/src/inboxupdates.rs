@@ -70,6 +70,8 @@ pub enum UpdateKind {
     /// A merge the person pressed went into another base than the ask's, or its base could not
     /// be read after (#9463).
     MergeToCheck,
+    /// A merge a chat made without the person's press, and what the forge answered (#10662).
+    MergeCarried,
 }
 
 impl From<UpdateKind> for Kind {
@@ -94,6 +96,7 @@ impl From<UpdateKind> for Kind {
             UpdateKind::TurnFinished => Kind::TurnFinished,
             UpdateKind::ChatFailed => Kind::ChatFailed,
             UpdateKind::MergeToCheck => Kind::MergeToCheck,
+            UpdateKind::MergeCarried => Kind::MergeCarried,
         }
     }
 }
@@ -120,6 +123,7 @@ impl From<Kind> for UpdateKind {
             Kind::TurnFinished => UpdateKind::TurnFinished,
             Kind::ChatFailed => UpdateKind::ChatFailed,
             Kind::MergeToCheck => UpdateKind::MergeToCheck,
+            Kind::MergeCarried => UpdateKind::MergeCarried,
         }
     }
 }
