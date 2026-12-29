@@ -57,6 +57,33 @@ export const TWO_LINES: PolicyLog = {
   ],
 };
 
+/** What became of a carried merge (#10662), one row each, the last not known yet. */
+export const ENDED_MERGES: PolicyLog = {
+  count: 5,
+  dropped: 0,
+  lines: [
+    { is: "merged" as const },
+    { is: "queued" as const },
+    { is: "refused" as const, reason: "Head branch was modified" },
+    { is: "no-answer" as const },
+    null,
+  ].map((ending) => ({
+    at: "2026-12-29T11:00:00Z",
+    rule: "merge-hold",
+    family: "guards.merge",
+    session: 12,
+    host: "github.com/acme/app",
+    carried: {
+      repo: "acme/app",
+      request: 7,
+      head: "1234567890ab",
+      vouched: true,
+      voucher: 9,
+      ending,
+    },
+  })),
+};
+
 /** A log of merges carried without the person (#10657): on a chat's vouch, on one by a chat that
  *  has closed since, and on none. */
 export const CARRIED_MERGES: PolicyLog = {
@@ -72,6 +99,6 @@ export const CARRIED_MERGES: PolicyLog = {
     family: "guards.merge",
     session: 12,
     host: "github.com/acme/app",
-    carried: { repo: "acme/app", request: 7, head: "1234567890ab", ...vouch },
+    carried: { repo: "acme/app", request: 7, head: "1234567890ab", ending: null, ...vouch },
   })),
 };

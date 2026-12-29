@@ -1401,7 +1401,13 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     // What a chat's end leaves, kept as the window's own host keeps it (#2494),
                     // and the skills folders no running program uses tidied after each end, as
                     // the window tidies them after a chat closes (#2879).
-                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log))
+                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log.clone()))
+                    // The build outputs of its ended chats, and of idle ones when its disk is low,
+                    // cleared with no desktop linked (#10748).
+                    .clearing_with(purlis_core::sweep::runner::OnARunner::here(
+                        config.clone(),
+                        log,
+                    ))
                     // Said to each client that links, which may be of another build (#10478).
                     .built_as(purlis_session_protocol::version::Build::of(
                         purlis_core::adopt::release_version(),
