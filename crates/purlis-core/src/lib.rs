@@ -250,6 +250,7 @@ pub mod pools;
 pub mod poolsetup;
 pub mod poolstatus;
 pub mod prerequisites;
+pub mod pressing;
 pub mod process;
 pub mod profiles;
 pub mod profilesignin;

@@ -3588,3 +3588,46 @@ fn the_watch_ends_an_idle_chats_push_ask_at_four_hours_tells_it_once_and_stops()
     assert!(project.waited.lock().unwrap().is_empty(), "no forge read");
     purlis_core::windowonly::project_ended(&project.root);
 }
+
+/// #10977: a press of Merge is several questions of the forge, one after another. Each is timed by
+/// name, so a press that takes long names the one that did.
+#[test]
+fn a_press_times_each_question_it_asks_the_forge() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let transport = recorded(a_github_merge_at_head());
+    let backend_of = |on: &OnForge| on.forge.backend_over(transport.clone());
+
+    let timed = purlis_core::opening::timed(|| {
+        super::pressed_in(
+            &project,
+            4,
+            "o/r",
+            12,
+            HEAD,
+            Seen::Protects,
+            &facts().digest(mergehold::LandAs::Merge),
+            &backend_of,
+        )
+    });
+
+    assert_eq!(timed.out, Ok(None));
+    let steps: Vec<&str> = timed.phases.iter().map(|step| step.name.as_str()).collect();
+    assert_eq!(
+        steps,
+        [
+            "reading the request again",
+            "reading where it stands",
+            "reading how it lands",
+            "reading where it stands",
+            "merging it",
+            "reading where it stands",
+            "reading its merge commit",
+        ]
+    );
+}

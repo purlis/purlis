@@ -366,13 +366,33 @@ fn closes(root: &Path, ws: &str, d: &Destination, closing: &[Closing]) -> Option
 
 /// **The closings the window's Push hands**, for the chats `held` has open (W15,
 /// `workstart::closings`): the question names them, and the push writes them.
-fn closings_of(root: &Path, held: &crate::planes::Held, reach: &Reach) -> Vec<Closing> {
-    crate::workstart::closings(
+fn closings_of(
+    root: &Path,
+    ws: &str,
+    slug: &str,
+    held: &crate::planes::Held,
+    reach: &Reach,
+) -> Vec<Closing> {
+    closings_for(
         root,
+        ws,
+        slug,
         &purlis_core::work::log::fold(root),
-        &crate::workmodel::open_chats(held),
-        reach.backend_of,
+        crate::workmodel::open_chats(held),
+        reach,
     )
+}
+
+/// [`closings_of`], of `chats` and the work link log's `links`.
+fn closings_for(
+    root: &Path,
+    _ws: &str,
+    _slug: &str,
+    links: &purlis_core::work::log::Fold,
+    chats: Vec<crate::workmodel::OpenChat>,
+    reach: &Reach,
+) -> Vec<Closing> {
+    crate::workstart::closings(root, links, &chats, reach.backend_of)
 }
 
 /// A refused question's words: the core's, as `workspaces::ran` hands any refusal back.
@@ -576,7 +596,7 @@ pub(crate) async fn change_push_question(
     let config = planes.config().map(Path::to_path_buf);
     tauri::async_runtime::spawn_blocking(move || {
         real(config.as_deref(), |reach| {
-            let closing = closings_of(&root, &held, reach);
+            let closing = closings_of(&root, &workspace, &change, &held, reach);
             push_question_in(&root, &workspace, &change, &closing, reach)
         })
     })
@@ -613,7 +633,7 @@ pub(crate) async fn change_push(
         let _running = running;
         let pushed = confirmed.clone();
         let answer = real(config.as_deref(), |reach| {
-            let closing = closings_of(&root, &held, reach);
+            let closing = closings_of(&root, &workspace, &change, &held, reach);
             push_in(&root, &workspace, &change, confirmed, &closing, reach)
         });
         read_after_push(

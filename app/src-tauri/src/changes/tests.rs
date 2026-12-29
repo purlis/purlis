@@ -655,3 +655,50 @@ fn a_push_whose_branch_no_folder_is_on_hands_no_read() {
 
     assert_eq!(handed, 0, "no read of the whole workspace for one push");
 }
+
+/// #10977: a Push asks git only of the chats whose branch it pushes. Every other open chat on an
+/// issue cost a program each, twice, on a machine that is slow to start one.
+#[test]
+fn a_pushs_closings_start_no_program_for_a_chat_on_another_branch() {
+    use crate::workmodel::{ChatLive, OpenChat};
+    use purlis_core::work::log::{Op, append, fold};
+    const ON_IT: &str = "01K6H10000AAAAAAAAAAAAAAAA";
+    const ELSEWHERE: &str = "01K6H10000BBBBBBBBBBBBBBBB";
+    let world = World::new(&[("widget", &[])]);
+    let root = &world.plane;
+    for (chat, issue) in [(ON_IT, 12), (ELSEWHERE, 13)] {
+        let key = format!("github:github.com/acme/widget#{issue}");
+        append(
+            root,
+            "alpha",
+            "01K6H0Z8Y3V1N3G4QK0A9T5B7C",
+            "2026-12-02T09:00:00Z".parse().unwrap(),
+            &Op::link_chat(purlis_core::work::TrackerKey::parse(&key).unwrap(), chat),
+        )
+        .unwrap();
+    }
+    let links = fold(root);
+    let chat = |id: &str, branch: &str| OpenChat {
+        session: 1,
+        id: id.to_owned(),
+        name: "a chat".to_owned(),
+        branch: Some(branch.to_owned()),
+        folder: Some(root.join("workspaces/alpha/widget")),
+        live: ChatLive::default(),
+    };
+    let of = |chats: Vec<OpenChat>| {
+        let ((closing, _), counted) = purlis_core::forklock::counting::counted(|| {
+            world.with(json!([]), |reach| {
+                closings_for(root, "alpha", SLUG, &links, chats, reach)
+            })
+        });
+        let lines: Vec<String> = closing.into_iter().map(|c| c.line).collect();
+        (lines, counted.started)
+    };
+
+    let alone = of(vec![chat(ON_IT, BRANCH)]);
+    assert_eq!(alone.0, ["Closes #12"]);
+    let beside_another = of(vec![chat(ELSEWHERE, "13-other"), chat(ON_IT, BRANCH)]);
+
+    assert_eq!(beside_another, alone);
+}
