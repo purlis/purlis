@@ -88,19 +88,23 @@ fn device(held: &Held, worker: &Worker, task: &Waiting) -> Option<u64> {
 /// **Whether a task let through goes on to its cut** (R-262): `slot` back where it does, and
 /// `None` where it waits, its slot kept with it. `task` is `None` for a dispatch no disk holds.
 ///
+/// **Refused** where it has to wait and the tasks that wait have filled their room in the record of
+/// what was open ([`diskwait::NO_ROOM_TO_WAIT`]): a record past its bound would lose every open chat
+/// to the next launch.
+///
 /// One that begins to wait asks for one full sweep at once (R-266). The trash is emptied at the
 /// floor's own pace already, since its deleter reads the same disk.
 pub(crate) fn gate<'a>(
     held: &Held,
     task: Option<Waiting>,
     slot: Reserved<'a>,
-) -> Option<Reserved<'a>> {
+) -> Result<Option<Reserved<'a>>, String> {
     let Some(mut task) = task.filter(|_| purlis_core::sweep::tasks_wait_for_disk()) else {
-        return Some(slot);
+        return Ok(Some(slot));
     };
     // A project being let go of records nothing more, and refuses the start itself.
     let Some(worker) = worker(held).filter(|_| !held.chats().ending()) else {
-        return Some(slot);
+        return Ok(Some(slot));
     };
     // The branch it would be cut from now, should its asking chat's folder go while it waits. Read
     // before the lock: it asks git, as the cut would.
@@ -125,7 +129,11 @@ pub(crate) fn gate<'a>(
                 || waits_elsewhere(held, device).is_some()
         });
         if !diskwait::holds(room, others, &Limits::default()) {
-            return Some(slot);
+            return Ok(Some(slot));
+        }
+        if !held.chats().has_room_to_wait(&task) {
+            tracing::warn!("purlis: a task was refused: those waiting for disk fill their room");
+            return Err(diskwait::NO_ROOM_TO_WAIT.to_owned());
         }
         tracing::info!(
             "purlis: task {} waits for disk: {room:?}, behind others: {others}",
@@ -139,7 +147,7 @@ pub(crate) fn gate<'a>(
         purlis_core::sweep::sweeper::every_folder(held.root()),
     );
     held.rows_changed();
-    None
+    Ok(None)
 }
 
 /// Tells `worker` which tasks wait and where to read each one's disk. Under

@@ -3528,7 +3528,7 @@ fn dispatch_telling(
     // waits, whole and let through, and nothing is created for it. A handoff and the person's own
     // ask are never held.
     let waits = through.to_wait(held, wanted, &asking_as);
-    let _slot = match crate::diskwait::gate(held, waits, slot) {
+    let _slot = match crate::diskwait::gate(held, waits, slot)? {
         Some(slot) => slot,
         None => {
             return Ok(Dispatched::WaitsForDisk {

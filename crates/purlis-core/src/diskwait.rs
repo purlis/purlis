@@ -42,6 +42,18 @@ pub use kept::{from_json, to_json};
 /// **What a dispatch's command answers for a task that waits**, and what a list says it is doing.
 pub const WAITING_FOR_DISK: &str = "waiting for disk";
 
+/// **The most the waiting tasks may take of the record of what was open**, in bytes: half of what a
+/// launch reads of it ([`crate::reopen::MAX_BYTES`]). A larger record is refused whole, and every
+/// open chat with it, so the rest is the chats'. Some 40 tasks with the longest brief there is.
+pub const MOST_BYTES_KEPT: usize = 512 * 1024;
+
+/// **What a dispatch is refused with where its task would wait and the ones that wait have filled
+/// their room** ([`Queue::has_room_for`]): no task is dropped for it, and it is not one of them.
+pub const NO_ROOM_TO_WAIT: &str = "this task has to wait for disk, and the tasks waiting for disk \
+     already fill the room purlis keeps for them, so nothing was started. Dispatch it again once \
+     one of them has started. `purlis dispatch list` shows which of them are yours, and `purlis \
+     dispatch cancel <number>` cancels one you no longer need.";
+
 /// **One reading of a disk**: its device, its free bytes and its size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Room {
@@ -256,7 +268,15 @@ impl Queue {
         }
     }
 
-    /// **`task` begins to wait**, behind every task that waits already.
+    /// **Whether `task` may join**: with it, what is kept ([`Self::kept`]) is within
+    /// [`MOST_BYTES_KEPT`] of the record. One put back by a launch is never turned away.
+    pub fn has_room_for(&self, task: &Waiting) -> bool {
+        let taken: usize = self.kept().map(kept::bytes).sum();
+        taken + kept::bytes(task) <= MOST_BYTES_KEPT
+    }
+
+    /// **`task` begins to wait**, behind every task that waits already. Its caller asked
+    /// [`Self::has_room_for`] first.
     pub fn join(&mut self, task: Waiting) {
         self.admission_waits = self.admission_waits.saturating_add(1);
         self.push(task, false);

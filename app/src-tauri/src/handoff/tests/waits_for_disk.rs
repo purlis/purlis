@@ -159,6 +159,16 @@ struct World {
 }
 
 fn a_world(free: u64, size: u64, wait: bool) -> World {
+    let world = a_world_not_launched(free, size, wait);
+    // Its launch is answered, so what is open is written down from here on, as an app's is.
+    world
+        .held
+        .reopen(A_SIZE, Ok(Record::default()), Choice::ReopenAll);
+    world
+}
+
+/// [`a_world`] before its launch is answered, which asks for a sweep of its own.
+fn a_world_not_launched(free: u64, size: u64, wait: bool) -> World {
     let plane = a_plane_with_personas();
     let disk = OneDisk::under(&plane, free, size, wait);
     let host = Pretend::default();
@@ -166,8 +176,6 @@ fn a_world(free: u64, size: u64, wait: bool) -> World {
     let id = planes.open(&plane.root);
     let held = planes.held(&id).expect("held");
     held.arrival_followed().store(true, Ordering::SeqCst);
-    // Its launch is answered, so what is open is written down from here on, as an app's is.
-    held.reopen(A_SIZE, Ok(Record::default()), Choice::ReopenAll);
     let clone = a_clone(held.root());
     let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
     World {
@@ -864,8 +872,9 @@ fn on_a_20_gb_disk_a_waiting_task_resumes_at_3_gb_free() {
 #[test]
 fn a_waiting_task_triggers_one_full_sweep_and_the_unthrottled_deleter() {
     // R-266. The deleter's pace at the floor is the core's, read of the same disk:
-    // `the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain`.
-    let world = a_world(12 * GB, TB, true);
+    // `the_floor_swaps_to_an_unthrottled_child_and_exit_70_runs_plain`. Its launch is not answered:
+    // that asks for a sweep too, which would be taken for the wait's.
+    let world = a_world_not_launched(12 * GB, TB, true);
     let runs = || {
         world
             .held
@@ -1169,6 +1178,70 @@ fn a_pool_chat_s_waiting_task_starts_by_the_person_alone_after_a_launch() {
 
     world.starts_anyway(first).expect("the person starts it");
     until("the person's starts", || is_open(&world.held, first));
+}
+
+#[test]
+fn a_dispatch_past_the_room_kept_for_waiting_tasks_is_refused_and_nothing_is_lost() {
+    let world = a_world(12 * GB, TB, true);
+    let first = world.waits("one");
+    let one = world.held.chats().waiting_for_disk().remove(0);
+    // Other chats' tasks: with as long a brief as there is until no more go in, then with a short
+    // one, so what is left holds not even the steward's next.
+    let mut number = 9_000;
+    for bytes in [purlis_core::handoff::FIRST_MESSAGE_MAX_BYTES - 100, 1] {
+        let brief = "b".repeat(bytes);
+        loop {
+            number += 1;
+            let mut task = one.clone();
+            task.chat.number = Some(number);
+            task.chat.label = Some(format!("task {number}"));
+            if let Some(from) = &mut task.chat.from {
+                from.chat = number + 1_000;
+                from.id = None;
+                from.root = None;
+            }
+            task.id = format!("01K6E8ZK6V4Q9T0N3M2B{number:06}");
+            task.message = format!("[a stamp]\n\n{brief}");
+            task.brief.clone_from(&brief);
+            if !world.held.chats().has_room_to_wait(&task) {
+                break;
+            }
+            let slot = world.held.chats().reserve(number, task.chat.clone());
+            world.held.chats().waits_for_disk(task, slot);
+        }
+    }
+    let full = waiting_in(&world.held);
+    assert!(full.len() > 30, "{full:?}");
+
+    let said = world.dispatches("two");
+    assert_eq!(
+        refused(&said),
+        "this task has to wait for disk, and the tasks waiting for disk already fill the room \
+         purlis keeps for them, so nothing was started. Dispatch it again once one of them has \
+         started. `purlis dispatch list` shows which of them are yours, and `purlis dispatch \
+         cancel <number>` cancels one you no longer need."
+    );
+    assert_eq!(waiting_in(&world.held), full, "each still waits");
+    assert_eq!(
+        folders(&world.held),
+        Vec::<String>::new(),
+        "nothing was cut"
+    );
+    let record = purlis_core::reopen::read_or_refusal(world.held.root()).expect("it reads back");
+    assert!(
+        record
+            .chats
+            .iter()
+            .any(|chat| chat.number == Some(world.steward)),
+        "the open chat is in it"
+    );
+    assert_eq!(written(&world.held), full, "and every task");
+
+    // One that is cancelled makes room, and the same dispatch waits: its refusal kept no slot.
+    crate::diskwait::cancel(&world.held, 10_001, 9_001, "no longer needed").expect("it waits");
+    let said = world.dispatches("two");
+    assert!(matches!(said, Answer::WaitingForDisk { .. }), "{said:?}");
+    assert_eq!(waiting_in(&world.held)[0], first);
 }
 
 #[test]

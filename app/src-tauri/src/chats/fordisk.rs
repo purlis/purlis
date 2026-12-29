@@ -23,6 +23,11 @@ impl Chats {
         lock(&self.deciding_on_disk)
     }
 
+    /// Whether `task` may wait with the others ([`purlis_core::diskwait::Queue::has_room_for`]).
+    pub(crate) fn has_room_to_wait(&self, task: &Waiting) -> bool {
+        lock(&self.for_disk).has_room_for(task)
+    }
+
     /// **`task` waits for disk from now on**, behind the others, in `slot`, which it keeps.
     pub(crate) fn waits_for_disk(&self, task: Waiting, slot: Reserved<'_>) {
         lock(&self.for_disk).join(task);

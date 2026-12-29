@@ -272,6 +272,76 @@ fn a_waiting_task_round_trips_through_the_record_without_what_a_launch_may_not_p
 }
 
 #[test]
+fn a_waiting_task_s_brief_is_written_once_and_its_message_comes_back_whole() {
+    let written = to_json(&waiting(7)).to_string();
+    assert_eq!(written.matches("# Check the queue").count(), 1, "{written}");
+    assert_eq!(from_json(to_json(&waiting(7))), Some(waiting(7)));
+
+    // A message that does not end with the brief is kept as it is.
+    let other = Waiting {
+        message: "[a stamp] and other words".to_owned(),
+        ..waiting(8)
+    };
+    assert_eq!(from_json(to_json(&other)), Some(other));
+}
+
+#[test]
+fn a_queue_filled_to_its_bound_reads_back_whole_with_every_open_chat() {
+    let chats: Vec<Chat> = (1_000..1_200)
+        .map(|number| Chat {
+            number: Some(number),
+            ..waiting(number).chat
+        })
+        .collect();
+    let stamp = "[a stamp]\n\n";
+    let most = crate::handoff::FIRST_MESSAGE_MAX_BYTES - stamp.len();
+    // As long as a brief may be: plain, and of what JSON writes longest.
+    for (letter, at_least) in [("b", 30), ("\u{1}", 6)] {
+        let long = |number| {
+            let brief = letter.repeat(most);
+            Waiting {
+                message: format!("{stamp}{brief}"),
+                brief,
+                ..waiting(number)
+            }
+        };
+        let mut queue = Queue::default();
+        let full = (7..900)
+            .find(|number| {
+                let room = queue.has_room_for(&long(*number));
+                if room {
+                    queue.join(long(*number));
+                }
+                !room
+            })
+            .expect("it fills");
+        assert!(full - 7 >= at_least, "{} tasks filled it", full - 7);
+
+        let dir = tempfile::tempdir().unwrap();
+        let record = Record {
+            chats: chats.clone(),
+            waiting_for_disk: queue.kept().cloned().collect(),
+            ..Default::default()
+        };
+        crate::reopen::write(dir.path(), &record).unwrap();
+
+        let back = crate::reopen::read_or_refusal(dir.path()).expect("not refused as too large");
+        assert_eq!(back.waiting_for_disk, record.waiting_for_disk);
+        assert_eq!(
+            back.chats
+                .iter()
+                .map(|chat| chat.number)
+                .collect::<Vec<_>>(),
+            chats.iter().map(|chat| chat.number).collect::<Vec<_>>()
+        );
+
+        // One out makes room for one.
+        queue.cancel(7).expect("it waits");
+        assert!(queue.has_room_for(&long(full)));
+    }
+}
+
+#[test]
 fn a_task_a_pool_s_chat_asked_for_is_the_person_s_to_start_after_a_launch() {
     let on_a_pool = |number| Waiting {
         pool: Some("builds".to_owned()),
