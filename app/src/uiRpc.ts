@@ -5952,6 +5952,8 @@ export type ClearedBecause =
 "pressure" | 
 /**  Its commits reached its base, and something keeps the folder. */
 "reached_base" | 
+/**  Every chat known to have worked in the folder ended (#10748). */
+"chat_ended" | 
 /**  The person's **Clear build outputs**. */
 "you";
 
