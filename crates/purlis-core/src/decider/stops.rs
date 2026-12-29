@@ -218,6 +218,7 @@ impl Home {
         &self,
         link: u64,
         presses: &[Press],
+        before: Vec<StopUnderWay>,
     ) -> Result<Option<StopsHere>, String> {
         if self.stops.hands.get().is_none() {
             return Ok(None);
@@ -226,10 +227,23 @@ impl Home {
         for press in presses {
             answers.push((press.id.clone(), self.pressed(link, press)?));
         }
+        let mut under_way = self.stops_under_way();
+        let ended = |one: &StopUnderWay| under_way.iter().all(|now| now.program != one.program);
+        let ended: Vec<StopUnderWay> = before.into_iter().filter(ended).collect();
+        under_way.extend(ended);
+        let home = lock(&self.stops.presses).home().to_owned();
+        Ok(Some(StopsHere {
+            home,
+            answers,
+            under_way,
+        }))
+    }
+
+    /// Every stop under way here.
+    pub(super) fn stops_under_way(&self) -> Vec<StopUnderWay> {
         let now = self.stops.machine().now();
         let under = lock(&self.stops.under);
-        let under_way = now
-            .into_iter()
+        now.into_iter()
             .filter_map(|chat| {
                 let one = under.get(&chat)?;
                 Some(StopUnderWay {
@@ -238,13 +252,7 @@ impl Home {
                     limit: one.limit,
                 })
             })
-            .collect();
-        let home = lock(&self.stops.presses).home().to_owned();
-        Ok(Some(StopsHere {
-            home,
-            answers,
-            under_way,
-        }))
+            .collect()
     }
 
     /// What the next host's home needs to go on with the stop of chat `chat`; none where it is not

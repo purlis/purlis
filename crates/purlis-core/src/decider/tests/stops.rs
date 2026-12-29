@@ -597,6 +597,27 @@ fn a_stop_nothing_was_kept_of_is_not_begun_again() {
 }
 
 #[test]
+fn a_stop_that_ends_as_its_window_asks_is_said_to_be_under_way_once_more() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    its_record(root);
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    // What was under way before the home read what it had settled, and is over since.
+    let before = StopUnderWay {
+        chat: TASK,
+        program: run_of(TASK),
+        limit: None,
+    };
+
+    let said = stage.home.stops_here(WINDOW, &[], vec![before.clone()]);
+
+    let said = said.expect("its window's").expect("it stops chats");
+    assert_eq!(said.under_way, vec![before]);
+    // It hears that it is over the next time, with what was settled told before.
+    assert_eq!(stops_said(&stage.home, vec![]).under_way, vec![]);
+}
+
+#[test]
 fn a_window_from_before_has_nothing_stopped_and_drops_what_the_home_says_of_stops() {
     /// What a window before 1.135 reads of the home's answer.
     #[derive(serde::Deserialize)]

@@ -832,9 +832,12 @@ impl purlis_host::Decider for Home {
         let mut telling: Telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
         let presses = std::mem::take(&mut telling.presses);
+        // Read before what was settled is: a stop that ends meanwhile is still said to be under way,
+        // so no window hears that one is over and not what it settled.
+        let before = self.stops_under_way();
         let mut holds = self.keep(link, telling)?;
         // After the facts told with them, which they are judged by.
-        holds.stops = self.stops_here(link, &presses)?;
+        holds.stops = self.stops_here(link, &presses, before)?;
         serde_json::to_value(holds).map_err(|why| why.to_string())
     }
 
