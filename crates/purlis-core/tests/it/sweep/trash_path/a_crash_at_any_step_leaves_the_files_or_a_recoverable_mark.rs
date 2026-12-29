@@ -258,3 +258,51 @@ fn a_crash_at_any_step_of_an_in_place_removal_leaves_the_files_or_a_recoverable_
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// **A clearing between its rename and its `cleared`** (D4.1, #8206): the build output is whole
+/// in the mark's trash entry and the folder is as it was, and one recovery records `cleared`
+/// and hands the mark to the deleting child, which leaves no entry.
+#[test]
+fn a_crash_between_a_clearings_rename_and_its_cleared_leaves_a_recoverable_mark() {
+    use super::super::clearing::{self, Ask, DIES};
+
+    purlis_core::unsteered!();
+    let mut bench = clearing::Bench::built(&["target"]);
+    bench.rename = clearing::Scripted::answering(&[DIES]);
+    let now = bench.later();
+    let target = bench.at("one").join("target");
+    let ran = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        bench.clear(&Ask::default(), std::slice::from_ref(&target), now)
+    }));
+    assert!(ran.is_err(), "it finished");
+    assert_eq!(
+        bench.kinds(),
+        [StepKind::Clearing, StepKind::ClearingEntry],
+        "it died before `cleared`"
+    );
+    let (mark, _) = bench.marks().remove(0);
+    let entry = bench.state.join("trash").join(mark.id.to_string());
+    let made: Vec<_> = std::fs::read_dir(&entry)
+        .unwrap()
+        .map(|output| std::fs::read_to_string(output.unwrap().path().join("made.txt")).unwrap())
+        .collect();
+    assert_eq!(made, ["1234"], "the output is whole in its trash entry");
+    assert!(whole_but_for_its_outputs(&bench.at("one")));
+
+    bench.recover(&bench.records, now);
+
+    assert_eq!(bench.kinds().last(), Some(&StepKind::Cleared));
+    assert_eq!(bench.removed(now).len(), 1);
+    assert_eq!(bench.handed(), [mark.id]);
+    bench.child(mark.id, now);
+    assert!(!entry.exists(), "the trash entry is left");
+    assert!(whole_but_for_its_outputs(&bench.at("one")));
+    assert_eq!(bench.recover(&bench.records, now), Recovered::default());
+}
+
+/// Whether the branch folder at `at` still holds its own files.
+fn whole_but_for_its_outputs(at: &Path) -> bool {
+    ["Cargo.toml", "package.json", ".gitignore"]
+        .iter()
+        .all(|file| at.join(file).is_file())
+}

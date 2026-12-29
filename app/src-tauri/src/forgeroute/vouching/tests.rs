@@ -1062,6 +1062,7 @@ impl objects::NodeRepos for Says {
             author: "alice".to_owned(),
             squash: false,
             conflicts: false,
+            from: None,
         })
     }
 }

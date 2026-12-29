@@ -12,6 +12,7 @@ import { userEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
+import { TOOLTIP_DELAY } from "../tooltip/Tooltip";
 import { drawnWith } from "../../cascade.testkit";
 import { List } from "./List";
 import { ListCardRow } from "./CardRow";
@@ -67,6 +68,45 @@ function Skills() {
 }
 
 const row = (name: string) => screen.getByRole("row", { name });
+
+describe("a card's menu opened by the pointer before its tooltip came (#10826)", () => {
+  it("has no tooltip come up over it, and closes on one Escape", async () => {
+    render(<Skills />);
+    await userEvent.click(
+      within(row("grilling")).getByRole("button", { name: "More for grilling" }),
+    );
+    await screen.findByRole("menu", { name: "grilling" });
+    // Past the delay the pointer's coming onto the row began.
+    await act(() => new Promise((done) => setTimeout(done, TOOLTIP_DELAY + 200)));
+    expect(screen.getByRole("menu", { name: "grilling" })).toBeInTheDocument();
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+});
+
+describe("a card's menu opened by key while the pointer rests on the card (#10826)", () => {
+  const settled = (ms: number) => act(() => new Promise((done) => setTimeout(done, ms)));
+  it.each([
+    ["Enter on its ⋯, before the tooltip is up", "{Enter}", "⋯", false],
+    ["Enter on its ⋯, with the tooltip up", "{Enter}", "⋯", true],
+    ["Space on its ⋯, with the tooltip up", " ", "⋯", true],
+    ["Shift+F10 on the card, with the tooltip up", "{Shift>}{F10}{/Shift}", "row", true],
+  ] as const)("has no tooltip over it, by %s", async (_, key, on, up) => {
+    render(<Skills />);
+    const card = row("grilling");
+    const more = within(card).getByRole("button", { name: "More for grilling" });
+    await userEvent.hover(card);
+    if (up) await screen.findByRole("tooltip");
+    act(() => (on === "row" ? card : more).focus());
+    await userEvent.keyboard(key);
+    await screen.findByRole("menu", { name: "grilling" });
+    await settled(TOOLTIP_DELAY + 200);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  });
+});
 
 describe("a card row", () => {
   it("is the list family's root in its card variant, its lines its parts", () => {

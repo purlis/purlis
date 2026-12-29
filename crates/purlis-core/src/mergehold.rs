@@ -41,7 +41,7 @@
 //!   merged at its head, merging nothing (#9038). A merge takes two presses whatever they say
 //!   ([`PRESSES`], Q268).
 //! - **A press is bound to every fact it was shown** (the follow-up Q269 named): the window
-//!   hands back the digest of what its row showed ([`Facts::digest`], [`Holds::shows`]), and a
+//!   hands back the digest of what its row showed ([`Waits::digest`], [`Holds::shows`]), and a
 //!   press's own read that finds any fact changed asks once more.
 //!
 //! **The hold takes precedence over A4** (R-145, #6409): in a chat the app started, A4, which
@@ -49,7 +49,8 @@
 //! not ([`crate::toolgate`]). **Not here yet**: a line whose request cannot be read (a raw API
 //! call, a merge with no number) is refused with no ask.
 //!
-//! In memory only, in the app: a relaunch holds none, and the chat's next try asks again. A
+//! In memory only, in the app: a relaunch holds none, tells the chat its ask was lost (#10656),
+//! and the chat's next try asks again. A
 //! request found in a merge queue outlives its ask and a relaunch ([`crate::mergequeued`], #9491).
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,8 +60,10 @@ use crate::forge::pr::Landing;
 use crate::harness::asks::{Answerer, HumanScope};
 
 mod looked;
+pub mod recorded;
 mod shown;
 pub use looked::{Ahead, HeadMoved, Look, OnHost, PRESSES, Pushes, Viewed, Watched, approves};
+pub use recorded::{Recorded, Vouch};
 pub use shown::{Asking, Unread};
 
 /// The source a merge ask is listed under, and the one a rule made from an answer may never
@@ -993,7 +996,8 @@ pub struct Facts {
     /// **Whether the app's sign-in can bypass the rule that requires its base's checks**
     /// ([`crate::forge::lock::Facts::skips_checks`], #10785): the forge then does not hold a merge
     /// to the app a rule names, so a check only a status passed offers no press
-    /// ([`Facts::status_alone`]). `None` where the lock was not read.
+    /// ([`Facts::status_alone`]). `None` where the lock was not read, or where the forge did not say
+    /// whether the sign-in can bypass the rule.
     pub skips_checks: Option<bool>,
     /// Who approves the ask's head on the forge: a person who is neither the request's author
     /// nor an app or a bot, by login ([`approves`], R-122). A review the forge did not give in
@@ -1582,6 +1586,12 @@ pub struct Waits {
     pub unaccepted: bool,
     /// The question it puts to the person, and what changed since they were asked it (#10785).
     pub asking: Asking,
+    /// **What purlis itself says of it** (#10656): said by [`Holds::records`]. An ask raised again
+    /// at a moved head starts without any: it was of the head that is gone.
+    pub recorded: Recorded,
+    /// What the person calls each chat `recorded` names, by its lasting id: said by the app as it
+    /// lists the ask, and no part of what a press is bound to.
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 /// **A press at the forge** (#9156).
@@ -1665,6 +1675,27 @@ pub enum Reread {
 }
 
 impl Waits {
+    /// **The digest of all the ask shows** (#10656): [`Facts::digest`], and what purlis itself says
+    /// of the merge, where it says anything.
+    pub fn digest(&self) -> String {
+        use sha2::Digest;
+        let facts = self.facts.digest(self.act);
+        if self.recorded == Recorded::default() {
+            return facts;
+        }
+        // Written out as Rust quotes it, so no name can stand for two.
+        let shown = format!("{facts}\u{1e}{:?}", self.recorded);
+        sha2::Sha256::digest(shown.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// The chat whose lasting id is `id`, as a sentence of purlis's names it.
+    pub fn named(&self, id: &str) -> String {
+        crate::forge::proxy::chat_named(self.names.get(id).map(String::as_str), recorded::CLOSED)
+    }
+
     /// **Whether the repo's lock has other gaps now than the first this ask showed** (#9491): the
     /// base may be covered as it was, so the row's sentence about it is the same, and this is what
     /// says why the person is asked again. No where the lock is not read now.
@@ -1698,7 +1729,7 @@ impl Waits {
             self.asks_anew(question, changed);
         } else if self.asked && !self.facts.shows_as(&facts) {
             // Tighter or greener: a press of the row as it was drawn before is as good.
-            self.asking.shown.push(self.facts.digest(self.act));
+            self.asking.shown.push(self.digest());
         }
         if self.first_gaps.is_empty() {
             self.first_gaps.clone_from(&facts.gaps);
@@ -2056,6 +2087,8 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            recorded: Recorded::default(),
+            names: std::collections::BTreeMap::new(),
         });
         Raised::New
     }
@@ -2147,6 +2180,8 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            recorded: Recorded::default(),
+            names: std::collections::BTreeMap::new(),
         });
         Ok(Refreshed::Moved)
     }
@@ -2224,6 +2259,32 @@ impl Holds {
         }
     }
 
+    /// **purlis now says `said` of chat `session`'s merge of `key`** (#10656), and whether that
+    /// changed what its ask shows. A change the person must be asked of again puts another
+    /// question, as a changed fact does; any other leaves a yes standing.
+    pub fn records(&self, session: u32, key: &MergeKey, said: Recorded) -> bool {
+        let mut held = self.lock();
+        let Some(one) = held
+            .iter_mut()
+            .find(|one| one.session == session && one.key == *key)
+        else {
+            return false;
+        };
+        let said = one.recorded.kept(said);
+        if said == one.recorded {
+            return false;
+        }
+        // An ask nobody was asked of yet, and that said nothing yet, is told of no change.
+        let shown_before = one.asked || one.recorded != Recorded::default();
+        match one.recorded.asks_again(&said).filter(|_| shown_before) {
+            Some(changed) => one.asks_anew(self.question(), changed),
+            None if one.asked => one.asking.shown.push(one.digest()),
+            None => {}
+        }
+        one.recorded = said;
+        true
+    }
+
     /// **View changes** was pressed on chat `session`'s ask for `key` (R-302): the person
     /// viewed its whole diff at its head, read from the forge (Q277). An ask on no known host
     /// marks nothing.
@@ -2268,14 +2329,14 @@ impl Holds {
         self.ahead.count(repo, from, to, commits);
     }
 
-    /// **Whether chat `session`'s ask for `key` shows what `digest` is of** ([`Facts::digest`]):
+    /// **Whether chat `session`'s ask for `key` shows what `digest` is of** ([`Waits::digest`]):
     /// what a press hands back of its row. So does a row drawn since the person was asked, where
     /// every change after it was for the tighter or the greener (#10785).
     pub fn shows(&self, session: u32, key: &MergeKey, digest: &str) -> bool {
         self.lock().iter().any(|one| {
             one.session == session
                 && one.key == *key
-                && (one.facts.digest(one.act) == digest
+                && (one.digest() == digest
                     || (one.asked && one.asking.shown.iter().any(|shown| shown == digest)))
         })
     }

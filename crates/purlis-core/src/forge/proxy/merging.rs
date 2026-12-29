@@ -24,6 +24,10 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 /// No hold follows the vouch, so a refusal for want of one has no later hold to name. **A
 /// condition ever placed after it must be named in that refusal**, or a chat vouches and is then
 /// held for a reason purlis already knew. The third step has no condition yet.
+///
+/// **A merge whose line the enforcement log does not take is held after all of them** (#10657):
+/// the line is written as the merge is sent, so only one that is about to go has one. No vouch
+/// is lost by it: the person is asked about the same head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Merging {
     /// The request merges and enqueues nothing, or was refused before it was read as a merge.
@@ -67,11 +71,20 @@ pub enum MergeHeldBy {
     /// The chat pushed the head of `request` and the person started the chat, so no chat above it
     /// can vouch: the one merge with no vouch that asks the person (#10661).
     NoneAbove { request: u64 },
+    /// The chat's enforcement log has no room for the merge's line and its ending (#10657).
+    LogFull,
+    /// The merge's line could not be written to the enforcement log at `log`, in the project.
+    LogUnwritten { log: String },
 }
 
+// The number the sentence of `LogFull` says.
+const _: () = assert!(crate::enforcement::MOST_LINES == 10_000);
+
 impl MergeHeldBy {
-    /// The sentence the 403 ends with. Only a rule about deleting the head speaks of that.
-    pub(super) fn said(&self) -> String {
+    /// The sentence the 403 ends with, and the person's row begins with, but for
+    /// [`Self::NoneAbove`], which the row says in words of its own
+    /// ([`crate::mergehold::Waits::reason`]). Only a rule about deleting the head speaks of that.
+    pub fn said(&self) -> String {
         const MAY_DELETE: &str = "the forge may delete the head once merged, and ";
         let deleting = |deletes: bool| if deletes { MAY_DELETE } else { "" };
         let why = match self {
@@ -103,6 +116,13 @@ impl MergeHeldBy {
                 "this chat pushed the head of request {request}, and no chat started it, so none \
                  of its own can vouch. A chat in another lineage can, or the merge waits for the \
                  press in Asks. If purlis restarts, send the merge again"
+            ),
+            Self::LogFull => "this chat's enforcement log is full (10,000 lines), so the person \
+                              merges from here"
+                .to_owned(),
+            Self::LogUnwritten { log } => format!(
+                "purlis can't write its enforcement log (`{log}`), so it carries no merge without \
+                 the person"
             ),
         };
         format!("Held whatever `guards.merge` says: {why}.")
@@ -222,7 +242,7 @@ fn short(sha: &str) -> &str {
 }
 
 /// The chat named `name`, or `unnamed` where purlis has no name for it.
-fn chat_named(name: Option<&str>, unnamed: &str) -> String {
+pub(crate) fn chat_named(name: Option<&str>, unnamed: &str) -> String {
     name.filter(|name| !name.trim().is_empty())
         .map_or_else(|| unnamed.to_owned(), quoted)
 }

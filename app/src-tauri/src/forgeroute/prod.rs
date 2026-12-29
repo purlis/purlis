@@ -561,6 +561,24 @@ impl<'a> Judged<'a> {
 }
 
 impl ConfirmedRecorded {
+    /// What the vouches for `head` come to as a merge of it would read them, for the row of a held
+    /// merge (#10656), from its own read of the records, `open` being the project's chats open now.
+    /// It reads the dispatch records, so never while a hook waits.
+    pub(crate) fn vouched_now(
+        &self,
+        project: &Path,
+        open: &[Chat],
+        project_id: Option<&str>,
+        head: &HeadToMerge<'_>,
+    ) -> Vouched {
+        let pushes = Pushes::read(&self.config_root);
+        let dispatches = Dispatches::of(project);
+        let judged = project_id.map(|id| Judged::by(id, open, &pushes, &dispatches));
+        requestvouch::at_merge(&self.config_root, project_id, head, &|one| {
+            judged.as_ref().is_some_and(|by| by.counts(one, head))
+        })
+    }
+
     /// **What the app's records say of a merge of `head` that `chat` sends** (#10655, #10660), each
     /// read once: how the chat stands to it, what the vouches for it come to, and who can give one
     /// where none counts. A *ready* counts only where its chat is one of `open`, the project's

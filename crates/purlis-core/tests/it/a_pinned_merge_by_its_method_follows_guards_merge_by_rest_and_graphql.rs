@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex};
 use purlis_core::enforcement::Mode;
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{
-    ChatId, HeldSink, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, Refusal, Unanswered,
+    ChatId, HeldSink, Kind, MergeHeldBy, Node, ObjectRepo, Outcome, PullHead, PullRef, Refusal,
+    Unanswered,
 };
 use purlis_core::heldact::Requested;
 
@@ -72,7 +73,7 @@ impl ObjectRepo for Pulls {
 }
 
 #[derive(Default)]
-struct Asked(Mutex<Vec<Requested>>);
+struct Asked(Mutex<Vec<Requested>>, Mutex<Vec<Option<String>>>);
 
 struct Sink(Arc<Asked>);
 
@@ -80,6 +81,16 @@ impl HeldSink for Sink {
     fn ask(&self, _: &ChatId, requested: &Requested) -> String {
         self.0.0.lock().unwrap().push(requested.clone());
         "purlis holds merges. It has asked the person.".to_owned()
+    }
+
+    fn ask_held_by(
+        &self,
+        chat: &ChatId,
+        requested: &Requested,
+        why: Option<&MergeHeldBy>,
+    ) -> String {
+        self.0.1.lock().unwrap().push(why.map(MergeHeldBy::said));
+        self.ask(chat, requested)
     }
 }
 
@@ -194,7 +205,7 @@ fn under_log_gh_pr_merge_with_its_head_pinned_is_carried_and_logged_by_every_met
 }
 
 #[test]
-fn under_off_both_are_carried_and_nothing_is_logged() {
+fn under_off_both_are_carried_and_each_has_its_line() {
     purlis_core::unsteered!();
     let (s, lines, _) = scene(Mode::Off, true);
     assert!(forwarded(&rest_merge(&s, "acme/app", "merge", Some(HEAD))));
@@ -204,7 +215,7 @@ fn under_off_both_are_carried_and_nothing_is_logged() {
         "MERGE",
         Some(HEAD)
     )));
-    assert!(lines.lock().unwrap().is_empty());
+    assert_eq!(lines.lock().unwrap().len(), 2);
 }
 
 #[test]
@@ -585,4 +596,32 @@ fn under_log_land_directs_enqueue_and_a_rest_merge_by_its_sha_alone_are_carried(
     assert!(forwarded(&out), "rest merge: {out:?}");
     assert_eq!(lines.lock().unwrap().len(), 2, "one line for each");
     assert!(asked.0.lock().unwrap().is_empty(), "nobody is asked");
+}
+
+/// **The person's row is handed the sentence the chat's refusal ends with** (#10656), by REST and
+/// GraphQL alike, and none where `guards.merge` itself holds the merge.
+#[test]
+fn a_merge_a_rule_held_hands_its_ask_the_reason_its_chat_was_told() {
+    purlis_core::unsteered!();
+    let moved = "1111111111111111111111111111111111111111";
+    let (s, _, asked) = scene_at(moved, Mode::Log, true);
+    for out in [
+        rest_merge(&s, "acme/app", "merge", Some(HEAD)),
+        gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(HEAD)),
+    ] {
+        let Outcome::Held(held) = &out else {
+            panic!("not held: {out:?}");
+        };
+        let why = asked.1.lock().unwrap().pop().flatten().expect("a reason");
+        assert!(
+            why.starts_with("Held whatever `guards.merge` says: "),
+            "{why}"
+        );
+        assert!(held.said.ends_with(&why), "{}", held.said);
+    }
+
+    let (s, _, asked) = scene(Mode::Enforce, true);
+    rest_merge(&s, "acme/app", "merge", Some(HEAD));
+    gh_pr_merge(&s, "PR_kwDO_7", "MERGE", Some(HEAD));
+    assert_eq!(*asked.1.lock().unwrap(), [None, None]);
 }

@@ -195,17 +195,14 @@ export const config: WebdriverIO.Config = {
   // cut by measured time, not WebdriverIO's equal count (`parts.ts`, #3615). `exclude` still
   // applies to a part, so the specs run apart (below) stay apart.
   //
-  // A stress run (STRESS=1) runs the stress spec LAST, after everything the others left open,
-  // which is what the stress job says it does. In name order it ran 82nd of 106, and the
-  // specs after it ran in an app slowed down by its two hundred chats (#5615). Those specs
-  // failed there and nowhere else: theme-gallery on Ubuntu, and workspace-explorer's chat
-  // start on macOS (#5586).
+  // A stress run (STRESS=1) runs the stress spec ALONE, in an app no other spec has used. It ran
+  // last, after 121 other files, until 2026-12-28: they took 59 of the macOS job's 150 minutes and
+  // left 2 to 3 GB in the web view before the first chat opened, so the run could not tell its own
+  // memory from theirs (#5615, #10589). `ci.yml` runs those files every night on both systems.
   specs: process.env.PURLIS_E2E_PART
     ? specsOfPart(runSpecs(), process.env.PURLIS_E2E_PART).map((name) => `./specs/${name}`)
     : process.env.STRESS === "1"
-      ? [...scenarioSpecs().filter((name) => name !== STRESS_SPEC), STRESS_SPEC].map(
-          (name) => `./specs/${name}`,
-        )
+      ? [`./specs/${STRESS_SPEC}`]
       : ["./specs/**/*.e2e.ts"],
   // The state specs run separately (above). The stress spec runs separately too, and for a
   // different reason: it exists to give charter-app#16 — an app that died once while fifty

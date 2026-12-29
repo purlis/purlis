@@ -60,7 +60,7 @@ fn a_restart_tells_each_chat_whose_ask_waited_that_it_was_lost_and_to_ask_again(
     assert!(line.contains("Lost when purlis restarted"), "{line}");
     assert!(line.contains("push the branch again"), "{line}");
     // Told once: the record is emptied, and a third launch tells nothing.
-    assert!(!path_of(dir.path()).exists());
+    assert!(!path_of(dir.path(), FILE).exists());
     assert!(record(dir.path()).told(|_| Some(1)).is_empty());
 }
 
@@ -76,7 +76,7 @@ fn the_record_is_not_written_before_the_launch_has_told_the_last_runs_asks() {
     let after = record(dir.path());
     after.keep(&[]);
     assert!(
-        path_of(dir.path()).exists(),
+        path_of(dir.path(), FILE).exists(),
         "the last run's record is kept"
     );
     assert_eq!(after.told(|_| Some(9)).len(), 1);
@@ -90,12 +90,12 @@ fn an_ask_answered_or_gone_leaves_the_record_and_none_waiting_removes_it() {
     one.told(|_| None);
     one.keep(&[push(1, 5, "t1"), push(2, 7, "t3")]);
     one.keep(&[push(2, 7, "t3")]);
-    let left = take(dir.path());
+    let left = take(dir.path(), FILE);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].chat, "chat-two");
     one.keep(&[push(2, 7, "t3")]);
     one.keep(&[]);
-    assert!(!path_of(dir.path()).exists());
+    assert!(!path_of(dir.path(), FILE).exists());
 }
 
 #[test]
@@ -106,10 +106,10 @@ fn a_chat_with_no_lasting_id_is_left_out_and_a_record_that_does_not_read_names_n
     one.told(|_| None);
     one.keep(&[push(3, 5, "t1")]);
     assert!(
-        !path_of(dir.path()).exists(),
+        !path_of(dir.path(), FILE).exists(),
         "nothing could name chat 3 later"
     );
-    std::fs::write(path_of(dir.path()), b"{ not json").unwrap();
+    std::fs::write(path_of(dir.path(), FILE), b"{ not json").unwrap();
     assert!(record(dir.path()).told(|_| Some(1)).is_empty());
 }
 
@@ -124,7 +124,7 @@ fn a_second_put_back_in_the_same_run_tells_nothing_of_the_asks_that_wait_now() {
     // A put back retried in the same run (`PutBack::Unread`) runs the reopen again: the ask
     // that waits now is not lost, and is not told so.
     assert!(one.told(|_| Some(1)).is_empty());
-    assert!(path_of(dir.path()).exists(), "it is still recorded");
+    assert!(path_of(dir.path(), FILE).exists(), "it is still recorded");
 }
 
 #[test]
@@ -142,8 +142,12 @@ fn a_record_too_large_names_none_and_one_naming_too_many_names_only_the_first() 
         version: VERSION,
         waiting: (0..MOST_WAITING as u64 + 50).map(one).collect(),
     };
-    std::fs::write(path_of(dir.path()), serde_json::to_vec(&many).unwrap()).unwrap();
-    let taken = take(dir.path());
+    std::fs::write(
+        path_of(dir.path(), FILE),
+        serde_json::to_vec(&many).unwrap(),
+    )
+    .unwrap();
+    let taken = take(dir.path(), FILE);
     assert_eq!(taken.len(), MOST_WAITING);
     assert_eq!(taken[0].ask, 0, "the first of them");
     // Past the byte limit, even a record that reads names none, and it is removed.
@@ -153,9 +157,9 @@ fn a_record_too_large_names_none_and_one_naming_too_many_names_only_the_first() 
     })
     .unwrap();
     big.resize(usize::try_from(MOST_BYTES).unwrap() + 1, b' ');
-    std::fs::write(path_of(dir.path()), &big).unwrap();
-    assert!(take(dir.path()).is_empty());
-    assert!(!path_of(dir.path()).exists());
+    std::fs::write(path_of(dir.path(), FILE), &big).unwrap();
+    assert!(take(dir.path(), FILE).is_empty());
+    assert!(!path_of(dir.path(), FILE).exists());
     // Nor does the record write more than it reads back.
     let kept = record(dir.path());
     kept.told(|_| None);
@@ -163,5 +167,5 @@ fn a_record_too_large_names_none_and_one_naming_too_many_names_only_the_first() 
         .map(|ask| push(1, ask, "main"))
         .collect();
     kept.keep(&now);
-    assert_eq!(take(dir.path()).len(), MOST_WAITING);
+    assert_eq!(take(dir.path(), FILE).len(), MOST_WAITING);
 }

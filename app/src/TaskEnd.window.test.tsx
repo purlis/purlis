@@ -437,6 +437,47 @@ describe("the second step, for a task that is not in the middle of a turn", () =
     );
   });
 
+  describe("a task that waits on its request (#10654)", () => {
+    const waits = (more: Partial<TaskEnding>): Partial<TaskEnding> => ({
+      reported: true,
+      no_report: "'sweep' has reported already.",
+      request: 12,
+      any_can_merge: false,
+      ...more,
+    });
+    const MERGES =
+      "`sweep` waits on request 12. If you close it, `steward 1` can still merge the request, " +
+      "but no chat can push fixes to it.";
+    const ONLY_YOU =
+      "`sweep` waits on request 12. If you close it, only you can merge the request.";
+
+    it.each([
+      ["the chat that can still merge it", { can_merge: "steward 1", any_can_merge: true }, MERGES],
+      ["that only the person can", {}, ONLY_YOU],
+    ])("says %s before it is closed, whichever way was pressed", async (_who, more, says) => {
+      const { tree, asked } = await drawn({ 5: waits(more) });
+      for (const way of [STOP_IT, CLOSE_IT]) {
+        await menuOf(tree, "sweep");
+        await userEvent.click(screen.getByRole("menuitem", { name: way }));
+        const step = await second(`${says} Close it?`);
+        if (way === STOP_IT)
+          await userEvent.click(within(step).getByRole("button", { name: "Keep" }));
+        else await userEvent.click(within(step).getByRole("button", { name: "Close it" }));
+      }
+      await waitFor(() =>
+        expect(ends(asked)).toEqual([{ plane: PLANE, session: 5, way: "now", below: false }]),
+      );
+    });
+
+    it("says it in the one question too, where tasks below it are at work", async () => {
+      const { tree } = await drawn({ 5: waits({ below: ["deep"] }) });
+      await menuOf(tree, "sweep");
+      await userEvent.click(screen.getByRole("menuitem", { name: CLOSE_IT }));
+      const question = await screen.findByRole("alertdialog", { name: "Stop task 'sweep'?" });
+      expect(question).toHaveTextContent(ONLY_YOU);
+    });
+  });
+
   it("keeps the core's refusal where the answer was given, and the task as it was", async () => {
     const { tree, refuses } = await drawn();
     refuses.why = "That chat is not open any more.";

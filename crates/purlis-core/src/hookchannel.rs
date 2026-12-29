@@ -30,12 +30,14 @@ use purlis_session_protocol::session;
 
 use crate::eventlog::{Entry, Recorder};
 use crate::files::Reader;
+use crate::hookwire::PromptHeardLate;
 use crate::hookwire::relay::{Keeping, Relaying};
 use crate::state::kept::ByTheRecord;
 
 mod decides;
 mod handed;
 mod holds;
+mod prompts;
 mod record;
 pub use record::{how_its_run_ended, its_run_ends, its_run_hibernates};
 mod turns;
@@ -224,13 +226,26 @@ impl EventLog {
 fn into_the_log<'a>(
     log: &'a Mutex<Recorder>,
     root: &'a Path,
+    late: &'a dyn Fn(PromptHeardLate),
 ) -> impl FnMut(crate::hookwire::spool::Drained) -> std::io::Result<()> + 'a {
+    use crate::hookwire::spool::{Drained, Spooled};
     move |item| {
+        let prompt = match &item {
+            Drained::Line {
+                line: Spooled::Report(report),
+                ..
+            } => PromptHeardLate::said_by(report),
+            _ => None,
+        };
         let (event, durable) = {
             let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
             (log.spooled(root, item), log.durable())
         };
-        durable.through(event?.seq)
+        durable.through(event?.seq)?;
+        if let Some(prompt) = prompt {
+            late(prompt);
+        }
+        Ok(())
     }
 }
 
@@ -365,7 +380,7 @@ pub fn spool_ended(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>, ch
     use crate::hookwire::spool;
     let dir = spool::dir_for(socket);
     let ended = match log {
-        Some(log) => spool::end_chat(&dir, chat, &mut into_the_log(log, root)),
+        Some(log) => spool::end_chat(&dir, chat, &mut into_the_log(log, root, &|_| {})),
         None => spool::forget_chat(&dir, chat),
     };
     if let Err(why) = ended {
@@ -454,13 +469,22 @@ pub fn watching_spools(after: Duration, drain: impl Fn(u32) + Send + 'static) ->
 }
 
 /// Chat `chat`'s spool in `dir`, of the project at `root`, drained into `log` while the host
-/// runs, where it holds a line ([`watching_spools`]).
-pub fn drain_while_running(dir: &Path, root: &Path, log: &Mutex<Recorder>, chat: u32) {
+/// runs, where it holds a line ([`watching_spools`]). `late` is told each prompt of the chat's own
+/// among them, once it is recorded (#10601). **It may have been heard too**: a line the window took
+/// too slowly was heard here, and its hook kept it all the same. Only a copy of a recorded line is
+/// left out, so who is told must count no second turn for it.
+pub fn drain_while_running(
+    dir: &Path,
+    root: &Path,
+    log: &Mutex<Recorder>,
+    chat: u32,
+    late: &dyn Fn(PromptHeardLate),
+) {
     use crate::hookwire::spool;
     if !spool::holds_lines(dir, chat) {
         return;
     }
-    if let Err(why) = spool::drain_running(dir, chat, &mut into_the_log(log, root)) {
+    if let Err(why) = spool::drain_running(dir, chat, &mut into_the_log(log, root, late)) {
         tracing::warn!(
             "purlis: chat {chat}'s hook spool was not drained while it runs ({why}); it is \
              drained at the next look, at its end or at the next open"
@@ -1034,6 +1058,23 @@ impl purlis_host::Hear for HookChannels {
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        Ok(Some(Arc::new(self.opened(project, path, hand_on)?)))
+    }
+
+    #[cfg(unix)]
+    fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
+        Some(crate::buildslots::listed(&self.build_slots))
+    }
+}
+
+impl HookChannels {
+    /// The channel [`purlis_host::Hear::open`] answers.
+    fn opened(
+        &self,
+        project: &str,
+        path: &Path,
+        hand_on: purlis_host::HandOn,
+    ) -> Result<HookChannel, String> {
         // What a runner's host that was killed left of its chats' temporary folders (#10429), once,
         // before a chat is started here, and never while a chat of another host here runs.
         if let Some(sharing) = &self.sharing {
@@ -1066,8 +1107,12 @@ impl purlis_host::Hear for HookChannels {
         for one in &ran_on {
             one.reports_again(path, &tokens, &board);
         }
+        let prompts = Arc::new(prompts::Prompts::default());
+        // Where the window is told of a prompt heard late, once the relay is there (#10601).
+        let tells: Arc<std::sync::OnceLock<std::sync::Weak<Relaying>>> = Arc::default();
         // A chat's spool drained while it runs (#952), set off by its lines.
         let spooled = {
+            let (prompts, board, tells) = (Arc::clone(&prompts), board.clone(), Arc::clone(&tells));
             let (dir, root, log) = (
                 crate::hookwire::spool::dir_for(&socket),
                 path.to_path_buf(),
@@ -1075,7 +1120,12 @@ impl purlis_host::Hear for HookChannels {
             );
             watching_spools(self.spools_after, move |chat| {
                 if let Some(recorder) = log.recorder() {
-                    drain_while_running(&dir, &root, &recorder, chat);
+                    drain_while_running(&dir, &root, &recorder, chat, &|late| {
+                        prompts.heard_late(&late, std::time::Instant::now(), &board.board());
+                        if let Some(relaying) = tells.get().and_then(std::sync::Weak::upgrade) {
+                            relaying.tell_prompt_late(late);
+                        }
+                    });
                 }
             })
         };
@@ -1104,6 +1154,7 @@ impl purlis_host::Hear for HookChannels {
                 heard_from: {
                     let turns = turns.clone();
                     let begun = Arc::clone(&begun);
+                    let prompts = Arc::clone(&prompts);
                     let looks = looks.clone();
                     let (decider, board) = (Arc::clone(&decider), board.clone());
                     Box::new(move |chat, heard| {
@@ -1112,6 +1163,7 @@ impl purlis_host::Hear for HookChannels {
                         }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
+                        prompts.heard(chat, heard, std::time::Instant::now(), &board.board());
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
                         }
@@ -1132,6 +1184,7 @@ impl purlis_host::Hear for HookChannels {
                 },
             },
         );
+        tells.set(Arc::downgrade(&relaying)).ok();
         relaying.deciding_with(decides::asked_of(Arc::clone(&decider), board.clone()));
         // A permission ask no window takes waits here (#10619).
         let holds = holds::HomeAsks::new(path, log.clone(), board.clone(), Arc::clone(&decider));
@@ -1144,6 +1197,17 @@ impl purlis_host::Hear for HookChannels {
                 let holds = Arc::clone(&holds);
                 Box::new(move |asked| holds.a_window_took(asked))
             },
+        });
+        // What an ask shows is read again as a line that may hand a value goes (#10619).
+        relaying.telling_as_a_value_goes({
+            let holds = Arc::clone(&holds);
+            Box::new(move |only_waits| holds.a_value_may_go(only_waits))
+        });
+        relaying.telling_of_values_untaken({
+            let holds = Arc::clone(&holds);
+            Box::new(move |chat| {
+                holds.telling(|decider| decider.no_window_took_the_value(chat));
+            })
         });
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
         // (#2047).
@@ -1181,7 +1245,7 @@ impl purlis_host::Hear for HookChannels {
             }
         }
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
-        Ok(Some(Arc::new(HookChannel {
+        Ok(HookChannel {
             socket,
             root: path.to_path_buf(),
             log,
@@ -1190,16 +1254,12 @@ impl purlis_host::Hear for HookChannels {
             board,
             turns,
             begun,
+            prompts,
             decider,
             holds,
             sharing,
             reading: Mutex::new(Some(reading)),
-        })))
-    }
-
-    #[cfg(unix)]
-    fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
-        Some(crate::buildslots::listed(&self.build_slots))
+        })
     }
 }
 
@@ -1340,6 +1400,8 @@ struct HookChannel {
     turns: Option<Arc<HostedTurns>>,
     /// How many turns each chat has begun, as its hooks said (#9764).
     begun: Arc<TurnsBegun>,
+    /// What each chat's prompt is known to hold (#10601).
+    prompts: Arc<prompts::Prompts>,
     /// What answers its chats' quick questions here (#10617), once the host gives it.
     decider: TheDecider,
     /// The permission asks that wait here (#10619).
@@ -1425,6 +1487,7 @@ impl HookChannel {
         self.relaying.commits_nowhere(number);
         self.tokens.forget(number);
         self.begun.forget(number);
+        self.prompts.forget(number);
         if let Some(decider) = self.decider.get() {
             decider.closed(number);
         }
@@ -1468,8 +1531,20 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn bind(&self, number: u32, pid: u32) {
+        self.holds.telling(|decider| decider.starts(number));
         shares_memory(self.sharing.as_ref(), number, pid);
         its_program_is(&self.tokens, &self.board, number, pid);
+        self.prompts.starts_empty(number);
+    }
+
+    fn typed(&self, number: u32, whose: Option<session::Whose>, bytes: &[u8]) {
+        let board_says = prompts::chat_is(&self.board.board(), number);
+        self.prompts
+            .typed(number, whose, bytes, std::time::Instant::now(), board_says);
+    }
+
+    fn not_typed(&self, number: u32) {
+        self.prompts.not_typed(number);
     }
 
     fn ended(&self, number: u32, pid: u32) {
@@ -1481,6 +1556,7 @@ impl purlis_host::Channel for HookChannel {
             }
             self.holds.chat_ended(number);
             self.board.runs_here_no_more(number);
+            self.prompts.forget(number);
             if let Some(turns) = &self.turns {
                 turns.program_ended(number);
             }
@@ -1598,6 +1674,12 @@ impl purlis_host::Channel for HookChannel {
             .unwrap_or(Ok(serde_json::Value::Null))
     }
 
+    fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
+        self.holds
+            .telling(|decider| decider.takes_masks(link, part))
+            .unwrap_or_else(|| Err("this host takes no masks".to_owned()))
+    }
+
     fn asks(&self) -> Vec<purlis_session_protocol::asks::AskShown> {
         self.holds.shown()
     }
@@ -1615,13 +1697,25 @@ impl purlis_host::Channel for HookChannel {
 
     /// A window holds the project: the logins and undeclared runs that waited for one are
     /// handed on to it now (#10009).
-    fn window_holds(&self, link: u64) {
-        self.holds.telling(|decider| decider.held_by(link));
+    fn window_holds(&self, _link: u64) {
+        self.holds.may_have_moved();
         self.relaying.a_window_holds();
     }
 
-    fn link_let_go(&self, link: u64) {
-        self.holds.telling(|decider| decider.let_go_by(link));
+    fn link_let_go(&self, _link: u64) {
+        self.holds.may_have_moved();
+    }
+
+    fn link_takes(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.held_by(link);
+        }
+    }
+
+    fn link_leaves(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.let_go_by(link);
+        }
     }
 
     /// Each slot a chat's server dials in on goes only to a window the host links now.

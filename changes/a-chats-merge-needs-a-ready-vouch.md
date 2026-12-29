@@ -7,4 +7,4 @@
   ready* refuses it until a new head is pushed. This applies to chats already running from their
   next merge (#10660).
 - **A chat you started yourself still asks you to merge its own head when no chat vouched for it**,
-  since no chat above it can (#10661).
+  since no chat above it can, and the ask says so (#10661).

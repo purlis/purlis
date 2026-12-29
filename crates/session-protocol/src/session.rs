@@ -898,10 +898,54 @@ use crate::view::{Limits, Views};
 /// 1.131 has a session host be the home of a project (#10618, ADR 0134): it opens it with no
 /// window, and again each time the host starts ([`Command::OpenAtHome`], [`HOMES`]). A project
 /// nobody approved on that machine stays closed and is asked about ([`HomeStands::Asks`]).
+///
+/// 1.132 has a window say whose bytes it types into a chat ([`Command::Write`], [`Whose`],
+/// #10601), so the host can follow what the chat's prompt is known to hold. Bytes that do not say
+/// are typed all the same, and leave that not known; a host before 1.132 ignores the word.
+///
+/// 1.133 has the window give its own machine's home what it masks (#10619, ADR 0134), in parts
+/// ([`GivenMasks`], [`KNOWS_MASKS`]): digests and the keys they are made under, never a value. The
+/// home says in its answer whether it takes any. A host before it is given none, so on it a window
+/// alone allows a permission ask, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 131,
+    minor: 133,
 };
+
+/// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
+/// is given none.
+pub const KNOWS_MASKS: Version = Version {
+    major: 1,
+    minor: 133,
+};
+
+/// **One part of what a window masks, for its project's home** (#10619), as the core says it. Kept in
+/// memory alone: no `Debug` prints it, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GivenMasks(String);
+
+impl GivenMasks {
+    pub fn new(part: String) -> Self {
+        Self(part)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GivenMasks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GivenMasks(..)")
+    }
+}
+
+impl Drop for GivenMasks {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
 /// host before.
@@ -1592,6 +1636,26 @@ pub const REFUSALS: &[&str] = &[
     IN_USE,
 ];
 
+/// **Whose bytes a [`Command::Write`] types into a chat** (#10601): what the host follows a
+/// chat's prompt by. It changes nothing of what is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whose {
+    /// The person's keys or paste, from the chat's pane.
+    Person,
+    /// The person's too, kept while the chat could not take them and typed as it wakes.
+    PersonAsItWoke,
+    /// The terminal's own answer to its program, or a mouse report: no key at all.
+    Terminal,
+    /// A line purlis sends, or a key such as an interrupt.
+    Purlis,
+    /// Text purlis puts in the prompt, for the person to send.
+    PurlisPutThere,
+    /// A word of a later minor this one does not know: nobody's, as far as this end can say.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1610,6 +1674,9 @@ pub enum Command {
         chat: String,
         #[serde(with = "base64_bytes")]
         bytes: Vec<u8>,
+        /// Whose they are, where the client says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whose: Option<Whose>,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -1849,6 +1916,9 @@ pub enum Command {
     TellHome {
         project: String,
         facts: serde_json::Value,
+        /// One part of what the window masks ([`KNOWS_MASKS`]), taken after `facts`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        masks: Option<GivenMasks>,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
@@ -6091,6 +6161,7 @@ impl Client {
         self.done(Command::Write {
             chat: chat.into(),
             bytes: bytes.to_vec(),
+            whose: None,
         })
         .await
     }

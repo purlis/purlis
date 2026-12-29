@@ -22,7 +22,9 @@ use crate::finished::{self, Commits, NotFinished};
 use crate::repocmd::Say;
 use crate::worktree::{self, Located, git, standing};
 
-use super::{Asked, Because, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept};
+use super::{
+    Asked, Because, BranchFate, Folder, Heard, Kept, ListedFolder, Mode, PruneKept, Removal, Swept,
+};
 
 /// **Where a folder's git runs**: inside its checked clone and folder, with the run's
 /// isolation. The real one is [`Checked`]; a test's records what it is asked.
@@ -208,13 +210,7 @@ pub(crate) fn run_through(
             (AfterReading::Propose, None)
         }
     };
-    let because = match (asked.records.unrecorded(), asked.records.newer_version()) {
-        (Some(super::Unrecorded::NoDataHome), _) => Because::NoDataFolder,
-        (Some(super::Unrecorded::NoApp), _) => Because::NotChosenYet,
-        (None, Ok(true)) => Because::NewerVersion,
-        (None, Ok(false)) => Because::NotChosenYet,
-        (None, Err(why)) => Because::StateUnwritable(why.to_string()),
-    };
+    let because = Because::of_records(asked.records);
     let mut swept = Swept::default();
     for ws in asked.scope.workspaces() {
         // Before it reads: the marks this run can take that stopped after their folder went are
@@ -255,6 +251,19 @@ pub(crate) fn run_through(
         };
         swept.proposed.extend(aside.iter().cloned());
         swept.ignored.extend(std::mem::take(&mut reading.ignored));
+        // What becomes of each branch if its folder is removed, told with the answers (R-314).
+        let fates: Vec<(Folder, BranchFate)> = reading
+            .candidates
+            .iter()
+            .map(|one| {
+                let its = super::its_branch(one.commits, super::BranchPolicy::DeleteReached);
+                let fate = match its {
+                    super::ItsBranch::Deleted(_) => BranchFate::Deleted,
+                    super::ItsBranch::Kept(_) | super::ItsBranch::None => BranchFate::Kept,
+                };
+                (one.folder.clone(), fate)
+            })
+            .collect();
         let mut kept =
             match act {
                 AfterReading::Propose => {
@@ -273,6 +282,7 @@ pub(crate) fn run_through(
                     heard(Heard::Read {
                         ws: ws.to_owned(),
                         answers,
+                        fates,
                     });
                     swept.proposed.extend(
                         proposed
@@ -297,6 +307,7 @@ pub(crate) fn run_through(
                             }))
                             .chain(held_answers())
                             .collect(),
+                        fates,
                     });
                     swept.proposed.extend(settled.proposed);
                     settled.kept

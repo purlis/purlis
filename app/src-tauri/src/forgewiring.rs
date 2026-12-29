@@ -33,7 +33,7 @@ use purlis_core::forge::credential::{
 use purlis_core::forge::held::{CredentialTokens, WorkflowTransports, held_forge};
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::listener::{PushGate, PushRead, PushVerdict};
-use purlis_core::forge::proxy::{ChatId, ForgeProxy, HeldSink};
+use purlis_core::forge::proxy::{ChatId, ForgeProxy, HeldSink, MergeHeldBy};
 use purlis_core::forge::route::HostScope;
 use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Forge, ForgeError};
@@ -683,6 +683,10 @@ impl HeldContext for ProjectContext {
     }
 
     fn merge(&self, chat: &ChatId, request: &Request) -> String {
+        self.merge_held_by(chat, request, None)
+    }
+
+    fn merge_held_by(&self, chat: &ChatId, request: &Request, why: Option<&MergeHeldBy>) -> String {
         let Some(session) = self.session(chat) else {
             return "purlis did not hold this merge: this chat is not open.".to_owned();
         };
@@ -699,7 +703,7 @@ impl HeldContext for ProjectContext {
             request: request.clone(),
             cwd: cwd.display().to_string(),
         };
-        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask))
+        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask, why))
     }
 
     /// **The chat's branch follows the commit the person's press published** (#8273), where it

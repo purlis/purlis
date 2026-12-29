@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
-import { AnchoredTooltip, onTooltipEscape, TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
+import { AnchoredTooltip, TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
 import { useWindowLeft } from "../windowLeft";
 
 /**
@@ -30,6 +29,17 @@ function listenForKeys() {
 }
 
 /**
+ * **Whether a key has moved the keyboard since a menu's row was drawn.** A menu puts the keyboard
+ * on its first row by itself as it opens; nobody moved to that row, and a tooltip it raised would
+ * take the Escape meant for the menu (#10928).
+ */
+export function useKeySinceDrawn(): () => boolean {
+  const [atFirst] = useState(() => keysHeard);
+  useEffect(listenForKeys, []);
+  return useCallback(() => keysHeard !== atFirst, [atFirst]);
+}
+
+/**
  * Whether the keyboard or the pointer has **rested** on a menu's row, and the two handlers that
  * tell it. React Aria gives a row the keyboard when the pointer comes onto it, so its focus is
  * where the pointer is as well as where the arrows are, and one pair of handlers reads both.
@@ -48,12 +58,7 @@ export function useRested(has: boolean): {
   const soon = useRef(0);
   const later = useRef(0);
   const held = useRef(false);
-  // How many keys the window had heard when the row was drawn.
-  const keysAtFirst = useRef(-1);
-  useEffect(() => {
-    listenForKeys();
-    keysAtFirst.current = keysHeard;
-  }, []);
+  const keySince = useKeySinceDrawn();
   const wake = useCallback(() => {
     window.clearTimeout(soon.current);
     window.clearTimeout(later.current);
@@ -64,17 +69,17 @@ export function useRested(has: boolean): {
   const onFocus = useCallback(
     (event?: unknown) => {
       if (!has) return;
-      // **Only a person's rest.** A menu puts the keyboard on its first row by itself as it
-      // opens; that is no rest, and a tooltip it raised would take the Escape meant for the
-      // menu. A row the pointer is on, or one a key moved to after the menu came, is.
+      // **Only a person's rest**, never the menu's own first row as it opens
+      // ({@link useKeySinceDrawn}): a row the pointer is on, or one a key moved to after the menu
+      // came.
       const row = (event as { currentTarget?: unknown } | undefined)?.currentTarget;
       const hovered = row instanceof Element && row.matches(":hover");
-      if (!hovered && keysHeard === keysAtFirst.current) return;
+      if (!hovered && !keySince()) return;
       window.clearTimeout(soon.current);
       window.clearTimeout(later.current);
       soon.current = window.setTimeout(() => setRested(true), TIP_AFTER_MS);
     },
-    [has],
+    [has, keySince],
   );
   // Gone from the row, the tooltip stays for the pointer to cross onto it, and goes unless it did.
   const onBlur = useCallback(() => {
@@ -138,13 +143,13 @@ export function MenuTip({
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
-  useEffect(() => onTooltipEscape(() => flushSync(onClose)), [onClose]);
   return (
     <>
       <span ref={anchor} data-scope="menu" data-part="tip-anchor" aria-hidden="true" />
       <AnchoredTooltip
         anchor={anchor}
         side={side === "right" ? "end" : "start"}
+        onDismiss={onClose}
         onPointerEnter={hold?.onPointerEnter}
         onPointerLeave={hold?.onPointerLeave}
       >

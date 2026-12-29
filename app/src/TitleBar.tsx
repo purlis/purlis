@@ -156,6 +156,8 @@ export function TitleBar({
     /** The active workspace's repos, counted into the indicator (charter-app#299). */
     repos?: readonly RepoSaving[];
     busy: boolean;
+    /** The update its incoming count asked for is under way. */
+    updating?: boolean;
     onOpen: () => void;
     onSave: () => void;
     /** Update from remote, on the incoming count's press (qw348). */

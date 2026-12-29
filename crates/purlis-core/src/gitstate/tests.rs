@@ -245,7 +245,6 @@ fn every_marker_git_leaves_is_one_operation() {
         ("MERGE_HEAD", Operation::Merge),
         ("rebase-merge", Operation::Rebase),
         ("rebase-apply", Operation::Rebase),
-        ("REBASE_HEAD", Operation::Rebase),
         ("CHERRY_PICK_HEAD", Operation::CherryPick),
         ("REVERT_HEAD", Operation::Revert),
         ("BISECT_LOG", Operation::Bisect),
@@ -256,6 +255,13 @@ fn every_marker_git_leaves_is_one_operation() {
         std::fs::write(git_dir.join(marker), "").unwrap();
         assert_eq!(Operation::in_progress(&git_dir), Some(op), "{marker}");
     }
+    // git leaves this one behind when a rebase that stopped has finished (#10850).
+    let leftover = dir.path().join("leftover");
+    std::fs::create_dir_all(&leftover).unwrap();
+    std::fs::write(leftover.join("REBASE_HEAD"), "").unwrap();
+    assert_eq!(Operation::in_progress(&leftover), None);
+    std::fs::write(leftover.join("MERGE_HEAD"), "").unwrap();
+    assert_eq!(Operation::in_progress(&leftover), Some(Operation::Merge));
     let am = dir.path().join("am");
     std::fs::create_dir_all(am.join("rebase-apply")).unwrap();
     std::fs::write(am.join("rebase-apply/applying"), "").unwrap();

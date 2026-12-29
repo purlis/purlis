@@ -456,7 +456,6 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "start_chat_step",
             "take_up_sandbox_block",
             "task_question",
-            "persona_chats_of",
             "chats_that_would_not_start",
             "skill_move_needs_grant",
             "chat_states",
@@ -474,6 +473,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // `Viewers`' lock, in memory. It overtakes an async `repos_model` still out, so the
             // window sends it only once its last ask has settled.
             "repos_view_closed",
+            // The project's low disks, as its measure worker last read them (#10747): in memory.
+            "low_disks",
             // A move waiting on a sign-in prepared again (#3477): in memory, the preparing on its
             // own thread.
             "chat_move_signed_in",

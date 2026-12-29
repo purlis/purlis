@@ -2079,6 +2079,18 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn input_of(
+        &self,
+        id: u32,
+        whose: purlis_session_protocol::session::Whose,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        match self.host_of(id) {
+            Some(host) => host.input_of(id, whose, bytes),
+            None => self.here.input_of(id, whose, bytes),
+        }
+    }
+
     fn resize(&self, id: u32, size: Size) -> Result<(), String> {
         match self.host_of(id) {
             Some(host) => host.resize(id, size),

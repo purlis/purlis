@@ -125,7 +125,7 @@ export function ForgeTokenSignIn({
       }}
       title="Sign in with a token"
       subtitle="for this machine; the token is kept in your system keychain"
-      cancel={{ isDisabled: checking, onPress: onCancel }}
+      cancel={{ unavailable: checking, onPress: onCancel }}
       main={{
         children: checking ? "Checking…" : "Sign in",
         reserve: ["Sign in", "Checking…"],
