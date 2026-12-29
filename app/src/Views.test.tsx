@@ -1202,10 +1202,13 @@ describe("a change's Push and Land (#474)", () => {
     await within(asking).findByText(/at 6dcb09b5b578 →/);
     await userEvent.click(within(asking).getByRole("button", { name: "Push" }));
 
+    // A live region that is there before its words, so a screen reader says each as it comes.
+    const said = await within(asking).findByRole("status");
+    expect(said).toBeEmptyDOMElement();
     act(() => waiting?.onmessage({ on: "git" }));
-    expect(await within(asking).findByText("Waiting for git…")).toBeInTheDocument();
+    expect(await within(said).findByText("Waiting for git…")).toBeInTheDocument();
     act(() => waiting?.onmessage({ on: "GitHub" }));
-    expect(await within(asking).findByText("Waiting for GitHub…")).toBeInTheDocument();
+    expect(await within(said).findByText("Waiting for GitHub…")).toBeInTheDocument();
     expect(within(asking).queryByText("Waiting for git…")).toBeNull();
 
     finish(["✓ widget opened → #7"]);
