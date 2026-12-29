@@ -105,7 +105,10 @@ fn a_clearing_the_last_host_left_half_done_is_settled_at_the_first_look() {
     let one = bench.built("one", 1);
     // Another folder's output, so the look has a time to count from.
     let other = bench.built("other", 1);
-    let left = half_done(&bench, &one, 1_764_000_000_000, false);
+    // Cleared as it was built: what Removed says is read a month back.
+    let built = one.join("target").symlink_metadata().unwrap().mtime();
+    let wall = u64::try_from(built).unwrap() * 1_000;
+    let left = half_done(&bench, &one, wall, false);
 
     bench.look(5);
 
