@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798548619971,
+  "lastUpdate": 1798553389485,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -61580,6 +61580,126 @@ window.BENCHMARK_DATA = {
             "value": 131.5,
             "unit": "ms",
             "extra": "median of 10 switches: 136, 119, 124, 140, 118, 125, 128, 137, 143, 135 ms; worst 143 ms; commit d71d45c28b1a385e7e211cb5c53722f118e4fc6c, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "79d9116f8898f69fe030cfa950669a285b6865b6",
+          "message": "A phone reads a chat only where this computer masks all it may show (#10975)\n\n* WIP: masks a window gives its project's home (#10619)\n\nNot built yet on this runner: the tests were written against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP for part 2b, to be taken out before 2a's pull request: a window's view of its home's asks (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a home relies on its window's masks while they are all it needs (#10619)\n\nPart 1's diff (#10825) is laid in here until main has it. The rule itself\n(decider/word.rs) is still a stub, so its tests are to be seen failing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a host test for an ask masked with no window, and the ADR names #10607 (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: 2b's view of the home's asks leaves this branch until 2b (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks while they are all it needs (#10619)\n\nThe rule itself, its tests seen failing against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An Allow refused as the home's trust ran out shows every client the mask (#10619)\n\nIts test was seen failing with the rule in and this left out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The part of what a window masks is a recorded frame of the session protocol (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks in one telling, for one project (#10619)\n\nThe masks go before the facts and the word that they are all, which go\ntogether. A window's word is taken from a link that holds the project,\nstands while it is the only one, and ends as more of the masks comes.\nWhat ends the trust for good ends it for that project alone. A window\nsays of no chat it cannot be sure of that its home knows it, and to a\nhost that takes no masks it says so of none. The protocol is 1.131.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A line's trust runs from its hand-over, and what is lost stays so for the host's life (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat that only waits as its window goes was handed nothing (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What one home alone kept is known to nobody once that home has gone (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone reads a chat only where this computer masks all it may show\n\nOf any other chat it says to open it on the computer. Such a chat's line and\nasks are a mask there. ADR 0138 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone keeps its sentence, and a refused read of an output gives nothing\n\nThe chat that asks is told of a task's words only once it may read them. The\nnew tests build.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The chats a phone does not read are kept in a file of their own\n\nOn every platform, and written before anything is given that rests on it.\nA phone is shown a mask for the name and the branch of such a chat too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test that closes a chat says that it closes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A marked task's name is a mask in the chat that started it, and the marks' file follows no link\n\nThe two docs say it in the tiers' own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T12:43:12Z",
+          "tree_id": "360554fa74bc6e8512b96dc46a71242d06fe82a4",
+          "url": "https://github.com/purlis/purlis/commit/79d9116f8898f69fe030cfa950669a285b6865b6"
+        },
+        "date": 1798553366653,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 41, 35, 46, 41, 43, 43, 38, 45 ms; worst 46 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 46, 45, 44, 44, 43, 42, 43, 44, 43 ms; worst 55 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 50, 47, 53, 48, 53, 49, 52, 47, 51 ms; worst 53 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 50, 50, 49, 47, 51, 49, 50, 51, 49 ms; worst 51 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 53, 43, 43, 32, 42, 49, 45, 52 ms; worst 53 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 94,
+            "unit": "ms",
+            "extra": "median of 10 switches: 99, 89, 95, 94, 89, 92, 97, 89, 94, 94 ms; worst 99 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 46, 65, 46, 37, 55, 68, 53, 39, 54 ms; worst 68 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 127, 125, 125, 129, 123, 121, 127, 115, 133 ms; worst 133 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 39, 39, 41, 41, 39, 40, 42, 43 ms; worst 46 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 40, 40, 39, 39, 38, 41, 40, 37, 42 ms; worst 42 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 40, 43, 44, 38, 44, 43, 45, 42, 44 ms; worst 45 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 37, 40, 43, 41, 43, 41, 45, 40, 43 ms; worst 45 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 39, 54, 42, 53, 43, 42, 53, 48, 51 ms; worst 54 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 93, 82, 83, 80, 80, 86, 82, 83, 83, 82 ms; worst 93 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 58, 43, 36, 45, 53, 42, 55, 41, 38 ms; worst 58 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 125, 126, 140, 124, 116, 137, 119, 121, 120, 124 ms; worst 140 ms; commit 79d9116f8898f69fe030cfa950669a285b6865b6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
