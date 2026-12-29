@@ -294,6 +294,9 @@ impl MergeStance for PolicyMergeStance {
 }
 
 #[cfg(test)]
+mod carried_tests;
+
+#[cfg(test)]
 mod refusal_tests;
 
 #[cfg(test)]

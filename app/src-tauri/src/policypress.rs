@@ -836,6 +836,70 @@ mod tests {
         assert_eq!(dropped, bad.len());
     }
 
+    /// A merge's line in chat [`ONE`] about `host`, with `more` after it.
+    fn carried(host: &str, more: &str) -> String {
+        let (at, rule) = ("2026-12-29T09:00:00Z", enforcement::RULE_MERGE_HOLD);
+        let plain = line(at, "guards.merge", rule, ONE, Some(host));
+        plain.replace("}\n", &format!("{more}}}\n"))
+    }
+
+    #[test]
+    fn a_carried_merge_is_counted_once_and_handed_to_the_window_with_what_it_merged() {
+        // #10657: it names its repo where another line names a `host:port`.
+        let head = "a".repeat(40);
+        let of = |more: &str| {
+            let whole = format!(",\"request\":7,\"head\":\"{head}\"{more}");
+            carried("github.com/acme/app", &whole)
+        };
+        let vouched = of(&format!(",\"voucher\":\"{TWO}\""));
+        let dir = logged(&[(ONE, of("") + &vouched + &of(",\"ending\":\"merged\""))]);
+        let log = log_of(logged_at(dir.path()), |chat| match chat {
+            ONE => Some(12),
+            TWO => Some(9),
+            _ => None,
+        });
+        assert_eq!((log.count, log.dropped), (2, 0));
+        let lines = serde_json::to_value(&log.lines).expect("JSON");
+        let merge = |vouched: bool, voucher: Option<u32>| {
+            serde_json::json!({
+                "repo": "acme/app", "request": 7, "head": "aaaaaaaaaaaa",
+                "vouched": vouched, "voucher": voucher,
+            })
+        };
+        assert_eq!(lines[0]["carried"], merge(true, Some(9)), "{lines}");
+        assert_eq!(lines[1]["carried"], merge(false, None), "{lines}");
+        assert_eq!(lines[1]["session"], 12, "{lines}");
+    }
+
+    #[test]
+    fn a_carried_merges_line_the_app_would_not_write_is_left_out_and_counted() {
+        let head = "a".repeat(40);
+        let whole = format!(",\"request\":7,\"head\":\"{head}\"");
+        let repo = "github.com/acme/app";
+        let bad = [
+            carried(repo, ",\"request\":7"),
+            carried(repo, &format!(",\"head\":\"{head}\"")),
+            carried(repo, ",\"request\":7,\"head\":\"rm -rf /home/someone\""),
+            carried(repo, &format!("{whole},\"voucher\":\"../../someone\"")),
+            carried(repo, ",\"ending\":\"merged\""),
+            carried("github.com/acme/app?token=x", &whole),
+            carried("github.com/../app", &whole),
+            carried("github.com", &whole),
+            carried("example.com:443", &whole),
+            // Only a merge names a repo.
+            line(
+                "2026-12-29T09:00:00Z",
+                "asks",
+                enforcement::RULE_HOST_ASK,
+                ONE,
+                Some(repo),
+            ),
+        ];
+        let dir = logged(&[(ONE, bad.concat() + &carried(repo, &whole))]);
+        let (lines, dropped) = logged_at(dir.path());
+        assert_eq!((lines.len(), dropped), (1, bad.len()));
+    }
+
     #[test]
     fn the_count_says_every_line_and_the_window_is_handed_the_newest_500() {
         let lines: Vec<enforcement::Logged> = (0..=MOST_LINES)
