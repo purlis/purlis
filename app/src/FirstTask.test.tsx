@@ -391,6 +391,29 @@ describe("the first task", () => {
     });
   });
 
+  it("opens one shell when Show its diff is pressed again while the first starts (#10930)", async () => {
+    let opened = (_: number) => {};
+    const starting = new Promise<number>((resolve) => {
+      opened = resolve;
+    });
+    const { calls } = core((cmd) => (cmd === "open_session" ? starting : undefined));
+    render(<App />);
+    const { person, pane: first, strip } = await openTheFirstTask();
+    await person.click(within(first).getByRole("button", { name: "Start the first chat" }));
+    await waitFor(() => expect(calls("first_task_run")).toHaveLength(1));
+    const pane = await backToTheTask(person, strip);
+    const show = await within(pane).findByRole("button", { name: "Show its diff" });
+
+    await person.click(show);
+    await person.click(show);
+
+    expect(calls("open_session")).toHaveLength(1);
+    expect(show).toHaveAttribute("aria-busy", "true");
+    opened(30);
+    await waitFor(() => expect(calls("send_input")).toHaveLength(1));
+    expect(calls("open_session")).toHaveLength(1);
+  });
+
   it("reads the start options again on Read again, when they could not be read (#1296)", async () => {
     const why = "purlis could not read the project's profiles.";
     // The first run reads them too, before the tab is opened: only the tab's reads fail, until

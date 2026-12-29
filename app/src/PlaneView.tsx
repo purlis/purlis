@@ -4087,10 +4087,11 @@ export const PlaneView = memo(function PlaneView({
       named = false,
       oneJob = false,
       ownTab = false,
-    ) => {
+    ): Promise<void> => {
       const name =
         oneJob && typed?.line !== undefined ? loginName(typed.line) : `shell ${takeChatNumber()}`;
-      void start(name)
+      // Handed back, so the button that asked holds until it has started (#10930).
+      return start(name)
         .then((opened) => {
           if (opened.status === "error") {
             refusedBy("shell", opened.error);
@@ -11794,8 +11795,8 @@ export const PlaneView = memo(function PlaneView({
         });
       },
       // "Start a chat here" from a file's preview, with its lines (#1151): the row's own act.
-      start: (r) => {
-        void startChatHere(
+      start: (r) =>
+        startChatHere(
           { workspace: r.workspace, repo: r.repo, piece: r.piece, path: r.path },
           r.lines,
         ).then((ran) => {
@@ -11803,8 +11804,7 @@ export const PlaneView = memo(function PlaneView({
           // Approve and start… (#3968).
           if (ran.ok && ran.said === undefined) return;
           setReport(saidOf("file.chat", ran));
-        });
-      },
+        }),
     };
   }, [chatsByNumber, nameOf, nameOfListed, plane, showChat, sidebar, startChatHere, tabs]);
 
