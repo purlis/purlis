@@ -13,7 +13,7 @@ use std::time::Duration;
 use purlis_core::enforcement::{self, Mode};
 use purlis_core::forge::mergestance::{ChatFloors, PolicyMergeStance};
 use purlis_core::forge::proxy::listener::{
-    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
+    ChatCa, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
 };
 use purlis_core::forge::proxy::{
     Credential, CredentialError, CredentialRefused, CredentialRequest, CredentialSource, Kind,
@@ -22,7 +22,7 @@ use purlis_core::forge::proxy::{
 use purlis_core::secrets::keyring::Secret;
 use serde_json::{Value, json};
 
-use crate::support::forge_listener::{Answer, REAL, World, basic, plain, tls};
+use crate::support::forge_listener::{Answer, REAL, World, plain, tls};
 
 const CHAT: &str = "chat-listener";
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -236,12 +236,21 @@ fn a_gitlab_merge_ends_by_the_state_the_answer_gives_it() {
         let body = json!({ "sha": HEAD }).to_string();
         let request = format!(
             "PUT /api/v4/projects/group%2Fproj/merge_requests/1/merge HTTP/1.1\r\n\
-             Host: gitlab.com\r\nAuthorization: {}\r\nContent-Type: application/json\r\n\
+             Host: gitlab.com\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\n\
              Content-Length: {}\r\n\r\n{body}",
-            basic("oauth2", world.sentinel.expose()),
+            world.sentinel.expose(),
             body.len()
         );
-        let reply = tls(&world, "gitlab.com", request.as_bytes());
+        let ca = ChatCa::new(&world.proxy.terminable_hosts(&world.chat)).expect("an authority");
+        let reply = tls(
+            &world,
+            &ca,
+            "gitlab.com",
+            443,
+            "gitlab.com",
+            request.as_bytes(),
+        )
+        .expect("a handshake");
         assert_eq!(reply.status, 200, "{}", reply.text());
         assert_eq!(ending(root.path()), expected, "{state}");
     }
