@@ -671,6 +671,48 @@ fn no_press_acts_while_a_required_check_runs_or_has_not_reported() {
     }
 }
 
+/// #10798: a required check that failed, or whose state purlis does not know, takes the press away
+/// and is named in the refusal. The press comes back once the check passes at the same head.
+#[test]
+fn no_press_acts_while_a_required_check_failed_or_its_state_is_not_known() {
+    purlis_core::unsteered!();
+    let cases = [
+        (
+            "failed",
+            checks(&[("gate", Ci::Failed), ("lint", Ci::Passed)]),
+        ),
+        ("a state not known", checks(&[("gate", Ci::Unknown)])),
+        ("checks not read", unread_checks()),
+    ];
+    for (what, checks) in cases {
+        let stopped = Facts { checks, ..shown() };
+        let holds = Holds::default();
+        holds.raise(4, key(), stopped.clone(), 1_000);
+        holds
+            .refresh(4, &key(), key(), stopped, Reread::AsksOnceMore)
+            .unwrap();
+
+        assert!(!holds.every()[0].asked, "{what}: nobody is asked");
+        let (pressed, merged) = press(&holds, Seen::Protects);
+        assert_eq!(merged, 0, "{what}");
+        let said = pressed.expect_err(what).to_string();
+        assert!(said.contains("gate"), "{what}: {said}");
+
+        let passed = Facts {
+            read_at: 1_060,
+            ..shown()
+        };
+        holds
+            .refresh(4, &key(), key(), passed.clone(), Reread::Watches)
+            .unwrap();
+        assert_eq!(holds.every()[0].held_back(), None, "{what}: offered again");
+        holds
+            .refresh(4, &key(), key(), passed, Reread::AsksOnceMore)
+            .unwrap();
+        assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1), "{what}");
+    }
+}
+
 /// #10785: a chat can post a commit status itself. Where the sign-in can bypass the rule that names
 /// the check's app, the forge would not check whose the status is, so no press is offered or
 /// performed until the app's own check passes, and a lock read late takes nothing of that back.

@@ -22,6 +22,15 @@ use super::{MergeHolds, Project, answer_within};
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const MOVED: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
+/// What a slow forge gives late (#10801).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// Where the request stands: without it nothing is read.
+    Head,
+    /// The checks at its head, which are then unknown.
+    Checks,
+}
+
 /// A project with one clone of `o/r` on github.com, which its inventory lists.
 struct Fake {
     _dir: tempfile::TempDir,
@@ -45,6 +54,9 @@ struct Fake {
     counted: Mutex<Vec<(String, String)>>,
     /// Whether the forge has the request queued or merged at the head asked about (#9038).
     landing: Mutex<Option<Landing>>,
+    /// Where set, how long the forge takes to give this: a read given less has it late, and no
+    /// test waits on the clock (#10801).
+    slow: Mutex<Option<(Late, std::time::Duration)>>,
     /// How long each read of the forge was given, in turn.
     waited: Mutex<Vec<std::time::Duration>>,
     /// Whether each read of the forge read the repo's lock, in turn (#9480).
@@ -159,6 +171,7 @@ impl Fake {
             landed_waits: Mutex::new(None),
             counted: Mutex::new(Vec::new()),
             landing: Mutex::new(Some(Landing::Open)),
+            slow: Mutex::new(None),
             waited: Mutex::new(Vec::new()),
             locks: Mutex::new(Vec::new()),
             updates: Mutex::new(Vec::new()),
@@ -263,12 +276,27 @@ impl Project for Fake {
             "{on:?}"
         );
         assert!(number > 0);
+        let late = (*self.slow.lock().unwrap())
+            .filter(|(_, takes)| *takes > within)
+            .map(|(what, _)| what);
+        if late == Some(Late::Head) {
+            return Err(format!("the forge did not answer within {within:?}"));
+        }
         // As the core's read does: a read that skips the lock says it was not read.
         self.read.lock().unwrap().clone().map(|mut read| {
             if lock == TheLock::Skipped {
                 read.facts.ruleset =
                     mergehold::Ruleset::Unknown(mergehold::LOCK_NOT_READ.to_owned());
                 read.facts.gaps = String::new();
+            }
+            if late == Some(Late::Checks) {
+                read.facts.checks = Checks {
+                    total: None,
+                    ci: Ci::Unknown,
+                    why: Some(mergehold::LATE.to_owned()),
+                    failed: Vec::new(),
+                    each: Vec::new(),
+                };
             }
             read
         })
@@ -3772,6 +3800,59 @@ fn records_that_change_between_two_presses_perform_nothing_and_ask_again() {
     assert!(!now.asked, "asked again");
     assert_eq!(now.asking.changed.as_deref(), Some("a chat said not ready"));
     assert_ne!(now.digest(), shown);
+}
+
+/// #10801: on a busy machine a read of the forge that outlasts the press's first wait is asked for
+/// once more inside the same press, for twice as long, so the press acts. The two waits are 30
+/// seconds at most. Red where both waits were the same ten seconds, and a late head had only one.
+#[test]
+fn a_read_slower_than_the_first_wait_lets_the_same_press_act() {
+    purlis_core::unsteered!();
+    let secs = std::time::Duration::from_secs;
+    for late in [Late::Head, Late::Checks] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        *project.slow.lock().unwrap() = Some((late, secs(12)));
+        project.waited.lock().unwrap().clear();
+
+        let first = super::reread(&project, 4, "o/r", 12, HEAD, Reread::AsksOnceMore);
+        assert!(first.is_ok(), "{late:?}: {first:?}");
+        let (pressed, reached) = pressed_as_shown(&project);
+
+        assert!(reached > 0, "{late:?}: the press acts: {pressed:?}");
+        assert_eq!(
+            *project.waited.lock().unwrap(),
+            [secs(10), secs(20), secs(10), secs(20)],
+            "{late:?}"
+        );
+    }
+}
+
+/// #10801: what the forge does not give within the upper limit is not read, and never taken as
+/// read: the press asks twice and no more, performs nothing, and the person's yes stands.
+#[test]
+fn a_read_slower_than_the_upper_limit_performs_nothing_and_keeps_the_yes() {
+    purlis_core::unsteered!();
+    for late in [Late::Head, Late::Checks] {
+        let project = Fake::new();
+        assert!(matches!(
+            answer(&project, &project.ask(12)),
+            Answer::MergeHeld { .. }
+        ));
+        asked_once_more(&project);
+        *project.slow.lock().unwrap() = Some((late, std::time::Duration::from_secs(31)));
+        project.waited.lock().unwrap().clear();
+
+        let (pressed, reached) = pressed_as_shown(&project);
+
+        assert!(pressed.is_err(), "{late:?}");
+        assert_eq!(reached, 0, "{late:?}: the forge was asked for no merge");
+        assert_eq!(project.waited.lock().unwrap().len(), 2, "{late:?}");
+        assert!(project.holds.every()[0].asked, "{late:?}: the yes stands");
+    }
 }
 
 /// R-125: the asks that wait as purlis stops are told their chats at the next start, each once.
