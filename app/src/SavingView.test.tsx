@@ -500,14 +500,9 @@ describe("SavingView", () => {
   it("offers a chat only where a chat may finish what git stopped", () => {
     const blocked = (stoppedBy: string | null) =>
       chatMaySettle(standing({ stage: "blocked", stoppedBy }));
-    expect(["rebase", "merge", "am", "cherry-pick", "revert", "bisect"].map(blocked)).toEqual([
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(
+      ["rebase", "merge", "am", "cherry-pick", "revert", "sequence", "bisect"].filter(blocked),
+    ).toEqual([]);
     expect([null, "conflicts"].map(blocked)).toEqual([true, true]);
     expect(chatMaySettle(standing({ stage: "blocked", toResolve: "Press Resolve." }))).toBe(false);
   });

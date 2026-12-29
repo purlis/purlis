@@ -44,8 +44,8 @@ pub const MEASURED: [(&str, Measurement); 3] = [
         Measurement {
             on: "not measured",
             found: "none yet: set from B3's measure (#9341)",
-            chosen_because: "stated, not measured: two of the largest bundles a send carries by \
-                             default",
+            chosen_because: "stated, not measured: one of the largest bundles a send carries by \
+                             default, or two of half that",
         },
     ),
     (

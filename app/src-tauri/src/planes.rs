@@ -429,6 +429,19 @@ pub(crate) mod tests_pause {
         hold(&LOOKING, root)
     }
 
+    /// The gates before the lock a look closes one waiting task under.
+    static CLOSING: Gates = Mutex::new(Vec::new());
+
+    /// The next look at waiting tasks in the project at `root` waits, all of it decided and its
+    /// first close not made yet, until the answer is opened (#10653).
+    pub(crate) fn hold_a_look_before_it_closes(root: &Path) -> Arc<Gate> {
+        hold(&CLOSING, root)
+    }
+
+    pub(crate) fn before_a_look_closes(root: &Path) {
+        wait_once(&CLOSING, root);
+    }
+
     pub(crate) fn before_a_close_decides(root: &Path) {
         wait_once(&DECIDING, root);
     }
@@ -549,6 +562,8 @@ pub struct Held {
     persona_later: crate::asking::PersonaLater,
     /// Told each Update a task's question makes (#4556, #4557).
     question_updates: crate::dispatched::UpdateTeller,
+    /// Whether such an Update can be kept now (#10662).
+    updates_kept: crate::dispatched::UpdateProbe,
     /// The Asks that wait on the person to take a chat's browser over (#2015).
     needs_you: crate::browserneedsyou::NeedsYou,
     /// How many brokered writes each chat has made lately (#1333).
@@ -1519,9 +1534,15 @@ impl Held {
         });
     }
 
-    /// Keeps an Update a task's question (#4556, #4557) or a pressed merge (#9463) made.
-    pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) {
-        (self.question_updates)(self.root(), update);
+    /// Keeps an Update a task's question (#4556, #4557) or a merge (#9463, #10662) made: whether
+    /// it is kept.
+    pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) -> bool {
+        (self.question_updates)(self.root(), update)
+    }
+
+    /// Whether an Update of this project can be kept now (#10662).
+    pub fn can_keep_updates(&self) -> bool {
+        (self.updates_kept)(self.root())
     }
 
     /// Tells the window task `session`'s quiet note (#1981): `said`, or none where it came
@@ -1544,6 +1565,8 @@ impl Held {
         ) {
             self.chats.stop_below_on_close(session, false);
         }
+        // The home is told which chats' tabs wait on a record (#2226).
+        self.hooks.home().changed();
         (self.smart)(crate::smartclose::SmartClosing {
             plane: self.id.clone(),
             session,
@@ -2276,13 +2299,15 @@ impl Held {
     /// is let go (`crate::stopping::carry_pending`): ending the next chat takes that lock.
     ///
     /// **And first, what each close under that hold left to do to files** ([`AfterClose`],
-    /// #8558), in the order the chats closed.
+    /// #8558), in the order the chats closed, and to the dispatch records of the tasks that waited
+    /// on their requests ([`crate::waitback::write_told`]).
     pub(crate) fn stops_carry_on(&self) {
         let mut ended = Vec::new();
         for mut after in self.stopping.closed_since() {
             ended.extend(after.ended.take());
             self.closed_after(after);
         }
+        crate::waitback::write_told(self);
         crate::waitends::chats_ended(self, ended);
         if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::stopping::carry_pending(&me);
@@ -4635,6 +4660,8 @@ pub struct Planes {
     quiet: crate::silence::Teller,
     /// Told each Update a task's question makes (#4556, #4557).
     question_updates: crate::dispatched::UpdateTeller,
+    /// Whether such an Update can be kept now (#10662).
+    updates_kept: crate::dispatched::UpdateProbe,
     /// Told a plane's permission asks each time they change (HP-6).
     asks: crate::asking::Teller,
     /// The launch's question and its answer — see [`Relaunching`].
@@ -4890,11 +4917,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
         Some(crate::hostedasks::shown(
             held.hooks.asks(),
             std::time::Instant::now(),
-            &|session| {
-                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
-                    crate::asking::asker_in(&held.chats, chat)
-                })
-            },
+            &|session| crate::phonereads::chain(&held.chats, session),
             &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }
@@ -5117,7 +5140,8 @@ impl Planes {
             stops: Arc::new(|_| {}),
             activity: Arc::new(|_| {}),
             quiet: Arc::new(|_| {}),
-            question_updates: Arc::new(|_, _| {}),
+            question_updates: Arc::new(|_, _| false),
+            updates_kept: Arc::new(|_| false),
             asks: Arc::new(|_| {}),
             relaunching: Mutex::new(Relaunching::default()),
             hosting: no_host_yet(),
@@ -5587,6 +5611,13 @@ impl Planes {
     /// Who is told each Update a task's question makes (#4556, #4557).
     pub fn telling_question_updates(mut self, told: crate::dispatched::UpdateTeller) -> Self {
         self.question_updates = told;
+        self
+    }
+
+    /// Asks `kept` whether an Update can be kept, before a merge goes without the person (#10662).
+    /// Until this is set none can, and every such merge waits for the person.
+    pub fn asking_whether_updates_are_kept(mut self, kept: crate::dispatched::UpdateProbe) -> Self {
+        self.updates_kept = kept;
         self
     }
 
@@ -8312,6 +8343,7 @@ impl Planes {
             vault_refused: Arc::clone(&self.vault_refused),
             quiet: Arc::clone(&self.quiet),
             question_updates: Arc::clone(&self.question_updates),
+            updates_kept: Arc::clone(&self.updates_kept),
             needs_you,
             brokered: purlis_core::brokered::Rate::default(),
             vault_refusals: crate::vaultroute::Refusals::default(),

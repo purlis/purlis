@@ -458,6 +458,17 @@ pub fn leave(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Result<
 /// [`leave`], answering the file the report waits in: what a command that hands the report
 /// over itself removes, so the next turn is not handed it a second time (#1441).
 pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Result<PathBuf> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    leave_named(root, whose, report, &id)
+}
+
+/// [`leave_at`], in a file named by when it arrived and by `id`.
+fn leave_named(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    id: &str,
+) -> std::io::Result<PathBuf> {
     let Some(name) = folder_for(whose) else {
         return Err(std::io::Error::other("that cannot name a workspace"));
     };
@@ -467,12 +478,36 @@ pub fn leave_at(root: &Path, whose: For<'_>, report: &Handback) -> std::io::Resu
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
-    let file = format!("{nanos:024}-{}.json", uuid::Uuid::new_v4().simple());
+    let file = format!("{nanos:024}-{id}.json");
     let text = sealed_text(root, &name, &file, report)?;
     // Beside its final name, then renamed: a reader never sees half of one. The dot keeps a
     // reader from taking it before the rename.
     folder.write_new(&format!(".{file}"), &file, &text)?;
     Ok(dir(root).join(name).join(file))
+}
+
+/// **[`leave_at`], for the report that settlement `settlement` of a dispatch leaves**
+/// ([`crate::dispatchrecord::settlement_of`], #2226): the same report left before it and still
+/// unread goes. Whoever left that one stopped before its record said so, and the chat sent it
+/// again. Only the very same words go, so no report is lost to another.
+pub fn leave_settling(
+    root: &Path,
+    whose: For<'_>,
+    report: &Handback,
+    settlement: &str,
+) -> std::io::Result<PathBuf> {
+    let left = leave_named(root, whose, report, settlement)?;
+    let same = |one: &Waiting| {
+        serde_json::from_str::<Handback>(&one.text).is_ok_and(|waits| waits == *report)
+    };
+    for one in waiting(root, whose) {
+        let of_it = one.name.ends_with(&format!("-{settlement}.json"));
+        let file = dir(root).join(&one.folder).join(&one.name);
+        if of_it && file != left && same(&one) {
+            took(root, &file);
+        }
+    }
+    Ok(left)
 }
 
 /// **Takes out of `folder` every word that dispatch `task` is starting which is still unread**
