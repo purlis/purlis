@@ -18,7 +18,9 @@ export type Setting = {
   more?: string;
   /** The key in its file, which Copy key copies. */
   key: string;
-  kind: "select" | "switch" | "text" | "checks";
+  kind: "select" | "switch" | "text" | "checks" | "number";
+  /** What a number counts, after its box. */
+  unit?: string;
   options?: readonly Option[];
   placeholder?: string;
   /** What is in force while nothing is set here, and whose it is. */
@@ -111,7 +113,9 @@ export const SETTINGS: readonly Setting[] = [
     beneath: false, beneathSays: "off",
   },
 ];
-export const settingOf = (id: string) => SETTINGS.find((one) => one.id === id)!;
+/** Round two's own: a pool's. */
+export const MORE: Setting[] = [];
+export const settingOf = (id: string) => (SETTINGS.find((one) => one.id === id) ?? MORE.find((one) => one.id === id))!;
 /** What is set on arrival: the rest take what is beneath. */
 export const SET: Record<string, Value> = { persona: "steward", channel: "dev", egress: "model-providers,forge", "level-devops": "floor" };
 
@@ -184,7 +188,7 @@ export const ROWS: readonly Row[] = [
   { id: "mine", scope: "mine", name: "Me on this machine", values: { "live-per-lineage": 12 } },
 ];
 export const rowSays = (row: Row) => row.scope === "workspace" ? `Workspace ${row.name}` : row.scope === "persona" ? `Persona ${row.name}` : row.name;
-export type Grant = { id: string; from: string; to: string; whose: "project" | "you"; by?: string; where: string; waiting?: boolean };
+export type Grant = { id: string; from: string; to: string; whose: "project" | "you"; by?: string; where: string; waiting?: boolean; /** Taken back, and in its place while Undo is. */ gone?: boolean };
 export const GRANTS: readonly Grant[] = [
   { id: "g1", from: "steward", to: "builder", whose: "project", where: "Any workspace" },
   { id: "g2", from: "steward", to: "reviewer", whose: "project", where: "Any workspace" },

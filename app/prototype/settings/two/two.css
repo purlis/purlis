@@ -1,0 +1,115 @@
+/* PROTOTYPE (#10906), throwaway: never merged. Where round two's parts stand. Space is 4, 8, 12, 16, 24,
+   32; a sheet is 640, its column 240. Controls, rows and grounds are `calm.css`'s and `settings.css`'s. */
+.sf-settings[data-v="c"] { --sheet: 640px; --column: 240px; --in: 16px; }
+.sf-settings[data-v="c"] .sf-page { margin: 0; border: 0; border-radius: 0; }
+.sf-settings[data-v="c"] .sf-scroll { scroll-padding-block: 96px 24px; }
+/* The sheet stands in the middle, on every page. What is beside it never moves it. */
+.r2-in { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, var(--sheet)) minmax(0, 1fr); column-gap: 24px; padding: 0 0 96px; container: sf-in / inline-size; }
+.r2-main { grid-column: 2; min-inline-size: 0; display: flex; flex-direction: column; container: r2-main / inline-size; }
+/* ---- The head stays: where you are, and × at the sheet's edge ---- */
+.sf-settings[data-v="c"] .r2-head { order: -1; position: sticky; z-index: 3; inset-block-start: 0; display: block; margin: 0; padding: 16px 0 12px; background: var(--ground-back); }
+.r2-title { display: flex; align-items: flex-start; gap: 4px; padding-inline-start: var(--in); }
+.r2-title > div { flex: 1 1 0; min-inline-size: 0; }
+.sf-settings[data-v="c"] .sf-group { order: 1; }
+.sf-settings[data-v="c"] .sf-group + .sf-group { margin-block-start: 24px; }
+.sf-settings[data-v="c"] .sf-group-head { padding-inline: var(--in); margin-block-end: 8px; }
+.sf-settings[data-v="c"] .r2-main > .sf-group:first-of-type { margin-block-start: 4px; }
+/* ---- A group is one sheet ---- */
+.sf-settings[data-v="c"] .sf-rows { border: 1px solid var(--edge); border-radius: var(--panel-corner-radius); background: var(--front); }
+.sf-settings[data-v="c"] .sf-rows > :first-child { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+/* ---- A row: name, its help under it, one control in the column ---- */
+.sf-settings[data-v="c"] .sf-row { grid-template-columns: minmax(0, 1fr) auto var(--column); column-gap: 12px; padding: 8px var(--in); }
+.sf-settings[data-v="c"] .sf-words { display: contents; }
+.sf-settings[data-v="c"] .sf-words > :is(label, h3) { grid-area: 1 / 1; border-radius: var(--radius-control); }
+.sf-settings[data-v="c"] h3:focus-visible, .sf-settings[data-v="c"] h1:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+.r2-help { grid-area: 2 / 1 / 3 / 3; margin-block: -2px 4px; }
+.r2-state { grid-area: 1 / 2; display: flex; flex-direction: row-reverse; align-items: center; justify-self: end; align-self: start; min-block-size: 28px; }
+.sf-settings[data-v="c"] .sf-control { grid-area: 1 / 3 / 3 / 4; }
+.sf-settings[data-v="c"] .sf-control :is([data-scope="select"][data-part="field"], .sf-select, .sf-field) { box-sizing: border-box; inline-size: 100%; }
+.r2-across { grid-area: 3 / 1 / 4 / 4; min-inline-size: 0; padding-block: 4px; }
+/* A thin line between rows, and a switch to go without it. */
+.sf-settings[data-v="c"][data-lines="thin"] :is(.sf-row, .r2-wide):not([data-sub], [data-plain])::after { content: ""; position: absolute; inset: 0 var(--in) auto; block-size: 1px; background: var(--border-subtle); pointer-events: none; }
+.sf-settings[data-v="c"][data-lines="thin"] .sf-rows > :first-child:not(form)::after, .sf-settings[data-v="c"][data-lines="thin"] .sf-rows > form:first-child > :first-child::after { content: none; }
+.sf-settings[data-v="c"] .sf-row::before { inset: 0; border-radius: 0; }
+.r2-wide { position: relative; padding: 4px var(--in) 8px; }
+/* A number that differs, under the limit it changes. */
+.sf-settings[data-v="c"] .sf-row[data-sub] { padding-block: 0 8px; }
+.sf-settings[data-v="c"] .sf-row[data-sub] > .sf-words > :is(label, h3) { padding-inline-start: 16px; color: var(--calm-grey); }
+/* ---- The word before the column. ⋯ stands before it, so the word is never apart from its control ---- */
+.sf-settings[data-v="c"] .sf-after { align-self: center; }
+.sf-settings[data-v="c"] .sf-after [data-scope="button"] { margin-inline: 0 -7px; }
+.r2-stays { display: contents; }
+.r2-strong { color: var(--text-primary); }
+.r2-grey, .sf-settings[data-v="c"] .r2-grey { color: var(--calm-grey); }
+.sf-settings[data-v="c"] .r2-changed { position: relative; }
+.r2-changed > span:last-child { position: absolute; inset-block: 0; inset-inline-end: 0; z-index: 1; display: flex; align-items: center; padding-inline: 7px; border-radius: inherit; background: linear-gradient(var(--step-2), var(--step-2)), var(--front); white-space: nowrap; opacity: 0; pointer-events: none; }
+.r2-changed:is([data-hovered], [data-focus-visible]) > span:last-child { opacity: 1; }
+.r2-changed:is([data-hovered], [data-focus-visible]) > span:first-child { visibility: hidden; }
+.r2-changed[data-pressed] > span:last-child { background: linear-gradient(var(--step-3), var(--step-3)), var(--front); }
+.r2-changed[data-focus-visible] { outline: none !important; }
+.r2-changed[data-focus-visible] > span:last-child { outline: 2px solid var(--focus-ring); outline-offset: 0; }
+/* ---- What stands in the column ---- */
+.r2-pair { display: flex; align-items: center; gap: 8px; min-block-size: 28px; white-space: nowrap; }
+.r2-pair > .sf-said { flex: 0 1 auto; }
+.sf-said { gap: 8px; }
+.sf-said > svg, .r2-force > svg { flex: none; inline-size: 16px; block-size: 16px; stroke-width: 1.5; color: var(--calm-grey); }
+.r2-counted { display: flex; align-items: center; gap: 8px; min-block-size: 28px; font-size: 12px; color: var(--calm-grey); }
+.r2-whose { min-inline-size: 0; }
+.r2-counted > .r2-whose:not(:nth-child(2)) { margin-inline-start: 0; }
+.sf-settings[data-v="c"] .sf-control .sf-number { flex: none; inline-size: 80px; }
+.r2-force { display: flex; align-items: center; justify-content: space-between; gap: 8px; inline-size: 100%; min-block-size: 28px; }
+.r2-force b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.r2-locked { display: flex; }
+.r2-locked [data-scope="switch"][data-part="root"] [data-part="track"] { opacity: 0.6; }
+.sf-settings[data-v="c"] .sf-control > .sf-why { margin-block-start: 4px !important; }
+/* Refused: the edge says so at rest too, and two wide, so not by its colour alone. */
+.sf-settings[data-v="c"] [data-scope="text-input"][data-part="root"][data-invalid] { border-color: var(--danger-base); box-shadow: inset 0 0 0 1px var(--danger-base); }
+/* High contrast: what is set here is heavier, besides its word. */
+[data-contrast="more"] .sf-settings[data-v="c"] .sf-row:not([data-beneath]) :is(.sf-number input, .sf-field input, [data-scope="select"] [data-part="value"]) { font-weight: 600; }
+/* ---- Across ---- */
+.sf-settings[data-v="c"] .r2-across .sf-target { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.sf-settings[data-v="c"] .sf-add { max-inline-size: 400px; }
+.sf-settings[data-v="c"] .sf-list { max-inline-size: 400px; }
+.r2-list { display: grid; gap: 8px; }
+.r2-list > div { display: grid; grid-template-columns: 1fr 1.6fr; gap: 12px; }
+.r2-list dd { color: var(--calm-grey); }
+.r2-list :is(dt, dd) { font-size: 12px; line-height: 16px; }
+.r2-code { font: 600 18px/28px var(--font-mono); letter-spacing: 0.04em; user-select: text; }
+.r2-signin { display: grid; gap: 4px; }
+.r2-signin > p:first-child { color: var(--calm-grey); font-size: 12px; }
+.sf-settings[data-v="c"] .r2-across [role="radiogroup"] { display: grid; gap: 8px; }
+/* The table of grants, in its sheet. */
+.sf-settings[data-v="c"] .sf-grants [data-gone] > * { color: var(--calm-grey); }
+/* ---- The filter: a filter's mark, and pressed it is lit ---- */
+.sf-settings[data-v="c"] .r2-filter { margin-block-start: 8px; gap: 6px; padding-inline: 8px; color: var(--text-secondary); }
+.sf-settings[data-v="c"] .r2-filter[data-selected] { background: var(--step-2) !important; color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--accent-base); }
+.r2-filter svg { inline-size: 14px !important; block-size: 14px !important; }
+/* ---- The pools, beside the sheet or before it ---- */
+.r2-beside { grid-column: 1; grid-row: 1; justify-self: end; align-self: start; position: sticky; inset-block-start: 0; box-sizing: border-box; inline-size: 100%; max-inline-size: 224px; padding-block-start: 16px; }
+.r2-beside > .calm-heading { padding: 2px 16px 12px; }
+.r2-in[data-beside] > .r2-main { grid-row: 1; }
+.r2-two { display: grid; line-height: 16px; }
+.r2-two > span { overflow: hidden; text-overflow: ellipsis; }
+.r2-two > small { color: var(--calm-grey); font-size: 12px; }
+.r2-two > small[data-needs] { color: var(--text-primary); }
+.r2-add { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 8px; }
+.r2-first { order: 1; }
+.r2-first .r2-pools { padding: 8px; }
+.r2-first .r2-add { padding: 12px 0; }
+/* A pool's tabs stay with its head. */
+.r2-main > [data-scope="page-tabs"][data-part="root"], .r2-main > :has(> [data-scope="page-tabs"][data-part="list"]) { display: contents; }
+.r2-main [data-scope="page-tabs"][data-part="list"] { order: 0; position: sticky; z-index: 3; inset-block-start: 68px; margin: 0; padding-inline: 8px; background: var(--ground-back); }
+.r2-main [data-scope="page-tabs"][data-part="panel"] { order: 1; padding-block-start: 16px; }
+/* ---- 700 px ---- */
+@media (max-width: 960px) {
+  .r2-title { padding-inline-start: 0; }
+  .sf-settings[data-v="c"] .sf-list-button { margin-inline-start: 0; }
+  .r2-in { grid-template-columns: 0 minmax(0, 1fr) 0; column-gap: 0; padding-inline: 12px 4px; }
+}
+@container r2-main (width < 560px) {
+  .sf-settings[data-v="c"] .sf-row { --column: 208px; }
+}
+@media (prefers-reduced-motion: no-preference) { .r2-changed > span { transition: opacity 100ms ease-out; } }
+
+/* ==== The window round it (#10906): only the hand and the marks on chats are red ======================= */
+html[data-round="two"] :is(.w-unsaved .calm-shape, .w-doctor > svg) { color: var(--text-secondary); }

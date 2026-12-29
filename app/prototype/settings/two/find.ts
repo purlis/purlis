@@ -1,0 +1,35 @@
+// PROTOTYPE (#10906), throwaway: never merged. What the search finds: every row of every kind on the pages
+// drawn here, and on the others what the app's own search finds, by the app's own list and rule
+// (`src/settings/search.ts`). So it never finds less than today's.
+import { everySetting, found as today } from "../../../src/settings/search";
+import { LISTED, type Level } from "../data";
+import type { S } from "../state";
+import { DRAWN, everyPlace, type Place } from "./pages";
+
+export type Named = { label: string; help: string };
+export type Other = { id: string; label: string; level: Level; rows: Named[]; help: string };
+const all = () => everySetting({ plane: "lantern", workspace: "checkout-flow" });
+const text = (one: unknown) => (typeof one === "string" ? one : "");
+const listed = (groups: ReturnType<typeof all>): Other[] =>
+  groups.flatMap(({ level, groups: some }) => some.map((one) => ({ id: one.id, label: one.label, level: level as Level, help: text(one.help), rows: one.settings.map((each) => ({ label: text((each as Named).label), help: text((each as Named).help) })).filter((each) => each.label !== "") })));
+const isDrawn = (id: string) => DRAWN.some((one) => one.id === id);
+/** A page that is not drawn here: what it holds, by name. */
+export const otherOf = (id: string) => listed(all()).find((one) => one.id === id);
+
+export type Found = { places: (Place & { ids: string[] })[]; others: Other[]; n: number };
+const holds = (words: string, ...texts: string[]) => texts.some((one) => one.toLocaleLowerCase().includes(words));
+export function find(s: S): Found {
+  const words = s.words.trim().toLocaleLowerCase();
+  const pages = listed(all());
+  const places = everyPlace(s).flatMap((place) => {
+    const listing = LISTED.find((one) => one.id === place.page.id);
+    // A page looked for by its name shows whole, as today; so does a group.
+    const whole = words !== "" && !s.setHere && holds(words, place.page.label, place.sheet.title, place.sheet.says ?? "", place.under?.pool ?? "", pages.find((one) => one.id === place.page.id)?.help ?? "", ...(listing?.also ?? []));
+    const ids = place.sheet.rows.filter((one) => (!s.setHere || one.set?.(s) === true) && (words === "" || whole || holds(words, one.words))).map((one) => one.id);
+    return ids.length > 0 ? [{ ...place, ids }] : [];
+  });
+  const others = s.setHere || words === "" ? [] : listed(today(all(), words)).filter((one) => !isDrawn(one.id));
+  return { places, others, n: places.reduce((sum, one) => sum + one.ids.length, 0) + others.reduce((sum, one) => sum + Math.max(1, one.rows.length), 0) };
+}
+/** How many today's search finds, for the check that this one finds no fewer. */
+export const todayFinds = (words: string) => listed(today(all(), words)).reduce((sum, one) => sum + Math.max(1, one.rows.length), 0);

@@ -4,6 +4,8 @@ import { useSyncExternalStore } from "react";
 import { GRANTS, HOSTS, ROWS, SET, SETTINGS, settingOf, type Grant, type Row, type Value } from "./data";
 
 export type Speed = "now" | "slow" | "long" | "refused";
+/** As A and B have them. */
+const LIMIT_ROWS: readonly Row[] = ROWS;
 /** What a save puts, or a way to put it on whatever else has changed by then. */
 type Part = Partial<S> | ((s: S) => Partial<S>);
 const partOf = (one: Part, s: S) => (typeof one === "function" ? one(s) : one);
@@ -28,6 +30,19 @@ export type S = {
   rows: readonly Row[];
   grants: readonly Grant[];
   hosts: readonly string[];
+  /** Round two: every level's limits, and for whom the numbers are shown. */
+  limits: readonly Row[];
+  view: string;
+  /** Round two's Pools: the one shown, its tab, and what is not a setting of it. */
+  pool: string;
+  tab: string;
+  /** In a narrow window the pools come first, as a page: whether one is open. */
+  inPool: boolean;
+  removed: readonly string[];
+  signed: Record<string, "in" | "out" | "opening" | "browser">;
+  updated: readonly string[];
+  /** Runners' limits changed since the runner was made. */
+  replaced: Record<string, Record<string, Value | undefined>>;
   expects: "waits" | "allowed" | "not-now";
   devops: "waits" | "allowed" | "refused";
   /** The row a way in from outside points at. */
@@ -36,8 +51,11 @@ export type S = {
   said: string;
   speed: Speed;
 };
+/** What round two sets on arrival besides. */
+export const SET_LATER: Record<string, Value> = {};
 const first = (): S => ({
-  open: true, page: "project.general", words: "", setHere: false, set: { ...SET }, work: {}, refused: {}, typed: {}, again: {}, told: null, undo: null,
+  open: true, page: "project.general", words: "", setHere: false, set: { ...SET, ...SET_LATER }, work: {}, refused: {}, typed: {}, again: {}, told: null, undo: null,
+  limits: LIMIT_ROWS, view: "project", pool: "build-box", tab: "overview", inPool: false, removed: [], signed: {}, updated: [], replaced: {},
   rows: ROWS, grants: GRANTS, hosts: HOSTS, expects: "waits", devops: "waits", aimed: null, said: "", speed: "now",
 });
 let state = first();
@@ -96,7 +114,7 @@ const only = (id: string, to: Value | undefined) => (s: S) => ({ set: to === und
 export function change(id: string, to: Value) {
   const one = settingOf(id);
   const was = only(id, state.set[id]);
-  if (typeof to === "string" && one.kind === "text") {
+  if (typeof to === "string" && (one.kind === "text" || one.kind === "number")) {
     const words = to.trim();
     if (words === String(valueOf(state, id)) && state.refused[id] === undefined) return put((s) => ({ typed: without(s.typed, id) }));
     const refusal = one.refuses?.(words);

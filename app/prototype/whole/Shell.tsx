@@ -233,7 +233,7 @@ function Projects() {
 function ViewIcons({ side }: { side: Side }) {
   const s = useAll();
   const { two } = useLook();
-  const shown = [s[side].top, s[side].low];
+  const shown = s.covered ? [] : [s[side].top, s[side].low];
   const mine = VIEWS.filter((one) => one.side === side);
   const more = mine.filter((one) => one.more);
   return (
