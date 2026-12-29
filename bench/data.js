@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798586971955,
+  "lastUpdate": 1798588247617,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92820,6 +92820,48 @@ window.BENCHMARK_DATA = {
             "value": 101.436339,
             "unit": "ms",
             "extra": "median of 5 runs: 100.615, 101.209, 101.436, 101.897, 102.518 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0109468d4c3d01ac0b51f4d836c59eef57b9a043",
+          "message": "Fold's keyboard walks are shorter, and a row's tip has time to come (#10979) (#11019)\n\n* [DEBUG-10979] Loop the two stories a page stopped in, and take its stack\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* Fold's keyboard walks press keys at their edges, and a row's tip has time to come (#10979)\n\nA walk pressed about 175 keys a story, too many for a slow runner's 15 s. It now presses them within three rows of the list's ends and of each line that folds, 39 to 50 a story, and passes over the plain rows between. A walk that ends mid-list centres that row, so its picture no longer depends on timing.\n\nThe wait for a row's tip was 1 s, half of it the tip's own delay, so a page busy for the other half failed it with no tooltip. It is 3 s now.\n\nThe story that scrolls 250 rows says where it stopped and what it was told, instead of running out of time. The page that stops answering is not explained yet.\n\nTakes out the temporary probe of 884d68ddc2.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* A story page that stops answering prints its stack, and a cut-off story stops (#10979)\n\nA Chromium page whose thread is blocked runs no timer, so nothing in it could say where it was: the run went silent until the reporter ended it. Each page is now asked for an answer from outside, over its debugger, and one that gives none for 30 s has its stack printed five times with its story file and cell. One that answers but draws nothing is named as that.\n\nA Fold story that ran out of its time played on beside the next one, and slowed it. It stops once its list has left the page.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* The stories' guide says only what this change adds (#10979)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* The walk to the first row ends at the list's very top for its picture (#10979)\n\nIt ended scrolled by as much as the row needed, its first line stuck on half a pixel, whose words then came out a pixel apart from one run to the next (seen on #11008).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* Fold's three walks are pictured where they now end (#10979)\n\nDrawn by the pull request's own stories run: the two that end mid-list with their row centred, and the one that ends on the first row at the list's very top.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n* The stack printer leaves this change, and a walk meets its edges where keys do (#10979)\n\nThe Chromium shards of the one run that had the printer took 152 minutes in all, against 108 to 115 on six runs of main, so it goes to a pull request of its own, off by default.\n\nThe rows a walk skips were scrolled to by the browser's own focus, which left the list elsewhere than a key does: 39 of the 86 rows pressed stood at another scroll than in a walk by keys alone. They are scrolled to by React Aria's scrollIntoViewport now, as a key is, and none does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0R9VMNR8QYY608YD10RSSW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T21:38:35Z",
+          "tree_id": "ec47989c6058428c2e6421b9cbaef7043d1bd01e",
+          "url": "https://github.com/purlis/purlis/commit/0109468d4c3d01ac0b51f4d836c59eef57b9a043"
+        },
+        "date": 1798588222280,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5377799999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.518, 0.530, 0.538, 0.541, 0.542 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.107924000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.013, 16.094, 16.108, 16.162, 16.645 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5643585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.055, 101.256, 101.564, 101.926, 103.073 ms"
           }
         ]
       }
