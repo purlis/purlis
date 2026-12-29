@@ -3736,6 +3736,9 @@ impl Hosting {
             let stopped = *stopping
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Asked once: a window that takes the project between the record and the board would leave
+            // the end to nobody, or to both.
+            let watched = hosting.watched(&at);
             // A Probe leaves nothing to keep.
             if !a_probe {
                 hosting.record().ended(&Ended {
@@ -3743,7 +3746,7 @@ impl Hosting {
                     number,
                     exit: exit.clone(),
                     stopped,
-                    watched: hosting.watched(&at),
+                    watched,
                 });
             }
             // A Probe is no chat, so its end is not the last chat's.
@@ -3751,7 +3754,7 @@ impl Hosting {
                 hosting.let_go_of_partials_with_no_chat_left();
             }
             // With no window to tell its board, the board the host keeps is told (#2194).
-            if let Some(channel) = channel.as_ref().filter(|_| !hosting.watched(&at)) {
+            if let Some(channel) = channel.as_ref().filter(|_| !watched) {
                 channel.ended_with_no_window(number, &exit);
             }
             // Only once its end is kept: a host killed before then leaves it to be settled.

@@ -8265,6 +8265,13 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     of theirs in its pane, or a Smart close of it beginning. purlis does not end such a chat,
     then, at a later report it sends (#1768), or at the next launch. A blocked task the person
     types into says it too.
+  - `settled_at_home` — `{"id", "owes", "unread"?}`, set where the project's session host settled the task's
+    report while no window held the project (#2226): `id` is that settlement's, a ULID, and `owes`
+    is what the task's chat owes since, in `app/reopen.json`'s words for it. `unread` is `true`
+    where the report reached no chat, and absent where it did. Written in the same
+    write as the report. **It is for the window that comes back**, which takes it over for a chat
+    it holds as a task itself, and whose task that is is never read from here. Removed once a
+    window knows it. Absent for every other report.
   - `undelivered` — `{"kept"?}`, set where a task's report reached no chat because the chat
     that asked had gone (#1513, V100-64): the report was kept for that chat's workspace, or it
     waited for that chat's next turn and the chat closed first. `kept` names the file it is

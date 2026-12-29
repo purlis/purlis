@@ -1544,6 +1544,8 @@ impl Held {
         ) {
             self.chats.stop_below_on_close(session, false);
         }
+        // The home is told which chats' tabs wait on a record (#2226).
+        self.hooks.home().changed();
         (self.smart)(crate::smartclose::SmartClosing {
             plane: self.id.clone(),
             session,

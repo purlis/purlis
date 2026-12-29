@@ -1731,6 +1731,9 @@ fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
         fn board(&self) -> serde_json::Value {
             serde_json::Value::Null
         }
+        fn connection(&self) -> u64 {
+            1
+        }
         fn still_waits(&self) -> bool {
             true
         }
