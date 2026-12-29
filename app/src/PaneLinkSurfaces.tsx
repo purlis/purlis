@@ -34,8 +34,8 @@ import { CodeBlock } from "./ui/code/CodeBlock";
 import { Dialog } from "./ui/dialog/Dialog";
 import {
   AnchoredTooltip,
+  onTooltipRest,
   TOOLTIP_CLOSE_DELAY,
-  TOOLTIP_DELAY,
   TooltipDetail,
 } from "./ui/tooltip/Tooltip";
 
@@ -196,27 +196,34 @@ export function usePaneLinks({
   const [shown, setShown] = useState<HoveredLink | null>(null);
   const [answering, setAnswering] = useState<Answering | null>(null);
   const pending = useRef<HoveredLink | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** What ends the wait there is now, for the tooltip to come or to go. */
+  const waiting = useRef(() => {});
   const onTip = useRef(false);
-  const later = (then: () => void, wait: number) => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(then, wait);
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => waiting.current(), []);
 
   const hovered = useCallback((link: HoveredLink | null) => {
     pending.current = link;
-    if (link !== null) later(() => setShown(pending.current), TOOLTIP_DELAY);
+    waiting.current();
+    if (link !== null) {
+      waiting.current = onTooltipRest(() => setShown(pending.current));
+      return;
+    }
     // Kept a moment, so the pointer can reach it (WCAG 1.4.13).
-    else later(() => !onTip.current && setShown(null), TOOLTIP_CLOSE_DELAY);
+    const going = setTimeout(() => !onTip.current && setShown(null), TOOLTIP_CLOSE_DELAY);
+    waiting.current = () => clearTimeout(going);
+  }, []);
+  /** Takes the tooltip down at once, until the pointer comes to a link again. */
+  const dismiss = useCallback(() => {
+    pending.current = null;
+    onTip.current = false;
+    waiting.current();
+    setShown(null);
   }, []);
   const answered = useCallback(
     (answer: LinkOpened, candidate: ShownCandidate, place: LinkPlace) => {
       if (answer.answer === "opened") return;
       // What the answer draws (a card, a dialog, a tab) stands where the tooltip did: it goes.
-      pending.current = null;
-      clearTimeout(timer.current);
-      setShown(null);
+      dismiss();
       // A chat link shows the chat or its card (#6217): the pane's to do.
       if (answer.answer === "chat") {
         now.current.onChat?.(answer.go, place);
@@ -231,7 +238,7 @@ export function usePaneLinks({
       }
       setAnswering({ answer, candidate, place });
     },
-    [],
+    [dismiss],
   );
   const hands = useMemo(
     () =>
@@ -241,11 +248,12 @@ export function usePaneLinks({
             core,
             from: () => withFolder(now.current.from, now.current.folder?.()),
             hovered,
+            scrolled: dismiss,
             answered,
             colour: () => now.current.colour(),
             mac: onAMac,
           },
-    [core, hovered, answered],
+    [core, hovered, dismiss, answered],
   );
 
   const anchor = useRef<HTMLSpanElement>(null);
@@ -256,9 +264,10 @@ export function usePaneLinks({
           <span ref={anchor} className="pane-link-anchor" aria-hidden="true" style={shown.place} />
           <AnchoredTooltip
             anchor={anchor}
+            onDismiss={dismiss}
             onPointerEnter={() => {
               onTip.current = true;
-              clearTimeout(timer.current);
+              waiting.current();
             }}
             onPointerLeave={() => {
               onTip.current = false;

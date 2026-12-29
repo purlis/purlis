@@ -1884,6 +1884,9 @@ function ChatRowDrawn({
                   excludeFromTabOrder
                   icon={<Ellipsis aria-hidden="true" />}
                   onPress={() => {
+                    // A press on it is none on the row, which would take its card down: without
+                    // this the card stands, or comes up, beside the menu (#10826).
+                    away();
                     if (self.current !== null) askForAMenu(self.current);
                   }}
                 />
