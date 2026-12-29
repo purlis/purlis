@@ -1359,7 +1359,7 @@ The chat whose line stands for the branch in purlis's record of the branches cha
 written by its push through the forge route, or by a give to it. There is at most one. A branch whose
 standing line is the person's Allow, or which has no line, has none. The head owner, and a chat
 **above** it, may merge the branch's request without the person's press once another chat has
-**vouched** for it (ADR 0128, amended 2026-12-26; the vouch is not required yet, #10660).
+**vouched** for it (ADR 0128, amended 2026-12-26).
 _Avoid_: pusher, author (whoever wrote a commit), branch owner, running owner
 
 **Vouch**:
@@ -1368,7 +1368,7 @@ The app's record that a chat looked at a request's head at one commit, with the 
 **head owner**, or a chat in another lineage, and has never pushed to the branch or been given it. A
 merge purlis carries without the person needs a *ready* vouch at the exact head. It is a condition
 purlis checks, never the person's answer to an ask. A sentence says a chat "said not ready", never
-"vouched not ready" (ADR 0128, amended 2026-12-26; no merge needs one yet, #10660).
+"vouched not ready" (ADR 0128, amended 2026-12-26).
 _Avoid_: review (as a noun), approval (the forge's own), voucher (in text a person reads: say "the
 vouching chat"), land
 

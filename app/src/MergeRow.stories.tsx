@@ -259,6 +259,19 @@ export const NoVouch: Story = {
   play: says("No chat has vouched for this head."),
 };
 
+/** The head of a chat the person started, which no chat above it can vouch for (#10661). */
+export const NoChatAboveCanVouch: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      reason: "No chat above `Fix the parser` can vouch for it, so the merge is yours to press.",
+      owner: "`Fix the parser`",
+      vouch: { said: "nobody" },
+    },
+  },
+  play: says("No chat above `Fix the parser` can vouch for it, so the merge is yours to press."),
+};
+
 /** Another chat pushed the head, and purlis's record names it (#10656). */
 export const NamesTheChatThatPushedTheHead: Story = {
   args: {

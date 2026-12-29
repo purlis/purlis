@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::forge::createdbranches::{
-    CreatedBranch, HeadToMerge, NameHold, NotOwned, OwnedTip, Standing,
+    AtMerge, CreatedBranch, HeadToMerge, NameHold, NotOwned, OwnedTip, Standing,
 };
 
 use super::commands;
@@ -956,8 +956,8 @@ pub struct ChatPolicy {
     /// Where whether the forge's own rules protect a branch is read, before a branch is made or
     /// moved (#9296).
     forge_rules: Option<ForgeRules>,
-    /// Where a merge that may delete its head, and nothing else, asks how the chat stands to it
-    /// (#10639).
+    /// Where a merge, and nothing else, asks how the chat stands to its head (#10639) and what the
+    /// vouches for it come to (#10660).
     standing: Option<MergeStanding>,
     pusher: Option<HeadPusher>,
 }
@@ -978,12 +978,12 @@ fn head_to_merge<'a>(repo: &'a AllowedRepo, head: &'a PullHead) -> Option<HeadTo
     })
 }
 
-/// **How the chat stands to the head of one merge** ([`Standing`], #10639): asked once at every
-/// merge or enqueue that may delete its head, and never kept. **Asked for a merge alone**: a push,
-/// an update-branch, a rebase and opening a pull request read [`TipSource`], which knows of no
-/// running task, so a running task's branch stays its own to write (#9745; ADR 0128, amended
-/// 2026-12-25).
-pub type MergeStanding = Arc<dyn Fn(&HeadToMerge<'_>) -> Standing + Send + Sync>;
+/// **How the chat stands to the head of one merge** ([`Standing`], #10639), and what the vouches for
+/// it come to ([`AtMerge`], #10660): asked once at every merge or enqueue, and never kept. **Asked
+/// for a merge alone**: a push, an update-branch, a rebase and opening a pull request read
+/// [`TipSource`], which knows of no running task, so a running task's branch stays its own to write
+/// (#9745; ADR 0128, amended 2026-12-25).
+pub type MergeStanding = Arc<dyn Fn(&HeadToMerge<'_>) -> AtMerge + Send + Sync>;
 
 /// The tip the chat last put on a branch, `(host, forge repo id, branch)`: asked at **every update**
 /// and never kept, so another chat's push, a branch made again, or a record that ended is seen at
@@ -1111,8 +1111,8 @@ impl ChatPolicy {
         }
     }
 
-    /// Ask `standing` how the chat stands to the head of a merge that may delete it
-    /// ([`MergeStanding`]).
+    /// Ask `standing` how the chat stands to the head of a merge, and what the vouches for it come
+    /// to ([`MergeStanding`]). Where none is asked, no merge is vouched for.
     #[must_use]
     pub fn with_standing(mut self, standing: MergeStanding) -> Self {
         self.standing = Some(standing);
@@ -1508,6 +1508,8 @@ impl ChatPolicy {
     /// anybody else's head is the person's. Deleting it only adds to why: a deleted branch ends
     /// its owner's record, so the merging chat could take the name over (#7848).
     ///
+    /// **Then only with a *ready* vouch at that commit** (#10660), the chat's own head included.
+    ///
     /// **Fail closed**: a merge whose pull request or head cannot be read, or whose read does not
     /// say the request's number and the branch it merges into (#10647), is held.
     fn merging(
@@ -1553,72 +1555,81 @@ impl ChatPolicy {
             return Merging::Held(MergeHeldBy::PinIsNotTheHead);
         }
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
-        if let Some(why) = self.held_by_its_head(repo, &head, request, deletes) {
-            return Merging::Held(why);
-        }
-        Merging::Carried {
-            request,
-            head: pin.to_ascii_lowercase(),
-            voucher: None,
-            pushed_by: self
-                .pusher
-                .as_ref()
-                .zip(head_to_merge(repo, &head))
-                .and_then(|(pusher, head)| pusher(&head)),
-            base,
+        let at = match self.held_by_its_head(repo, &head, request, deletes) {
+            Ok(at) => at,
+            Err(why) => return Merging::Held(why),
+        };
+        let pin = pin.to_ascii_lowercase();
+        match merging::by_its_vouch(at, request, &repo.path, &pin) {
+            Ok(voucher) => Merging::Carried {
+                request,
+                head: pin,
+                voucher,
+                pushed_by: self
+                    .pusher
+                    .as_ref()
+                    .zip(head_to_merge(repo, &head))
+                    .and_then(|(pusher, head)| pusher(&head)),
+                base,
+            },
+            Err(stopped) => stopped,
         }
     }
 
-    /// **What holds a merge of `head`**, or `None` where it is the chat's to merge: a branch of
-    /// `repo` itself, that neither purlis nor the forge's own rules protect, at the tip the record
-    /// holds for this chat's own push, or for that of a task it gave, ended or still running
-    /// (#9745, the person's ruling of 2026-12-25). Every other write to a running task's head, and
-    /// every push, stays the task's. A head the chat holds by the person's Allow is held: somebody
-    /// else made it, and a delete would drop its fast-forward-only marker. `deletes`, whether the
-    /// forge may delete it once merged, changes only the words.
+    /// **What holds a merge of `head`**, or what the app's records say of it where it is the chat's
+    /// to merge: a branch of `repo` itself, that neither purlis nor the forge's own rules protect,
+    /// at the tip the record holds for this chat's own push, or for that of a task it gave, ended
+    /// or still running (#9745, the person's ruling of 2026-12-25). Every other write to a running
+    /// task's head, and every push, stays the task's. A head the chat holds by the person's Allow
+    /// is held: somebody else made it, and a delete would drop its fast-forward-only marker.
+    /// `deletes`, whether the forge may delete it once merged, changes only the words.
     fn held_by_its_head(
         &self,
         repo: &AllowedRepo,
         head: &PullHead,
         request: u64,
         deletes: bool,
-    ) -> Option<MergeHeldBy> {
+    ) -> Result<AtMerge, MergeHeldBy> {
         if !head.repo.eq_ignore_ascii_case(&repo.path)
             || repo.protects(&head.branch)
             || self.check_forge_rules(repo, &head.branch).is_err()
         {
-            return Some(MergeHeldBy::KeptFromChats { deletes });
+            return Err(MergeHeldBy::KeptFromChats { deletes });
         }
         if head.oid.is_empty() {
-            return Some(MergeHeldBy::HeadUnread);
+            return Err(MergeHeldBy::HeadUnread);
         }
         let at_the_tip = |tip: &str| tip.eq_ignore_ascii_case(&head.oid);
         let not_owned = |why| MergeHeldBy::NotOwned { why, request };
-        match self.standing_on(repo, head) {
+        let at = self.standing_on(repo, head);
+        match &at.standing {
             Standing::Own(tip) if tip.fast_forward_only => {
-                Some(MergeHeldBy::OnlyAllowed { deletes })
+                Err(MergeHeldBy::OnlyAllowed { deletes })
             }
-            Standing::Own(tip) => (!at_the_tip(&tip.tip)).then_some(MergeHeldBy::MovedSince),
-            Standing::RunningTask(tip) => {
-                (!at_the_tip(&tip)).then_some(not_owned(Some(NotOwned::MovedSince)))
+            Standing::Own(tip) if !at_the_tip(&tip.tip) => Err(MergeHeldBy::MovedSince),
+            Standing::RunningTask(tip) if !at_the_tip(tip) => {
+                Err(not_owned(Some(NotOwned::MovedSince)))
             }
-            Standing::Not(why) => Some(not_owned(why)),
+            Standing::Not(why) => Err(not_owned(why.clone())),
+            Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
         }
     }
 
     /// How the chat stands to `head`, asked once ([`MergeStanding`]). Where no source is wired,
-    /// only the tip a push reads ([`Self::tip_in`]) is its own.
-    fn standing_on(&self, repo: &AllowedRepo, head: &PullHead) -> Standing {
+    /// only the tip a push reads ([`Self::tip_in`]) is its own, and no vouch counts.
+    fn standing_on(&self, repo: &AllowedRepo, head: &PullHead) -> AtMerge {
         match (&self.standing, head_to_merge(repo, head)) {
             (Some(standing), Some(head)) => standing(&head),
-            (Some(_), None) => Standing::Not(None),
+            (Some(_), None) => AtMerge::unvouched(Standing::Not(None)),
             (None, _) => {
                 let own = self
                     .own_branches
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                self.tip_in(&own, repo, &head.branch)
-                    .map_or(Standing::Not(None), Standing::Own)
+                AtMerge::unvouched(
+                    self.tip_in(&own, repo, &head.branch)
+                        .map_or(Standing::Not(None), Standing::Own),
+                )
             }
         }
     }

@@ -505,7 +505,7 @@ impl MergeShown {
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
-            reason: waits.recorded.reason.as_deref().map(said_in_full),
+            reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
             pushes_unread: waits
                 .recorded

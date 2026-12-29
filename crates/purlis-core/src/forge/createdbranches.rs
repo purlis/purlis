@@ -955,16 +955,29 @@ pub enum Standing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtMerge {
     pub standing: Standing,
-    /// **No merge is decided by this yet** (#10655): it is wired in with its refusals.
     pub vouched: super::requestvouch::Vouched,
+    /// Who can vouch, where no *ready* counts.
+    pub who_can: super::requestvouch::WhoCan,
+    /// What the chat whose *not ready* stands is called, where one does and purlis knows it.
+    pub not_ready_by: Option<String>,
 }
 
 impl AtMerge {
-    /// `standing`, where no vouch counts.
+    /// `standing`, where no vouch counts and nothing is known of who can give one.
     pub fn unvouched(standing: Standing) -> Self {
         Self {
             standing,
             vouched: super::requestvouch::Vouched::Nobody,
+            who_can: super::requestvouch::WhoCan::Others,
+            not_ready_by: None,
+        }
+    }
+
+    /// `standing`, where the *ready* of the chat of lasting id `chat` counts.
+    pub fn vouched_by(standing: Standing, chat: &str) -> Self {
+        Self {
+            vouched: super::requestvouch::Vouched::Ready(chat.to_owned()),
+            ..Self::unvouched(standing)
         }
     }
 }

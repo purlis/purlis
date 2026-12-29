@@ -127,7 +127,10 @@ fn an_enqueue_is_carried() -> (Lineage, u32, Opened) {
     world.fake.merge_queue().require("main");
     let task = world.dispatches("add the parser");
     let request = world.opens_a_request(task, "parser.rs");
-    let (status, said) = world.enqueues(world.steward, &request);
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
     assert_eq!(status, 200, "{said}");
     assert_eq!(world.endings(world.steward), ["queued"]);
     (world, task, request)
@@ -289,7 +292,7 @@ fn a_bounce_is_told_to_both_chats_once_and_the_same_head_is_queued_again() {
     world
         .vouches(world.steward, &request, &request.head)
         .expect("the steward may vouch");
-    let (status, said) = world.enqueues(world.steward, &request);
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
     assert_eq!(status, 200, "{said}");
     let told = world.chats_are_told();
     let queue = world.fake.merge_queue();
@@ -302,7 +305,8 @@ fn a_bounce_is_told_to_both_chats_once_and_the_same_head_is_queued_again() {
 
     assert_eq!(world.endings(world.steward), ["queued", "left the queue"]);
     let sentence = format!(
-        "Request {} of `acme/app` left the merge queue at `{}` without merging.",
+        "Request {} of `acme/app` left the merge queue at `{}` without merging. Its ready vouch \
+         still stands; enqueue it again, pinned.",
         request.number,
         &request.head[..12]
     );
@@ -330,7 +334,7 @@ fn a_bounce_is_told_to_both_chats_once_and_the_same_head_is_queued_again() {
         [world.lasting_id(world.steward)]
     );
 
-    let (status, said) = world.enqueues(world.steward, &request);
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
     assert_eq!(status, 200, "{said}");
     assert_eq!(said.get("errors"), None, "{said}");
     assert_eq!(
@@ -377,7 +381,10 @@ fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
     let (world, task, request) = an_enqueue_is_carried();
     let (_, head) = world.pushes(task, "more.rs");
     let moved = Opened { head, ..request };
-    let (status, said) = world.enqueues(world.steward, &moved);
+    world
+        .vouches(world.steward, &moved, &moved.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.enqueues(world.steward, &moved, &moved.head);
     assert_eq!(status, 200, "{said}");
     assert_eq!(said.get("errors"), None, "{said}");
 
@@ -400,6 +407,8 @@ fn a_chat_put_back_is_told_its_merge_ask_was_lost_once() {
     let world = Lineage::new(merges_in(Mode::Off));
     let task = world.dispatches("add the parser");
     let request = world.opens_a_request(task, "parser.rs");
+    // What waits is recorded from the first launch on, once it has told what the last run left.
+    let world = world.restarts();
     let holds = world.held.merge_holds();
     holds.raised_for_a_test(
         world.steward,
@@ -422,14 +431,18 @@ fn a_chat_put_back_is_told_its_merge_ask_was_lost_once() {
         let told = Arc::new(Mutex::new(Vec::new()));
         let keep = Arc::clone(&told);
         let over = Arc::clone(&world.over) as Arc<_>;
-        world = world.restarts_with(over, move |held| {
-            held.chats()
-                .tell_network_words_to(Arc::new(move |chat, outcome| {
-                    if matches!(outcome.about, About::Merge { .. }) {
-                        keep.lock().unwrap().push((chat, outcome.answer));
-                    }
-                }));
-        });
+        world = world.restarts_with(
+            over,
+            |_| (),
+            move |held| {
+                held.chats()
+                    .tell_network_words_to(Arc::new(move |chat, outcome| {
+                        if matches!(outcome.about, About::Merge { .. }) {
+                            keep.lock().unwrap().push((chat, outcome.answer));
+                        }
+                    }));
+            },
+        );
         let told = told.lock().unwrap().clone();
         assert_eq!(
             told,

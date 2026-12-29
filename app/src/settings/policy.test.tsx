@@ -457,9 +457,22 @@ describe("the project's policy in Settings", () => {
       `${said} It is queued. 2026-12-29T11:00:00Z`,
       `${said} The forge refused it: Head branch was modified. 2026-12-29T11:00:00Z`,
       `${said} The forge gave no answer. 2026-12-29T11:00:00Z`,
-      `${said} It left the merge queue. 2026-12-29T11:00:00Z`,
       `${said} 2026-12-29T11:00:00Z`,
     ]);
+  });
+
+  it("says a queued merge left the merge queue (#10664)", async () => {
+    core(WATCH, {
+      count: 1,
+      dropped: 0,
+      lines: ENDED_MERGES.lines.slice(0, 1).map((line) => ({
+        ...line,
+        carried: line.carried && { ...line.carried, ending: { is: "left-queue" as const } },
+      })),
+    });
+    render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
+    const item = await screen.findByRole("listitem");
+    expect(item.textContent).toContain("vouched for it. It left the merge queue. 2026-12-29");
   });
 
   it("says how many of the log are shown where it holds more than the window is handed", async () => {

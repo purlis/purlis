@@ -7,10 +7,11 @@ request](../0090/2026-12-26-a-task-waits-on-its-request.md) and ADR 0125's [merg
 a pressed loosening](../0125/2026-12-26-merging-further-down-is-a-pressed-loosening.md).
 
 **Built in part.** In: the record of vouches (#10501) and the `vouch` tool (#10645), the pin and the
-head owner, one step down (#10651), a held merge's words (#10656), the log line and its ending
-(#10657, #10662), the Update (#10662), the `given` line's shape (#10658), the lineage a resumed or
-reopened chat keeps (#10640), and the key's parsing (#10502) and its refusal to a chat (#10506). **No
-merge needs a vouch until #10660.** The rest comes with the issue named beside it, and
+head owner, one step down (#10651), the vouch every carried merge needs (#10660) and its one
+exception (#10661), a held merge's words (#10656), the log line and its endings (#10657, #10662,
+#10664), the Updates (#10662, #10664), the `given` line's shape (#10658), the lineage a resumed or
+reopened chat keeps (#10640), and the key's parsing (#10502) and its refusal to a chat (#10506).
+The rest comes with the issue named beside it, and
 [`docs/policy.md`](../../policy.md#merges-by-lineage) says which parts run.
 
 **It replaces:**

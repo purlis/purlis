@@ -81,9 +81,9 @@ fn a_carried_merge_has_its_line_in_the_chats_log_before_it_is_sent_under_log_and
         let expected = serde_json::json!({
             "at": line["at"], "rule": RULE_MERGE_HOLD, "family": "guards.merge",
             "chat": "chat-1", "host": "github.com/acme/app",
-            "request": 7, "head": "1".repeat(40),
+            "request": 7, "head": "1".repeat(40), "voucher": "01JB0000000000000000000009",
         });
-        // Nobody vouched and nothing has come of it yet, so neither is said.
+        // Nothing has come of it yet, so no ending is said.
         assert_eq!(lines[0], expected, "{mode}");
         // It is counted under Would have blocked, once.
         assert_eq!(enforcement::read_log(root.path(), "chat-1").len(), 1);
@@ -227,7 +227,7 @@ fn a_merge_the_person_cannot_be_told_of_is_held_and_one_not_told_keeps_its_line_
     let merging = Merging::Carried {
         request: 7,
         head: "1".repeat(40),
-        voucher: None,
+        voucher: "01JB0000000000000000000009".to_owned(),
         pushed_by: Some("task".to_owned()),
         base: "main".to_owned(),
     };
@@ -304,9 +304,13 @@ fn an_older_build_still_reads_a_carried_merges_line() {
     assert!(matches!(out, Outcome::Forward(_)), "{out:?}");
     let text = on_disk(root.path());
     assert!(text.contains("\"request\":7"), "{text}");
+    assert!(
+        text.contains("\"voucher\":\"01JB0000000000000000000009\""),
+        "{text}"
+    );
     let text = text.trim_end();
     // With every field a later line may hold.
-    let whole = text.replace('}', ",\"voucher\":\"chat-2\",\"ending\":\"merged\"}");
+    let whole = text.replace('}', ",\"ending\":\"merged\"}");
     for line in [text, &whole] {
         let read: LoggedBefore = serde_json::from_str(line).expect("an older build reads it");
         assert!(!read.at.is_empty());

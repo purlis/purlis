@@ -155,7 +155,7 @@ const NOTHING_DRAWN: ReadonlySet<number> = new Set();
 const NONE_FINISHED: ReadonlyMap<number, FinishedTask[]> = new Map();
 const NO_TASKS: readonly FinishedTask[] = [];
 const NOT_REOPENED = () => Promise.resolve<string | undefined>(undefined);
-const NOT_CLEARED = () => undefined;
+const NOT_CLEARED = () => Promise.resolve(undefined);
 
 /** The filter's chips: the rank each asks for (`chatsList.rankOf`), as each is said. */
 const CHIPS: readonly { rank: Rank; says: string }[] = [
@@ -357,7 +357,7 @@ export function ChatsSection({
   /** Each chat's finished tasks, by its number (#1485). */
   finished?: ReadonlyMap<number, FinishedTask[]>;
   /** Clear finished: takes those rows away, and nothing else. */
-  onClearFinished?: (ids: string[]) => void;
+  onClearFinished?: (ids: string[]) => Promise<string | undefined>;
   /** Reopens a finished task as an ordinary chat; answers why not, where it could not. */
   onReopen?: (task: FinishedTask) => Promise<string | undefined>;
   /**

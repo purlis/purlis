@@ -7,11 +7,12 @@
 use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use purlis_core::enforcement::{self, CarriedMerge, Mode};
+use purlis_core::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use purlis_core::forge::mergeending::MergeEnding;
 use purlis_core::forge::mergestance::{ChatFloors, MergeTeller, PolicyMergeStance};
 use purlis_core::forge::proxy::listener::{
@@ -379,6 +380,54 @@ fn an_answer_that_breaks_off_ends_the_merge_as_no_answer() {
     world.wiring.upstream = Arc::new(CutShort);
     serve_plain(&world.wiring, Gone(Cursor::new(rest_merge(&world))));
     assert_eq!(ending(root.path()), "no answer");
+}
+
+/// #10660: a merge sent again is judged again, so a vouch that no longer counts by then sends
+/// nothing, and the merge the forge refused ends as it was refused.
+#[test]
+fn a_merge_whose_vouch_no_longer_counts_after_a_401_is_not_sent_again() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().expect("a project");
+    let asked = AtomicUsize::new(0);
+    let world = World::carrying_as(
+        Box::new(SignIn {
+            renews: true,
+            renewed: Arc::default(),
+            now: Mutex::new(REAL),
+        }),
+        Box::new(Heads::default()),
+        Arc::new(PolicyMergeStance::reading_into(
+            root.path(),
+            &ChatFloors {
+                teller: Arc::new(Told::default()),
+                ..ChatFloors::fixed(None)
+            },
+            || Mode::Off,
+        )),
+        Arc::new(move |_| {
+            let own = Standing::Own(OwnedTip {
+                tip: HEAD.to_owned(),
+                fast_forward_only: false,
+            });
+            match asked.fetch_add(1, Ordering::SeqCst) {
+                0 => AtMerge::vouched_by(own, "01JB0000000000000000000009"),
+                _ => AtMerge::unvouched(own),
+            }
+        }),
+    );
+    world
+        .fake
+        .answer(Answer::ok(r#"{"message":"Bad credentials"}"#).status(401));
+    world.fake.answer(Answer::ok(r#"{"merged":true}"#));
+    let reply = plain(&world, &rest_merge(&world));
+    assert_eq!(reply.status, 403, "{}", reply.text());
+    assert!(
+        reply.text().contains("has no ready vouch at"),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(world.fake.requests().len(), 1, "it was sent once");
+    assert_eq!(ending(root.path()), "refused HTTP 401");
 }
 
 #[test]
