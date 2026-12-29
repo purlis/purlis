@@ -11,11 +11,11 @@ npm run window
 
 It opens `http://localhost:4788/window.html?v=a`. The striped bar at the foot is not part of purlis.
 
-| Press | What it does |
-| --- | --- |
-| ⌥1 ⌥2 ⌥3 ⌥4 | Today, A, B, C |
-| ⌥0 | The striped bar away, and back |
-| Mix parts | Any part of one version in another |
+| Press          | What it does                                                |
+| -------------- | ----------------------------------------------------------- |
+| ⌥1 ⌥2 ⌥3 ⌥4    | Today, A, B, C                                              |
+| ⌥0             | The striped bar away, and back                              |
+| Mix parts      | Any part of one version in another                          |
 | An ask arrives | The hand hops, and the pane in front gets its floating line |
 
 In the address: `v` (`a`, `b`, `c`), `scene` (`busy`, `calm`, `one`, `empty`), `theme` (`dark`, `light`,
@@ -24,14 +24,14 @@ In the address: `v` (`a`, `b`, `c`), `scene` (`busy`, `calm`, `one`, `empty`), `
 
 ## The versions
 
-| | A Sheets | B Two floors | C Stage |
-| --- | --- | --- | --- |
-| Ground | Rounded sheets on a darker desk | One flat ground, lines only between panes | Only the pane in front is a sheet |
-| Rail | Projects, then a bar of views | One bar holds both: views on top, projects under them | 36 px; names slide out on hover or focus |
-| Head of Chats | Title, + and ⋯, field under it | The field is the head | One line; the field takes its place on a press |
-| Side column | One view, full height | A second view in the lower third | One view, full height |
-| Pane head | Name | Name, and what the chat does | Name; none where the tab says it already |
-| Pane buttons | Front pane always, others on hover | Every pane, always | One set beside the tabs, for the pane in front |
+|               | A Sheets                           | B Two floors                                          | C Stage                                        |
+| ------------- | ---------------------------------- | ----------------------------------------------------- | ---------------------------------------------- |
+| Ground        | Rounded sheets on a darker desk    | One flat ground, lines only between panes             | Only the pane in front is a sheet              |
+| Rail          | Projects, then a bar of views      | One bar holds both: views on top, projects under them | 36 px; names slide out on hover or focus       |
+| Head of Chats | Title, + and ⋯, field under it     | The field is the head                                 | One line; the field takes its place on a press |
+| Side column   | One view, full height              | A second view in the lower third                      | One view, full height                          |
+| Pane head     | Name                               | Name, and what the chat does                          | Name; none where the tab says it already       |
+| Pane buttons  | Front pane always, others on hover | Every pane, always                                    | One set beside the tabs, for the pane in front |
 
 ## Keys
 

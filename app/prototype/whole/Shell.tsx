@@ -87,8 +87,11 @@ function useKeys() {
 }
 /** A row's own menu, by its ⋯: the calm tree has no context menu of its own. */
 function menuOf(on: EventTarget | null) {
-  const button = (on as Element | null)?.closest?.('[role="row"]')?.querySelector<HTMLElement>(".calm-more button");
+  const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"]');
+  const button = row?.querySelector<HTMLElement>(".calm-more button");
   button?.click();
+  // Closed again, the keyboard is back on the row it came from, not on its button.
+  setTimeout(() => button?.addEventListener("focus", () => row?.focus(), { once: true }), 150);
   return button != null;
 }
 

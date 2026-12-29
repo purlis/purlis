@@ -53,11 +53,13 @@ function Tabs() {
   const shown = all.length <= fits ? all : at < fits ? all.slice(0, fits) : [...all.slice(0, fits - 1), all[at]];
   const rest = all.filter((one) => !shown.includes(one));
   const walk = (event: React.KeyboardEvent) => {
+    if (event.key === "Delete" || event.key === "Backspace") return front && closeTab(front.id);
     const to = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (to === undefined) return;
+    if (to === undefined) return undefined;
     event.preventDefault();
     showTab(all[(at + to + all.length) % all.length].id);
     requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+    return undefined;
   };
   return (
     <div className="w-strip" ref={box}>
@@ -66,11 +68,12 @@ function Tabs() {
           const chat = s.chats[tab.focus];
           const on = tab.id === front?.id;
           return (
-            <span className="w-tab" key={tab.id} data-on={on || undefined}>
+            <span className="w-tab" role="presentation" key={tab.id} data-on={on || undefined}>
               <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${chat.name}, ${SAID[chat.state]}`}>
                 <Mark who={chat.who} state={chat.state} theme={theme} /><span>{chat.name}</span>
               </button>
-              <Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder={!on} icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} />
+              {/* For the pointer: a tablist holds tabs only, and Delete closes the tab from the keyboard. */}
+              <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>
             </span>
           );
         })}
@@ -108,6 +111,7 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
       <More
         label={`More for ${chat.name}`} tab={tab}
         groups={[
+          { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: [{ id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
           { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }] },
         ]}

@@ -94,9 +94,9 @@ const steps = {
     check("opens a chat by name", (await page.locator(".w-tab[data-on]").innerText()).includes("Nightly"));
   },
   async "projects and workspaces"() {
-    await press(".w-project-tile >> nth=1");
+    await press(".w-project-tile .w-tile >> nth=1");
     check("another project comes to the front", (await page.locator(".w-project").innerText()) === "tidepool");
-    await press(".w-project-tile >> nth=0");
+    await press(".w-project-tile .w-tile >> nth=0");
     await press(".w-ws >> nth=1");
     check("another workspace", (await page.locator(".w-ws[aria-current]").innerText()).includes("search-rewrite"));
   },
