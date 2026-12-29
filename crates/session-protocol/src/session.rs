@@ -895,17 +895,16 @@ use crate::view::{Limits, Views};
 /// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
 ///
-/// 1.131 has the home settle what its chats say at their end while no window holds the project
-/// (#2226, ADR 0134): the window tells which chats' reports and session records are the home's to
-/// take, whose tab waits on a record and what the person stepped into (`settles_here`,
-/// `records_here`, `smart_closing` and `stepped_in` of a chat in [`Command::TellHome`]). The home
-/// says what it settled, which records it wrote and whether it writes one still (`settled`, `wrote`
-/// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
-/// a field more in a frame of 1.130: a window before 1.131 says none, so nothing is settled or
-/// written for it, and a host before it does neither.
+/// 1.131 has a session host be the home of a project (#10618, ADR 0134): it opens it with no
+/// window, and again each time the host starts ([`Command::OpenAtHome`], [`HOMES`]). A project
+/// nobody approved on that machine stays closed and is asked about ([`HomeStands::Asks`]).
+///
+/// 1.132 has a window say whose bytes it types into a chat ([`Command::Write`], [`Whose`],
+/// #10601), so the host can follow what the chat's prompt is known to hold. Bytes that do not say
+/// are typed all the same, and leave that not known; a host before 1.132 ignores the word.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 131,
+    minor: 132,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
@@ -913,6 +912,12 @@ pub const VERSION: Version = Version {
 pub const KNOWS_STAND_DOWN: Version = Version {
     major: 1,
     minor: 128,
+};
+
+/// The version whose host may be the home of a project (#10618).
+pub const HOMES: Version = Version {
+    major: 1,
+    minor: 131,
 };
 
 /// The version whose host answers its chats' quick questions itself (#10617).
@@ -1591,6 +1596,26 @@ pub const REFUSALS: &[&str] = &[
     IN_USE,
 ];
 
+/// **Whose bytes a [`Command::Write`] types into a chat** (#10601): what the host follows a
+/// chat's prompt by. It changes nothing of what is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whose {
+    /// The person's keys or paste, from the chat's pane.
+    Person,
+    /// The person's too, kept while the chat could not take them and typed as it wakes.
+    PersonAsItWoke,
+    /// The terminal's own answer to its program, or a mouse report: no key at all.
+    Terminal,
+    /// A line purlis sends, or a key such as an interrupt.
+    Purlis,
+    /// Text purlis puts in the prompt, for the person to send.
+    PurlisPutThere,
+    /// A word of a later minor this one does not know: nobody's, as far as this end can say.
+    #[serde(other)]
+    Unknown,
+}
+
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1609,6 +1634,9 @@ pub enum Command {
         chat: String,
         #[serde(with = "base64_bytes")]
         bytes: Vec<u8>,
+        /// Whose they are, where the client says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whose: Option<Whose>,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -1851,6 +1879,23 @@ pub enum Command {
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
+    /// **Open the project at `path` on the host's machine with this host as its home** (1.131,
+    /// #10618): held with no window, and opened again each time the host starts. Answered
+    /// [`Answer::AtHome`]. A project that must be approved first is not opened and stands
+    /// [`HomeStands::Asks`]: sent again with that ask's `digest` as `approving`, it is
+    /// approved as it was shown, and refused where it changed since. A device with full rights
+    /// alone ([`crate::grants::Power::Home`]).
+    OpenAtHome {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approving: Option<String>,
+    },
+    /// This host is the home of the project at `path` no more (1.131): it is not opened as the
+    /// host starts again. Its chats go on, and a window that holds it holds it still.
+    LeaveHome { path: String },
+    /// Each project this host is the home of, and how it stands (1.131): answered
+    /// [`Answer::HomeProjects`].
+    HomeProjects,
     /// Start a chat's confinement, its proxy and what runs beside it, from the window's plan
     /// (1.4): answered [`Answer::Confined`]. The window's alone ([`crate::grants::Power::Confine`]).
     /// A plan from a link other than this machine's window is refused [`NOT_ALLOWED`] unless it
@@ -3708,6 +3753,10 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
+    /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
+    AtHome(AtHome),
+    /// The projects this host is the home of: [`Command::HomeProjects`] (1.131).
+    HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
@@ -4135,6 +4184,35 @@ pub struct Attached {
     /// the person scrolls past the top. Absent where the snapshot drew all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older: Option<u32>,
+}
+
+/// A project a session host is the home of, or was asked to be (1.131, #10618).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtHome {
+    /// The id the host holds it by.
+    pub project: String,
+    /// Its folder on the host's machine, resolved.
+    pub path: String,
+    pub stands: HomeStands,
+}
+
+/// How a project stands at its home (1.131).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeStands {
+    /// Open.
+    Open,
+    /// Not opened: the person approves it first, having read what it contributes.
+    Asks {
+        /// What names exactly this contribution, for [`Command::OpenAtHome`]'s `approving`.
+        digest: String,
+        /// Whether it was never approved here, rather than having changed since it was.
+        first: bool,
+        /// What opening it would put in force, as the core says it.
+        contributes: serde_json::Value,
+    },
+    /// Not open, and why.
+    Closed { why: String },
 }
 
 /// Why the host refused a command: a code a program reads, and a sentence a person reads.
@@ -4693,6 +4771,9 @@ wire_words!(Command {
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
     TellHome => "tell_home",
+    OpenAtHome => "open_at_home",
+    LeaveHome => "leave_home",
+    HomeProjects => "home_projects",
     Board => "board",
     Confine => "confine",
     LetGoOfConfinement => "let_go_of_confinement",
@@ -4804,6 +4885,9 @@ impl Command {
             Command::ReplyHeard { .. } => Power::Heard,
             Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
                 Power::Board
+            }
+            Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
+                Power::Home
             }
             Command::Confine(_)
             | Command::LetGoOfConfinement { .. }
@@ -4929,6 +5013,8 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     HomeHolds => "home_holds",
+    AtHome => "at_home",
+    HomeProjects => "home_projects",
     Programs => "programs",
     OpenChats => "open_chats",
     Confined => "confined",
@@ -5436,6 +5522,10 @@ impl Lane {
             | Command::OpenChatsOf { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
+            // Each reads the project's folder, and the host's list keeps their order (1.131).
+            | Command::OpenAtHome { .. }
+            | Command::LeaveHome { .. }
+            | Command::HomeProjects
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }
@@ -6028,6 +6118,7 @@ impl Client {
         self.done(Command::Write {
             chat: chat.into(),
             bytes: bytes.to_vec(),
+            whose: None,
         })
         .await
     }

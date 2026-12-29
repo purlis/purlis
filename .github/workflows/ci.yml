@@ -2970,12 +2970,18 @@ jobs:
         with:
           directory: app
       - uses: ./.github/actions/rust-toolchain
-      - name: The Rust target for the simulator
-        run: rustup target add aarch64-apple-ios-sim
+      - name: The Rust targets for the simulator and for an iPhone
+        run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - name: The machine
         run: |
           sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
           xcodebuild -version
+      # Usage data's crate is made for the phone too, and the bridge does not link it yet (#10702):
+      # until it does, this is what says that it builds for one (#10806). A library needs no signing.
+      - name: Usage data's crate, for an iPhone
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: cargo build --locked -p purlis-usage-data --target aarch64-apple-ios
       - name: The app's tests
         run: sh ios/test.sh
       - name: The test results

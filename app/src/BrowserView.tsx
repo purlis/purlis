@@ -628,11 +628,7 @@ export function BrowserView({ plane, program }: { plane: string; program: string
             value={typed}
             onChange={setTyped}
           />
-          <Button
-            size="sm"
-            type="submit"
-            aria-disabled={going || typed.trim() === "" ? true : undefined}
-          >
+          <Button size="sm" type="submit" pending={going} unavailable={typed.trim() === ""}>
             Go
           </Button>
         </Form>

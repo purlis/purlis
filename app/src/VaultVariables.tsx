@@ -124,6 +124,7 @@ function VariableRow({
   const kept = one.held === "keyring";
   const [changing, setChanging] = useState(false);
   const [filled, setFilled] = useState(false);
+  const [storing, setStoring] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const change = useRef<HTMLButtonElement>(null);
   /** Where the keyboard goes once the row is drawn again. */
@@ -134,7 +135,7 @@ function VariableRow({
     if (next.current === "box") box.current?.focus();
     if (next.current === "change") change.current?.focus();
     next.current = undefined;
-  }, [changing, kept]);
+  }, [changing, kept, storing]);
 
   useEffect(() => {
     if (!focus) return;
@@ -146,10 +147,17 @@ function VariableRow({
     const token = box.current?.value ?? "";
     if (token === "" || busy) return;
     if (box.current) box.current.value = "";
-    setFilled(false);
-    if (await onStore(one.variable, token)) {
-      next.current = "change";
-      setChanging(false);
+    setStoring(true);
+    // A refused store goes back to the emptied box, for the token again: Store has nothing to
+    // store, so it could not keep the keyboard. The refusal is said above, as an alert.
+    let to: "box" | "change" = "box";
+    try {
+      if (await onStore(one.variable, token)) to = "change";
+    } finally {
+      next.current = to;
+      setStoring(false);
+      setFilled(false);
+      if (to === "change") setChanging(false);
     }
   };
 
@@ -180,7 +188,9 @@ function VariableRow({
             }}
           />
           <Button
-            isDisabled={busy || !filled}
+            pending={storing}
+            unavailable={busy}
+            isDisabled={!filled}
             onPress={() => void store()}
             aria-label={`Store the token for ${name}`}
           >
@@ -191,7 +201,7 @@ function VariableRow({
         <Button
           ref={change}
           size="sm"
-          isDisabled={busy}
+          unavailable={busy}
           onPress={() => {
             next.current = "box";
             setChanging(true);

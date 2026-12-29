@@ -845,9 +845,9 @@ export function SkillPage({
                 </Notice>
               )
             }
-            onRevert={(commit) => {
+            onRevert={async (commit) => {
               if (level !== null)
-                change("The skill was not reverted", () =>
+                await change("The skill was not reverted", () =>
                   commands.skillRevert(plane, level, name, commit),
                 );
             }}

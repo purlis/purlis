@@ -65,15 +65,13 @@ use std::time::{Duration, Instant};
 use purlis_core::active::Place;
 use purlis_core::dispatched::InPrompt;
 use purlis_core::hookwire::{Answer, Report, SessionSaved};
+use purlis_core::promptline as line;
 use purlis_core::reopen::Reopened;
 use purlis_core::state::State;
 
 use crate::planes::{Held, PlaneId, Planes};
 
-mod line;
-mod unsure;
-pub use line::ChatIs;
-pub use unsure::Unsure;
+pub use purlis_core::promptline::{ChatIs, Unsure};
 
 /// What the chat is sent: one line naming charter's `purlis-smart-close` skill in words, never a
 /// `/slash` command, so every harness that reaches charter's skills can act on it (ADR 0063).
@@ -278,6 +276,8 @@ pub enum NotEmpty {
     Holds(InPrompt, Unsure),
     /// Keys of the person's are on their way to it.
     BeingTypedIn,
+    /// It was never asked: what was sent to the chat before was still being taken.
+    NotAsked,
 }
 
 /// The `/purlis-smart-close`s with no pass behind them, by chat, and the chats a no-record watch is
@@ -457,6 +457,54 @@ impl Closing {
         }
     }
 
+    /// What is heard next of chat `session` as its prompt is one the app made up (#8904).
+    pub fn next_prompt_is_made_up(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.next_prompt_is_made_up();
+        }
+    }
+
+    /// Chat `session`'s own run began a tool at `at` ([`line::Followed::own_tool_began`]).
+    pub fn own_tool_began(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.own_tool_began();
+            line.moved(at);
+        }
+    }
+
+    /// A turn of chat `session`'s own ended with work of its own out, which may wake it
+    /// ([`line::Followed::work_is_out`]).
+    pub fn work_is_out(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.work_is_out();
+        }
+    }
+
+    /// The end heard next of chat `session` is another of a turn that went on past one
+    /// ([`line::Followed::next_end_is_another`]).
+    pub fn next_end_is_another(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.next_end_is_another();
+        }
+    }
+
+    /// Chat `session`'s harness said at `at` that it sits idle ([`line::Followed::sits_idle`]).
+    pub fn sits_idle(&self, session: u32, at: Instant) {
+        let within = self.lines_lapse_after();
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.sits_idle(at, within);
+        }
+    }
+
+    /// A prompt of chat `session`'s own was heard late, at `at`
+    /// ([`line::Followed::prompt_heard_late`]).
+    pub fn prompt_heard_late(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.prompt_heard_late();
+            line.moved(at);
+        }
+    }
+
     /// A turn of chat `session`'s own ended at `at`: a line sent during it may begin the next.
     pub fn own_turn_ended(&self, session: u32, at: Instant) {
         let not_taken = self.lines().get_mut(&session).and_then(|line| {
@@ -491,6 +539,11 @@ impl Closing {
             line.purlis_sent();
             line.moved(at);
         });
+    }
+
+    /// purlis stops chat `session`'s turn with a key ([`line::Followed::interrupted`]).
+    pub fn interrupted(&self, session: u32) {
+        self.change(session, line::Followed::interrupted);
     }
 
     /// purlis types text into chat `session`'s prompt that the person is to send.
@@ -664,21 +717,11 @@ impl Closing {
         } else {
             ChatIs::AtRest
         };
-        if is_a_digit && chat_is == ChatIs::ShowingAPrompt {
-            return None;
-        }
         let lapse_after = self.lines_lapse_after();
         let submitted = self.change(session, |line| {
-            if chat_is.at_rest() && bytes.contains(&b'\r') {
-                line.lapse(at, lapse_after);
-            }
-            let submitted = line.follow_while(chat_is, bytes);
-            if submitted.is_some() {
-                line.moved(at);
-            }
-            submitted
+            line.person_typed(chat_is, bytes, at, lapse_after)
         });
-        let sent = submitted.as_ref().map(line::Line::len);
+        let sent = submitted.as_ref().map(line::Line::typed_len);
         if submitted.is_some_and(|line| line.is_smart_close()) && chat_is.at_rest() {
             self.submitted().insert(session, at);
         }

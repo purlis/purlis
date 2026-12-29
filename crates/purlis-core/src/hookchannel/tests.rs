@@ -1787,3 +1787,27 @@ fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
     channel.window_holds(3);
     assert!(!answers());
 }
+
+/// #10601: what the host types into a chat reaches what it keeps of that chat's prompt, from the
+/// chat's start, and so do keys that never arrived.
+#[test]
+fn the_channel_follows_what_is_typed_into_a_chat_from_its_start() {
+    use crate::dispatched::InPrompt;
+    use purlis_host::Channel as _;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .opened("project", &root, std::sync::Arc::new(|_, _| false))
+        .expect("it opens");
+    assert_eq!(channel.prompts.left(4), InPrompt::NotSeen);
+
+    channel.bind(4, std::process::id());
+    assert_eq!(channel.prompts.left(4), InPrompt::Nothing);
+    channel.typed(4, Some(session::Whose::Person), b"x");
+    assert_eq!(channel.prompts.left(4), InPrompt::Words);
+    channel.typed(4, Some(session::Whose::Person), b"\x7f");
+    assert_eq!(channel.prompts.left(4), InPrompt::Nothing);
+    channel.not_typed(4);
+    assert_eq!(channel.prompts.left(4), InPrompt::NotKnown);
+}

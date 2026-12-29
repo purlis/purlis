@@ -73,7 +73,9 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Dispatches, Lineage, Link, TaskOn, lineage_of, link_on, task_on};
+pub use lineage::{
+    Asked, Dispatches, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, task_on,
+};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -1547,11 +1549,11 @@ pub fn settlement_known(root: &Path, id: &str, settlement: &str) -> io::Result<b
     })
 }
 
-/// **The wait of task `id` on its request is over** (#10650): its record ends at `now` with the
-/// last report it kept while it waited ([`reported_while_waiting`]), moved out of
-/// [`Record::earlier`], or with `otherwise`, purlis's words, where it kept none. Nothing on it
-/// says how the request ended. `false` for a record that is not there, has ended or is not a
-/// task's.
+/// **The wait of task `id` on its request is over**, as the request ended (#10650) or as the task
+/// was closed (#10649): its record ends at `now` with the last report it kept while it waited
+/// ([`reported_while_waiting`]), moved out of [`Record::earlier`], or with `otherwise`, purlis's
+/// words, where it kept none. Nothing on it says which it was. `false` for a record that is not
+/// there, has ended or is not a task's.
 pub fn wait_over(
     root: &Path,
     id: &str,
@@ -3154,10 +3156,18 @@ pub fn listed_on(root: &Path, path: &str) -> Vec<Record> {
     made
 }
 
+/// Whether `record`'s task reported and waits on its request: only such a one keeps a report
+/// while it is still open ([`reported_while_waiting`]).
+fn waits_on_its_request(record: &Record) -> bool {
+    record.mode == Mode::Task && record.running() && !record.earlier.is_empty()
+}
+
 /// Ends every running dispatch whose persona chat `still_open` does not answer for, at `now`:
 /// as [`ENDED_WITHOUT_A_REPORT`], failed, where it owed a report, and with none where it owed
 /// none. **A task that owed a chat its report is marked [`Undelivered`]** (#1513): that chat
-/// is not open either, and is told when it comes back. How many ended.
+/// is not open either, and is told when it comes back. **One that waited on its request had
+/// reported** ([`waits_on_its_request`]): it ends with the last report it kept, as [`wait_over`]
+/// ends it, and is owed to nobody (#10649). How many ended.
 ///
 /// **A task whose asking chat `still_open` does not answer for either is cleared and forgotten
 /// as it ends** ([`clear_forgetting`], #1556), as one that ends after its asking chat closed
@@ -3189,6 +3199,19 @@ pub fn settle_asked(
             let owed = record.mode == Mode::Task && record.report_owed && !record.asker.by_person;
             // Ended and owed in one write (#2272): no reader finds it ended and owed to nobody.
             let ended = change(root, &record.id, |held| {
+                if waits_on_its_request(held) {
+                    let report = held.earlier.pop().map(|last| last.report);
+                    return end(
+                        held,
+                        Ending {
+                            report,
+                            usage: None,
+                        },
+                        None,
+                        None,
+                        now,
+                    );
+                }
                 let ending = ended_unreported(held, None);
                 if !end(held, ending, by, None, now) {
                     return false;
@@ -3215,7 +3238,16 @@ pub fn settle_asked(
 /// settles one whose chat is gone, at `now`. Failed as [`ENDED_WITHOUT_A_REPORT`] where it owed a
 /// report, and kept as owed to its asking chat ([`Undelivered`]), which the window hands it when
 /// it is back; its row is kept, since the chat that asked may still be at work. How many ended.
+///
+/// **Not one that waits on its request** (#10649): it had reported, and its program's end does not
+/// end its wait. The window brings it back waiting, and is what tells the chat that asked.
 pub fn ended_unwatched(root: &Path, id: &str, number: u32, now: jiff::Timestamp) -> usize {
+    let waits = running(root)
+        .iter()
+        .any(|one| named(&one.worker.chat, Some(id), Some(number)) && waits_on_its_request(one));
+    if waits {
+        return 0;
+    }
     settle_asked(
         root,
         |worker| !named(worker, Some(id), Some(number)),

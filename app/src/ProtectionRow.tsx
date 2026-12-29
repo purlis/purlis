@@ -194,11 +194,7 @@ export function ProtectionRow({
         )}
       />
       {value === "off" && (
-        <NoSandboxLines
-          noSandbox={noSandbox}
-          onBasic={() => onChange("floor")}
-          disabled={disabled}
-        />
+        <NoSandboxLines noSandbox={noSandbox} onBasic={() => onChange("floor")} busy={disabled} />
       )}
     </>
   );
@@ -213,18 +209,18 @@ export function ProtectionRow({
 function NoSandboxLines({
   noSandbox,
   onBasic,
-  disabled,
+  busy,
 }: {
   noSandbox?: NoSandboxAtSetup;
   onBasic: () => void;
-  disabled?: boolean;
+  busy?: boolean;
 }) {
   const refused = noSandbox?.refused;
   if (refused)
     return (
       <div className="no-sandbox-lines" role="note">
         <p>{refused.said}</p>
-        <Button isDisabled={disabled} onPress={onBasic}>
+        <Button unavailable={busy} onPress={onBasic}>
           Use Basic sandbox
         </Button>
       </div>

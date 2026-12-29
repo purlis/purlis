@@ -114,7 +114,7 @@ export function UseApplication({
       }}
       title="Use this application"
       subtitle="made by an owner of your organization or group, pinned on this machine"
-      cancel={{ isDisabled: busy, onPress: onCancel }}
+      cancel={{ unavailable: busy, onPress: onCancel }}
       main={{
         children: busy ? "Pinning…" : "Use this application",
         reserve: ["Use this application", "Pinning…"],
@@ -590,7 +590,8 @@ export function unconfirmedClones(plane: PlaneId): LiveSetting {
                         <Button
                           size="sm"
                           aria-label={`Confirm ${clone.folder}`}
-                          isDisabled={asking !== undefined}
+                          pending={asking?.folder === clone.folder}
+                          unavailable={asking !== undefined}
                           onPress={() => void confirm(clone)}
                         >
                           Confirm

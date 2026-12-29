@@ -75,7 +75,7 @@ export function DeleteVault({
       title={`Delete vault ${vault}?`}
       description={<p className="came-back ui-text-secondary">{fate(holds)}</p>}
       initialFocus="field"
-      cancel={{ isDisabled: deleting, onPress: onCancel }}
+      cancel={{ unavailable: deleting, onPress: onCancel }}
       main={{
         children: deleting ? "Deleting…" : "Delete vault",
         reserve: ["Delete vault", "Deleting…"],

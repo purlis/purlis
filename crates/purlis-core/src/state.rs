@@ -202,6 +202,11 @@ pub struct Detail {
     /// not read. Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sign_in_refused: bool,
+    /// On a `Stop`: the harness said this turn ended before, and that a hook had stopped it from
+    /// ending (`stop_hook_active`), so what was heard between belongs to it (#10601). Absent on
+    /// every other event, and from an older hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_on: bool,
     /// The folder the chat's harness says it works in now, as its adapter reads the payload's
     /// `cwd` ([`crate::harness::HarnessAdapter::reported_folder`], #6367): where a relative path
     /// in its pane starts ([`crate::panelinks::folder`]), and nothing else. Never kept at rest
@@ -209,6 +214,14 @@ pub struct Detail {
     /// is not read, and where the payload names no plain absolute folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<std::path::PathBuf>,
+}
+
+impl Detail {
+    /// On a `Stop`: whether the chat's own work is still out, which may wake it for a turn no line
+    /// began.
+    pub fn work_is_out(&self) -> bool {
+        self.helpers_at_work || !self.own_work.is_nothing()
+    }
 }
 
 /// **Which kind of error ended a turn** (#5718), read from the harness's own category of it
