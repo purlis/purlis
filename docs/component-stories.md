@@ -11,14 +11,14 @@ Its siblings: [`ui-primitives.md`](ui-primitives.md) says what the window is bui
 
 ## What a story is held to
 
-| Gate | What fails it | Where it is set |
-| --- | --- | --- |
-| **Renders** | The story throws, or its component does, in either browser. | `app/.storybook/vitest.project.ts` |
-| **Keyboard** | Its `play` function fails: a key that does not move the focus or the value it should, Esc that does not dismiss, a focus that ends up out of sight. | the story's `play` |
-| **Accessibility** | Any axe violation of a rule tagged `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` or `wcag22aa`, with `target-size` (WCAG 2.5.8) switched on, which axe leaves off by default. | `app/.storybook/preview.tsx` |
-| **Faded words** | In Chromium, a word that an `opacity` or `filter: opacity()`, on its own box or any box above it, takes under 4.5:1 (3:1 for large text) on its ground, measured as drawn. Disabled controls, words hidden from assistive technology and moving opacities are not measured (#3790). | `app/.storybook/faded.setup.ts`, `app/src/theme/fadedWords.ts` |
-| **Frame on its line** | Its frame, `[data-story-frame]`, does not stand at the top of the line it is drawn on, on a whole pixel, in either browser: a frame a fraction of a pixel low comes out a row taller in its picture (#5463). | `app/.storybook/frame-on-its-line.setup.ts`, `app/src/stories.testkit.ts` |
-| **Screenshot** | Its picture is not its baseline past what the comparison lets through ([below](#what-a-picture-lets-through)), or it has no baseline. | `app/.storybook/screenshots.setup.ts`, `app/.storybook/pictures.ts` |
+| Gate                  | What fails it                                                                                                                                                                                                                                                                       | Where it is set                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| **Renders**           | The story throws, or its component does, in either browser.                                                                                                                                                                                                                         | `app/.storybook/vitest.project.ts`                                        |
+| **Keyboard**          | Its `play` function fails: a key that does not move the focus or the value it should, Esc that does not dismiss, a focus that ends up out of sight.                                                                                                                                 | the story's `play`                                                        |
+| **Accessibility**     | Any axe violation of a rule tagged `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` or `wcag22aa`, with `target-size` (WCAG 2.5.8) switched on, which axe leaves off by default.                                                                                                          | `app/.storybook/preview.tsx`                                              |
+| **Faded words**       | In Chromium, a word that an `opacity` or `filter: opacity()`, on its own box or any box above it, takes under 4.5:1 (3:1 for large text) on its ground, measured as drawn. Disabled controls, words hidden from assistive technology and moving opacities are not measured (#3790). | `app/.storybook/faded.setup.ts`, `app/src/theme/fadedWords.ts`            |
+| **Frame on its line** | Its frame, `[data-story-frame]`, does not stand at the top of the line it is drawn on, on a whole pixel, in either browser: a frame a fraction of a pixel low comes out a row taller in its picture (#5463).                                                                        | `app/.storybook/frame-on-its-line.setup.ts`, `app/src/stories.testkit.ts` |
+| **Screenshot**        | Its picture is not its baseline past what the comparison lets through ([below](#what-a-picture-lets-through)), or it has no baseline.                                                                                                                                               | `app/.storybook/screenshots.setup.ts`, `app/.storybook/pictures.ts`       |
 
 Both browsers run every story: WebKit is the engine purlis ships in on macOS and Linux
 (WKWebView, WebKitGTK), and Chromium is WebView2's on Windows. A picture is kept for each.
@@ -39,10 +39,10 @@ ships, in each density. One decorator in `app/.storybook/preview.tsx` draws it i
 story picks a theme of its own; each cell is a Vitest project of its own, `stories <cell>
 (<browser>)` (`app/.storybook/vitest.project.ts`, `app/.storybook/matrix.ts`).
 
-| Theme | Appearances | Densities |
-| --- | --- | --- |
-| Purlis Classic (`purlis-classic`) | `dark`, `light` | `comfortable`, `compact` |
-| Purlis (`purlis`) | `dark`, `light`, `dark-high-contrast`, `light-high-contrast` | `comfortable`, `compact` |
+| Theme                             | Appearances                                                  | Densities                |
+| --------------------------------- | ------------------------------------------------------------ | ------------------------ |
+| Purlis Classic (`purlis-classic`) | `dark`, `light`                                              | `comfortable`, `compact` |
+| Purlis (`purlis`)                 | `dark`, `light`, `dark-high-contrast`, `light-high-contrast` | `comfortable`, `compact` |
 
 Every cell renders the story, plays its keyboard path, runs axe and takes a picture. A picture is
 taken in the cells `app/.storybook/pictured.json` names, each its own baseline, named for its theme and
@@ -157,17 +157,17 @@ request touches (operator ruling 2026-10-26, #3386, #3387). Each shared list is 
 files below, so nothing is added to `eslint.config.js`, `eslint.ui-rules.js`, `styles.css`, a
 theme test's list or an ADR's index:
 
-| What | Where | Found by |
-| --- | --- | --- |
-| its parts and their tests | `crates/purlis-core/src/theme/parts_<family>.rs`, `parts_<family>_tests.rs` | `build.rs` |
-| its stylesheet | `app/src/ui/<family>/<family>.css` | `styles.css`'s `@families` line |
-| its forced colours | `app/src/ui/<family>/forced-colors.css`, one `@media (forced-colors: active)` block | `styles.css`'s `@forced` line, before `theme/forced-colors.css` |
-| its lint rules | `app/src/ui/<family>/lint.js`: `rules`; `off`, the files a rule is still off in | `eslint.ui-rules.js`, every rule an error |
-| its lint tests | `app/src/ui/<family>/lint.test.ts`, on `../lint.testkit` | required beside `lint.js` (`ui/lint.test.ts`) |
-| what the theme tests hold it to | `app/src/ui/<family>/theme.testkit.ts`: `faint`, `quiet`, `spreadGrounds`, `classless`, `groundParts`, and `forced` (what its forced sheet draws) | `theme/families.testkit.ts` |
-| what the forced-colours scenario draws and reads | `app/src/ui/<family>/forced-colors.probe.ts`: its controls' markup and, by `data-p`, their computed values with forced colours active | `app/e2e/forcedProbes.ts` (a glob, at load) |
-| the cascade tests | nothing: `cascade.testkit.ts` reads what `styles.css` imports, as built | `ui/stylesheets.ts` |
-| an ADR amendment | `docs/adr/<nnnn>/<yyyy-mm-dd>-<slug>.md` | the folder; no index is kept |
+| What                                             | Where                                                                                                                                             | Found by                                                        |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| its parts and their tests                        | `crates/purlis-core/src/theme/parts_<family>.rs`, `parts_<family>_tests.rs`                                                                       | `build.rs`                                                      |
+| its stylesheet                                   | `app/src/ui/<family>/<family>.css`                                                                                                                | `styles.css`'s `@families` line                                 |
+| its forced colours                               | `app/src/ui/<family>/forced-colors.css`, one `@media (forced-colors: active)` block                                                               | `styles.css`'s `@forced` line, before `theme/forced-colors.css` |
+| its lint rules                                   | `app/src/ui/<family>/lint.js`: `rules`; `off`, the files a rule is still off in                                                                   | `eslint.ui-rules.js`, every rule an error                       |
+| its lint tests                                   | `app/src/ui/<family>/lint.test.ts`, on `../lint.testkit`                                                                                          | required beside `lint.js` (`ui/lint.test.ts`)                   |
+| what the theme tests hold it to                  | `app/src/ui/<family>/theme.testkit.ts`: `faint`, `quiet`, `spreadGrounds`, `classless`, `groundParts`, and `forced` (what its forced sheet draws) | `theme/families.testkit.ts`                                     |
+| what the forced-colours scenario draws and reads | `app/src/ui/<family>/forced-colors.probe.ts`: its controls' markup and, by `data-p`, their computed values with forced colours active             | `app/e2e/forcedProbes.ts` (a glob, at load)                     |
+| the cascade tests                                | nothing: `cascade.testkit.ts` reads what `styles.css` imports, as built                                                                           | `ui/stylesheets.ts`                                             |
+| an ADR amendment                                 | `docs/adr/<nnnn>/<yyyy-mm-dd>-<slug>.md`                                                                                                          | the folder; no index is kept                                    |
 
 The files written again from the manifest (the schema, the docs family table, the stories'
 theme copy) are generated one entry per line in the families' order, so git merges two
@@ -241,7 +241,10 @@ in a cell more than once or not at all, checks the baselines below, and keeps th
 story's own time limit with it, so the reporter ends a run in which nothing has finished for 5
 minutes: its report names the story files and cells not done, and the process exits 75, not a
 failed story's 1. A shard whose job was cancelled or ran out of time writes no report. The check
-fails for both, and says that a shard stopped, never that a story failed.
+fails for both, and says that a shard stopped, never that a story failed. In Chromium, a page that
+has not answered for 30 seconds has its stack printed in the shard's log, five times, with its story
+file and cell; so does a line for one that answers but draws nothing (`app/.storybook/stuck.ts`,
+#10979).
 
 **A baseline is drawn only by a pull request's `stories` run, and taken only on request.** To
 add or change one:
@@ -302,6 +305,7 @@ add or change one:
 
    Both refuse baselines drawn of another head, or of a head behind the base its run merged it
    with: update the branch, let `stories` run, and take that run's.
+
 3. Review the pictures in the pull request's diff, which shows each one beside the one it
    replaces.
 
@@ -315,11 +319,11 @@ above. Delete only the files of the story and cells you mean; never write a PNG 
 A picture is compared with its baseline by Vitest's `pixelmatch` comparator, with its options
 written down in `app/.storybook/pictures.ts` rather than left to its defaults (#3178):
 
-| Option | Value | Why |
-| --- | --- | --- |
-| `threshold` | 0.035 | How far apart two pixels may be on pixelmatch's scale (the YIQ distance, 0 to 1; a grey one level brighter of 255 is about 0.0038). The default, 0.1, let Purlis light's `wash.warning` change from a grey-brown to amber (#3169, about 0.061) and an accent change from green to blue (#5263, 0.083) with no picture failing. Two `stories` runs of one tree (#5884) drew a button still settling after Enter (`UndoTurn`'s `Undone`, WebKit) up to 0.031 apart over about 1,550 pixels, so the threshold sits above that. |
-| `allowedMismatchedPixels` | 32 | The same two runs drew up to 24 pixels further apart than that, as far as 0.06, in a few stories each time and never the same ones. A flat fill a change of theme reaches is hundreds of pixels at least (a count's pill, a swatch of `EveryFlatFill`), so it still fails. |
-| `includeAA` | false (the default) | A pixel the comparator finds is antialiasing at an edge is left out. Chromium draws its words greyscale too (above). |
+| Option                    | Value               | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `threshold`               | 0.035               | How far apart two pixels may be on pixelmatch's scale (the YIQ distance, 0 to 1; a grey one level brighter of 255 is about 0.0038). The default, 0.1, let Purlis light's `wash.warning` change from a grey-brown to amber (#3169, about 0.061) and an accent change from green to blue (#5263, 0.083) with no picture failing. Two `stories` runs of one tree (#5884) drew a button still settling after Enter (`UndoTurn`'s `Undone`, WebKit) up to 0.031 apart over about 1,550 pixels, so the threshold sits above that. |
+| `allowedMismatchedPixels` | 32                  | The same two runs drew up to 24 pixels further apart than that, as far as 0.06, in a few stories each time and never the same ones. A flat fill a change of theme reaches is hundreds of pixels at least (a count's pill, a swatch of `EveryFlatFill`), so it still fails.                                                                                                                                                                                                                                                  |
+| `includeAA`               | false (the default) | A pixel the comparator finds is antialiasing at an edge is left out. Chromium draws its words greyscale too (above).                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 What it still lets through: a change under 0.035 on the scale, such as one of Purlis light's surfaces
 drawn as the one next to it but for a menu on the raised strip (0.018 to 0.034, where the menu is

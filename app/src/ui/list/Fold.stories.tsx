@@ -1106,6 +1106,14 @@ function scrollPast(scroller: HTMLElement, element: Element, past: number) {
   scroller.scrollTop += boxOf(element).top - boxOf(scroller).top + past;
 }
 
+/**
+ * **Stops a story whose list has gone.** One that ran out of its time plays on, and the next story
+ * starts beside it: it would ask for frames and press keys in that one's page (#10979).
+ */
+function stillHere(scroller: HTMLElement): void {
+  if (!scroller.isConnected) throw new Error("This story is over: its list is gone from the page");
+}
+
 /** Waits for the scroll just made to be drawn. */
 const drawn = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
@@ -1185,6 +1193,7 @@ export const above_250_rows_the_list_tells_which_group_is_open: Story = {
     // run out of the story's time saying nothing (#10979).
     const stood: string[] = [];
     for (let step = 0; !/finished/.test(status.textContent ?? ""); step++) {
+      stillHere(scroller);
       if (step === 110)
         throw new Error(
           `Not in Finished after ${step} steps. ${status.textContent}. Last at: ${stood.slice(-6).join(", ")}`,
@@ -1291,6 +1300,7 @@ async function walk(
     await untilFocused(() => rows[from], `Focus: on row ${from + 1}`);
     const step = to > from ? 1 : -1;
     for (let at = from + step; at !== to + step; at += step) {
+      stillHere(scroller);
       if (!pressed(at)) {
         rows[at].focus();
         continue;
