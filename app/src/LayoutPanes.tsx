@@ -63,7 +63,6 @@ import { EVEN, shareOf, WHOLE } from "./laidOut";
 import { floorAlong, type Size } from "./paneDrop";
 import { drawnOf, offerInRoom, type Drawn, type Folded } from "./paneFold";
 import { PaneRail, type RailPane } from "./PaneRail";
-import { PartEdge } from "./PartEdge";
 import { dropPane, GRIP, PaneGrip } from "./paneDrag";
 import { paneNamesOf } from "./panePlaces";
 import { type Crumbs } from "./tabChats";
@@ -80,11 +79,12 @@ import type { ExtensionView, Shown } from "./bindings";
 import { qualifierOf, shownOf } from "./finished";
 import { HarnessChip } from "./HarnessCard";
 import { movedAt, stateOf, useChatsHere, useChatsSelect } from "./chatState";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 import { EmptyPane } from "./EmptyPane";
 import { EndedBand, endedBy, endedState, resumeOf } from "./EndedBand";
 import { RunnerGoneScreen, RunnerLeftBehindScreen } from "./RunnerGoneScreen";
 import { StudioChatChip, useStudioChats } from "./studioChats";
-import { markOf } from "./StripMarks";
+import { Doer, markOf } from "./StripMarks";
 import {
   type RestartAct,
   type RestartSaid,
@@ -1251,100 +1251,67 @@ function railOf(
 }
 
 /**
- * **What a pane shows, by name**: a pane that fell is drawn again when this changes, so it never
- * stays fallen over a chat or a view that has since taken its place.
+ * **A tab's layout, each pane and each split of it in a boundary of its own** (#10944): what
+ * throws as one is drawn, or in its effects, takes down that one and says so in its place. An
+ * error in a split itself (#10932 was one) is outside every pane, so the split has one too.
  */
-function shownIn(tab: number, pane: number, content: Content): string {
-  const what =
-    content.kind === "session"
-      ? content.session
-      : content.kind === "view"
-        ? JSON.stringify(content.view)
-        : content.workspace;
-  return `${tab}/${pane}/${content.kind}/${what}`;
-}
-
-/** A tab's panes and how they are split, by name. Not the shares, which a drag changes many
- *  times a second. */
-function treeOf(layout: Layout): string {
-  return layout.kind === "pane"
-    ? String(layout.pane)
-    : `${layout.direction}(${layout.children.map(treeOf).join(" ")})`;
-}
-
-/**
- * **The panes of the tab in front, held at the tab's own edge** (#10944): an error in the split
- * around the panes (#10932), or in a pane as it goes, which React hands past that pane's own edge.
- * It draws the tab again once for each way its panes are laid out, and says so if that fails too.
- */
-export function TabPanes(props: ComponentProps<typeof LayoutPanes>) {
+export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
+  const { layout, tab, focused, onFocus, onOpenFolded = onFocus } = props;
   return (
-    <PartEdge
-      what="this tab"
-      cause="tab"
-      more="Nothing in it was stopped."
+    <DrawingBoundary
+      of={JSON.stringify([tab, layout])}
+      // A pane that throws as it is closed is caught here, and the panes that stay are fine.
       redraws
-      resetOn={`${props.tab}/${treeOf(props.layout)}`}
-    >
-      <LayoutPanes {...props} />
-    </PartEdge>
-  );
-}
-
-/**
- * A tab's layout, as panes with a handle between each split.
- *
- * **Every pane is held at its own edge** (#10944): this is the one way to draw one, whatever it
- * shows and wherever it is in the tab, so an error in it takes that pane and no other. Fallen, it
- * keeps its place: a click focuses it, a drop lands on it, and it closes as it would have. Its
- * chat's program is the session host's and its terminal is kept (`keptTerminals.ts`), so Try
- * again brings it back with what it printed.
- */
-export function LayoutPanes(props: ComponentProps<typeof PanesDrawn>) {
-  const { layout, tab, focused, onFocus, closeOf, onPaneDoes, alone = false } = props;
-  if (layout.kind !== "pane") return <PanesDrawn {...props} />;
-  const { pane, content } = layout;
-  const close = alone ? undefined : closeOf(pane);
-  return (
-    <PartEdge
-      what="this pane"
-      cause={`pane:${pane}`}
-      more={
-        content.kind === "session"
-          ? "Nothing in it was stopped: Try again brings it back with what it printed."
-          : undefined
-      }
-      way={
-        close?.available === true
-          ? { label: "Close pane", onPress: () => onPaneDoes(pane, close) }
-          : undefined
-      }
-      resetOn={shownIn(tab, pane, content)}
-      takesKeyboard={pane === focused}
-      frame={(said) => (
-        <div
-          className="pane-frame pane-viewed"
-          data-focused={pane === focused || undefined}
-          onPointerDown={() => onFocus(pane)}
-          {...dropPane(tab, pane)}
-        >
+      instead={(again, landing) => {
+        // The keyboard follows into what is drawn: Show it again goes as it is pressed.
+        const show = (pane: number) => () => {
+          again();
+          onOpenFolded(pane);
+        };
+        if (layout.kind === "split")
+          return (
+            <div className="pane view">
+              <DrawingBroke what="split" onAgain={show(focused)} landing={landing} />
+            </div>
+          );
+        const { pane } = layout;
+        return (
           <div
-            className={pane === focused ? "pane view focused" : "pane view"}
-            onFocus={() => onFocus(pane)}
+            className="pane-frame"
+            data-focused={pane === focused || undefined}
+            onPointerDown={() => onFocus(pane)}
+            {...dropPane(tab, pane)}
           >
-            {said}
+            <div
+              className={pane === focused ? "pane view focused" : "pane view"}
+              onFocus={() => onFocus(pane)}
+            >
+              <DrawingBroke
+                what="pane"
+                onAgain={show(pane)}
+                landing={landing}
+                also={
+                  // A tab's only pane has no close: its tab's own does the same.
+                  !props.alone && (
+                    <Doer
+                      offer={props.closeOf(pane)}
+                      onPress={(offer) => props.onPaneDoes(pane, offer)}
+                    />
+                  )
+                }
+              />
+            </div>
           </div>
-        </div>
-      )}
+        );
+      }}
     >
-      <PanesDrawn {...props} />
-    </PartEdge>
+      <LayoutDrawn {...props} />
+    </DrawingBoundary>
   );
 }
 
-/** The layout itself: one pane, or a split and what is on each side of it. Drawn only by
- *  {@link LayoutPanes}, which gives each pane its edge. */
-function PanesDrawn({
+/** A tab's layout, as panes with a handle between each split. */
+function LayoutDrawn({
   plane,
   restoring = NONE_RESTORING,
   withoutAScreen = NONE_RESTORING,

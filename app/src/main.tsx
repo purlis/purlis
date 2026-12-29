@@ -7,7 +7,6 @@ import App from "./App";
 import { menuRowKey } from "./keys/registry";
 import { MenuShortcuts } from "./ui/menu/Menu";
 import { attach } from "./bench";
-import { LastPage } from "./PartEdge";
 import { listenForLayoutChanges, settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
@@ -29,6 +28,7 @@ import { firstFollowsSystem, firstFrameOnce } from "./windowprefs";
 import { drawNatively } from "./theme/native";
 import { arriveAtOnceInScenarioTests } from "./theme/motion";
 import { partsLand } from "./theme/partsLater";
+import { WindowBoundary } from "./DrawingBoundary";
 import { watchWindowErrors } from "./windowErrors";
 
 // An error the window does not catch is handed to the core, which sends it as a Crash report
@@ -118,13 +118,13 @@ watchTheFramesOutsideScenarioTests(Boolean(import.meta.env.VITE_E2E));
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
-    <MenuShortcuts.Provider value={menuRowKey}>
-      {/* What nothing nearer could hold leaves a page to act on, never an empty window (#10944). */}
-      <LastPage>
+    {/* The last resort: an error in no pane and no split still leaves a way on (#10944). */}
+    <WindowBoundary>
+      {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
+      <MenuShortcuts.Provider value={menuRowKey}>
         <App />
-      </LastPage>
-    </MenuShortcuts.Provider>
+      </MenuShortcuts.Provider>
+    </WindowBoundary>
   </React.StrictMode>,
 );
 

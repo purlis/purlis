@@ -42,7 +42,7 @@ import { clearedHere, keptOutside, letGoHere } from "./notesClearedEverywhere";
 import { frontTabIs, useMarkedOnChange } from "./slowLog";
 import { createPortal } from "react-dom";
 import { AsLastShown, InTheWindow, ProjectShownProvider, useProjectHost } from "./projectShown";
-import { DialogEdge, DialogsInFront } from "./PartEdge";
+import { DialogEdge, DialogsInFront } from "./DialogEdges";
 import {
   commands,
   PROJECT_READY,
@@ -769,7 +769,13 @@ import {
   type StartNotes,
   withNote,
 } from "./ChatNotices";
-import { type EndedChat, TabPanes, type PaneFace, type TasksOn, type UsingOn } from "./LayoutPanes";
+import {
+  type EndedChat,
+  LayoutPanes,
+  type PaneFace,
+  type TasksOn,
+  type UsingOn,
+} from "./LayoutPanes";
 import { drawnOf } from "./paneFold";
 import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
@@ -13190,7 +13196,7 @@ export const PlaneView = memo(function PlaneView({
                           <TaskEndContext.Provider value={taskEndHand}>
                             <OfferOpeningContext.Provider value={offerOpening}>
                               <QuizPlaces.Provider value={quizPlaces}>
-                                <TabPanes
+                                <LayoutPanes
                                   plane={plane}
                                   restoring={restoringChats}
                                   withoutAScreen={withoutAScreen}

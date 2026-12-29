@@ -373,6 +373,12 @@ impl Closing {
         })
     }
 
+    /// Whether chat `session`'s smart-close prompt has reached it: its tab closes on the record it
+    /// writes.
+    pub(crate) fn waits_on_a_record(&self, session: u32) -> bool {
+        self.chats().get(&session).is_some_and(|entry| entry.sent)
+    }
+
     /// Every chat being smart-closed, and where each stands.
     pub fn now(&self) -> Vec<(u32, Phase)> {
         let mut now: Vec<(u32, Phase)> = self
@@ -1000,6 +1006,45 @@ pub(crate) fn reported_sending(
     held.tell_smart_close(report.chat, Phase::Sent);
 }
 
+/// **The project's home wrote a session record while no window was there** (#2226). A Smart close
+/// that waits on it here closes its tab, at once where the chat's turn is over and as that turn
+/// ends where it is not ([`reported`]). **One this window does not know**, since purlis started
+/// again meanwhile, closes nothing: the person is told that the record is written and the tab kept
+/// open, and may close it there.
+pub(crate) fn written_at_home(held: &Held, wrote: &purlis_core::decider::WroteRecord) {
+    let Some(listed) =
+        purlis_core::sessionrecord::saved(held.root(), &held.root().join(&wrote.path))
+    else {
+        return;
+    };
+    held.chats().wrote_record(wrote.chat, &listed.shown);
+    let saved = SavedRecord {
+        path: listed.shown,
+        title: listed.title,
+    };
+    let board = held.board().glance(wrote.chat);
+    let its_turn_is_over = board.state == State::Waiting && !board.asking;
+    let mut chats = held.closing().chats();
+    // Whether its prompt has reached it; none where nobody smart-closes it here.
+    let sent = chats.get(&wrote.chat).map(|entry| entry.sent);
+    if sent == Some(true) && its_turn_is_over {
+        chats.remove(&wrote.chat);
+    } else if sent == Some(true)
+        && let Some(entry) = chats.get_mut(&wrote.chat)
+    {
+        entry.recorded = Some(saved.clone());
+    }
+    drop(chats);
+    match sent {
+        Some(true) if its_turn_is_over => close_on_its_record(held, wrote.chat, Some(saved)),
+        None if wrote.smart_closing => tell_within_the_cap(held, wrote.chat, || {
+            held.tell_smart_kept_open(wrote.chat, saved);
+        }),
+        // Closed as its turn ends, still to be asked for its record, or no Smart close at all.
+        _ => {}
+    }
+}
+
 /// `charter session record` said a record is saved. The chat it names closes if — and only if —
 /// it is being smart-closed.
 pub fn saved(held: &Held, saved: &SessionSaved) {
@@ -1025,7 +1070,8 @@ pub fn saved(held: &Held, saved: &SessionSaved) {
 
 /// Closes chat `session`, whose pass has been let go of, on its record, and tells the window.
 fn close_on_its_record(held: &Held, session: u32, record: Option<SavedRecord>) {
-    if let Err(why) = held.close_chat(session) {
+    // The person's close, so the chat above a task that waits on its request is told of it.
+    if let Err(why) = held.close_chat_by_the_person(session) {
         tracing::warn!(
             "purlis: chat {session} wrote its session record and did not close cleanly ({why})"
         );

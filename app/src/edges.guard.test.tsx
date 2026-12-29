@@ -4,14 +4,14 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { LayoutPanes, TabPanes } from "./LayoutPanes";
+import { cleanup, render, screen } from "@testing-library/react";
+import { LayoutPanes } from "./LayoutPanes";
 import { RegionFrame } from "./RegionFrame";
 import { DEFAULT_ARRANGEMENT, VIEWS, type ViewId } from "./regions";
 import { type Content, type Layout } from "./tabs";
 
 /**
- * **No pane and no view is drawn outside an edge** (#10944, `PartEdge.tsx`).
+ * **No pane and no view is drawn outside an edge** (#10944, `DrawingBoundary.tsx`).
  *
  * Two halves: every kind of pane and every side view there is throws here and is held, from a
  * list the compiler keeps whole; and the source is read, so a second place that draws one, past
@@ -31,7 +31,7 @@ afterEach(() => {
 const fails = (): never => {
   throw new Error("it failed");
 };
-const FAILED = "purlis could not draw this pane: it failed.";
+const FAILED = "This pane hit an error";
 
 type Props = Parameters<typeof LayoutPanes>[0];
 
@@ -91,45 +91,14 @@ describe("every kind of pane", () => {
     (_, { content, broken }) => {
       render(<LayoutPanes {...propsFor(beside(content), broken)} />);
 
-      expect(screen.getByText((said) => said.startsWith(FAILED))).toBeInTheDocument();
+      expect(screen.getByText(FAILED)).toBeInTheDocument();
       expect(screen.getByText("Nothing in this pane yet")).toBeInTheDocument();
     },
   );
 
-  it("closes from what it says as it would have from its head", () => {
-    const close = { id: "pane.close", title: "Close pane", available: true };
-    const onPaneDoes = vi.fn();
-    render(
-      <LayoutPanes
-        {...propsFor(beside(KINDS.empty.content), {
-          onPaneDoes,
-          closeOf: (pane: number) => (pane === 1 ? close : undefined) as never,
-        })}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Close pane" }));
-
-    expect(onPaneDoes).toHaveBeenCalledWith(1, close);
-  });
-
-  it("offers no close where the pane is its tab's only one, whose × is the tab's", () => {
-    const close = { id: "pane.close", title: "Close pane", available: true };
-    render(
-      <LayoutPanes
-        {...propsFor(
-          { kind: "pane", pane: 1, content: KINDS.empty.content },
-          { alone: true, closeOf: () => close as never },
-        )}
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Close pane" })).toBeNull();
-  });
-
   it("is drawn as ever when another tab's pane takes a fallen one's place", () => {
     const one = (content: Content, tab: number) => (
-      <TabPanes {...propsFor({ kind: "pane", pane: 1, content }, { tab })} />
+      <LayoutPanes {...propsFor({ kind: "pane", pane: 1, content }, { tab })} />
     );
     const { rerender } = render(one(KINDS.empty.content, 1));
     expect(screen.getByText(FAILED)).toBeInTheDocument();
@@ -155,7 +124,7 @@ describe("every side view", () => {
 
     expect(screen.getByText("the panes")).toBeInTheDocument();
     expect(screen.getAllByRole("tab").length).toBeGreaterThan(0);
-    expect(screen.getByText("purlis could not draw this view: it failed.")).toBeInTheDocument();
+    expect(screen.getByText("This view hit an error")).toBeInTheDocument();
   });
 });
 
@@ -178,14 +147,7 @@ const written = (what: RegExp) =>
 describe("the source", () => {
   it("draws what a pane holds only from the function its edge is around", () => {
     expect(written(/<(ViewPane|SessionPane|EmptyPane)\b/g)).toEqual({ "LayoutPanes.tsx": 3 });
-    // Once for a split, which is no pane, and once inside the pane's edge.
-    expect(written(/<PanesDrawn\b/g)).toEqual({ "LayoutPanes.tsx": 2 });
-  });
-
-  it("draws a tab's panes only inside the tab's edge", () => {
-    // The tab's own, and each side of a split.
-    expect(written(/<LayoutPanes\b/g)).toEqual({ "LayoutPanes.tsx": 2 });
-    expect(written(/<TabPanes\b/g)).toEqual({ "PlaneView.tsx": 1 });
+    expect(written(/<LayoutDrawn\b/g)).toEqual({ "LayoutPanes.tsx": 1 });
   });
 
   it("draws a side view only from the frame, inside its edge", () => {
@@ -194,14 +156,14 @@ describe("the source", () => {
   });
 
   it("asks a project's dialogs only through the part that gives each an edge", () => {
-    expect(written(/<OnlyInFront\b/g)).toEqual({ "PartEdge.tsx": 1 });
+    expect(written(/<OnlyInFront\b/g)).toEqual({ "DialogEdges.tsx": 1 });
   });
 
-  it("starts the window under its last page, and nothing else starts one", () => {
+  it("starts the window under its last boundary, and nothing else starts one", () => {
     // The theme specimen's hidden page is no window of the person's.
     expect(written(/\bcreateRoot\(/g)).toEqual({ "main.tsx": 1, "specimen/main.tsx": 1 });
     expect(SOURCE.find(({ file }) => file === "main.tsx")?.text).toMatch(
-      /<LastPage>\s*<App \/>\s*<\/LastPage>/,
+      /<WindowBoundary>[\s\S]*<App \/>[\s\S]*<\/WindowBoundary>/,
     );
   });
 });

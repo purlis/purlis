@@ -61,7 +61,7 @@ import { IconButton } from "./ui/button/Button";
 import { PanelTitle, panelRoot, resizablePanelRoot } from "./ui/panel/Panel";
 import { ActivityBarFrame } from "./ui/activity/ActivityItem";
 import { Measured } from "./slowLog";
-import { PartEdge } from "./PartEdge";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 
 /**
  * **The window, drawn from the arrangement** (ADR 0038, and `regions.ts` for why the
@@ -696,10 +696,15 @@ function ViewHost({
     <HeadActions.Provider value={actions}>
       {/* What the view costs to draw, by its name, for a stall to name (`slowLog.ts`, H9). */}
       <Measured id={view}>
-        {/* Every view is drawn here, so every one is held at its own edge (#10944). */}
-        <PartEdge what="this view" cause={`view:${view}`}>
+        {/* Every view is drawn here, so every one has a boundary of its own (#10944). */}
+        <DrawingBoundary
+          of={view}
+          instead={(again, landing) => (
+            <DrawingBroke what="view" onAgain={again} landing={landing} />
+          )}
+        >
           {children}
-        </PartEdge>
+        </DrawingBoundary>
       </Measured>
     </HeadActions.Provider>,
     host,

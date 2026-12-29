@@ -64,6 +64,8 @@ pub(crate) trait Conversation {
     /// Whether the chat began its conversation in this run, so that a record from its start is all
     /// of it.
     fn began_here(&self) -> bool;
+    /// What the task `task`, kept as `name`, is named now.
+    fn task_named(&self, task: u32, name: String) -> String;
 }
 
 /// The conversation of the chat `chat` of a project, as the phone saw it. The project is let go of
@@ -109,6 +111,13 @@ impl Conversation for OfAChat<'_> {
         self.held
             .upgrade()
             .is_some_and(|held| held.chats().began_its_conversation_here(self.chat))
+    }
+
+    fn task_named(&self, task: u32, name: String) -> String {
+        match self.held.upgrade() {
+            Some(held) => crate::phonereads::task_named(held.chats(), task, name),
+            None => purlis_core::secrets::forphone::MASK.to_owned(),
+        }
     }
 }
 
@@ -421,7 +430,7 @@ fn batch(conversation: &dyn Conversation, followed: turns::Followed) -> Made {
     let mut entries: Vec<PhoneEntry> = read
         .entries
         .into_iter()
-        .map(crate::phonereads::entry)
+        .map(|one| crate::phonereads::entry(one, &|task, name| conversation.task_named(task, name)))
         .collect();
     let cursor = cursor_told(&read.cursor);
     let moved = starts || !entries.is_empty();

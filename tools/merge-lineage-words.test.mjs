@@ -15,6 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The sources whose every sentence is about merging along the lineage. */
 const WORDED = [
   "crates/purlis-core/src/forge/proxy/merging.rs",
+  "crates/purlis-core/src/forge/mergeending.rs",
   "crates/purlis-core/src/forge/requestvouch.rs",
   "crates/purlis-core/src/forge/requestvouch/comment.rs",
   "crates/purlis-core/src/forge/requestvouch/posting.rs",
@@ -23,6 +24,8 @@ const WORDED = [
   "crates/purlis-core/src/doctor/fix/vouches_aside.rs",
   "app/src-tauri/src/forgeroute/vouching.rs",
   "crates/purlis-cli/src/vouching.rs",
+  "crates/purlis-core/src/mergehold/recorded.rs",
+  "app/src/MergeRecords.tsx",
   "app/src/settings/carriedSaid.ts",
   "crates/purlis-core/src/waitingwords.rs",
 ];
@@ -53,6 +56,21 @@ function sentences(source) {
     .map((text) => text.replace(/\\\n\s*/g, "").replace(/\\"/g, '"'));
 }
 
+/** The strings and templates of a window source, its comments and imports left out. A template's
+ *  names are read too: an over-reading finds a word that is not said, and never misses one. */
+function windowSentences(source) {
+  const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|^import [^;]*;|"((?:\\.|[^"\\\n])*)"|(`(?:\\[\s\S]|[^`\\])*`)/gm;
+  return [...source.matchAll(token)]
+    .map(([, text, template]) => text ?? template)
+    .filter((text) => text !== undefined);
+}
+
+/** The sentences of the source at `path`, read as its language writes them. */
+const sentencesOf = (path) => {
+  const source = readFileSync(join(ROOT, path), "utf8");
+  return path.endsWith(".tsx") ? windowSentences(source) : sentences(source);
+};
+
 /** Each banned word a sentence says, with what to say instead. */
 function faults(sentence) {
   const read = WINDOW_NAMES.reduce((text, name) => text.replaceAll(name, ""), sentence);
@@ -65,7 +83,7 @@ function faults(sentence) {
 for (const path of WORDED) {
   test(`${path} says no banned word`, () => {
     assert.ok(existsSync(join(ROOT, path)), `${path} is not there, so its words are not read`);
-    const read = sentences(readFileSync(join(ROOT, path), "utf8"));
+    const read = sentencesOf(path);
     assert.ok(read.length > 0, `${path} holds no sentence`);
     assert.deepEqual(read.flatMap(faults), []);
   });
@@ -99,4 +117,14 @@ test("a source's sentences are its literals, not its comments or its tests", () 
   assert.deepEqual(sentences("const said = `The chat ${merge.voucher} \\`vouched\\`.`;"), [
     "The chat … \\`vouched\\`.",
   ]);
+});
+
+test("a window source's sentences are its strings and templates, not its comments or imports", () => {
+  const source = [
+    'import { parent } from "./parent";',
+    "// a `child` in a comment",
+    "const one = `Held by ${chat}.`;",
+    'const two = <p>{"Held: whole."}</p>;',
+  ].join("\n");
+  assert.deepEqual(windowSentences(source), ["`Held by ${chat}.`", "Held: whole."]);
 });

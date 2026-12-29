@@ -1,7 +1,7 @@
 ### Fixed
 
-- **An error in one pane no longer blanks the whole window.** A pane, a side view, a dialog, a
-  Settings page or a project that cannot be drawn says what happened in its own place, with Try
-  again, and the rest of the window stays usable. A pane can be closed from there too. Nothing its
-  chat runs is stopped, and Try again brings it back with what it printed. If the window itself
-  cannot be drawn, a page offers Reload window (#10944).
+- **An error in a side view, a dialog, Settings or one project no longer takes the whole window.**
+  Each says so in its own place, with Show it again, and the rest stays usable. A pane that hits an
+  error as it closes leaves the other panes as they were, and the keyboard goes to Show it again
+  when it was in what broke. If the window itself cannot be drawn, there is also Reload window
+  (#10944).

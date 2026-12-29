@@ -651,24 +651,6 @@ body {
   min-height: 0;
 }
 
-/* **What a part says in its place when it could not be drawn** (#10944, `PartEdge.tsx`): a notice
-   with the room a view's body gives, scrolling where the part is small. */
-.part-fell {
-  min-height: 0;
-  overflow: auto;
-  padding: var(--space-5);
-}
-
-/* **The window's last page**, in the middle of a window that has nothing else in it. */
-.window-fell {
-  display: grid;
-  place-content: center;
-  min-height: 100vh;
-  padding: var(--space-5);
-  background: var(--surface-base);
-  color: var(--text-primary);
-}
-
 /* The empty sentence is a secondary line (`ui-text-secondary`, #1920): the role's colour is what
    makes it quiet, never a fade over it, which took it to 3.4:1 in Purlis light (#3790). */
 .empty {

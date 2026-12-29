@@ -6,7 +6,6 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { letGoOfKeptTerminals } from "./keptTerminals";
 import type { Terminal } from "@xterm/xterm";
-import { PartEdge } from "./PartEdge";
 import { SessionPane } from "./SessionPane";
 import { DEFAULT_THEME, drawIn, xtermTheme } from "./theme/theme";
 import { PURLIS_LIGHT } from "./theme/handed.testkit";
@@ -158,38 +157,6 @@ describe("the last three chats shown keep their terminals", () => {
     expect(made).toHaveLength(2);
     expect(views).toHaveLength(2);
     // The very terminal that took it is the one on screen.
-    expect(screen.getByTestId("pane").contains(made[0].element ?? null)).toBe(true);
-    expect(screenOf(made[0])).toContain("before");
-  });
-
-  it("comes back on Try again, with what it printed, after its pane could not be drawn (#10944)", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    let broken = false;
-    const Head = () => {
-      if (broken) throw new Error("the head failed");
-      return null;
-    };
-    const pane = () => (
-      <PartEdge what="this pane" cause="pane">
-        <Head />
-        <SessionPane plane={PLANE} session={1} focused onFocus={() => {}} />
-      </PartEdge>
-    );
-    const { rerender } = render(pane());
-    await opened(1);
-    views[0].output.onmessage(bytesOf("before\r\n"));
-    broken = true;
-    rerender(pane());
-    expect(screen.queryByTestId("pane")).toBeNull();
-    views[0].output.onmessage(bytesOf("while fallen\r\n"));
-    await waitFor(() => expect(screenOf(made[0])).toContain("while fallen"));
-
-    broken = false;
-    act(() => screen.getByRole("button", { name: "Try again" }).click());
-
-    // The chat was never let go of: one view, never closed, and the very terminal that has it all.
-    expect(views).toHaveLength(1);
-    expect(closed).toEqual([]);
     expect(screen.getByTestId("pane").contains(made[0].element ?? null)).toBe(true);
     expect(screenOf(made[0])).toContain("before");
   });

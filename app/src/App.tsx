@@ -219,7 +219,8 @@ import { unsavedMark } from "./unsavedMark";
 import { draftsFollow, renameIn, useUnsavedDrafts } from "./settings/drafts";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
-import { DialogEdge, DialogEdges, PartEdge } from "./PartEdge";
+import { DialogEdge, DialogEdges } from "./DialogEdges";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
 import { inADialog, SETTINGS_COVER } from "./keys/contexts";
 import { isKey } from "./keys/registry";
@@ -4115,16 +4116,16 @@ function App() {
                 // What each project costs to draw, for a stall to name (`slowLog.ts`, H9): the
                 // one in front apart from the ones behind it.
                 <Measured key={plane} id={plane === inFront ? "PlaneView" : "PlaneView (behind)"}>
-                  {/* **A project is held at its own edge** (#10944): the title bar, the rail and
+                  {/* **A project has a boundary of its own** (#10944): the title bar, the rail and
                       every other project stay. One behind the front says nothing until it is. */}
-                  <PartEdge
-                    what={calledOn(plane)}
-                    cause={`project:${plane}`}
-                    more="Its chats were not stopped."
-                    frame={(said) =>
+                  <DrawingBoundary
+                    of={plane}
+                    instead={(again, landing) =>
                       plane === inFront && !covered ? (
                         <div className="body">
-                          <div className="panes">{said}</div>
+                          <div className="panes">
+                            <DrawingBroke what="project" onAgain={again} landing={landing} />
+                          </div>
                         </div>
                       ) : null
                     }
@@ -4168,7 +4169,7 @@ function App() {
                       profileNames={profileNames.of[plane]}
                       onSeen={plane === inFront ? onSeen : undefined}
                     />
-                  </PartEdge>
+                  </DrawingBoundary>
                 </Measured>
               ))}
 

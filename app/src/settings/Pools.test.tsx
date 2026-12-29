@@ -10,6 +10,7 @@ import type {
   ClusterPoolRow,
   NativeHostRow,
   PoolChangeAt,
+  PoolLimitsPage,
   PoolLink,
   PoolNamedBy,
   PoolProfileRow,
@@ -65,6 +66,8 @@ const a_cluster_pool = (name: string): ClusterPoolRow => ({
 let pools: PoolRow[];
 let clusters: ClusterPoolRow[];
 let natives: NativeHostRow[];
+/** What `pool_limits` answers for every pool, where a test says. */
+let poolLimits: PoolLimitsPage | undefined;
 let clustersAdded: unknown[];
 /** What `add_cluster_pool` refuses with, where a test says. */
 let addRefused: unknown;
@@ -98,6 +101,37 @@ let removeCame: { refused: string } | PoolRemoval | undefined;
 let forgotten: unknown[];
 /** What Update runner comes to, where a test holds it back (#10265). */
 let moving: Promise<unknown> | undefined;
+
+/** The Code group's largest code, as the core hands it to a pool's page. */
+const CODE_LIMITS: PoolLimitsPage = {
+  groups: [
+    {
+      label: "Code",
+      help: "What purlis sends to the runner.",
+      applies: "Applies from the next attempt.",
+      code_file: null,
+      settings: [],
+      limits: [
+        {
+          key: "codeSize",
+          plain: "Largest code sent to a runner",
+          unit: "MiB",
+          default: 2048,
+          default_said: "2048 MiB",
+          set: null,
+          applies: null,
+          refused: null,
+          highest_said: null,
+          default_by_team: false,
+          suggested: null,
+          suggested_said: null,
+        },
+      ],
+    },
+  ],
+  advanced: [],
+  waiting: [],
+};
 /** Every command the window sent, in order (#6271). */
 let calls: { cmd: string; args: unknown }[];
 
@@ -121,6 +155,7 @@ beforeEach(() => {
   calls = [];
   clusters = [];
   natives = [];
+  poolLimits = undefined;
   clustersAdded = [];
   addRefused = undefined;
   opened = [];
@@ -257,6 +292,8 @@ beforeEach(() => {
       }
       if (cmd === "pool_setup_move_runner" && moving !== undefined) return moving;
       if (cmd === "docker_pool_link") return link;
+      if (cmd === "pool_limits" && poolLimits !== undefined) return structuredClone(poolLimits);
+      if (cmd === "pool_limit_check") return Number(a.typed);
       if (cmd === "docker_pool_make_again") {
         madeAgain.push(a.name as string);
         link = { state: "linked" };
@@ -1703,6 +1740,33 @@ describe("The guide to setting a pool up on a cluster (#4537)", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await within(group).findByRole("button", { name: "Add a cluster pool…" });
     expect(within(group).queryByRole("button", { name: "Here's how" })).toBeNull();
+  });
+});
+
+describe("The limits an error sends the person to a pool's page for (#10847)", () => {
+  it.each([
+    ["Docker", () => (pools = [a_pool("box")])],
+    ["cluster", () => (clusters = [a_cluster_pool("box")])],
+    [
+      "native SSH",
+      () => (natives = [{ name: "box", route: "ssh://ada@build-box", fingerprint: "SHA256:abc" }]),
+    ],
+  ])("are in a %s pool's Settings, and one set there is saved", async (_kind, kept) => {
+    kept();
+    poolLimits = CODE_LIMITS;
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    await userEvent.click(within(detail).getByRole("tab", { name: "Settings" }));
+    await userEvent.click(within(detail).getByRole("button", { name: /^Limits of pool box/ }));
+    const code = await within(detail).findByRole("region", { name: "Code" });
+    const size = within(code).getByRole("textbox", { name: "Largest code sent to a runner MiB" });
+    await userEvent.type(size, "2944{Enter}");
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "pool_limit_set",
+        args: { pool: "box", key: "codeSize", value: 2944 },
+      }),
+    );
   });
 });
 

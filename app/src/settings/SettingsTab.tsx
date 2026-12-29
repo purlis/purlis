@@ -89,7 +89,7 @@ import {
   useReadOnlySaid,
 } from "../ReadOnlyLine";
 import { LivesHere } from "../LivesHere";
-import { PartEdge } from "../PartEdge";
+import { DrawingBoundary, DrawingBroke } from "../DrawingBoundary";
 import { ColorWell } from "../ui/choice/ColorWell";
 import { Button } from "../ui/button/Button";
 import { MenuItem, MenuSection, MenuWords } from "../ui/menu/Menu";
@@ -740,10 +740,9 @@ function Shown({
     >
       {/* **A page is held at its own edge** (#10944): the list of pages beside it still works, and
           another page picked is drawn as ever. */}
-      <PartEdge
-        what="this page"
-        cause="settings-page"
-        resetOn={rawFile ? `raw/${rawFile.id}` : onFound ? FOUND_PAGE : group?.id}
+      <DrawingBoundary
+        of={rawFile ? `raw/${rawFile.id}` : onFound ? FOUND_PAGE : (group?.id ?? "")}
+        instead={(again, landing) => <DrawingBroke what="page" onAgain={again} landing={landing} />}
       >
         {waiting ?? (
           <>
@@ -853,7 +852,7 @@ function Shown({
           </>
         )}
         {children}
-      </PartEdge>
+      </DrawingBoundary>
     </SettingsLayout>
   );
 }
