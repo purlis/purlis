@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798525277734,
+  "lastUpdate": 1798526753715,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91518,6 +91518,48 @@ window.BENCHMARK_DATA = {
             "value": 101.765612,
             "unit": "ms",
             "extra": "median of 5 runs: 101.376, 101.634, 101.766, 101.952, 102.415 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e29ab24a00b9ec9e4ca9690bee7756b6293c6c5e",
+          "message": "The title bar says when the disk is low, and sweep::clear clears build outputs safely (#10747, #8206) (#10857)\n\n* The title bar says when the disk is low (#10747)\n\nThe chip of each workspace with branch folders on a low disk, and the Notices centre, say how much is free. Dismiss hides it until free space falls a further step or the disk has room again.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* sweep::clear clears a folder's build outputs safely (#8206)\n\nOne function takes named build outputs out of a branch folder and keeps the folder, its files, its branch and its claim. It refuses anything git does not list as a build output now, a folder a chat is using, a build in progress, and anything outside the folder, through a link or under a mount. Its record only rolls forward. Nothing calls it yet: #8207 and #10748 do.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* The Repos model's snapshot has a disk's cleared sum (#8206)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* BROKEN ON PURPOSE, reverted next: a clear that ignores its guards (#8206)\n\nFor one CI run, so the tests of the clear's refusals are seen to fail without them. These tests need real git folders, which the sandbox this was written in refuses. Nothing calls sweep::clear.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* Revert the clear broken on purpose: its guards are back (#8206)\n\nCI run 52153717486 showed the tests of a clearing failing without them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* The pictures of the two low-disk stories (#10747)\n\nDrawn by CI, run 52162421389.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* field-offset goes to 0.3.8: 0.3.6 was yanked, and the licence check denies it\n\nIt comes in through gtk; nothing else in the lock moves.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T05:47:56Z",
+          "tree_id": "bab48a431ff1fe787fc2c2e8486580dc227411f7",
+          "url": "https://github.com/purlis/purlis/commit/e29ab24a00b9ec9e4ca9690bee7756b6293c6c5e"
+        },
+        "date": 1798526732418,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.32551050000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.306, 0.319, 0.326, 0.338, 0.351 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.669556999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.192, 16.637, 16.670, 16.682, 16.719 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0962265,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.439, 100.739, 101.096, 101.928, 102.039 ms"
           }
         ]
       }
