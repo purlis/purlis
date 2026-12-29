@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type PluginOption, type UserConfig } from "vite";
 import app from "../vite.config.ts";
 import { handedThemes } from "../.storybook/handed.plugin.ts";
+import { swaps } from "./calm/swap.plugin.ts";
 import { quietAnswersPlugin } from "./answers.plugin.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -26,8 +27,10 @@ export default defineConfig(async (env) => {
     ...made,
     root,
     base: "./",
-    plugins: [...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
-    server: { port: 4788, strictPort: true, open: "/window.html?scene=busy" },
+    // Its own, so a linked `node_modules` is never written to.
+    cacheDir: "prototype/.vite",
+    plugins: [swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
+    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html?scene=busy" },
     build: {
       outDir: "prototype/dist",
       emptyOutDir: true,

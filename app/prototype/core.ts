@@ -6,7 +6,7 @@ import type { Answers } from "./answer-types";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import quiet from "virtual:quiet-answers";
 import faces from "virtual:purlis-faces";
-import { themes } from "virtual:purlis-handed";
+import { themeOf, type Look } from "./calm/themes";
 import type { Moved } from "../src/bindings";
 import type { Scene } from "./scenes";
 import * as world from "./world";
@@ -15,7 +15,7 @@ import { answers } from "./more";
 type Args = Record<string, unknown>;
 
 /** The invented core: answers what draws something, and `quiet` answers the rest. */
-export function invent(scene: Scene, light: boolean): void {
+export function invent(scene: Scene, look: Look): void {
   const { size } = scene;
   const listeners = new Map<string, number[]>();
   const internals = () =>
@@ -116,8 +116,8 @@ export function invent(scene: Scene, light: boolean): void {
       png: (appearance === "light" ? lightPicture : darkPicture).split(",")[1],
       width: 960, height: 540, millis: 40, appearance: appearance === "light" ? "light" : "dark",
     }),
-    theme_in_force: () => inForce(light),
-    theme_in_force_at: () => inForce(light),
+    theme_in_force: () => inForce(look),
+    theme_in_force_at: () => inForce(look),
   };
   // What a session can read from the console: every command asked, and any this build of the
   // prototype has no answer for.
@@ -165,8 +165,8 @@ export function invent(scene: Scene, light: boolean): void {
   }
 }
 
-const inForce = (light: boolean): ThemeInForce => ({
-  theme: themes.purlis[light ? "light" : "dark"] as ThemeInForce["theme"],
+const inForce = (look: Look): ThemeInForce => ({
+  theme: themeOf(look) as unknown as ThemeInForce["theme"],
   complaints: [],
   follows_system: false,
   floors: null,

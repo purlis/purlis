@@ -1,14 +1,19 @@
 // PROTOTYPE (#10888), throwaway: never merged. The real window (`src/main.tsx`), on an invented
 // core. `?scene=<name>&theme=dark|light&settings=<address>`; `scenes.ts` lists the scenes.
 import "../.storybook/handed";
-import { themes } from "virtual:purlis-handed";
+import "./calm/calm.css";
+import "./calm/window.css";
+import { bar, LOOK_SWITCH } from "./calm/bar";
+import { watchLines } from "./calm/lines";
+import { isLight, lookOf, setCalm, themeOf } from "./calm/themes";
 import { invent } from "./core";
 import { chatsOf, rootOf, WORKSPACES } from "./world";
 import { SCENES } from "./scenes";
 
 const asked = new URLSearchParams(location.search);
 const scene = SCENES[asked.get("scene") ?? "busy"] ?? SCENES.busy;
-const light = asked.get("theme") === "light";
+const look = lookOf(asked.get("theme"));
+const light = isLight(look);
 const settings = asked.get("settings") ?? scene.settings ?? null;
 
 // The layout file the core would hand the window as it is created.
@@ -41,7 +46,7 @@ Object.assign((globalThis as Record<string, unknown>).__CHARTER_AT_CREATION__ as
     contrast: "standard",
     frames: [
       {
-        theme: themes.purlis[light ? "light" : "dark"],
+        theme: themeOf(look),
         floors: null,
         mine: [],
         light,
@@ -59,7 +64,14 @@ if (scene.unfolded)
     `purlis.chats.folds:${rootOf(0)}`,
     JSON.stringify(Object.fromEntries(chatsOf(0, scene.size).map((one) => [one.chat.session, false]))),
   );
-invent(scene, light);
+invent(scene, look);
+setCalm(asked.get("look") === "calm", look);
+watchLines();
+bar([
+  { key: "look", says: "Look", options: [["today", "today"], ["calm", "calm"]], live: (one) => setCalm(one === "calm", look) },
+  LOOK_SWITCH,
+  { key: "scene", says: "Scene", options: Object.keys(SCENES).map((name) => [name, name] as const) },
+]);
 await import("../src/main");
 if (settings !== null) {
   const { showSettingsLink } = await import("../src/settings/show");

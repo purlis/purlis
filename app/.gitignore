@@ -28,3 +28,4 @@ storybook-static
 .vitest
 /prototype/dist
 /prototype/shots
+/prototype/.vite

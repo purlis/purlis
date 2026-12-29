@@ -1,7 +1,7 @@
 // PROTOTYPE (#10888), throwaway: never merged. Pictures of the invented window, headless, with no
 // server: Playwright hands the browser the built files itself, so it needs no port.
 //
-//   npm run window:shoot -- --scene busy,calm --theme dark,light --browser chromium,webkit
+//   npm run window:shoot -- --look calm --scene busy,calm --theme dark,light --browser chromium,webkit
 //
 // Also: --settings you.theme (a Settings page), --size 1440x900, --out <folder>, --press "<css>"
 // (clicks it, then takes the picture), --rebuild, --errors (prints the console's errors),
@@ -92,8 +92,8 @@ export async function openWindow(browser, query = {}, { width = 1440, height = 9
 /** Shows another scene in `page`, once its reads are in. */
 export async function show(page, query = {}) {
   page.troubles.length = 0;
-  await page.emulateMedia({ colorScheme: query.theme === "light" ? "light" : "dark" });
-  const asked = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
+  await page.emulateMedia({ colorScheme: String(query.theme).startsWith("light") ? "light" : "dark" });
+  const asked = new URLSearchParams(Object.entries({ bar: "off", ...query }).filter(([, value]) => value));
   await page.goto(`${ORIGIN}/window.html?${asked}`);
   await page.waitForFunction(() => document.querySelector("#root")?.childElementCount > 0);
   // Its reads are in: nothing new asked of the core for a second.
@@ -132,7 +132,7 @@ async function main() {
       for (const scene of list(given.scene, "busy"))
         for (const theme of list(given.theme, "dark"))
           for (const settings of list(given.settings, "")) {
-            const query = { scene, theme, settings };
+            const query = { scene, theme, settings, look: given.look };
             if (page === undefined) page = await openWindow(browser, query, { width, height });
             else await show(page, query);
             const surface = SURFACES[given.surface] ?? given.surface;
@@ -142,7 +142,7 @@ async function main() {
               await page.mouse.move(1, height - 1);
               await page.waitForTimeout(500);
             }
-            const said = [scene, settings, given.surface, given.squint && "squint", given.press && "pressed", theme, name].filter(Boolean).join("-");
+            const said = [scene, given.look, settings, given.surface, given.squint && "squint", given.press && "pressed", theme, name].filter(Boolean).join("-");
             const file = join(out, `${said}.png`);
             // --squint: only what stands out is left, for the hierarchy check.
             if (given.squint) await page.addStyleTag({ content: "#root { filter: blur(6px) }" });
