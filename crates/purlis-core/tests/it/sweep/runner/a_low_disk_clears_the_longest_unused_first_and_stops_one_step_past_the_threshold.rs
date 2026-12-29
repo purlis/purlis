@@ -7,7 +7,8 @@
 
 use purlis_core::sweep::Limits;
 
-use super::{Bench, has_its_target};
+use super::{Bench, REPO, WS, has_its_target};
+use crate::support::git;
 
 #[test]
 fn a_low_disk_clears_the_longest_unused_first_and_stops_one_step_past_the_threshold() {
@@ -41,6 +42,27 @@ fn a_low_disk_clears_the_longest_unused_first_and_stops_one_step_past_the_thresh
             "of {size} GB"
         );
     }
+}
+
+#[test]
+fn a_low_disk_takes_work_that_reached_its_base_first_and_work_just_begun_does_not_count() {
+    purlis_core::unsteered!();
+    let bench = Bench::new(4, 20);
+    let begun = bench.built("begun", 2);
+    std::fs::write(begun.join("notes.md"), "not committed\n").unwrap();
+    let merged = bench.built("merged", 1);
+    bench.output(&merged.join("node_modules"), 1);
+    std::fs::write(merged.join("done.md"), "done\n").unwrap();
+    git(&merged, &["add", "done.md"]);
+    git(&merged, &["commit", "-q", "-m", "it is done"]);
+    let clone = bench.plane.join("workspaces").join(WS).join(REPO);
+    git(&clone, &["merge", "-q", "--ff-only", "merged"]);
+
+    bench.look(120);
+
+    assert!(!merged.join("target").exists());
+    assert!(!merged.join("node_modules").exists());
+    assert!(has_its_target(&begun), "the disk had room again");
 }
 
 #[test]

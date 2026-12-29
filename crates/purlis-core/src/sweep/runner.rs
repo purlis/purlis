@@ -906,17 +906,36 @@ fn in_its_folder<T>(plane: &Path, folder: &Folder, then: impl FnOnce() -> T) -> 
     .ok()
 }
 
+/// **Whether the folder's commits reached its base.** A branch just cut is in its base too, but
+/// it has no commits yet, and its work is all uncommitted: it counts as not there.
 fn reached_base(plane: &Path, folder: &Folder) -> bool {
     let Some(branch) = branch_of(plane, folder) else {
         return false;
     };
-    let landed = in_its_folder(plane, folder, || {
-        standing::landed(plane, &folder.ws, &folder.repo, &folder.piece, &branch)
-    });
-    matches!(
-        landed,
-        Some(standing::Landed::Yes { .. } | standing::Landed::Carried { .. })
+    in_its_folder(plane, folder, || {
+        match standing::landed(plane, &folder.ws, &folder.repo, &folder.piece, &branch) {
+            standing::Landed::Yes { .. } => committed_on(plane, folder, &branch),
+            // Its own commits, which its base has as others.
+            standing::Landed::Carried { .. } => true,
+            standing::Landed::No | standing::Landed::Unknown => false,
+        }
+    })
+    .unwrap_or(false)
+}
+
+/// Whether a commit was made on `branch` here, as its reflog says. One git keeps no reflog of
+/// says none.
+fn committed_on(plane: &Path, folder: &Folder, branch: &str) -> bool {
+    let Ok(clone) = worktree::clone_folder(plane, &folder.ws, &folder.repo) else {
+        return false;
+    };
+    let named = format!("refs/heads/{branch}");
+    git::run(
+        &clone,
+        &["log", "--walk-reflogs", "--format=%gs", &named, "--"],
+        git::READ,
     )
+    .is_ok_and(|said| said.out.lines().any(|line| line.starts_with("commit")))
 }
 
 /// Where the links in every folder of `ws` point, so no output another folder links into goes.
