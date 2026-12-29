@@ -1451,6 +1451,16 @@ body {
   overflow: hidden;
 }
 
+/* **While the keyboard is on a way in it, that way is on screen** (#10941, WCAG 2.4.7): the path
+   keeps room for one name at its least, taken from the end of the state, and starts at its start,
+   so what is past its edge can be scrolled to (`PaneCrumbs.tsx`); cut from its start, it cannot.
+   Only once the keyboard put it there, never for a press, which must not move a name from under the
+   pointer: the component says so, since WebKit's own `:focus-visible` may match after one. */
+.pane-crumbs .crumb-path[data-keyboard] {
+  justify-content: flex-start;
+  min-width: 1.5em;
+}
+
 /* A name in the path, a way to that chat or not: its place in the line, and how it gives way.
    A way is the button family's quiet ghost drawn inline (#3264), which draws its look; a name
    that is no way is words in the line's colour. */
@@ -1497,6 +1507,18 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
+}
+
+/* **While the keyboard is on it, it is whole** (#10941): its hint makes it a stop, and a stop is
+   never one with no words. The end of the state gives it the room. */
+.pane-crumbs .crumb-by:focus-visible {
+  flex-shrink: 0;
+}
+
+.pane-crumbs:has(.crumb-by:focus-visible) .shown-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* **Brief, on the breadcrumb line** (#1494, `Brief.tsx`): one small icon button after the
@@ -7675,6 +7697,12 @@ nav.piece-files-head {
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--space-3);
+}
+
+/* The keyboard's ring where a setting took the place of its own button (#10942): outside, since
+   the setting has no padding and a ring inside it would be drawn over its words. */
+:is(.ui-setting-status, .ui-setting-entries):focus-visible {
+  outline-offset: var(--focus-ring-offset);
 }
 
 .ui-setting-status p {

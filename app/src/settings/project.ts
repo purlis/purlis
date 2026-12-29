@@ -637,13 +637,15 @@ function declaredGroups(
         ? { after: harnessDeclarationRows(read.plane, read.declarations) }
         : {}),
     },
+    // A page of its own per profile. **Straight after the group they are pages of** (#10939): the
+    // nav gives a page to the group listed before it, so nothing may stand between them.
+    ...profilePages(read),
     // Its chats' skill budget (#4610), behind the Skill studio's flag.
     ...(skillStudio && read.plane !== undefined ? [projectSkillsGroup(read.plane)] : []),
     // An org's skill controls, read only, and what was audited (#6031), behind the same flag.
     ...(skillStudio && read.plane !== undefined
       ? [projectSkillSourcesGroup(read.plane, read.shared.file), projectSkillActsGroup(read.plane)]
       : []),
-    ...profilePages(read),
     // Which of purlis's refusals run here (Q308a, instruction 45), and what they let through.
     ...(read.plane !== undefined
       ? [policyGroup(read.plane, read.shared.file), policyLogGroup(read.plane)]
