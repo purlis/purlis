@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798555318964,
+  "lastUpdate": 1798558530093,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92232,6 +92232,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4313755,
             "unit": "ms",
             "extra": "median of 5 runs: 101.168, 101.273, 101.431, 101.542, 101.655 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ddcf69836d552a4ca81dbd782af8f4ec53889e65",
+          "message": "A drawing error takes down the part it is in, never the whole window (#10944) (#10986)\n\n* Failing test: one pane's drawing error takes the whole window down (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n* A drawing error takes down the pane, split or window it is in, and each can be shown again (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n* Pictures of the three stories of what stands where a part broke, in both engines (#10944)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB0Q67ZDMBANNWH09DSEFNXF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T14:41:17Z",
+          "tree_id": "c3805ffe41c3ecbf17ee2a89b73ade06154d90b3",
+          "url": "https://github.com/purlis/purlis/commit/ddcf69836d552a4ca81dbd782af8f4ec53889e65"
+        },
+        "date": 1798558507920,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37334100000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.363, 0.373, 0.373, 0.380, 0.386 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.346407,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.249, 16.335, 16.346, 16.394, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3090875,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.036, 101.280, 101.309, 101.380, 101.619 ms"
           }
         ]
       }
