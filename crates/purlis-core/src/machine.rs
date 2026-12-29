@@ -1353,7 +1353,7 @@ pub struct Store {
     pub places: Vec<Place>,
     /// Whether a project was ever taken off this machine's list ([`Store::forget`]). It says that
     /// the list is not all there was, and names nothing: what happened there cannot be asked any
-    /// more ([`crate::usagedata::passed`], #10710).
+    /// more, which Usage data takes as passed (#10710).
     pub forgot_a_project: bool,
     /// The keys a newer build put here ([`Unknown`]).
     pub rest: Unknown,
