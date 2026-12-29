@@ -164,7 +164,7 @@ impl LostStart {
     /// sent longer than [`WITHDRAWN_WITHIN`] ago. One a clock set back says is to come counts by
     /// how far off it is.
     pub fn is_settled(&self) -> bool {
-        false
+        self.instance.is_none() || now().abs_diff(self.at) > WITHDRAWN_WITHIN.as_secs()
     }
 }
 
@@ -394,8 +394,7 @@ impl Marks {
         pool: &str,
         start: &LostStart,
     ) -> Result<(), String> {
-        let any: Option<SentTo> = None;
-        let mut sent_to: Vec<SentTo> = match &any {
+        let mut sent_to: Vec<SentTo> = match &start.runner {
             // A machine stays the same one, kept here now or not.
             Some(one) if one.native || still.iter().any(|kept| kept.id == one.id) => {
                 vec![one.clone()]

@@ -202,7 +202,7 @@ impl Connection {
             held.lost.retain(|one| one.run != start.run);
             // What is kept says which runner it is: the window holds the whole pool only where
             // nothing is.
-            held.for_good |= marks.is_some() || !kept;
+            held.for_good |= marks.is_some() && !kept;
         }
         trusted_again(&mut untrusted, pool);
         Ok(())
@@ -351,8 +351,13 @@ fn said_of(link: &HostLink, start: &LostStart) -> Said {
                 session::StartCameTo::Ran { sandbox } => ran_in(Some(&sandbox)),
                 session::StartCameTo::NotKnown {} => Said::NotKnown,
             };
-            let _ = host;
-            said
+            let instance = runnertaint::instance_of(&host);
+            if matches!(said, Said::Marks(_)) || (instance.is_some() && instance == start.instance)
+            {
+                said
+            } else {
+                Said::NotKnown
+            }
         }
         // A host before 1.132 took the place of the one that was asked.
         Err(refused) if refused.code == session::UNKNOWN_COMMAND => Said::NotKnown,
@@ -405,11 +410,21 @@ impl HostLink {
         if self.version() < session::SAYS_WHAT_STARTED {
             return Ok(None);
         }
-        let _ = (AnswerWait, NOT_IN_TIME, can_be_cancelled());
-        let _ = |why| Unanswered::Here(why);
-        match self.call_refused_within(Command::WhichHost, Duration::from_secs(5)) {
+        let secs = self.limits().in_force(AnswerWait);
+        let within = (!can_be_cancelled()).then(|| Duration::from_secs(secs));
+        match self.call_held_for_a_start(Command::WhichHost, within) {
             Ok(Answer::ThisHost { host }) => Ok(runnertaint::instance_of(&host)),
-            Ok(_) | Err(_) => Ok(None),
+            Ok(_) => Ok(None),
+            Err(Unanswered::Host(refused)) if refused.code == session::UNKNOWN_COMMAND => Ok(None),
+            Err(Unanswered::Host(refused)) => Err(refused.why),
+            Err(Unanswered::Here(why)) if why == NOT_IN_TIME => {
+                let hit = self.limits().waited(AnswerWait, secs, None);
+                Err(format!(
+                    "the runner did not answer in time: {}",
+                    self.limit_said(hit)
+                ))
+            }
+            Err(Unanswered::Here(why)) => Err(why),
         }
     }
 }
