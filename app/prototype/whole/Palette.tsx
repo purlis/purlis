@@ -38,7 +38,7 @@ export function Palette() {
     close();
     one[2]();
   };
-  useEffect(() => list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }), [at]);
+  useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   return (
     <div className="w-scrim" onPointerDown={(event) => event.target === event.currentTarget && close()}>
       <div className="w-palette" role="dialog" aria-modal="true" aria-label="Do anything">

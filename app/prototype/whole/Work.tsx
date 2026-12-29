@@ -7,7 +7,7 @@ import { SAID } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  closePane, closeTab, focusPane, frontOf, hibernate, openChat, panesOf, set, setShare, showTab, split, startChat, stopChat, tabOf,
+  closePane, closeTab, focusPane, frontOf, hibernate, openChat, say, set, setShare, showTab, split, startChat, stopChat, tabOf,
   tabsOf, typeInto, wsOf, type Pane, type Tab,
 } from "./store";
 import { AskCard } from "./views";
@@ -23,8 +23,6 @@ export function Work() {
     <main className="w-work" aria-label="Editor">
       <header className="bar w-tabs">
         <Tabs />
-        <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
-        <span className="w-space" />
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" data-single={single || undefined}>
@@ -44,7 +42,7 @@ function Tabs() {
   const box = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(3);
   useLayoutEffect(() => {
-    const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 72) / 176)));
+    const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 112) / 148)));
     look();
     const seen = new ResizeObserver(look);
     seen.observe(box.current!);
@@ -80,6 +78,7 @@ function Tabs() {
       {rest.length > 0 && (
         <More label={`${rest.length} more tabs`} className="w-rest-tabs" icon={<><span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: rest.map((tab) => ({ id: tab.id, says: s.chats[tab.focus].name, act: () => showTab(tab.id) })) }]} />
       )}
+      <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
     </div>
   );
 }
@@ -109,7 +108,7 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
       <More
         label={`More for ${chat.name}`} tab={tab}
         groups={[
-          { rows: [{ id: "brief", says: "Read its brief", act: () => undefined }, { id: "activity", says: "Show its activity", act: () => undefined }] },
+          { rows: [{ id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
           { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }] },
         ]}
       />
@@ -126,6 +125,8 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const single = tab.tree.kind === "chat";
   const ask = s.asks.find((one) => one.chat === id && one.kind === "reply");
   const [answering, setAnswering] = useState(false);
+  const floating = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (answering) floating.current?.querySelector<HTMLElement>(".w-answers button, input")?.focus(); }, [answering]);
   const peek = ask !== undefined && !s.peeked.includes(ask.id);
   const result = front ? s.result : null;
   return (
@@ -136,15 +137,14 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
       {!(choices.says === "tab" && single) && (
         <header className="w-pane-head">
           <Mark who={chat.who} state={chat.state} theme={theme} />
-          <span className="w-pane-name">{chat.name}</span>
-          {choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}
+          <span className="w-pane-words"><span className="w-pane-name">{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>
           <span className="w-space" />
           {!inBar && <PaneButtons id={id} always={choices.buttons === "always" || (choices.buttons === "front" && front)} />}
         </header>
       )}
       <Terminal id={id} front={front} />
       {peek && (
-        <div className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); } }}>
+        <div ref={floating} className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); } }}>
           {answering ? <AskCard ask={ask} /> : <><Shape state="needs" alone /><span>{ask.asks}</span><Button size="sm" onPress={() => setAnswering(true)}>Answer</Button></>}
           {!answering && <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => set({ peeked: [...s.peeked, ask.id] })} />}
         </div>
@@ -166,7 +166,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
 }
 
 const INK: Record<string, string> = { red: "var(--terminal-ansi-red)", green: "var(--terminal-ansi-green)", yellow: "var(--terminal-ansi-yellow)", cyan: "var(--terminal-ansi-cyan)" };
-const Ink = ({ all }: { all: Bit[] }) => all.map((one, at) => (
+const Ink = ({ all }: { all: Bit[] }) => all.map((one, at) => /^\u2500{20,}$/.test(one.text) ? <span key={at} className="w-ruled" /> : (
   <span key={at} style={{ color: one.colour ? INK[one.colour] : one.faint ? "var(--terminal-faint)" : undefined, fontWeight: one.bold ? 700 : undefined }}>{one.text}</span>
 ));
 /** A written page that takes typing: Enter makes the chat work for a moment, then end. */
@@ -199,4 +199,3 @@ function Terminal({ id, front }: { id: string; front: boolean }) {
     </div>
   );
 }
-export { panesOf };

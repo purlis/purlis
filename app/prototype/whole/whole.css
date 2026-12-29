@@ -16,7 +16,7 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-window[data-frame="flat"] { --desk: var(--surface-base); --side: transparent; --card: var(--surface-raised); --gap: 0px; --round: 0px; }
 .w-window[data-frame="stage"] { --desk: var(--surface-base); --side: transparent; --card: var(--surface-raised); }
 .w-window button:not([data-scope]) { font: inherit; color: inherit; border: 0; background: none; padding: 0; text-align: start; cursor: default; }
-.w-window :is(button, input, [tabindex]):not([data-scope], .xterm, [role="separator"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.w-window :is(button, [tabindex]):not([data-scope], .xterm, [role="separator"]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .w-window :is(h2, h3, p) { margin: 0; font: inherit; }
 .w-space { flex: 1 1 0; min-inline-size: 0; }
 .w-fact { flex: none; color: var(--text-quiet); font-size: 12px; }
@@ -75,7 +75,7 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-window[data-rail="slim"] .w-project-tile { inline-size: auto; block-size: 32px; justify-content: flex-start; gap: 12px; padding-inline: 4px !important; }
 .w-window[data-rail="slim"] .w-tile { inline-size: 20px; block-size: 20px; font-size: 10px; border-radius: min(6px, var(--radius-md)); }
 .w-window[data-rail="slim"] .w-rail-in:is(:hover, :focus-within) .w-project-tile:hover { background: var(--step-1); }
-.w-window[data-rail="slim"] .w-project-tile > b { inset: 0 auto auto 14px; }
+.w-window[data-rail="slim"] .w-project-tile > b { inset: 0 auto auto 18px; min-inline-size: 13px; padding-inline: 3px; font-size: 9px; line-height: 13px; }
 .w-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0; transform: translateX(-8px); transition: transform 150ms ease-out, opacity 150ms ease-out; }
 .w-rail-in:is(:hover, :focus-within) .w-tile-name { opacity: 1; transform: none; }
 .w-window[data-rail="slim"] .w-rail-in:not(:hover, :focus-within) .w-tile-name { visibility: hidden; }
@@ -125,6 +125,9 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-todos { display: flex; flex-direction: column; padding-inline: 16px; }
 .w-todos > * { padding-block: 5px; }
 
+/* A chat's one fact here is "No sandbox": the shield says it, so the name keeps its room. */
+.w-view[data-view="chats"] .calm-fact { inline-size: 14px; block-size: 14px; overflow: hidden; color: transparent; background: var(--text-secondary); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 2 20 20M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71M9.31 3.65A12.3 12.3 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.8 9.8 0 0 1-.08 1.26'/%3E%3C/svg%3E") center / contain no-repeat; }
+
 /* Asks and Notices: the one that is open is a card, the rest are rows of 44. */
 .w-cards { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 2px; }
 .w-cards > .w-empty { padding-inline: 8px; }
@@ -138,6 +141,7 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-from:hover { color: var(--text-primary) !important; }
 .w-asker > .w-on-hover [data-scope="button"] { block-size: 24px; min-block-size: 24px; inline-size: 24px; }
 .w-answers { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 4px; }
+.w-window .w-answers > [data-scope="button"] { padding-inline: 8px !important; }
 .w-reply { display: flex; gap: 8px; margin-block-start: 4px; }
 .w-reply > :first-child { flex: 1 1 0; min-inline-size: 0; }
 .w-row { flex: none; display: flex; align-items: center; gap: 4px; block-size: 44px; padding-inline: 8px !important; border-radius: var(--radius-control); }
@@ -168,7 +172,7 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 /* ---- Tabs and panes -------------------------------------------------------------------------- */
 .w-work { flex: 1 1 0; min-inline-size: 0; display: flex; flex-direction: column; }
 .w-tabs { flex: none; display: flex; align-items: center; gap: 4px; block-size: 36px; padding-inline: 4px; }
-.w-strip { flex: 0 1 auto; inline-size: 100%; min-inline-size: 0; display: flex; align-items: center; gap: 4px; }
+.w-strip { flex: 1 1 0; min-inline-size: 0; display: flex; align-items: center; gap: 4px; }
 .w-strip > [role="tablist"] { min-inline-size: 0; display: flex; gap: 2px; }
 .w-tab { flex: 0 1 176px; min-inline-size: 0; position: relative; display: flex; align-items: center; block-size: 28px; border-radius: var(--radius-control); color: var(--text-muted); }
 .w-tab > button[role="tab"] { flex: 1 1 0; min-inline-size: 0; display: flex; align-items: center; gap: 4px; block-size: 28px; padding-inline: 6px 28px !important; border-radius: inherit; }
@@ -186,16 +190,24 @@ html, body, #root { block-size: 100%; margin: 0; overflow: hidden; }
 .w-pane { position: relative; flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; border-radius: var(--round); background: var(--work); overflow: hidden; }
 .w-window[data-frame="sheets"] .w-pane { border: var(--pane-border-width) solid var(--border-subtle); }
 .w-pane-head { flex: none; display: flex; align-items: center; gap: 4px; block-size: 36px; padding-inline: 12px 4px; }
-.w-pane-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.w-pane-words { flex: 0 1 auto; min-inline-size: 0; }
+.w-pane-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .w-pane[data-front] .w-pane-name { color: var(--text-primary); font-weight: 600; }
-.w-doing { flex: 0 1000 auto; min-inline-size: 0; margin-inline-start: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-quiet); font-size: 12px; }
+.w-doing { display: block; line-height: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-quiet); font-size: 12px; }
+.w-window[data-says="doing"] .w-pane-head { block-size: 44px; }
+.w-window[data-says="doing"] .w-pane-name { line-height: 17px; }
 .w-pane-buttons { flex: none; display: flex; gap: 0; }
 /* On hover or focus. They stand at the end, so they only ever shorten the name. */
 .w-window[data-buttons="hover"] .w-pane:not(:hover, :focus-within) .w-pane-buttons,
 .w-window[data-buttons="front"] .w-pane:not([data-front], :hover) .w-pane-buttons { display: none; }
 @media (hover: none) { .w-window .w-pane .w-pane-buttons { display: flex; } }
-.w-term { flex: 1 1 0; min-block-size: 0; overflow: hidden auto; padding: 4px 16px 0; outline: none; background: transparent; color: var(--terminal-foreground); font: 13px/17px var(--font-mono); cursor: text; user-select: text; scrollbar-width: none; }
+/* Whole rows only, as a terminal has: what is left over stands above them. */
+.w-pane { --round-it: 60px; }
+.w-window[data-says="doing"] .w-pane { --round-it: 68px; }
+.w-window[data-says="tab"] .w-pane[data-single] { --round-it: 28px; }
+.w-term { flex: none; box-sizing: border-box; margin-block-start: auto; block-size: round(down, calc(100% - var(--round-it)), 17px); min-block-size: 0; overflow: hidden auto; padding: 0 16px; outline: none; background: transparent; color: var(--terminal-foreground); font: 13px/17px var(--font-mono); font-variant-ligatures: none; cursor: text; user-select: text; scrollbar-width: none; }
 .w-term > pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.w-ruled { display: block; block-size: 17px; margin-block-end: -17px; background: linear-gradient(var(--terminal-faint), var(--terminal-faint)) 0 50% / 100% 1px no-repeat; }
 .w-cursor { display: inline-block; inline-size: 8px; block-size: 16px; vertical-align: -3px; box-shadow: inset 0 0 0 1px var(--terminal-faint); }
 .w-term:focus .w-cursor { background: var(--terminal-cursor); box-shadow: none; }
 .w-foot { flex: none; display: flex; align-items: center; gap: 12px; block-size: 24px; padding-inline: 16px; color: var(--text-muted); font-size: 12px; white-space: nowrap; overflow: hidden; }

@@ -96,6 +96,8 @@ export function closeTab(id: string) {
   set((s) => ({ tabs: s.tabs.filter((one) => one.id !== id), front: tabOf(s)?.id === id && next ? { ...s.front, [`${s.project}/${wsOf(s)}`]: next.id } : s.front }));
   say("Tab closed. Its chats go on.", before);
 }
+/** To type in at once: the terminal of the pane in front. */
+const toTerminal = () => requestAnimationFrame(() => document.querySelector<HTMLElement>(".w-pane[data-front] .w-term")?.focus());
 let made = 0;
 function newChat(name = "New chat"): Chat {
   made += 1;
@@ -105,6 +107,7 @@ export function startChat() {
   const chat = newChat();
   set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, order: [chat.id, ...s.order] }));
   openChat(chat.id);
+  toTerminal();
 }
 const swap = (tree: Pane, id: string, to: (was: Pane) => Pane | null): Pane | null => {
   if (tree.kind === "chat") return tree.id === id ? to(tree) : tree;
@@ -118,6 +121,7 @@ export function split(id: string, dir: "row" | "column", beside?: string) {
   if (panesOf(tab.tree).includes(chat.id)) return focusPane(chat.id);
   const tree = swap(tab.tree, id, (was) => ({ kind: "split", dir, share: 0.5, a: was, b: { kind: "chat", id: chat.id } }))!;
   set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, order: s.order.includes(chat.id) ? s.order : [chat.id, ...s.order], tabs: putTab(tab.id, { tree, focus: chat.id }) }));
+  toTerminal();
 }
 export function closePane(id: string) {
   const tab = tabOf(state);
@@ -203,5 +207,5 @@ export const toggleLow = (side: Side) => state[side].low ? moveView(side, state[
 export function showAsks() {
   const scope = narrowest(state);
   set({ scope, openAsk: asksOf(state, scope)[0]?.id ?? null, right: { ...state.right, top: "asks" } });
-  requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-label="Attention"] .w-ask button, [aria-label="Attention"] button')?.focus());
+  requestAnimationFrame(() => (document.querySelector<HTMLElement>('[aria-label="Attention"] .w-answers button') ?? document.querySelector<HTMLElement>('[aria-label="Attention"] button'))?.focus());
 }

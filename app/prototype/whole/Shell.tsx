@@ -16,7 +16,7 @@ import { Handle, Icon, More, nine, useAll, useLook } from "./ui";
 const LOW_FROM = 700;
 const FIRST: Record<Side, (choices: { rail: string }) => number> = {
   left: ({ rail }) => (rail === "tiles" ? 201 : 240),
-  right: ({ rail }) => (rail === "tiles" ? 252 : 280),
+  right: ({ rail }) => (rail === "tiles" ? 276 : 280),
 };
 
 export function Shell() {
@@ -64,7 +64,10 @@ function useKeys() {
         const all = [...document.querySelectorAll<HTMLElement>(".w-view, .w-pane[data-front]")];
         const at = all.findIndex((one) => one.contains(document.activeElement));
         const to = all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length];
-        to?.querySelector<HTMLElement>('[role="textbox"], [role="row"][tabindex="0"], [role="treegrid"] [tabindex="0"], .w-ask button, input, button')?.focus();
+        ['[role="textbox"]', '[role="row"][tabindex="0"]', '[role="treegrid"] [tabindex="0"]', '[role="row"]', ".w-answers button", "input", "button"]
+          .map((css) => to?.querySelector<HTMLElement>(css)).find(Boolean)?.focus();
+      } else if (event.key === "ContextMenu" || (event.shiftKey && key === "f10")) {
+        if (menuOf(event.target)) event.preventDefault();
       } else if (mod && key === "j") {
         event.preventDefault();
         toggleLow(document.activeElement?.closest('[aria-label="Attention"]') ? "right" : "left");
@@ -76,9 +79,17 @@ function useKeys() {
         set({ palette: !get().palette });
       }
     };
+    const right = (event: MouseEvent) => { if (menuOf(event.target)) event.preventDefault(); };
     addEventListener("keydown", down);
-    return () => removeEventListener("keydown", down);
+    addEventListener("contextmenu", right);
+    return () => { removeEventListener("keydown", down); removeEventListener("contextmenu", right); };
   }, []);
+}
+/** A row's own menu, by its ⋯: the calm tree has no context menu of its own. */
+function menuOf(on: EventTarget | null) {
+  const button = (on as Element | null)?.closest?.('[role="row"]')?.querySelector<HTMLElement>(".calm-more button");
+  button?.click();
+  return button != null;
 }
 
 // ---- The title bar ----------------------------------------------------------------------------
@@ -244,12 +255,12 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
 
 function StatusBar() {
   const s = useAll();
-  const running = Object.values(s.chats).filter((one) => one.project === s.project && one.state === "working").length;
+  const running = Object.values(s.chats).filter((one) => one.project === s.project && one.ws === wsOf(s) && one.state === "working").length;
   return (
     <footer className="w-status" aria-label="Status">
       <span>{s.stopped !== null ? "Everything is stopped" : running === 0 ? "No chat is running" : running === 1 ? "1 chat running" : `${running} chats running`}</span>
       <span className="w-space" />
-      <button type="button" onClick={() => set((now) => ({ right: { ...now.right, top: "notices" } }))}>Notices</button>
+      <button type="button" onClick={() => s.right.top !== "notices" && s.right.low !== "notices" && pressView("right", "notices")}>Notices</button>
     </footer>
   );
 }

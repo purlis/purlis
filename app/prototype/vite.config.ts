@@ -23,13 +23,20 @@ export default defineConfig(async (env) => {
         ? "export default { generated: false, packages: [], texts: [] };"
         : undefined,
   };
+  // A session's quick build of A, B and C alone: `WHOLE_ONLY=1`. Today's window is then empty.
+  const only: PluginOption = {
+    name: "prototype-whole-only",
+    enforce: "pre",
+    resolveId: (id) => (process.env.WHOLE_ONLY && id === "../src/main" ? "\0nothing" : undefined),
+    load: (id) => (id === "\0nothing" ? "export {};" : undefined),
+  };
   return {
     ...made,
     root,
     base: "./",
     // Its own, so a linked `node_modules` is never written to.
     cacheDir: "prototype/.vite",
-    plugins: [swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
+    plugins: [only, swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
     server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html?v=a" },
     build: {
       outDir: "prototype/dist",

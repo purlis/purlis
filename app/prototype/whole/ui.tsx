@@ -1,5 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. Small shared pieces of this window.
-import { createContext, useContext, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useSyncExternalStore, type ComponentProps, type ReactNode, useRef } from "react";
 import { Ellipsis } from "lucide-react";
 import type { Theme } from "../../src/theme/theme";
 import { IconButton } from "../../src/ui/button/Button";
@@ -42,6 +42,9 @@ export function Handle({ label, dir, at, onMove, onReset, now }: {
   label: string; dir: "row" | "column"; at?: string; onMove: (by: number, box: DOMRect) => void; onReset?: () => void; now: number;
 }) {
   const across = dir === "row";
+  // A drag outlives the draw it started in, so each step asks for the newest `onMove`.
+  const latest = useRef(onMove);
+  latest.current = onMove;
   return (
     <div
       role="separator" tabIndex={0} aria-label={label} aria-orientation={across ? "vertical" : "horizontal"} aria-valuenow={Math.round(now)}
@@ -61,7 +64,7 @@ export function Handle({ label, dir, at, onMove, onReset, now }: {
         handle.dataset.held = "";
         const move = (e: PointerEvent) => {
           const to = across ? e.clientX : e.clientY;
-          onMove(to - last, box);
+          latest.current(to - last, box);
           last = to;
         };
         handle.addEventListener("pointermove", move);
