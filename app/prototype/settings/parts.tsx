@@ -59,7 +59,7 @@ const labelOf = (id: string) => (/^(expects|devops|hosts|limits|grants)/.test(id
 
 function Whose({ one }: { one: Setting }) {
   const s = useSettings();
-  if (one.policy !== undefined) return <span className="sf-lock"><Lock aria-hidden="true" />Policy</span>;
+  if (one.policy !== undefined) return null;
   if (isSet(s, one.id)) {
     const back = one.from === "project" ? `the project's, ${one.beneathSays}` : one.beneathSays;
     return (
@@ -93,7 +93,7 @@ export function SettingRow({ id }: { id: string }) {
       </div>
       <div className="sf-control">
         <Control one={one} label={label} said={said} refused={refused} />
-        {one.policy && <p className="sf-note" id={`${label}-policy`}>{one.policy}</p>}
+        {one.policy && <p className="sf-note" id={`${label}-policy`}><Lock aria-hidden="true" /><span>{one.policy}</span></p>}
         <Why id={`${label}-why`} for={id} />
       </div>
       <More className="sf-dots" label={`More for ${one.label}`} groups={[{ rows }]} />
@@ -155,10 +155,10 @@ function Typed({ one, tied, refused, value }: { one: Setting; tied: object; refu
 const drop = <T,>(from: Record<string, T>, id: string) => Object.fromEntries(Object.entries(from).filter(([key]) => key !== id));
 
 /** A row that is no setting: words, then whatever answers them. */
-export function PlainRow({ id, name, help, more, children, after, state }: { id: string; name: ReactNode; help?: string; more?: string; children?: ReactNode; after?: ReactNode; state?: "needs" }) {
+export function PlainRow({ id, name, help, more, children, after, state, kind = "plain" }: { kind?: "plain" | "value"; id: string; name: ReactNode; help?: string; more?: string; children?: ReactNode; after?: ReactNode; state?: "needs" }) {
   const s = useSettings();
   return (
-    <div className="sf-row" data-setting={id} data-kind="plain" data-needs={state === "needs" || undefined} data-aimed={s.aimed === id || undefined}>
+    <div className="sf-row" data-setting={id} data-kind={kind} data-needs={state === "needs" || undefined} data-aimed={s.aimed === id || undefined}>
       <div className="sf-words">
         <h3 id={`sf-${id}`}>{state === "needs" && <Shape state="needs" alone />}{name}</h3>
         <Help says={help} more={more} about={typeof name === "string" ? name : id} />

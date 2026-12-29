@@ -1,27 +1,32 @@
 // PROTOTYPE (#10906), throwaway: never merged. The parts of a page that are no single setting: the
 // limits, the grants, a list with a form, what a project expects, and what an administrator holds.
-import { useState } from "react";
+import { Fragment, useState, useSyncExternalStore } from "react";
 import { X } from "lucide-react";
 import { Button, IconButton } from "../../src/ui/button/Button";
 import { Disclosure } from "../../src/ui/disclosure/Disclosure";
 import { TextField } from "../../src/ui/field/Field";
-import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Select } from "../../src/ui/select/Select";
 import { ControlBody, ControlCell, ControlColumn, ControlGroupHeading, ControlHead, ControlRow, ControlRowHeading, ControlTable } from "../../src/ui/table/ControlTable";
+import { More } from "../whole/ui";
 import { PERSONAS, WORKSPACES } from "../world";
 import { EXPECTED, LIMITS, LOCKS, PROFILES, rowSays, SETTINGS, WHY, type Block, type Grant, type Limit, type Row } from "./data";
 import { After, Help, PlainRow, SettingRow, useDrawn, Why } from "./parts";
 import { allowExpected, now, put, save, useSettings } from "./state";
 
+/** Six columns of numbers do not fit under 800: the limits are rows there, in both versions. */
+const thin = matchMedia("(max-width: 800px)");
+const useNarrow = () => useSyncExternalStore((heard) => (thin.addEventListener("change", heard), () => thin.removeEventListener("change", heard)), () => thin.matches);
+
 export function BlockIn({ block }: { block: Block }) {
   const { choices } = useDrawn();
+  const narrow = useNarrow();
   switch (block.kind) {
     case "setting": return <SettingRow id={block.id} />;
-    case "status": return <PlainRow id="status" name="Sandbox" help="On for everyone in this project. Your own level turns it down for your chats alone."><span className="sf-said">On</span></PlainRow>;
+    case "status": return <PlainRow id="status" kind="value" name="Sandbox" help="On for everyone in this project. Your own level turns it down for your chats alone."><span className="sf-said">On</span></PlainRow>;
     case "expects": return <Expects />;
     case "devops": return <Devops />;
     case "hosts": return <Hosts />;
-    case "limits": return choices.limits === "limit" ? <ByLimit /> : <ByLevel />;
+    case "limits": return choices.limits === "limit" || narrow ? <ByLimit /> : <ByLevel />;
     case "grants": return <Grants />;
     case "profiles": return <Lines lines={PROFILES} />;
     case "locks": return <Lines lines={LOCKS} />;
@@ -158,6 +163,8 @@ function ByLevel() {
   const cols = LIMITS.filter((one) => !["quiet-note-minutes", "one-command-note-minutes", "may-dispatch", "messages-per-minute"].includes(one.word));
   const rest = LIMITS.filter((one) => !cols.includes(one));
   const project = s.rows.find((one) => one.id === "project")!;
+  // The table's one place for its work and its Undo, whichever row it is about.
+  const working = [...Object.keys(s.work), s.undo?.id ?? ""].find((one) => one.startsWith("limits")) ?? "limits";
   const add = () => {
     const one = free(s.rows).find((each) => each.id === more);
     if (!one) return;
@@ -169,28 +176,31 @@ function ByLevel() {
       <Help says="An empty box takes the value shown in it. The most specific row wins." more="A persona's over a workspace's over the project's. A 0 switches dispatch off. Me on this machine is kept on this machine only, and can only lower a limit." about="how the limits add up" />
       <ControlTable aria-label="Limits" className="sf-table" fixed>
         <ControlHead>
-          <ControlColumn width={176}>Level</ControlColumn>
+          <ControlColumn width={200}>Level</ControlColumn>
           {cols.map((one) => <ControlColumn key={one.word} align="end" whole={one.label} about={one.help}>{one.short}</ControlColumn>)}
           <ControlColumn actions hideName width={40}>Actions</ControlColumn>
         </ControlHead>
         <ControlBody>
           {s.rows.map((row) => (
-            <ControlRow key={row.id}>
+            <Fragment key={row.id}>
+            <ControlRow>
               <ControlRowHeading><span className="sf-level">{row.name}</span>{(row.scope === "workspace" || row.scope === "persona") && <span className="sf-kind">{row.scope}</span>}</ControlRowHeading>
-              {cols.map((one) => <ControlCell key={one.word} align="end">{one.persona && row.scope !== "persona" ? <span className="sf-none" aria-label="Not at this level">–</span> : <NumberIn row={row} limit={one} of="limits" />}</ControlCell>)}
+              {cols.map((one) => <ControlCell key={one.word} align="end">{one.persona && row.scope !== "persona" ? <span className="sf-none" aria-label="Not at this level">–</span> : <NumberIn row={row} limit={one} of={`limits:${row.id}`} />}</ControlCell>)}
               <ControlCell actions>{(row.scope === "workspace" || row.scope === "persona") && (
                 <IconButton size="sm" variant="ghost" className="sf-take" aria-label={`Remove the override for ${row.name}`} icon={<X aria-hidden="true" />} onPress={() => void save({ id: "limits", now: { rows: s.rows.filter((one) => one !== row) }, was: { rows: s.rows }, says: `The override for ${row.name} is gone` })} />
               )}</ControlCell>
             </ControlRow>
+            {s.refused[`limits:${row.id}`] && <ControlRow className="sf-why-row"><ControlCell colSpan={cols.length + 2}><Why id={`limits:${row.id}-why`} for={`limits:${row.id}`} /></ControlCell></ControlRow>}
+            </Fragment>
           ))}
         </ControlBody>
       </ControlTable>
       <div className="sf-foot">
         <Select aria-label="Override for" value={more} options={[{ value: "", label: "Add an override for…" }, ...free(s.rows).map((one) => ({ value: one.id, label: one.name, group: one.scope === "workspace" ? "Workspaces" : "Personas" }))]} onValueChange={setMore} />
         {more !== "" && <Button onPress={add}>Add</Button>}
-        <After of="limits" />
+        <After of={working} />
       </div>
-      <Why id="limits-why" for="limits" />
+      <Why for="limits" />
       <Disclosure label={`${rest.length} more limits`}>
         <div className="sf-rows">{rest.map((one) => <LimitRow key={one.word} limit={one} project={project} />)}</div>
       </Disclosure>
@@ -218,15 +228,16 @@ function LimitRow({ limit, project }: { limit: Limit; project: Row }) {
         {others.map((row) => <div className="sf-other" key={row.id} data-level={row.id}><span>{row.name}</span><NumberIn row={row} limit={limit} of={of} describedBy={`${of}-help`} /></div>)}
         <Why id={`${of}-why`} for={of} />
       </div>
-      <span className="sf-dots">
-        <MenuTrigger>
-          <Button size="sm" variant="ghost" aria-label={`Add an exception to ${limit.label}`}>Except…</Button>
-          <Menu aria-label={`An exception to ${limit.label} for`} onAction={(key) => add(String(key))}>
-            {could.map((one) => <MenuItem key={one.id} id={one.id}>{rowSays(one as Row)}</MenuItem>)}
-          </Menu>
-        </MenuTrigger>
-      </span>
-      <After of={of} plain={project.values[limit.word] !== undefined ? "Changed" : undefined} />
+      <More
+        className="sf-dots" label={`More for ${limit.label}`}
+        groups={[
+          { rows: limit.persona || project.values[limit.word] === undefined ? [] : [{ id: "reset", says: `Reset to ${shown(limit.unset)}`, act: () => void writeLimit(project, limit, "", of) }] },
+          { title: "Another number for", rows: could.map((one) => ({ id: one.id, says: rowSays(one as Row), act: () => add(one.id) })) },
+        ]}
+      />
+      <After of={of} plain={project.values[limit.word] !== undefined && !limit.persona ? (
+        <Button size="sm" variant="ghost" className="sf-changed" aria-label={`Changed. Reset ${limit.label} to ${shown(limit.unset)}`} onPress={() => void writeLimit(project, limit, "", of)}><span className="sf-swap"><span>Changed</span><span>Reset</span></span></Button>
+      ) : undefined} />
     </div>
   );
 }

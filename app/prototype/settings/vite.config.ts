@@ -19,7 +19,7 @@ const oneFile: Plugin = {
     const styles: string[] = [];
     for (const [name, one] of Object.entries(bundle)) {
       if (one === html) continue;
-      if (one.type === "chunk") scripts.push(one.code.replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--"));
+      if (one.type === "chunk") scripts.push(one.code.replaceAll("__VITE_PRELOAD__", "[]").replaceAll("</script", "<\\/script").replaceAll("<!--", "<\\!--"));
       else if (name.endsWith(".css")) styles.push(String(one.source).replaceAll("</style", "<\\/style"));
       else continue;
       delete bundle[name];

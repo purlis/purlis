@@ -5,7 +5,7 @@ export const CHOICES = {
   selects: { says: "Selects", options: [["plain", "no edge (#10900)"], ["edge", "with an edge"]] },
   cells: { says: "Numbers in a table", options: [["hover", "edge on hover"], ["edge", "always an edge"]] },
   limits: { says: "Limits", options: [["levels", "a table, by level"], ["limit", "rows, by limit"]] },
-  list: { says: "List of pages", options: [["level", "one level at a time"], ["all", "all 40 in one list"]] },
+  list: { says: "List of pages", options: [["level", "one level at a time"], ["all", "all 43 in one list"]] },
 } as const;
 export type Choices = { [K in keyof typeof CHOICES]: (typeof CHOICES)[K]["options"][number][0] };
 const OF: Record<"a" | "b", Choices> = {

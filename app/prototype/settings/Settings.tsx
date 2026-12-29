@@ -28,7 +28,9 @@ export function Settings() {
     const down = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
         event.preventDefault();
-        setList(true);
+        if (matchMedia("(max-width: 960px)").matches) setList(true);
+        // At once, so nothing typed is lost; again next frame, when a folded list has opened.
+        search.current?.focus();
         requestAnimationFrame(() => search.current?.focus());
       }
     };
@@ -56,7 +58,7 @@ export function Settings() {
             type="search" aria-label="Search Settings" placeholder="Search" icon={<Search aria-hidden="true" />} value={s.words} inputRef={search}
             onChange={(words) => put({ words })}
             onKeyDown={(event: React.KeyboardEvent) => {
-              if (event.key === "Escape" && s.words !== "") { event.preventDefault(); event.stopPropagation(); put({ words: "" }); }
+              if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); put(s.words !== "" ? { words: "" } : list ? {} : { open: false }); if (s.words === "") setList(false); }
               if (event.key === "Enter") { event.preventDefault(); root.current?.querySelector<HTMLElement>(".sf-page .sf-control :is(button, input)")?.focus(); }
             }}
           />
@@ -152,6 +154,11 @@ function Pages({ onPick }: { onPick: (id: string) => void }) {
   const at = LISTED.find((one) => one.id === s.page)!;
   const [level, setLevel] = useState<Level>(at.level);
   useEffect(() => setLevel(at.level), [s.page]);
+  useEffect(() => {
+    // Once the list has drawn its rows.
+    const later = setTimeout(() => document.querySelector(".sf-pages [aria-current=true]")?.scrollIntoView({ block: "nearest" }), 50);
+    return () => clearTimeout(later);
+  }, [s.page, choices.list]);
   const words = s.words.trim().toLowerCase();
   const all = choices.list === "all" || words !== "";
   const fits = (one: Listed) => [one.label, ...one.also].join(" ").toLowerCase().includes(words);

@@ -59,7 +59,7 @@ export const SETTINGS: readonly Setting[] = [
     beneath: "stable", beneathSays: "stable",
   },
   {
-    id: "version", key: "charter.version", label: "Version lock", kind: "text", placeholder: "",
+    id: "version", key: "charter.version", label: "Version lock", kind: "text", placeholder: "Not set",
     help: "The purlis version this project is pinned to, as 1.2.3. Empty pins nothing.", beneath: "", beneathSays: "empty",
     refuses: (to) => (to === "" || /^\d+\.\d+\.\d+$/.test(to) ? undefined : `“${to}” is not a version. Write three numbers, as 1.2.3, or leave it empty.`),
   },

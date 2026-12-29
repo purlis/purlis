@@ -73,7 +73,7 @@ onChange(keepAsk);
 /** The window under Settings takes no press and no key; its title bar and rail go on. */
 function useUnder(open: boolean) {
   useEffect(() => {
-    const under = [...document.querySelectorAll<HTMLElement>(".w-body > :not(.w-rail), .w-status")];
+    const under = [...document.querySelectorAll<HTMLElement>(".w-body > :not(.w-rail)")];
     for (const one of under) one.inert = open;
     return () => under.forEach((one) => (one.inert = false));
   }, [open]);

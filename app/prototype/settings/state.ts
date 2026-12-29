@@ -4,7 +4,10 @@ import { useSyncExternalStore } from "react";
 import { GRANTS, HOSTS, ROWS, SET, SETTINGS, settingOf, type Grant, type Row, type Value } from "./data";
 
 export type Speed = "now" | "slow" | "long" | "refused";
-type Save = { id: string; now: Partial<S>; was: Partial<S>; says: string; refusal?: string; undoable?: boolean };
+/** What a save puts, or a way to put it on whatever else has changed by then. */
+type Part = Partial<S> | ((s: S) => Partial<S>);
+const partOf = (one: Part, s: S) => (typeof one === "function" ? one(s) : one);
+type Save = { id: string; now: Part; was: Part; says: string; refusal?: string; undoable?: boolean };
 export type S = {
   open: boolean;
   page: string;
@@ -21,7 +24,7 @@ export type S = {
   again: Record<string, () => void>;
   /** A word or two beside a control: "Copied". */
   told: { id: string; says: string } | null;
-  undo: { id: string; back: Partial<S> } | null;
+  undo: { id: string; back: Part } | null;
   rows: readonly Row[];
   grants: readonly Grant[];
   hosts: readonly string[];
@@ -59,7 +62,7 @@ export async function save(one: Save): Promise<boolean> {
   const { id, now: next, was, says, refusal, undoable = true } = one;
   const mine = (tokens[id] = ++token);
   const live = () => tokens[id] === mine;
-  put((s) => ({ ...next, work: { ...s.work, [id]: { at: Date.now(), shown: false, long: false } }, refused: without(s.refused, id), again: without(s.again, id), undo: s.undo?.id === id ? null : s.undo }));
+  put((s) => ({ ...partOf(next, s), work: { ...s.work, [id]: { at: Date.now(), shown: false, long: false } }, refused: without(s.refused, id), again: without(s.again, id), undo: s.undo?.id === id ? null : s.undo }));
   const speed = state.speed;
   const mark = setTimeout(() => live() && put((s) => ({ work: { ...s.work, [id]: { ...s.work[id], shown: true } }, said: "Saving" })), 150);
   const long = setTimeout(() => live() && put((s) => ({ work: { ...s.work, [id]: { ...s.work[id], long: true } }, said: "Still saving" })), 10_000);
@@ -72,7 +75,7 @@ export async function save(one: Save): Promise<boolean> {
   if (why !== undefined) {
     const again = refusal === undefined ? { ...s0(), [id]: () => void save(one) } : s0();
     // Refused once: the next try is taken, so the way on can be pressed.
-    put((s) => ({ ...was, work: without(s.work, id), refused: { ...s.refused, [id]: why }, again, said: `Not saved. ${why}`, speed: refusal === undefined ? "now" : s.speed }));
+    put((s) => ({ ...partOf(was, s), work: without(s.work, id), refused: { ...s.refused, [id]: why }, again, said: `Not saved. ${why}`, speed: refusal === undefined ? "now" : s.speed }));
     return false;
   }
   const undo = undoable ? { id, back: was } : null;
@@ -83,14 +86,16 @@ export async function save(one: Save): Promise<boolean> {
 export function takeBack() {
   if (state.undo === null) return;
   const { back } = state.undo;
-  put({ ...back, undo: null, said: "Undone" });
+  put((s) => ({ ...partOf(back, s), undo: null, said: "Undone" }));
 }
 
 export const valueOf = (s: S, id: string): Value => s.set[id] ?? settingOf(id).beneath;
 export const isSet = (s: S, id: string) => id in s.set;
+/** One setting alone, so an Undo never takes back another that changed meanwhile. */
+const only = (id: string, to: Value | undefined) => (s: S) => ({ set: to === undefined ? without(s.set, id) : { ...s.set, [id]: to } });
 export function change(id: string, to: Value) {
   const one = settingOf(id);
-  const was = { set: state.set };
+  const was = only(id, state.set[id]);
   if (typeof to === "string" && one.kind === "text") {
     const words = to.trim();
     if (words === String(valueOf(state, id)) && state.refused[id] === undefined) return put((s) => ({ typed: without(s.typed, id) }));
@@ -101,15 +106,13 @@ export function change(id: string, to: Value) {
     }
     // Refused by the file and not by its words: what was typed is kept.
     put((s) => ({ typed: { ...s.typed, [id]: words } }));
-    const next = words === "" ? without(state.set, id) : { ...state.set, [id]: words };
-    return void save({ id, now: { set: next }, was, says: `${one.label} saved` }).then((ok) => ok && put((s) => ({ typed: without(s.typed, id) })));
+    return void save({ id, now: only(id, words === "" ? undefined : words), was, says: `${one.label} saved` }).then((ok) => ok && put((s) => ({ typed: without(s.typed, id) })));
   }
-  const next = to === one.beneath ? without(state.set, id) : { ...state.set, [id]: to };
-  void save({ id, now: { set: next }, was, says: `${one.label} saved` });
+  void save({ id, now: only(id, to === one.beneath ? undefined : to), was, says: `${one.label} saved` });
 }
 export function reset(id: string) {
   if (!isSet(state, id)) return;
-  void save({ id, now: { set: without(state.set, id) }, was: { set: state.set }, says: `${settingOf(id).label} is back to ${settingOf(id).beneathSays}` });
+  void save({ id, now: only(id, undefined), was: only(id, state.set[id]), says: `${settingOf(id).label} is back to ${settingOf(id).beneathSays}` });
 }
 export const allowExpected = () => save({ id: "expects", now: { expects: "allowed" }, was: { expects: state.expects }, says: "Allowed on this machine" });
 export const goTo = (page: string, aimed: string | null = null) => put({ page, words: "", setHere: false, open: true, aimed });
