@@ -135,48 +135,16 @@ impl Waiting {
 pub fn reads_at(root: &Path, repo: &Repo, task: &str, id: &str) -> Option<PathBuf> {
     let folder =
         crate::worktree::path_for(root, &repo.workspace, &repo.repo, &piece_name(task, id)).ok()?;
-    if crate::diskwait::broken("a_waiting_task_s_disk_is_read_at_the_nearest_folder_that_is_there")
-    {
-        return Some(folder);
-    }
     folder
         .ancestors()
         .find(|above| above.is_dir())
         .map(Path::to_path_buf)
 }
 
-/// MUTATION: whether this process runs `test`, and so its break is on.
-pub fn broken(test: &str) -> bool {
-    std::env::args().any(|arg| arg == test || arg.ends_with(&format!("::{test}")))
-}
-
 /// **Whether a new task waits**, on the disk `room` was read of: `others_wait` there already,
 /// whatever its free space, or it is below its floor. `None` is a disk whose free space could not
 /// be read, which holds nothing by itself.
 pub fn holds(room: Option<Room>, others_wait: bool, limits: &Limits) -> bool {
-    if crate::diskwait::broken(
-        "a_task_waits_below_the_floor_of_its_own_disk_and_behind_a_task_that_waits",
-    ) || crate::diskwait::broken("pressure_holds_tasks_and_never_the_person")
-    {
-        return others_wait
-            || room.is_some_and(|room| room.free <= limits.on_disk(room.size).floor);
-    }
-    if crate::diskwait::broken(
-        "free_space_that_cannot_be_read_holds_no_task_but_behind_one_that_waits",
-    ) || crate::diskwait::broken(
-        "a_new_task_joins_the_tasks_that_wait_though_the_disk_cannot_be_read",
-    ) {
-        return others_wait && room.is_some();
-    }
-    if crate::diskwait::broken("a_disk_that_cannot_be_read_holds_no_task") {
-        return true;
-    }
-    if crate::diskwait::broken("below_the_floor_a_task_waits_and_new_branch_cuts_with_the_notice") {
-        return false;
-    }
-    if crate::diskwait::broken("a_new_task_joins_the_tail_while_tasks_wait") {
-        return room.is_some_and(|room| room.free < limits.on_disk(room.size).floor);
-    }
     others_wait
         || room
             .filter(|room| room.size > 0)
@@ -185,9 +153,6 @@ pub fn holds(room: Option<Room>, others_wait: bool, limits: &Limits) -> bool {
 
 /// **Whether one waiting task resumes** on this reading: the disk has the floor and a step free.
 pub fn resumes(room: Room, limits: &Limits) -> bool {
-    if crate::diskwait::broken("a_task_resumes_a_step_past_the_floor_of_its_own_disk") {
-        return room.size > 0 && room.free >= limits.on_disk(room.size).floor;
-    }
     room.size > 0 && room.free >= limits.on_disk(room.size).resume()
 }
 
@@ -213,10 +178,7 @@ fn said(bytes: u64) -> String {
 /// disk has, and where the person can start it. Where the view is not mounted yet, that is the
 /// Chats list ([`crate::sweep::view_is_mounted`]).
 pub fn needs_said(room: Option<Room>, limits: &Limits) -> String {
-    let from = if crate::sweep::view_is_mounted()
-        || crate::diskwait::broken(
-            "the_wait_sentence_names_the_chats_list_until_the_view_is_mounted",
-        ) {
+    let from = if crate::sweep::view_is_mounted() {
         "Repos"
     } else {
         "the Chats list"
@@ -251,13 +213,7 @@ pub fn row_said(room: Room, limits: &Limits) -> String {
     format!(
         "Waiting for disk · {} free, starts at {}.",
         said(room.free),
-        said(
-            if crate::diskwait::broken("the_waiting_row_says_what_is_free_and_where_it_starts") {
-                limits.on_disk(room.size).floor
-            } else {
-                limits.on_disk(room.size).resume()
-            }
-        )
+        said(limits.on_disk(room.size).resume())
     )
 }
 
@@ -292,19 +248,8 @@ impl Queue {
     /// One whose asking chat ran on a pool's runner is the person's to start from now.
     pub fn put_back(&mut self, tasks: Vec<Waiting>) {
         for mut task in tasks {
-            let for_the_person = task.pool.is_some()
-                && !(crate::diskwait::broken(
-                    "a_task_a_pool_s_chat_asked_for_is_the_person_s_to_start_after_a_launch",
-                ) || crate::diskwait::broken(
-                    "a_pool_chat_s_waiting_task_starts_by_the_person_alone_after_a_launch",
-                ));
-            if task.let_by == LetBy::Chat
-                && !(crate::diskwait::broken(
-                    "a_chat_s_grant_ends_with_the_app_unless_the_person_took_it_back",
-                ) || crate::diskwait::broken(
-                    "a_task_a_chat_s_grant_let_through_starts_after_a_launch",
-                ))
-            {
+            let for_the_person = task.pool.is_some();
+            if task.let_by == LetBy::Chat {
                 task.let_by = LetBy::Once;
             }
             self.push(task, for_the_person);
@@ -313,11 +258,7 @@ impl Queue {
 
     /// **`task` begins to wait**, behind every task that waits already.
     pub fn join(&mut self, task: Waiting) {
-        if !crate::diskwait::broken(
-            "a_waiting_task_moves_admission_waits_and_its_read_joins_the_hidden_counts",
-        ) {
-            self.admission_waits = self.admission_waits.saturating_add(1);
-        }
+        self.admission_waits = self.admission_waits.saturating_add(1);
         self.push(task, false);
     }
 
@@ -326,9 +267,6 @@ impl Queue {
     pub fn chat_grant_taken_back(&mut self, number: u32) {
         if let Some(entry) = self.waiting_entry(number)
             && entry.task.let_by == LetBy::Chat
-            && !crate::diskwait::broken(
-                "a_chat_s_grant_taken_back_while_its_task_waits_is_still_taken_back_after_a_launch",
-            )
         {
             entry.task.let_by = LetBy::Standing;
         }
@@ -340,20 +278,12 @@ impl Queue {
         if self.kept().any(|one| one.number() == task.number()) {
             return;
         }
-        if let Some(last) = self.waiting.last()
-            && !crate::diskwait::broken("a_later_task_has_never_waited_since_an_earlier_moment")
-        {
+        if let Some(last) = self.waiting.last() {
             task.since = task.since.max(last.task.since);
         }
         self.waiting.push(Entry {
             task,
-            run: if crate::diskwait::broken(
-                "task_start_anyway_is_a_model_command_on_the_person_only_list",
-            ) {
-                Run::requested(NOT_STARTED, &[])
-            } else {
-                Run::requested(NOT_STARTED, &[Hold::Disk])
-            },
+            run: Run::requested(NOT_STARTED, &[Hold::Disk]),
             taken: false,
             for_the_person,
         });
@@ -374,10 +304,7 @@ impl Queue {
         if let Err(why) = entry.run.apply(Cause::Admitted) {
             tracing::warn!(?why, number, "a task let go of its disk was not admitted");
         }
-        entry.taken =
-            !(crate::diskwait::broken(
-                "a_waiting_task_is_taken_once_and_its_run_is_held_for_the_disk_until_then",
-            ) || crate::diskwait::broken("start_anyway_racing_a_resume_starts_the_task_once"));
+        entry.taken = true;
         Some(entry.task.clone())
     }
 
@@ -444,13 +371,7 @@ impl Queue {
     /// **Every task the record of what was open keeps**, oldest first: the ones that wait, and the
     /// ones taken whose dispatch's record is not written yet.
     pub fn kept(&self) -> impl Iterator<Item = &Waiting> {
-        let lost = crate::diskwait::broken(
-            "a_task_taken_is_kept_in_the_record_until_its_dispatch_has_one",
-        );
-        self.waiting
-            .iter()
-            .filter(move |entry| !(lost && entry.taken))
-            .map(|entry| &entry.task)
+        self.waiting.iter().map(|entry| &entry.task)
     }
 
     /// Every task kept, to follow a rename or a restart of the chat that asked.

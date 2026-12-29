@@ -3653,11 +3653,6 @@ impl LetThrough {
         // root's answer ends with its run, and no policy holds the sandbox since.
         let pass_on = held.chats().pass_on();
         let passed = task.passed.filter(|root_chat| {
-            if purlis_core::diskwait::broken(
-                "a_waiting_task_is_passed_a_start_without_the_sandbox_only_while_its_root_runs",
-            ) {
-                return true;
-            }
             pass_on.question(*root_chat).is_some_and(|question| {
                 question.answer == Some(purlis_core::sandbox::passon::Answer::Run)
             }) && pass_on.root_persona(*root_chat).is_some()
@@ -4423,10 +4418,6 @@ pub(crate) fn still_let_through(
     use purlis_core::diskwait::LetBy;
     use purlis_core::dispatchgrant::{self, Covers};
 
-    if purlis_core::diskwait::broken("a_grant_taken_back_while_its_task_waits_starts_nothing") {
-        return Ok(());
-    }
-
     let locks = purlis_core::sandbox::policy::Locks::of(held.root());
     let Some(to) = task.chat.persona.as_deref() else {
         return if locks.forbids_dispatch() {
@@ -4518,11 +4509,6 @@ fn never_started(
 /// **Writes that `task`, which waited for disk, was cancelled** for `why` (#8208): its asking chat's
 /// wait and list read an ended task, and a launch does not put it back.
 pub(crate) fn cancelled_waiting(held: &Held, task: &purlis_core::diskwait::Waiting, why: &str) {
-    if purlis_core::diskwait::broken(
-        "a_cancelled_waiting_task_reads_as_cancelled_to_its_asking_chat_across_a_relaunch",
-    ) {
-        return;
-    }
     let Some(opening) = never_started(held, task) else {
         return;
     };
@@ -4627,13 +4613,6 @@ pub(crate) fn start_waiting(held: &Held, task: purlis_core::diskwait::Waiting) {
                 if not.row.is_none() && not.why.starts_with(crate::stopping::STARTS_NOTHING) =>
             {
                 stopped_with_its_asker(held, &wanted);
-            }
-            Err(_)
-                if purlis_core::diskwait::broken(
-                    "a_waiting_task_whose_cut_fails_is_a_failed_task_and_the_next_one_starts",
-                ) =>
-            {
-                held.chats().waits_for_disk_again(number);
             }
             Err(not) => waited_and_did_not_start(held, &wanted, &task, not.row, &not.why),
         }

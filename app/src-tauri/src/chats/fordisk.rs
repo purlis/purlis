@@ -27,11 +27,7 @@ impl Chats {
     pub(crate) fn waits_for_disk(&self, task: Waiting, slot: Reserved<'_>) {
         lock(&self.for_disk).join(task);
         // Its slot is the queue's now: let go of as its start ends or it is cancelled.
-        if !purlis_core::diskwait::broken(
-            "a_second_dispatch_of_a_waiting_tasks_name_is_refused_and_its_slot_counts",
-        ) {
-            std::mem::forget(slot);
-        }
+        std::mem::forget(slot);
         self.write_it_down();
     }
 

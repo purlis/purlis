@@ -1631,13 +1631,7 @@ pub fn cancelled_before_its_start(
 ) -> io::Result<()> {
     let opened = open_as(root, id, opening, now)?;
     let report = capped_report(&Report {
-        outcome: if crate::diskwait::broken(
-            "a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled",
-        ) {
-            Outcome::Failed
-        } else {
-            Outcome::Cancelled
-        },
+        outcome: Outcome::Cancelled,
         text: why.to_owned(),
         changed: Changed::default(),
         rest: Default::default(),

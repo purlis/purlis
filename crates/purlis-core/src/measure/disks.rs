@@ -273,16 +273,7 @@ impl Disks {
                 size_bytes: bytes(read.size),
                 read_at: read.at,
                 pressure: read.pressure.clone(),
-                waiting_for_disk: self
-                    .waiting
-                    .get(device)
-                    .filter(|_| {
-                        !crate::diskwait::broken(
-                            "a_waiting_task_is_in_the_model_on_the_disk_it_waits_for",
-                        )
-                    })
-                    .cloned()
-                    .unwrap_or_default(),
+                waiting_for_disk: self.waiting.get(device).cloned().unwrap_or_default(),
                 hysteresis: bytes(self.limits.on_disk(read.size).step),
                 cleared: self.cleared.get(device).map(|sum| ClearedSum {
                     folders: sum.folders,

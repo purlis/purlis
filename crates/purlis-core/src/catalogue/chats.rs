@@ -406,11 +406,7 @@ fn ended_worker(
     let outcome = record.report.as_ref().map(|r| r.outcome.word());
     // One cancelled before it started did not fail (#8208).
     let cancelled = outcome == Some(crate::dispatchrecord::Outcome::Cancelled.word());
-    let said = if (record.did_not_start
-        && (!cancelled
-            || crate::diskwait::broken("a_dispatch_cancelled_before_it_started_is_no_failure")))
-        || failed_outcome(outcome)
-    {
+    let said = if (record.did_not_start && !cancelled) || failed_outcome(outcome) {
         (Mark::Failed, "reported-failed")
     } else if outcome.is_some_and(|o| BY_THE_PERSON.contains(&o)) {
         (Mark::Ended, "ended-by-person")
