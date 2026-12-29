@@ -7,10 +7,12 @@ import { SAID } from "../calm/Shape";
 
 export type Chat = {
   id: string; project: number; name: string; who: string; ws: string; from?: string;
-  state: State; news: boolean; doing: string; open?: boolean; context: number;
+  state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
+  /** What its bell holds: worth knowing, and nothing the terminal shows. */
+  held?: string[];
 };
 export type Ask = {
-  id: string; project: number; chat: string; kind: "permission" | "delete" | "question" | "reply";
+  id: string; project: number; chat: string; kind: "permission" | "delete" | "question" | "reply" | "save";
   /** The question, which says what a yes does. */
   asks: string;
   /** The command or the file, as the machine wrote it. */
@@ -22,6 +24,7 @@ const DOING = ["Thinking", "Running npm test", "Editing basket.ts", "Reading 4 f
 
 export function chatsIn(project: number, size: Size): Chat[] {
   const states = new Map(world.statesOf(project, size).map((one) => [one.session, one]));
+  const noticed = new Map(world.noticedOf(project, size).map((one) => [one.session, one]));
   const stuck = new Set(world.noticedOf(project, size).filter((one) => one.stuck !== null).map((one) => one.session));
   return world.chatsOf(project, size).map(({ chat, workspace }): Chat => {
     const s = chat.session;
@@ -34,7 +37,13 @@ export function chatsIn(project: number, size: Size): Chat[] {
       from: chat.from?.chat == null ? undefined : idOf(project, chat.from.chat),
       state, news: state === "ended" && s % 2 === 1,
       doing: state === "working" ? DOING[s % DOING.length] : state === "ended" ? `Done ${ago}` : SAID[state][0].toUpperCase() + SAID[state].slice(1),
-      open: s % 9 === 0, context: 20 + (s * 13) % 62,
+      open: s % 9 === 0, context: 20 + (s * 13) % 62, harness: chat.harness ?? undefined,
+      held: [
+        ...(noticed.get(s)?.mode ? ["It runs in Accept edits, though Ask first is set"] : []),
+        ...(noticed.get(s)?.sign_in ?? []).map((one) => `Its sign-in to ${one.host} ended`),
+        ...(noticed.get(s)?.memory_ended ? ["Two of its programs were ended for memory"] : []),
+        ...(told.refusals ?? []),
+      ],
     };
   });
 }

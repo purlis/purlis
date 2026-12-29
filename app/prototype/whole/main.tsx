@@ -1,14 +1,16 @@
-// PROTOTYPE (#10905), throwaway: never merged. The whole window, calm, in versions A, B and C.
-// `window.html?v=a`; `versions.ts` says what each one chooses, README.md what to look at.
+// PROTOTYPE (#10905), throwaway: never merged. The whole window, calm, in versions A, B, C and D, the
+// second round. `window.html?v=d`; `versions.ts` says what each one chooses, README.md what to look at.
 import "../../src/styles.css";
 import "../calm/calm.css";
 import "./whole.css";
-import { useEffect, useState } from "react";
+import "./two.css";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { drawIn, facesLoaded, fetchFacesWith } from "../../src/theme/theme";
 import { lookOf, setCalm, themeOf, type Look as Drawn } from "../calm/themes";
 import { SCENES } from "../scenes";
-import { begin, get, set } from "./store";
+import { begin, get, second, set } from "./store";
+import { bridgeTips } from "./tips";
 import { SwitchBar } from "./SwitchBar";
 import { Shell } from "./Shell";
 import { Look } from "./ui";
@@ -22,6 +24,8 @@ fetchFacesWith(async (asset) => {
 const asked = new URLSearchParams(location.search);
 const scene = SCENES[asked.get("scene") ?? "busy"] ?? SCENES.busy;
 begin(scene.size);
+second(versionOf() === "d");
+bridgeTips();
 /** What the shooting script waits on, as it does for today's window. */
 Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
 
@@ -45,6 +49,13 @@ function App() {
       wide: { left: 0, right: 0 },
     }));
   }, [choices.column, v]);
+  // What only the second round has: the refused save among the asks, and tooltips that go at once.
+  useLayoutEffect(() => {
+    second(v === "d");
+    document.documentElement.dataset.second = String(v === "d");
+    (globalThis as { purlisTipClose?: number }).purlisTipClose = v === "d" ? 0 : undefined;
+  }, [v]);
+  useLayoutEffect(() => { document.documentElement.dataset.ground = v === "d" || choices.frame === "lifted" || choices.frame === "shared" ? "lifted" : "first"; }, [v, choices.frame]);
   const to = (key: string, value: string | null) => {
     const at = new URL(location.href);
     if (value === null) at.searchParams.delete(key);
@@ -52,7 +63,7 @@ function App() {
     history.replaceState(null, "", at);
   };
   return (
-    <Look.Provider value={{ theme: themeOf(look), choices }}>
+    <Look.Provider value={{ theme: themeOf(look), choices, two: v === "d" }}>
       <Shell />
       {asked.get("bar") !== "off" && (
         <SwitchBar

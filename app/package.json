@@ -17,6 +17,7 @@
     "check": "npm run format:check && npm run typecheck && npm run lint && vitest run --project unit",
     "test:stories": "vitest run --project \"stories *\"",
     "window": "vite --config prototype/vite.config.ts",
+    "window:built": "vite preview --config prototype/vite.config.ts",
     "rows": "vite --config prototype/vite.config.ts --open \"/rows.html\"",
     "rows:shoot": "node prototype/rows/shoot.mjs",
     "window:shoot": "node prototype/shoot.mjs",

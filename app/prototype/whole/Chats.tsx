@@ -6,7 +6,7 @@ import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
 import { Button } from "../../src/ui/button/Button";
-import { closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, wsOf, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, hibernate, openChat, say, set, split, startChat, stopChat, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
 import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
 
@@ -16,7 +16,7 @@ const ONLY = { needs: "Needs you", working: "Working" } as const;
 
 export function Chats({ groups }: { groups: Group[] }) {
   const s = useAll();
-  const { theme, choices } = useLook();
+  const { theme, choices, two } = useLook();
   const ws = wsOf(s);
   const [asked, setAsked] = useState("");
   const [only, setOnly] = useState<Only>(null);
@@ -45,14 +45,14 @@ export function Chats({ groups }: { groups: Group[] }) {
       fact: one.open ? "No sandbox" : undefined, under: (under.get(one.id) ?? []).map(made),
     });
     const roots = under.get(undefined) ?? [];
-    const finished = finishedOf(project, size).filter((one) => one.place === ws);
+    const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
     if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
     if (finished.length === 0) return roots.map(made);
     return [...roots.map(made), {
       id: "finished", name: "Finished",
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, all]);
+  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared]);
 
   // Open at first: the family of the chat in front. The rest say "3 ›".
   const family = useMemo(() => {
@@ -71,6 +71,8 @@ export function Chats({ groups }: { groups: Group[] }) {
   const turn = (id: string) => setFolds(new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]));
 
   const act = (what: string, id: string) => {
+    if (two && id === "finished") return clearFinished();
+    if (two && id.startsWith("finished/")) return say("A finished chat would open again");
     if (id === "finished") return say("Finished chats cleared from the list");
     if (chats[id] === undefined) return undefined;
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
@@ -175,6 +177,7 @@ export function Chats({ groups }: { groups: Group[] }) {
               return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
             }}
             acts={["Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
+            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished/") ? ["Open again"] : undefined : undefined}
           />
         )}
       </div>

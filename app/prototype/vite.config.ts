@@ -30,14 +30,27 @@ export default defineConfig(async (env) => {
     resolveId: (id) => (process.env.WHOLE_ONLY && id === "../src/main" ? "\0nothing" : undefined),
     load: (id) => (id === "\0nothing" ? "export {};" : undefined),
   };
+  // The second round's tooltips go at once (#10903). Read as each is drawn, so version D alone
+  // has it, and `app/src` stays as it is.
+  const tips: PluginOption = {
+    name: "prototype-tips",
+    enforce: "pre",
+    transform(code, id) {
+      if (!id.split("?")[0].endsWith("/src/ui/tooltip/Tooltip.tsx")) return undefined;
+      const now = code.replaceAll("closeDelay={TOOLTIP_CLOSE_DELAY}", "closeDelay={(globalThis as { purlisTipClose?: number }).purlisTipClose ?? TOOLTIP_CLOSE_DELAY}");
+      if (now === code) throw new Error("The tooltip's closing time is no longer where the prototype looks for it");
+      return { code: now, map: null };
+    },
+  };
   return {
     ...made,
     root,
     base: "./",
     // Its own, so a linked `node_modules` is never written to.
     cacheDir: "prototype/.vite",
-    plugins: [only, swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
-    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html?v=a" },
+    plugins: [only, tips, swaps(), ...plugins, noNotices, handedThemes(), quietAnswersPlugin()],
+    server: { port: 4788, strictPort: true, fs: { strict: false }, open: "/window.html?v=d" },
+    preview: { port: 4788, strictPort: true, open: "/window.html?v=d" },
     build: {
       outDir: "prototype/dist",
       emptyOutDir: true,

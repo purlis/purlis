@@ -1,16 +1,18 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, CircleStop, Ellipsis, Hand, House, Plus, RotateCcw } from "lucide-react";
+import { ChevronDown, CircleStop, Ellipsis, Hand, House, Plus, RotateCcw, Stethoscope } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { tintVariables } from "../../src/theme/theme";
-import { asksOf, get, projectsOf, pressView, say, set, showAsks, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
+import { asksOf, get, projectsOf, pressView, say, set, showAsks, showSave, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
 import { Palette } from "./Palette";
 import { ViewIn, viewOf, VIEWS } from "./views";
 import { Work } from "./Work";
-import { Handle, Icon, More, nine, useAll, useLook } from "./ui";
+import { ChatCards, handSays, HandTip } from "./two";
+import { Shape } from "../calm/Shape";
+import { Handle, Icon, More, nine, upTo99, useAll, useLook } from "./ui";
 
 /** Under this height a column shows one view at a time. */
 const LOW_FROM = 700;
@@ -18,10 +20,22 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
   left: ({ rail }) => (rail === "tiles" ? 201 : 240),
   right: ({ rail }) => (rail === "tiles" ? 276 : 280),
 };
+/** The second round's: narrower as the window is, down to today's own widths at 1024. */
+const firstOf = (side: Side, wide: number) => (side === "left" ? (wide < 1200 ? 154 : wide < 1400 ? 201 : 240) : wide < 1200 ? 178 : wide < 1400 ? 251 : 280);
+export function useWide() {
+  const [wide, setWide] = useState(innerWidth);
+  useEffect(() => {
+    const look = () => setWide(innerWidth);
+    addEventListener("resize", look);
+    return () => removeEventListener("resize", look);
+  }, []);
+  return wide;
+}
 
 export function Shell() {
   const s = useAll();
-  const { choices, theme } = useLook();
+  const { choices, theme, two } = useLook();
+  const wide = useWide();
   const tall = useTall();
   useKeys();
   const joined = choices.rail === "joined";
@@ -29,10 +43,10 @@ export function Shell() {
   const tint = choices.accent === "workspace" && s.project === 0
     ? tintVariables(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
-    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} style={tint as CSSProperties}>
+    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} style={tint as CSSProperties}>
       <TitleBar />
       <div className="w-body">
-        {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" /><hr /><Projects /></nav> : <><Rail /><nav className="w-bar" aria-label="Left views"><ViewIcons side="left" /></nav></>}
+        {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" />{!s.noRail && <><hr /><Projects /></>}</nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" /></nav></>}
         <SideColumn side="left" tall={tall} />
         <Work />
         <SideColumn side="right" tall={tall} />
@@ -40,6 +54,7 @@ export function Shell() {
       </div>
       <StatusBar />
       {s.palette && <Palette />}
+      {two && <ChatCards />}
     </div>
   );
 }
@@ -111,24 +126,29 @@ function TitleBar() {
       );
     was.current = waiting.length;
   }, [waiting.length, s.quiet]);
+  const { choices, two } = useLook();
   const n = waiting.length;
+  const refused = waiting.some((one) => one.kind === "save");
+  const running = Object.values(s.chats).filter((one) => one.state === "working").length;
   const elsewhere = s.asks.length - n;
   return (
-    <header className="title-bar w-title">
+    <header className="title-bar w-title" data-tips={two ? "below" : undefined}>
       <Icon aria-label={`${PROJECTS[s.project]}: overview`} icon={<House aria-hidden="true" />} onPress={() => say("The project's overview is not drawn here")} />
       <span className="w-project">{PROJECTS[s.project]}</span>
       <Workspaces />
       <span className="w-space" />
       {s.saved
         ? <span className="w-saved">Saved</span>
+        : refused ? <Button variant="ghost" size="md" tooltip="The forge refused the push. Open its ask" onPress={showSave}><span className="w-unsaved"><Shape state="failed" alone />Not saved</span></Button>
         : <Button variant="ghost" size="md" tooltip="Two files of the project are not saved yet" onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>}
       <Icon
         aria-label={s.stopped === null ? "Stop everything" : "Everything is stopped. Start again"}
         icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
+        tooltip={two && s.stopped === null ? `${running} chats run, in every project` : undefined}
       />
-      <Tooltip tip={n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
-        <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
-          <Hand aria-hidden="true" />{n > 0 && <span>{nine(n)}</span>}
+      <Tooltip tip={two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
+        <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={two ? handSays() : n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
+          <Hand aria-hidden="true" />{n > 0 && <span>{choices.count === "true" ? upTo99(n) : nine(n)}</span>}
         </button>
       </Tooltip>
     </header>
@@ -138,7 +158,7 @@ function TitleBar() {
 /** The workspaces that fit, then the rest in a menu. The one in front always shows. */
 function Workspaces() {
   const s = useAll();
-  const { theme } = useLook();
+  const { theme, two } = useLook();
   const all = workspacesOf(s);
   const front = wsOf(s);
   const box = useRef<HTMLDivElement>(null);
@@ -167,7 +187,7 @@ function Workspaces() {
   return (
     <div className="w-workspaces" ref={box} role="group" aria-label="Workspaces">
       {shown.map((one) => (
-        <button key={one} type="button" className="w-ws" aria-current={one === front || undefined} onClick={() => go(one)} title={one.length > 20 ? one : undefined}>
+        <button key={one} type="button" className="w-ws" aria-current={one === front || undefined} onClick={() => go(one)} title={one.length > 20 && !two ? one : undefined}>
           <i style={tintVariables(theme, COLOURS[WORKSPACES.indexOf(one)] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[WORKSPACES.indexOf(one)] === null || undefined} />
           <span>{one}</span>
         </button>
@@ -212,6 +232,7 @@ function Projects() {
 // ---- The sides --------------------------------------------------------------------------------
 function ViewIcons({ side }: { side: Side }) {
   const s = useAll();
+  const { two } = useLook();
   const shown = [s[side].top, s[side].low];
   const mine = VIEWS.filter((one) => one.side === side);
   const more = mine.filter((one) => one.more);
@@ -221,7 +242,7 @@ function ViewIcons({ side }: { side: Side }) {
         <span key={one.id} className="w-view-icon" data-on={shown.includes(one.id) || undefined}>
           <Icon aria-label={one.name} aria-pressed={shown.includes(one.id)} icon={one.icon} onPress={() => pressView(side, one.id)} />
           {/* Went wrong, and out of sight: a save the forge refused. */}
-          {one.id === "notices" && s.size.noise && !s.saved && !shown.includes("notices") && <b className="w-dot" />}
+          {one.id === "notices" && s.size.noise && !s.saved && !two && !shown.includes("notices") && <b className="w-dot" />}
         </span>
       ))}
       {more.length > 0 && (
@@ -234,14 +255,15 @@ function ViewIcons({ side }: { side: Side }) {
 }
 function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
   const s = useAll();
-  const { choices } = useLook();
+  const { choices, two } = useLook();
+  const window_ = useWide();
   const { top, low } = s[side];
   if (top === null && low === null) return null;
-  const first = FIRST[side](choices);
+  const first = two ? firstOf(side, window_) : FIRST[side](choices);
   const wide = s.wide[side] || first;
   const both = tall && top !== null && low !== null;
   const only = top ?? low!;
-  const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(480, Math.max(180, (now.wide[side] || first) + (side === "left" ? by : -by))) } }));
+  const resize = (by: number) => set((now) => ({ wide: { ...now.wide, [side]: Math.min(480, Math.max(two ? 150 : 180, (now.wide[side] || first) + (side === "left" ? by : -by))) } }));
   return (
     <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} style={{ inlineSize: wide }}>
       <ViewIn key={only} side={side} id={only} low={false} />
@@ -259,6 +281,20 @@ function SideColumn({ side, tall }: { side: Side; tall: boolean }) {
 function StatusBar() {
   const s = useAll();
   const running = Object.values(s.chats).filter((one) => one.project === s.project && one.ws === wsOf(s) && one.state === "working").length;
+  const { two } = useLook();
+  if (two) {
+    const all = Object.values(s.chats).filter((one) => one.project === s.project && one.state === "working").length;
+    const shown = s.right.top === "notices" || s.right.low === "notices";
+    return (
+      <footer className="w-status" aria-label="Status">
+        <span>{s.stopped !== null ? "Everything is stopped" : all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `${running} running in ${wsOf(s)}, ${all} in all of ${PROJECTS[s.project]}`}</span>
+        <span className="w-space" />
+        {/* Doctor has a place only while it found something. */}
+        {s.size.noise && <button type="button" className="w-doctor" onClick={() => say("Doctor would open in a tab. Not drawn here.")}><Stethoscope aria-hidden="true" />Doctor found 1 blocker</button>}
+        <button type="button" aria-pressed={shown} onClick={() => pressView("right", "notices")}>Notices</button>
+      </footer>
+    );
+  }
   return (
     <footer className="w-status" aria-label="Status">
       <span>{s.stopped !== null ? "Everything is stopped" : running === 0 ? "No chat is running" : running === 1 ? "1 chat running" : `${running} chats running`}</span>

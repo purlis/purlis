@@ -1,32 +1,46 @@
 // PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, Columns2, Plus, Rows2, ShieldOff, Square, X } from "lucide-react";
+import { ChevronDown, Columns2, Pin, Plus, Rows2, ShieldOff, Square, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { SAID } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  closePane, closeTab, focusPane, frontOf, hibernate, openChat, say, set, setShare, showTab, split, startChat, stopChat, tabOf,
-  tabsOf, typeInto, wsOf, type Pane, type Tab,
+  closePane, closeTab, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, startChat, stopChat, tabOf,
+  tabsOf, typeInto, wsOf, type Tab,
 } from "./store";
 import { AskCard } from "./views";
+import { lay, leastOf, type Laid } from "./fold";
+import { FoldRail, Held, HeldLines, StopShape } from "./two";
+import { useWide } from "./Shell";
 import { Handle, Icon, More, useAll, useLook } from "./ui";
 
 export function Work() {
   const s = useAll();
-  const { choices } = useLook();
+  const { choices, two } = useLook();
+  const wide = useWide();
+  const box = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const look = () => setRoom({ width: box.current!.clientWidth, height: box.current!.clientHeight });
+    look();
+    const seen = new ResizeObserver(look);
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, []);
   const tab = tabOf(s);
   const single = tab?.tree.kind === "chat";
-  const inBar = choices.buttons === "bar" || (choices.says === "tab" && single);
+  const inHead = choices.buttons === "head";
+  const inBar = !inHead && (choices.buttons === "bar" || (choices.says === "tab" && single));
   return (
     <main className="w-work" aria-label="Editor">
-      <header className="bar w-tabs">
+      <header className="bar w-tabs" data-tips={two ? "below" : undefined}>
         <Tabs />
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
-      <div className="w-panes" data-single={single || undefined}>
-        {tab ? <Tree node={tab.tree} tab={tab} inBar={inBar} /> : (
+      <div className="w-panes" ref={box} data-single={single || undefined}>
+        {tab ? <Tree node={lay(tab.tree, tab.focus, room, two && room.width > 0 ? leastOf(wide < 1200 ? 60 : 40) : null)} tab={tab} inBar={inBar} /> : (
           <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
         )}
       </div>
@@ -36,8 +50,8 @@ export function Work() {
 
 function Tabs() {
   const s = useAll();
-  const { theme } = useLook();
-  const all = tabsOf(s);
+  const { theme, two } = useLook();
+  const all = two ? pinnedFirst(tabsOf(s)) : tabsOf(s);
   const front = tabOf(s);
   const box = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(3);
@@ -69,11 +83,11 @@ function Tabs() {
           const on = tab.id === front?.id;
           return (
             <span className="w-tab" role="presentation" key={tab.id} data-on={on || undefined}>
-              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${chat.name}, ${SAID[chat.state]}`}>
+              <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} data-card={two ? tab.focus : undefined} aria-label={`${chat.name}, ${SAID[chat.state]}${two && tab.pinned ? ", pinned" : ""}`}>
                 <Mark who={chat.who} state={chat.state} theme={theme} /><span>{chat.name}</span>
               </button>
               {/* For the pointer: a tablist holds tabs only, and Delete closes the tab from the keyboard. */}
-              <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>
+              {two && tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
             </span>
           );
         })}
@@ -86,14 +100,19 @@ function Tabs() {
   );
 }
 
-function Tree({ node, tab, inBar }: { node: Pane; tab: Tab; inBar: boolean }) {
-  if (node.kind === "chat") return <PaneBox id={node.id} tab={tab} inBar={inBar} />;
+function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean }) {
+  if (laid.kind === "fold") {
+    const rail = <FoldRail laid={laid} />;
+    return <div className="w-folds" data-as={laid.as}>{laid.first && rail}<Tree node={laid.kept} tab={tab} inBar={inBar} />{!laid.first && rail}</div>;
+  }
+  if (laid.kind === "chat") return <PaneBox id={laid.id} tab={tab} inBar={inBar} />;
+  const { node } = laid;
   const whole = (box: DOMRect) => (node.dir === "row" ? box.width : box.height);
   return (
-    <div className="w-split" data-dir={node.dir} style={{ "--share": node.share } as CSSProperties}>
-      <div className="w-part"><Tree node={node.a} tab={tab} inBar={inBar} /></div>
-      <Handle label="Between two panes" dir={node.dir} at="panes" now={node.share * 100} onMove={(by, box) => setShare(node, node.share + by / whole(box))} onReset={() => setShare(node, 0.5)} />
-      <div className="w-part"><Tree node={node.b} tab={tab} inBar={inBar} /></div>
+    <div className="w-split" data-dir={node.dir} style={{ "--share": laid.share } as CSSProperties}>
+      <div className="w-part"><Tree node={laid.a} tab={tab} inBar={inBar} /></div>
+      <Handle label="Between two panes" dir={node.dir} at="panes" now={laid.share * 100} onMove={(by, box) => setShare(node, laid.share + by / whole(box))} onReset={() => setShare(node, 0.5)} />
+      <div className="w-part"><Tree node={laid.b} tab={tab} inBar={inBar} /></div>
     </div>
   );
 }
@@ -103,9 +122,13 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
   const s = useAll();
   const chat = s.chats[id];
   const tab = always ? undefined : false;
+  const { choices, two } = useLook();
+  const pin = tabOf(s);
   return (
     <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
-      {chat.state === "working" && <Icon aria-label="Stop" tooltip={chat.name} excludeFromTabOrder={tab === false} icon={<Square aria-hidden="true" />} onPress={() => stopChat(id)} />}
+      {chat.state === "working"
+        ? <Icon aria-label="Stop" tooltip={two ? "This chat only" : chat.name} excludeFromTabOrder={tab === false} icon={two ? <StopShape /> : <Square aria-hidden="true" />} onPress={() => stopChat(id)} />
+        : choices.buttons === "head" && <span className="w-slot" />}
       <Icon aria-label="Split to the right" excludeFromTabOrder={tab === false} icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
       <Icon aria-label="Split below" excludeFromTabOrder={tab === false} icon={<Rows2 aria-hidden="true" />} onPress={() => split(id, "column")} />
       <More
@@ -113,7 +136,7 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
         groups={[
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: [{ id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
-          { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }] },
+          { rows: [{ id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
         ]}
       />
       <Icon aria-label="Close the pane" excludeFromTabOrder={tab === false} icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />
@@ -123,7 +146,9 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
 
 function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const s = useAll();
-  const { theme, choices } = useLook();
+  const { theme, choices, two } = useLook();
+  const inHead = choices.buttons === "head";
+  const [holding, setHolding] = useState(false);
   const chat = s.chats[id];
   const front = frontOf(s) === id;
   const single = tab.tree.kind === "chat";
@@ -135,10 +160,19 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const result = front ? s.result : null;
   return (
     <section
-      className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined}
+      className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-single={single || undefined} data-told={(two && (chat.held?.length ?? 0) > 0 && !s.heard.includes(id)) || undefined}
       onPointerDownCapture={() => focusPane(id)} onFocusCapture={() => focusPane(id)}
     >
-      {!(choices.says === "tab" && single) && (
+      {inHead ? (
+        <header className="w-pane-head" data-tips="below">
+          {/* One pane: its tab says who it is, so the head says what it does. */}
+          {choices.says === "tab" && single
+            ? <span className="w-pane-words w-now">{chat.doing}</span>
+            : <><Mark who={chat.who} state={chat.state} theme={theme} /><span className="w-pane-words"><span className="w-pane-name" data-card={two ? id : undefined}>{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span></>}
+          {two && front && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
+          <PaneButtons id={id} always={front} />
+        </header>
+      ) : !(choices.says === "tab" && single) && (
         <header className="w-pane-head">
           <Mark who={chat.who} state={chat.state} theme={theme} />
           <span className="w-pane-words"><span className="w-pane-name">{chat.name}</span>{choices.says === "doing" && <span className="w-doing">{chat.doing}</span>}</span>
@@ -147,7 +181,8 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
         </header>
       )}
       <Terminal id={id} front={front} />
-      {peek && (
+      {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
+      {peek && !(holding && front) && (
         <div ref={floating} className="w-peek" data-open={answering || undefined} role="group" aria-label="Asked in this chat" onKeyDown={(event) => { if (event.key === "Escape") { setAnswering(false); set({ peeked: [...s.peeked, ask.id] }); } }}>
           {answering ? <AskCard ask={ask} /> : <><Shape state="needs" alone /><span>{ask.asks}</span><Button size="sm" onPress={() => setAnswering(true)}>Answer</Button></>}
           {!answering && <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => set({ peeked: [...s.peeked, ask.id] })} />}
