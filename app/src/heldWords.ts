@@ -53,7 +53,7 @@ export function heldSaid(one: SecretAt, stuck: boolean, settled: number): string
     case "outside":
       return `Held back: ${one.path} leads outside the project, through a linked folder. purlis does not read files outside the project, so it cannot check this one. Move the file into the project, or remove the link.`;
     case "unreadable":
-      return `Held back: ${one.path} held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it.`;
+      return `Held back: ${one.path} held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it. If it belongs here as it is, commit it yourself in a terminal.`;
     default:
       return `Held back: ${one.path}, because ${one.why}.`;
   }

@@ -678,6 +678,7 @@ pub fn standing(root: &Path) -> Standing {
         )
     ) && misconfigured.is_none()
         && origin_https(root).is_some();
+    let remembered = heldbefore::Before::of(root);
     // A status that failed says nothing of what is unsaved: it is a block, never a clean tree.
     let (unsaved, unread) = match status_of(root) {
         Ok(unsaved) => (unsaved, None),
@@ -697,7 +698,7 @@ pub fn standing(root: &Path) -> Standing {
     // Every changed file was asked, so what is remembered is exactly what is held now. A status that
     // failed names no file, and says nothing of any.
     if reads {
-        heldbefore::looked(root, &changed, &holding.files, true);
+        heldbefore::looked(root, &remembered, &changed, &holding.files, true);
     }
     if !holding.files.is_empty() {
         changed.retain(|path| !holding.leaves_out(path));
@@ -2089,6 +2090,7 @@ fn would_write_over(run: &git::Run) -> bool {
         && [
             "not uptodate. Cannot merge",
             "would be overwritten",
+            "would be removed by merge",
             "would lose untracked files",
         ]
         .iter()
@@ -2738,7 +2740,8 @@ const WHOLE_TREE_FLAGS: [&str; 5] = ["-A", "--all", "--no-ignore-removal", "-u",
 /// and the lockfile of the skills installed there (ADR 0100 §2, #2773), whatever the plane's
 /// `.gitignore` says, since `skills.local/` is this machine's own and a plane whose `.gitignore`
 /// lost its line would otherwise commit it to the team; a Try it's throwaway pieces (#2772),
-/// which last as long as their chats; and a resolve folder ([`resolvefolder`]).
+/// which last as long as their chats; a resolve folder ([`resolvefolder`]); and the list of the
+/// files held back.
 pub fn never_staged() -> Vec<String> {
     purlis_skills::local_globs()
         .iter()
@@ -2747,13 +2750,11 @@ pub fn never_staged() -> Vec<String> {
             ":(exclude,literal)skills.local.lock".to_owned(),
             ":(exclude,glob)workspaces/.throwaway/**".to_owned(),
         ])
-        // A resolve folder, under each spelling of the state folder, where `.gitignore` does not
-        // already keep it out (#5824 F7).
-        .chain(
-            crate::names::STATE_DIR
-                .spellings()
-                .map(|state| format!(":(exclude,literal){state}/resolve")),
-        )
+        // A resolve folder (#5824 F7) and the list of files held back, under each spelling of the
+        // state folder, where `.gitignore` does not already keep them out.
+        .chain(crate::names::STATE_DIR.spellings().flat_map(|state| {
+            ["resolve", heldbefore::FILE].map(|kept| format!(":(exclude,literal){state}/{kept}"))
+        }))
         .collect()
 }
 
@@ -3042,18 +3043,15 @@ fn in_an_artifact(path: &str) -> bool {
 ///
 /// Text in UTF-16 is read as the text it is, **and as written too**: a byte-order mark in front of
 /// other text, or text of two kinds in one file, hides nothing. What still holds a NUL once it is
-/// read so is no text (UTF-32, or a binary whose first bytes are a mark's): a binary like any other.
+/// read so may be no text at all (UTF-32, or a binary whose first bytes are a mark's), and is called
+/// `binary` only where nothing was found in it.
 fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
     let whole = memory_or_ref(path) || in_an_artifact(path);
     if !whole && bytes.len() > SCAN_LIMIT {
         return Err("over 10 MiB");
     }
     let wide = utf16(bytes);
-    let binary = match &wide {
-        Some(text) => text.contains('\0'),
-        None => bytes.iter().take(BINARY_PROBE).any(|b| *b == 0),
-    };
-    if !whole && binary {
+    if !whole && wide.is_none() && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
         return Err("binary");
     }
     let as_written = secrets_in(path, &String::from_utf8_lossy(bytes));
@@ -3061,6 +3059,9 @@ fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
         return Ok(as_written);
     };
     let decoded = secrets_in(path, &wide);
+    if !whole && wide.contains('\0') && as_written.is_empty() && decoded.is_empty() {
+        return Err("binary");
+    }
     let more = as_written
         .iter()
         .filter(|one| !decoded.iter().any(|d| d.fingerprint == one.fingerprint));
@@ -3105,8 +3106,39 @@ fn utf16(bytes: &[u8]) -> Option<String> {
 struct OnDiskRead {
     /// What it holds that looks like a credential, before the allowlist is asked.
     found: Sightings,
-    /// Whether it is a file whose text the guard does not read ([`found_in`]).
+    /// Whether it is a file whose text the guard does not read ([`found_in`]), or could not.
     unread: bool,
+}
+
+impl OnDiskRead {
+    fn unread() -> Self {
+        Self {
+            unread: true,
+            ..Self::default()
+        }
+    }
+
+    /// What a read that failed with `why` says: nothing of a file that is not there, and of any
+    /// other that it was not read, never that it is clean.
+    fn failed(why: &std::io::Error) -> Self {
+        if says_nothing_is_there(why) {
+            Self::default()
+        } else {
+            Self::unread()
+        }
+    }
+}
+
+/// Whether nothing is at `file`. A look that failed any other way does not say so.
+fn nothing_at(file: &Path) -> bool {
+    std::fs::symlink_metadata(file).is_err_and(|why| says_nothing_is_there(&why))
+}
+
+fn says_nothing_is_there(why: &std::io::Error) -> bool {
+    matches!(
+        why.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
 }
 
 /// What the working-tree file at `path` holds that looks like a credential, every one of them,
@@ -3116,44 +3148,39 @@ struct OnDiskRead {
 fn read_on_disk(root: &Path, path: &str) -> OnDiskRead {
     let file = root.join(path);
     if !memory_or_ref(path) {
-        let Ok(meta) = std::fs::symlink_metadata(&file) else {
-            return OnDiskRead::default();
+        let meta = match std::fs::symlink_metadata(&file) {
+            Ok(meta) => meta,
+            Err(why) => return OnDiskRead::failed(&why),
         };
         // What is committed for a link is the path it holds.
         if meta.file_type().is_symlink() {
-            return OnDiskRead {
-                found: std::fs::read_link(&file)
-                    .map(|to| secrets_in(path, &to.to_string_lossy()))
-                    .unwrap_or_default(),
-                unread: false,
+            return match std::fs::read_link(&file) {
+                Ok(to) => OnDiskRead {
+                    found: secrets_in(path, &to.to_string_lossy()),
+                    unread: false,
+                },
+                Err(why) => OnDiskRead::failed(&why),
             };
         }
         if !meta.is_file() {
             return OnDiskRead::default();
         }
         if !in_an_artifact(path) && usize::try_from(meta.len()).is_ok_and(|len| len > SCAN_LIMIT) {
-            return OnDiskRead {
-                unread: true,
-                ..OnDiskRead::default()
-            };
+            return OnDiskRead::unread();
         }
     }
     remembered(&file, || {
         #[cfg(test)]
         tests::reads(&file);
-        let Ok(bytes) = std::fs::read(&file) else {
-            return OnDiskRead::default();
-        };
-        match found_in(path, &bytes) {
+        // The next look may read it, so a failure is no answer to keep.
+        let bytes = std::fs::read(&file).map_err(|why| OnDiskRead::failed(&why))?;
+        Ok(match found_in(path, &bytes) {
             Ok(found) => OnDiskRead {
                 found,
                 unread: false,
             },
-            Err(_) => OnDiskRead {
-                unread: true,
-                ..OnDiskRead::default()
-            },
-        }
+            Err(_) => OnDiskRead::unread(),
+        })
     })
 }
 
@@ -3291,13 +3318,13 @@ const SETTLED: Duration = Duration::from_secs(3);
 ///
 /// **What is remembered is what the file holds, never whether it blocks**: the allowlist is
 /// asked of it each time ([`not_allowed`]), so an entry committed or taken away changes the
-/// standing with no file touched.
-fn remembered(file: &Path, ask: impl FnOnce() -> OnDiskRead) -> OnDiskRead {
+/// standing with no file touched. An answer given as `Err` is never remembered.
+fn remembered(file: &Path, ask: impl FnOnce() -> Result<OnDiskRead, OnDiskRead>) -> OnDiskRead {
     use std::sync::{Mutex, OnceLock};
     static ANSWERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, (Stamp, OnDiskRead)>>> =
         OnceLock::new();
     let Some(before) = Stamp::of(file) else {
-        return ask();
+        return ask().unwrap_or_else(|failed| failed);
     };
     let answers = ANSWERS.get_or_init(Mutex::default);
     let known = answers
@@ -3309,7 +3336,10 @@ fn remembered(file: &Path, ask: impl FnOnce() -> OnDiskRead) -> OnDiskRead {
     if let Some(answer) = known {
         return answer;
     }
-    let answer = ask();
+    let answer = match ask() {
+        Ok(answer) => answer,
+        Err(failed) => return failed,
+    };
     // Remembered only for a file that has settled and did not change while it was read.
     if before.settled() && Stamp::of(file) == Some(before) {
         let mut answers = answers
@@ -3384,7 +3414,7 @@ fn staged_names(root: &Path) -> Result<Vec<String>, String> {
 const LISTING_STAGED: &str = "listing what is staged failed";
 
 /// Says each file a save holds back: its path, and the line and kind of each value, never one.
-fn say_held(held: &[HeldFile], say: Sink) {
+pub(crate) fn say_held(held: &[HeldFile], say: Sink) {
     say(Say::Warn(
         format!(
             "Held back, so not saved: {}, left on disk as {}:",
@@ -3428,7 +3458,7 @@ fn say_held(held: &[HeldFile], say: Sink) {
 
 /// Says what a save took out of the index that is not what is on disk, so nothing a person staged
 /// goes without a word.
-fn say_unstaged(root: &Path, unstaged: &ondisk::Unstaged, say: Sink) {
+pub(crate) fn say_unstaged(root: &Path, unstaged: &ondisk::Unstaged, say: Sink) {
     for path in &unstaged.other_than_disk {
         say(Say::Info(
             format!(
@@ -3655,8 +3685,8 @@ impl<'a> Staging<'a> {
 }
 
 /// Whether `path` (plane-relative) is inside what a save never stages ([`never_staged`]): a
-/// level's `skills.local/` by the one level rule, the installed skills' local lockfile, or a
-/// throwaway piece.
+/// level's `skills.local/` by the one level rule, the installed skills' local lockfile, a
+/// throwaway piece, a resolve folder or the list of the files held back.
 fn kept_out(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     purlis_skills::in_local_level(path)
@@ -3666,7 +3696,8 @@ fn kept_out(path: &str) -> bool {
         )
         || matches!(
             parts.as_slice(),
-            [state, "resolve", ..] if crate::names::STATE_DIR.spellings().any(|s| s == *state)
+            [state, "resolve", ..] | [state, heldbefore::FILE]
+                if crate::names::STATE_DIR.spellings().any(|s| s == *state)
         )
 }
 
@@ -4288,6 +4319,7 @@ fn commit_push(
 
     // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
     // no ending of this save leaves a held file staged, or its text in the object store.
+    let remembered = heldbefore::Before::of(root);
     let earlier = match staged_names(root) {
         Ok(listed) => listed,
         Err(said) => return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say),
@@ -4306,7 +4338,7 @@ fn commit_push(
     let mut asked = paths.clone();
     asked.extend(earlier.iter().filter(|path| !paths.contains(path)).cloned());
     let mut holding = blockedby::holding(root, &asked);
-    heldbefore::looked(root, &asked, &holding.files, false);
+    heldbefore::looked(root, &remembered, &asked, &holding.files, false);
     let mut unstage: Vec<&str> = earlier
         .iter()
         .map(String::as_str)
@@ -4497,11 +4529,11 @@ fn commit_push(
                 "--diff-filter=D",
             ],
         );
-        let taken_out = removed.or_else(|said| {
+        let taken_out = removed.map_err(|said| {
             // Refused below, and still with none of them left staged.
             let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
             let _ = ondisk::hold_back(root, &paths);
-            Err(said)
+            said
         });
         let taken_out = taken_out.and_then(|removed| {
             movedfrom::name_before(root, &mut late, &removed.iter().collect::<Vec<_>>());
@@ -4753,6 +4785,7 @@ fn guarded(
     }
     // Read once, and only for a save that found something.
     let allowlist = std::cell::OnceCell::new();
+    let held_before = std::cell::OnceCell::new();
     for (path, blob) in to_read.iter().zip(staged_blobs(root, &to_read)) {
         // A row purlis could not read what is staged for is not one it commits unexamined.
         //
@@ -4766,6 +4799,15 @@ fn guarded(
         };
         let found = match found_in(path, &blob) {
             Ok(found) => found,
+            // Held for a value before, and still held: see [`blockedby::holding`].
+            Err(_)
+                if held_before
+                    .get_or_init(|| heldbefore::Before::of(root))
+                    .has(path) =>
+            {
+                flagged.push(HeldFile::whole(path, HeldFor::Unreadable));
+                continue;
+            }
             Err(why) => {
                 skipped.push(((*path).clone(), why));
                 continue;
@@ -5019,6 +5061,7 @@ pub use prsave::{MergedAsItStands, settled_at, stamp_is_unusable};
 pub use update::{Left, Moved, TO_RESOLVE, Updated, update, update_for_a_chat};
 
 pub use blockedby::{Finding, HeldFile, HeldFor, file_of as blocked_file, short_name};
+pub(crate) use heldbefore::workspace_renamed;
 
 #[cfg(test)]
 mod tests;

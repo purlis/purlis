@@ -42,10 +42,10 @@ type Answers = HashMap<PathBuf, (Asked, Vec<Option<String>>)>;
 
 /// Names, in each of `files`, the one of `gone` it was before. In this order:
 ///
-/// 1. The same file of a workspace whose folder is gone, for one in a workspace folder: a rename
-///    of the workspace.
-/// 2. A removed file of the same text: by git's own measure of a rename (half of the longer one),
-///    or wholly inside the new one, one of the same file name asked first.
+/// 1. A removed file of the same text: by git's own measure of a rename (half of the longer one),
+///    or wholly inside the new one. One of the same file name goes first, then the most alike.
+/// 2. The same file of a workspace whose folder is gone, for one in a workspace folder: a rename
+///    of the workspace. Only where one such workspace had it.
 /// 3. The only removed file of the same file name, where no other held file has that name.
 ///
 /// A file `HEAD` has under its name already was moved there only where it is no longer like that
@@ -108,16 +108,16 @@ fn answered(root: &Path, asked: &Asked) -> Option<Vec<Option<String>>> {
 }
 
 /// Each of `paths` as `HEAD` has it, and git's rows as it printed them. `None` where git could not
-/// say.
+/// say. Each path is itself and no pattern.
 fn committed<'p>(
     root: &Path,
     paths: impl Iterator<Item = &'p str>,
 ) -> Option<(BTreeMap<String, Committed>, String)> {
-    let paths: Vec<&str> = paths.collect();
+    let paths: Vec<String> = paths.map(super::literally).collect();
     let (mut out, mut rows) = (BTreeMap::new(), String::new());
     for part in paths.chunks(PATHS_AT_ONCE) {
         let mut args = vec!["ls-tree", "-l", "-z", "--full-tree", "HEAD", "--"];
-        args.extend(part);
+        args.extend(part.iter().map(String::as_str));
         let run = git::run(root, &args, git::READ).ok().filter(git::Run::ok)?;
         for row in run.out.split('\0') {
             let Some((meta, path)) = row.split_once('\t') else {
@@ -148,22 +148,7 @@ fn pair(
     let mut taken: HashSet<&str> = HashSet::new();
     let own = |path: &str| committed.get(path);
 
-    for (path, was) in paths.iter().zip(&mut found) {
-        if own(path).is_none()
-            && let Some(old) = gone
-                .iter()
-                .find(|old| !taken.contains(**old) && same_in_a_gone_workspace(root, path, old))
-        {
-            taken.insert(old);
-            *was = Some((*old).to_owned());
-        }
-    }
-
-    let texts: Vec<Option<Vec<u8>>> = paths
-        .iter()
-        .zip(&found)
-        .map(|(path, was)| was.is_none().then(|| on_disk(root, path)).flatten())
-        .collect();
+    let texts: Vec<Option<Vec<u8>>> = paths.iter().map(|path| on_disk(root, path)).collect();
     let likely: Vec<Vec<&str>> = paths
         .iter()
         .zip(&texts)
@@ -199,18 +184,40 @@ fn pair(
     let then = |path: &str| old_texts.get(committed.get(path)?.object.as_str());
 
     for (at, path) in paths.iter().enumerate() {
-        if found[at].is_some() {
-            continue;
-        }
         let Some(now) = &texts[at] else {
             continue;
         };
-        if then(path).is_some_and(|own| one_file(now, own)) {
+        if then(path).is_some_and(|own| likeness(now, own).is_some()) {
             continue;
         }
-        if let Some(old) = likely[at].iter().find(|old| {
-            !taken.contains(**old) && then(old).is_some_and(|before| one_file(now, before))
-        }) {
+        let mut best: Option<((bool, usize), &str)> = None;
+        for old in likely[at]
+            .iter()
+            .copied()
+            .filter(|old| !taken.contains(old))
+        {
+            if let Some(alike) = then(old).and_then(|before| likeness(now, before)) {
+                let score = (base(old) == base(path), alike);
+                // The first of two as good: the likeliest are asked first.
+                if best.is_none_or(|(most, _)| score > most) {
+                    best = Some((score, old));
+                }
+            }
+        }
+        if let Some((_, old)) = best {
+            taken.insert(old);
+            found[at] = Some(old.to_owned());
+        }
+    }
+
+    for (at, path) in paths.iter().enumerate() {
+        if found[at].is_some() || own(path).is_some() {
+            continue;
+        }
+        let mut left = gone
+            .iter()
+            .filter(|old| !taken.contains(**old) && same_in_a_gone_workspace(root, path, old));
+        if let (Some(old), None) = (left.next(), left.next()) {
             taken.insert(old);
             found[at] = Some((*old).to_owned());
         }
@@ -252,9 +259,7 @@ fn same_in_a_gone_workspace(root: &Path, path: &str, old: &str) -> bool {
     let (Some((name, rest)), Some((before, old_rest))) = (parts(path), parts(old)) else {
         return false;
     };
-    rest == old_rest
-        && name != before
-        && std::fs::symlink_metadata(root.join("workspaces").join(before)).is_err()
+    rest == old_rest && name != before && super::nothing_at(&root.join("workspaces").join(before))
 }
 
 /// What the regular file at `path` holds, or `None` where it is none, or longer than any text
@@ -269,15 +274,19 @@ fn on_disk(root: &Path, path: &str) -> Option<Vec<u8>> {
     std::fs::read(&file).ok()
 }
 
-/// Whether [`one_file`] can hold of two texts of these lengths, `old` the committed one.
+/// Whether [`likeness`] can hold of two texts of these lengths, `old` the committed one.
 fn could_be_one(old: u64, now: u64) -> bool {
     // A text wholly inside another may lose the blanks at its ends.
     old <= now.saturating_add(64) || now.saturating_mul(2) >= old
 }
 
-/// Whether `now` is the file whose committed text is `old`, by what the two hold.
-fn one_file(now: &[u8], old: &[u8]) -> bool {
-    alike(now, old) || inside(now, old)
+/// How alike `now` and the committed text `old` are, in thousandths of the longer one, where that
+/// says they are one file. `None` where it does not.
+fn likeness(now: &[u8], old: &[u8]) -> Option<usize> {
+    let longer = now.len().max(old.len()).max(1);
+    let common = in_common(now, old);
+    let one = (common > 0 && common * 2 >= longer) || inside(now, old);
+    one.then(|| common * 1000 / longer)
 }
 
 /// Whether all of `old` but the blanks at its ends is in `now`.
@@ -289,8 +298,8 @@ fn inside(now: &[u8], old: &[u8]) -> bool {
     old.len() >= TELLING && now.contains(old)
 }
 
-/// Whether at least half of the longer of two texts is lines the other has too.
-fn alike(one: &[u8], other: &[u8]) -> bool {
+/// How many bytes of two texts are lines both have.
+fn in_common(one: &[u8], other: &[u8]) -> usize {
     let mut lines: HashMap<&[u8], usize> = HashMap::new();
     for line in one.split_inclusive(|byte| *byte == b'\n') {
         *lines.entry(line).or_default() += 1;
@@ -302,7 +311,7 @@ fn alike(one: &[u8], other: &[u8]) -> bool {
             common += line.len();
         }
     }
-    common > 0 && common * 2 >= one.len().max(other.len())
+    common
 }
 
 /// The text of each object of `wanted`, read in one call; one git could not give is left out.
@@ -360,11 +369,14 @@ mod tests {
     fn a_short_note_is_known_by_being_wholly_inside_the_longer_one() {
         let note = b"# Deploy\n\nask the release chat\n";
         let longer = [note.as_slice(), &b"another line of words\n".repeat(20)].concat();
-        assert!(!alike(&longer, note), "the premise: under half of it");
-        assert!(one_file(&longer, note));
+        assert!(
+            in_common(&longer, note) * 2 < longer.len(),
+            "the premise: under half of it"
+        );
+        assert!(likeness(&longer, note).is_some());
         assert!(could_be_one(note.len() as u64, longer.len() as u64));
         // A heading alone is in too many files to say so.
-        assert!(!one_file(&longer, b"# Deploy\n"));
-        assert!(!one_file(note, b"something else altogether\n"));
+        assert_eq!(likeness(&longer, b"# Deploy\n"), None);
+        assert_eq!(likeness(note, b"something else altogether\n"), None);
     }
 }

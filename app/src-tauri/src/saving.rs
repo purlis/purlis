@@ -949,7 +949,7 @@ pub struct RepoSaving {
     pub stage: String,
     /// The branch the clone is on; `null` on none.
     pub branch: Option<String>,
-    /// Files a save would take.
+    /// Files changed in it. A save takes all but the scan's allowlist.
     pub changed: u32,
     /// Commits the remote's copy of the branch lacks; `null` for a branch never pushed.
     pub ahead: Option<u32>,

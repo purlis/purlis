@@ -925,6 +925,99 @@ fn a_file_staged_again_while_continue_works_is_asked_as_it_is_committed() {
     root_is_as_it_was(&two, &before);
 }
 
+/// A file of the tree that git cannot give is not one Continue commits unread.
+#[test]
+fn a_settled_file_that_cannot_be_read_back_from_git_is_refused_and_nothing_moves() {
+    use crate::planegit::tests::{BEFORE_THE_TREE_IS_READ, doing_at};
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+
+    let refused = doing_at(
+        &BEFORE_THE_TREE_IS_READ,
+        |folder| {
+            let object = run(folder, &["hash-object", "shared.md"]);
+            let git_dir = run(
+                folder,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            );
+            let (dir, name) = object.trim().split_at(2);
+            let objects = Path::new(git_dir.trim()).join("objects");
+            std::fs::remove_file(objects.join(dir).join(name)).unwrap();
+        },
+        || carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+    );
+
+    let Settled::Refused(why) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        why.contains("could not read what is settled for `shared.md`"),
+        "{why}"
+    );
+    root_is_as_it_was(&two, &before);
+}
+
+/// The text a tree has under a name git could take for a pattern is that file's.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_name_reads_as_a_pattern_is_read_from_the_tree() {
+    let two = Two::new(&[("a.md", "the plain one\n")]);
+    let names = [":a.md", ":!a.md", ":(x)a.md"];
+    for name in names {
+        write(&two.mine, name, name);
+    }
+    commit(&two.mine, "names");
+    for name in names {
+        assert_eq!(
+            blob_in(&two.mine, "HEAD", name),
+            Ok(Some(name.as_bytes().to_vec())),
+            "{name}"
+        );
+    }
+}
+
+/// An index purlis writes again is not refused for a line this machine's own commit has: nobody
+/// could take it out in the folder.
+#[test]
+fn a_memory_index_written_again_is_not_refused_for_a_line_already_committed_here() {
+    let store = "personas/_shared/memory";
+    let (index, x, y) = (
+        format!("{store}/MEMORY.md"),
+        format!("{store}/x.md"),
+        format!("{store}/y.md"),
+    );
+    let two = Two::new(&[(&index, "# Memory\n\n- [Y](y.md)\n"), (&y, "seed\n")]);
+    let line = "- [X](x.md): the login is password: hunter2is\n";
+    let found = crate::planegit::found_in(&index, line.as_bytes()).unwrap();
+    assert!(!found.is_empty(), "the premise: the scan stops at it");
+    write(&two.mine, &x, "a fact\n");
+    write(&two.mine, &y, "mine\n");
+    write(
+        &two.mine,
+        &index,
+        &format!("# Memory\n\n- [Y again](y.md)\n{line}"),
+    );
+    commit(&two.mine, "mine");
+    std::fs::remove_file(two.theirs.join(&y)).unwrap();
+    write(&two.theirs, &index, "# Memory\n\n");
+    two.land_theirs("theirs");
+    cut(&two.mine, "release").unwrap();
+    let folder = folder(&two.mine);
+    assert_eq!(conflicts(&two.mine).unwrap().by_hand, vec![y.clone()]);
+    let as_cut = read(&folder, &index);
+    assert!(as_cut.contains("y.md"), "the premise: {as_cut}");
+    run(&folder, &["rm", "-q", "-f", "--", &y]);
+
+    let settled = carry_on(&two.mine, &[], &[], &mut said);
+
+    assert_eq!(settled, Settled::Replayed);
+    let written = read(&two.mine, &index);
+    assert!(written.contains(line), "{written}");
+    assert!(!written.contains("y.md"), "written again: {written}");
+}
+
 /// git's untracked cache is built again once Continue has moved the project, so a file made in the
 /// second the last one was written is still seen.
 #[test]

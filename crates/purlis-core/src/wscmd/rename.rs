@@ -1147,6 +1147,12 @@ fn follow_in_links(
 fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
     let state = crate::names::state(root);
     let mut left = Vec::new();
+    // Not said where it could not be written: a save knows a file held back by its file name too,
+    // once its old one is gone. A folder made again under the old name keeps what is held in it.
+    let folder = |name: &str| root.join("workspaces").join(name);
+    if !wscmd::workspace_dir_exists(root, old) || same_entry(&folder(old), &folder(new)) {
+        crate::planegit::workspace_renamed(root, old, new);
+    }
     for (from, to) in [
         (
             state.join("workspace-arrivals").join(old),

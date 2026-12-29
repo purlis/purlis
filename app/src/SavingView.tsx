@@ -590,8 +590,8 @@ function RepoRows({
 /**
  * **Save all's confirmation** (ADR 0051, amended 2026-09-25): every tree it would save, each
  * repo with the branch it is on, what it would take, and where its save goes — because a repo
- * is a developer's, and a save commits every file changed in it and may push it. Nothing is
- * saved until the operator says so here.
+ * is a developer's, and a save commits every file changed in it but the scan's allowlist (ADR
+ * 0141), and may push it. Nothing is saved until the operator says so here.
  *
  * The family's `AlertDialog`, as `DeleteWorkspace` is: an action that reaches past this machine is
  * one the operator confirms, and focus starts on Cancel.
@@ -624,8 +624,8 @@ function ConfirmSaveAll({
       title={title}
       description={
         <p className="came-back ui-text-secondary">
-          A repo&apos;s save commits every file changed in it on the branch it is on, then goes as
-          far as its mode says.
+          A repo&apos;s save commits every file changed in it on the branch it is on, except the
+          secret scan&apos;s allowlist, then goes as far as its mode says.
         </p>
       }
       // `danger`: a save commits, and goes as far as each repo's mode says, a push included, and

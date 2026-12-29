@@ -8,12 +8,16 @@ who presses Save has not said yes to that edit.
 
 ## Decided
 
-1. **Every save holds back any change to the allowlist, the window's Save included**: an edit, a
-   new file, a removal or a move, under the file's old name or its new one. It is named as held, the
-   rest is saved, and the save counts as one that held a file back, not as a blocked one.
+1. **Every save, of the project and of a repo, holds back any change to the allowlist, the window's
+   Save included**: an edit, a new file, a removal or a move, under the file's old name or its new
+   one. It is named as held, the rest is saved, and the save counts as one that held a file back,
+   not as a blocked one.
 2. **From the window, only *Not a secret* and *Remove the entry* change it.** Each builds its change
    from the file as `HEAD` has it. Another edit of the file that is not committed is neither
    committed with it nor lost: it stays on disk, still held and named.
 3. **A person who edits the file by hand commits it from their own terminal**, as point 4 says
    already. The held file's message says so.
 4. **A change that arrives in the remote's commits is not affected.** Someone committed it there.
+5. **`purlis doctor --fix rename-plane` is not a save, and still commits the file's move to its new
+   name**, with nothing in it changed. It refuses while any tracked file has a change, so it takes no
+   edit with it.

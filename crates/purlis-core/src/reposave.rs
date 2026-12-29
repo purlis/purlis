@@ -159,7 +159,7 @@ pub fn save_claimed(request: &Request, trigger: Trigger, _claim: &Claim, say: Si
         say(line);
     };
     let say: Sink = &mut heard;
-    let code = if mode == Mode::Off {
+    let mut code = if mode == Mode::Off {
         say(Say::Info(
             format!(
                 "[repos.{}] mode is off ({}), so purlis commits nothing in {}/{}.",
@@ -175,6 +175,16 @@ pub fn save_claimed(request: &Request, trigger: Trigger, _claim: &Claim, say: Si
     } else {
         commit_push(request, trigger, &repo, mode, &mut attempt, say)
     };
+    // Held back, and nothing else to commit: as the project's save, no plain success.
+    if attempt.held && attempt.files == 0 && code == 0 {
+        code = 1;
+        if attempt.outcome == "skipped" {
+            attempt.outcome = "held";
+        }
+        if attempt.detail.is_empty() {
+            attempt.detail = planegit::HELD_BACK.into();
+        }
+    }
     if attempt.detail.is_empty()
         && let Some(refused) = refused
     {
@@ -218,6 +228,8 @@ struct Attempt {
     /// Where a `pr-merge` save's request stands with merging.
     merge: Option<Merging>,
     detail: String,
+    /// Whether it held back a change to the scan's allowlist.
+    held: bool,
     /// Blocked because git stopped part-way through something (#433). [`standing`] reads
     /// that from the clone as it is, so this line must not keep the repo blocked once the
     /// operator has finished or aborted it by hand.
@@ -235,6 +247,7 @@ impl Default for Attempt {
             number: None,
             merge: None,
             detail: String::new(),
+            held: false,
             stopped: false,
         }
     }
@@ -247,6 +260,33 @@ fn rev(clone: &Path, what: &str) -> Option<String> {
         .filter(git::Run::ok)
         .map(|r| r.line().trim().to_string())
         .filter(|sha| !sha.is_empty())
+}
+
+/// **Takes a staged change to the scan's allowlist out of the index of `clone`** (ADR 0141), and
+/// answers what it was: no save takes one, whoever staged it.
+fn unstage_allowlist(clone: &Path, say: Sink) -> Result<Vec<String>, String> {
+    let mut staged = planegit::ondisk::listed(
+        clone,
+        &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+    )?;
+    staged.retain(|path| crate::scanallow::is_the_file(path));
+    if !staged.is_empty() {
+        let paths: Vec<&str> = staged.iter().map(String::as_str).collect();
+        let unstaged = planegit::ondisk::hold_back(clone, &paths)?;
+        planegit::say_unstaged(clone, &unstaged, say);
+    }
+    Ok(staged)
+}
+
+fn refuse_still_staged(at: &str, said: &str, say: Sink) -> u8 {
+    say(Say::Fail(
+        format!(
+            "Not saved: git could not take the scan's allowlist out of what is staged in {at} — \
+             {said}"
+        )
+        .into(),
+    ));
+    1
 }
 
 fn commit_push(
@@ -311,6 +351,14 @@ fn commit_push(
         return 0;
     }
 
+    // A chat's own push asks the allowlist on the remote what to let through, so a change to it is
+    // never this save's to make: it stays on disk, it is named, and the rest is saved (ADR 0141).
+    let mut allowlist = match unstage_allowlist(clone, say) {
+        Ok(found) => found,
+        Err(said) => return refuse_still_staged(&at, &said, say),
+    };
+    let left_out = std::cell::RefCell::new(Vec::new());
+
     // As the plane's save: a file the staging would take that has a second name refuses the
     // save before anything is staged, and each file is then staged from one open descriptor,
     // so a file with a second name is never hashed into the clone's object store
@@ -321,7 +369,14 @@ fn commit_push(
             None => {
                 #[cfg(test)]
                 tests::before_the_add(clone);
-                let held = match planegit::ondisk::stage_named(clone, &[], |_| false, |_| None) {
+                let kept_out = |path: &str| {
+                    let is_it = crate::scanallow::is_the_file(path);
+                    if is_it {
+                        left_out.borrow_mut().push(path.to_owned());
+                    }
+                    is_it
+                };
+                let held = match planegit::ondisk::stage_named(clone, &[], kept_out, |_| None) {
                     Ok(held) => held,
                     Err(said) => {
                         say(Say::Fail(
@@ -349,6 +404,22 @@ fn commit_push(
         attempt.detail = planegit::ondisk::NOT_AS_STAGED.into();
         attempt.commit = rev(clone, "HEAD");
         return 1;
+    }
+    // Asked again of what is staged now: another program may have staged it meanwhile.
+    match unstage_allowlist(clone, say) {
+        Ok(found) => allowlist.extend(found),
+        Err(said) => return refuse_still_staged(&at, &said, say),
+    }
+    allowlist.extend(left_out.take());
+    allowlist.sort_unstable();
+    allowlist.dedup();
+    if !allowlist.is_empty() {
+        attempt.held = true;
+        let held: Vec<planegit::HeldFile> = allowlist
+            .iter()
+            .map(|path| planegit::HeldFile::whole(path, planegit::HeldFor::Allowlist))
+            .collect();
+        planegit::say_held(&held, say);
     }
     let probe = git::run(clone, &["diff", "--cached", "--quiet"], git::READ)
         .ok()
@@ -492,7 +563,9 @@ fn commit_push(
     attempt.outcome = if committed { "committed" } else { "skipped" };
 
     if mode == Mode::Commit {
-        if !committed {
+        if !committed && attempt.held {
+            say(Say::Info(format!("Nothing else to save in {at}.").into()));
+        } else if !committed {
             say(Say::Info(format!("Nothing to save in {at}.").into()));
         } else if !request.no_push {
             say(Say::Info(
@@ -1332,8 +1405,10 @@ pub struct Standing {
     pub stage: Stage,
     /// The branch the clone is on; `None` when it is on none.
     pub branch: Option<String>,
-    /// Files a save would take.
+    /// Files changed in it.
     pub changed: u32,
+    /// Of those, how many no save takes: a change to the scan's allowlist (ADR 0141).
+    pub held: u32,
     /// Commits the remote's copy of the branch lacks; `None` when there is nothing to count
     /// against — a branch never pushed.
     pub ahead: Option<u32>,
@@ -1353,7 +1428,9 @@ impl Standing {
     /// Whether a save of a repo standing like this would do anything.
     pub fn worth_saving(&self) -> bool {
         self.mode != Mode::Off
-            && (self.changed > 0 || self.stage == Stage::Blocked || self.stage == Stage::Committed)
+            && (self.changed > self.held
+                || self.stage == Stage::Blocked
+                || self.stage == Stage::Committed)
     }
 
     /// What is unsaved, as one string that changes whenever it does — auto-save's quiet
@@ -1415,6 +1492,7 @@ pub fn standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Standing {
         stage: Stage::Saved,
         branch: None,
         changed: 0,
+        held: 0,
         ahead: None,
         pr: None,
         merge: None,
@@ -1431,6 +1509,7 @@ pub fn standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Standing {
         }
     };
     out.changed = state.tracked.saturating_add(state.untracked);
+    out.held = state.allowlist;
     out.head = rev(&repo.path, "HEAD");
     out.pushes = !matches!(mode, Mode::Off | Mode::Commit)
         && planegit::origin_https_of(plane, &repo.path).is_some();
@@ -1461,7 +1540,7 @@ pub fn standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Standing {
     {
         out.blocked = said("detail").or_else(|| Some("the last save could not finish".into()));
         Stage::Blocked
-    } else if out.changed > 0 {
+    } else if out.changed > out.held {
         Stage::Changed
     } else if !out.pushes {
         Stage::Saved
@@ -1476,6 +1555,10 @@ pub fn standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Standing {
     } else {
         Stage::Saved
     };
+    // With nothing else to do, what is held back is still a change nothing has saved.
+    if out.stage == Stage::Saved && out.held > 0 {
+        out.stage = Stage::Changed;
+    }
     out
 }
 

@@ -232,7 +232,7 @@ describe("a file the save holds back", () => {
     core();
     draw([file("dump.sql", [], { reason: "unreadable" })]);
     expect(said("dump.sql")).toBe(
-      "Held back: dump.sql held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it.",
+      "Held back: dump.sql held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it. If it belongs here as it is, commit it yourself in a terminal.",
     );
   });
 
