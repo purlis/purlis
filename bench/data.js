@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798553910359,
+  "lastUpdate": 1798554277030,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92106,6 +92106,48 @@ window.BENCHMARK_DATA = {
             "value": 102.428596,
             "unit": "ms",
             "extra": "median of 5 runs: 101.886, 101.970, 102.429, 102.863, 103.854 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "583becfdbf6a4392363b48b51488865408773cc8",
+          "message": "Take Fedora off the known reds: three green nights (closes #10598) (#10989)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS88789W2GR8RQJZ6ZH30JB\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T13:10:32Z",
+          "tree_id": "d76b09412a3931fbb2895e9b476850c3b1672cdb",
+          "url": "https://github.com/purlis/purlis/commit/583becfdbf6a4392363b48b51488865408773cc8"
+        },
+        "date": 1798554255920,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5376274999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.524, 0.524, 0.538, 0.538, 0.540 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3647005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.136, 16.239, 16.365, 16.460, 16.634 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.09569249999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.188, 101.320, 102.096, 102.096, 103.224 ms"
           }
         ]
       }
