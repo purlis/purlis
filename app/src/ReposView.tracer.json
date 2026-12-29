@@ -399,7 +399,16 @@
       }
     ],
     "disks": [],
-    "proposal": null,
+    "proposal": {
+      "because": {
+        "kind": "not_chosen_yet"
+      },
+      "folders": 2,
+      "bytes": null,
+      "workspaces": 1,
+      "branches_left_behind": 0,
+      "still_checking": 0
+    },
     "merge_watch": {
       "kind": "not_yet"
     },
@@ -836,7 +845,16 @@
           }
         ],
         "disks": [],
-        "proposal": null,
+        "proposal": {
+          "because": {
+            "kind": "not_chosen_yet"
+          },
+          "folders": 2,
+          "bytes": null,
+          "workspaces": 1,
+          "branches_left_behind": 0,
+          "still_checking": 0
+        },
         "merge_watch": {
           "kind": "not_yet"
         },

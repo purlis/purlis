@@ -85,6 +85,7 @@ impl Steps for Lists {
             heard(Heard::Read {
                 ws: "alpha".to_owned(),
                 answers,
+                fates: Vec::new(),
             });
         }
         Swept::default()

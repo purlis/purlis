@@ -210,13 +210,6 @@ impl Emitter {
 
     /// **An act `window` asked has come to `result`** (R-303): the next event goes out even if
     /// the model did not move, and `window`'s copy of it carries `result`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the acts of F2.2 onwards report through it; until then its tests do"
-        )
-    )]
     pub(crate) fn acted(&self, window: &str, result: ActResult) {
         let now = self.time.monotonic();
         let mut state = self.state();
@@ -272,6 +265,17 @@ impl Emitter {
             .shared
             .moved
             .wait_while(guard, |state| state.told < n)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
+    /// Waits until an act's result waits for the next event.
+    #[cfg(test)]
+    pub(crate) fn until_acted(&self) {
+        let guard = self.state();
+        let _acted = self
+            .shared
+            .moved
+            .wait_while(guard, |state| state.acts.is_empty())
             .unwrap_or_else(PoisonError::into_inner);
     }
 

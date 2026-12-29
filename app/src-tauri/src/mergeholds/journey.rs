@@ -251,7 +251,12 @@ impl Journey {
             request: request.clone(),
             cwd: self.clone.display().to_string(),
         };
-        let answer = answer_within(self, &ask, mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN);
+        let answer = answer_within(
+            self,
+            &ask,
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            None,
+        );
         let said = super::route_said(&request, &answer);
         (answer, said)
     }
@@ -472,6 +477,16 @@ impl Project for Journey {
     }
     fn holds(&self) -> &MergeHolds {
         &self.holds
+    }
+    /// Its records read, and hold nothing of any request.
+    fn recorded(
+        &self,
+        _on: &OnForge,
+        _number: u64,
+        _at: &purlis_core::forge::pr::HeadAt,
+        _judging: super::Judging,
+    ) -> Option<mergehold::Recorded> {
+        Some(mergehold::Recorded::default())
     }
     fn read(
         &self,

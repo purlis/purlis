@@ -77,6 +77,14 @@ tester.run("purlis/button-at-work", rules["button-at-work"], {
     // Words of more than one keep their room at rest, and words not written out are not read.
     { code: `<Button pending={busy} pendingSays="Pushing…">Push the branch</Button>` },
     { code: `<Button pending={busy} pendingSays="Merging…">{merge.label}</Button>` },
+    {
+      code: `<Button pending={busy} pendingSays="Trying…">{done ? "Try again" : "Try it"}</Button>`,
+    },
+    // `disabled` the file worked out, or a hook said, is not handed on.
+    { code: `const { disabled } = useRow(); <Button isDisabled={disabled}>Go</Button>` },
+    {
+      code: `const off = { disabled: name === "" }; <Button isDisabled={off.disabled}>Go</Button>`,
+    },
     // Another element's own busy state is no button's.
     { code: `<p aria-busy="true">Reading…</p>` },
     { code: `<Row aria-disabled={busy}>x</Row>` },
@@ -138,11 +146,27 @@ tester.run("purlis/button-at-work", rules["button-at-work"], {
       code: `function Go({ ${name} }) { return <Button isDisabled={${name}}>Go</Button>; }`,
       errors: [{ messageId: "handedOn", data: { name } }],
     })),
-    // A one-word button is as wide as its word.
-    ...["Save", '{"Save"}'].map((words) => ({
-      code: `<Button pending={saving} pendingSays="Saving…">${words}</Button>`,
-      errors: [{ messageId: "oneWord", data: { word: "Save" } }],
+    // However it is taken, and beside what else.
+    ...[
+      `function Go(props) { return <Button isDisabled={props.disabled} />; }`,
+      `function Go({ disabled, x }) { return <Button isDisabled={disabled || x} />; }`,
+      `function Go(props) { const { disabled } = props; return <Button isDisabled={disabled} />; }`,
+      `function Go({ disabled: off }) { return <Button isDisabled={off} />; }`,
+      `function Go({ disabled: off = false }) { return <Button isDisabled={!!off} />; }`,
+      `function Go({ reset }) { return <Button isDisabled={reset.disabled} />; }`,
+      `function Go({ disabled, x }) { const off = disabled || x; return <Button isDisabled={off} />; }`,
+      `const go = (one) => <Button isDisabled={one.disabled} />;`,
+    ].map((code) => ({
+      code,
+      errors: [{ messageId: "handedOn", data: { name: "disabled" } }],
     })),
+    // A one-word button is as wide as its word, whichever of its words it says.
+    ...["Save", '{"Save"}', '{done ? "Save" : "Saved"}', '{done ? "Save all" : "Save"}'].map(
+      (words) => ({
+        code: `<Button pending={saving} pendingSays="Saving…">${words}</Button>`,
+        errors: [{ messageId: "oneWord", data: { word: "Save" } }],
+      }),
+    ),
     // And a phase that says it in a word.
     {
       code: `<Button isDisabled={at.at === "recording"}>Go</Button>`,
@@ -168,7 +192,10 @@ tester.run("purlis/button-at-work, a dialog's answers", rules["button-at-work"],
     `<Dialog main={{ isDisabled: busy, tooltip: busy ? BUSY : undefined }} />`,
     `const why = sending ? "Opening." : undefined;
      <Dialog main={{ isDisabled: why !== undefined || none, tooltip: why }} />`,
+    // Its own word stands over what it spreads.
+    `const atWork = () => ({ isDisabled: busy }); <Dialog main={{ ...atWork(), isDisabled: none }} />`,
     // Built elsewhere: not read.
+    `<Dialog main={{ onPress: go, ...props.main }} />`,
     `<Dialog main={make({ isDisabled: busy })} />`,
   ],
   invalid: [
@@ -192,6 +219,20 @@ tester.run("purlis/button-at-work, a dialog's answers", rules["button-at-work"],
       errors: [answer("busy")],
     },
     { code: `const page = { main: { isDisabled: deleting } };`, errors: [answer("deleting")] },
+    // What it spreads, where the file says it.
+    {
+      code: `const atWork = () => ({ isDisabled: busy }); <Dialog main={{ onPress: go, ...atWork() }} />`,
+      errors: [answer("busy")],
+    },
+    {
+      code: `<Dialog main={{ ...(slow && { isDisabled: busy }) }} />`,
+      errors: [answer("busy")],
+    },
+    // A `disabled` it was given.
+    {
+      code: `function Ask({ disabled }) { return <Dialog main={{ isDisabled: disabled }} />; }`,
+      errors: [{ messageId: "handedOn", data: { name: "disabled" } }],
+    },
     {
       code: `<Dialog main={{ isDisabled: same(a, b) || busy, onPress: go }} />`,
       errors: [answer("busy")],

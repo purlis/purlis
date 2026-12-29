@@ -908,6 +908,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             answers: ["same", "recut", "went", "moved"]
                 .map(|piece| (folder(piece), Ok(Removal::Proposed(Because::NotChosenYet))))
                 .to_vec(),
+            fates: Vec::new(),
         },
         at(2),
     );

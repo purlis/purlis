@@ -585,9 +585,10 @@ pub enum Decision {
     KeptHere(u64),
 }
 
-/// What answers a chat's question in its home, told whether its asker still waits; none for one
-/// that is not its to answer, which is the window's.
-pub type Decides = Box<dyn Fn(&Ask, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
+/// What answers a chat's question in its home, told the hook connection it came on and whether its
+/// asker still waits; none for one that is not its to answer, which is the window's.
+pub type Decides =
+    Box<dyn Fn(&Ask, u64, &dyn Fn() -> bool) -> Option<Decision> + Send + Sync + 'static>;
 
 /// **Told as a line that may hand a chat a value is about to go to a window** (#10619). What it
 /// answers is dropped before the line's answer goes back. It is told whether the line only waits
@@ -1162,7 +1163,7 @@ impl Relaying {
         match self
             .decides
             .get()
-            .and_then(|decides| decides(&ask, &still_waits))
+            .and_then(|decides| decides(&ask, connection, &still_waits))
         {
             Some(Decision::Answered(answer)) => return answer,
             Some(Decision::WithNoWindow(answer)) => {

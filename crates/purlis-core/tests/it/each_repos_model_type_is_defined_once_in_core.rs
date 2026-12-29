@@ -48,6 +48,9 @@ const OWNED: &[(&str, &str)] = &[
     ("RemovedEntry", "src/reposmodel.rs"),
     ("RemovedRestore", "src/reposmodel.rs"),
     ("SetAsideNote", "src/reposmodel.rs"),
+    // The confirm list (F2.2). Its rows are left out: other modules have a `Going`.
+    ("ConfirmAction", "src/reposmodel/confirm.rs"),
+    ("ConfirmList", "src/reposmodel/confirm.rs"),
     ("Because", "src/sweep.rs"),
     ("SetAsideWhy", "src/sweep.rs"),
     ("FailWhy", "src/sweep.rs"),
