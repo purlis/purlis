@@ -488,6 +488,13 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         .take_waiting(id)
         .ok_or_else(|| "That task is no longer waiting to start.".to_owned())?;
     let chat = &taken.chat;
+    // One that waited on its request had reported: it did not fail to start, it is closed (#10653).
+    if crate::waitback::let_go_unopened(held, chat) {
+        crate::chatpush::lost_as_let_go(held, chat);
+        held.rows_changed();
+        crate::restored::let_go(held, chat);
+        return Ok(());
+    }
     let root = held.root();
     let by_person = chat.from.as_ref().is_some_and(|from| from.by_person);
     let workspace = chat

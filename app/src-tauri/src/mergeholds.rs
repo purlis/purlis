@@ -73,6 +73,7 @@ use purlis_core::mergehold::{
     Recorded, Refreshed, Repo, Request, Reread, Seen, TheLock, Watched,
 };
 use purlis_core::mergequeued::{self, Queued};
+use purlis_core::opening::phase;
 
 use crate::asking::{MergeShown, RulesetShown};
 
@@ -1867,11 +1868,13 @@ pub async fn reread_held_merge(
     head: String,
 ) -> Result<MergeReread, String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        reread_shown(&*held, session, &repo, number, &head)
-    })
+    let by_phase = crate::ByPhase::of("rereadHeldMerge", &held);
+    crate::answer(
+        "reread_held_merge",
+        "reading the request again",
+        move || by_phase.time(|| reread_shown(&*held, session, &repo, number, &head)),
+    )
     .await
-    .map_err(|why| why.to_string())?
 }
 
 /// [`reread`] of chat `session`'s ask in `project`, as the window is told it.
@@ -2025,7 +2028,11 @@ fn reread_as(
 ) -> Result<(MergeKey, mergehold::Facts, Refreshed), Unread> {
     let holds = project.holds();
     let (was, on) = waiting(holds, session, repo, number, head).map_err(Unread::Said)?;
-    let ask_the_forge = |within| project.read(&on, u64::from(number), within, TheLock::Read);
+    let ask_the_forge = |within| {
+        phase("reading the request again", || {
+            project.read(&on, u64::from(number), within, TheLock::Read)
+        })
+    };
     let mut read = ask_the_forge(mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN);
     // What came late is asked for once more inside the press (#10785), for twice as long, since a
     // busy machine is slow (#10801): a slow read is not the person's to press again for. The
@@ -2130,19 +2137,21 @@ pub async fn merge_held_request(
     digest: String,
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        pressed(
-            &held,
-            session,
-            &repo,
-            number,
-            &head,
-            ruleset.into(),
-            &digest,
-        )
+    let by_phase = crate::ByPhase::of("mergeHeldRequest", &held);
+    crate::answer("merge_held_request", "the merge", move || {
+        by_phase.time(|| {
+            pressed(
+                &held,
+                session,
+                &repo,
+                number,
+                &head,
+                ruleset.into(),
+                &digest,
+            )
+        })
     })
     .await
-    .map_err(|why| why.to_string())?
 }
 
 /// The person pressed Merge on chat `session`'s ask for request `number` of `repo` at `head`,
@@ -2434,7 +2443,8 @@ fn told_queued(
 }
 
 /// **The forge a press reaches, telling `marked` before the first question it asks**: by then
-/// the ask is marked as being performed, so the window draws it so (#9156).
+/// the ask is marked as being performed, so the window draws it so (#9156). Each step is timed
+/// as a phase of the press (#10977).
 struct Marked<'a> {
     forge: ByForge<'a>,
     marked: &'a dyn Fn(),
@@ -2445,7 +2455,7 @@ struct Marked<'a> {
 impl mergehold::MergeForge for Marked<'_> {
     fn at(&self, key: &MergeKey) -> Result<mergehold::At, String> {
         (self.marked)();
-        self.forge.at(key)
+        phase("reading where it stands", || self.forge.at(key))
     }
 
     fn merge_at(&self, key: &MergeKey, squash: bool) -> Result<mergehold::Merged, String> {
@@ -2462,7 +2472,7 @@ impl mergehold::MergeForge for Marked<'_> {
         squash: bool,
         act: mergehold::LandAs,
     ) -> Result<mergehold::Merged, mergehold::NotMerged> {
-        let landed = self.forge.land(key, squash, act);
+        let landed = phase("landing it", || self.forge.land(key, squash, act));
         if matches!(landed, Ok(mergehold::Merged::Queued { .. })) {
             (self.queued)();
         }
@@ -2612,7 +2622,9 @@ fn press(
     };
     match merged {
         mergehold::Merged::Now => plain(Told::Merged {
-            commit: merge_commit_of(backend.as_ref(), &on.path, key.number),
+            commit: phase("reading its merge commit", || {
+                merge_commit_of(backend.as_ref(), &on.path, key.number)
+            }),
             base: asked,
             by_queue: false,
         }),

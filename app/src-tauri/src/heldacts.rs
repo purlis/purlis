@@ -477,11 +477,10 @@ pub async fn press_held_act(
 ) -> Result<HeldPress, String> {
     let held = planes.held(&plane)?;
     let moved = held.clone();
-    let pressed = tauri::async_runtime::spawn_blocking(move || {
+    let pressed = crate::answer("press_held_act", "the held act", move || {
         held.held_acts().press(ask, &digest, nonce.as_deref())
     })
-    .await
-    .map_err(|why| why.to_string())?;
+    .await;
     // The ask moved either way: done, refused, or read again.
     moved.chats().asks_may_have_moved();
     pressed

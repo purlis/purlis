@@ -2785,7 +2785,6 @@ export const commands = {
 	 *  On a blocking thread: it asks git in every member's clone.
 	 */
 	changePushQuestion: (plane: PlaneId, workspace: string, change: string) => typedError<PushQuestion, string>(__TAURI_INVOKE("change_push_question", { plane, workspace, change })),
-	changePush: __WINDOW_ONLY_RESULT,
 	/**
 	 *  What Land would do to `repo` of `change`: every gate taken, and the request, the head its
 	 *  checks passed at and how it lands named, or the gate's refusal. Merges nothing.
@@ -11454,6 +11453,11 @@ export type OpenChat = {
 	beside?: number | null,
 	/**  The conversation it was resumed by, where it was. The UI says which happened. */
 	resumed: string | null,
+	/**
+	 *  The requests its tasks opened that are still open as far as purlis knows, where it was
+	 *  resumed or came back at a launch (#10653). `null` where there is none.
+	 */
+	requests_open?: RequestOpen[] | null,
 	/**  Why it is a new chat rather than the one it was, where it is. */
 	fresh: string | null,
 	/**
@@ -14278,6 +14282,12 @@ export type PresetsChanged = {
 /**  A press on a login's notice. */
 export type Press = "once" | "chat" | "always" | "keep";
 
+/**  What a running press waits for now (#10977), as the window says it: "Waiting for git…". */
+export type PressWaits = {
+	/**  `git`, or the forge by its name. */
+	on: string,
+};
+
 /**  What a press answered. */
 export type Pressed = 
 /**  The answer stands: the sentence it leaves. */
@@ -15760,6 +15770,16 @@ export type ReposModelChanged = {
 	 *  event carries them, and every other window's is empty.
 	 */
 	acts: ActResult[],
+};
+
+/**
+ *  A request a task of a chat opened, still open as far as purlis knows: what the window says of
+ *  a chat that came back.
+ */
+export type RequestOpen = {
+	/**  The repo it is of, by its folder in the workspace, where the dispatch says one. */
+	repo: string | null,
+	request: number,
 };
 
 /**  A row's pull request, from the RequestCache (design §4.3). */
