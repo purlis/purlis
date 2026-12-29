@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798570126796,
+  "lastUpdate": 1798572154827,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92526,6 +92526,48 @@ window.BENCHMARK_DATA = {
             "value": 102.237243,
             "unit": "ms",
             "extra": "median of 5 runs: 99.264, 101.542, 102.237, 102.663, 103.009 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db8d5b9abae833504dee7788dd3435ec9890c45a",
+          "message": "Usage data: blocked setup steps and the other milestones (#10710) (#10948)\n\n* Usage data: four more milestones and the blocked setup steps, in the shared crate (#10710)\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZTA7HGC5NKNMNDKABN4P6Z\nPurlis-Persona: steward\n\n* Usage data: each milestone and blocked setup step is told where it happens (#10710)\n\nThe core tells a setup step's refusal with a reason of the fixed list, and only the window's process hears it. The app tells a project that opened, an agent that started, a task whose chat started and a phone the host has paired. What had passed at the yes is noted for each milestone.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZTA7HGC5NKNMNDKABN4P6Z\nPurlis-Persona: steward\n\n* Usage data: what the two-axis review found (#10710)\n\nA local project that could not be made, a repo of this device that could not be taken in, and an agent that is installed but not signed in are blocked steps too. An amendment to ADR 0083 says a blocked step is told only until the first answer.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZTA7HGC5NKNMNDKABN4P6Z\nPurlis-Persona: steward\n\n* Usage data: what the adversarial review found (#10710)\n\nA look at the machine, an approval the window asks for and a git nobody could ask about are no blocked steps. A project taken off the list and a dispatch store that does not list count as passed. purlis's own test chats are nobody's first chat. What was told before the person's last answer is not kept under it.\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZTA7HGC5NKNMNDKABN4P6Z\nPurlis-Persona: steward\n\n* Usage data: the machine store's comment names no module of it (#10710)\n\nCo-Authored-By: Claude Opus 5.6\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAZTA7HGC5NKNMNDKABN4P6Z\nPurlis-Persona: steward",
+          "timestamp": "2026-12-29T17:41:13Z",
+          "tree_id": "0847b384b9a852f770fc168cdb5ba3980a3a57b4",
+          "url": "https://github.com/purlis/purlis/commit/db8d5b9abae833504dee7788dd3435ec9890c45a"
+        },
+        "date": 1798572133175,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.703729,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.694, 0.695, 0.704, 0.715, 0.722 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4489205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.295, 16.411, 16.449, 16.757, 16.877 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4869185,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.455, 101.178, 101.487, 101.580, 101.906 ms"
           }
         ]
       }
