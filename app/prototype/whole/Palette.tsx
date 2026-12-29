@@ -4,7 +4,7 @@ import { Search } from "lucide-react";
 import { clearFinished, closePane, frontOf, get, moveView, openChat, pinTab, pressView, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
-import { useLook } from "./ui";
+import { useLook, useSlot } from "./ui";
 
 export function Palette() {
   const [asked, setAsked] = useState("");
@@ -15,8 +15,9 @@ export function Palette() {
   const front = frontOf(s);
   const { two } = useLook();
   const tab = tabOf(s);
+  const slot = useSlot();
   const all: [string, string, () => void][] = [
-    ["Open Asks", "⌘⇧I", showAsks],
+    ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["New chat", "", startChat],
     ...(front ? ([
       ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ["Stop this chat", "", () => stopChat(front)],

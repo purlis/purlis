@@ -16,7 +16,7 @@ import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side } from "./store";
 import { Chats } from "./Chats";
-import { Icon, More, Pick, useAll, useLook, type Group } from "./ui";
+import { Icon, More, Pick, useAll, useLook, useSlot, type Group } from "./ui";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
 const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
@@ -65,9 +65,10 @@ export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean
     ],
   };
   const Drawn = DRAWN[id];
+  const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      <Drawn groups={[place]} low={low} />
+      {id === "asks" && asks ? asks([place]) : <Drawn groups={[place]} low={low} />}
     </section>
   );
 }

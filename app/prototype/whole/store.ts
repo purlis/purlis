@@ -133,7 +133,7 @@ export function keyTo(...places: string[]) {
     addEventListener("pointerdown", end, { once: true, capture: true });
   });
 }
-const FRONT = [".w-pane[data-front] .w-term", ".w-start button"];
+const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea)", ".w-start button"];
 /** To type in at once: the terminal of the pane in front. */
 export const toTerminal = () => keyTo(...FRONT);
 /** After Close or Stop: what was pressed is gone, so the keyboard goes to the pane in front. */

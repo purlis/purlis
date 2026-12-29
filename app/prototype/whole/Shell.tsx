@@ -14,7 +14,7 @@ import { ChatCards, handSays, HandTip } from "./two";
 import { pickOf, useAway } from "./pick";
 import { Details, useNames } from "./quiet";
 import { End, Parts, useViewKeys } from "./ends";
-import { Handle, Icon, More, nine, upTo99, useAll, useLook } from "./ui";
+import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
 
 /** Under this height a column shows one view at a time. */
 const LOW_FROM = 700;
@@ -40,7 +40,8 @@ export function Shell() {
   const { choices, theme, two } = useLook();
   const wide = useWide();
   const tall = useTall();
-  useKeys();
+  const slot = useSlot();
+  useKeys(slot.showAsks);
   useAway();
   useNames(two && choices.card === "ask");
   useViewKeys(ends.on);
@@ -55,7 +56,7 @@ export function Shell() {
       <div className="w-body">
         {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" tall={tall} projects={!s.noRail && <Projects />} /></nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" tall={tall} /></nav></>}
         <SideColumn side="left" tall={tall} />
-        <Work />
+        {slot.main ?? <Work />}
         <SideColumn side="right" tall={tall} />
         <nav className="w-bar" aria-label="Right views"><ViewIcons side="right" tall={tall} /></nav>
       </div>
@@ -76,7 +77,7 @@ function useTall() {
   return tall;
 }
 
-function useKeys() {
+function useKeys(asks = showAsks) {
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -95,7 +96,7 @@ function useKeys() {
         toggleLow(document.activeElement?.closest('[aria-label="Attention"]') ? "right" : "left");
       } else if (mod && event.shiftKey && key === "i") {
         event.preventDefault();
-        showAsks();
+        asks();
       } else if (mod && key === "k") {
         event.preventDefault();
         set({ palette: !get().palette });
@@ -136,6 +137,7 @@ function TitleBar() {
   }, [waiting.length, s.quiet]);
   const { choices, two } = useLook();
   const asking = choices.card === "ask";
+  const slot = useSlot();
   const n = waiting.length;
   const refused = waiting.some((one) => one.kind === "save");
   const elsewhere = s.asks.length - n;
@@ -145,10 +147,10 @@ function TitleBar() {
       <span className="w-project">{PROJECTS[s.project]}</span>
       <Workspaces />
       <span className="w-space" />
-      {s.saved
+      {slot.saved ?? (s.saved
         ? <span className="w-saved">Saved</span>
         : refused ? <Button variant="ghost" size="md" tooltip={asking ? undefined : "The forge refused the push. Open its ask"} onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
-        : <Button variant="ghost" size="md" tooltip={two && asking ? undefined : "Two files of the project are not saved yet"} onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>}
+        : <Button variant="ghost" size="md" tooltip={two && asking ? undefined : "Two files of the project are not saved yet"} onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>)}
       {/* The second round has it at the foot, at the other end of the window from the hand. */}
       {!two && (
         <Icon
@@ -156,11 +158,11 @@ function TitleBar() {
           icon={s.stopped === null ? <CircleStop aria-hidden="true" /> : <RotateCcw aria-hidden="true" />} onPress={stopAll}
         />
       )}
-      <Tooltip tip={two && asking ? "Asks, ⌘⇧I" : two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
+      {slot.hand ?? <Tooltip tip={two && asking ? "Asks, ⌘⇧I" : two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
         <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={two ? handSays() : n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
           <Hand aria-hidden="true" />{n > 0 && <span>{choices.count === "true" ? upTo99(n) : nine(n)}</span>}
         </button>
-      </Tooltip>
+      </Tooltip>}
     </header>
   );
 }
