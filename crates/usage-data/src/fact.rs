@@ -13,7 +13,9 @@
 //! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done.
 //!
 //! **What is used is not an event of its own.** [`Fact::PersonActed`] and [`Fact::Used`] are counted
-//! on the device ([`crate::counted`]), and leave as one [`DailySummary`] once their day is over.
+//! on the device ([`crate::counted`]), and leave as one [`DailySummary`] once their day is over. To
+//! count another feature, add it to [`Feature`] and to [`DailySummary`], and to the approved fields
+//! and bodies the tests hold.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -73,7 +75,7 @@ pub enum Feature {
     Browser,
     /// Runs of a skill.
     Skills,
-    /// Branches and tasks whose changes the person looked at.
+    /// Branches whose changes the person looked at, a task's among them.
     ChangeReview,
     /// Chats that ran on a runner.
     RemoteRunners,
@@ -440,7 +442,8 @@ impl fmt::Display for NotAVersion {
 
 impl std::error::Error for NotAVersion {}
 
-/// One event, as it waits and as it leaves: made whole when its fact is recorded, or its day is over, so a retry says
+/// One event, as it waits and as it leaves: made whole when its fact is recorded, or its day is
+/// over, so a retry says
 /// the same thing under the same [`Event::event_id`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {

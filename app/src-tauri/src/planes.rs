@@ -892,9 +892,9 @@ impl Held {
         &self.root
     }
 
-    /// [`Planes::tell_usage_data`], of what happened in this plane.
-    pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
-        (self.usage_data)(Fact::milestone(milestone));
+    /// What takes the facts of what happened in this plane, for Usage data (`crate::usagedata`).
+    pub(crate) fn usage_teller(&self) -> &purlis_core::usagedata::Teller {
+        &self.usage_data
     }
 
     /// This machine's store, as the app resolved it at startup, or `None` on a machine that
@@ -1900,10 +1900,12 @@ impl Held {
         // smart-close pass is issued on** (#1332): the line read from their own keys, never
         // what the chat reports (#1361). Marked before the bytes are sent, so it is there
         // before the hook the prompt fires can be.
+        let shows_a_prompt = std::cell::Cell::new(false);
         let submitted =
             self.closing
                 .person_typed(session, bytes, std::time::Instant::now(), || {
                     let glance = self.board().glance(session);
+                    shows_a_prompt.set(glance.waits_on_its_prompt());
                     if glance.waits_on_its_prompt() {
                         crate::smartclose::ChatIs::ShowingAPrompt
                     } else if glance.state == purlis_core::state::State::Waiting {
@@ -1919,6 +1921,12 @@ impl Held {
         // And a prompt the person sends a dispatched task is what its report says of them: that
         // they stepped in, and nothing of what they typed (#1442, #1463).
         crate::dispatched::person_typed(self, session, bytes, submitted);
+        // And a line they send is their use of the chat today, for Usage data (#10711), as is the
+        // digit that answers its harness's prompt with no Enter. Told only then, never at each key.
+        let answers = matches!(bytes, [b'0'..=b'9']) && shows_a_prompt.get();
+        if submitted.is_some() || answers {
+            self.person_used_chat(session);
+        }
     }
 
     /// Every chat this plane has open whose start-time instructions — `CLAUDE.md`, the
@@ -4971,6 +4979,9 @@ impl crate::hostedasks::AsksHere for AsksOf {
         {
             carried.note_here(now_secs);
         }
+        if outcome.is_ok() && answer.by == purlis_session_protocol::auth::Scope::Phone.word() {
+            held.a_phone_reached(answer.chat);
+        }
         match outcome {
             Ok(false) => AskOutcome::Done {},
             Ok(true) => AskOutcome::KeptForTheRetry {},
@@ -5003,12 +5014,18 @@ impl crate::hostedasks::AsksHere for AsksOf {
                     .to_owned(),
             };
         }
-        crate::dispatched::from_a_phone(
+        let came_to = crate::dispatched::from_a_phone(
             &held,
             message.chat,
             message.words.clone(),
             message.action.clone(),
-        )
+        );
+        // Only what the chat took: where that is not known, nothing is counted.
+        if matches!(came_to, AskOutcome::Done {}) {
+            held.a_phone_reached(message.chat);
+            held.person_used_chat(message.chat);
+        }
+        came_to
     }
 
     fn summary(&self) -> Option<purlis_session_protocol::phones::PhoneSummary> {
@@ -6310,6 +6327,15 @@ impl Planes {
         held.hooks
             .skill_runs()
             .tell_to(Arc::clone(&self.skill_runs));
+        // And each run that opens is a skill used today, for Usage data (#10711).
+        held.hooks.skill_runs().when_one_opens({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |chat, run| {
+                if let Some(held) = held.upgrade() {
+                    held.a_skill_ran(chat, run);
+                }
+            })
+        });
         // And the tokens of its open run (SK-26, #3694): what its harness last said the chat
         // spent, read from the same record a run's recorded tokens are. Weak for the handoff's
         // reason.
@@ -7590,7 +7616,7 @@ impl Planes {
         chats.keeping_pools_in(self.pools_in.clone());
         chats.when_an_agent_has_started(Box::new({
             let told = Arc::clone(&self.usage_data);
-            move || told(Fact::milestone(Milestone::FirstChatStarted))
+            move |started| crate::usagedata::agent_started(&told, &started)
         }));
         // Each run a start begins goes into the host's event log, before the chat's program
         // can send its first hook line (ADR 0066, #834): a chat put back after a relaunch

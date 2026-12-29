@@ -1,16 +1,25 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! Usage data in the app (#10706, spec #10702): the window's two commands over
+//! Usage data in the app (#10706, spec #10702): the window's commands over
 //! `purlis_core::usagedata`, which holds the rules, and the thread that keeps and sends.
 //!
-//! **The window's alone.** Both commands are on `WINDOW_ONLY`: whether this machine sends Usage
-//! data is the person's to say, never a chat's or a link's.
+//! **The window's alone.** Its commands are on `WINDOW_ONLY`: whether this machine sends Usage data,
+//! and what the person looked at, is theirs to say, never a chat's or a link's.
+//!
+//! **What was used today** (#10711) is told by the functions at the end, each called where the thing
+//! really happens. What only an agent did is told as used, and never as the person's act: it makes
+//! no day active.
 //!
 //! **No build has a recipient yet**, so a yes is refused, no thread starts, and nothing is kept or
 //! sent (`purlis_core::usagedata::this_build`).
 
-use purlis_core::usagedata::{self, Outcome, Sends, Teller, UsageData};
+use purlis_core::usagedata::{
+    self, Fact, Feature, Milestone, Outcome, Sends, Teller, UsageData, Used, used,
+};
+
+use crate::chats::{AgentStarted, InUse};
+use crate::planes::{Held, PlaneId, Planes};
 
 /// Whether this machine keeps and sends Usage data, and why not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -233,4 +242,109 @@ pub(crate) fn heard(
     if let Some(fact) = usagedata::answered(report, conversation) {
         tell(fact);
     }
+}
+
+/// **An agent of a chat started**: the first chat, and today's use of a new one. One that purlis
+/// put back is no new use: the person has not turned to it yet.
+pub(crate) fn agent_started(tell: &Teller, started: &AgentStarted) {
+    tell(Fact::milestone(Milestone::FirstChatStarted));
+    if !started.is_new {
+        return;
+    }
+    if started.by_the_person {
+        tell(Fact::PersonActed);
+    }
+    if let Some(chat) = &started.chat {
+        chat_used(tell, chat);
+    }
+}
+
+/// A chat was used today: its agent, and itself, or the runner it is on. A task is counted as one,
+/// where it is given, and never as a chat too.
+fn chat_used(tell: &Teller, chat: &InUse) {
+    tell(Fact::Used(Used::Agent(usagedata::agent(chat.harness))));
+    if !chat.is_a_task {
+        tell(used(Feature::Chats, &chat.id));
+    }
+    if chat.on_a_runner {
+        tell(used(Feature::RemoteRunners, &chat.id));
+    }
+}
+
+impl Held {
+    /// **The person sent chat `session` a line**, from its pane or a phone. In their own shell it is
+    /// their act, and no chat.
+    pub(crate) fn person_used_chat(&self, session: u32) {
+        let tell = self.usage_teller();
+        tell(Fact::PersonActed);
+        if let Some(chat) = self.chats().in_use(session) {
+            chat_used(tell, &chat);
+        }
+    }
+
+    /// **The person reached chat `session` from their phone**: a chat started, a message the chat
+    /// took, or an ask answered there. Reading on the phone is not told, since a phone left on
+    /// a screen reads by itself.
+    pub(crate) fn a_phone_reached(&self, session: u32) {
+        let tell = self.usage_teller();
+        tell(Fact::PersonActed);
+        if let Some(chat) = self.chats().in_use(session) {
+            tell(used(Feature::Phone, &chat.id));
+        }
+    }
+
+    /// The person answered an ask in the window.
+    pub(crate) fn person_answered_an_ask(&self) {
+        (self.usage_teller())(Fact::PersonActed);
+    }
+
+    /// Task `id`'s chat started.
+    pub(crate) fn a_task_was_given(&self, id: &str) {
+        let tell = self.usage_teller();
+        tell(Fact::milestone(Milestone::FirstTaskDispatched));
+        tell(used(Feature::Tasks, id));
+    }
+
+    /// Chat `session` did something in its browser `program`.
+    pub(crate) fn a_chat_browsed(&self, session: u32, program: &str) {
+        if self.chats().is_a_persons(session) {
+            (self.usage_teller())(used(Feature::Browser, program));
+        }
+    }
+
+    /// The person opened browser `program`, sent it somewhere or took it over.
+    pub(crate) fn person_browsed(&self, program: &str) {
+        let tell = self.usage_teller();
+        tell(Fact::PersonActed);
+        tell(used(Feature::Browser, program));
+    }
+
+    /// Run `run` of a skill opened in chat `session`.
+    pub(crate) fn a_skill_ran(&self, session: u32, run: &str) {
+        if self.chats().is_a_persons(session) {
+            (self.usage_teller())(used(Feature::Skills, run));
+        }
+    }
+}
+
+/// **The person looks at changes**: a comparison's tab came in front of them.
+/// `what` names the branch, for telling one from another today: a digest of it is all
+/// that is kept, on this machine alone. The window tells it, since the tab also reads again by
+/// itself as the branch moves. The window's alone.
+#[tauri::command]
+#[specta::specta]
+pub fn changes_looked_at(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    what: String,
+) -> Result<(), String> {
+    looked_at(&*planes.held(&plane)?, &what);
+    Ok(())
+}
+
+pub(crate) fn looked_at(held: &Held, what: &str) {
+    let tell = held.usage_teller();
+    tell(Fact::PersonActed);
+    let what = format!("{}\0{what}", held.root().display());
+    tell(used(Feature::ChangeReview, &what));
 }

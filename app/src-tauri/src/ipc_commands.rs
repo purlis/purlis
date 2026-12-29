@@ -122,6 +122,7 @@ macro_rules! app_commands {
                 reportconsent::reports_sent,
                 usagedata::usage_data,
                 usagedata::answer_usage_data,
+                usagedata::changes_looked_at,
                 detailedlog::detailed_remote_log,
                 detailedlog::set_detailed_remote_log,
                 typingtimed::time_typing,

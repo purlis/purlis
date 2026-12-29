@@ -23,7 +23,8 @@
 //!   is answered, or is noted as passed. So someone who has used purlis for months does not look
 //!   like someone who is stuck in setting it up (#10710).
 //! - **A day the person used purlis leaves as one summary**, once it is over ([`counted`]): in
-//!   ranges, and never twice, whatever restarts or changes of the clock come between (#10711).
+//!   ranges, and never twice, whatever restarts come between (#10711). Only days that a clock made
+//!   up, ahead by days and then put right, may come again as themselves.
 //! - **The ID is random, made on the yes, and replaced after 13 months.** The one replaced is kept
 //!   for as long as what was sent under it can exist, so the person can ask for that to be
 //!   deleted; it is never sent. **No send holds two IDs, and no event is sent under one and then
@@ -36,8 +37,8 @@
 //! - **What has waited 7 days is dropped.** An answer that refuses is the end of what was sent; no
 //!   answer is tried again on another day, with the same event IDs.
 //! - **A no deletes everything of Usage data**: every ID, what waits and the sent list (ruled
-//!   2026-12-28, #10806). Only what stops a repeat stays: the no, what was told or passed, and the
-//!   day of the last send. The deleted IDs are handed back once, and kept nowhere.
+//!   2026-12-28, #10806). Only what stops a repeat stays: the no, what was told or passed, the day
+//!   of the last send, and the last day counted (#10711). The deleted IDs are handed back once, and kept nowhere.
 //! - **A clock that is wrong for a while loses nothing that was sent.** The sent list and the
 //!   previous IDs are deleted by age only once they have been too old for a day. A clock that is
 //!   behind the day the ID was made records and sends nothing.
@@ -358,7 +359,7 @@ impl UsageData {
         let Some(DeviceId { id, .. }) = kept.id else {
             return Ok(());
         };
-        if let Some((day, summary)) = counted::take_over(kept, day(now)) {
+        if let Some((day, summary)) = counted::take_ended_day(kept, day(now)) {
             self.wait(kept, build, id, Happened::DailySummary(summary), day, now)?;
         }
         Ok(())
@@ -810,7 +811,8 @@ fn is_behind(kept: &Kept, today: Date) -> bool {
 }
 
 /// Drops each event that has waited its days, or that a wrong clock put on a day to come, unless it
-/// is this clock that is wrong; and the counts of a day whose summary would have waited its days. One that says no day has none it could be kept until.
+/// is this clock that is wrong. One that says no day has none it could be kept until. The counts of
+/// a day go as its summary would.
 fn drop_waited(kept: &mut Kept, today: Date) {
     let behind = is_behind(kept, today);
     let oldest = today.saturating_sub(DAYS_WAITING.days());

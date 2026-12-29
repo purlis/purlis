@@ -424,6 +424,7 @@ export const commands = {
 	reportsSent: __WINDOW_ONLY_RESULT,
 	usageData: __WINDOW_ONLY_RESULT,
 	answerUsageData: __WINDOW_ONLY_RESULT,
+	changesLookedAt: __WINDOW_ONLY_RESULT,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
 	timeTyping: __WINDOW_ONLY,

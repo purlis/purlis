@@ -220,7 +220,7 @@ fn a_clock_that_was_days_ahead_for_a_while_stops_the_counting_for_no_longer_than
     let (rig, device) = with_a_yes();
     sends_a_line(&device, 1, at(MORNING));
     sends_a_line(&device, 1, at(MORNING) + days(300));
-    // Put right: the 29th had its summary taken, and is not told again.
+    // Put right. The 29th is lost: by the wrong clock its summary had waited far too long.
     let mut now = at(MORNING) + hours(1);
     while now < at(MORNING) + days(5) {
         sends_a_line(&device, 1, now);

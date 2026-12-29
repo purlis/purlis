@@ -722,6 +722,13 @@ export const commands = {
 	 *  answers them also where the sent list would not go, and says so. The window's alone.
 	 */
 	answerUsageData: (yes: boolean) => typedError<UsageDataDeleted, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
+	/**
+	 *  **The person looks at changes**: a comparison's tab came in front of them.
+	 *  `what` names the branch, for telling one from another today: a digest of it is all
+	 *  that is kept, on this machine alone. The window tells it, since the tab also reads again by
+	 *  itself as the branch moves. The window's alone.
+	 */
+	changesLookedAt: (plane: PlaneId, what: string) => typedError<null, string>(__TAURI_INVOKE("changes_looked_at", { plane, what })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */

@@ -454,3 +454,25 @@ fn an_open_run_says_whose_copy_it_is_as_its_row_does_worked_out_once_a_run() {
         "asked once a run, never each call"
     );
 }
+
+/// #10711: a skill is told as used as its run opens, once a run, and not for a refused
+/// call or a call inside it.
+#[test]
+fn a_run_is_told_once_as_it_opens() {
+    let (runs, _told) = listening();
+    let opened: Arc<Mutex<Vec<(u32, String)>>> = Arc::default();
+    runs.when_one_opens({
+        let opened = Arc::clone(&opened);
+        Arc::new(move |chat, run| opened.lock().unwrap().push((chat, run.to_owned())))
+    });
+
+    let mut refused = call(4, "toolu_1", Some("deploy"));
+    refused.decision = Decision::Deny;
+    runs.heard(&refused);
+    assert!(opened.lock().unwrap().is_empty());
+
+    runs.heard(&call(4, "toolu_2", Some("deploy")));
+    runs.heard(&call(4, "toolu_3", None));
+    runs.reported(&report(4, Event::Stop));
+    assert_eq!(*opened.lock().unwrap(), [(4, RUN.to_owned())]);
+}

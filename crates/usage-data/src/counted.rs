@@ -8,7 +8,7 @@
 //! - **A day is active once the person did something in it** ([`crate::Fact::PersonActed`]). Agents
 //!   working by themselves, or purlis left open, make no summary.
 //! - **A count is of different things**, each once a day, so nothing told twice, by a restart or a
-//!   crash, counts twice. It stops at [`Range::MOST`]: the device keeps no exact count either.
+//!   crash, counts twice. It stops at [`Range::MOST`]: the device never keeps more.
 //! - **Days only go forward.** While the clock is behind the last day counted, nothing is counted:
 //!   that day may have had its summary. A day later, the clock is believed.
 
@@ -97,7 +97,7 @@ pub(crate) fn count(kept: &mut Kept, counts: Counts, today: Date) -> bool {
 
 /// Takes the day being counted, where it is over by `today`, and answers its day and its summary if
 /// it was active. What a newer build counts is that build's to take.
-pub(crate) fn take_over(kept: &mut Kept, today: Date) -> Option<(Date, DailySummary)> {
+pub(crate) fn take_ended_day(kept: &mut Kept, today: Date) -> Option<(Date, DailySummary)> {
     let Some(Entry::Whole(counting)) = &kept.counting else {
         return None;
     };
@@ -110,8 +110,8 @@ pub(crate) fn take_over(kept: &mut Kept, today: Date) -> Option<(Date, DailySumm
     over.map(|summary| (day, summary))
 }
 
-/// Believes a clock that has been behind the last day counted for [`OLD_FOR`]: that day was one that a
-/// clock ahead made up, or this one is wrong for good. Its counts go, and so may those of the day
+/// Believes a clock that has been behind the last day counted for [`OLD_FOR`]: that day was one that
+/// a clock ahead made up, or this one is wrong for good. Its counts go, and so may those of the day
 /// this began on, which may have had its summary.
 pub(crate) fn believe_the_clock(kept: &mut Kept, today: Date, now: Timestamp) {
     if latest(kept).is_none_or(|latest| latest <= today) {

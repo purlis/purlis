@@ -4,12 +4,12 @@
 //! **No chat, link or command line can read or change the answer about Usage data** (#10706, ADR
 //! 0083 as amended 2026-12-27).
 //!
-//! 1. Its two commands are on the list only the window runs, so no link serves them.
+//! 1. Its commands are on the list only the window runs, so no link serves them.
 //! 2. No Rust source outside the crate, the core and the app names it: the `purlis` binary is also
 //!    a chat's MCP server and the link handler. This reads text, so it is a tripwire for an honest
 //!    mistake; a chat's sandbox denies the files themselves, to read and to write.
-//! 3. The app names it in its own module, and where it starts, opens a project, hears a chat,
-//!    starts a task and pairs a phone, and nowhere else.
+//! 3. The app names it in its own module, and where it starts, opens a project, hears a chat
+//!    and pairs a phone, and nowhere else.
 //! 4. The core names it where a step of setting up is refused, which only tells a fact (#10710):
 //!    the window's process alone hears one.
 
@@ -40,20 +40,21 @@ const MAY_NAME_IT: &[&str] = &[
     "crates/purlis-core/src/start.rs",
     "crates/purlis-core/src/worktree/git/presence.rs",
     "crates/purlis-core/tests/it/",
-    "app/src-tauri/src/dispatches.rs",
     "app/src-tauri/src/handoff/tests.rs",
+    "app/src-tauri/src/handoff/tests/from_a_phone.rs",
     "app/src-tauri/src/ipc_commands.rs",
     "app/src-tauri/src/lib.rs",
     "app/src-tauri/src/phones.rs",
     "app/src-tauri/src/planes.rs",
     "app/src-tauri/src/planes/tests.rs",
+    "app/src-tauri/src/planes/tests/what_was_used_today.rs",
     "app/src-tauri/src/usagedata.rs",
 ];
 
 #[test]
-fn both_commands_are_the_windows_and_no_link_serves_one() {
+fn its_commands_are_the_windows_and_no_link_serves_one() {
     purlis_core::unsteered!();
-    for command in ["usage_data", "answer_usage_data"] {
+    for command in ["usage_data", "answer_usage_data", "changes_looked_at"] {
         assert!(ui::window_only(command), "{command}");
         assert!(!ui::SERVED_ON_A_LINK.contains(&command), "{command}");
     }

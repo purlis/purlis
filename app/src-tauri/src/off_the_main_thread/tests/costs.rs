@@ -420,6 +420,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
         "IN_MEMORY",
         &[
             "about_charter",
+            // That the person looks at changes (#10711): a project held in memory, a digest of a
+            // name, and two facts put on a channel nothing waits on.
+            "changes_looked_at",
             // An artifact's link followed as a press would, and what the run opened in place
             // of the browser (ADR 0122, the `e2e` build only): the served page's snapshot and
             // the opened list, in memory; a link to a place is read off this thread.
