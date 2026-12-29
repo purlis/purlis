@@ -686,6 +686,12 @@
   outline-offset: var(--focus-ring-inset);
 }
 
+/* `asked by you` has its ring outside it, half as far as a control's: the line is that much taller
+   than its words, and cuts the rest. */
+.pane-crumbs .crumb-by:focus-visible {
+  outline-offset: calc(var(--focus-ring-offset) / 2);
+}
+
 /* **An item of the line set aside** (`wholeWays.ts`, #3144): in the narrowest pane, once both
    ways to end the task are, the gauge, the harness's name and Brief give up the room they were
    cut to, the last first, so the state word stays whole. It keeps its place on the line at no

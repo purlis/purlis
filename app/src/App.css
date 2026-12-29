@@ -1454,8 +1454,9 @@ body {
 /* **While the keyboard is on a way in it, that way is on screen** (#10941, WCAG 2.4.7): the path
    keeps room for one name at its least, taken from the end of the state, and starts at its start,
    so what is past its edge can be scrolled to (`PaneCrumbs.tsx`); cut from its start, it cannot.
-   Only from the keyboard: a press never moves a name from under the pointer. */
-.pane-crumbs .crumb-path:has(:focus-visible) {
+   Only from the keyboard, as the button says it (`data-focus-visible`): WebKit's own
+   `:focus-visible` may match after a press, which must not move a name from under the pointer. */
+.pane-crumbs .crumb-path:has([data-focus-visible]) {
   justify-content: flex-start;
   min-width: 1.5em;
 }
@@ -1506,6 +1507,18 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
+}
+
+/* **While the keyboard is on it, it is whole** (#10941): its hint makes it a stop, and a stop is
+   never one with no words. The end of the state gives it the room. */
+.pane-crumbs .crumb-by:focus-visible {
+  flex-shrink: 0;
+}
+
+.pane-crumbs:has(.crumb-by:focus-visible) .shown-state {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* **Brief, on the breadcrumb line** (#1494, `Brief.tsx`): one small icon button after the
