@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798579710745,
+  "lastUpdate": 1798583430456,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92652,6 +92652,48 @@ window.BENCHMARK_DATA = {
             "value": 101.869666,
             "unit": "ms",
             "extra": "median of 5 runs: 100.868, 101.274, 101.870, 102.369, 102.592 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6fa4db33f0a33ea482f17279522bd83156604fab",
+          "message": "A quick second click never answers a held forge act (#11015) (#11017)\n\nThe rows for a tag, release, CI-file push or fork a chat asked for had no\nsettle guard: \"Yes, ...\" stands where the first press was, and the next card\ncloses up into the place of one just answered. Every button there now waits\nfor its row to settle (useSettledPlace), and the row says so. A guard test\nnames any row that grants without it.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T20:05:07Z",
+          "tree_id": "6f2a364a6d996ba220ccd22cf8ad1b22afc4eb94",
+          "url": "https://github.com/purlis/purlis/commit/6fa4db33f0a33ea482f17279522bd83156604fab"
+        },
+        "date": 1798583408104,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5616175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.559, 0.562, 0.565, 0.579 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1552635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.119, 16.131, 16.155, 16.210, 16.387 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4113245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.559, 100.804, 101.411, 101.473, 102.030 ms"
           }
         ]
       }
