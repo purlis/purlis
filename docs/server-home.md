@@ -45,9 +45,19 @@ clients of that home.
 
 **The prompt value of #10601** says *empty*, *holds unsent words* or *not known*, and never what the
 words are. A phone's message is typed only at a prompt known to be empty. With no window, nobody
-types at the pane to clear a *not known*, so the home follows the keys itself and keeps the value
-across its own restart. The change that writes it gives it a tier line in
-[`plane-format.md`](plane-format.md) first.
+types at the pane to clear a *not known*, so the home follows the keys itself.
+
+- **Built:** the session host follows every key it types into a chat, by the window's own rules, and
+  holds the value in memory. A window says whose bytes it sends. Bytes that
+  don't say leave the prompt *not known* until the person sends a line.
+- **Not built: nothing reads the host's value yet.** Whether a phone's message is typed is still
+  decided by the window, from its own copy.
+- **Which restarts it outlives:** the host's value stays when a window crashes or its link ends while
+  the chats run on. It does not stay when purlis quits, which ends every chat, nor when the session
+  host itself restarts: a chat the next host takes back is *not known*.
+- **Planned:** the window asks the host after a crash, and the home keeps the value across its own
+  restart. The change that writes it to disk gives it a tier line in
+  [`plane-format.md`](plane-format.md) first.
 
 ## How a client reaches it
 

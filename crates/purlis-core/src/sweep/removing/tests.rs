@@ -1041,6 +1041,20 @@ fn an_open_mark_whose_branch_cannot_be_read_holds_every_branch() {
         ),
         Ok(Some(("api".to_owned(), "b".to_owned())))
     );
+    // A clearing (#8206) keeps its folder and its branch: prune waits for neither.
+    assert_eq!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::Clearing {
+                ts: at().to_string(),
+                ws: "alpha".to_owned(),
+                repo: "api".to_owned(),
+                piece: "done".to_owned(),
+                line: None,
+            }]))
+        ),
+        Ok(None)
+    );
     // Listed as open, but with no steps to read.
     assert!(super::branch_a_mark_holds(&mark, Ok(None)).is_err());
     // Its steps do not begin with its marking.

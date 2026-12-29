@@ -26,6 +26,7 @@
 //! | `stop_all` (1.5) | yes | yes | yes | yes | | yes |
 //! | `kill_switch`, the switch's state (1.5) | yes | yes | yes | yes | | yes |
 //! | `rearm` (1.5) | yes | | | | | relayed (#2051) |
+//! | `open_at_home`, `leave_home`, `home_projects`: the projects a host is the home of, and the person's yes to one (1.131) | yes | | | | | |
 //! | a start's `launch`, the window's own composed start (1.2) | yes | | | | | relayed |
 //! | `deal`, `dealt_already` (1.3) | yes | | | | | relayed |
 //! | `reply_heard`, and the `heard` lines pushed (1.3) | yes | | | | | relayed |
@@ -106,6 +107,9 @@
 //!   names no harness, such as a shell.
 //! - **Holding a project is the window's alone** (1.2): a hold says where the project is on the
 //!   host's machine, and only the window, whose projects they are, says so or lets go.
+//! - **Which projects a host is the home of is said by a device with full rights alone, on that
+//!   host itself** (1.131, #10618; ADR 0134): opening one is the person's yes to what it
+//!   contributes on that machine. It is never relayed: a runner is the home of none.
 //! - **A project's numbers are dealt for the window alone** (1.3), as its holds are: `deal`
 //!   and `dealt_already` go with the `hold_project` row.
 //! - **"Relayed": a runner's host takes the window's own commands from its desktop's host**
@@ -380,6 +384,10 @@ pub enum Power {
     /// holds, what its chats are answered from in the home, and the
     /// window's moves of it.
     Board,
+    /// `open_at_home`, `leave_home` and `home_projects` (1.131, #10618): which projects a host is
+    /// the home of, and the person's yes to one. A device with full rights on this machine's own
+    /// host: never relayed, since a runner's projects are its desktop's.
+    Home,
     /// `programs_of` (1.13): a held project's programs, with what a window takes each back by,
     /// its confinement's place among them. A link between hosts is answered its window's alone
     /// (#4271).

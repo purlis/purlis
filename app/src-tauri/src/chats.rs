@@ -8897,6 +8897,7 @@ impl Chats {
         let started = lock(&self.reattached_starts).get(id).cloned().flatten();
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
+            chat: Some(id.to_owned()),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {
@@ -9114,6 +9115,21 @@ impl Chats {
             .collect();
         tasks.sort_by_key(|(number, _)| *number);
         tasks
+    }
+
+    /// The tasks that wait on their request (#10636), by number, lowest first, each with the
+    /// request's number.
+    pub(crate) fn waiting_on_requests(&self) -> Vec<(u32, u64)> {
+        let mut waiting: Vec<_> = lock(&self.open)
+            .iter()
+            .filter_map(|(number, one)| {
+                let from = one.chat.from.as_ref()?;
+                let task = from.mode == purlis_core::reopen::Mode::Task;
+                Some((*number, from.report.request().filter(|_| task)?))
+            })
+            .collect();
+        waiting.sort_unstable();
+        waiting
     }
 
     /// Whether the app is quitting or letting go of the project: the chats' programs are
@@ -11294,6 +11310,17 @@ impl Chats {
         lock(&self.coming)
             .iter()
             .any(|one| !one.starting && Some(one.number) == front)
+    }
+
+    /// Whether a task open here, or still coming back, waits on its request (#10649).
+    pub(crate) fn any_waits_on_its_request(&self) -> bool {
+        let waits = |chat: &Chat| {
+            chat.from
+                .as_ref()
+                .is_some_and(|from| from.report.request().is_some())
+        };
+        lock(&self.open).values().any(|one| waits(&one.chat))
+            || lock(&self.coming).iter().any(|one| waits(&one.chat))
     }
 
     /// How many chats a launch has registered and not started yet, those starting among them.

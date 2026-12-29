@@ -126,7 +126,7 @@ export const Adding: Story = {
     const canvas = within(context.canvasElement);
     await canvas.findByText(/Installing purlis on build-box/);
     await untilFocused(
-      () => canvas.getByRole("button", { name: "Trust and add" }),
+      () => canvas.getByRole("button", { name: "Adding…" }),
       "Trust and add keeps the keyboard while it runs",
     );
   },

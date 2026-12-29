@@ -565,6 +565,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
         pressure,
         waiting_for_disk: Vec::new(),
         hysteresis: 5e9,
+        cleared: None,
     };
     let disks = Disks {
         disks: vec![

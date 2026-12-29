@@ -4,15 +4,17 @@
 //! **The asks a host holds, and the answers it takes** (#9756, ADR 0135 as it applies to asks).
 //!
 //! The window gives its host each project's permission asks as it shows them, a runner chat's the
-//! same way as a local one's. [`Book`] holds them: it writes each one's digest, gives every
+//! same way as a local one's; and a project's home gives those it raised itself (#10619), with or
+//! without a window. [`Book`] holds them: it writes each one's digest, gives every
 //! change a revision, and tells each link that follows. An answer is checked against it
 //! ([`Book::accept`]), kept by its id before anything is done ([`answers::Answers`]), and carried
-//! out by the window the ask came from. What calls it, under the host's one lock, is
+//! out by whoever gave the ask: its window, or its home. What calls it, under the host's one lock, is
 //! [`crate::hosting::Hosting`].
 
 pub(crate) mod answers;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use purlis_session_protocol::asks::{
@@ -133,9 +135,19 @@ pub(crate) fn said_by_the_window(outcome: AskOutcome) -> AskOutcome {
 /// An ask, by its project and its key.
 type Key = (String, String);
 
+/// **Who gave an ask, and carries its answer out.** A list takes the place of its own giver's
+/// alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Giver {
+    /// The window on this link: it goes as the link does.
+    Window(u64),
+    /// The project's home itself, in the folder it holds it at (#10619): it stays while the host
+    /// holds the project, whichever window comes or goes.
+    Home(PathBuf),
+}
+
 struct Held {
-    /// The window's link that gave it.
-    link: u64,
+    by: Giver,
     ask: HeldAsk,
     /// How long it is, as JSON.
     bytes: usize,
@@ -339,6 +351,68 @@ impl Book {
         now: u64,
         tell: Tell<'_>,
     ) -> Result<Vec<AskDigest>, String> {
+        self.hold_of(Giver::Window(link), project, asks, now, tell)
+    }
+
+    /// **Holds `asks`, every one the home of `project` at `path` holds itself** (#10619), in place
+    /// of those it gave before, as [`Book::hold`] does a window's. Past what a host holds, the
+    /// rest are held all the same: those that timed out are left out first, the oldest first, and
+    /// then the newest that wait.
+    pub(crate) fn hold_in_the_home(
+        &mut self,
+        path: &Path,
+        project: &str,
+        asks: Vec<AskShown>,
+        now: u64,
+        tell: Tell<'_>,
+    ) -> Result<(), String> {
+        let home = Giver::Home(path.to_owned());
+        let asks = self.that_fit(&home, project, asks);
+        self.hold_of(home, project, asks, now, tell).map(drop)
+    }
+
+    /// `asks`, without those that `giver`'s list has no room for.
+    fn that_fit(&self, giver: &Giver, project: &str, mut asks: Vec<AskShown>) -> Vec<AskShown> {
+        let elsewhere: usize = self
+            .held
+            .iter()
+            .filter(|(key, held)| !(key.0 == project && held.by == *giver))
+            .map(|(_, held)| held.bytes)
+            .sum();
+        let room = MOST_BYTES_OF_A_PROJECT.min(MOST_BYTES_HELD.saturating_sub(elsewhere));
+        // The first to stay first. An ask's id sorts by when it was raised.
+        asks.sort_by(|one, other| match (one.timed_out, other.timed_out) {
+            (None, None) => one.ask.cmp(&other.ask),
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(at), Some(than)) => than.cmp(&at).then_with(|| other.ask.cmp(&one.ask)),
+        });
+        asks.truncate(MOST_HELD_OF_A_PROJECT);
+        let mut bytes = 0;
+        asks.retain(|shown| {
+            let its = size_of(&held_as(project, shown.clone()));
+            let fits = bytes + its <= room;
+            bytes += if fits { its } else { 0 };
+            fits
+        });
+        asks
+    }
+
+    /// Whether `key` is an ask a home holds, which no other giver's list takes over.
+    fn is_another_homes(&self, key: &Key, giver: &Giver) -> bool {
+        self.held
+            .get(key)
+            .is_some_and(|held| matches!(held.by, Giver::Home(_)) && held.by != *giver)
+    }
+
+    fn hold_of(
+        &mut self,
+        giver: Giver,
+        project: &str,
+        asks: Vec<AskShown>,
+        now: u64,
+        tell: Tell<'_>,
+    ) -> Result<Vec<AskDigest>, String> {
         if asks.len() > MOST_HELD_OF_A_PROJECT {
             return Err(format!(
                 "a host holds at most {MOST_HELD_OF_A_PROJECT} asks of a project, and these are {}",
@@ -349,14 +423,13 @@ impl Book {
         let mut keys = HashSet::new();
         for shown in asks {
             let key = (project.to_owned(), shown.ask.clone());
-            if self.answered.contains_key(&key) || !keys.insert(key.clone()) {
+            if self.answered.contains_key(&key)
+                || self.is_another_homes(&key, &giver)
+                || !keys.insert(key.clone())
+            {
                 continue;
             }
-            let ask = HeldAsk {
-                project: project.to_owned(),
-                digest: digest_of(project, &shown),
-                shown,
-            };
+            let ask = held_as(project, shown);
             let bytes = size_of(&ask);
             given.push((key, ask, bytes));
         }
@@ -364,7 +437,7 @@ impl Book {
         let of_the_rest: usize = self
             .held
             .iter()
-            .filter(|(key, held)| !(keys.contains(*key) || key.0 == project && held.link == link))
+            .filter(|(key, held)| !(keys.contains(*key) || key.0 == project && held.by == giver))
             .map(|(_, held)| held.bytes)
             .sum();
         if of_the_project > MOST_BYTES_OF_A_PROJECT
@@ -375,7 +448,7 @@ impl Book {
         let left_out: Vec<Key> = self
             .held
             .iter()
-            .filter(|(key, held)| key.0 == project && held.link == link && !keys.contains(*key))
+            .filter(|(key, held)| key.0 == project && held.by == giver && !keys.contains(*key))
             .map(|(key, _)| key.clone())
             .collect();
         for key in left_out {
@@ -396,7 +469,7 @@ impl Book {
             });
             let changed = match self.held.get_mut(&key) {
                 Some(held) => {
-                    held.link = link;
+                    held.by = giver.clone();
                     if let Some(answering) = &mut held.answering {
                         answering.left_out = false;
                     }
@@ -409,7 +482,7 @@ impl Book {
                     self.held.insert(
                         key,
                         Held {
-                            link,
+                            by: giver.clone(),
                             ask: ask.clone(),
                             bytes,
                             answering: None,
@@ -507,12 +580,19 @@ impl Book {
     pub(crate) fn link_gone(&mut self, link: u64, now: u64, tell: Tell<'_>) {
         self.follows_no_more(link);
         self.carrying.retain(|_, one| one.link != link);
-        self.let_go(|_, held| held.link == link, now, tell);
+        self.let_go(|_, held| held.by == Giver::Window(link), now, tell);
     }
 
     /// `link` holds `project` no more: nor does this host hold what it gave of it.
     pub(crate) fn project_let_go(&mut self, link: u64, project: &str, now: u64, tell: Tell<'_>) {
-        self.let_go(|key, held| held.link == link && key.0 == project, now, tell);
+        let window = Giver::Window(link);
+        self.let_go(|key, held| held.by == window && key.0 == project, now, tell);
+    }
+
+    /// This host holds `project` at `path` no more: nor what its home held there.
+    pub(crate) fn home_let_go(&mut self, path: &Path, project: &str, now: u64, tell: Tell<'_>) {
+        let home = Giver::Home(path.to_owned());
+        self.let_go(|key, held| held.by == home && key.0 == project, now, tell);
     }
 
     fn let_go(&mut self, which: impl Fn(&Key, &Held) -> bool, now: u64, tell: Tell<'_>) {
@@ -647,15 +727,15 @@ impl Book {
             .map(|one| one.allows)
     }
 
-    /// **The window's link that gave `project`'s ask `ask`, and the chat that asks it**, where a
-    /// phone's mark of it, shown as `digest`, may be kept (#9757): an ask held no more is gone, and
+    /// **The window's link that gave `project`'s ask `ask`, none where its home did, and the chat
+    /// that asks it**, where a phone's mark of it, shown as `digest`, may be kept (#9757): an ask held no more is gone, and
     /// one that shows something else since is changed.
     pub(crate) fn marked(
         &self,
         project: &str,
         ask: &str,
         digest: &str,
-    ) -> Result<(u64, u32), AskOutcome> {
+    ) -> Result<(Option<u64>, u32), AskOutcome> {
         let held = self
             .held
             .get(&(project.to_owned(), ask.to_owned()))
@@ -663,7 +743,11 @@ impl Book {
         if held.ask.digest != digest {
             return Err(AskOutcome::Changed { ask: None });
         }
-        Ok((held.link, held.ask.shown.chat))
+        let window = match held.by {
+            Giver::Window(link) => Some(link),
+            Giver::Home(_) => None,
+        };
+        Ok((window, held.ask.shown.chat))
     }
 
     /// Whether `project`'s ask `ask` is held here now.
@@ -709,27 +793,53 @@ impl Book {
         answer: &str,
         tell: Tell<'_>,
     ) -> Option<(u64, oneshot::Receiver<AskOutcome>)> {
-        let held = self.held.get(&(project.to_owned(), ask.to_owned()))?;
-        let answering = held.answering.as_ref()?;
-        let (by, digest) = (answering.by.clone(), answering.digest.clone());
-        self.asked += 1;
-        let question = self.asked;
-        let link = held.link;
-        let carry = AnswerToCarry {
-            question,
-            project: project.to_owned(),
-            chat: held.ask.shown.chat,
-            ask: ask.to_owned(),
-            digest,
-            answer: answer.to_owned(),
-            by,
+        let (Giver::Window(link), carry) = self.next_to_carry(project, ask, answer)? else {
+            return None;
         };
+        let question = carry.question;
         if !tell(link, Pushed::CarryAnswer(carry)) {
             return None;
         }
         let (ended, outcome) = oneshot::channel();
         self.carrying.insert(question, Carrying { link, ended });
         Some((question, outcome))
+    }
+
+    /// **The accepted answer, where the ask is its home's own to carry out** (#10619), and the
+    /// folder that home holds the project at.
+    pub(crate) fn carry_in_the_home(
+        &mut self,
+        project: &str,
+        ask: &str,
+        answer: &str,
+    ) -> Option<(PathBuf, AnswerToCarry)> {
+        match self.next_to_carry(project, ask, answer)? {
+            (Giver::Home(path), carry) => Some((path, carry)),
+            (Giver::Window(_), _) => None,
+        }
+    }
+
+    /// The accepted answer to `project`'s ask `ask`, under a question of its own, and who carries
+    /// it out.
+    fn next_to_carry(
+        &mut self,
+        project: &str,
+        ask: &str,
+        answer: &str,
+    ) -> Option<(Giver, AnswerToCarry)> {
+        let held = self.held.get(&(project.to_owned(), ask.to_owned()))?;
+        let answering = held.answering.as_ref()?;
+        self.asked += 1;
+        let carry = AnswerToCarry {
+            question: self.asked,
+            project: project.to_owned(),
+            chat: held.ask.shown.chat,
+            ask: ask.to_owned(),
+            digest: answering.digest.clone(),
+            answer: answer.to_owned(),
+            by: answering.by.clone(),
+        };
+        Some((held.by.clone(), carry))
     }
 
     /// `link`'s window says how `question` ended ([`said_by_the_window`]): nothing, where it was
@@ -883,6 +993,15 @@ fn digest_of(project: &str, shown: &AskShown) -> String {
     };
     let said = serde_json::to_vec(&(project, what)).unwrap_or_default();
     answers::hex(&sha2::Sha256::digest(said))
+}
+
+/// `shown`, an ask of `project`, as it is held: with its digest.
+fn held_as(project: &str, shown: AskShown) -> HeldAsk {
+    HeldAsk {
+        project: project.to_owned(),
+        digest: digest_of(project, &shown),
+        shown,
+    }
 }
 
 fn size_of(what: &impl serde::Serialize) -> usize {

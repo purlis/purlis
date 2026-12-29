@@ -1619,12 +1619,16 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
                 ci: purlis_core::forge::checks::Ci::Passed,
                 why: None,
                 failed: Vec::new(),
+                each: Vec::new(),
             },
             ruleset: purlis_core::mergehold::Ruleset::Protects,
             gaps: String::new(),
             approved_by: None,
             squash: false,
             read_at: 40,
+            required: purlis_core::forge::checks::Required::Unnamed,
+            reviews_read: true,
+            skips_checks: None,
         },
         act: purlis_core::mergehold::LandAs::Merge,
         pin: None,
@@ -1635,6 +1639,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         performing: None,
         first_gaps: String::new(),
         unaccepted: false,
+        asking: purlis_core::mergehold::Asking::default(),
     }
 }
 
@@ -1678,11 +1683,21 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
             repo: "o/r".to_owned(),
             number: 12,
             head: "0123456789abcdef0123456789abcdef01234567".to_owned(),
-            facts: MergeShown {
+            facts: Box::new(MergeShown {
                 title: "Add the parser".to_owned(),
                 author: "octo".to_owned(),
                 base: "main".to_owned(),
                 checks: "PASSED".to_owned(),
+                by_required: false,
+                required_unread: false,
+                required_refused: None,
+                unconfirmed: Vec::new(),
+                app_unchecked: false,
+                waiting: Vec::new(),
+                failed: Vec::new(),
+                other_red: Vec::new(),
+                changed: None,
+                question: 0,
                 read_at: 40,
                 ruleset: RulesetShown::Protects,
                 ruleset_why: None,
@@ -1695,7 +1710,8 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
                 unaccepted: false,
-            },
+            }),
+            queues: false,
             performing: None,
         }
     );
@@ -4390,6 +4406,20 @@ fn a_merge_row_says_what_is_running_only_while_a_press_of_it_is() {
     ] {
         waits.performing = Some(Running { press: 1, act });
         assert_eq!(said(&waits), Some(running.to_owned()));
+    }
+}
+
+/// #10789: the window says whether a press queues or merges by this, never by the button's words.
+#[test]
+fn a_merge_row_says_whether_its_press_joins_the_merge_queue() {
+    use purlis_core::mergehold::LandAs;
+    for (act, joins) in [(LandAs::Merge, false), (LandAs::Enqueue, true)] {
+        let mut waits = a_held_merge(3);
+        waits.act = act;
+        match merge_hold(&waits).answer {
+            AnswerPath::MergeHold { queues, .. } => assert_eq!(queues, joins),
+            other => panic!("a merge hold: {other:?}"),
+        }
     }
 }
 

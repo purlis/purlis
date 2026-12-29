@@ -788,6 +788,18 @@ pub trait SessionHost: Send + Sync {
     /// (charter#493).
     fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String>;
 
+    /// [`Self::input`], with whose bytes they are, which a session host follows the chat's prompt
+    /// by (#10601). A host that follows none only types them, by default.
+    fn input_of(
+        &self,
+        id: u32,
+        whose: purlis_session_protocol::session::Whose,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let _ = whose;
+        self.input(id, bytes)
+    }
+
     /// Gives a session's terminal, and the screen its views are drawn from, a new size. The
     /// program hears of it from its terminal, as it would in any other.
     fn resize(&self, id: u32, size: Size) -> Result<(), String>;
@@ -1523,6 +1535,8 @@ pub(crate) mod pretend {
         /// every other, and a close of it answers `Ok` (#8256).
         listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
+        /// Whose each was said to be ([`SessionHost::input_of`]).
+        typed_by: Mutex<Vec<(u32, purlis_session_protocol::session::Whose)>>,
         dealt: AtomicU32,
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
@@ -1546,6 +1560,10 @@ pub(crate) mod pretend {
         while_opening: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         /// Why it types nothing, while a test has it refuse input ([`Pretend::refuses_input`]).
         refusing_input: Mutex<Option<String>>,
+        /// Why it refuses the next thing typed, and that alone ([`Pretend::refuses_next_input`]).
+        refusing_next_input: Mutex<Option<String>>,
+        /// Whether it panics at the next thing typed ([`Pretend::panics_at_next_input`]).
+        panicking_at_next_input: AtomicBool,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
         refusing_numbers: Mutex<Vec<(u32, String)>>,
         /// How long each start takes ([`Pretend::takes`]).
@@ -2077,6 +2095,18 @@ pub(crate) mod pretend {
             *lock(&self.seen.refusing_input) = why.map(str::to_owned);
         }
 
+        /// Refuses the next thing typed with `why`, and takes what comes after it.
+        pub fn refuses_next_input(&self, why: &str) {
+            *lock(&self.seen.refusing_next_input) = Some(why.to_owned());
+        }
+
+        /// Panics at the next thing typed, and takes what comes after it.
+        pub fn panics_at_next_input(&self) {
+            self.seen
+                .panicking_at_next_input
+                .store(true, Ordering::SeqCst);
+        }
+
         /// Refuses a start asked for under `number` with `why`, and starts every other: what
         /// a launch meets when one chat's program will not start and the rest do.
         pub fn refuses_number(&self, number: u32, why: &str) {
@@ -2133,6 +2163,15 @@ pub(crate) mod pretend {
                 .iter()
                 .filter(|(to, _)| *to == id)
                 .map(|(_, bytes)| bytes.clone())
+                .collect()
+        }
+
+        /// Whose each write to session `id`'s terminal was said to be, in order.
+        pub fn typed_by(&self, id: u32) -> Vec<purlis_session_protocol::session::Whose> {
+            lock(&self.seen.typed_by)
+                .iter()
+                .filter(|(to, _)| *to == id)
+                .map(|(_, whose)| *whose)
                 .collect()
         }
 
@@ -2519,9 +2558,28 @@ pub(crate) mod pretend {
             if let Some(why) = lock(&self.seen.refusing_input).clone() {
                 return Err(why);
             }
+            if let Some(why) = lock(&self.seen.refusing_next_input).take() {
+                return Err(why);
+            }
+            assert!(
+                !self
+                    .seen
+                    .panicking_at_next_input
+                    .swap(false, Ordering::SeqCst),
+                "the pretend host was told to panic"
+            );
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())
+        }
+        fn input_of(
+            &self,
+            id: u32,
+            whose: purlis_session_protocol::session::Whose,
+            bytes: &[u8],
+        ) -> Result<(), String> {
+            lock(&self.seen.typed_by).push((id, whose));
+            self.input(id, bytes)
         }
         fn resize(&self, id: u32, size: Size) -> Result<(), String> {
             self.here(id)?;

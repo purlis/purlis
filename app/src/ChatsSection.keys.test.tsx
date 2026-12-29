@@ -183,6 +183,34 @@ describe("a row's own keys", () => {
     expect(opened).toEqual([3, 1]);
   });
 
+  // The person's report (#10885): switching to a chat with sub-chats folded it too.
+  it.each([
+    { by: "a press", open: true },
+    { by: "a press", open: false },
+    { by: "Enter", open: true },
+    { by: "Enter", open: false },
+  ])(
+    "only open a chat with sub-chats, its fold as it was: on $by, unfolded $open",
+    async ({ by, open }) => {
+      const { opened } = draw();
+      if (!open) await keysOn(rowOf(1), "{ArrowLeft}");
+      expect(rowOf(1)).toHaveAttribute("aria-expanded", String(open));
+      if (by === "Enter") await keysOn(rowOf(1), "{Enter}");
+      else await userEvent.click(within(rowOf(1)).getByText("steward 1"));
+      expect(opened).toEqual([1]);
+      expect(rowOf(1)).toHaveAttribute("aria-expanded", String(open));
+    },
+  );
+
+  it("fold a chat with sub-chats by its twist, which opens nothing", async () => {
+    const { opened } = draw();
+    await userEvent.click(within(rowOf(1)).getByRole("button", { name: /Collapse/ }));
+    expect(rowOf(1)).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(within(rowOf(1)).getByRole("button", { name: /Expand/ }));
+    expect(rowOf(1)).toHaveAttribute("aria-expanded", "true");
+    expect(opened).toEqual([]);
+  });
+
   it("open a task beside its session on Space, and say why not on a chat that is no task", async () => {
     const { pressed, opened } = draw({ offers: [offer(besideId(2))] });
     act(() => rowOf(2).focus());
@@ -318,6 +346,15 @@ describe("a chat's finished tasks, from the keyboard", () => {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(document.querySelector('[data-task-id="t-2"]')).not.toBeNull());
     expect(screen.getByRole("button", { name: "Clear finished" })).toBeInTheDocument();
+  });
+
+  it("open and fold the done ones' line on a press", async () => {
+    draw({ finished: FINISHED });
+    const line = rowNamed(treeNamed("Chats of this project"), /^Finished \(1\)/);
+    await userEvent.click(within(line).getByText("Finished (1)"));
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(within(line).getByText("Finished (1)"));
+    expect(line).toHaveAttribute("aria-expanded", "false");
   });
 });
 

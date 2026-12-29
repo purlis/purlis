@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { Explorer, type Spot } from "./Explorer";
@@ -152,6 +152,17 @@ describe("picking several rows of a branch's files (#1151)", () => {
     // A second Cmd-click takes a row back out.
     fireEvent.click(item("a.txt"), { metaKey: true });
     expect(picked()).toEqual(["docs"]);
+  });
+
+  it("picks a folder and leaves its fold as it was, while a plain click folds it (#10885)", async () => {
+    await draw();
+
+    fireEvent.click(item("docs"), { ctrlKey: true });
+    expect(picked()).toEqual(["docs"]);
+    expect(item("docs")).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(item("docs"));
+    await waitFor(() => expect(item("docs")).toHaveAttribute("aria-expanded", "true"));
   });
 
   it("picks every row from the last one clicked on Shift and a click", async () => {

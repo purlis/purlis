@@ -583,6 +583,7 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         },
         &task.why,
     );
+    crate::restored::let_go(held, chat);
     // The chat that asked is flagged for nothing (#1491): the person pressed End task
     // themselves, and has just seen its row.
     Ok(())

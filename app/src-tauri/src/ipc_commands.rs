@@ -95,6 +95,7 @@ macro_rules! app_commands {
                 foldersapply::folders_apply,
                 mergewatch::merge_watch_focus,
                 reposmodel::repos_view_closed,
+                reposmodel::low_disks,
                 setaside::folder_reveal,
                 harnessdecls::project_harness_declarations,
                 harnessdecls::open_harness_declaration,

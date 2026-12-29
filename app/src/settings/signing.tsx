@@ -208,7 +208,9 @@ function On({
     setConfirming(false);
     const run =
       what === "replaced" ? commands.signingReplaceKey() : commands.signingRemoveEverywhere();
-    void run.then((done) => {
+    // A call that never reached the core is said as a refusal is, and leaves nothing turning.
+    const said = run.catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    void said.then((done) => {
       setBusy(undefined);
       setDid(done.status === "ok" ? { what, done: done.data } : { why: done.error });
       setAsked((was) => was + 1);

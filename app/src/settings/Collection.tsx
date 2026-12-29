@@ -452,6 +452,14 @@ export function runningSaid(running: number, label: string, noun: string): strin
   return `${one ? "1 open chat runs" : `${running} open chats run`} on ${label}. ${one ? "It keeps" : "They keep"} running, but the next launch cannot start ${one ? "it" : "them"} again, since no ${noun} is called ${label} then.`;
 }
 
+/** A send that failed before the core could answer, said as the core's own refusal is, so the form
+ *  stays open with why and nothing on it is left turning (#10789). */
+const unsent = (err: unknown): EntryRefusal => ({
+  fields: {},
+  referrers: [],
+  reasons: [String(err)],
+});
+
 /** A picker's New… asking for the Add form (ST-4): `then` is handed the added entry's name. */
 export type Asked = { ask: number; then: (name: string) => void };
 
@@ -688,11 +696,13 @@ function AddForm({
   };
   const send = async () => {
     setSending(true);
-    const said = await driver.entry(id, {
-      collection: collection.name,
-      base: collection.base,
-      add: values,
-    });
+    const said = await driver
+      .entry(id, {
+        collection: collection.name,
+        base: collection.base,
+        add: values,
+      })
+      .catch(unsent);
     setSending(false);
     if (said) {
       setRefusal(said);
@@ -813,13 +823,15 @@ function RenameForm({
   }, [opened]);
   const send = async (everywhere: boolean) => {
     setSending(everywhere ? "everywhere" : "here");
-    const said = await driver.entry(id, {
-      collection: collection.name,
-      base: collection.base,
-      rename: entry.id,
-      to,
-      ...(everywhere ? { everywhere } : {}),
-    });
+    const said = await driver
+      .entry(id, {
+        collection: collection.name,
+        base: collection.base,
+        rename: entry.id,
+        to,
+        ...(everywhere ? { everywhere } : {}),
+      })
+      .catch((err: unknown) => ({ ...unsent(err), fields: { name: [String(err)] }, reasons: [] }));
     setSending(undefined);
     if (said) {
       setRefusal(said);

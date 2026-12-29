@@ -344,7 +344,7 @@ export function SkillSourcesPage({
     then?: Parameters<StudioChange>[2],
   ) => {
     const from = at;
-    change(
+    return change(
       label,
       () =>
         run().then((answer) => {
@@ -658,7 +658,7 @@ function SourcesList({
             size="sm"
             variant="primary"
             icon={<Plus aria-hidden="true" />}
-            isDisabled={busy}
+            unavailable={busy}
             tooltip={busy ? BUSY : undefined}
             onPress={() => onAdd()}
           >
@@ -734,7 +734,7 @@ function SourcesList({
                   action={
                     <Button
                       size="sm"
-                      isDisabled={busy}
+                      unavailable={busy}
                       tooltip={busy ? BUSY : undefined}
                       onPress={() => onAdd()}
                     >
@@ -814,7 +814,7 @@ function SourcesList({
                   <ButtonRow size="sm">
                     <Button
                       size="sm"
-                      isDisabled={busy}
+                      unavailable={busy}
                       tooltip={busy ? BUSY : undefined}
                       aria-label={`Add ${one.name}`}
                       onPress={() => onAdd(one)}
@@ -1176,7 +1176,7 @@ function SourcePage({
           {source.kind === "git" && (
             <Button
               size="sm"
-              isDisabled={busy}
+              unavailable={busy}
               tooltip={busy ? BUSY : undefined}
               onPress={() => {
                 // Keeping the skills is what it starts from, each time it opens.

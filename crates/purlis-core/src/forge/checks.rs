@@ -68,6 +68,131 @@ pub struct Checks {
     /// The checks that failed, at most [`FAILED_NAMED`] of them: what a red save's pull
     /// request is named by (ADR 0051, amended 2026-10-13).
     pub failed: Vec<FailedCheck>,
+    /// **Every check that was counted, by name** (#10785), as GitHub gives them: what the checks a
+    /// base requires are looked up in ([`Checks::judged`]). Of one check run more than once, the
+    /// newest run. Empty for GitLab's pipelines.
+    pub each: Vec<EachCheck>,
+}
+
+/// One check at a commit, as [`Checks::each`] lists it. The name is the forge's, uncut, since a
+/// required check is found by it: a reader that shows it cuts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EachCheck {
+    pub name: String,
+    /// The app that made it, where the forge says (a GitHub check run's).
+    pub app: Option<u64>,
+    pub ci: Ci,
+}
+
+/// **A check a branch's rules require** before a request merges into it (#10785).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequiredCheck {
+    pub name: String,
+    /// The one app whose check counts, where the rule names one.
+    pub app: Option<u64>,
+}
+
+impl RequiredCheck {
+    /// Whether `check` is this one, as far as purlis can tell. **Where the rule names an app,
+    /// another app's check never is.** A commit status does not say which app posted it, so one of
+    /// this name counts, unconfirmed ([`Judged::unconfirmed`]): the forge, which knows, holds the
+    /// merge to the app.
+    fn is(&self, check: &EachCheck) -> bool {
+        self.name == check.name
+            && (self.app.is_none() || check.app.is_none() || self.app == check.app)
+    }
+
+    /// Whether `check` is known to be this one's: of the app the rule names, where it names one.
+    fn confirmed_by(&self, check: &EachCheck) -> bool {
+        self.is(check) && (self.app.is_none() || self.app == check.app)
+    }
+}
+
+/// **The checks a request's base requires**, as the forge was read (#10785).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Required {
+    /// This forge names none (GitLab, whose pipeline is judged whole).
+    #[default]
+    Unnamed,
+    /// These, which may be none.
+    Named(Vec<RequiredCheck>),
+    /// They were not read this time, in a way that may pass by itself: every read asks for them
+    /// again, and no press is offered until one gives them.
+    Unread,
+    /// **The forge refuses to say, in these words**: the sign-in lacks the right, or finds
+    /// nothing. Asking again gives the same until the person puts that right, so nothing asks by
+    /// itself, and no press is offered.
+    Refused(String),
+    /// **The forge answered, and purlis does not read its answer whole, for this reason**: a full
+    /// page of rules, a rule in words it does not know. Nobody can put that right from here, so
+    /// nothing asks by itself, and no press is offered.
+    Unreadable(String),
+}
+
+/// The longest reason a sentence of purlis's gives for [`Required::stands`], in characters: what
+/// to do comes after it, and is never cut.
+const WHY_LIMIT: usize = 160;
+
+impl Required {
+    /// What `read`, a forge's answer to which checks `branch` of `path` requires, says of them. A
+    /// refusal keeps the forge's reason alone: whoever shows it says what was being read.
+    pub fn of(read: Result<Required, ForgeError>, path: &str, branch: &str) -> Required {
+        match read {
+            Ok(read) => read,
+            Err(why) if why.passing() => Required::Unread,
+            Err(why) => {
+                let doing = reading_required(path, branch);
+                let said = why.said();
+                let bare = said.strip_prefix(&doing).unwrap_or(said);
+                let bare = bare.strip_prefix(" failed").unwrap_or(bare);
+                Required::Refused(bare.trim_start_matches([':', ' ']).to_owned())
+            }
+        }
+    }
+
+    /// **Why they can't be read as things stand, and what to do about it**, or `None` where they
+    /// were read or may be yet.
+    pub fn stands(&self) -> Option<String> {
+        let (why, then) = match self {
+            Required::Refused(why) => (
+                why,
+                "Merge it on the forge, or put that right and have the chat ask again",
+            ),
+            Required::Unreadable(why) => (why, "Merge it on the forge"),
+            Required::Unnamed | Required::Named(_) | Required::Unread => return None,
+        };
+        let why = crate::shown::one_line(why.trim_end_matches(['.', ' ', '\n']), WHY_LIMIT);
+        Some(format!("{why}. {then}"))
+    }
+}
+
+/// What reading the checks `branch` of `path` requires is called in its error.
+pub(super) fn reading_required(path: &str, branch: &str) -> String {
+    format!("reading the checks {branch} of {path} requires")
+}
+
+/// **The checks at a commit, judged by those its base requires** ([`Checks::judged`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    pub ci: Ci,
+    /// Whether `ci` is the word of the required checks alone. Otherwise it is every check's.
+    pub by_required: bool,
+    /// The required checks still running or not reported yet.
+    pub waiting: Vec<String>,
+    /// The required checks that failed.
+    pub failed: Vec<String>,
+    /// **The required checks that passed by a status that does not say its app**, where the rule
+    /// names one: only the forge can tell whether that app posted it.
+    pub unconfirmed: Vec<String>,
+    /// The checks that failed and are not required: never the verdict.
+    pub other_red: Vec<String>,
+}
+
+impl Judged {
+    /// Every failed check, required or not.
+    pub fn red(&self) -> impl Iterator<Item = &String> {
+        self.failed.iter().chain(&self.other_red)
+    }
 }
 
 impl Checks {
@@ -77,7 +202,59 @@ impl Checks {
             ci: Ci::Unknown,
             why: Some(why.into()),
             failed: Vec::new(),
+            each: Vec::new(),
         }
+    }
+
+    /// **These checks, judged by the ones the base requires** (#10785). A required check that has
+    /// not reported is waited for, as one that runs is. Where the forge names no required check,
+    /// or the checks were not read, the word is every check's, as [`Checks::ci`] has it.
+    pub fn judged(&self, required: &Required) -> Judged {
+        let mut judged = Judged {
+            ci: self.ci,
+            by_required: false,
+            waiting: Vec::new(),
+            failed: Vec::new(),
+            unconfirmed: Vec::new(),
+            other_red: Vec::new(),
+        };
+        let Required::Named(named) = required else {
+            return judged;
+        };
+        if named.is_empty() || self.total.is_none() {
+            return judged;
+        }
+        judged.by_required = true;
+        judged.ci = Ci::Passed;
+        let add = |to: &mut Vec<String>, name: &String| {
+            if !to.contains(name) {
+                to.push(name.clone());
+            }
+        };
+        for one in named {
+            let ci = self
+                .each
+                .iter()
+                .filter(|check| one.is(check))
+                .map(|check| check.ci)
+                .max()
+                .unwrap_or(Ci::Running);
+            judged.ci = judged.ci.max(ci);
+            match ci {
+                Ci::Running | Ci::NotRun => add(&mut judged.waiting, &one.name),
+                Ci::Failed => add(&mut judged.failed, &one.name),
+                Ci::Passed if !self.each.iter().any(|check| one.confirmed_by(check)) => {
+                    add(&mut judged.unconfirmed, &one.name);
+                }
+                Ci::Passed | Ci::Unknown => {}
+            }
+        }
+        for check in &self.each {
+            if check.ci == Ci::Failed && !named.iter().any(|one| one.is(check)) {
+                add(&mut judged.other_red, &check.name);
+            }
+        }
+        judged
     }
 }
 
@@ -333,6 +510,7 @@ fn reduce(each: impl IntoIterator<Item = One>) -> Checks {
         ci: if total == 0 { Ci::NotRun } else { worst },
         why: None,
         failed: Vec::new(),
+        each: Vec::new(),
     }
 }
 
@@ -437,7 +615,105 @@ pub(super) fn github(runs: &[Value], statuses: &[Value]) -> Checks {
         ))
         .take(FAILED_NAMED)
         .collect();
+    checks.each = each_of(runs, statuses);
     checks
+}
+
+/// Every check run and status by name ([`Checks::each`]): of the runs one app made under one name,
+/// the newest, which is the one GitHub's own rules read.
+fn each_of(runs: &[Value], statuses: &[Value]) -> Vec<EachCheck> {
+    let mut newest: Vec<(u64, EachCheck)> = Vec::new();
+    for run in runs {
+        let (Some(name), One::Counted(ci)) = (run["name"].as_str(), check_run(run)) else {
+            continue;
+        };
+        let id = run["id"].as_u64().unwrap_or(0);
+        let one = EachCheck {
+            name: name.to_owned(),
+            app: run["app"]["id"].as_u64(),
+            ci,
+        };
+        match newest
+            .iter_mut()
+            .find(|(_, had)| had.name == one.name && had.app == one.app)
+        {
+            Some(had) if had.0 < id => *had = (id, one),
+            Some(_) => {}
+            None => newest.push((id, one)),
+        }
+    }
+    newest
+        .into_iter()
+        .map(|(_, one)| one)
+        .chain(statuses.iter().filter_map(|status| {
+            let (Some(name), One::Counted(ci)) =
+                (status["context"].as_str(), commit_status(status))
+            else {
+                return None;
+            };
+            Some(EachCheck {
+                name: name.to_owned(),
+                app: None,
+                ci,
+            })
+        }))
+        .collect()
+}
+
+/// **The checks GitHub's answers say a branch requires** (#10785): those of its rulesets' rules
+/// (`rules/branches/{branch}`), then those of its classic protection as the branch itself shows
+/// it to any reader (`branches/{branch}`). A rule of that type in words purlis does not know is an
+/// error, never no check.
+pub(super) fn github_required(rules: &[Value], branch: Option<&Value>) -> Required {
+    match github_named(rules, branch) {
+        Ok(named) => Required::Named(named),
+        Err(why) => Required::Unreadable(why),
+    }
+}
+
+fn github_named(rules: &[Value], branch: Option<&Value>) -> Result<Vec<RequiredCheck>, String> {
+    let mut required: Vec<RequiredCheck> = Vec::new();
+    let mut add = |name: &Value, app: &Value| {
+        let name = name
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or("GitHub named a required check with no name")?;
+        let one = RequiredCheck {
+            name: name.to_owned(),
+            app: app.as_u64(),
+        };
+        if !required.contains(&one) {
+            required.push(one);
+        }
+        Ok::<(), String>(())
+    };
+    for rule in rules {
+        if rule["type"].as_str() != Some("required_status_checks") {
+            continue;
+        }
+        let checks = rule["parameters"]["required_status_checks"]
+            .as_array()
+            .ok_or("GitHub gave a rule of required checks that lists none")?;
+        for check in checks {
+            add(&check["context"], &check["integration_id"])?;
+        }
+    }
+    let classic = branch.map_or(
+        &Value::Null,
+        |branch| &branch["protection"]["required_status_checks"],
+    );
+    if classic["enforcement_level"].as_str() != Some("off") {
+        if let Some(checks) = classic["checks"].as_array() {
+            for check in checks {
+                add(&check["context"], &check["app_id"])?;
+            }
+        } else if let Some(contexts) = classic["contexts"].as_array() {
+            for context in contexts {
+                add(context, &Value::Null)?;
+            }
+        }
+    }
+    Ok(required)
 }
 
 /// The pipelines at `sha` that are each the verdict of what they ran for: of one `source` on
@@ -506,6 +782,155 @@ pub(super) fn gitlab_skipped_at(answer: &Value, sha: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn required(name: &str, app: Option<u64>) -> RequiredCheck {
+        RequiredCheck {
+            name: name.to_owned(),
+            app,
+        }
+    }
+
+    /// #10785: GitHub's answers in the shapes it gave for this repo's own main on 2026-12-27: a
+    /// ruleset's checks and the classic protection's are one list, and protection switched off
+    /// adds none.
+    #[test]
+    fn the_checks_a_branch_requires_are_its_rulesets_and_its_classic_protections() {
+        let rules = [
+            json!({"type": "deletion"}),
+            json!({"type": "required_status_checks", "parameters": {"required_status_checks": [
+                {"context": "gate", "integration_id": 15368},
+                {"context": "docs"},
+            ]}}),
+        ];
+        let branch = |level: &str| {
+            json!({"protection": {"enabled": true, "required_status_checks": {
+                "enforcement_level": level,
+                "contexts": ["gate", "web"],
+                "checks": [{"context": "gate", "app_id": 15368}, {"context": "web", "app_id": null}],
+            }}})
+        };
+        let of_the_rules = [required("gate", Some(15368)), required("docs", None)];
+
+        let named = |list: &[RequiredCheck]| Required::Named(list.to_vec());
+        assert_eq!(github_required(&rules, None), named(&of_the_rules));
+        assert_eq!(
+            github_required(&rules, Some(&branch("off"))),
+            named(&of_the_rules)
+        );
+        assert_eq!(
+            github_required(&rules, Some(&branch("everyone"))),
+            named(&[
+                required("gate", Some(15368)),
+                required("docs", None),
+                required("web", None)
+            ])
+        );
+        let unknown = [json!({"type": "required_status_checks", "parameters": {}})];
+        assert!(matches!(
+            github_required(&unknown, None),
+            Required::Unreadable(_)
+        ));
+    }
+
+    /// #10785: a required check is judged by its newest run and by the app the rule names, a red
+    /// check that is not required is never the word, and one that has not reported is waited for.
+    #[test]
+    fn checks_are_judged_by_the_ones_the_base_requires() {
+        let run = |id: u64, name: &str, app: u64, conclusion: &str| {
+            json!({"id": id, "name": name, "app": {"id": app}, "status": "completed",
+                "conclusion": conclusion})
+        };
+        let checks = github(
+            &[
+                run(9, "gate", 1, "success"),
+                run(3, "gate", 1, "cancelled"),
+                run(4, "gate", 2, "failure"),
+                run(5, "lint", 1, "failure"),
+            ],
+            &[json!({"context": "legacy", "state": "success"})],
+        );
+        assert_eq!(checks.ci, Ci::Failed, "of every check");
+
+        let named = |list: Vec<RequiredCheck>| checks.judged(&Required::Named(list));
+        let passed = named(vec![required("gate", Some(1)), required("legacy", None)]);
+        assert_eq!((passed.ci, passed.by_required), (Ci::Passed, true));
+        assert_eq!(passed.other_red, ["gate", "lint"]);
+        let failed = named(vec![required("gate", None)]);
+        assert_eq!(
+            (failed.ci, failed.failed),
+            (Ci::Failed, vec!["gate".to_owned()])
+        );
+        let waiting = named(vec![required("gate", Some(1)), required("expected", None)]);
+        assert_eq!(waiting.ci, Ci::Running);
+        assert_eq!(waiting.waiting, ["expected"]);
+
+        assert!(passed.unconfirmed.is_empty(), "{:?}", passed.unconfirmed);
+
+        // A status does not say its app: it passes the rule, and the row says who confirms it.
+        let bound = named(vec![required("legacy", Some(7)), required("gate", Some(1))]);
+        assert_eq!((bound.ci, bound.waiting), (Ci::Passed, Vec::new()));
+        assert_eq!(bound.unconfirmed, ["legacy"]);
+        // A check run says its app: another app's is never the one the rule names.
+        let other = named(vec![required("gate", Some(7))]);
+        assert_eq!(
+            (other.ci, other.waiting),
+            (Ci::Running, vec!["gate".to_owned()])
+        );
+
+        for unnamed in [
+            Required::Unnamed,
+            Required::Named(Vec::new()),
+            Required::Unread,
+            Required::Refused("no".to_owned()),
+            Required::Unreadable("no".to_owned()),
+        ] {
+            let every = checks.judged(&unnamed);
+            assert_eq!((every.ci, every.by_required), (Ci::Failed, false));
+        }
+    }
+
+    /// #10785: a read of the required checks that failed is asked for again only where it may
+    /// pass by itself. One the forge refuses, or answers in a way purlis does not read, stands, and
+    /// says its reason alone and what the person can do.
+    #[test]
+    fn required_checks_that_cannot_be_read_as_things_stand_are_told_from_those_not_read_yet() {
+        use crate::forge::Failure;
+        let of = |read| Required::of(read, "o/r", "main");
+        for passing in [Failure::Transport, Failure::RateLimited { reset: None }] {
+            let read = of(Err(ForgeError::of(passing, "no answer")));
+            assert_eq!((read.stands(), read), (None, Required::Unread));
+        }
+        for (standing, said) in [
+            (Failure::Forbidden, "HTTP 403: Resource not accessible"),
+            (Failure::NotFound, "HTTP 404: Not Found"),
+            (Failure::Auth, "HTTP 401: Bad credentials"),
+            (Failure::Unrecognised, "gh: Not Found (HTTP 404)"),
+        ] {
+            let doing = reading_required("o/r", "main");
+            let why = ForgeError::of(standing, format!("{doing} failed: {said}."));
+            let read = of(Err(why));
+            assert_eq!(read, Required::Refused(format!("{said}.")));
+            let sentence = format!(
+                "{said}. Merge it on the forge, or put that right and have the chat ask again"
+            );
+            assert_eq!(read.stands(), Some(sentence));
+        }
+        let shape = github_required(
+            &[json!({"type": "required_status_checks", "parameters": {}})],
+            None,
+        );
+        assert_eq!(
+            of(Ok(shape)).stands().as_deref(),
+            Some("GitHub gave a rule of required checks that lists none. Merge it on the forge")
+        );
+        let long = Required::Refused("x".repeat(4_000)).stands().unwrap();
+        assert!(long.ends_with("have the chat ask again"), "{long}");
+        assert!(long.chars().count() < 300, "{long}");
+        for read in [Required::Unnamed, Required::Named(Vec::new())] {
+            assert_eq!(of(Ok(read.clone())), read);
+            assert_eq!(read.stands(), None);
+        }
+    }
 
     fn runs(list: &[(&str, Option<&str>)]) -> Checks {
         reduce(list.iter().map(|(status, conclusion)| {

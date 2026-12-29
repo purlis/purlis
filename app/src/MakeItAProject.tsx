@@ -130,11 +130,11 @@ export function MakeItAProject({
       )}
 
       <SettingActions>
-        <Button isDisabled={making} onPress={onBack}>
+        <Button unavailable={making} onPress={onBack}>
           Not now
         </Button>
         <Button
-          isDisabled={making}
+          pending={making}
           onPress={() => {
             setTried(true);
             onMake(path, choiceOf(template));

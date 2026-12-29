@@ -94,7 +94,7 @@ export function SkillHistory({
   busy: boolean;
   /** A change waiting for the person's review, with its way to review it. */
   waiting?: ReactNode;
-  onRevert: (commit: string) => void;
+  onRevert: (commit: string) => Promise<void>;
 }) {
   const [open, setOpen] = useState<string>();
   const [diff, setDiff] = useState<SkillDiff | string>();
@@ -150,10 +150,10 @@ export function SkillHistory({
                 onShow={() => show(version.commit)}
                 asked={asked?.commit === version.commit ? asked : undefined}
                 onAsk={() => ask(version.commit)}
-                onRevert={() => {
-                  setAsked(undefined);
-                  onRevert(version.commit);
-                }}
+                onRevert={() =>
+                  // The question stays, its answer at work, until the core has answered.
+                  onRevert(version.commit).finally(() => setAsked(undefined))
+                }
                 onCancel={() => setAsked(undefined)}
               />
             ))}
@@ -191,7 +191,7 @@ function VersionRow({
   onShow: () => void;
   asked: { widens?: string | null } | undefined;
   onAsk: () => void;
-  onRevert: () => void;
+  onRevert: () => Promise<void>;
   onCancel: () => void;
 }) {
   return (
@@ -211,7 +211,7 @@ function VersionRow({
             {open ? "Hide changes" : "Show changes"}
           </Button>
           {!newest && (
-            <Button size="sm" isDisabled={busy || asked !== undefined} onPress={onAsk}>
+            <Button size="sm" unavailable={busy || asked !== undefined} onPress={onAsk}>
               Revert to this
             </Button>
           )}
@@ -240,7 +240,8 @@ function VersionRow({
             <Button
               size="sm"
               variant="primary"
-              isDisabled={busy || asked.widens === undefined}
+              isDisabled={asked.widens === undefined}
+              unavailable={busy}
               onPress={onRevert}
             >
               Revert
@@ -344,7 +345,7 @@ export function SkillUses({
               </span>
               {one.hint && <Badge variant="waiting">Hint</Badge>}
               {one.hint && onWrite !== undefined && (
-                <Button size="sm" isDisabled={busy} onPress={() => onWrite(one.name)}>
+                <Button size="sm" unavailable={busy} onPress={() => onWrite(one.name)}>
                   Write skills:{one.name}
                 </Button>
               )}

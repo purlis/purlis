@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 const OWNED: &[(&str, &str)] = &[
     ("ReposModel", "src/reposmodel.rs"),
     ("Disk", "src/reposmodel.rs"),
+    ("ClearedSum", "src/reposmodel.rs"),
     ("Pressure", "src/reposmodel.rs"),
     ("WaitingTask", "src/reposmodel.rs"),
     ("MergeWatchState", "src/reposmodel.rs"),
@@ -55,6 +56,7 @@ const OWNED: &[(&str, &str)] = &[
     ("FailWhy", "src/sweep.rs"),
     ("BranchFate", "src/sweep.rs"),
     ("RemovedWhy", "src/sweep.rs"),
+    ("ClearedBecause", "src/sweep.rs"),
 ];
 
 /// Types of the same name that mean something else, by the file they are in (relative to

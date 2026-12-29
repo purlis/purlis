@@ -284,7 +284,10 @@ export const RunnerOfAnotherVersion: Story = {
 export const RunnerReplacing: Story = {
   args: { step: BEHIND, runner: { state: "offered", at: "replacing" } },
   play: async ({ canvas }) => {
-    await expect(canvas.getByRole("button", { name: "Replacing…" })).toBeDisabled();
+    await expect(canvas.getByRole("button", { name: "Replacing…" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   },
 };
 

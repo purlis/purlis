@@ -1986,6 +1986,7 @@ test("what the iPhone app is built from runs its job as well as its own scopes",
   assert.deepEqual(of(["app/src/ui/button/Button.tsx"]), [...window, "ios"].sort());
   assert.deepEqual(of(["app/src/theme/motion.ts"]), [...window, "ios"].sort());
   assert.deepEqual(of(["crates/client-protocol/src/lib.rs"]), [...rustOnly, "ios"].sort());
+  assert.deepEqual(of(["crates/usage-data/src/lib.rs"]), [...rustOnly, "ios"].sort());
   assert.deepEqual(of(["app/src/App.tsx"]), window, "the rest of the window does not");
   assert.deepEqual(of(["crates/host/src/lib.rs"]), rustOnly, "nor the rest of the Rust");
 });

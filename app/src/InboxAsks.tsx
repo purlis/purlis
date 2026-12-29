@@ -683,7 +683,10 @@ export function Ask({
     of: string;
   }>();
   const question = confirmationOf(ask);
-  const asking = askedOf?.of === question ? askedOf : undefined;
+  // Nor does it hold while a held merge's press is not offered (#10785), as on its Notice.
+  const offered =
+    ask.answer.via !== "merge-hold" || ask.options.some((one) => one.id === askedOf?.option.id);
+  const asking = askedOf?.of === question && offered ? askedOf : undefined;
   /** **Asked once more before it acts** (ADR 0121 decision 8, Q268, Q269): a high-risk ask, and
    *  a held merge whatever its risk, in its own sentence or purlis's. */
   const twice = ask.risk != null || ask.answer.via === "merge-hold";
@@ -1048,7 +1051,7 @@ export function Ask({
               variant={grants(asking.option) ? "grants" : "primary"}
               className="inbox-answer allows"
               {...work(asking.option, "sure")}
-              pendingSays={ask.answer.via === "merge-hold" ? mergingSaid(asking.said) : undefined}
+              pendingSays={mergingSaid(ask)}
               onPress={() => answer(asking.option, asking.given)}
             >
               {asking.said}
