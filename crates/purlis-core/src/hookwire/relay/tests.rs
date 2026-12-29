@@ -637,6 +637,30 @@ fn a_host_lost_to_its_relay_lets_go_of_its_permission_asks_and_a_later_answer_sa
     );
 }
 
+/// #10619: the host lets go of each hook as the window's link ends, so the window holds no ask
+/// of one: it neither waits there nor times out to be answered later.
+#[test]
+fn a_window_whose_link_ended_holds_no_ask_that_came_over_it() {
+    let hooks = some_hook_asks();
+    let heeding = a_heeding_holding_in(&hooks);
+    let replied = a_permission_heard(&heeding, LINK, 7);
+    assert!(matches!(
+        replied.recv_timeout(Duration::from_secs(10)),
+        Ok(Replied::Held { .. })
+    ));
+    let now = Instant::now();
+
+    heeding.unlinked(AGAIN);
+    assert_eq!(hooks.pending(now).len(), 1, "another link's end");
+    heeding.linked(AGAIN);
+    heeding.unlinked(LINK);
+
+    assert!(hooks.pending(now).is_empty(), "the ask is still held");
+    let later = now + crate::harness::hooked::HOOK_TIMEOUT;
+    hooks.time_out(later);
+    assert!(hooks.lapsed(later).is_empty());
+}
+
 /// The window, which a person answers from.
 fn the_person() -> crate::harness::asks::Answerer {
     crate::harness::asks::Answerer::admitted(crate::harness::asks::Admitted::LocalUi)
@@ -1307,6 +1331,158 @@ fn with_no_window_a_line_is_not_taken_an_ask_is_refused_and_a_permission_ask_is_
     assert!(held.is_none());
 }
 
+/// What holds permission asks in a home, each chat it was asked to hold one of counted.
+fn a_home_holding(relaying: &Relaying) -> Arc<Mutex<Vec<u32>>> {
+    let held: Arc<Mutex<Vec<u32>>> = Arc::default();
+    relaying.holding_with(Holds {
+        hold: {
+            let held = Arc::clone(&held);
+            Box::new(move |asked| {
+                held.lock().unwrap().push(asked.chat);
+                let (chosen, answered) = mpsc::channel();
+                chosen.send(allow()).expect("nobody let go of it");
+                HeldHere::Held(Waiting {
+                    answered,
+                    until: Duration::from_secs(60),
+                    left: Box::new(|_| {}),
+                })
+            })
+        },
+        a_window_took: Box::new(|_| {}),
+    });
+    held
+}
+
+/// #10619: with no window the project's home holds the ask, and the option chosen there is the
+/// hook's.
+#[test]
+fn a_permission_ask_no_window_takes_is_held_in_the_home() {
+    let relaying = Relaying::new(Box::new(|_, _| false));
+    let held = a_home_holding(&relaying);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+
+    let waiting = (host.permission)(asked(3)).expect("held");
+
+    assert_eq!(waiting.answered.try_recv(), Ok(allow()));
+    assert_eq!(*held.lock().unwrap(), [3]);
+}
+
+/// #10619: one decider, never two. An ask a window took is that window's, also where it will not
+/// hold it.
+#[test]
+fn a_permission_ask_a_window_took_is_not_held_in_the_home_too() {
+    let relaying = Relaying::new(Box::new(|_, _| true));
+    let held = a_home_holding(&relaying);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || (host.permission)(asked(3)).is_none());
+    std::thread::sleep(Duration::from_millis(200));
+
+    relaying.let_go();
+
+    assert!(asking.join().expect("answered"), "no option, at once");
+    assert!(held.lock().unwrap().is_empty());
+}
+
+/// #10619: an ask the home holds as a window opens still waits there, and takes one answer.
+#[test]
+fn an_ask_the_home_holds_still_waits_there_once_a_window_opens_and_is_answered_once() {
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relaying = Relaying::new({
+        let open = Arc::clone(&open);
+        Box::new(move |_, _| open.load(Ordering::SeqCst))
+    });
+    let hooks = some_hook_asks();
+    relaying.holding_with(Holds {
+        hold: {
+            let hold = crate::hookwire::permission::held_in(Arc::clone(&hooks), Arc::new(|| {}));
+            Box::new(move |asked| hold(asked).map_or(HeldHere::LeftToItsPane, HeldHere::Held))
+        },
+        a_window_took: Box::new(|_| {}),
+    });
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let Heard::Permission(asks) = a_permission() else {
+        unreachable!("it is one");
+    };
+    let waiting = (host.permission)(asks).expect("held in the home");
+
+    open.store(true, Ordering::SeqCst);
+    relaying.a_window_holds();
+
+    let now = Instant::now();
+    let pending = hooks.pending(now);
+    assert_eq!(pending.len(), 1, "it still waits, once");
+    let id = &pending[0].id;
+    let first = hooks.give("3", id, "allow", the_person(), now);
+    assert!(first.is_ok(), "{first:?}");
+    let second = hooks.give("3", id, "deny", the_person(), now);
+    assert!(second.is_err(), "{second:?}");
+    let chosen: Vec<String> = waiting.answered.try_iter().map(|one| one.id).collect();
+    assert_eq!(chosen, ["allow"], "its hook is told one answer");
+}
+
+/// #10619: the person answers in the window what a window took, so the home is told of it, and of
+/// nothing it was given to hold itself.
+#[test]
+fn the_home_is_told_of_a_permission_ask_a_window_took() {
+    let open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let relaying = Relaying::new({
+        let open = Arc::clone(&open);
+        Box::new(move |_, _| open.load(Ordering::SeqCst))
+    });
+    let took: Arc<Mutex<Vec<u32>>> = Arc::default();
+    relaying.holding_with(Holds {
+        hold: Box::new(|_| HeldHere::LeftToItsPane),
+        a_window_took: {
+            let took = Arc::clone(&took);
+            Box::new(move |asked| took.lock().unwrap().push(asked.chat))
+        },
+    });
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+
+    assert!((host.permission)(asked(3)).is_none());
+    assert!(took.lock().unwrap().is_empty(), "the home held that one");
+    open.store(true, Ordering::SeqCst);
+    let asking = std::thread::spawn(move || (host.permission)(asked(4)).is_none());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while took.lock().unwrap().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let told = took.lock().unwrap().clone();
+    relaying.let_go();
+
+    assert!(asking.join().expect("answered"));
+    assert_eq!(told, [4], "told while the window still has it");
+}
+
+/// #10619: a window that goes just as it took the ask leaves nobody to answer it, so its hook is
+/// told no option at once, and the harness asks in the pane.
+#[test]
+fn an_ask_whose_window_goes_as_it_takes_it_waits_for_nobody() {
+    let itself: Arc<Mutex<Option<Arc<Relaying>>>> = Arc::default();
+    let relaying = Relaying::new({
+        let itself = Arc::clone(&itself);
+        Box::new(move |id, heard| {
+            if matches!(heard, Heard::Permission(_)) {
+                let relaying = itself.lock().unwrap().clone().expect("it is there");
+                relaying.replied(id, Replied::Held { until_ms: 60_000 });
+                relaying.let_go();
+            }
+            true
+        })
+    });
+    *itself.lock().unwrap() = Some(Arc::clone(&relaying));
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+
+    let waiting = (host.permission)(asked(3)).expect("the window took it");
+
+    // What the hook channel answers its hook on at once, with no option.
+    assert!(matches!(
+        waiting.answered.try_recv(),
+        Err(mpsc::TryRecvError::Disconnected)
+    ));
+    assert!(relaying.waiting().is_empty());
+}
+
 #[test]
 fn a_line_still_waiting_when_the_window_is_let_go_of_is_answered_as_unheard() {
     let relaying = Relaying::new(Box::new(|_, _| true));
@@ -1387,6 +1563,7 @@ fn the_window_is_told_an_asker_hung_up_until_its_ask_is_answered() {
             ask: Ask::Ticket { chat: 3 },
             alive: false,
             tells: false,
+            kept_at_home: None,
         },
         nothing,
     );
@@ -2831,4 +3008,431 @@ fn a_confined_chats_update_that_would_write_a_denied_file_does_not_start() {
     );
     assert_eq!(run_git(&project.tree, &["rev-parse", "HEAD"]), before);
     assert!(!project.tree.join(".vscode").exists());
+}
+
+/// #10617: the project's home answers what it can, and asks the window only for what a window
+/// can say better.
+#[test]
+fn the_home_answers_before_the_window_and_for_it_where_none_is_there() {
+    let attended = |attended| Answer::Attended { attended };
+    let ask = |chat| {
+        Ask::Attendance(crate::hookwire::AttendanceAsk {
+            chat,
+            unattended: false,
+            claude_code_mode: None,
+        })
+    };
+    // Chat 1 is the home's to answer, chat 2 only where no window is there, chat 3 not at all.
+    let decides = || -> Decides {
+        Box::new(|ask, _, _| match ask.chat() {
+            1 => Some(Decision::Answered(Answer::Attended { attended: true })),
+            2 => Some(Decision::WithNoWindow(Answer::Attended { attended: false })),
+            _ => None,
+        })
+    };
+    for here in [true, false] {
+        let (window, holding) = (Arc::default(), Arc::default());
+        let there = Arc::new(std::sync::atomic::AtomicBool::new(here));
+        let (host, relaying, _tokens) = now_and_then_with(&window, &holding, &there);
+        relaying.deciding_with(decides());
+
+        assert_eq!((host.answer)(41, ask(1)), attended(true));
+        assert!(window.heard().is_empty(), "no window is asked");
+
+        let best = (host.answer)(42, ask(2));
+        let left = (host.answer)(43, ask(3));
+        if here {
+            assert_eq!(window.heard(), ["ask on 42", "ask on 43"]);
+            assert_ne!(best, attended(false), "the window's word, not the home's");
+        } else {
+            assert_eq!(best, attended(false));
+            assert!(matches!(left, Answer::No { .. }), "{left:?}");
+        }
+    }
+}
+
+/// What happened to a line that may hand a chat a value, in order.
+type Went = Arc<Mutex<Vec<&'static str>>>;
+
+/// A host's hearing whose window is there where `open`, answers each ask, and ends each `secret
+/// exec` once it wrote; and what was said of its lines that may hand a value.
+fn a_host_saying_what_goes(open: bool) -> (Hearing, Went) {
+    let said = Answer::Said {
+        lines: Vec::new(),
+        code: 0,
+    };
+    a_host_answered(open, said)
+}
+
+/// `relaying` says what goes to `went`: each line that may hand a value as it begins, is about to be
+/// handed on, answers some and is over, and each value no window took.
+pub(super) fn says_what_goes(relaying: &Relaying, went: &Went) {
+    /// Says that the line ended as it is dropped.
+    struct Line(Went);
+    impl ValueLine for Line {
+        fn handed_on(&self) {
+            self.0.lock().unwrap().push("to those there");
+        }
+        fn answers_some(&self) {
+            self.0.lock().unwrap().push("answers some");
+        }
+        fn nobody_took_it(self: Box<Self>) {
+            self.0.lock().unwrap().push("nobody took it");
+        }
+    }
+    impl Drop for Line {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("over");
+        }
+    }
+    relaying.telling_as_a_value_goes({
+        let went = Arc::clone(went);
+        Box::new(move |only_waits| {
+            let how = if only_waits { "only waits" } else { "goes" };
+            went.lock().unwrap().push(how);
+            Some(Box::new(Line(Arc::clone(&went))))
+        })
+    });
+    relaying.telling_of_values_untaken({
+        let went = Arc::clone(went);
+        Box::new(move |chat| {
+            assert_eq!(chat, 3);
+            went.lock().unwrap().push("untaken");
+        })
+    });
+}
+
+/// [`a_host_saying_what_goes`], whose window answers each ask `said`.
+fn a_host_answered(open: bool, said: Answer) -> (Hearing, Went) {
+    a_host_replied(open, vec![Replied::Answer(said)])
+}
+
+/// [`a_host_saying_what_goes`], whose window replies `said` to each ask.
+fn a_host_replied(open: bool, said: Vec<Replied>) -> (Hearing, Went) {
+    let went = Went::default();
+    let host: Arc<Mutex<Option<Arc<Relaying>>>> = Arc::default();
+    let relaying = Relaying::new({
+        let (host, went) = (Arc::clone(&host), Arc::clone(&went));
+        Box::new(move |id, heard| {
+            let replies = match heard {
+                Heard::Ask { .. } => said.clone(),
+                Heard::SecretExec(_) => {
+                    let text = "a value".to_owned();
+                    vec![Replied::Wrote { text }, Replied::Ended]
+                }
+                _ => return open,
+            };
+            went.lock().unwrap().push("handed on");
+            if open {
+                let relaying = host.lock().unwrap().clone().unwrap();
+                std::thread::spawn(move || {
+                    for reply in replies {
+                        relaying.replied(id, reply);
+                    }
+                });
+            }
+            open
+        })
+    });
+    *host.lock().unwrap() = Some(Arc::clone(&relaying));
+    says_what_goes(&relaying, &went);
+    (relaying.hearing(Arc::new(ChatTokens::default())), went)
+}
+
+/// #10619: a value is known to a window only where one said that it took it.
+#[test]
+fn a_value_no_window_said_it_took_is_told_of_before_its_line_is_over() {
+    let read = || {
+        Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
+            chat: 3,
+            value: "q7z9".to_owned(),
+            kept_at_home: None,
+        })
+    };
+    let why = "no room".to_owned();
+    let (host, went) = a_host_answered(true, Answer::No { why });
+    (host.answer)(42, read());
+    let refused = ["goes", "to those there", "handed on", "untaken", "over"];
+    assert_eq!(*went.lock().unwrap(), refused);
+}
+
+/// #10619: a line counted as handed to a window that never reads it is open until that window is let
+/// go of, and the value it told is then known to no window.
+#[test]
+fn a_line_lost_after_it_was_handed_on_is_open_until_the_window_goes_and_its_value_untaken() {
+    let went = Went::default();
+    let relaying = Relaying::new({
+        let went = Arc::clone(&went);
+        Box::new(move |_, _| {
+            went.lock().unwrap().push("handed on");
+            true
+        })
+    });
+    says_what_goes(&relaying, &went);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || {
+        let read = crate::hookwire::VaultValueReadAsk {
+            chat: 3,
+            value: "q7z9".to_owned(),
+            kept_at_home: None,
+        };
+        (host.answer)(42, Ask::VaultValueRead(read))
+    });
+    let start = std::time::Instant::now();
+    while *went.lock().unwrap() != ["goes", "to those there", "handed on"] {
+        assert!(start.elapsed() < Duration::from_secs(5), "{went:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    relaying.let_go();
+
+    let answer = asking.join().unwrap();
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    let over = ["goes", "to those there", "handed on", "untaken", "over"];
+    assert_eq!(*went.lock().unwrap(), over);
+}
+
+/// #10619: each kind of line that may hand a chat a value is told of, whoever answers it: `git` and
+/// a commit the window's, a browser with a window there, and a task.
+#[test]
+fn every_ask_that_may_hand_a_value_is_told_of_before_a_window_has_it() {
+    let commit = Ask::Commit(Box::new(crate::hookwire::CommitAsk {
+        chat: 3,
+        message: "the task".to_owned(),
+        stage: crate::hookwire::Stage::Paths(vec!["done.txt".to_owned()]),
+        folder: None,
+    }));
+    let task = Ask::Task(Box::new(crate::dispatched::Asked {
+        chat: 3,
+        what: crate::dispatched::What::Read { of: 4 },
+    }));
+    let git = update_of_task_1(3, crate::hookwire::UpdateStep::Start { base: None });
+    // One this host may answer itself is told of there too, and nobody there had it.
+    let looked_here_first = [
+        "goes",
+        "nobody took it",
+        "over",
+        "goes",
+        "to those there",
+        "handed on",
+        "over",
+    ];
+    let asked_at_once = ["goes", "to those there", "handed on", "over"];
+    for (ask, expected) in [
+        (commit, &looked_here_first[..]),
+        (git, &looked_here_first[..]),
+        (a_browse(3, "c-1", Browsing::New), &asked_at_once[..]),
+        (task, &asked_at_once[..]),
+    ] {
+        let (host, went) = a_host_saying_what_goes(true);
+        let what = format!("{ask:?}");
+        (host.answer)(42, ask);
+        assert_eq!(*went.lock().unwrap(), expected, "{what}");
+    }
+}
+
+/// #10619: a login that waited for a window may fill a value as it is handed on, long after its own
+/// line was answered.
+#[test]
+fn a_login_that_waited_is_told_of_as_it_is_handed_on() {
+    let (window, holding) = a_window();
+    let here = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (host, relaying, _tokens) = now_and_then_with(&window, &holding, &here);
+    let went = Went::default();
+    says_what_goes(&relaying, &went);
+    let _ = (host.answer)(42, a_login(3, "c-1"));
+    let nobody = ["goes", "to those there", "nobody took it", "over"];
+    assert_eq!(*went.lock().unwrap(), nobody);
+    went.lock().unwrap().clear();
+
+    here.store(true, std::sync::atomic::Ordering::SeqCst);
+    (host.each)(report(3)).expect("the window is back and takes the report");
+
+    let start = std::time::Instant::now();
+    while *went.lock().unwrap() != ["goes", "to those there", "over"] {
+        assert!(start.elapsed() < Duration::from_secs(5), "{went:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// #10619: the home hears of a line that may hand a chat a value before a window has it, and that it
+/// is over before the chat has its answer.
+#[test]
+fn a_line_that_may_hand_a_value_is_told_of_before_a_window_has_it_and_until_it_is_answered() {
+    let read = |chat| {
+        Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
+            chat,
+            value: "q7z9".to_owned(),
+            kept_at_home: None,
+        })
+    };
+    let (host, went) = a_host_saying_what_goes(true);
+    let answer = (host.answer)(42, read(3));
+    assert!(matches!(answer, Answer::Said { .. }), "{answer:?}");
+    let taken = ["goes", "to those there", "handed on", "over"];
+    assert_eq!(*went.lock().unwrap(), taken);
+
+    let (host, went) = a_host_saying_what_goes(false);
+    (host.answer)(42, read(3));
+    let nobody = [
+        "goes",
+        "to those there",
+        "handed on",
+        "untaken",
+        "nobody took it",
+        "over",
+    ];
+    assert_eq!(*went.lock().unwrap(), nobody);
+
+    let (host, went) = a_host_saying_what_goes(true);
+    (host.answer)(42, Ask::Vaults { chat: 3 });
+    assert_eq!(*went.lock().unwrap(), ["handed on"], "names alone");
+}
+
+/// #10619: a `secret exec` is over once its command has ended, and not as it first writes.
+#[test]
+fn a_secret_exec_is_told_of_until_all_it_wrote_has_gone_back() {
+    /// What the asker reads, which notes when it was written.
+    struct Notes(Went);
+    impl std::io::Write for Notes {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().push("wrote");
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let (host, went) = a_host_saying_what_goes(true);
+    (host.secret_exec)(
+        brokered::Ask {
+            chat: 3,
+            ..Default::default()
+        },
+        Box::new(Cursor::new(Vec::new())),
+        Box::new(Notes(Arc::clone(&went))),
+    );
+    assert_eq!(
+        *went.lock().unwrap(),
+        ["goes", "to those there", "handed on", "wrote", "over"]
+    );
+}
+
+/// #10619: words that reach a waiting chat before its answer are told of before they do.
+#[test]
+fn words_said_to_a_chat_that_only_waits_are_some_of_its_answer() {
+    let words = Replied::Waiting {
+        said: "one task of two has reported".to_owned(),
+    };
+    let answer = Answer::Said {
+        lines: Vec::new(),
+        code: 0,
+    };
+    let (host, went) = a_host_replied(true, vec![words, Replied::Answer(answer)]);
+    let waits = Ask::Task(Box::new(crate::dispatched::Asked {
+        chat: 3,
+        what: crate::dispatched::What::Wait {
+            of: 4,
+            within_secs: 60,
+        },
+    }));
+    (host.answer)(42, waits);
+    let expected = [
+        "only waits",
+        "to those there",
+        "handed on",
+        "answers some",
+        "over",
+    ];
+    assert_eq!(*went.lock().unwrap(), expected);
+}
+
+/// #10619: a window that goes while a chat only waits for it handed the chat nothing.
+#[test]
+fn a_chat_that_only_waits_as_the_window_goes_was_handed_nothing() {
+    let went = Went::default();
+    let relaying = Relaying::new({
+        let went = Arc::clone(&went);
+        Box::new(move |_, _| {
+            went.lock().unwrap().push("handed on");
+            true
+        })
+    });
+    says_what_goes(&relaying, &went);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || {
+        let what = crate::dispatched::What::AwaitAnswer { within_secs: 60 };
+        let task = crate::dispatched::Asked { chat: 3, what };
+        (host.answer)(42, Ask::Task(Box::new(task)))
+    });
+    let start = std::time::Instant::now();
+    while *went.lock().unwrap() != ["only waits", "to those there", "handed on"] {
+        assert!(start.elapsed() < Duration::from_secs(5), "{went:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    relaying.let_go();
+
+    let answer = asking.join().unwrap();
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    let expected = [
+        "only waits",
+        "to those there",
+        "handed on",
+        "nobody took it",
+        "over",
+    ];
+    assert_eq!(*went.lock().unwrap(), expected);
+}
+
+/// #10619: a window learns from the home alone that the home masks a value: no chat's line says so.
+#[test]
+fn a_window_is_told_which_value_its_chats_home_keeps_and_no_line_says_so_itself() {
+    for kept in [Some(9), None] {
+        let (window, holding) = a_window();
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let mut hearing = the_windows(&window, &holding);
+        hearing.answer = {
+            let said = Arc::clone(&said);
+            Box::new(move |_, ask| {
+                if let Ask::VaultValueRead(read) = &ask {
+                    said.lock().unwrap().push(read.kept_at_home);
+                }
+                Answer::Said {
+                    lines: Vec::new(),
+                    code: 0,
+                }
+            })
+        };
+        let heeding = Arc::new(Heeding::new(hearing));
+        let host: Arc<Mutex<Option<Arc<Relaying>>>> = Arc::default();
+        let relaying = Relaying::new({
+            let host = Arc::clone(&host);
+            Box::new(move |id, heard| {
+                let heard = serde_json::to_value(heard).unwrap();
+                let heard: Heard = serde_json::from_value(heard).unwrap();
+                let relaying = host.lock().unwrap().clone().unwrap();
+                let heeding = Arc::clone(&heeding);
+                std::thread::spawn(move || {
+                    let reply = Arc::new(move |reply| relaying.replied(id, reply));
+                    heeding.hear(LINK, id, heard, reply);
+                });
+                true
+            })
+        });
+        *host.lock().unwrap() = Some(Arc::clone(&relaying));
+        relaying.deciding_with(Box::new(move |_, _, _| kept.map(Decision::KeptHere)));
+        let hearing = relaying.hearing(Arc::new(ChatTokens::default()));
+        let read = crate::hookwire::VaultValueReadAsk {
+            chat: 3,
+            value: "q7z9".to_owned(),
+            kept_at_home: Some(7),
+        };
+        (hearing.answer)(42, Ask::VaultValueRead(read));
+        assert_eq!(*said.lock().unwrap(), [kept]);
+    }
+    let line = serde_json::json!({
+        "vault_value_read": {"chat": 3, "value": "q7z9", "kept_at_home": 9}
+    });
+    assert!(serde_json::from_value::<Ask>(line).is_err());
 }

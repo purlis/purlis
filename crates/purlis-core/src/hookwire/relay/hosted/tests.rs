@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use super::super::tests::{LINK, Shared, a_window, the_windows};
+use super::super::tests::{LINK, Shared, a_window, says_what_goes, the_windows};
 use super::super::*;
 use super::InCluster;
 
@@ -308,6 +308,56 @@ fn a_composed_chats_tool_runs_on_its_host_on_the_values_its_desktop_sent() {
         "read typed\n",
         "its input reached the run here"
     );
+}
+
+/// #10619: a run composed here may hand its chat a value from before it is asked for until all it
+/// wrote has gone back, whoever runs it.
+#[test]
+fn a_run_composed_here_is_told_of_until_all_it_wrote_has_gone_back() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let went = Arc::default();
+    says_what_goes(&desktop.relaying, &went);
+
+    let (written, mut asker, done) = an_exec_through(desktop.host, kubectl_asked());
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
+    let runs_still = ["goes", "to those there"];
+    assert_eq!(*went.lock().unwrap(), runs_still);
+    writeln!(asker, "typed").unwrap();
+    asker.shutdown(std::net::Shutdown::Write).unwrap();
+
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(said(&written), "read typed\n");
+    assert_eq!(*went.lock().unwrap(), ["goes", "to those there", "over"]);
+}
+
+/// #10619: a run that waits for a window goes to those there as one takes it, not to those there as
+/// it was asked for.
+#[test]
+fn a_run_that_waited_for_a_window_is_told_of_again_as_it_is_handed_on() {
+    let project = a_composed_chat();
+    let there = Arc::new(AtomicBool::new(false));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let went = Arc::default();
+    says_what_goes(&desktop.relaying, &went);
+    let times = || {
+        let went = went.lock().unwrap();
+        went.iter().filter(|one| **one == "to those there").count()
+    };
+
+    let (_written, asker, done) = an_exec_through(desktop.host, kubectl_asked());
+    soon("it never waited", || times() > 0);
+    let before = times();
+    there.store(true, Ordering::SeqCst);
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
+
+    assert!(times() > before);
+    asker.shutdown(std::net::Shutdown::Write).unwrap();
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(went.lock().unwrap().last(), Some(&"over"));
 }
 
 /// #10464: a chat that ran on past its host's restart runs its tools on the next one, held to what

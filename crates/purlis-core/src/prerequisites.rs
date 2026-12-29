@@ -41,6 +41,8 @@ use std::time::{Duration, Instant};
 
 use crate::enforcement::{self, Standing};
 
+pub mod told;
+
 /// **What a prerequisite is about**, in the core's fixed order: a list holds its entries in the
 /// order these are declared, whichever was evaluated first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -63,7 +65,10 @@ pub enum State {
 }
 
 /// **Why the policy prerequisite is open**: one or both, Broken first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Reason {
     /// An acceptance was kept on this machine, and what is here now is not it.
     Broken,
@@ -140,6 +145,26 @@ impl List {
     /// Each prerequisite, in the core's order.
     pub fn entries(&self) -> &[Prerequisite] {
         &self.entries
+    }
+
+    /// **This list as the person answered it elsewhere** (#10617): each entry deferred whose
+    /// digest and reasons are among `answered`, as the window that asked them holds it.
+    #[must_use]
+    pub fn answered_with(mut self, answered: &[(String, Vec<Reason>)]) -> Self {
+        for entry in &mut self.entries {
+            match entry {
+                Prerequisite::Policy(policy) => {
+                    if answered.iter().any(|(digest, reasons)| {
+                        *digest == policy.digest && *reasons == policy.reasons
+                    }) {
+                        policy.state = State::Deferred;
+                    }
+                }
+                #[cfg(test)]
+                Prerequisite::StandIn => {}
+            }
+        }
+        self
     }
 
     /// Whether the project needs nothing of the person.
@@ -544,6 +569,19 @@ impl Kept {
         let pressed = enforcement::press(root, shown);
         let list = self.evaluate(root);
         pressed.map(|()| list)
+    }
+
+    /// **The answers that grant nothing given this run**, each by its digest and reasons: what
+    /// the project's home is told, so it says the list as the window does (#10617).
+    pub fn deferred(&self) -> Vec<(String, Vec<Reason>)> {
+        self.answered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .iter()
+            .filter(|(_, answered)| *answered)
+            .map(|(pair, _)| pair.clone())
+            .collect()
     }
 
     /// **The answer that grants nothing** ("Work in strict mode" under Broken, "Keep my current

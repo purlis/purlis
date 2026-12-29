@@ -2060,6 +2060,26 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
     }
 }
 
+/// Usage data is the person's to answer and to see (#10706): a chat reads neither the answer, the
+/// ID nor what was sent, and changes none of it, under each name the config home has. The whole
+/// folder is denied, so a copy being written is too (#10806). So is the network log, which says
+/// when this machine sent, and so that the person said yes.
+#[test]
+fn a_chat_can_neither_read_nor_write_usage_data_or_the_network_log() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        for config in ["purlis", "charter"] {
+            for folder in ["usage-data", "network-log"] {
+                let folder = std::path::PathBuf::from(format!(
+                    "/nonexistent-home/op/.config/{config}/{folder}"
+                ));
+                assert!(held.contains(&folder), "{os:?}: {}", folder.display());
+            }
+        }
+    }
+}
+
 /// The phone records say who is a paired phone, and the route's setting what listens for one (ADR
 /// 0136 §7): a chat neither reads, writes nor replaces them, under every name the config home has.
 #[test]
@@ -2153,6 +2173,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-images.json"),
             // When each of them ran (#3492).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-hours.jsonl"),
             // Each cluster pool's own copy of its kubeconfig's context (#3292).
@@ -2160,6 +2181,9 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // purlis's own copies of the TLS files read from Docker contexts (#6268).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-etags"),
+            // Usage data (#10706), and the network log, which says when it was sent (#10806).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/usage-data"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/network-log"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-writes.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/purlisd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
@@ -2179,10 +2203,14 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-etags"),
+            // Usage data (#10706), and the network log, which says when it was sent (#10806).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/usage-data"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/network-log"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-writes.jsonl"),
             // This machine's profiles' folders (#2034).
             Homes::charter_data(&machine(Os::Linux))
@@ -3478,6 +3506,10 @@ fn no_name_mise_reads_its_config_under_is_left_out() {
         ".miserc.*.toml",
         ".rtx.toml",
         ".rtx.*.toml",
+        "mise.lock",
+        "mise.*.lock",
+        ".mise.lock",
+        ".mise.*.lock",
     ] {
         assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
     }
@@ -3577,6 +3609,9 @@ fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
                 "mise.toml",
                 "mise.local.toml",
                 "mise.production.toml",
+                "mise.lock",
+                "mise.local.lock",
+                ".config/mise.lock",
                 ".mise.toml",
                 ".mise.local.toml",
                 ".mise.production.toml",
@@ -3620,6 +3655,7 @@ fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
                 ".node-version",
                 ".python-version",
                 "docs/mise.md",
+                "Cargo.lock",
                 "mise-notes/a.toml",
             ] {
                 assert!(makes(free, Kind::Regular), "{os:?} {harness:?}: {free}");
@@ -6115,7 +6151,7 @@ fn the_toolchains_preset_gives_a_chat_its_projects_own_caches_and_only_with_it()
             );
             // The later-code names stay denied at any depth inside each.
             let regex = format!(
-                "^{}/(.*/)?\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$",
+                "^{}/(.*/)?\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$",
                 seatbelt::escaped(&tree.display().to_string())
             );
             let planted = format!(
@@ -9179,16 +9215,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
     // This project's trash place alone is denied to reads (A3a): its clone key, as written and
     // in either case.
     let key = crate::plane::CloneKey::of(plane.path()).as_str().to_owned();
-    let either_key: String = key
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphabetic() {
-                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
-            } else {
-                c.to_string()
-            }
-        })
-        .collect();
+    let either_key = seatbelt::either_case(&key);
     let mut compiled_harnesses = 0;
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -9268,7 +9295,8 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                 assert!(
                     !profile.lines().any(|line| line.contains("file-read*")
                         && line.contains("[aA][pP][pP]-")
-                        && !line.contains(&format!("/{}/[tT][rR][aA][sS][hH](/.*)?$", either_key))),
+                        && !line
+                            .contains(&format!("/{}/[tT][rR][aA]([sS]|ſ)[hH](/.*)?$", either_key))),
                     "{harness:?}: the app state is denied to reads"
                 );
             }
@@ -11957,5 +11985,148 @@ fn the_kept_answers_about_pools_are_denied_to_a_chat_reading_and_writing() {
             "{path:?}: {:?}",
             denied.paths
         );
+    }
+}
+
+/// The regular expression Claude Code turns the glob `glob` into for macOS's sandbox, as
+/// `tools/seatbelt-case.sh` records it of the real program.
+fn claude_codes_regex(glob: &str) -> regex::Regex {
+    let mut out = String::from(if glob.starts_with('/') {
+        "^"
+    } else {
+        "^/(.*/)?"
+    });
+    let mut rest = glob.strip_prefix("**/").unwrap_or(glob);
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("**/") {
+            out.push_str("(.*/)?");
+            rest = after;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**") {
+            out.push_str(".*");
+            rest = after;
+            continue;
+        }
+        match c {
+            '*' => out.push_str("[^/]*"),
+            c if ".^$+{}()|\\".contains(c) => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    regex::Regex::new(&format!("{out}(/.*)?$")).expect("a glob's regex")
+}
+
+/// Whether one of `rules` holds `path` as macOS's sandbox reads the two for Claude Code: a long s and a
+/// Kelvin sign as the plain letters in either case, which its run of 2026-12-28 showed of the first in a rule. That it
+/// reads a path so too is asked of a real chat by `tools/seatbelt-case.sh`.
+fn held_as_macos_reads_it(rules: &[regex::Regex], path: &str) -> bool {
+    [("s", "k"), ("S", "K")].iter().any(|(s, k)| {
+        let path = path.replace('\u{17f}', s).replace('\u{212a}', k);
+        rules.iter().any(|it| it.is_match(&path))
+    })
+}
+
+/// #10736: on macOS Claude Code's globs hold a later-code name under each spelling the disk takes
+/// for it, past ASCII too, for its commands and for its own file tools, at both levels.
+#[test]
+fn claude_code_on_macos_holds_a_later_code_name_spelled_with_a_letter_past_ascii() {
+    for level in [Level::Full, Level::Floor] {
+        let compiled = Compiled {
+            level,
+            ..compiled(Denied::default(), Os::MacOs)
+        };
+        let settings = claude::settings(&compiled).expect("compiles");
+        let tools: Vec<regex::Regex> = settings
+            .deny
+            .iter()
+            .filter_map(|rule| rule.strip_prefix("Edit(")?.strip_suffix(')'))
+            .map(|glob| claude_codes_regex(glob.strip_prefix('/').unwrap_or(glob)))
+            .collect();
+        // Claude Code holds a command to the Edit rules as to `denyWrite`.
+        let commands: Vec<regex::Regex> = settings.sandbox["filesystem"]["denyWrite"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(claude_codes_regex)
+            .chain(tools.iter().cloned())
+            .collect();
+        let held = held_as_macos_reads_it;
+        for planted in PLANTED
+            .iter()
+            .filter(|it| !it.path.contains("**") && it.path != MISE_FOLDER)
+            .filter(|it| it.reach == Reach::AndBelow)
+        {
+            let name = planted.path.replace('*', "local");
+            for spelled in crate::casefold::spelled_alike(&name) {
+                let path = format!("/q/web/{spelled}");
+                assert!(held(&commands, &path), "{level:?}, commands: {path}");
+                assert!(held(&tools, &path), "{level:?}, file tools: {path}");
+            }
+        }
+        for free in ["/q/web/m\u{131}se.toml", "/q/web/vscode", "/q/web/notes.md"] {
+            assert!(!held(&commands, free), "{level:?}, commands: {free}");
+            assert!(!held(&tools, free), "{level:?}, file tools: {free}");
+        }
+    }
+}
+
+/// The same for a held path with letters past ASCII of its own, not there yet: Claude Code's globs
+/// hold it in either case, and with its accent written whole or apart.
+#[test]
+fn claude_code_on_macos_holds_a_path_with_letters_past_ascii_under_every_spelling_of_them() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = real(dir.path());
+    let denied = Denied {
+        paths: vec![Denial {
+            class: Class::LaterCode,
+            path: base.join("Caf\u{e9} \u{3a3}\u{f8}/state"),
+            access: Access::Write,
+            named: None,
+            reach: Reach::AndBelow,
+            any_case: true,
+        }],
+        ..Denied::default()
+    };
+    let settings = claude::settings(&compiled(denied, Os::MacOs)).expect("compiles");
+    let tools: Vec<regex::Regex> = settings
+        .deny
+        .iter()
+        .filter_map(|rule| rule.strip_prefix("Edit(")?.strip_suffix(')'))
+        .map(|glob| claude_codes_regex(glob.strip_prefix('/').unwrap_or(glob)))
+        .collect();
+    // Claude Code holds a command to the Edit rules as to `denyWrite`.
+    let commands: Vec<regex::Regex> = settings.sandbox["filesystem"]["denyWrite"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(claude_codes_regex)
+        .chain(tools.iter().cloned())
+        .collect();
+    let held = held_as_macos_reads_it;
+    for spelled in [
+        "Caf\u{e9} \u{3a3}\u{f8}/state/x",
+        "CAF\u{c9} \u{3c3}\u{d8}/STATE",
+        "cafe\u{301} \u{3c3}\u{f8}/state",
+        "cafe\u{301} \u{3c2}\u{f8}/state",
+        "CAFE\u{301} \u{3a3}\u{d8}/\u{fb06}ate/x",
+    ] {
+        let path = base.join(spelled).display().to_string();
+        assert!(held(&commands, &path), "commands: {path}");
+        assert!(held(&tools, &path), "file tools: {path}");
+    }
+    for free in [
+        "Cafe \u{3a3}\u{f8}/state/x",
+        "Caf\u{e8} \u{3a3}\u{f8}/state",
+    ] {
+        let path = base.join(free).display().to_string();
+        assert!(!held(&commands, &path), "commands: {path}");
+        assert!(!held(&tools, &path), "file tools: {path}");
     }
 }

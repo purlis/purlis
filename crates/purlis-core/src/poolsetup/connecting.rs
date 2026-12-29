@@ -1663,6 +1663,7 @@ pub fn trust_chosen_for(
     fingerprint: &str,
     image: Option<&crate::dockerpool::Image>,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let docker = &docker.recording_pulls_in(config);
     if crate::tlsroute::is_tcp(&chosen.route) {
         let Some(files) = &chosen.tls else {
             return Ok(Err(Finding::Here(crate::sshroute::PLAIN_TCP.to_owned())));
@@ -1906,6 +1907,7 @@ pub fn trust_pool_at(
     chosen: &super::Chosen,
     fingerprint: &str,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let docker = &docker.recording_pulls_in(config);
     let was = remote_of(config, name)?;
     let Some(pool) = crate::runners::pools(config)?
         .into_iter()

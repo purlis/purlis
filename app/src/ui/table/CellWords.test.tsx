@@ -7,7 +7,7 @@
  * the keyboard reaches it. jsdom draws nothing, so whether words are cut is said by the box's
  * measures, which a test sets; the look itself is the stories' (`Table.stories.tsx`).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./Table";
@@ -264,6 +264,49 @@ describe("a table of controls whose columns chose (#3671)", () => {
         resolve();
       }, 600),
     );
+  });
+
+  /** The cut words with the pointer rested on them, their tooltip up. */
+  async function rested() {
+    cutWords(true);
+    render(<StudioSkills />);
+    const table = screen.getByRole("table", { name: "Studio skills" });
+    const chat = wordsOf(within(table).getAllByRole("cell")[2]) as HTMLElement;
+    fireEvent.pointerEnter(chat, { pointerType: "mouse" });
+    await waitFor(() => expect(shownTip()).not.toBeNull(), { timeout: 2000 });
+    return { chat, table };
+  }
+
+  it("takes its tooltip down on a press, until the pointer rests again (#10927)", async () => {
+    const { chat } = await rested();
+    fireEvent.pointerDown(chat, { pointerType: "mouse" });
+    expect(shownTip()).toBeNull();
+    await act(() => new Promise((done) => setTimeout(done, 700)));
+    expect(shownTip()).toBeNull();
+    // Off the words and straight back: a rest of its own.
+    fireEvent.pointerLeave(chat, { pointerType: "mouse" });
+    fireEvent.pointerEnter(chat, { pointerType: "mouse" });
+    await waitFor(() => expect(shownTip()).not.toBeNull(), { timeout: 2000 });
+  });
+
+  it("shows none for a press made before its delay ran out (#10826)", async () => {
+    cutWords(true);
+    render(<StudioSkills />);
+    const table = screen.getByRole("table", { name: "Studio skills" });
+    const chat = wordsOf(within(table).getAllByRole("cell")[2]) as HTMLElement;
+    fireEvent.pointerEnter(chat, { pointerType: "mouse" });
+    fireEvent.pointerDown(chat, { pointerType: "mouse" });
+    await act(() => new Promise((done) => setTimeout(done, 700)));
+    expect(shownTip()).toBeNull();
+  });
+
+  it("takes its tooltip down when a scroll moves its cell (#10927)", async () => {
+    const { chat, table } = await rested();
+    // Up for longer than the two frames a tooltip takes to settle.
+    await act(() => new Promise((done) => setTimeout(done, 100)));
+    vi.spyOn(chat, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -40, 120, 20));
+    fireEvent.scroll(table);
+    expect(shownTip()).toBeNull();
   });
 
   it("takes its tooltip away when the pointer leaves the window with no leave on it (#3095)", async () => {

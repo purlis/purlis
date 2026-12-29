@@ -108,7 +108,7 @@ export function PassOnTasks({
   const cancel = (id: number) => {
     if (busy) return;
     setBusy(true);
-    void commands
+    return commands
       .cancelPassOnTask(plane, root, id)
       .then((done) => onSaid(done.status === "error" ? done.error : done.data))
       .catch((err: unknown) => onSaid(`purlis could not cancel it: ${String(err)}`))
@@ -125,13 +125,8 @@ export function PassOnTasks({
           <Button
             size="sm"
             aria-label={`Cancel task ${inertly(one.name)}`}
-            // Unavailable while the core answers, never disabled: a disabled button loses the
-            // keyboard in WebKit when a frame is drawn before it is enabled again (#9850).
-            aria-disabled={busy || undefined}
-            aria-busy={busy}
-            onPress={(press) => {
-              if (mayAct(press.target)) cancel(one.id);
-            }}
+            unavailable={busy}
+            onPress={(press) => (mayAct(press.target) ? cancel(one.id) : undefined)}
           >
             Cancel task
           </Button>
@@ -233,7 +228,7 @@ export function PassOnNotice({
     if (busy || tooSoon()) return;
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .answerPassOn(plane, root.session, run, ids)
       .then((done) => {
         if (done.status === "error") setSaid(done.error);
@@ -264,10 +259,8 @@ export function PassOnNotice({
             <Button
               size="sm"
               variant="grants"
-              isDisabled={busy}
-              onPress={(press) => {
-                if (mayAct(press.target)) answer(true);
-              }}
+              unavailable={busy}
+              onPress={(press) => (mayAct(press.target) ? answer(true) : undefined)}
             >
               Run them without the sandbox
             </Button>
@@ -275,7 +268,7 @@ export function PassOnNotice({
             <Button
               size="sm"
               autoFocus
-              isDisabled={busy}
+              unavailable={busy}
               onPress={() => {
                 setConfirming(false);
                 confirmButton.current?.focus();

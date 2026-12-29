@@ -13,6 +13,8 @@
  *   chat can take one, so the words say so.
  * - **Nothing while the computer is not reached**, since nothing would arrive, or once the chat has
  *   ended: a line says so in the box's place, and the words written are kept.
+ * - **While the phone is reading only, Send is off and a line says why** (`Approvals.tsx`). The words
+ *   stay in the box, and Stop stays.
  * - **It never types into the chat's terminal**: a message is a queued entry (ADR 0139).
  */
 import { useEffect, useRef, useState } from "react";
@@ -21,13 +23,15 @@ import { Button, IconButton } from "../ui/button/Button";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { TextArea } from "../ui/field/Field";
+import { ReadsOnly, unlockName } from "./Approvals";
 import { useDraft, type Drafts } from "./drafts";
 import { stateOf, stateSaid } from "./grouped";
-import type { Chat, Doing, Home, Outcome, Unlock } from "./home";
+import type { Approval, ApprovalWays, Chat, Doing, Home, Outcome, Unlock } from "./home";
 import { asASentence, NOT_KNOWN } from "./said";
 
 /** Where sending or stopping is. */
-type At = { is: "ready"; said?: string } | { is: "unlocking" } | { is: "sending" };
+type At =
+  { is: "ready"; said?: string } | { is: "unlocking" } | { is: "sending" } | { is: "stopping" };
 
 /** What came of a message. */
 export function sentSaid(outcome: Outcome): string {
@@ -63,6 +67,8 @@ export function ChatActs({
   waiting,
   act,
   unlock,
+  approval,
+  ways,
 }: {
   chat: Chat;
   /** The words written to each chat and not sent, kept while another chat is open. */
@@ -73,6 +79,9 @@ export function ChatActs({
   waiting: number;
   act: Home["act"];
   unlock: Unlock;
+  /** What this phone approves with, or why it is reading only. */
+  approval?: Approval;
+  ways?: ApprovalWays;
 }) {
   const [words, setWords] = useDraft(drafts, chat.chat);
   const [at, setAt] = useState<At>({ is: "ready" });
@@ -95,12 +104,14 @@ export function ChatActs({
   if (closed !== undefined || run === undefined)
     return <p className="phone-closed ui-text-secondary">{closed}</p>;
   const busy = at.is !== "ready";
+  const readsOnly = approval?.reads_only !== undefined;
+  const name = unlockName(approval);
   const lastTurn = chat.turn;
   const state = stateOf(chat);
 
   const send = () => {
     const text = words.trim();
-    if (text === "" || lastTurn === undefined || busy) return;
+    if (text === "" || lastTurn === undefined || busy || readsOnly) return;
     const doing: Doing = { send: { chat: chat.chat, run, last_turn: lastTurn, words: text } };
     turn.current += 1;
     const mine = turn.current;
@@ -110,11 +121,9 @@ export function ChatActs({
       (unlocked) => {
         if (turn.current !== mine) return;
         if (unlocked.is === "declined")
-          return ready("Your phone wasn't unlocked, so nothing was sent.");
+          return ready(`${name} didn't go through, so nothing was sent.`);
         if (unlocked.is === "failed")
-          return ready(
-            `Your phone couldn't ask you to unlock it, so nothing was sent: ${unlocked.why}`,
-          );
+          return ready(`Nothing was sent. ${asASentence(unlocked.why)}`);
         setAt({ is: "sending" });
         act(doing, unlocked.proof).then(
           (acted) => {
@@ -125,7 +134,7 @@ export function ChatActs({
           () => ready(NOT_KNOWN),
         );
       },
-      () => ready("Your phone couldn't ask you to unlock it, so nothing was sent."),
+      () => ready(`Nothing was sent. ${name} couldn't be asked for.`),
     );
   };
 
@@ -134,7 +143,7 @@ export function ChatActs({
     turn.current += 1;
     const mine = turn.current;
     const ready = (said: string) => turn.current === mine && setAt({ is: "ready", said });
-    setAt({ is: "sending" });
+    setAt({ is: "stopping" });
     act({ stop: { chat: chat.chat, run } }).then(
       (acted) => ready(stoppedSaid(acted.outcome)),
       () => ready(NOT_KNOWN),
@@ -154,7 +163,8 @@ export function ChatActs({
           size="touch"
           variant="ghost"
           icon={<CircleStop />}
-          isDisabled={busy}
+          pending={at.is === "stopping"}
+          unavailable={busy}
           onPress={() => setAsking(true)}
         >
           Stop…
@@ -178,18 +188,21 @@ export function ChatActs({
               aria-label="Send"
               size="touch"
               // Quiet until there is something to send, and in the same place.
-              variant={words.trim() === "" ? "ghost" : "primary"}
+              variant={readsOnly || words.trim() === "" ? "ghost" : "primary"}
               icon={<ArrowUp />}
-              isDisabled={busy || words.trim() === ""}
+              isDisabled={readsOnly || words.trim() === ""}
+              pending={at.is === "unlocking" || at.is === "sending"}
+              unavailable={busy}
               onPress={send}
             />
           }
         />
       )}
+      {lastTurn !== undefined && <ReadsOnly approval={approval} ways={ways} />}
       <p role="status" className="phone-line ui-text-secondary">
         {at.is === "unlocking"
-          ? "Unlock your phone to send this message."
-          : at.is === "sending"
+          ? `Use ${name} to send this message.`
+          : at.is === "sending" || at.is === "stopping"
             ? "Sending to your computer…"
             : at.said}
       </p>

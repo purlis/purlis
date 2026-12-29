@@ -109,6 +109,13 @@ jobs:
           esac
           find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # **The window the bars drive has to paint** (#7738): `.github/actions/mac-paint-check`.
       # Before the build, so a locked Mac fails in seconds and not after it; after the checkout
       # that brings the action (#8012).

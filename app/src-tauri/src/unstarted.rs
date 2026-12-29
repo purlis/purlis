@@ -459,16 +459,6 @@ pub(crate) fn listed_for(
         .collect()
 }
 
-/// The tasks of chat `asker` a launch could not start again, by number and name (#3900): what
-/// its turn's roster marks as orphaned by the restart.
-pub(crate) fn orphans_of(held: &Held, asker: u32) -> Vec<(u32, String)> {
-    waiting(held)
-        .into_iter()
-        .filter(|task| task.asker == asker)
-        .map(|task| (task.number, task.name))
-        .collect()
-}
-
 /// Where task number `of` stands for the chat `asker` that asked for it, where it is one a
 /// launch could not start again: its name and its standing. What a wait on it is answered,
 /// at once: it is not running, it has not reported, and it is not somebody else's.
@@ -593,6 +583,7 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         },
         &task.why,
     );
+    crate::restored::let_go(held, chat);
     // The chat that asked is flagged for nothing (#1491): the person pressed End task
     // themselves, and has just seen its row.
     Ok(())

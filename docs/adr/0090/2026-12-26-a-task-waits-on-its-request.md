@@ -6,8 +6,9 @@ by the person's rulings of 2026-12-25 for the merge-lineage effort (#10500). It 
 [a chat above merges its lineage's vouched
 heads](../0128/2026-12-26-a-chat-above-merges-its-lineages-vouched-heads.md).
 
-**Not in force yet.** The waiting state (#10636) and its hibernation (#10641) are in. #10646,
-#10649, #10650, #10652, #10653 and #10654 build the other parts, and nothing waits until #10659.
+**Not in force yet: nothing waits until #10659.** In are the waiting state (#10636), its hibernation
+(#10641), who may wake it (#10646), the cap and what an ended asking chat leaves (#10649), how a wait
+ends (#10650) and the row (#10654). #10652 and #10653, the head owner's word and relaunch, are open.
 Until then a task ends at its report, as before.
 
 **It replaces, for a task whose request is open:** item 1 of 2026-10-08 ("a task ends at its

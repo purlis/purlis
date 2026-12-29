@@ -280,6 +280,7 @@ mod tests {
                 ci,
                 why: None,
                 failed: Vec::new(),
+                each: Vec::new(),
             }),
             landed: Err("its request is open".into()),
             waiting_on: vec![],

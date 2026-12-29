@@ -139,6 +139,18 @@ pub fn unaccepted_said(on: AcceptedOn<'_>) -> String {
     )
 }
 
+/// **Why a refusal was made where nobody could check what the person accepted** (#10617): the
+/// chat's home is not purlis's app, which alone can verify it, and no window is there to. A clause
+/// to follow "because ". Never "isn't accepted": it may well be.
+pub fn unchecked_said(on: AcceptedOn<'_>) -> String {
+    format!(
+        "purlis could not check {} what the person accepted of this project's policy, so every rule is \
+         enforced. It is checked again once {} is open; a chat cannot do that.",
+        on.on(),
+        on.window()
+    )
+}
+
 /// One family of purlis's refusals (Q308, from the #6970 inventory).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Family {
@@ -1238,6 +1250,9 @@ pub struct Resolved {
     /// it lets [`in_force`] run the answer without the start's floor. A fact about the answer, not
     /// how anything runs: equality ignores it.
     pressed: bool,
+    /// **Whether nobody could check what the person accepted** ([`unchecked`], #10617): what a
+    /// refusal says in place of a policy not accepted. A cause, as [`Self::unaccepted`] is.
+    unchecked: bool,
 }
 
 /// Equal where they run the same: the cause of an enforced family ([`Resolved::unaccepted`]) is
@@ -1310,6 +1325,7 @@ impl Resolved {
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
             pressed: false,
+            unchecked: false,
         }
     }
 
@@ -1420,6 +1436,7 @@ impl Resolved {
             .filter(|family| !own_merits(self, *family) && !own_merits(other, *family))
             .collect();
         stricter.unaccepted_denies = self.unaccepted_denies.with(&other.unaccepted_denies);
+        stricter.unchecked = self.unchecked || other.unchecked;
         stricter
     }
 
@@ -1485,6 +1502,25 @@ impl Resolved {
     /// started ([`Self::with_pressed`]).
     pub fn pressed(&self) -> bool {
         self.pressed
+    }
+
+    /// **This answer, saying nobody could check what the person accepted** ([`unchecked`]), as
+    /// the Policy answer carries it.
+    #[must_use]
+    pub fn with_unchecked(mut self, unchecked: bool) -> Self {
+        self.unchecked = unchecked;
+        self
+    }
+
+    /// **Why a family this policy enforces without its own merits is enforced**
+    /// ([`Self::unaccepted`]), and the way out, as a clause to follow "because ": the policy is
+    /// not accepted where it lives (`on`), or nobody could check that it is.
+    pub fn cause_said(&self, on: AcceptedOn<'_>) -> String {
+        if self.unchecked {
+            unchecked_said(on)
+        } else {
+            unaccepted_said(on)
+        }
     }
 
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: what the
@@ -2447,6 +2483,16 @@ fn under_start(asked: Resolved, started: &Resolved) -> Resolved {
     asked.at_level(level)
 }
 
+/// **What runs where nobody can verify what the person accepted** (#10617): every family enforced,
+/// as a process with no answer runs ([`Resolved::all`]), with each family the committed file alone
+/// would not enforce marked, so its refusal says why ([`Resolved::cause_said`]). `root` is read
+/// for that word alone and loosens nothing.
+pub fn unchecked(root: &Path) -> Resolved {
+    let strict = Resolved::all(Mode::Enforce);
+    let marked = Resolved::accepting(&committed(root), &strict).unaccepted_keys();
+    strict.with_unaccepted(&marked).with_unchecked(true)
+}
+
 /// **The sandbox level a chat starting in the project at `root` runs at** before a person's own
 /// level (the follow-up's item 1): what drives [`crate::sandbox::team::allowed_levels`]'s
 /// default, and so [`crate::sandbox::decide_granted`].
@@ -2605,7 +2651,11 @@ pub fn log_file(root: &Path, chat: &str) -> Option<PathBuf> {
 
 /// One line of a chat's enforcement log: the rule, the family, the chat and the host, and never
 /// a command, a path or a URL (Q308a).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+///
+/// **A merge the forge route carried without the person** (#10657) is a line too, in every mode of
+/// `guards.merge`: its `host` is the repo as `host/owner/repo`, and it alone has a `request` and a
+/// `head`. An older build reads it without them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Logged {
     /// When, UTC, RFC 3339.
     pub at: String,
@@ -2618,6 +2668,18 @@ pub struct Logged {
     /// The host it was about, where the rule is about one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The number of the request a carried merge merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<u64>,
+    /// The commit it was pinned to, whole and in lower case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// The lasting id of the chat whose vouch it was carried on, where it rests on one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voucher: Option<String>,
+    /// What came of it, on a second line of the same request and head. The first has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ending: Option<String>,
 }
 
 /// The most of a rule id or a host a log line keeps, in characters.
@@ -2783,6 +2845,7 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
         family: family.key().to_owned(),
         chat: chat.to_owned(),
         host: host.map(|host| crate::shown::one_line(host, MOST_CHARS)),
+        ..Logged::default()
     };
     if let Err(why) = append(root, &path, &line) {
         tracing::warn!(
@@ -2792,7 +2855,85 @@ pub fn write_line(root: &Path, chat: &str, family: Family, rule: &str, host: Opt
     }
 }
 
-fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
+/// A merge the forge route is about to send without the person (#10657).
+#[derive(Debug, Clone, Copy)]
+pub struct CarriedMerge<'a> {
+    /// Its repo, as `host/owner/repo`.
+    pub repo: &'a str,
+    pub request: u64,
+    /// The commit it is pinned to, whole and in lower case.
+    pub head: &'a str,
+    /// The lasting id of the chat whose vouch it is carried on, where it rests on one.
+    pub voucher: Option<&'a str>,
+}
+
+/// Why a carried merge's line is not in its chat's log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotLogged {
+    /// The log holds [`MOST_LINES`], or has no room for the line and its ending. Of an ending,
+    /// no line of its merge is open.
+    Full,
+    /// It could not be written: the log, by its path in the project.
+    Unwritten { log: PathBuf },
+}
+
+/// **The app's write of the line of a merge that is about to be sent** for chat `chat`. Unlike
+/// [`record`], it says when the line is not there: the merge is then not sent. The line is on the
+/// disk before this returns, and is written only where its ending has room after it.
+pub fn write_carried(root: &Path, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), NotLogged> {
+    write_merge(root, chat, merge, None)
+}
+
+/// **The app's write of what became of a merge it carried** (#10662): a second line of the same
+/// repo, request and head, which closes the oldest of them that is open. [`NotLogged::Full`] where
+/// none is.
+pub fn write_ending(
+    root: &Path,
+    chat: &str,
+    merge: &CarriedMerge<'_>,
+    ending: &str,
+) -> Result<(), NotLogged> {
+    write_merge(root, chat, merge, Some(ending))
+}
+
+fn write_merge(
+    root: &Path,
+    chat: &str,
+    merge: &CarriedMerge<'_>,
+    ending: Option<&str>,
+) -> Result<(), NotLogged> {
+    let unwritten = |log: &Path, why: &dyn std::fmt::Display| {
+        tracing::warn!("purlis: a carried merge's enforcement log line was not written ({why})");
+        NotLogged::Unwritten {
+            log: log.strip_prefix(root).unwrap_or(log).to_path_buf(),
+        }
+    };
+    let Some(path) = log_file(root, chat) else {
+        return Err(unwritten(&log_dir(root), &"its chat's id names no file"));
+    };
+    let line = Logged {
+        at: jiff::Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+            .to_string(),
+        rule: RULE_MERGE_HOLD.to_owned(),
+        family: Family::GuardsMerge.key().to_owned(),
+        chat: chat.to_owned(),
+        host: Some(merge.repo.to_owned()),
+        request: Some(merge.request),
+        head: Some(merge.head.to_owned()),
+        voucher: merge.voucher.map(str::to_owned),
+        ending: ending.map(str::to_owned),
+    };
+    let written = append(root, &path, &line)
+        .and_then(|file| file.map(|file| file.sync_data()).transpose())
+        .map_err(|why| unwritten(&path, &why))?;
+    written.ok_or(NotLogged::Full)
+}
+
+/// Appends `line` to the log at `path` where it has room, and gives back the file written to;
+/// `None`, and nothing written, where it has not. **Every carried merge with no ending yet keeps
+/// the room of one line** (#10662), which its ending alone takes.
+fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<Option<std::fs::File>> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(root);
     crate::contain::no_link_on_the_way(root, dir)?;
@@ -2819,23 +2960,30 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
     let mut counts = COUNTS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let now = Counted::of(&file.metadata()?, 0);
-    let lines = match counts.get(path) {
-        Some(kept) if kept.same_file(&now) => kept.lines,
+    let now = Counted::of(&file.metadata()?, 0, OpenMerges::default());
+    let (lines, mut open) = match counts.remove(path) {
+        Some(kept) if kept.same_file(&now) => (kept.lines, kept.open),
         _ => lines_in(&mut file)?,
     };
-    if lines >= MOST_LINES {
-        counts.insert(path.to_path_buf(), Counted { lines, ..now });
-        return Ok(());
+    let was = open.clone();
+    let closes_none = open.take(line, lines).is_err();
+    if closes_none || lines + 1 + open.len() > MOST_LINES {
+        let kept = Counted {
+            lines,
+            open: was,
+            ..now
+        };
+        counts.insert(path.to_path_buf(), kept);
+        return Ok(None);
     }
     let mut text = serde_json::to_string(line).map_err(std::io::Error::other)?;
     text.push('\n');
     file.write_all(text.as_bytes())?;
     counts.insert(
         path.to_path_buf(),
-        Counted::of(&file.metadata()?, lines + 1),
+        Counted::of(&file.metadata()?, lines + 1, open),
     );
-    Ok(())
+    Ok(Some(file))
 }
 
 /// **How many lines each log held after the app's last write to it** (#7073), so a line is not
@@ -2844,8 +2992,59 @@ fn append(root: &Path, path: &Path, line: &Logged) -> std::io::Result<()> {
 static COUNTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Counted>>> =
     std::sync::LazyLock::new(Default::default);
 
+/// The repo, request and head of a carried merge: what its line and its ending share.
+type MergeOfLine = (Option<String>, Option<u64>, Option<String>);
+
+/// **The carried merges of a log that have no ending yet**, each by the place of its line, the
+/// oldest of a repo, request and head first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OpenMerges(std::collections::HashMap<MergeOfLine, std::collections::VecDeque<usize>>);
+
+/// An ending no line before it is open for.
+struct EndsNothing;
+
+impl OpenMerges {
+    fn len(&self) -> usize {
+        self.0.values().map(std::collections::VecDeque::len).sum()
+    }
+
+    /// Reads `line`, at `place`: a carried merge's is open from here, and an ending closes the
+    /// oldest open one of its merge and answers where that is.
+    fn take(&mut self, line: &Logged, place: usize) -> Result<Option<usize>, EndsNothing> {
+        if line.request.is_none() {
+            return Ok(None);
+        }
+        let merge = (line.host.clone(), line.request, line.head.clone());
+        if line.ending.is_none() {
+            self.0.entry(merge).or_default().push_back(place);
+            return Ok(None);
+        }
+        let open = self.0.get_mut(&merge).ok_or(EndsNothing)?;
+        let closed = open.pop_front().ok_or(EndsNothing)?;
+        if open.is_empty() {
+            self.0.remove(&merge);
+        }
+        Ok(Some(closed))
+    }
+}
+
+/// **`lines`, a log's oldest first, with each carried merge's ending on its own line** (#10662):
+/// an ending is no line of its own, and one that closes nothing is left out.
+pub fn with_endings(lines: impl IntoIterator<Item = Logged>) -> Vec<Logged> {
+    let mut open = OpenMerges::default();
+    let mut read: Vec<Logged> = Vec::new();
+    for line in lines {
+        match open.take(&line, read.len()) {
+            Ok(Some(closed)) => read[closed].ending = line.ending,
+            Ok(None) => read.push(line),
+            Err(EndsNothing) => {}
+        }
+    }
+    read
+}
+
 /// One log as the app last left it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Counted {
     /// Which file it is: its device and inode where the platform has them.
     file: (u64, u64),
@@ -2853,10 +3052,12 @@ struct Counted {
     len: u64,
     /// The lines it holds.
     lines: usize,
+    /// Its carried merges that have no ending.
+    open: OpenMerges,
 }
 
 impl Counted {
-    fn of(meta: &std::fs::Metadata, lines: usize) -> Self {
+    fn of(meta: &std::fs::Metadata, lines: usize, open: OpenMerges) -> Self {
         #[cfg(unix)]
         let file = {
             use std::os::unix::fs::MetadataExt;
@@ -2868,6 +3069,7 @@ impl Counted {
             file,
             len: meta.len(),
             lines,
+            open,
         }
     }
 
@@ -2889,33 +3091,39 @@ fn counted_whole() -> usize {
     COUNTED.with(std::cell::Cell::get)
 }
 
-/// How many lines `file` holds, read from its start.
-fn lines_in(file: &mut std::fs::File) -> std::io::Result<usize> {
+/// How many lines `file` holds, read from its start, and the carried merges among them that are
+/// open.
+fn lines_in(file: &mut std::fs::File) -> std::io::Result<(usize, OpenMerges)> {
     use std::io::{BufRead, Seek};
     #[cfg(test)]
     COUNTED.with(|counted| counted.set(counted.get() + 1));
     file.seek(std::io::SeekFrom::Start(0))?;
     let mut lines = 0;
+    let mut open = OpenMerges::default();
     let mut reader = std::io::BufReader::new(&*file);
     let mut buf = Vec::new();
     while reader.read_until(b'\n', &mut buf)? > 0 {
+        if let Ok(line) = serde_json::from_slice(&buf) {
+            let _ = open.take(&line, lines);
+        }
         lines += 1;
         buf.clear();
     }
-    Ok(lines)
+    Ok((lines, open))
 }
 
 /// Chat `chat`'s enforcement log, oldest first: what the window's count and a test read. Lines
-/// that do not read are left out.
+/// that do not read are left out, and a carried merge's ending is on its own line
+/// ([`with_endings`]).
 pub fn read_log(root: &Path, chat: &str) -> Vec<Logged> {
     let Some(path) = log_file(root, chat) else {
         return Vec::new();
     };
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    with_endings(
+        text.lines()
+            .filter_map(|line| serde_json::from_str(line).ok()),
+    )
 }
 
 /// The chat this process runs for, by the id the app started its harness with

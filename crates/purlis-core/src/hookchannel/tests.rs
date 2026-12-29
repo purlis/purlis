@@ -1493,6 +1493,179 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
     );
 }
 
+/// What the looks of a host whose log is in `logs` found, as a window reads each.
+#[cfg(unix)]
+fn what_looks_found(logs: &Path) -> Vec<session::Event> {
+    crate::eventlog::read(logs)
+        .expect("the log reads")
+        .into_iter()
+        .filter(|event| event.kind == crate::sandbox::arrived::AUDITED)
+        .map(|event| serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap())
+        .collect()
+}
+
+/// Waits until the looks of a host whose log is in `logs` found `many`.
+#[cfg(unix)]
+fn once_looks_found(logs: &Path, many: usize) -> Vec<crate::sandbox::arrived::relayed::Relayed> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let found = what_looks_found(logs);
+        if found.len() >= many {
+            return found
+                .iter()
+                .map(|event| {
+                    crate::sandbox::arrived::relayed::Relayed::of(event).expect("a finding")
+                })
+                .collect();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{many} were not found: {found:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// #10542: a sandboxed chat that ran on from the last host is looked at as its project's channel
+/// opens, since its turn may have ended while no host heard it, and at its turns' ends from then
+/// on, also where the last host did not say its folder. One this host has no record of is told as a
+/// check that is incomplete.
+#[cfg(unix)]
+#[test]
+fn a_chat_that_ran_on_is_looked_at_as_its_channel_opens_and_at_its_turns_ends() {
+    use crate::sandbox::arrived;
+    use purlis_host::Hear as _;
+    const RECORDED: &str = "01K6W0RKER000000000000000D";
+    const NOT_RECORDED: &str = "01K6W0RKER000000000000000E";
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let folder = root.join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let watched = arrived::Watched {
+        folders: vec![folder.clone()],
+        ..arrived::Watched::default()
+    };
+    arrived::begin(&root, RECORDED, None, &watched).unwrap();
+    std::fs::write(folder.join(".mcp.json"), "{}\n").unwrap();
+    let token = crate::hookwire::ChatToken::from("a-token-of-its-own");
+    let hear = HookChannels::keeping(a_log_in(logs.path())).looking_at_folders();
+    let ran_on = |number, chat: &str, run: Option<&str>, token| RanOn {
+        number,
+        chat: chat.into(),
+        run: run.map(str::to_owned),
+        token,
+        folder: None,
+        process: std::process::id(),
+        sandboxed: true,
+    };
+    hear.ran_on.lock().unwrap().insert(
+        root.clone(),
+        vec![
+            ran_on(
+                4,
+                RECORDED,
+                Some("01K6W0RKRUN00000000000000D"),
+                Some(token.clone()),
+            ),
+            ran_on(5, NOT_RECORDED, None, None),
+        ],
+    );
+    let _channel = hear
+        .open("01J9PRJCT00000000000000000", &root, Arc::new(|_, _| false))
+        .expect("it opens")
+        .expect("a channel");
+
+    let found = once_looks_found(logs.path(), 2);
+    let of = |chat: &str| found.iter().find(|one| one.chat == chat).expect(chat);
+    assert_eq!(of(RECORDED).paths, ["work/.mcp.json"]);
+    assert!(!of(RECORDED).cut_short);
+    assert!(of(NOT_RECORDED).paths.is_empty());
+    assert!(of(NOT_RECORDED).cut_short);
+
+    std::fs::write(folder.join(".envrc"), "x\n").unwrap();
+    let _ = crate::hookwire::send(
+        &socket_for(Some(&root)).socket,
+        Some(&token),
+        &a_report(4, crate::state::Event::Stop),
+    );
+    let found = once_looks_found(logs.path(), 3);
+    assert_eq!(found[2].chat, RECORDED);
+    assert_eq!(found[2].paths, ["work/.envrc"]);
+}
+
+/// #10542: a runner's host looks at a sandboxed chat's folders as its turn ends, and writes what
+/// appeared in its event log, under the chat and for the project a window holds it by. A
+/// sub-agent's end is no end of the chat's turn.
+#[cfg(unix)]
+#[test]
+fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders() {
+    use crate::sandbox::arrived;
+    use purlis_host::Hear as _;
+    const CHAT: &str = "01K6W0RKER000000000000000C";
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let folder = root.join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let watched = arrived::Watched {
+        folders: vec![folder.clone()],
+        ..arrived::Watched::default()
+    };
+    arrived::begin(&root, CHAT, None, &watched).unwrap();
+    let token = crate::hookwire::ChatToken::from("a-token-of-its-own");
+    let hear = HookChannels::keeping(a_log_in(logs.path())).looking_at_folders();
+    hear.ran_on.lock().unwrap().insert(
+        root.clone(),
+        vec![RanOn {
+            number: 4,
+            chat: CHAT.into(),
+            run: Some("01K6W0RKRUN00000000000000C".into()),
+            token: Some(token.clone()),
+            folder: Some(folder.clone()),
+            process: std::process::id(),
+            // Not looked at as the channel opens, so what is found is found at a turn's end.
+            sandboxed: false,
+        }],
+    );
+    let _channel = hear
+        .open("01J9PRJCT00000000000000000", &root, Arc::new(|_, _| false))
+        .expect("it opens")
+        .expect("a channel");
+    std::fs::write(folder.join(".envrc"), "x\n").unwrap();
+    let socket = socket_for(Some(&root)).socket;
+    let found = || what_looks_found(logs.path());
+
+    // No window is there to take either line, which is not what is asked here.
+    let _ = crate::hookwire::send(
+        &socket,
+        Some(&token),
+        &crate::hookwire::Report {
+            agent: Some("a-helper".into()),
+            ..a_report(4, crate::state::Event::Stop)
+        },
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(found().is_empty(), "a helper's end");
+    let _ = crate::hookwire::send(
+        &socket,
+        Some(&token),
+        &a_report(4, crate::state::Event::Stop),
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while found().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "nothing was written");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let events = found();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let told = arrived::relayed::Relayed::of(&events[0]).expect("a finding");
+    assert_eq!(told.chat, CHAT);
+    assert_eq!(told.project, "01J9PRJCT00000000000000000");
+    assert_eq!(told.paths, ["work/.envrc"]);
+}
+
 /// #10269, #10429: a chat the last host left running has its share of the runner's memory from the
 /// moment its project's channel opens, as one started here has, until the project is let go of.
 #[cfg(target_os = "linux")]
@@ -1543,4 +1716,203 @@ fn a_chat_that_ran_on_has_its_share_of_the_runners_memory() {
 
     drop(program.stdin.take());
     program.wait().unwrap();
+}
+
+/// #10773: the channel a host opens tells its project's home which link holds it and which let it
+/// go, so a window that takes the project over is waited for.
+#[test]
+fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
+    use crate::decider::{ChatFacts, Decides, Telling};
+    use crate::hookwire::{Ask, AttendanceAsk};
+    use purlis_host::{Asking, Decide as _, Decided, Hear as _};
+
+    struct NoBoard;
+    impl Asking for NoBoard {
+        fn board(&self) -> serde_json::Value {
+            serde_json::Value::Null
+        }
+        fn connection(&self) -> u64 {
+            1
+        }
+        fn still_waits(&self) -> bool {
+            true
+        }
+    }
+
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .open("project", &root, std::sync::Arc::new(|_, _| false))
+        .expect("it opens")
+        .expect("a channel");
+    let home = Decides::default().open("project", &root).expect("a home");
+    channel.decides_with(std::sync::Arc::clone(&home));
+    let answers = || {
+        let ask = Ask::Attendance(AttendanceAsk {
+            chat: 4,
+            unattended: false,
+            claude_code_mode: None,
+        });
+        home.decide(&serde_json::to_value(ask).unwrap(), &NoBoard) != Decided::NotMine
+    };
+    let every_chat = || {
+        serde_json::to_value(Telling {
+            whole: true,
+            chats: vec![ChatFacts {
+                chat: 4,
+                attendance: Some(crate::attendance::Fact::at_start(
+                    crate::attendance::Begun::Person,
+                    Some(crate::harness::Harness::ClaudeCode),
+                    &[],
+                )),
+                ..ChatFacts::default()
+            }],
+            ..Telling::default()
+        })
+        .unwrap()
+    };
+
+    channel.link_takes(1);
+    channel.home_told(1, every_chat()).unwrap();
+    channel.link_takes(2);
+    assert!(answers(), "the window that told it is there");
+    channel.link_leaves(1);
+    assert!(!answers(), "and now it is not");
+    channel.home_told(1, every_chat()).unwrap_err();
+    channel.home_told(2, every_chat()).unwrap();
+    assert!(answers());
+    // The next takes over with the last one gone already.
+    channel.link_leaves(2);
+    channel.link_takes(3);
+    assert!(!answers());
+}
+
+/// #10619: the channel a host opens hands its project's home what the window masks, tells it as a
+/// chat starts and as a line that may hand a chat a value goes to the window, and names it each
+/// chat whose value no window took.
+#[test]
+fn a_channel_tells_its_home_what_its_window_masks_and_what_may_put_that_out_of_date() {
+    use crate::decider::word::Said;
+    use crate::decider::{ChatFacts, Decides, HomeHolds, Telling};
+    use crate::hookwire::relay::Replied;
+    use crate::hookwire::{Answer, Ask, Asking, ChatToken, VaultValueReadAsk};
+    use crate::secrets::seen::given::Masks;
+    use purlis_host::{Channel, Decide as _, Decider, Hear as _};
+    use std::sync::OnceLock;
+    const CHAT: u32 = 4;
+    const LINK: u64 = 1;
+
+    fn relied_on(home: &dyn Decider) -> bool {
+        let facts = home.chat(CHAT).expect("the home has it");
+        let facts: ChatFacts = serde_json::from_value(facts).unwrap();
+        facts.masks_know
+    }
+
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let home = Decides::as_the_app(|| {})
+        .open("project", &root)
+        .expect("a home");
+    // The window takes no value, and notes whether the home relied on its masks as each came.
+    let opened: Arc<OnceLock<Arc<dyn Channel>>> = Arc::default();
+    let as_it_came: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let hand_on: purlis_host::HandOn = {
+        let (home, opened) = (Arc::clone(&home), Arc::clone(&opened));
+        let as_it_came = Arc::clone(&as_it_came);
+        Arc::new(move |id, _| {
+            as_it_came.lock().unwrap().push(relied_on(&*home));
+            let channel = Arc::clone(opened.get().expect("it is open"));
+            std::thread::spawn(move || {
+                let why = "no room".to_owned();
+                let reply = Replied::Answer(Answer::No { why });
+                channel.replied(id, serde_json::to_value(reply).unwrap());
+            });
+            true
+        })
+    };
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .open("project", &root, hand_on)
+        .expect("it opens")
+        .expect("a channel");
+    assert!(opened.set(Arc::clone(&channel)).is_ok());
+    channel.decides_with(Arc::clone(&home));
+    let tells = |telling: Telling| -> HomeHolds {
+        let told = channel.home_told(LINK, serde_json::to_value(telling).unwrap());
+        serde_json::from_value(told.expect("it is taken")).unwrap()
+    };
+    let list = Masks::default().as_a_list(None);
+    let says_that_is_all = || {
+        let holds = tells(Telling::default());
+        let said = Said {
+            list: list.name.clone(),
+            ended: holds.lines_ended.expect("it takes masks"),
+            last: false,
+        };
+        tells(Telling {
+            word: Some(said),
+            ..Telling::default()
+        });
+        assert!(relied_on(&*home));
+    };
+
+    channel.link_takes(LINK);
+    tells(Telling {
+        whole: true,
+        chats: vec![ChatFacts {
+            chat: CHAT,
+            masks_know: true,
+            ..ChatFacts::default()
+        }],
+        ..Telling::default()
+    });
+    for part in &list.parts {
+        let part = serde_json::to_string(part).unwrap();
+        let taken = channel.home_takes_masks(LINK, &part);
+        taken.expect("the home has it");
+    }
+    says_that_is_all();
+
+    let reporting = channel.report_to(CHAT).unwrap();
+    channel.bind(CHAT, std::process::id());
+    assert!(!relied_on(&*home), "a chat started");
+    says_that_is_all();
+
+    let read = Ask::VaultValueRead(VaultValueReadAsk {
+        chat: CHAT,
+        value: "read-with-a-window-with-no-room-Hd6".to_owned(),
+        kept_at_home: None,
+    });
+    let token = ChatToken::from(reporting.token.as_str());
+    let answer = Asking::on(Path::new(&reporting.socket), Some(token))
+        .and_then(|mut asking| asking.ask(&read, std::time::Duration::from_secs(10)))
+        .expect("it is answered");
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    assert_eq!(*as_it_came.lock().unwrap(), [false]);
+    assert_eq!(tells(Telling::default()).untaken, [(CHAT, None)]);
+}
+
+/// #10601: what the host types into a chat reaches what it keeps of that chat's prompt, from the
+/// chat's start, and so do keys that never arrived.
+#[test]
+fn the_channel_follows_what_is_typed_into_a_chat_from_its_start() {
+    use crate::dispatched::InPrompt;
+    use purlis_host::Channel as _;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .opened("project", &root, std::sync::Arc::new(|_, _| false))
+        .expect("it opens");
+    assert_eq!(channel.prompts.left(4), InPrompt::NotSeen);
+
+    channel.bind(4, std::process::id());
+    assert_eq!(channel.prompts.left(4), InPrompt::Nothing);
+    channel.typed(4, Some(session::Whose::Person), b"x");
+    assert_eq!(channel.prompts.left(4), InPrompt::Words);
+    channel.typed(4, Some(session::Whose::Person), b"\x7f");
+    assert_eq!(channel.prompts.left(4), InPrompt::Nothing);
+    channel.not_typed(4);
+    assert_eq!(channel.prompts.left(4), InPrompt::NotKnown);
 }

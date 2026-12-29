@@ -435,15 +435,21 @@ pub fn weekly_due(counted: Option<IsoWeek>, now: IsoWeek, opted_out: bool) -> bo
     !opted_out && counted != Some(now)
 }
 
-/// The environment variable that opts a machine out of the weekly count: the cross-tool
-/// `DO_NOT_TRACK` convention. charter has no telemetry switch of its own yet (OB-12), so this
-/// is the opt-out that already exists, and charter honours it.
+/// The environment variable that opts a machine out of the weekly count and of Usage data: the
+/// cross-tool `DO_NOT_TRACK` convention. It wins over a yes to Usage data
+/// ([`crate::usagedata`]).
 pub const DO_NOT_TRACK: &str = "DO_NOT_TRACK";
 
 /// Whether [`DO_NOT_TRACK`]'s value opts out: anything but unset, empty or `0`. Lenient in
 /// the direction that sends less.
 pub fn do_not_track(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+/// Whether this process was started with [`DO_NOT_TRACK`] set: the one switch for the weekly
+/// count and for Usage data ([`crate::usagedata`]).
+pub fn opted_out_here() -> bool {
+    do_not_track(std::env::var_os(DO_NOT_TRACK).as_deref())
 }
 
 #[cfg(test)]

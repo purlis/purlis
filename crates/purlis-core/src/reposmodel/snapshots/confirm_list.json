@@ -1,0 +1,54 @@
+{
+  "list": {
+    "goes": [
+      {
+        "id": "branch 3:api/done",
+        "name": "Done",
+        "repo": "api",
+        "workspace": "alpha",
+        "bytes": 3000000000.0,
+        "branch": "deleted",
+        "changed": false
+      },
+      {
+        "id": "branch 3:api/unmeasured",
+        "name": "Unmeasured",
+        "repo": "api",
+        "workspace": "alpha",
+        "bytes": null,
+        "branch": "kept",
+        "changed": false
+      }
+    ],
+    "stays": [
+      {
+        "id": "branch 3:api/dirty",
+        "name": "Dirty",
+        "repo": "api",
+        "workspace": "alpha",
+        "reason": {
+          "kind": "uncommitted",
+          "in_window": "Has uncommitted changes (`a.txt`).",
+          "next_step": "Commit or discard them.",
+          "act": null
+        },
+        "changed": false
+      }
+    ],
+    "bytes": 3000000000.0,
+    "unmeasured": 1
+  },
+  "refusal": {
+    "kind": {
+      "list_changed": {
+        "goes": [],
+        "stays": [],
+        "bytes": 0.0,
+        "unmeasured": 0
+      }
+    },
+    "in_window": "",
+    "next_step": null,
+    "act": null
+  }
+}

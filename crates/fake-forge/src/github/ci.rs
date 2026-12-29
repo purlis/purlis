@@ -67,7 +67,7 @@ pub const LOG_HOST: &str = "productionresultssa0.blob.core.windows.net";
 const BLOBS: &str = "actions-results/";
 
 /// GitHub Actions' app, which every check run and suite here belongs to.
-const APP_ID: u64 = 15_368;
+pub(crate) const APP_ID: u64 = 15_368;
 /// The bot GitHub Actions commits as.
 pub(crate) const BOT: &str = "github-actions[bot]";
 pub(crate) const BOT_EMAIL: &str = "41898282+github-actions[bot]@users.noreply.github.com";

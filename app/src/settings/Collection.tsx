@@ -241,10 +241,10 @@ export function CollectionView({
           label={label}
           entries={collection.entries}
           busy={busy}
-          onConfirm={(entry) => void confirmHosts([hostOf(entry)], false)}
-          onRemove={(entry) => void removeHosts([hostOf(entry)])}
-          onConfirmAll={(hosts, every) => void confirmHosts(hosts, every)}
-          onRemoveAll={(hosts) => void removeHosts(hosts)}
+          onConfirm={(entry) => confirmHosts([hostOf(entry)], false)}
+          onRemove={(entry) => removeHosts([hostOf(entry)])}
+          onConfirmAll={(hosts, every) => confirmHosts(hosts, every)}
+          onRemoveAll={(hosts) => removeHosts(hosts)}
           onAdd={() => {
             setSaid(undefined);
             setAsked((was) => ({ ask: (was?.ask ?? 0) + 1, then: () => {} }));
@@ -345,7 +345,7 @@ export function CollectionView({
             {collection.renames && (
               <Button
                 size="sm"
-                isDisabled={removing !== undefined || renaming !== undefined}
+                unavailable={removing !== undefined || renaming !== undefined}
                 aria-label={`Rename ${entry.label}`}
                 onPress={() => setRenaming(entry.id)}
               >
@@ -355,18 +355,18 @@ export function CollectionView({
             {entry.confirm && (
               <Button
                 size="sm"
-                isDisabled={removing !== undefined}
+                unavailable={removing !== undefined}
                 aria-label={`Confirm ${entry.label}`}
-                onPress={() => void confirm(entry)}
+                onPress={() => confirm(entry)}
               >
                 Confirm
               </Button>
             )}
             <Button
               size="sm"
-              isDisabled={removing !== undefined}
+              unavailable={removing !== undefined}
               aria-label={`Remove ${entry.label}`}
-              onPress={() => void remove(entry)}
+              onPress={() => remove(entry)}
             >
               Remove
             </Button>
@@ -394,8 +394,8 @@ export function CollectionView({
               <SettingActions>
                 <Button
                   ref={sureButton}
-                  isDisabled={removing !== undefined}
-                  onPress={() => void remove(entry, true)}
+                  unavailable={removing !== undefined}
+                  onPress={() => remove(entry, true)}
                 >
                   Remove
                 </Button>
@@ -451,6 +451,14 @@ export function runningSaid(running: number, label: string, noun: string): strin
   const one = running === 1;
   return `${one ? "1 open chat runs" : `${running} open chats run`} on ${label}. ${one ? "It keeps" : "They keep"} running, but the next launch cannot start ${one ? "it" : "them"} again, since no ${noun} is called ${label} then.`;
 }
+
+/** A send that failed before the core could answer, said as the core's own refusal is, so the form
+ *  stays open with why and nothing on it is left turning (#10789). */
+const unsent = (err: unknown): EntryRefusal => ({
+  fields: {},
+  referrers: [],
+  reasons: [String(err)],
+});
 
 /** A picker's New… asking for the Add form (ST-4): `then` is handed the added entry's name. */
 export type Asked = { ask: number; then: (name: string) => void };
@@ -688,11 +696,13 @@ function AddForm({
   };
   const send = async () => {
     setSending(true);
-    const said = await driver.entry(id, {
-      collection: collection.name,
-      base: collection.base,
-      add: values,
-    });
+    const said = await driver
+      .entry(id, {
+        collection: collection.name,
+        base: collection.base,
+        add: values,
+      })
+      .catch(unsent);
     setSending(false);
     if (said) {
       setRefusal(said);
@@ -755,7 +765,7 @@ function AddForm({
         </div>
       )}
       <SettingActions>
-        <Button type="submit" isDisabled={sending}>
+        <Button type="submit" pending={sending}>
           {`Add ${noun}`}
         </Button>
         <Button onPress={close}>Cancel</Button>
@@ -787,7 +797,8 @@ function RenameForm({
   const [refusal, setRefusal] = useState<EntryRefusal>();
   /** How many of the core's answers refused a send: a new one is said once (#3291). */
   const [answers, setAnswers] = useState(0);
-  const [sending, setSending] = useState(false);
+  /** Which of the form's two answers is on its way. */
+  const [sending, setSending] = useState<"here" | "everywhere">();
   /** How many open chats run on the entry, asked as the form opens (#1290). */
   const [running, setRunning] = useState(0);
   const form = useId();
@@ -811,15 +822,17 @@ function RenameForm({
     };
   }, [opened]);
   const send = async (everywhere: boolean) => {
-    setSending(true);
-    const said = await driver.entry(id, {
-      collection: collection.name,
-      base: collection.base,
-      rename: entry.id,
-      to,
-      ...(everywhere ? { everywhere } : {}),
-    });
-    setSending(false);
+    setSending(everywhere ? "everywhere" : "here");
+    const said = await driver
+      .entry(id, {
+        collection: collection.name,
+        base: collection.base,
+        rename: entry.id,
+        to,
+        ...(everywhere ? { everywhere } : {}),
+      })
+      .catch((err: unknown) => ({ ...unsent(err), fields: { name: [String(err)] }, reasons: [] }));
+    setSending(undefined);
     if (said) {
       setRefusal(said);
       setAnswers((n) => n + 1);
@@ -854,11 +867,15 @@ function RenameForm({
         </p>
       )}
       <SettingActions>
-        <Button type="submit" isDisabled={sending}>
+        <Button type="submit" pending={sending === "here"} unavailable={sending !== undefined}>
           Rename
         </Button>
         {followsEverywhere(refusal) && (
-          <Button isDisabled={sending} onPress={() => void send(true)}>
+          <Button
+            pending={sending === "everywhere"}
+            unavailable={sending !== undefined}
+            onPress={() => void send(true)}
+          >
             Rename everywhere
           </Button>
         )}

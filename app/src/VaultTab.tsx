@@ -137,7 +137,7 @@ export function VaultTab({
   const [needPersonas, setNeedPersonas] = useState<NeedPersona[]>([]);
   /** The line being read and edited, from a row's *Offer as a Secret need*. */
   const [remembering, setRemembering] = useState<{ persona: NeedPersona; key: string }>();
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState<"put" | "move">();
   /** Whether an old token's removal is on its way. */
   const [removing, setRemoving] = useState(false);
   const removingNow = useRef(false);
@@ -226,7 +226,7 @@ export function VaultTab({
    *  environment, so no chat can read it; a move leaves the export in the app's process, so the
    *  note says to relaunch (#271 review, U3). */
   const store = async (how: "put" | "move", token?: string, variable?: string) => {
-    setMoving(true);
+    setMoving(how);
     setNote(undefined);
     setStoredFor(undefined);
     const answer = await settled(
@@ -234,7 +234,7 @@ export function VaultTab({
         ? commands.vaultIdentityPut(plane, vault, variable ?? null, token ?? "")
         : commands.vaultIdentityMove(plane, vault),
     );
-    setMoving(false);
+    setMoving(undefined);
     if (answer.status === "error") {
       setNote({ said: answer.error, trouble: true });
       return false;
@@ -443,7 +443,7 @@ export function VaultTab({
     <p className="vault-identity-change">
       <Button
         size="sm"
-        isDisabled={moving}
+        unavailable={moving !== undefined}
         onPress={() => setChanging(true)}
         className="panel-view"
       >
@@ -518,7 +518,7 @@ export function VaultTab({
                   inAppEnv={contents.identity_in_app_env}
                   unread={contents.refused?.kind ?? "other"}
                   elsewhere={[]}
-                  busy={moving}
+                  storing={moving}
                   onPut={(token) => void store("put", token)}
                   onPutFor={(variable, token) => store("put", token, variable)}
                   stored={storedFor}
@@ -547,7 +547,7 @@ export function VaultTab({
               inAppEnv={contents.identity_in_app_env}
               elsewhere={contents.identity_unset_elsewhere}
               onOpenVault={onOpenVault}
-              busy={moving}
+              storing={moving}
               onPut={(token) => void store("put", token)}
               onPutFor={(variable, token) => store("put", token, variable)}
               stored={storedFor}
@@ -802,7 +802,7 @@ function IdentityPanel({
   inAppEnv,
   unread,
   elsewhere,
-  busy,
+  storing,
   onPut,
   onPutFor,
   stored,
@@ -818,7 +818,8 @@ function IdentityPanel({
   unread?: UnreadFor;
   /** Other vaults read through the same variable whose token is nowhere. */
   elsewhere: string[];
-  busy: boolean;
+  /** The press at work: a token pasted, or one moved from purlis's environment. */
+  storing?: "put" | "move";
   onPut: (token: string) => void;
   /** Stores the token of one variable of several; whether it was kept. */
   onPutFor: (variable: string, token: string) => Promise<boolean>;
@@ -831,6 +832,7 @@ function IdentityPanel({
   onAgain?: () => void;
   onOpenVault?: (vault: string) => void;
 }) {
+  const busy = storing !== undefined;
   const box = useRef<HTMLInputElement>(null);
   const oneEmptyBox =
     focusBox && byVariable(identity).length === 1 && hasBoxToFill(identity, unread !== undefined);
@@ -864,7 +866,7 @@ function IdentityPanel({
     </p>
   ));
   const readAgain = unread !== undefined && onAgain && (
-    <Button isDisabled={busy} onPress={onAgain} className="panel-view">
+    <Button unavailable={busy} onPress={onAgain} className="panel-view">
       Read again
     </Button>
   );
@@ -883,7 +885,12 @@ function IdentityPanel({
         />
         <ButtonRow className="vault-identity-put">
           {identity.some((one) => one.held === "environment") && (
-            <Button isDisabled={busy} onPress={onMove} className="panel-view">
+            <Button
+              pending={storing === "move"}
+              unavailable={busy}
+              onPress={onMove}
+              className="panel-view"
+            >
               Move the tokens from purlis's environment
             </Button>
           )}
@@ -938,11 +945,16 @@ function IdentityPanel({
             if (e.key === "Enter") put();
           }}
         />
-        <Button isDisabled={busy} onPress={put}>
+        <Button pending={storing === "put"} unavailable={busy} onPress={put}>
           Put this vault's token in your system keychain
         </Button>
         {inEnv && (
-          <Button isDisabled={busy} onPress={onMove} className="panel-view">
+          <Button
+            pending={storing === "move"}
+            unavailable={busy}
+            onPress={onMove}
+            className="panel-view"
+          >
             Move the token from purlis's environment
           </Button>
         )}
@@ -1231,7 +1243,7 @@ function RememberDialog({
         if (!writing) onCancel();
       }}
       title={`Remember ${secret} for ${persona.persona}`}
-      cancel={{ isDisabled: writing, onPress: onCancel }}
+      cancel={{ unavailable: writing, onPress: onCancel }}
       main={{
         children: writing ? "Adding…" : "Add the line",
         reserve: ["Add the line", "Adding…"],
@@ -1298,7 +1310,7 @@ function RenameDialog({
         box?.select();
         return box;
       }}
-      cancel={{ isDisabled: busy, onPress: onCancel }}
+      cancel={{ unavailable: busy, onPress: onCancel }}
       main={{
         // Said while the core writes it (D-630-3, #1719).
         children: writing ? "Renaming…" : "Rename",
@@ -1380,7 +1392,7 @@ function NoSeedDialog({
           </p>
         </>
       }
-      cancel={{ isDisabled: marking }}
+      cancel={{ unavailable: marking }}
       main={{
         children: marking ? "Marking…" : "Mark as no 2FA seed",
         reserve: ["Mark as no 2FA seed", "Marking…"],
@@ -1437,7 +1449,7 @@ function DeleteDialog({
       }}
       title={`Delete ${secret} from ${vault}?`}
       description={<p className="came-back ui-text-secondary">{deleteSaid(held)}</p>}
-      cancel={{ isDisabled: busy }}
+      cancel={{ unavailable: busy }}
       main={{
         children: deleting ? "Deleting…" : "Delete",
         reserve: ["Delete", "Deleting…"],

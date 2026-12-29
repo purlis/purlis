@@ -32,6 +32,8 @@
 //! 0030), and the status line's item for it asks `adopt::version_report`, never a comparison
 //! of its own. This module deliberately does not restate it.
 
+mod announce;
+
 use std::sync::{Mutex, PoisonError};
 
 use purlis_core::updates::{Channel, NotAKey, pubkey_usable};
@@ -248,8 +250,8 @@ impl WeeklyClaim {
     /// The claim, when this check is the machine's first of the week and the week could be
     /// noted; `None` otherwise, and always under `DO_NOT_TRACK`.
     fn take() -> Option<WeeklyClaim> {
-        use purlis_core::updates::{DO_NOT_TRACK, IsoWeek, do_not_track, weekly_due};
-        if do_not_track(std::env::var_os(DO_NOT_TRACK).as_deref()) {
+        use purlis_core::updates::{IsoWeek, opted_out_here, weekly_due};
+        if opted_out_here() {
             return None;
         }
         let root = purlis_core::machine::config_root()?;
@@ -299,18 +301,21 @@ fn answered_with_a_manifest<T>(result: &Result<T, tauri_plugin_updater::Error>) 
     came_back(result) && !matches!(result, Err(tauri_plugin_updater::Error::ReleaseNotFound))
 }
 
-/// A notification, because the window is often hidden — closing it hides it (ADR 0025).
+/// A notification, because the window is often hidden — closing it hides it (ADR 0025). Once a
+/// version, and held back as the other notifications are ([`announce`]).
 fn tell_the_operator<R: Runtime>(app: &tauri::AppHandle<R>, offer: &Offer) {
     use tauri_plugin_notification::NotificationExt;
-    let _ = app
-        .notification()
-        .builder()
-        .title(format!("purlis {} is available", offer.version))
-        .body(format!(
-            "on the {} channel. Install it from purlis, and purlis will restart.",
-            offer.channel
-        ))
-        .show();
+    announce::announce(app, &offer.version, || {
+        let _ = app
+            .notification()
+            .builder()
+            .title(format!("purlis {} is available", offer.version))
+            .body(format!(
+                "on the {} channel. Install it from purlis, and purlis will restart.",
+                offer.channel
+            ))
+            .show();
+    });
 }
 
 /// Download the offered update and put it in place.

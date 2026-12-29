@@ -2791,6 +2791,11 @@ body {
   margin: 0;
   color: var(--text-secondary);
 }
+/* A vault's refusal is laid out over lines, what its program said on lines of its own. */
+.inbox-refused,
+.secret-ask-refused {
+  white-space: pre-line;
+}
 /* What an Allow's restart of the chat ends (#1986): a secondary line of the row, its colour
    the text role's (`ui-text-secondary`). */
 .inbox-restart {
@@ -3533,10 +3538,11 @@ body {
   unicode-bidi: isolate;
 }
 
-/* The filter over the list: the box, then its two chips. The box gives way first. */
+/* The filter over the list: the box, then the button that goes to a hidden chat that needs you
+   (#10926), on one line whatever the width, so its coming moves no row. The box gives way first,
+   and the button is never cut. */
 .chats-filter {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
 }
@@ -3561,8 +3567,8 @@ body {
    they take no line of their own; both stay in the accessibility tree while they are empty, so
    what they come to say is announced. They take what the title and the scope switch leave and
    never push the switch to a line of its own; cut short where that is narrow, with the whole
-   of it as its tooltip; the button that goes to a hidden chat that needs you is first and is
-   never cut. */
+   of it as its tooltip. No control stands in them: a line that cuts its words would cut it and
+   its ring too (#10926). */
 /* One line high whether it says something or nothing, so its words coming or going never moves
    the title's line, or a row under it. */
 .chats-notes {
@@ -7718,6 +7724,13 @@ nav.piece-files-head {
 
 .ui-record-where {
   overflow-wrap: anywhere;
+}
+
+/* A phone's new key under what it approves with (ADR 0136): its line, then the press. */
+.ui-phone-new-key {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
 }
 
 /* **Where Settings is narrow** (R75): under 728 px of its pane (the prototype's 760 px window

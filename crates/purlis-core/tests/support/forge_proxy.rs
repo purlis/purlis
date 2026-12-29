@@ -87,6 +87,8 @@ pub struct ObjectsWithHeads {
     /// A branch's tip as the forge says it, keyed `owner/repo:branch`: a workflow dispatch's
     /// lookup (#8381). A branch not listed is one the forge could not say the tip of.
     pub branches: HashMap<String, String>,
+    /// Each pull request's number, keyed as `heads`. All merge into `main`.
+    pub numbers: HashMap<String, u64>,
     /// Whether the forge deletes a pull request's head once merged, keyed as `heads` (#7848). A
     /// pull request not listed is one the forge did not say of.
     pub deletes: HashMap<String, bool>,
@@ -115,6 +117,8 @@ impl ObjectsWithHeads {
     ) -> Self {
         self.objects.0.insert(id.into(), repo.into());
         let head = (head_repo.to_string(), branch.to_string(), oid.to_string());
+        self.numbers.insert(id.into(), number);
+        self.numbers.insert(format!("{repo}#{number}"), number);
         self.heads.insert(id.into(), head.clone());
         self.heads.insert(format!("{repo}#{number}"), head);
         self
@@ -169,6 +173,8 @@ impl ObjectRepo for ObjectsWithHeads {
             branch: branch.clone(),
             oid: oid.clone(),
             deletes_on_merge: self.deletes.get(&key).copied(),
+            number: self.numbers.get(&key).copied(),
+            base_ref: Some("main".into()),
         })
     }
 
@@ -185,16 +191,21 @@ impl ObjectRepo for ObjectsWithHeads {
     }
 }
 
-/// The pull requests the merge tests merge, from a branch no chat of theirs pushed, which the
-/// forge says it keeps once merged, so a merge the merge routes carry deletes nothing (#7848):
-/// `acme/app`'s 7 (node `PR_kwDO_1`), and merge request 3 of `group/proj` and of `grp/sub/proj`.
+/// The branch each request of [`kept_pulls`] is from, which every [`Scene`]'s chat-a pushed
+/// itself, and the head it left there: a merge pinned to it is the chat's to make (#10651).
+pub const KEPT: (&str, &str) = ("kept-branch", "abc1234def5678abc1234def5678abc1234def56");
+
+/// The pull requests the merge tests merge, each from chat-a's own [`KEPT`], which the forge says
+/// it keeps once merged: `acme/app`'s 7 (node `PR_kwDO_1`), and merge request 3 of `group/proj`
+/// and of `grp/sub/proj`.
 pub fn kept_pulls() -> ObjectsWithHeads {
+    let (branch, head) = KEPT;
     ObjectsWithHeads::default()
-        .pull("acme/app", "PR_kwDO_1", 7, "acme/app", "topic")
+        .pull_at("acme/app", "PR_kwDO_1", 7, "acme/app", branch, head)
         .deleting("acme/app", "PR_kwDO_1", 7, false)
-        .pull("group/proj", "MR_3", 3, "group/proj", "topic")
+        .pull_at("group/proj", "MR_3", 3, "group/proj", branch, head)
         .deleting("group/proj", "MR_3", 3, false)
-        .pull("grp/sub/proj", "MR_sub_3", 3, "grp/sub/proj", "topic")
+        .pull_at("grp/sub/proj", "MR_sub_3", 3, "grp/sub/proj", branch, head)
         .deleting("grp/sub/proj", "MR_sub_3", 3, false)
 }
 
@@ -348,17 +359,17 @@ impl Scene {
         let app = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main")
             .unwrap()
             .with_node_id("R_acme_app")
-            .with_own_branches(own)
+            .with_own_branches(&[own, &[KEPT]].concat())
             .with_protected_branches(&["release"]);
         let mut a_repos = vec![
             with_id(app, "github.com"),
             AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, "group/proj", "main")
                 .unwrap()
                 .with_forge_id(purlis_core::forge::proxy::ForgeRepoId::for_a_test(42))
-                .with_own_branches(&[("work", &"1".repeat(40))]),
+                .with_own_branches(&[("work", &"1".repeat(40)), KEPT]),
             AllowedRepo::new(Kind::GitLab, GITLAB_SELF, 8443, "grp/sub/proj", "main")
                 .unwrap()
-                .with_own_branches(&[("work", &"1".repeat(40))]),
+                .with_own_branches(&[("work", &"1".repeat(40)), KEPT]),
         ];
         if ghes {
             a_repos.push(with_id(

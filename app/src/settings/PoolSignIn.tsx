@@ -628,10 +628,11 @@ export function SignInStrip(props: SignInStripProps) {
               <Button
                 size="sm"
                 variant="primary"
-                isDisabled={props.runner.at === "replacing"}
+                pending={props.runner.at === "replacing"}
+                pendingSays="Replacing…"
                 onPress={props.runnerActs.ask}
               >
-                {props.runner.at === "replacing" ? "Replacing…" : "Replace the runner…"}
+                Replace the runner…
               </Button>
             ) : (
               /* The login ended, so the page it opened is over too: this starts another. */

@@ -14,7 +14,8 @@ guards.release = "log"     # one family, apart from the template
 
 ## Modes
 
-- **`off`**: the check does not run.
+- **`off`**: the check does not run. A merge carried without you still has its line in the log
+  ([below](#templates)).
 - **`log`**: the check runs and allows. Nobody is shown anything; one quiet line in the chat's
   enforcement log (`.purlis/app/enforcement/<chat>.jsonl`) names the rule, the family, the chat
   and the host, never the command, a path or a value.
@@ -53,32 +54,43 @@ forwards a merge only where your committed `[policy]` names `guards.merge` itsel
 other than the default `watch` (`open`); with no `[policy]`, or `watch` and no `guards.merge` key,
 it holds every merge for your press, though the hook runs `watch` as `log`. Under `log` or `off` a chat's
 merge through its own forge route (REST, GraphQL, the merge queue and GitLab's merge, and so
-`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through unless it may delete
-a head that is not the chat's (next), and `log` writes one line to the chat's enforcement log (the
-chat and the repo, never the request); under `enforce` it is still a held act the window asks you
-about. **A merge that may delete a head the chat does not own is held for your press** under `log`
-and `off` too (#7848; ADR 0128, amended 2026-12-05). The route reads the pull request's head from
-the forge first, and holds the merge when either of these is true:
+`gh pr merge` and `glab mr merge`, but never auto-merge, below) goes through only where the
+head is the chat's, or its task's (next); under `enforce` it is still a held act the window asks you
+about. **Every merge carried this way has its line in the chat's enforcement log before it is
+sent**, under `off` too: the chat, the repo, the request's number and the commit (#10657). Where
+the line cannot be written, or the log is full, the merge waits for your press. **What the forge
+answered is an update in your Inbox**, "Merged without your press": the forge merged it, queued it,
+refused it, or did not answer. It says which chat merged and who pushed the head, and will say which
+chat vouched for it once a merge needs a vouch (#10660). The log has the same on a second line,
+which closes the first (#10662). Where purlis can't keep
+updates on this machine, the merge waits for your press. Turning auto-merge
+off and leaving the queue merge nothing: `log` writes a line of them, the chat and the repo, and
+`off` none. **A merge of a head that is not the chat's is held for your press** under `log` and `off`
+too, whether the forge deletes the head once merged or keeps it (#7848, #10651; ADR 0128, amended
+2026-12-05). The route reads the pull request's head from the forge first, and carries the merge
+only when all of these are true:
 
-- the forge may delete the head once merged (GitHub's *Automatically delete head branches*,
-  GitLab's merge request flags, or the merge itself asking to remove the source branch), and the
-  chat did not push the head itself, nor did a task it dispatched, running or ended (its direct
-  parent only: same workspace and persona, on the branch purlis cut for the task, after the
-  task's push through the route; #9745);
-- the forge does not say whether it will delete the head, and the head is not the chat's, or its
-  task's, as above.
+- the merge is pinned to the head the forge has now;
+- the chat pushed that head itself through its route, or a task it dispatched did, running or
+  ended (one step below it only: same workspace and persona, on the branch purlis cut for the
+  task; #9745). A task you dispatched from the chat's tab is not the chat's, and with
+  `lineage = "deny"` only the chat's own heads are;
+- the branch has not moved since that push, and purlis's record of it reads;
+- the head is a branch of the same repo that neither purlis nor the forge protects.
 
-A head the chat owns is carried only at the tip the forge says now, and only when the merge is
-pinned to that very tip. So on a repo with *Automatically delete head branches* on, a chat's
-merge of another chat's pull request waits for your press, and so does one of its grandchild's.
-**A chat may merge the pull request of a task it dispatched that is still running**, and the forge
+So a head you or a colleague pushed, or one the chat may push only by your Allow, always waits for
+you. The same read names the request's number and the branch it merges into. A merge whose read does
+not say them, or is not answered within 10 seconds, is held, whoever owns the head.
+
+So a chat's merge of another chat's pull request waits for your press, and so does one of a task
+two steps below it. **A chat may merge the pull request of a task it dispatched that is still
+running**, and the forge
 then deletes the branch under the task; it still can't push to that branch until the task has
 ended. Under `log` and `off`, the answer a chat gets to a merge held by these rules names the one
 that held it. A chat that itself runs on a runner or an SSH host has every merge held for your
-press, whatever `guards.merge` says; a task may run on either and its parent on this machine
-merges it. A merge of the chat's own head, or of a head the forge says it keeps
-(and the merge does not ask it to delete), goes through as before. **A merge or an enqueue goes
-through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
+press, whatever `guards.merge` says; a task may run on either, and the chat that
+dispatched it, on this machine, merges it. **A merge or an enqueue goes through only pinned to its
+head**: the REST merge names its `sha` (a JSON string, and on GitHub in
 a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and
 `enqueuePullRequest` their `expectedHeadOid` (`gh pr merge --match-head-commit <sha>`), GitLab's
 merge its `sha`, each a whole commit id of 40 or 64 hex digits. The pin is read from the bytes the
@@ -126,23 +138,23 @@ unapproved, and then its chat's tab says so as it starts.
 
 ## Merges by lineage
 
-**Being built (#10500). Until the issue beside a rule below closes, what runs is the `guards.merge`
-rule under [Templates](#templates).**
-The decision is ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*) are
-in `CONTEXT.md`.
+**Being built (#10500).** What runs today is the `guards.merge` rule under [Templates](#templates).
+The rest of this section is the whole rule, and the table says which parts are in. The decision is
+ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*) are in `CONTEXT.md`.
 
 | Part | Runs today? |
 |---|---|
-| The record of vouches, and `purlis doctor` on one it can't read | yes |
-| `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
-| A chat can't write, commit or accept `[merge_lineage]` | yes |
-| The `vouch` tool | no: #10645 |
-| Every carried merge is by the head owner or a chat above it, on a repository that keeps head branches too | no: #10651 |
+| Every carried merge is pinned, and by the head owner or the chat that dispatched it, on a repository that keeps head branches too | yes (#10651) |
+| The log line and the Update for each carried merge, and the hold where either can't be kept | yes (#10657, #10662) |
+| A second Update for an ending that comes later, and an ending for a merge that has none | no: #10664 |
+| A held merge says its rule, who pushed the head and what chats said of it | yes (#10656) |
+| The `vouch` tool, its record and its comment on the request | yes (#10645, #10648), but no merge needs a vouch yet |
 | Every carried merge needs a *ready* vouch | no: #10660, #10661 |
 | No merge into a branch another chat's record holds | no: #10663 |
-| The log line and the Update for each carried merge | no: #10657, #10662, #10664 |
+| `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
 | A task waits on its request | no: #10659 |
 | No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
+| A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
 | `[merge_lineage] reach = "any"` | no: read, and acted on nowhere until #10671 |
 | `purlis worktree give` | no: #10674 |
 
@@ -164,10 +176,11 @@ only where all of these hold, whether or not the forge deletes the head afterwar
 5. **It goes into no branch another chat's record holds**, it does not set `jump`, and a chat above
    the head owner does not ask GitLab to delete the source branch.
 
-**What changes for a project that lets merges through today:** a chat's merge of its own head needs
-a vouch, where it went through before; and on a repository that keeps head branches a merge needs
-both the lineage condition and a vouch, where any chat could merge any request before. These reach
-every such project with the update, and every running chat from its next call.
+**What changes for a project that lets merges through:** on a repository that keeps head branches, a
+merge needs the lineage condition, where any chat could merge any request before (in since #10651).
+With #10660, every carried merge needs a vouch too, a chat's merge of its own head included. Each
+reaches every such project with the update that brings it, and every running chat from its next
+call.
 
 purlis checks the vouch, not CI: whether checks must be green is the forge's to say.
 
@@ -178,7 +191,8 @@ purlis checks the vouch, not CI: whether checks must be green is the forge's to 
   *not ready*, or whose base changed. The chat is told which, and who may vouch.
 - **Held for your press, with the rule named:** no head owner, or a merging chat that isn't above it;
   further down than the key allows; a chat on a runner or a native host; lineage denied; a base
-  another chat holds; a merge train; and a record of vouches or an enforcement log purlis can't use.
+  another chat holds; a merge train; a record of pushes or of vouches purlis can't read; and an
+  enforcement log or Inbox updates it can't write.
 - **One exception.** A chat you started yourself that merges its own head has no chat above it to
   vouch. With no vouch, its merge is held for your press, not refused. A standing *not ready* still
   refuses it.
@@ -222,28 +236,46 @@ the asking chat still counts.
 
 ### What is recorded
 
-**The log line** (#10657) is the lasting record. The forge route writes one to the merging chat's
-enforcement log before it sends each merge it carries, in every mode, `off` included. Beside the
-time, rule, family, chat and host, it names:
+**The log line** (#10657). The forge route writes one to the merging chat's enforcement log before it
+sends each merge it carries, in every mode, `off` included. Beside the time, rule, family, chat and
+repo, it names:
 
 | Field | What it holds |
 |---|---|
 | `request` | the request's number |
 | `head` | the full commit id the merge is pinned to |
-| `voucher` | the vouching chat's id; absent where there is none |
+| `voucher` | the vouching chat's id; absent where there is none, so in every line until #10660 |
 | `ending` | on a second line, once the forge answers: `merged`, `queued`, `refused <reason>` or `no answer` |
 
-It never holds a title, a path, a body or a value. **A merge whose line can't be written is not
-carried**: it is held, and so is one whose chat's log is full. **Would have blocked** counts each
-merge once.
+It never holds a title, a path on this machine or a body; a refusal's reason is the forge's own,
+cut to one short line. **Would have blocked** counts each merge once.
 
-**The Update** (#10662), *Merged without your press*, under **Mine** in the Inbox, says which chat
-merged or queued which request at which commit, who pushed it and which chat vouched for it. An
-ending that comes later, such as a queue's, is a second Update (#10664).
+**The Update** (#10662), *Merged without your press*, is under **Mine** in the Inbox, in every mode.
+It is written from the forge's first answer:
+
+| The forge | The Update says |
+|---|---|
+| merged it | "`<chat>` merged request N of `<repo>` at `<commit>` without your press. `<task>` pushed it." |
+| queued it | "`<chat>` put request N of `<repo>` at `<commit>` in the merge queue without your press. `<task>` pushed it." |
+| refused it | "`<chat>` sent the merge of request N of `<repo>` at `<commit>` without your press, and the forge refused it: `<reason>`." |
+| did not answer | "`<chat>` sent the merge of request N of `<repo>` at `<commit>` without your press, and the forge did not answer. It may have merged." |
+
+With a vouch, the first two end "`<task>` pushed it; the chat `<vouching chat>` vouched for it."
+(#10660).
+
+**A merge that can't be recorded is not carried.** It is held for your press where its log line can't
+be written, where the chat's log is full (10,000 lines), and where purlis can't write this machine's
+Inbox updates. The chat is told which.
+
+**Not built yet (#10664): what comes after the forge's first answer.** A queued merge that later
+merges or leaves the queue will be a second Update, and a merge purlis has no ending for, as when it
+quit before the answer, will be completed at the next launch. Until then a queued merge's Update
+stays at "in the merge queue", and such a merge's log line has no ending.
 
 ### Giving a branch
 
-**Not built yet (#10674).** With `reach = "any"`, `purlis worktree give <folder> --to <chat>` moves a
+**Not built yet (#10674)**; the record's own line for a give is defined and read (#10658), and nothing
+writes one. With `reach = "any"`, `purlis worktree give <folder> --to <chat>` moves a
 branch from its head owner, which has ended, to a running task started on that branch. Only a chat
 above both may give. The receiver alone pushes there afterwards. A give is recorded in the
 enforcement log and as an Update, *Branch given*, and one whose line can't be written is refused.
@@ -256,7 +288,8 @@ enforcement log and as an Update, *Branch given*, and one whose line can't be wr
   run it now (stricter where a lock, a family not wired yet or a loosening that waits for your
   Accept holds it), the families an administrator locks, and Accept for a loosening. Its
   **Would have blocked** count is every chat's enforcement log, and opens it: the newest lines,
-  by rule, family, chat and the `host:port` a rule was about. A line that is not as purlis
+  by rule, family, chat and the `host:port` a rule was about. A merge carried without you is
+  listed by its request, repo and commit, with what became of it, and counted once, under `off` too. A line that is not as purlis
   writes it (an unknown rule, a host that is no `host:port`, another chat's) is left out and
   counted apart. A forge route refusal (#7779) is a line of `guards.forge` too, whatever the
   family's mode: its rule names its kind and act (`forge.no-action`, `forge.no-action.<floor

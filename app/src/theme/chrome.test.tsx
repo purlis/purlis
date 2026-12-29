@@ -1434,6 +1434,8 @@ const DIALOGS: Opened[] = [
             paired_at: 1_797_000_000,
             last_seen: null,
             linked: false,
+            approves: null,
+            waiting_key: null,
           }}
           onCancel={nothing}
           onRemove={nothing}
@@ -2525,6 +2527,8 @@ const DIALOGS: Opened[] = [
             below: ["web 7"],
             stopping: false,
             reported: false,
+            can_merge: null,
+            any_can_merge: null,
             session: 6,
             belowToo: false,
             busy: false,

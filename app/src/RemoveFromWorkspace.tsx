@@ -68,7 +68,7 @@ export function RemoveFromWorkspace({
           {`${workspace} stops naming ${repo}. Nothing is deleted: it is not cloned on this machine.`}
         </p>
       }
-      cancel={{ isDisabled: busy, onPress: onClose }}
+      cancel={{ unavailable: busy, onPress: onClose }}
       main={{
         children: busy ? "Removing…" : "Remove from workspace",
         reserve: ["Remove from workspace", "Removing…"],

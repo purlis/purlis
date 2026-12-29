@@ -6,9 +6,11 @@ amendments of the same day go with it: ADR 0090's [a task waits on its
 request](../0090/2026-12-26-a-task-waits-on-its-request.md) and ADR 0125's [merging further down is
 a pressed loosening](../0125/2026-12-26-merging-further-down-is-a-pressed-loosening.md).
 
-**Not built yet, except as said here.** The record of vouches (#10501), the parsing of the key
-(#10502), the rule that a chat can't write it (#10506) and the lineage a resumed or reopened chat
-keeps (#10640) are in. The rest comes with the issue named beside it, and
+**Built in part.** In: the record of vouches (#10501) and the `vouch` tool (#10645), the pin and the
+head owner, one step down (#10651), a held merge's words (#10656), the log line and its ending
+(#10657, #10662), the Update (#10662), the `given` line's shape (#10658), the lineage a resumed or
+reopened chat keeps (#10640), and the key's parsing (#10502) and its refusal to a chat (#10506). **No
+merge needs a vouch until #10660.** The rest comes with the issue named beside it, and
 [`docs/policy.md`](../../policy.md#merges-by-lineage) says which parts run.
 
 **It replaces:**
@@ -93,8 +95,8 @@ the record for one.
 - **One Update for each merge carried without their press** (#10662), in every mode, and a second
   where the ending comes later (#10664).
 - **The log line is the lasting record** (#10657): the request, the head and the vouching chat,
-  written before the merge is sent, and its ending after. A merge whose line can't be written is not
-  carried.
+  written before the merge is sent, and its ending after. A merge whose line can't be written, or
+  whose Update this machine's Inbox can't keep, is not carried.
 - **A held merge says its rule and its vouch** (#10656).
 
 ## What the change note says

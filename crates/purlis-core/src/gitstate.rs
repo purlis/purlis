@@ -131,19 +131,31 @@ pub enum Operation {
     Am,
     CherryPick,
     Revert,
+    /// A cherry-pick or a revert paused between its picks, whose own record does not say which.
+    Sequence,
     Bisect,
 }
+
+/// The folder git keeps a cherry-pick or revert of several commits in, until its last one.
+const SEQUENCER: &str = "sequencer";
 
 impl Operation {
     /// The markers, in the order they are asked for. One list for every caller (#433): the
     /// save, the pull and `charter sync` each kept their own, and they had drifted apart.
+    ///
+    /// They are git's own. `REBASE_HEAD` is not one: git leaves it behind when a rebase that
+    /// stopped is finished with `--continue`, so alone it says nothing is under way, and read as
+    /// a rebase it hid the merge stopped beside it (#10850).
+    ///
+    /// `sequencer` comes after the two heads, which say which of the two is stopped on a commit:
+    /// between commits it is all that git leaves (#10965).
     const MARKERS: [(&'static str, Self); 7] = [
         ("rebase-merge", Self::Rebase),
         ("rebase-apply", Self::Rebase),
-        ("REBASE_HEAD", Self::Rebase),
         ("MERGE_HEAD", Self::Merge),
         ("CHERRY_PICK_HEAD", Self::CherryPick),
         ("REVERT_HEAD", Self::Revert),
+        (SEQUENCER, Self::Sequence),
         ("BISECT_LOG", Self::Bisect),
     ];
 
@@ -157,14 +169,34 @@ impl Operation {
                 // `git am` leaves `rebase-apply/applying`; a rebase never does.
                 if marker == "rebase-apply" && git_dir.join(marker).join("applying").exists() {
                     Self::Am
+                } else if marker == SEQUENCER {
+                    Self::sequence_in(git_dir)
                 } else {
                     op
                 }
             })
     }
 
+    /// Which sequence `git_dir/sequencer` holds, by the verb its `todo` starts with, as
+    /// `git status` tells them apart. No git is run, and no link or pipe is waited on or
+    /// followed at the `todo`: a chat may be able to write there.
+    pub(crate) fn sequence_in(git_dir: &Path) -> Self {
+        use std::io::Read as _;
+        let todo = git_dir.join(SEQUENCER).join("todo");
+        let mut start = Vec::new();
+        let read = crate::contain::nofollow(std::fs::OpenOptions::new().read(true))
+            .open(todo)
+            .and_then(|file| file.take(256).read_to_end(&mut start));
+        let start = String::from_utf8_lossy(&start);
+        match (read, start.split_whitespace().next()) {
+            (Ok(_), Some("pick" | "p")) => Self::CherryPick,
+            (Ok(_), Some("revert")) => Self::Revert,
+            _ => Self::Sequence,
+        }
+    }
+
     /// Its kind as one plain word, for a reader that decides by it: `merge`, `rebase`, `am`,
-    /// `cherry-pick`, `revert` or `bisect`.
+    /// `cherry-pick`, `revert`, `sequence` (one of those two) or `bisect`.
     pub fn kind(self) -> &'static str {
         match self {
             Self::Merge => "merge",
@@ -172,6 +204,7 @@ impl Operation {
             Self::Am => "am",
             Self::CherryPick => "cherry-pick",
             Self::Revert => "revert",
+            Self::Sequence => "sequence",
             Self::Bisect => "bisect",
         }
     }
@@ -184,18 +217,30 @@ impl Operation {
             Self::Am => "`git am`",
             Self::CherryPick => "cherry-pick",
             Self::Revert => "revert",
+            Self::Sequence => "cherry-pick or revert",
             Self::Bisect => "bisect",
         }
     }
 
     /// How to finish it, or back out of it, in git's own commands.
-    fn way_out(self) -> &'static str {
+    pub(crate) fn way_out(self) -> &'static str {
         match self {
             Self::Merge => "`git commit` to finish the merge, or `git merge --abort`",
             Self::Rebase => "`git rebase --continue`, or `git rebase --abort`",
             Self::Am => "`git am --continue`, or `git am --abort`",
-            Self::CherryPick => "`git cherry-pick --continue`, or `git cherry-pick --abort`",
-            Self::Revert => "`git revert --continue`, or `git revert --abort`",
+            Self::CherryPick => {
+                "`git cherry-pick --continue`, `git cherry-pick --abort`, or `git cherry-pick \
+                 --quit` to stop there and keep the commits it made"
+            }
+            Self::Revert => {
+                "`git revert --continue`, `git revert --abort`, or `git revert --quit` to stop \
+                 there and keep the commits it made"
+            }
+            // `--quit` is the one of the three that works whichever it was, `todo` or none.
+            Self::Sequence => {
+                "`git status` may say which, for its `--continue` or `--abort`; `git cherry-pick \
+                 --quit` ends either one there and keeps the commits it made"
+            }
             Self::Bisect => "`git bisect reset` once you are done bisecting",
         }
     }

@@ -1263,11 +1263,34 @@ pub fn tell(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         text: text.clone(),
     };
     let answered = match sent(via, What::Tell { to, text }, queued)? {
+        Fate::Answered(Answered::WaitsForRoom {
+            name,
+            instruction,
+            why,
+            ..
+        }) => {
+            return Ok(waits_for_room(to, &name, instruction, &why));
+        }
         Fate::Answered(answered) => answered,
         Fate::Queued => return Ok(queued_said(&format!("follow-up to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("follow-up to chat {to}"))),
     };
     Ok(told_text(to, sent_to(answered)?))
+}
+
+/// What a tell to sleeping task `to`, called `name`, says where a task limit leaves no room to
+/// wake it (#10646), for `why`.
+fn waits_for_room(to: u32, name: &str, instruction: Option<u32>, why: &str) -> String {
+    let number = instruction
+        .map(|number| format!(" {}", acknowledged_by(number)))
+        .unwrap_or_default();
+    format!(
+        "{SAYS} follow-up queued for '{}' (chat {to}), quoted as data from this chat. The task \
+         sleeps while it waits on its request, and a task limit leaves no room to wake it: {why}. \
+         purlis sends it, in order, once there is room, and tells this chat when it goes out. Do \
+         not send it again.{number}",
+        purlis_core::personas::one_line(name)
+    )
 }
 
 /// What a tell to chat `to` says it became of it, from the app's answer.
@@ -2403,9 +2426,10 @@ pub fn list() -> Result<String, CliError> {
 /// `purlis dispatch close <chat>`: closes finished task `of` (#1981 D-4).
 pub fn close(of: u32) -> Result<String, CliError> {
     match asked(What::Close { of }, crate::handoff::A_TICKET_TAKES_AT_MOST)? {
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, left } => Ok(format!(
             "{SAYS} closed '{name}' (chat {of}). Its report stays on its dispatch record; the \
-             Dispatches tab shows it."
+             Dispatches tab shows it.{}",
+            left.map(|left| format!(" {left}")).unwrap_or_default()
         )),
         _ => Err(not_asked_for("close")),
     }
@@ -2453,7 +2477,7 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
         )),
         // **Its chat never started** (#8371): the app ended its dispatch, and there is no
         // turn to end and no report to come.
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, .. } => Ok(format!(
             "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
              dispatch as one that did not start. No report comes from it. A branch folder cut \
              for it can be removed now.",

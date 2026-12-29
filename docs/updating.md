@@ -65,7 +65,9 @@ In the Actions list a release run on `main` is titled `dev build of <sha>`, the 
 builds.
 
 A machine switches with `purlis update --channel dev` (or `stable`). The app checks a minute
-after launch and every six hours after that. The week's first check reads the channel's weekly
+after launch and every six hours after that. A system notification tells of each version it finds
+once, and never while you are Quiet or already at purlis: the next check after that tells you. The
+title bar offers the update either way. The week's first check reads the channel's weekly
 manifest instead, which is how purlis counts weekly users without an identifier (below). It **installs only when asked**, because
 installing restarts purlis and purlis owns every running session.
 
@@ -674,10 +676,10 @@ purlis's own image then gets a runner of that image beside its old one. New chat
 new runner, and the old one keeps its chats until they end, then is removed once every project its
 chats ran for has brought back what they did there and its home holds none of their conversations. Only a project open in a window does, so the
 pool's row in Settings names each project the old runner waits on, says when a closed one was last
-opened, and says that opening it, or removing the pool, lets the runner go. Where its home holds a
-chat's conversation, it is kept, whether it runs, stopped or had its container removed outside
-purlis (#10737). Devices then offers to bring
-those conversations back to the new runner, where their chats pick up again, or to discard them,
+opened, and says that opening it, or removing the pool, lets the runner go. purlis carries its chats' conversations
+to the new runner by itself, where those chats pick up again, whether the old one runs, stopped or
+had its container removed outside purlis (#10753). Where some can't be carried, it is kept: Devices
+names their chats and why, and offers to bring them back, which tries again, or to discard them,
 which asks twice. The pool's **Older runners** tab in Settings lists each old runner with how it
 stands, and **Remove…** there removes any of them by hand, asking first (#10184). A pool of a team's
 own image is never moved: its row in the window says its runner is behind. A manifest of another

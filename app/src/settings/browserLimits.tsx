@@ -166,7 +166,7 @@ function row(limit: BrowserLimit, label: string, help: string): LiveSetting {
             ? undefined
             : {
                 label: `Reset to ${valueSaid(limit, shown.default)}`,
-                disabled: !shown.set,
+                nothing: !shown.set,
                 onReset: () => void write(limit, null),
               },
       };

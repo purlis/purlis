@@ -131,8 +131,9 @@ impl Steps for SlowGit {
     ) -> Swept {
         self.inner
             .sweep(pending, limiter, stopped, &|one| match one {
-                Heard::Read { ws, answers } => heard(Heard::Read {
+                Heard::Read { ws, answers, fates } => heard(Heard::Read {
                     ws,
+                    fates,
                     answers: answers
                         .into_iter()
                         .filter(|(folder, _)| Self::answered(folder))

@@ -178,6 +178,38 @@ fn a_gone_folders_record_is_cleared_by_its_path_and_not_by_its_name() {
     }
 }
 
+/// #10781: purlis's notes of its updates go with the folder they are of, and with no other.
+#[test]
+fn a_gone_folders_update_notes_are_forgotten_by_its_path_and_not_by_its_name() {
+    let clears_mine = |plane: &Path| {
+        assert!(worktree::remove(plane, "alpha", "api", "mine", false, false).is_ok());
+    };
+    let clears_deeper = |plane: &Path| {
+        assert!(worktree::let_go_where_gone(plane, "alpha", "api", "deep").is_ok());
+    };
+    for (clears, left) in [
+        (&clears_mine as &dyn Fn(&Path), [false, true]),
+        (&clears_deeper, [true, false]),
+    ] {
+        let (_dir, plane, clone) = a_plane();
+        let folders = two_of_one_name(&plane, &clone);
+        let notes = folders.each_ref().map(|folder| {
+            let git_dir = testgit::run(folder, &["rev-parse", "--absolute-git-dir"]);
+            let notes = crate::pieceupdate::notes_of(&plane, Path::new(git_dir.line().trim()));
+            crate::pieceupdate::note(&plane, &notes, "updated", "a note").unwrap();
+            notes
+        });
+        assert_ne!(notes[0], notes[1]);
+        for folder in &folders {
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+
+        clears(&plane);
+
+        assert_eq!(notes.map(|at| at.exists()), left, "of mine, and of a/mine");
+    }
+}
+
 /// #10556: so is the lock a removal puts on one, and takes off again.
 #[test]
 fn step_seven_locks_the_record_of_its_own_folder_and_not_of_one_of_its_name() {
@@ -385,6 +417,7 @@ fn each_branch_outcome_is_recorded_and_a_restore_ends_a_pending_delete() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     settle_owned(
@@ -488,6 +521,7 @@ fn a_sweep_leaves_a_pending_delete_whose_mark_another_process_holds() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     let elsewhere = records.lock_mark(&mark).unwrap().expect("its lock");
@@ -646,6 +680,7 @@ fn a_mark_another_process_left_after_its_branch_line_is_finished() {
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     settle_owned(
@@ -717,6 +752,7 @@ fn a_chat_s_removal_claims_its_folder_and_lets_it_go() {
         trigger: Trigger::You,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     };
     let swept = crate::sweep::run(&plane, &asked, at(), &mut |_| {});
@@ -764,6 +800,7 @@ fn auto<'a>(
         trigger: Trigger::Timer,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: None,
     }
 }
@@ -1003,6 +1040,20 @@ fn an_open_mark_whose_branch_cannot_be_read_holds_every_branch() {
             Ok(Some(vec![Step::Marked(Box::new(marked("done", "b", "t")))]))
         ),
         Ok(Some(("api".to_owned(), "b".to_owned())))
+    );
+    // A clearing (#8206) keeps its folder and its branch: prune waits for neither.
+    assert_eq!(
+        super::branch_a_mark_holds(
+            &mark,
+            Ok(Some(vec![Step::Clearing {
+                ts: at().to_string(),
+                ws: "alpha".to_owned(),
+                repo: "api".to_owned(),
+                piece: "done".to_owned(),
+                line: None,
+            }]))
+        ),
+        Ok(None)
     );
     // Listed as open, but with no steps to read.
     assert!(super::branch_a_mark_holds(&mark, Ok(None)).is_err());

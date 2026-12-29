@@ -997,7 +997,7 @@ describe("an ask's answers", () => {
     const { act: acts, user } = phone({ unlock: () => unlocked.promise });
     await openTheAsk(user);
     await user.click(button("Allow once"));
-    expect(screen.getByText("Unlock your phone to answer: Allow once.")).toBeInTheDocument();
+    expect(screen.getByText("Use Face ID to answer: Allow once.")).toBeInTheDocument();
     expect(acts).not.toHaveBeenCalled();
     await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
     await screen.findByText("Answered: Allow once.");
@@ -1092,7 +1092,7 @@ describe("an ask's answers", () => {
     });
     await openTheAsk(user);
     await user.click(button("Allow once"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    await screen.findByText("Face ID didn't go through, so nothing was sent.");
     expect(acts).not.toHaveBeenCalled();
     await user.click(button("Try again"));
     await screen.findByText("Answered: Allow once.");
@@ -1494,7 +1494,7 @@ describe("a running chat", () => {
     await openOrderPage(user);
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
     await user.click(button("Send"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    await screen.findByText("Face ID didn't go through, so nothing was sent.");
     expect(acts).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
   });
@@ -1531,6 +1531,33 @@ describe("a running chat", () => {
     await screen.findByText(/^Stopped\./);
     expect(acts).toHaveBeenCalledWith({ stop: { chat: ORDER_PAGE, run: "r4" } });
     expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("shows Send at work once it is pressed, and keeps Stop… off (#10789)", async () => {
+    const never = () => new Promise<Acted>(() => undefined);
+    const { user } = phone({ shown: running(), home: { act: never } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    const send = button("Send");
+    const stop = button("Stop…");
+    await user.click(send);
+    await waitFor(() => expect(send.querySelector(".spinning")).not.toBeNull());
+    expect(send).toHaveFocus();
+    expect(stop).toHaveAttribute("aria-disabled", "true");
+    expect(stop).not.toHaveAttribute("aria-busy");
+  });
+
+  it("shows Stop… at work once the stop is agreed to, and not Send (#10789)", async () => {
+    const never = () => new Promise<Acted>(() => undefined);
+    const { user } = phone({ shown: running(), home: { act: never } });
+    await openOrderPage(user);
+    const stop = button("Stop…");
+    const send = button("Send");
+    await user.click(stop);
+    await user.click(await screen.findByRole("button", { name: "Stop chat" }));
+    await waitFor(() => expect(stop.querySelector(".spinning")).not.toBeNull());
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    expect(send).not.toHaveAttribute("aria-busy");
   });
 
   it("offers neither while the computer is not reached", async () => {
@@ -1656,7 +1683,7 @@ describe("a new chat", () => {
     });
     await compose(user);
     await user.click(button("Start chat"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was started.");
+    await screen.findByText("Face ID didn't go through, so nothing was started.");
     expect(acts).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
   });

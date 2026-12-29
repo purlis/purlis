@@ -334,6 +334,13 @@ never moves by itself; teammates in the same project each have their own. It bel
 _Avoid_: server, daemon, master, main device, home (for a runner's storage folder, in the same
 sentence as this one)
 
+**Decider** (of a home):
+What answers a chat's quick questions in its **home**, before any window is asked: whether it is
+attended, which policy it runs under, what its project needs, where everyone works and which chats
+there are. The binary that serves the **session host** gives it, and it is written once for all of
+them. It belongs to **Home** (ADR 0134, amended for #10617).
+_Avoid_: judge (that grades a skill), arbiter, policy engine
+
 **Client** (of a home):
 Anything that shows a home and asks it to act: the window, a paired phone, the person's own
 commands in a shell. It holds no truth of
@@ -1313,6 +1320,13 @@ and to its pane when one shows it, and ends nothing. The times are settings (`qu
 `one-command-note-minutes`).
 _Avoid_: heartbeat, timeout, stall (it ends nothing)
 
+**Full disk note** (on a task):
+purlis's note that the disk a running task's folder is on has fallen under the floor (15 GB free).
+purlis sends it to the asking chat itself, once a fall, because a task on a full disk may be unable
+to start any command, and shows it on the task's row and in its pane until the disk has room again
+([`docs/disk.md`](docs/disk.md), D-DISK-14).
+_Avoid_: progress note (the task sends those), low-disk notice (that is the person's, for a disk)
+
 **Activity** (of a chat):
 One timeline of what a chat and its tasks said to each other through purlis, and the tasks of
 its tasks: each brief, follow-up, progress note, question, answer and report, oldest first. It
@@ -1353,7 +1367,7 @@ The app's record that a chat looked at a request's head at one commit, with the 
 **head owner**, or a chat in another lineage, and has never pushed to the branch or been given it. A
 merge purlis carries without the person needs a *ready* vouch at the exact head. It is a condition
 purlis checks, never the person's answer to an ask. A sentence says a chat "said not ready", never
-"vouched not ready" (ADR 0128, amended 2026-12-26; the tool is not built yet, #10645).
+"vouched not ready" (ADR 0128, amended 2026-12-26; no merge needs one yet, #10660).
 _Avoid_: review (as a noun), approval (the forge's own), voucher (in text a person reads: say "the
 vouching chat"), land
 

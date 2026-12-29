@@ -694,7 +694,8 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
         *answered,
         Answered::Closed {
             of: task,
-            name: "check prod".to_owned()
+            name: "check prod".to_owned(),
+            left: None,
         }
     );
     assert!(!open_chats(&held).contains(&task), "its program is ended");
@@ -956,19 +957,14 @@ fn a_turn_s_roster_its_hook_never_read_is_listed_again_at_the_next_turn_9570() {
     // Its task changes, and the turn's hook hung up before the answer was written.
     a_turn_begins(&held, task);
     its_turn_ends_waiting_on(&held, task, one_background_command());
-    let asked = held
-        .chats()
-        .working(
-            steward,
-            Tell::Turn,
-            &|chat| {
-                let glance = held.board().glance(chat);
-                (glance.state, glance.own_work)
-            },
-            &|_| None,
-        )
-        .expect("open");
-    let lost = held.chats().roster_since_told(steward, asked, || false);
+    let ask = Ask::WhereWorking(purlis_core::hookwire::WhereWorking {
+        chat: steward,
+        tell: Tell::Turn,
+    });
+    let lost = crate::homefacts::answer(&held, &id, &ask, &|| false);
+    let Some(Answer::Working(lost)) = lost else {
+        panic!("where the others work, not {lost:?}");
+    };
     assert_eq!(listed(&lost), vec![task]);
 
     // The next turn is told the change it never had, and the one after it is not.

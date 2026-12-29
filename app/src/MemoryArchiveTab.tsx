@@ -275,11 +275,11 @@ export function MemoryArchiveTab({
           {/* A restore writes the committed store: off on a read-only project, with why (#826). */}
           <OffWhenReadOnly>
             <SettingActions>
-              <Button variant="primary" isDisabled={restoring} onPress={() => void restore(shown)}>
+              <Button variant="primary" unavailable={restoring} onPress={() => restore(shown)}>
                 Restore memory
               </Button>
               {offered !== undefined && (
-                <Button isDisabled={restoring} onPress={() => void restore(shown, offered)}>
+                <Button unavailable={restoring} onPress={() => restore(shown, offered)}>
                   {`Restore as ${offered}`}
                 </Button>
               )}

@@ -288,6 +288,81 @@ async fn a_phone_gives_three_new_keys_an_hour_and_no_more() {
     assert_eq!(home.approves().waiting, Some(name(&a_key(62))));
 }
 
+/// Gives `new` at `now`, signed by the phone's old key.
+fn given(phones: &Phones, new: &SigningKey, now: u64) -> Result<(), String> {
+    let old = written(&phone().signing_key);
+    phones
+        .waits_with(PHONE, Some(&old), now, &public(new), Unlock::Face)
+        .unwrap()
+}
+
+/// When the key that waits was given, as the list has it.
+fn waits_from(phones: &Phones) -> Option<u64> {
+    let listed = phones.now().unwrap().phones.remove(0);
+    listed.waiting_key.map(|new| new.given_at)
+}
+
+#[test]
+fn the_hour_of_three_new_keys_slides_and_is_kept_through_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let first = Phones::kept_in(folder.path(), HOME, 10_000);
+    first.add(phone().record()).unwrap();
+    for (seed, at) in [(60, 10_000), (61, 13_000), (62, 13_100)] {
+        given(&first, &a_key(seed), at).unwrap();
+    }
+
+    let next = Phones::kept_in(folder.path(), HOME, 13_200);
+
+    let why = given(&next, &a_key(63), 13_200).unwrap_err();
+    assert!(why.contains("too many new keys"), "{why}");
+    // An hour after the first of them, there is room for one, and not for three.
+    given(&next, &a_key(63), 13_600).unwrap();
+    given(&next, &a_key(64), 13_601).unwrap_err();
+}
+
+#[test]
+fn a_key_given_again_waits_from_when_it_was_first_given() {
+    let folder = tempfile::tempdir().unwrap();
+    let phones = Phones::kept_in(folder.path(), HOME, 10_000);
+    phones.add(phone().record()).unwrap();
+    let (one, another) = (a_key(60), a_key(61));
+    given(&phones, &one, 10_000).unwrap();
+    given(&phones, &another, 10_000 + DAY).unwrap();
+
+    let phones = Phones::kept_in(folder.path(), HOME, 10_000 + 2 * DAY);
+    given(&phones, &one, 10_000 + 2 * DAY).unwrap();
+    assert_eq!(waits_from(&phones), Some(10_000));
+
+    // Its wait is over, and giving it again begins no other.
+    phones.ends_what_ran_out(10_000 + 7 * DAY);
+    assert_eq!(waits_from(&phones), None);
+    let why = given(&phones, &one, 10_000 + 7 * DAY).unwrap_err();
+    assert!(why.contains("waited too long"), "{why}");
+    assert_eq!(waits_from(&phones), None);
+}
+
+#[test]
+fn a_key_that_waited_too_long_does_not_count_to_the_three_an_hour() {
+    let folder = tempfile::tempdir().unwrap();
+    let phones = Phones::kept_in(folder.path(), HOME, 10_000);
+    phones.add(phone().record()).unwrap();
+    let late = a_key(60);
+    given(&phones, &late, 10_000).unwrap();
+    let now = 10_000 + 7 * DAY;
+    phones.ends_what_ran_out(now);
+
+    for _ in 0..3 {
+        let why = given(&phones, &late, now).unwrap_err();
+        assert!(why.contains("waited too long"), "{why}");
+    }
+
+    for seed in 61..64 {
+        given(&phones, &a_key(seed), now).unwrap();
+    }
+    let why = given(&phones, &a_key(64), now).unwrap_err();
+    assert!(why.contains("too many new keys"), "{why}");
+}
+
 #[tokio::test]
 async fn a_waiting_key_is_kept_through_a_restart() {
     let home = Home::with(Vec::new()).await;
@@ -334,16 +409,12 @@ async fn the_old_key_is_refused_from_the_write_that_retires_it() {
 #[tokio::test]
 async fn an_action_in_flight_under_a_retired_key_is_refused() {
     let home = Home::with(vec![an_ask("A")]).await;
-    let new = NewKey {
-        key: written(&a_key(60)),
-        unlock: Unlock::Touch,
-        given_at: home.host.phones_clock(),
-    };
+    let new = public(&a_key(60));
     let (old, now) = (written(&phone().signing_key), home.host.phones_clock());
     let phones = home.host.phones().unwrap();
     assert!(phones.signing_key(PHONE, now).is_ok());
     phones
-        .waits_with(PHONE, Some(&old), now, new)
+        .waits_with(PHONE, Some(&old), now, &new, Unlock::Touch)
         .unwrap()
         .unwrap();
     assert!(phones.settles(PHONE, &name(&a_key(60)), true, now).unwrap());
@@ -454,6 +525,87 @@ fn a_last_day_is_kept_through_a_restart() {
     );
 }
 
+#[test]
+fn a_last_day_that_could_not_be_kept_lets_no_phone_in_and_is_not_given_anew() {
+    let folder = tempfile::tempdir().unwrap();
+    before_approval_keys(folder.path());
+    // Every name the write would make its file under is taken, so it fails.
+    let taken: Vec<_> = (0..=64)
+        .map(|tried| format!(".{PHONES}.{}.{tried}.part", std::process::id()))
+        .map(|name| folder.path().join(name))
+        .collect();
+    for one in &taken {
+        std::fs::write(one, "").unwrap();
+    }
+    let keys = phone();
+    let old = written(&keys.signing_key);
+
+    let phones = Arc::new(Phones::kept_in(folder.path(), HOME, 1_000));
+
+    phones.now().unwrap_err();
+    assert!(
+        phones
+            .admit(&proved(&keys, &keys.proof(&HASH)), 7)
+            .is_none()
+    );
+    assert_eq!(
+        phones.while_held(PHONE, Some(&old), 1_000, || ()),
+        Err(NotHeld::NotPaired)
+    );
+    let file = std::fs::read_to_string(folder.path().join(PHONES)).unwrap();
+    assert!(file.contains("signing_key"), "it is as it was: {file}");
+
+    // A start that can write it gives the day, once.
+    for one in &taken {
+        std::fs::remove_file(one).unwrap();
+    }
+    Phones::kept_in(folder.path(), HOME, 2_000);
+    let next = Phones::kept_in(folder.path(), HOME, 9_000);
+    let until = 2_000 + 30 * DAY;
+    assert_eq!(
+        next.approves(PHONE, 9_000).unwrap().with,
+        ApprovesWith::OldKey { until }
+    );
+}
+
+/// This guards a record that only reading version 1 of the file builds: no pairing brings an old
+/// key now.
+#[test]
+fn a_phone_paired_again_with_an_old_key_keeps_the_earlier_last_day() {
+    let old = |until| HeldKey::OldKey {
+        key: written(&a_key(70)),
+        until,
+    };
+    for (had, brings, kept) in [
+        (old_until(1_000), 9_000, 1_000),
+        (HeldKey::PastItsDay { until: 1_000 }, 9_000, 1_000),
+        (old_until(9_000), 1_000, 1_000),
+        (HeldKey::Nothing {}, 9_000, 9_000),
+    ] {
+        let phones = Phones::in_memory(HOME);
+        phones
+            .add(PhoneRecord {
+                approves: had.clone(),
+                ..phone().record()
+            })
+            .unwrap();
+        let again = PhoneRecord {
+            approves: old(brings),
+            ..Keys::of(OTHER, 40).record()
+        };
+
+        let replaced = phones.pairs(again, Some(PHONE)).unwrap();
+
+        assert_eq!(replaced.as_deref(), Some(PHONE));
+        let listed = phones.now().unwrap().phones.remove(0);
+        assert_eq!(
+            listed.approves,
+            Some(PhoneApproves::OldKey { until: kept }),
+            "{had:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_phone_with_no_approval_key_may_deny_stop_and_mark_and_nothing_else() {
     let mut home = Home::whose_phone_has(vec![an_ask("A")], HeldKey::Nothing {}).await;
@@ -551,6 +703,22 @@ async fn a_late_report_of_a_gone_key_leaves_a_newer_one() {
     assert_eq!(home.takes(&phone().signing_key), Ok(()));
 }
 
+/// Nothing signs that word, so it ends no old key, which has a day and a press of its own.
+#[tokio::test]
+async fn a_report_that_an_old_key_is_gone_leaves_it_as_it_was() {
+    let home = Home::with(Vec::new()).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let before = home.approves();
+    let old = phone().signing_key;
+
+    let gone = Doing::ApprovalKeyGone { key: name(&old) };
+    assert_eq!(on.does(act(&snapshot, gone)).await, Outcome::Done {});
+
+    assert_eq!(home.approves(), before);
+    assert_eq!(home.takes(&old), Ok(()));
+}
+
 #[tokio::test]
 async fn an_approval_key_any_record_holds_is_refused() {
     let home = Home::with(Vec::new()).await;
@@ -577,9 +745,7 @@ async fn an_approval_key_any_record_holds_is_refused() {
         &phone().signing_key,
         &phone().device_key,
     ] {
-        // Its hour of new keys starts again for each.
-        let home_phones = home.host.phones().unwrap();
-        home_phones.new_keys.lock().unwrap().clear();
+        // None of these counts to its three in an hour: nothing in the list moved.
         let outcome = on.does(gives(&snapshot, &phone(), held)).await;
         let Outcome::Refused { why } = &outcome else {
             panic!("{outcome:?}");
@@ -616,9 +782,24 @@ async fn a_phone_that_follows_is_told_as_what_it_approves_with_changes_and_an_ol
             None => panic!("the link ended"),
         }
     }
-    let quiet = tokio::time::timeout(Duration::from_millis(1500), older.io.next()).await;
-    if let Ok(Some(Ok(frame))) = quiet {
-        let said = String::from_utf8_lossy(&frame).into_owned();
-        assert!(!said.contains("approves"), "{said}");
+    // An answer comes after all that a link is told of the phone's keys until then, so every frame
+    // up to this one's is all there was.
+    let gone = Doing::ApprovalKeyGone { key: name(&new) };
+    let id = older
+        .asks_for(serde_json::to_value(act(&snapshot, gone)).unwrap())
+        .await;
+    let mut said = Vec::new();
+    loop {
+        let heard = older.hears().await.expect("the older phone's link holds");
+        let answered = matches!(&heard, FromHome::Acted { id: of, .. } if *of == id);
+        said.push(heard);
+        if answered {
+            break;
+        }
+    }
+    for one in &said {
+        let told =
+            matches!(one, FromHome::Change(change) if matches!(change.moved, Moved::Approves(_)));
+        assert!(!told, "{said:?}");
     }
 }

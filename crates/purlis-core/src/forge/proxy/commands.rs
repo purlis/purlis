@@ -19,7 +19,11 @@
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value as Json;
 
+use super::Kind;
 use super::policy::Refusal;
+use crate::forge::requestvouch::comment::{
+    Comment, Fault, MOST_SUMMARY, NotPostable, may_hold_an_absolute_path, names_a_private_path,
+};
 
 /// The largest body read. A write over it is refused, never scanned in part.
 pub(crate) const MAX_BODY: usize = 1 << 20;
@@ -292,6 +296,103 @@ fn is_duration(word: &str) -> bool {
         };
     }
     !word.is_empty()
+}
+
+/// **Why `texts`, posted on a forge of `kind`, are refused**: one is a merge by other means
+/// ([`has_merge_command`]), or, on GitLab, holds a quick action a chat may not write
+/// ([`has_quick_action`]). `None` where they may be posted.
+pub(super) fn refused_on(kind: Kind, texts: &[&str]) -> Option<Refusal> {
+    if texts.iter().any(|text| has_merge_command(text)) {
+        return Some(Refusal::MergeCommand);
+    }
+    (kind == Kind::GitLab && texts.iter().any(|text| has_quick_action(text)))
+        .then_some(Refusal::QuickAction)
+}
+
+/// **The comment a vouch posts on its request** (#10648), composed and screened: a text purlis
+/// posts for a chat, held to what the chat's own route refuses ([`refused_on`]) on both forges,
+/// whichever this one is.
+///
+/// The summary and the titles are screened alone, as a bot that reads one word would, and then the
+/// whole comment. The summary is screened as it was given and as it is posted. A title that can't
+/// be posted is left out for its chat's lasting id: no chat can mend a title, its own included.
+pub fn vouch_comment(comment: &Comment<'_>) -> Result<String, NotPostable> {
+    if let Some(field) = comment.misshapen() {
+        return Err(NotPostable::Unusable(field));
+    }
+    let of = |text: &str| fault_of(text, comment.project);
+    if let Some(fault) = of(comment.summary).or_else(|| of(comment.posted_summary())) {
+        return Err(NotPostable::Summary(fault));
+    }
+    let postable = |title: &&str| of(title).is_none();
+    let whole = Comment {
+        title: comment.title.filter(postable),
+        owner: comment.owner.filter(postable),
+        ..*comment
+    }
+    .drafted();
+    match unpostable(&whole, comment.project) {
+        Some(fault) => Err(NotPostable::Whole(fault)),
+        None => Ok(whole),
+    }
+}
+
+/// What keeps `text`, a part of a comment a chat wrote, out of it.
+fn fault_of(text: &str, project: &std::path::Path) -> Option<Fault> {
+    // Before the length, so a text of many lines is told what it is.
+    if text.contains(LINE_BREAKS) {
+        return Some(Fault::LineBreak);
+    }
+    if text.trim().is_empty() {
+        return Some(Fault::Empty);
+    }
+    let long = text.chars().count();
+    if long > MOST_SUMMARY {
+        return Some(Fault::TooLong(long));
+    }
+    if text.contains('`') {
+        return Some(Fault::Backtick);
+    }
+    if text.contains(crate::panel::undrawable) {
+        return Some(Fault::Unseen);
+    }
+    if opens_with_a_slash_word(text) || is_a_bots_words(text) {
+        return Some(Fault::Command);
+    }
+    unpostable(text, project)
+}
+
+/// Whether `text` opens, past any list or quote markers, with a `/` and a word that is no path:
+/// a quick action's shape, whether or not a forge has one of that name.
+fn opens_with_a_slash_word(text: &str) -> bool {
+    past_markers(text)
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.strip_prefix('/'))
+        .is_some_and(|word| !word.is_empty() && !word.contains(['/', '\\']))
+}
+
+/// Whether `text`, less any punctuation round it, is a label a bot merges on or a bot's command.
+fn is_a_bots_words(text: &str) -> bool {
+    has_merge_command(text.trim_matches(|c: char| !c.is_alphanumeric()))
+}
+
+/// What keeps `text` out of a comment on either forge, whoever wrote it.
+fn unpostable(text: &str, project: &std::path::Path) -> Option<Fault> {
+    if [Kind::GitHub, Kind::GitLab]
+        .into_iter()
+        .any(|kind| refused_on(kind, &[text]).is_some())
+    {
+        Some(Fault::Command)
+    } else if crate::dispatchrecord::holds_a_secret(text) {
+        Some(Fault::Secret)
+    } else if names_a_private_path(text, project) {
+        Some(Fault::PrivatePath)
+    } else if may_hold_an_absolute_path(text) {
+        Some(Fault::AbsolutePath)
+    } else {
+        None
+    }
 }
 
 /// A body that was read.
@@ -671,3 +772,6 @@ impl<'de> Deserialize<'de> for Strict {
         d.deserialize_any(V).map(Strict)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -92,8 +92,8 @@ pub struct Introduction {
     pub name: String,
     /// The app's version.
     pub app: String,
-    /// What the signing key is (1.10). None from an app before approval keys, whose signing key is
-    /// an old one.
+    /// What the signing key is (1.10). None from an app before approval keys, which a home that
+    /// knows the kinds refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approves: Option<BringsKey>,
     /// The phone this one was, where it pairs again (1.10).

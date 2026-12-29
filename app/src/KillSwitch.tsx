@@ -126,7 +126,7 @@ export function KillSwitch() {
         // screen reader reads as its description (#630).
         aria-label={stopped ? undefined : label}
         tooltip={label}
-        isDisabled={busy}
+        pending={busy}
         onPress={press}
         // An icon alone while nothing is stopped: the bar's right-hand end never gives way
         // (ADR 0054), and what it spends the project tabs lose in a 1024 px window. Its name is

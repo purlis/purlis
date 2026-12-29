@@ -409,7 +409,7 @@ struct Shared {
     ends: Mutex<Option<Ends>>,
     reconnecting: Mutex<Option<Reconnecting>>,
     relayed: Mutex<Option<Arc<crate::hooks::Relayed>>>,
-    skill_runs: Mutex<Option<crate::host::SkillRunsHeard>>,
+    skill_runs: Mutex<Option<crate::host::RunnerLinesHeard>>,
     /// The highest number said to have gone out, for a pool made after it was said.
     dealt: AtomicU32,
     /// When the runners' branches were last fetched for the window's focus.
@@ -1409,7 +1409,7 @@ fn made_for(
         made.when_reconnecting(reconnecting);
     }
     if let Some(tell) = lock(&shared.skill_runs).clone() {
-        made.when_skill_runs_heard(of_the_pool(pool, tell));
+        made.when_runner_lines_heard(of_the_pool(pool, tell));
     }
     let dealt = shared.dealt.load(Ordering::Relaxed);
     if dealt > 0 {
@@ -1452,9 +1452,9 @@ fn every_host(shared: &Shared) -> Vec<(String, u64, Arc<dyn SessionHost>)> {
 }
 
 /// `tell`, told each skill run as one of `pool`'s runner's (#3084).
-fn of_the_pool(pool: &str, tell: crate::host::SkillRunsHeard) -> crate::host::SkillRunsHeard {
+fn of_the_pool(pool: &str, tell: crate::host::RunnerLinesHeard) -> crate::host::RunnerLinesHeard {
     let pool = pool.to_owned();
-    Arc::new(move |_, run| tell(Some(&pool), run))
+    Arc::new(move |_, line| tell(Some(&pool), line))
 }
 
 /// [`routes_of`], as host `made` of `pool` hears its lines: a chat that runs on another host of the
@@ -2079,6 +2079,18 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn input_of(
+        &self,
+        id: u32,
+        whose: purlis_session_protocol::session::Whose,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        match self.host_of(id) {
+            Some(host) => host.input_of(id, whose, bytes),
+            None => self.here.input_of(id, whose, bytes),
+        }
+    }
+
     fn resize(&self, id: u32, size: Size) -> Result<(), String> {
         match self.host_of(id) {
             Some(host) => host.resize(id, size),
@@ -2277,10 +2289,10 @@ impl SessionHost for RoutedSessions {
     }
 
     /// Each pool's runner tells its own, as the pool's (#3084); this machine's host tells none.
-    fn when_skill_runs_heard(&self, tell: crate::host::SkillRunsHeard) {
+    fn when_runner_lines_heard(&self, tell: crate::host::RunnerLinesHeard) {
         *lock(&self.shared.skill_runs) = Some(Arc::clone(&tell));
         for (name, pool) in self.named_pools() {
-            pool.when_skill_runs_heard(of_the_pool(&name, Arc::clone(&tell)));
+            pool.when_runner_lines_heard(of_the_pool(&name, Arc::clone(&tell)));
         }
     }
 

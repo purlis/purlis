@@ -409,10 +409,15 @@ fn limits_default_holds_every_number_the_design_fixes() {
     assert_eq!(
         limits,
         Limits {
-            pressure_free: 50 * GB,
-            pressure_part: 10,
-            floor: 15 * GB,
-            hysteresis: 5 * GB,
+            disk: DiskRule {
+                low_most: 50 * GB,
+                low_part: 4,
+                low_least_part: 10,
+                floor_most: 15 * GB,
+                floor_part: 10,
+                step_most: 5 * GB,
+                step_part: 20,
+            },
             dormant_after: 7 * day,
             grace: day,
             unused_after: hour,
@@ -458,11 +463,43 @@ fn limits_default_holds_every_number_the_design_fixes() {
             last_commit_chain: 50,
         }
     );
-    assert_eq!(
-        limits.floor + limits.hysteresis,
-        20 * GB,
-        "the resume point"
-    );
+}
+
+/// **The limits of a disk by its size** (D-DISK-7, #8347), from the table in `docs/disk.md`:
+/// at 200 GB and more they are the numbers of before the rule scaled.
+#[test]
+fn a_disk_s_limits_scale_down_with_its_size_and_stand_from_200_gb() {
+    let limits = Limits::default();
+    // (the disk's size, low, floor, step, where a waiting task resumes), in GB
+    let table = [
+        (1_000, 100, 15, 5, 20),
+        (387, 50, 15, 5, 20),
+        (200, 50, 15, 5, 20),
+        (100, 25, 10, 5, 15),
+        (40, 10, 4, 2, 6),
+        (20, 5, 2, 1, 3),
+    ];
+    for (size, low, floor, step, resume) in table {
+        let on = limits.on_disk(size * GB);
+        assert_eq!(
+            (on.low, on.floor, on.step, on.resume()),
+            (low * GB, floor * GB, step * GB, resume * GB),
+            "on a disk of {size} GB"
+        );
+    }
+}
+
+/// **A disk of any size can stop being low**: the floor is under the low limit, and the low
+/// limit plus a step is under the disk's size.
+#[test]
+fn on_a_disk_of_any_size_the_limits_let_go() {
+    let limits = Limits::default();
+    for size in [1, 5, 20, 40, 60, 100, 150, 199, 200, 500, 501, 8_000] {
+        let on = limits.on_disk(size * GB);
+        assert!(on.floor < on.low, "{size} GB: {on:?}");
+        assert!(on.resume() <= on.low, "{size} GB: {on:?}");
+        assert!(on.low + on.step < size * GB, "{size} GB: {on:?}");
+    }
 }
 
 /// `source` with its comments, string literals and char literals blanked, lines kept: a
@@ -641,10 +678,14 @@ fn no_limit_literal_outside_limits() {
     }
 
     let fields = [
-        "pressure_free",
-        "pressure_part",
+        "low_most",
+        "low_part",
+        "low_least_part",
         "floor",
-        "hysteresis",
+        "floor_most",
+        "floor_part",
+        "step_most",
+        "step_part",
         "dormant_after",
         "grace",
         "unused_after",
@@ -867,6 +908,7 @@ fn a_folder_listed_again_unlike_before_is_not_read_until_it_is_read_again() {
             answers: ["same", "recut", "went", "moved"]
                 .map(|piece| (folder(piece), Ok(Removal::Proposed(Because::NotChosenYet))))
                 .to_vec(),
+            fates: Vec::new(),
         },
         at(2),
     );

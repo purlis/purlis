@@ -166,11 +166,12 @@ function DeviceSection({
           {runner !== undefined && health.removes === true && (
             <Button
               size="sm"
-              aria-label={removing ? `Removing pool ${runner.pool}` : `Remove pool ${runner.pool}`}
-              aria-disabled={removing}
-              onPress={removing ? undefined : () => onRemove(runner.pool)}
+              aria-label={`Remove pool ${runner.pool}`}
+              pending={removing}
+              pendingSays="Removing pool…"
+              onPress={() => onRemove(runner.pool)}
             >
-              {removing ? "Removing…" : "Remove pool"}
+              Remove pool
             </Button>
           )}
         </RowTrail>
@@ -321,6 +322,7 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
                 key={`held:${row.key}`}
                 runner={row.runner.runner}
                 pool={row.runner.pool}
+                notCarried={answerOf(asked[row.key])?.not_carried}
                 onDone={() => void rereadDevices()}
               />,
             ]

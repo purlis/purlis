@@ -314,6 +314,38 @@ fn work_coming_back_that_names_no_commit_is_refused_and_nothing_moves() {
     }
 }
 
+/// #10490: work coming back in a bundle that itself carries another branch at a file is refused,
+/// though the branch and the work beside it are whole, and nothing here changes.
+#[test]
+fn work_coming_back_whose_bundle_carries_a_branch_at_no_commit_is_refused_and_nothing_moves() {
+    let world = World::new();
+    world.move_to_runner().unwrap();
+    let (desktop, runner) = (&world.desktop, &world.runner);
+    let into = world.scratch("back").join("work.bundle");
+    let (mut heads, _) = give_work(runner, &world.scratch("give"), &[], &into).unwrap();
+    // A branch's file written by hand: git makes none at a file, and bundles one it finds.
+    let other = git(runner, &["rev-parse", "fix:README"]);
+    std::fs::write(runner.join(".git/refs/heads/odd"), format!("{other}\n")).unwrap();
+    heads.push(Ref {
+        name: format!("{HEADS}odd"),
+        oid: other,
+    });
+    let mut args = vec!["bundle", "create", "-q", into.to_str().unwrap()];
+    args.extend(heads.iter().map(|one| one.name.as_str()));
+    git(runner, &args);
+    let (refs, files) = (git(desktop, &["for-each-ref"]), status(desktop));
+
+    let scratch = world.scratch("take");
+    let refused = take_work_back(desktop, &scratch, &[], "builds", Some(&into), &heads);
+
+    assert!(
+        matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains("refs/heads/odd")),
+        "{refused:?}"
+    );
+    assert_eq!(git(desktop, &["for-each-ref"]), refs);
+    assert_eq!(status(desktop), files);
+}
+
 /// #10463: a move whose branch names a commit a refused send left behind without its history moves
 /// nothing, whether it brought no bundle or one that carries the work alone.
 #[test]
@@ -810,4 +842,13 @@ fn a_file_written_in_the_indexs_own_tick_at_the_same_size_is_changed_after_a_mov
         git(repo, &["diff", "--name-only", "--", "README"]),
         "README"
     );
+}
+
+/// A name is read by the one fold of a name (`crate::casefold`), which keeps apart what the disk does.
+#[test]
+fn runs_here_folds_a_name_as_the_disk_does() {
+    for path in ["web/mi\u{17f}e.toml", "web/ma\u{212a}efile", ".VSCODE/x"] {
+        assert!(runs_here(path), "{path}");
+    }
+    assert!(!runs_here("web/m\u{131}se.toml"));
 }

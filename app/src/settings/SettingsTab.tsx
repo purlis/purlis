@@ -1254,7 +1254,7 @@ export function LiveRow({ setting, onlySet = false }: { setting: LiveSetting; on
   const { control, reset, grouped, wide, error, undo, heldBy } = setting.useControl();
   // Set at this level exactly while its Reset is in reach (R53, R58): the mark says so, and Set
   // here draws it (#2920).
-  const set = reset !== undefined && !reset.disabled;
+  const set = reset !== undefined && !reset.nothing;
   if (onlySet && !set) return null;
   return (
     <SettingRow
@@ -1443,7 +1443,8 @@ function FileRow({
           ? undefined
           : {
               label: setting.resets ?? "Reset",
-              disabled: writing || !mayTakeOut,
+              nothing: !mayTakeOut,
+              writing,
               onReset: () => project.reset(setting),
             }
       }
@@ -1609,7 +1610,7 @@ function Status({
     >
       <p>{setting.status?.(value) ?? value}</p>
       {turnOn !== undefined && value === "" && (
-        <Button isDisabled={writing} onPress={() => onWrite(turnOn.value)}>
+        <Button pending={writing} onPress={() => onWrite(turnOn.value)}>
           {turnOn.label}
         </Button>
       )}

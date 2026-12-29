@@ -53,13 +53,22 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - A removal is written down first, moved to the trash, and deleted by a child process that checks
   each entry (`sweep/intent.rs`, `sweep/trash.rs`, `sweep/deleter.rs`). A folder that changed since
   it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
+- What counts as low goes by the disk's size (D-DISK-7, `sweep::Limits::on_disk`).
 - Sizes, free space and low disk are measured (`measure.rs`, `measure/disks.rs`,
-  `measure/volume.rs`). **The window does not draw the low-disk notice yet.**
+  `measure/volume.rs`), and the title bar says when the disk is low, on the chip of each workspace
+  with a folder there and in the Notices centre (`LowDiskNotices.tsx`).
+- A task's asking chat is told by purlis, once a fall, when the disk the task works on is under the
+  floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
-- **Nothing clears build outputs.** `sweep::clear` is designed in #8206 and not built.
+- One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
+  `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
+  using, a build in progress, and anything outside the folder. A runner calls it (below); the Mac
+  does not yet (#8207).
+- Which folders' build outputs may go, and in what order, is one pure function (`sweep/order.rs`),
+  for the runner now and the Mac later (#10749).
 
 **On a runner**
 
@@ -69,10 +78,18 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
   home holds a conversation waits for the person.
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
-- **Nothing removes an ended chat's folder or its build outputs**, and no code removes an image.
+- A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
+  it (`pulledimages.rs`, #10755).
+- A runner's session host clears its chats' build outputs by itself, with no desktop linked
+  (`sweep/runner.rs`, `crates/host/src/clearing.rs`, #10748): an ended chat's once they are unused
+  for an hour, and while the disk is low the longest unused first. It looks as it starts and then
+  every minute, or every two while the disk is low. Only the project copies in purlis's data home
+  are read. After an update, chats that ended under the older version's host count as open and idle,
+  so their outputs go only while the disk is low.
+- **Nothing removes an ended chat's folder** (#10328).
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
-nothing looks for it.
+nothing looked for it.
 
 ## Decisions
 
@@ -115,10 +132,10 @@ nothing looks for it.
 ### Limits
 
 - **D-DISK-7. The limits scale down on a small disk.** Today's numbers suit a big disk and would
-  keep a 40 GB one low for ever. Disks of 200 GB and more are unchanged. This also settles #8347.
-  *Confirmed by the person on 2026-12-27.*
+  keep a 40 GB one low for ever. Disks of 200 GB and more are unchanged. Built by #8347
+  (`sweep::Limits::on_disk`). *Confirmed by the person on 2026-12-27.*
 
-  | Limit | Today | Planned | On 1 TB | On 100 GB | On 20 GB |
+  | Limit | Before | Now | On 1 TB | On 100 GB | On 20 GB |
   | --- | --- | --- | --- | --- | --- |
   | Low | 50 GB or 10%, the larger | 50 GB or 25%, the smaller, and never under 10% | 100 GB | 25 GB | 5 GB |
   | Floor | 15 GB | 15 GB or 10%, the smaller | 15 GB | 10 GB | 2 GB |
@@ -137,9 +154,9 @@ nothing looks for it.
   if no chat is in it, its branch is at that commit, and it holds no uncommitted change, stash or
   ignored file a build did not write. In any doubt it stays, without its build outputs. *Confirmed
   by the person on 2026-12-27.*
-- **D-DISK-10. purlis carries an older runner's conversations itself.** Today a stopped older runner
-  that holds a conversation waits for **Bring back conversations**, so it can stay for days. purlis
-  would do that copy as the runner drains, as it already does for sign-ins. The person is asked only
+- **D-DISK-10. purlis carries an older runner's conversations itself.** A stopped older runner
+  that held a conversation waited for **Bring back conversations**, so it could stay for days. purlis
+  does that copy as the runner drains, as it already does for sign-ins. The person is asked only
   about what could not be carried. This changes the ruling of 2026-11-02 (#4633). *Confirmed by the
   person on 2026-12-27.*
 - **D-DISK-11. purlis removes only images it pulled, one at a time, by digest.** It does so once no

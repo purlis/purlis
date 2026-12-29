@@ -225,6 +225,81 @@ fn a_revert_that_conflicted_is_a_revert() {
     assert!(got.why().contains("git revert --abort"), "{}", got.why());
 }
 
+/// The repository of [`diverged`] with a sequence of two paused between its picks: the first
+/// stopped on a conflict that was settled with a plain `git commit`, which takes its `*_HEAD`
+/// away, and the second has not begun. Only `.git/sequencer` says so (#10965).
+fn paused_between_picks(sequence: &[&str]) -> tempfile::TempDir {
+    let dir = diverged();
+    let root = dir.path();
+    assert!(git(root, &["checkout", "-q", "side"]).ok());
+    std::fs::write(root.join("second.md"), "second\n").unwrap();
+    assert!(git(root, &["add", "-A"]).ok());
+    assert!(git(root, &["commit", "-q", "-m", "second"]).ok());
+    assert!(git(root, &["checkout", "-q", "main"]).ok());
+    assert!(!git(root, sequence).ok(), "the first one conflicts");
+    std::fs::write(root.join("README.md"), "settled\n").unwrap();
+    assert!(git(root, &["add", "-A"]).ok());
+    assert!(git(root, &["commit", "-q", "-m", "settled"]).ok());
+    let git_dir = root.join(".git");
+    assert!(git_dir.join("sequencer/todo").exists());
+    assert!(!git_dir.join("CHERRY_PICK_HEAD").exists());
+    assert!(!git_dir.join("REVERT_HEAD").exists());
+    dir
+}
+
+#[test]
+fn a_cherry_pick_paused_between_picks_is_a_cherry_pick_until_it_is_quit() {
+    let dir = paused_between_picks(&["cherry-pick", "main..side"]);
+
+    let got = stopped(dir.path()).expect("stopped");
+
+    assert_eq!(got.operation, Some(Operation::CherryPick));
+    assert!(got.unmerged.is_empty());
+    let why = got.why();
+    for way in ["--continue", "--abort", "--quit"] {
+        assert!(why.contains(&format!("git cherry-pick {way}")), "{why}");
+    }
+    assert!(git(dir.path(), &["cherry-pick", "--quit"]).ok());
+    assert_eq!(stopped(dir.path()), None);
+}
+
+#[test]
+fn a_revert_paused_between_picks_is_a_revert_until_it_is_quit() {
+    let dir = paused_between_picks(&["revert", "--no-edit", "main~1", "main"]);
+
+    let got = stopped(dir.path()).expect("stopped");
+
+    assert_eq!(got.operation, Some(Operation::Revert));
+    let why = got.why();
+    for way in ["--continue", "--abort", "--quit"] {
+        assert!(why.contains(&format!("git revert {way}")), "{why}");
+    }
+    assert!(git(dir.path(), &["revert", "--quit"]).ok());
+    assert_eq!(stopped(dir.path()), None);
+}
+
+#[test]
+fn a_sequence_whose_todo_names_neither_verb_is_said_to_be_one_or_the_other() {
+    let dir = diverged();
+    let sequencer = dir.path().join(".git/sequencer");
+    std::fs::create_dir(&sequencer).unwrap();
+    for todo in [None, Some(""), Some("picked 1 x\n"), Some("drop 1 x\n")] {
+        if let Some(todo) = todo {
+            std::fs::write(sequencer.join("todo"), todo).unwrap();
+        }
+        let why = stopped(dir.path()).expect("stopped").why();
+        assert!(
+            why.contains("a cherry-pick or revert is stopped part-way"),
+            "{todo:?}: {why}"
+        );
+        assert!(why.contains("git cherry-pick --quit"), "{todo:?}: {why}");
+    }
+    // A merge stopped beside it is what has to be finished first.
+    std::fs::write(dir.path().join(".git/MERGE_HEAD"), "").unwrap();
+    let got = stopped(dir.path()).expect("stopped");
+    assert_eq!(got.operation, Some(Operation::Merge));
+}
+
 #[test]
 fn a_bisect_under_way_is_stopped_even_with_nothing_unmerged() {
     let dir = diverged();
@@ -245,7 +320,6 @@ fn every_marker_git_leaves_is_one_operation() {
         ("MERGE_HEAD", Operation::Merge),
         ("rebase-merge", Operation::Rebase),
         ("rebase-apply", Operation::Rebase),
-        ("REBASE_HEAD", Operation::Rebase),
         ("CHERRY_PICK_HEAD", Operation::CherryPick),
         ("REVERT_HEAD", Operation::Revert),
         ("BISECT_LOG", Operation::Bisect),
@@ -256,6 +330,13 @@ fn every_marker_git_leaves_is_one_operation() {
         std::fs::write(git_dir.join(marker), "").unwrap();
         assert_eq!(Operation::in_progress(&git_dir), Some(op), "{marker}");
     }
+    // git leaves this one behind when a rebase that stopped has finished (#10850).
+    let leftover = dir.path().join("leftover");
+    std::fs::create_dir_all(&leftover).unwrap();
+    std::fs::write(leftover.join("REBASE_HEAD"), "").unwrap();
+    assert_eq!(Operation::in_progress(&leftover), None);
+    std::fs::write(leftover.join("MERGE_HEAD"), "").unwrap();
+    assert_eq!(Operation::in_progress(&leftover), Some(Operation::Merge));
     let am = dir.path().join("am");
     std::fs::create_dir_all(am.join("rebase-apply")).unwrap();
     std::fs::write(am.join("rebase-apply/applying"), "").unwrap();

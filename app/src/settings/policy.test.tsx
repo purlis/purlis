@@ -11,7 +11,7 @@ import { SETTLE_MS } from "../noticeSettle";
 import { ReadOnlySaid } from "../ReadOnlyLine";
 import { KEYCHAIN_REFUSED } from "../PrerequisiteDialog";
 import { forgetPolicies, holdPolicy } from "../projectPolicy";
-import { TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import { CARRIED_MERGES, ENDED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import type { LiveSetting } from "./groups";
 import { forgetGroups, settingsPlace, useShownGroup } from "./links";
 import {
@@ -426,6 +426,39 @@ describe("the project's policy in Settings", () => {
       "host-ask asks would have blocked it in a chat purlis does not know, about example.com:443 2026-11-17T10:00:00Z",
     ]);
     expect(screen.queryByText(/are shown/)).toBeNull();
+  });
+
+  it("says a carried merge by its request, its commit and the chat that vouched, and counts it", async () => {
+    core(WATCH, CARRIED_MERGES);
+    render(
+      <>
+        <WouldHaveBlocked plane={PLANE} ids={IDS} />
+        <PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />
+      </>,
+    );
+    const items = await screen.findAllByRole("listitem");
+    const said = "merge-hold Carried for #12: request 7 of acme/app at 1234567890ab";
+    expect(items.map((one) => one.textContent)).toEqual([
+      `${said}; the chat #9 vouched for it. 2026-12-29T11:00:00Z`,
+      `${said}; a chat purlis does not know vouched for it. 2026-12-29T11:00:00Z`,
+      `${said}. 2026-12-29T11:00:00Z`,
+    ]);
+    expect(await screen.findByText("Would have blocked: 3")).toBeTruthy();
+  });
+
+  it("says what became of a carried merge on its own row (#10662)", async () => {
+    core(WATCH, ENDED_MERGES);
+    render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
+    const items = await screen.findAllByRole("listitem");
+    const said =
+      "merge-hold Carried for #12: request 7 of acme/app at 1234567890ab; the chat #9 vouched for it.";
+    expect(items.map((one) => one.textContent)).toEqual([
+      `${said} It merged. 2026-12-29T11:00:00Z`,
+      `${said} It is queued. 2026-12-29T11:00:00Z`,
+      `${said} The forge refused it: Head branch was modified. 2026-12-29T11:00:00Z`,
+      `${said} The forge gave no answer. 2026-12-29T11:00:00Z`,
+      `${said} 2026-12-29T11:00:00Z`,
+    ]);
   });
 
   it("says how many of the log are shown where it holds more than the window is handed", async () => {

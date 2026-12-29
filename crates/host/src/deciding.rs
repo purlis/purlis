@@ -1,0 +1,119 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! What answers a held project's chats' quick questions in the home itself (#10617, ADR 0134):
+//! the binary's, built on the core, as [`crate::Compose`] is, so this crate links none of it.
+//!
+//! **The home decides, and the window is its client.** A chat's hook asks whether anybody is at
+//! it, which policy it runs under, what its project needs of the person, and which chats there
+//! are. Each is asked of the project's [`Decider`] before it is handed to a window, so it is
+//! answered the same with a window, with none, and while one comes back. What the decider does
+//! not answer still goes to the window.
+//!
+//! **What it answers from is the home's own record** of its chats, which the window tells it
+//! ([`Decider::told`]) and which only gets stricter by what the home hears itself. A chat it was
+//! never told of is not one it answers for: a runner's chats are their desktop's.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::Value;
+
+/// Opens the decider of each project the host holds.
+pub trait Decide: Send + Sync + 'static {
+    /// The decider of `project`, which is at `path` on this machine: none where this host
+    /// decides nothing, and every question goes to the window as before.
+    fn open(&self, project: &str, path: &Path) -> Option<Arc<dyn Decider>>;
+}
+
+/// What a decider reads of the channel that asks it, only where the question needs it.
+pub trait Asking {
+    /// The board the channel keeps, whole, as the board says it.
+    fn board(&self) -> Value;
+    /// The hook connection it was asked on, numbered by the channel.
+    fn connection(&self) -> u64;
+    /// Whether whoever asked still waits for the answer.
+    fn still_waits(&self) -> bool;
+}
+
+/// What a decider makes of a question.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decided {
+    /// The answer, which no window is asked for.
+    Answered(Value),
+    /// The answer where no window is there. The home cannot check something a window may be able
+    /// to, and answers as strictly as that asks.
+    WithNoWindow(Value),
+    /// The window's, as [`Self::NotMine`], and what it told is masked here from now on (#10619), for
+    /// as long as this decider goes on, which began then, in milliseconds since 1970.
+    KeptHere(u64),
+    /// Not its question, or not a chat it knows: the window's.
+    NotMine,
+}
+
+/// **A line that may hand its chat a value** ([`Decider::a_value_may_go`]), until this is dropped:
+/// just before the line's answer goes back.
+pub trait ValueLine: Send {
+    /// It is about to be handed to every window there is now.
+    fn handed_on(&self);
+    /// Some of its answer is about to go back, and more is to come.
+    fn answers_some(&self);
+    /// No window took it: it handed nothing over.
+    fn nobody_took_it(self: Box<Self>);
+}
+
+/// A held project's decider, while the host holds the project.
+pub trait Decider: Send + Sync + 'static {
+    /// What it makes of `ask`, a chat's question as the hook channel reads it.
+    fn decide(&self, ask: &Value, asking: &dyn Asking) -> Decided;
+    /// What the home holds of open chat `number` (#10619); none for one it was not told of.
+    fn chat(&self, _number: u32) -> Option<Value> {
+        None
+    }
+    /// What the window on `link` tells of its chats, kept from now; answers what the home holds
+    /// that the window should too, or why nothing was kept, in a sentence.
+    fn told(&self, link: u64, facts: Value) -> Result<Value, String>;
+    /// `link` holds the project now. What a link that holds it no more told is not answered
+    /// from while another holds it (#10773). Told under the host's hold ([`crate::Channel::link_takes`]).
+    fn held_by(&self, link: u64);
+    /// `link`, which held the project, holds it no more. Told as [`Self::held_by`] is.
+    fn let_go_by(&self, link: u64);
+    /// **Takes `part` of what the window on `link` masks** (#10619), as the core says it, or says why
+    /// not, in a sentence that quotes none of it. The window's own machine's home alone takes any.
+    fn takes_masks(&self, _link: u64, _part: &str) -> Result<(), String> {
+        Err("this host takes no masks".to_owned())
+    }
+    /// **A chat's line that may hand it a value is about to go to a window** (#10619), told before it
+    /// does. One that `only_waits` has the window do nothing before it answers. None where that
+    /// changes nothing here.
+    fn a_value_may_go(&self, _only_waits: bool) -> Option<Box<dyn ValueLine>> {
+        None
+    }
+    /// No window took the value chat `number` said that it read (#10619): none was there, or the
+    /// one that was did not say that it keeps it.
+    fn no_window_took_the_value(&self, _number: u32) {}
+    /// Chat `number`'s program starts, before a line of it is read.
+    fn starts(&self, _number: u32) {}
+    /// The channel admitted `line` of chat `number`.
+    fn heard(&self, number: u32, line: &Value);
+    /// Chat `number` moved on the board.
+    fn moved(&self, number: u32);
+    /// Chat `number`'s program ended.
+    fn ended(&self, number: u32);
+    /// Chat `number`'s program ended while no window held the project, and its end is kept already. `board`
+    /// is the board the channel keeps, as [`Asking::board`] gives it.
+    fn ended_with_no_window(&self, _number: u32, _board: Value) {}
+    /// Chat `number` is closed: nothing of it is kept.
+    fn closed(&self, number: u32);
+    /// No window holds the project now.
+    fn no_window(&self);
+}
+
+/// A host whose binary decides nothing: every question goes to the window.
+pub struct DecidesNothing;
+
+impl Decide for DecidesNothing {
+    fn open(&self, _project: &str, _path: &Path) -> Option<Arc<dyn Decider>> {
+        None
+    }
+}

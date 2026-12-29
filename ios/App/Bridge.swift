@@ -50,6 +50,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             if let ended = link.ended { answer["ended"] = ended }
             if let snapshot = link.snapshot { answer["snapshot"] = snapshot }
             if let answers = link.answers { answer["answers"] = answers }
+            if let approval = link.approval { answer["approval"] = approval }
             answer["forgotten"] = link.forgotten
             return (answer, nil)
         case "home_unlock":
@@ -102,6 +103,18 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "home_act":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
             return (await Linker.shared.act(doing, proof: said["proof"] as? String), nil)
+        case "approval_step":
+            return (await Linker.shared.changeKey(), nil)
+        case "unlock_stands":
+            // Asked before a code is scanned, so the page says that the phone would only read.
+            let found = Biometrics().look()
+            return (["unlock": found.biometry == .touch ? "touch" : "face", "stands": found.word], nil)
+        case "open_settings":
+            guard let settings = URL(string: UIApplication.openSettingsURLString) else {
+                return (nil, "this phone has no Settings to open")
+            }
+            _ = await UIApplication.shared.open(settings)
+            return ([String: Any](), nil)
         case "set_look":
             guard let look = said["look"] as? String, Look.keep(look) else {
                 return (nil, "which theme?")

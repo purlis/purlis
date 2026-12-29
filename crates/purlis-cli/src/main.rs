@@ -76,6 +76,7 @@ mod statusline;
 mod theme;
 mod themepreview;
 mod voice;
+mod vouching;
 mod whereworking;
 
 /// One line of a ported command, in the voice purlis says it in.
@@ -1392,14 +1393,7 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                         },
                         // On a runner only the browser engine may make namespaces (D-2050-25).
                         serve_terminals(units),
-                        // Each held project's hooks, heard as the window's own host hears them
-                        // (#2447), and what its chats queued for the app carried to it, since
-                        // the window does not read this disk (#4804).
-                        purlis_core::hookchannel::HookChannels::keeping(log.clone())
-                            .carrying_dispatch_messages()
-                            .recording_turns_here()
-                            // And its chats share the runner's memory (#10429).
-                            .sharing_memory(),
+                        hooks_heard_here(log.clone()),
                         Confines {
                             outlived: as_a_service && cfg!(target_os = "linux"),
                         },
@@ -1407,7 +1401,13 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     // What a chat's end leaves, kept as the window's own host keeps it (#2494),
                     // and the skills folders no running program uses tidied after each end, as
                     // the window tidies them after a chat closes (#2879).
-                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log))
+                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log.clone()))
+                    // The build outputs of its ended chats, and of idle ones when its disk is low,
+                    // cleared with no desktop linked (#10748).
+                    .clearing_with(purlis_core::sweep::runner::OnARunner::here(
+                        config.clone(),
+                        log,
+                    ))
                     // Said to each client that links, which may be of another build (#10478).
                     .built_as(purlis_session_protocol::version::Build::of(
                         purlis_core::adopt::release_version(),
@@ -1415,6 +1415,11 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     ))
                     // `purlis stop --all` is heard with no window there (#2190).
                     .heeding(purlis_core::halt::OnDisk(config.clone()))
+                    // Its chats' quick questions, answered here with no window there (#10617).
+                    .deciding_with(purlis_core::decider::Decides::default())
+                    // The projects this machine is the home of, opened as it starts and held
+                    // with no window; none on a paired runner (#10618).
+                    .being_home_with(purlis_core::homeprojects::Homes::kept_in(config.clone()))
                     // The projects it holds for its desktop, each in `<data>/projects/<id>`,
                     // and the code the desktop moves in them over the link (#2046).
                     .moving_code_with(purlis_core::codelink::Moves::on_this_runner()),
@@ -1695,8 +1700,13 @@ impl purlis_host::Compose for Composes {
         }
     }
 
-    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
-        if let Err(why) = purlis_core::forge::reopened::note_used(kept, process) {
+    fn notes_who_uses_its_route(
+        &self,
+        project: &std::path::Path,
+        kept: &serde_json::Value,
+        process: u32,
+    ) {
+        if let Err(why) = purlis_core::forge::reopened::note_used_here(project, kept, process) {
             voice::err(format!(
                 "a chat's forge route may not outlive a crash of this host: {why}"
             ));
@@ -7038,6 +7048,22 @@ mod serve_tests;
 #[cfg(test)]
 #[path = "main/tests/briefing_words.rs"]
 mod briefing_word_tests;
+
+/// **What hears the hooks of each project `purlis serve` holds**, writing in `log`.
+fn hooks_heard_here(
+    log: purlis_core::hookchannel::EventLog,
+) -> purlis_core::hookchannel::HookChannels {
+    // Each held project's hooks, heard as the window's own host hears them (#2447), and what its
+    // chats queued for the app carried to it, since the window does not read this disk (#4804).
+    purlis_core::hookchannel::HookChannels::keeping(log)
+        .carrying_dispatch_messages()
+        .recording_turns_here()
+        // What appeared in a sandboxed chat's folders, looked for here and read by the window
+        // from this host's event log (#10542).
+        .looking_at_folders()
+        // And its chats share the runner's memory (#10429).
+        .sharing_memory()
+}
 
 /// **What a turn's end tells the app it said**, from its `Stop` hook's `payload`: its last message,
 /// and for a judge of a grade its answer, which has to come back whole (SK-55).

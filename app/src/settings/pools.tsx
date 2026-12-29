@@ -527,6 +527,7 @@ export function RemovePool({
         children: discarding.length > 0 ? "Remove pool…" : "Remove pool",
         variant: "danger",
         onPress: () => (discarding.length > 0 ? setAgain(true) : onRemove([])),
+        // eslint-disable-next-line purlis/button-at-work -- the question is still being read: what the press lacks, not that it is at work
         isDisabled: named.state === "reading" || held.state === "reading",
       }}
     />
@@ -765,8 +766,14 @@ export function PoolImageChoice({
             {`New chats start on a new runner. Chats running now finish on the old one. ${signInsMoveSaid(signedIn)}`}
           </p>
           <ButtonRow size="sm">
-            <Button variant="primary" aria-disabled={!ready} onPress={go}>
-              {changing ? "Changing…" : "Change runner"}
+            <Button
+              variant="primary"
+              unavailable={!ready}
+              pending={changing}
+              pendingSays="Changing…"
+              onPress={go}
+            >
+              Change runner
             </Button>
           </ButtonRow>
         </>
@@ -1298,11 +1305,12 @@ function RemoveButton({
     <Button
       size="sm"
       variant="danger"
-      aria-label={removing ? `Removing pool ${name}` : `Remove pool ${name}`}
-      aria-disabled={removing}
-      onPress={removing ? undefined : onAsk}
+      aria-label={`Remove pool ${name}`}
+      pending={removing}
+      pendingSays="Removing pool…"
+      onPress={onAsk}
     >
-      {removing ? "Removing pool…" : "Remove pool…"}
+      Remove pool…
     </Button>
   );
 }

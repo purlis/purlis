@@ -8,6 +8,7 @@ import {
   type PhoneRouteShown,
   type PhoneRouteTrouble,
   type PhoneShown,
+  type PhoneWaitingKeyShown,
   type PhonesShown,
 } from "../bindings";
 import { useNow } from "../stateClock";
@@ -26,6 +27,7 @@ import {
 import { Choice, Field } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
 import { PairPhone } from "./PairPhone";
+import { approvesSaid, keyChangedSaid, newKeySaid, shortKey } from "./phoneKeyWords";
 
 /**
  * **You › This machine › Phones** (#9759, #9760; ADR 0136): the phones paired with this
@@ -67,6 +69,8 @@ type Row = "phones" | "on" | "network" | "port";
 
 let read: Read = { state: "reading" };
 let refused: Partial<Record<Row, string>> = {};
+/** The new key a press found in the place of the one it named, by its phone. */
+let changed: Readonly<Record<string, string>> = {};
 const listeners = new Set<() => void>();
 /** The newest read out: an answer to an older one is dropped. */
 let reading = 0;
@@ -107,6 +111,7 @@ function subscribe(listener: () => void) {
     reading += 1;
     read = { state: "reading" };
     refused = {};
+    changed = {};
   };
 }
 
@@ -125,6 +130,22 @@ async function done(
   Reflect.deleteProperty(rest, row);
   refused = said.status === "error" ? { ...rest, [row]: said.error } : rest;
   await reread();
+}
+
+/** **The person's press on `key`**, the new key `phone` made: use it, or drop it. The press names
+ *  the key it was drawn with, so where the phone has made another since it does nothing, and the
+ *  row says so. */
+async function settle(phone: PhoneShown, key: PhoneWaitingKeyShown, useIt: boolean) {
+  changed = Object.fromEntries(Object.entries(changed).filter(([one]) => one !== phone.device));
+  await done("phones", () => commands.settlePhoneKey(phone.device, key.key, useIt));
+  if (refused.phones === undefined || read.state !== "read") return;
+  const now = read.shown.phones.find((one) => one.device === phone.device)?.waiting_key;
+  if (now === undefined || now === null || now.key === key.key) return;
+  changed = { ...changed, [phone.device]: now.key };
+  const rest = { ...refused };
+  Reflect.deleteProperty(rest, "phones");
+  refused = rest;
+  told();
 }
 
 /** Why a row has nothing to show, or why its last change was refused. */
@@ -161,7 +182,7 @@ export function routeSaid(route: PhoneRouteShown, phones: number): string {
   return phones === 0 ? "On. It listens once you pair a phone." : "On. It is starting to listen.";
 }
 
-const pairedPhones: LiveSetting = {
+export const pairedPhones: LiveSetting = {
   id: `${PHONES}.paired`,
   label: "Paired phones",
   help: "",
@@ -231,6 +252,7 @@ function PhonesTable({
     <ControlTable className="ui-record-table" stacks aria-label="Paired phones">
       <ControlHead>
         <ControlColumn>Phone</ControlColumn>
+        <ControlColumn>Approval</ControlColumn>
         <ControlColumn>Last connected</ControlColumn>
         <ControlColumn actions hideName>
           Actions
@@ -243,6 +265,10 @@ function PhonesTable({
               {/* The phone's own words, kept from turning what is beside them around. */}
               <bdi>{phone.name}</bdi>
             </ControlRowHeading>
+            <ControlCell heading="Approval">
+              {approvesSaid(phone.approves)}
+              {phone.waiting_key != null && <NewKey phone={phone} waiting={phone.waiting_key} />}
+            </ControlCell>
             <ControlCell heading="Last connected">
               <LastConnected phone={phone} />
             </ControlCell>
@@ -259,6 +285,49 @@ function PhonesTable({
         ))}
       </ControlBody>
     </ControlTable>
+  );
+}
+
+/** **A phone's new key, and the press that admits it** (ADR 0136 as amended 2026-12-26): it signs
+ *  nothing until the person presses Use this key here. */
+function NewKey({ phone, waiting }: { phone: PhoneShown; waiting: PhoneWaitingKeyShown }) {
+  /** Which of the two was pressed, while it is on its way. */
+  const [pressed, setPressed] = useState<"use" | "drop">();
+  const press = (useIt: boolean) => {
+    if (pressed !== undefined) return;
+    setPressed(useIt ? "use" : "drop");
+    void settle(phone, waiting, useIt).finally(() => setPressed(undefined));
+  };
+  return (
+    <div className="ui-phone-new-key" role="group" aria-label={`New key from ${phone.name}`}>
+      <p role={changed[phone.device] === waiting.key ? "alert" : undefined}>
+        {changed[phone.device] === waiting.key
+          ? keyChangedSaid(waiting, new Date())
+          : newKeySaid(phone.name, waiting, new Date())}
+      </p>
+      <p className="ui-text-secondary">
+        Key <code className="ui-text-code">{shortKey(waiting.key)}</code>
+      </p>
+      <ButtonRow>
+        <Button
+          variant="grants"
+          aria-label={`Use this key for ${phone.name}`}
+          pending={pressed === "use"}
+          unavailable={pressed !== undefined}
+          onPress={() => press(true)}
+        >
+          Use this key
+        </Button>
+        <Button
+          aria-label={`Don't use it for ${phone.name}`}
+          pending={pressed === "drop"}
+          unavailable={pressed !== undefined}
+          onPress={() => press(false)}
+        >
+          Don't use it
+        </Button>
+      </ButtonRow>
+    </div>
   );
 }
 
@@ -429,7 +498,7 @@ const routePort: LiveSetting = {
           ? undefined
           : {
               label: `Reset to ${DEFAULT_PORT}`,
-              disabled: route.port === DEFAULT_PORT,
+              nothing: route.port === DEFAULT_PORT,
               onReset: () => write(DEFAULT_PORT),
             },
     };

@@ -24,7 +24,9 @@ use std::time::Duration;
 use purlis_core::prerequisites as core;
 
 use crate::planes::{PlaneId, Planes};
-use crate::policypress::PolicyState;
+#[cfg(test)]
+pub use purlis_core::prerequisites::told::{PolicyPrerequisite, PrerequisiteState};
+pub use purlis_core::prerequisites::told::{PolicyReason, Prerequisite};
 
 /// The event every window is sent when a project's list changes.
 pub const EVENT: &str = "prerequisites-changed";
@@ -41,95 +43,12 @@ pub struct Prerequisites {
     pub list: Vec<Prerequisite>,
 }
 
-/// **One prerequisite**, by its kind.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Prerequisite {
-    /// The project's `[policy]` is not accepted on this machine (ADR 0130 §3).
-    Policy(PolicyPrerequisite),
-}
-
-/// Where a prerequisite stands this run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum PrerequisiteState {
-    /// Unanswered: it waits for the person.
-    Open,
-    /// Answered for this run with the answer that grants nothing.
-    Deferred,
-}
-
-/// Why the policy prerequisite is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum PolicyReason {
-    /// An acceptance was kept on this machine, and what is here now is not it: the project's
-    /// chats work in strict mode until the person answers.
-    Broken,
-    /// The committed policy loosens what this machine accepted, or the shipped `watch` where
-    /// nothing holds.
-    Waiting,
-}
-
-/// **The policy prerequisite**: one read of the project's policy, so the reasons, the rows and
-/// the digest the window presses are all of the same file.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct PolicyPrerequisite {
-    /// Open, or deferred for this run.
-    pub state: PrerequisiteState,
-    /// Broken, Waiting, or both, Broken first.
-    pub reasons: Vec<PolicyReason>,
-    /// The digest an Accept must name.
-    pub digest: String,
-    /// Whether Accept must first replace a seal key another program made (#7714): the press is
-    /// Make a new key and accept.
-    pub needs_new_key: bool,
-    /// Whether the acceptance broke because purlis replaced its seal key on this machine
-    /// (#7714), never because something edited it.
-    pub after_new_key: bool,
-    /// Whether nothing was ever kept on this machine for the project: under Waiting, the chats
-    /// keep the shipped `watch` until the press, and the window says so.
-    pub nothing_kept: bool,
-    /// Under Broken, what the keyring said where it did not take the acceptance's seal (#8684),
-    /// with no secret: purlis keeps it again on its own once the keyring answers.
-    pub seal_not_kept: Option<String>,
-    /// The project's policy as it stands, from the same read: the waiting rows among it.
-    pub policy: PolicyState,
-}
-
 impl Prerequisites {
     /// The list `list` of `plane`, as every reader is given it.
     pub fn of(plane: PlaneId, list: &core::List) -> Self {
         Self {
             plane,
-            list: list.entries().iter().map(Prerequisite::of).collect(),
-        }
-    }
-}
-
-impl Prerequisite {
-    fn of(entry: &core::Prerequisite) -> Self {
-        match entry {
-            core::Prerequisite::Policy(policy) => Self::Policy(PolicyPrerequisite {
-                state: match policy.state {
-                    core::State::Open => PrerequisiteState::Open,
-                    core::State::Deferred => PrerequisiteState::Deferred,
-                },
-                reasons: policy
-                    .reasons
-                    .iter()
-                    .map(|reason| match reason {
-                        core::Reason::Broken => PolicyReason::Broken,
-                        core::Reason::Waiting => PolicyReason::Waiting,
-                    })
-                    .collect(),
-                digest: policy.digest.clone(),
-                needs_new_key: policy.needs_new_key,
-                after_new_key: policy.after_new_key,
-                nothing_kept: policy.nothing_kept,
-                seal_not_kept: policy.standing.seal_not_kept.clone(),
-                policy: crate::policypress::state_of_standing(policy.standing.clone()),
-            }),
+            list: core::told::every(list),
         }
     }
 }

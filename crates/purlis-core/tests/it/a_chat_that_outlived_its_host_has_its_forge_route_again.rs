@@ -167,6 +167,11 @@ impl Machine {
         )
     }
 
+    /// Notes `process` as the program of the chat whose route `kept` opens again.
+    fn notes_who_uses(&self, kept: &serde_json::Value, process: u32) -> std::io::Result<()> {
+        reopened::note_used(&self.routes, &self.project, kept, process)
+    }
+
     /// The host that took `chat` back is killed too: what it held is let go of by nobody, and the
     /// chat is the next one's as that host kept it.
     fn it_is_killed_as_well(chat: &mut Chat, held: Held) {
@@ -454,7 +459,7 @@ fn a_sweep_between_its_hosts_crash_and_the_next_start_leaves_its_route() {
     let mut chat = machine.a_chat_on_its_own_route();
     machine.made_by_a_host_that_is_gone(&mut chat);
     let mut program = a_program_that_runs();
-    reopened::note_used(&chat.kept, program.id()).unwrap();
+    machine.notes_who_uses(&chat.kept, program.id()).unwrap();
 
     reopened::sweep(Some(&machine.routes), &[&machine.project], &[]);
 
@@ -626,6 +631,80 @@ fn a_folder_made_or_held_by_a_process_that_runs_stays_though_its_pid_is_said_to_
     drop(runs.stdin.take());
     runs.wait().unwrap();
     assert_eq!(stayed, (2, 2), "of those it made, and those it holds");
+}
+
+/// #10781: after a reboot, or once the chat's program has ended, its number may be anyone's.
+#[test]
+fn a_folder_whose_users_pid_is_another_process_now_is_swept() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let wires = forgewire::wire_folder(&machine.project);
+    let gone = a_process_that_ended();
+    let mut runs = a_program_that_runs();
+    let made = ["0a0b0c0d", "0e0f0a0b", "0c0d0e0f"].map(|id| {
+        [
+            machine.routes.join(format!("{gone}-{id}")),
+            wires.join(format!("chat-{gone}-{id}")),
+        ]
+    });
+    for at in made.iter().flatten() {
+        std::fs::create_dir_all(at).unwrap();
+        forgewire::note_used(at, runs.id()).unwrap();
+    }
+    let [the_same, another_boot, another_start] = &made;
+    for (folders, field) in [(another_boot, "boot"), (another_start, "process_started")] {
+        for at in folders {
+            let note = at.join("used-by");
+            let said = std::fs::read(&note).unwrap();
+            let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+            assert!(said.is_object(), "it names no more than a pid: {said}");
+            said[field] = serde_json::json!("another");
+            std::fs::write(&note, said.to_string()).unwrap();
+        }
+    }
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[]);
+
+    let left = [the_same, another_boot, another_start]
+        .map(|folders| folders.iter().filter(|at| at.exists()).count());
+    drop(runs.stdin.take());
+    runs.wait().unwrap();
+    assert_eq!(left, [2, 0, 0], "the same, another boot, another start");
+}
+
+/// #10781: as the host that takes the chat back writes through none ([`reopened::open`]).
+#[test]
+fn who_uses_a_route_is_noted_through_no_link() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let elsewhere = machine.project.join("elsewhere");
+    let its_own = elsewhere.join("chat-1234-0a0b0c0d");
+    std::fs::create_dir_all(&its_own).unwrap();
+    let run = machine.routes.join("1234-0a0b0c0d");
+    std::fs::create_dir_all(&run).unwrap();
+    let linked_run = machine.routes.join("1234-0e0f0a0b");
+    std::os::unix::fs::symlink(&elsewhere, &linked_run).unwrap();
+    // The folder of every chat's wiring is the link, and the chat's own in it is a real one.
+    let wires = forgewire::wire_folder(&machine.project);
+    std::fs::create_dir_all(wires.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &wires).unwrap();
+    let wire = wires.join("chat-1234-0a0b0c0d");
+
+    for (dir, wire) in [(&run, Some(&wire)), (&linked_run, None)] {
+        let kept = serde_json::json!({
+            "by": env!("CARGO_PKG_VERSION"),
+            "dir": dir,
+            "socket": dir.join("gh.sock"),
+            "wire": wire,
+            "route": {"Desktop": a_desktops_route()},
+        });
+        let noted = machine.notes_who_uses(&kept, std::process::id());
+        assert!(noted.is_err(), "{}", dir.display());
+    }
+
+    for at in [&elsewhere, &its_own, &run] {
+        assert!(!at.join("used-by").exists(), "{}", at.display());
+    }
 }
 
 /// #10603: a route one host could not even hold the folder of is the next one's for no repo.

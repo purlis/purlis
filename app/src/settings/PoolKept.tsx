@@ -275,8 +275,13 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
           }}
         />
         <ButtonRow size="sm">
-          <Button type="submit" isDisabled={context === ""} aria-disabled={saving || undefined}>
-            {saving ? "Checking…" : "Check and save"}
+          <Button
+            type="submit"
+            isDisabled={context === ""}
+            pending={saving}
+            pendingSays="Checking…"
+          >
+            Check and save
           </Button>
         </ButtonRow>
       </Form>
@@ -406,7 +411,7 @@ export function PoolConnection({
   const forget = () => {
     if (busy) return;
     setWhy(undefined);
-    void forgetPoolContext(pool).then((refused) => {
+    return forgetPoolContext(pool).then((refused) => {
       if (refused === undefined) reread();
       else setWhy(refused);
     });
@@ -419,27 +424,29 @@ export function PoolConnection({
     setCheckedIn(undefined);
     setWhy(undefined);
     setKept(false);
-    void meetPoolMachine(plane, pool, wanted).then((said) => {
-      setRuns(undefined);
-      if (said.status === "error") setWhy(said.error);
-      else if (said.data.state === "not_met") setWhy(said.data.why);
-      else setCheckedIn({ plane, met: said.data });
-    });
+    void meetPoolMachine(plane, pool, wanted)
+      .then((said) => {
+        if (said.status === "error") setWhy(said.error);
+        else if (said.data.state === "not_met") setWhy(said.data.why);
+        else setCheckedIn({ plane, met: said.data });
+      })
+      .finally(() => setRuns(undefined));
   };
   const trust = (fingerprint: string) => {
     if (plane === undefined || busy) return;
     setRuns("trusting");
     setWhy(undefined);
-    void trustPoolMachine(plane, pool, wanted, fingerprint).then((refused) => {
-      setRuns(undefined);
-      if (refused !== undefined) {
-        setWhy(refused);
-        return;
-      }
-      setCheckedIn(undefined);
-      setTyped(undefined);
-      setKept(true);
-    });
+    void trustPoolMachine(plane, pool, wanted, fingerprint)
+      .then((refused) => {
+        if (refused !== undefined) {
+          setWhy(refused);
+          return;
+        }
+        setCheckedIn(undefined);
+        setTyped(undefined);
+        setKept(true);
+      })
+      .finally(() => setRuns(undefined));
   };
   return (
     <PoolGroup title="Connection">
@@ -536,14 +543,16 @@ export function PoolConnection({
             <Button
               type="submit"
               isDisabled={plane === undefined || wanted.route === ""}
-              aria-disabled={runs !== undefined || undefined}
+              pending={runs === "meeting"}
+              pendingSays="Checking…"
+              unavailable={busy}
             >
-              {runs === "meeting" ? "Checking…" : "Check this machine"}
+              Check this machine
             </Button>
             {typed !== undefined && (
               <Button
                 variant="ghost"
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => {
                   setTyped(undefined);
                   setWhy(undefined);
@@ -595,7 +604,7 @@ export function PoolConnection({
             {`This address was read from your Docker context ${context}. purlis pool doctor says when that context points somewhere else.`}
           </p>
           <ButtonRow size="sm">
-            <Button isDisabled={busy} onPress={forget}>
+            <Button unavailable={busy} onPress={forget}>
               {`Stop comparing with ${context}`}
             </Button>
           </ButtonRow>
@@ -666,12 +675,13 @@ function Shown({
         <Button
           variant="primary"
           icon={<KeyRound aria-hidden size={16} />}
-          aria-disabled={trusting || undefined}
+          pending={trusting}
+          pendingSays="Checking…"
           onPress={() => onTrust(met.fingerprint)}
         >
-          {trusting ? "Checking…" : "Trust this machine"}
+          Trust this machine
         </Button>
-        <Button variant="ghost" isDisabled={trusting} onPress={onNotIt}>
+        <Button variant="ghost" unavailable={trusting} onPress={onNotIt}>
           This isn&apos;t it
         </Button>
       </ButtonRow>

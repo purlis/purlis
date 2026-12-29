@@ -166,13 +166,8 @@ import {
   stopRepoClones,
   useRepoClones,
 } from "./repoClones";
-import {
-  StartChat,
-  pickerAnswerUnsent,
-  refusedSaid,
-  typedIn,
-  type RunsOnInPicker,
-} from "./StartChat";
+import { StartChat, pickerAnswerUnsent, type RunsOnInPicker } from "./StartChat";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 import { withDetails } from "./startDetails";
 import {
   handedSaid,
@@ -342,6 +337,7 @@ import { ActivityCount, ActivityDot, type PanelTab } from "./ActivityBar";
 import { DOCTOR_LINE, useDoctor } from "./Doctor";
 import { useFirstOpen } from "./firstOpen";
 import { useStaleClones } from "./StaleCloneNotices";
+import { useLowDisks } from "./LowDiskNotices";
 import { usePin } from "./Updates";
 import { projectName } from "./projectName";
 import { clockNow } from "./rowClock";
@@ -788,6 +784,7 @@ import {
 import { drawnOf } from "./paneFold";
 import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
+import { keptKey, letGoOfKeptTerminal } from "./keptTerminals";
 import { carryPaneBand, forgetPaneBand, forgetPaneBands, paneBand } from "./noticeSettle";
 import { useWorkedHere } from "./workedHere";
 import { workChatStarted } from "./workStart";
@@ -990,8 +987,8 @@ function withAskersOf(
  * off the window keeps those terminals and their views of the session open. A project that
  * draws nothing has none, which costs it nothing: the core has held every session's terminal
  * all along, and a view opened again is sent the screen as it already is. Apart from those, the
- * last three chats shown across the window keep theirs (`keptTerminals.ts`), so a tab switched
- * back to one of them starts nothing either.
+ * last chats shown across the window keep theirs while they have a pane, the panes of a tab
+ * together (`keptTerminals.ts`), so switching back to the tab just left starts nothing either.
  *
  * **Held (`memo`), so the window redrawing is not this view redrawing** (SC-3). Every chat move
  * reaches the window as this project's report — the quit warning's states, the project strip's
@@ -1158,13 +1155,24 @@ export const PlaneView = memo(function PlaneView({
   const signingOutIn = useSignOutTerminals(tabs, plane);
   // **A pane closed for good lets its band's memory go** (#3167): a pane's number is never
   // used again, so one gone from every tab is gone for good.
-  const panesDrawn = useRef<{ plane: string; panes: ReadonlySet<number> }>(undefined);
+  //
+  // **And the kept terminal of the chat it showed** (`keptTerminals.ts`, #8820), unless another
+  // pane shows that chat now, such as one moved to another tab. A pane that only went on
+  // to another chat keeps the one before, which its Back shows again.
+  const panesDrawn = useRef<{ plane: string; panes: ReadonlyMap<number, Content> }>(undefined);
   useEffect(() => {
-    const panes = new Set(tabs.order.flatMap((id) => contentsOf(tabs, id).map((one) => one.pane)));
+    const drawn = tabs.order.flatMap((id) => contentsOf(tabs, id));
+    const panes = new Map(drawn.map((one) => [one.pane, one.content]));
     const was = panesDrawn.current;
     if (was !== undefined) {
-      for (const pane of was.panes) {
-        if (was.plane !== plane || !panes.has(pane)) forgetPaneBand(paneBand(was.plane, pane));
+      const chats = new Set(
+        drawn.map(({ content }) => (content.kind === "session" ? content.session : undefined)),
+      );
+      for (const [pane, content] of was.panes) {
+        if (was.plane === plane && panes.has(pane)) continue;
+        forgetPaneBand(paneBand(was.plane, pane));
+        if (content.kind === "session" && (was.plane !== plane || !chats.has(content.session)))
+          letGoOfKeptTerminal(keptKey(was.plane, content.session));
       }
     }
     panesDrawn.current = { plane, panes };
@@ -1415,6 +1423,15 @@ export const PlaneView = memo(function PlaneView({
     dismiss,
     settle: settleNotices,
   });
+  /** **This project's low disks** (#10747), read once: listed in the Inbox, and hung from the chip
+   *  of each workspace with a folder there, with one dismissal. */
+  const lowDisks = useLowDisks(plane);
+  /** What hangs from the workspaces' chips: one list while neither moved. */
+  const onTheChips = useMemo(
+    () =>
+      lowDisks.chips.length === 0 ? staleClones.lines : [...lowDisks.chips, ...staleClones.lines],
+    [lowDisks.chips, staleClones.lines],
+  );
   /** Chats this launch could not start, by name and why. They are still recorded. */
   const [wouldNotStart, setWouldNotStart] = useState<NotStarted[]>([]);
   /**
@@ -5795,6 +5812,15 @@ export const PlaneView = memo(function PlaneView({
   const nameOfNow = useRef<(session: number) => string>((session) => String(session));
   /** What a chat the project lists is called now, or nothing for one it does not list. */
   const nameOfListed = useCallback((session: number) => chatNames.get(session), [chatNames]);
+  /** The open tasks that have reported and wait on their requests (#10654). */
+  const waitingTasks = useMemo(
+    () =>
+      [
+        ...(sidebar?.workspaces.flatMap((ws) => ws.chats) ?? []),
+        ...(sidebar?.unfiled ?? []),
+      ].filter((chat) => chat.from?.task === true && chat.from.request != null),
+    [sidebar],
+  );
   /**
    * What a chat is called here: as its row names it (`shownName`). **A chat the project does not
    * list yet** (#5308) is named as `shownName` will name it once its row arrives: the name of the
@@ -6183,6 +6209,7 @@ export const PlaneView = memo(function PlaneView({
                 harness={factsOf(content.session)?.harness ?? null}
                 report={factsOf(content.session)?.report ?? null}
                 outcome={factsOf(content.session)?.outcome ?? null}
+                request={factsOf(content.session)?.request ?? null}
               />
             ),
             // Its mark wears the chat's state, ✋ among them: the rail draws no second (#5447).
@@ -10540,6 +10567,10 @@ export const PlaneView = memo(function PlaneView({
     running?: readonly string[];
     /** Its persona chats that have reported and close with it, by name. */
     closing?: readonly string[];
+    /** How many tasks waiting on their requests end with it, and with the chats at work below
+     *  it stopped too (#10654). */
+    waiting?: number;
+    waitingIfStopped?: number;
     /** How many tasks below the closing session have a tab of their own (#1489). */
     ownTabs?: number;
     /** The closing chat's theme drafts (#2332), which the close asks Keep or Revert about. */
@@ -10630,7 +10661,17 @@ export const PlaneView = memo(function PlaneView({
         const closing = Array.isArray(said?.tasks)
           ? said.tasks.filter((one) => one.closes_with_its_asker).map((one) => one.name)
           : [];
-        setEndingChat({ offer, session, smart, running, closing, drafts, fromALink });
+        setEndingChat({
+          offer,
+          session,
+          smart,
+          running,
+          closing,
+          waiting: said?.waiting,
+          waitingIfStopped: said?.waiting_if_stopped,
+          drafts,
+          fromALink,
+        });
         return { ok: true };
       }
       return carryOut(offer);
@@ -11475,6 +11516,8 @@ export const PlaneView = memo(function PlaneView({
   // **Without what its chats are doing**, which is added as it is reported, below: that changes
   // with every move, and a report rebuilt here for each one was the whole view redrawn for each.
   // **Nor the queue** (#1034), for the same reason: what reads it is added there too (`queued`).
+  /** Its tasks that wait on their requests (#10654), which closing the project ends. */
+  const waitingOnRequests = waitingTasks.length;
   const mine = useMemo<
     Omit<PlaneReport, "ending" | "asking" | "offers" | "workspaces"> & {
       workspaces?: Omit<ReportedWorkspaces, "waiting">;
@@ -11483,6 +11526,7 @@ export const PlaneView = memo(function PlaneView({
     () => ({
       quiet: quietHere,
       settled,
+      waitingOnRequests,
       run,
       // Its stores, which All chats' rows in this window read a working chat's line from (#6013).
       lent: { chats, doings },
@@ -11517,8 +11561,8 @@ export const PlaneView = memo(function PlaneView({
               forget: (name: string) => void forgetDormantPin(name),
               // A chip's drag (#3128): the pins in the order they were dropped in.
               arrange: (order: readonly string[]) => void arrangePins(order),
-              // Its stale repos, for their workspaces' chips (#3650).
-              standing: staleClones.lines,
+              // Its low disks (#10747) and stale repos (#3650), for their workspaces' chips.
+              standing: onTheChips,
               focused,
             },
     }),
@@ -11528,13 +11572,14 @@ export const PlaneView = memo(function PlaneView({
       doings,
       dormantPins,
       forgetDormantPin,
-      staleClones.lines,
+      onTheChips,
       focused,
       pinnedWorkspaces,
       strips,
       nearBranch,
       ofWorkspace,
       quietHere,
+      waitingOnRequests,
       readOnlySaid,
       report,
       run,
@@ -11797,7 +11842,7 @@ export const PlaneView = memo(function PlaneView({
   const derivedUpdates = useMemo(() => {
     const at = seenAt();
     return [
-      ...taskUpdates([...finishedTasks.values()].flat(), nameOf, at),
+      ...taskUpdates([...finishedTasks.values()].flat(), nameOf, at, waitingTasks),
       ...resumeUpdates(reopened, at),
       ...sandboxUpdates(sandboxBlocks, nameOf, at),
       ...awayUpdates(awayRefused ?? []),
@@ -11820,6 +11865,7 @@ export const PlaneView = memo(function PlaneView({
     ];
   }, [
     sidebar,
+    waitingTasks,
     browserAsksEnded,
     finishedTurns,
     onFinishRows,
@@ -11963,6 +12009,10 @@ export const PlaneView = memo(function PlaneView({
     const tasks = new Map(
       [...finishedTasks.values()].flat().map((task) => [`task:${task.id}`, task]),
     );
+    // A task that waits on its request has no finished row yet (#10654): Go shows its chat.
+    const onRequest = new Map(
+      waitingTasks.map((chat) => [`task:${chat.from?.waiting?.id}`, chat.session]),
+    );
     const away = new Map((awayRefused ?? []).map((one) => [awayUpdateKey(one), one]));
     const open = (session: number | null) =>
       session !== null && tabHolding(tabs, session) !== undefined ? session : undefined;
@@ -11986,7 +12036,7 @@ export const PlaneView = memo(function PlaneView({
       const session =
         update.kind === "arrived" && update.session !== null && chatNames.has(update.session)
           ? update.session
-          : open(update.session);
+          : (onRequest.get(update.key) ?? open(update.session));
       const go =
         task !== undefined
           ? () => (showFinished(task), read())
@@ -12154,6 +12204,7 @@ export const PlaneView = memo(function PlaneView({
     };
   }, [
     keptUpdates,
+    waitingTasks,
     finishedTurns,
     finishAsks,
     finishedTurns,
@@ -12431,6 +12482,7 @@ export const PlaneView = memo(function PlaneView({
         doctor={doctor}
         newBrowserAt={newBrowserAt}
         staleClones={staleClones}
+        lowDisks={lowDisks}
         savedNotice={savedNotice}
         setSavedNotice={setSavedNotice}
         showView={showView}
@@ -12487,6 +12539,7 @@ export const PlaneView = memo(function PlaneView({
       doctor,
       newBrowserAt,
       staleClones,
+      lowDisks,
       savedNotice,
       showView,
       keptOpen,
@@ -13771,6 +13824,8 @@ export const PlaneView = memo(function PlaneView({
                     smart={endingChat.smart}
                     running={endingChat.running}
                     closing={endingChat.closing}
+                    waiting={endingChat.waiting}
+                    waitingIfStopped={endingChat.waitingIfStopped}
                     ownTabs={endingChat.ownTabs}
                     drafts={endingChat.drafts}
                     fromALink={endingChat.fromALink}

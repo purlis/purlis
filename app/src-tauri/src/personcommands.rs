@@ -89,7 +89,11 @@ pub(crate) const REGISTRY: &[Entry] = &[
         person_only: true,
         ..read("set_aside_delete_question")
     },
-    act("folders_apply"),
+    // F2.2's (#8164): the list is carried out by the project's sweeper.
+    Entry {
+        core: Some("apply_the_list"),
+        ..act("folders_apply")
+    },
     Entry {
         core: Some("folder_restore"),
         ..act("folder_restore")

@@ -223,8 +223,14 @@ pub enum Answered {
     PassedOn { to: String },
     /// Task `of`, called `name`, is being cancelled; its report follows as any report does.
     Cancelling { of: u32, name: String },
-    /// Finished task `of`, called `name`, is closed (#1981 D-4).
-    Closed { of: u32, name: String },
+    /// Finished task `of`, called `name`, is closed (#1981 D-4). `left` is what is left of one
+    /// that waited on its request: that the request is open, and who can still merge it (#10649).
+    Closed {
+        of: u32,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<String>,
+    },
     /// This chat's task numbered `waiting` on a question about the sandbox, called `name`, is
     /// cancelled (#9940): it never started and never will, so no report comes from it.
     CancelledWaiting { waiting: u32, name: String },
@@ -254,6 +260,17 @@ pub enum Answered {
         /// why, in the app's words. It is kept for the task's next turn all the same.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_handed: Option<String>,
+    },
+    /// **A tell to task `of`, called `name`, is kept and waits for room under a task limit**
+    /// (#10646): the task sleeps while it waits on its request, and waking it now would pass the
+    /// limit `why` names ([`no_room`]). purlis wakes it once there is room, and says so.
+    WaitsForRoom {
+        of: u32,
+        name: String,
+        /// Its number, as [`Answered::Sent`] says it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instruction: Option<u32>,
+        why: String,
     },
     /// One follow-up went to every live task of this chat (#3904): instruction `instruction`,
     /// and what became of it at each.
@@ -825,6 +842,8 @@ pub struct Ledger {
     /// `UserPromptSubmit` or `Stop`. They may have a harness's own picker open, which no hook
     /// reports, so nothing is typed into one until its harness says a turn began or ended.
     keyed: std::collections::HashSet<u32>,
+    /// By chat: how many of its turns were heard to begin ([`Self::begun_so_far`]).
+    begun: HashMap<u32, u64>,
     /// The chats the person sent a line since their last `UserPromptSubmit` or `Stop` (#4562):
     /// the turn that begins next is theirs, and no background turn.
     sent: std::collections::HashSet<u32>,
@@ -1014,6 +1033,18 @@ pub enum Landed {
     /// purlis's note that this task, which the chat dispatched, waits on its request and its
     /// program stopped (#10641): a message to it starts it again.
     StoppedWaiting(u32),
+    /// purlis's note that the request this task, which the chat dispatched, waited on merged or
+    /// closed, so the task ends (#10650).
+    RequestEnded(u32),
+    /// purlis's note of what became of a message this chat sent this task, which waited for room
+    /// under a task limit (#10646).
+    WentOut(u32),
+    /// purlis's note of what became of this task below the chat, which waited on its request
+    /// (#10649).
+    Wait(u32),
+    /// purlis's note that the disk this task, which the chat dispatched, works on is almost full
+    /// (#9010).
+    DiskFull(u32),
     /// A message the person sent this chat from their paired phone (#9764).
     FromAPhone,
     /// The person's answer to an Ask of this chat's, given in the purlis window (#10092): a
@@ -1403,6 +1434,24 @@ const MOST_GONE: usize = 512;
 pub const NOT_LAST_MESSAGE: &str = "a report made from a task's last message is purlis's to \
     send, and no task reports that outcome. Use done, blocked or failed";
 
+/// **Why a tell to a sleeping task waits** (#10646): the count `reached` that leaves no room to
+/// wake it ([`crate::dispatchdecision::no_room_to_wake`]), as its sender is told.
+pub fn no_room(reached: &crate::dispatchlimits::Refused) -> String {
+    use crate::counts::counted;
+    use crate::dispatchlimits::Refused;
+    match reached {
+        Refused::TooManyRunning { limit, running } => format!(
+            "the chat that asked for it has {} running, and may have {limit} at once",
+            counted(*running, "task", "tasks")
+        ),
+        Refused::LineageFull { limit, lineage } => format!(
+            "its lineage holds {}, and may hold {limit}",
+            counted(*lineage, "running chat", "running chats")
+        ),
+        other => other.say(),
+    }
+}
+
 /// What an outcome of `cancelled` from a chat nobody cancelled is told.
 pub const NOT_CANCELLED: &str = "this task was not cancelled, and only a task its asking chat \
     cancelled reports that outcome. Use done, blocked or failed";
@@ -1447,6 +1496,22 @@ pub fn nudge(landed: &[Landed]) -> String {
     });
     let stopped = chats(|one| match one {
         Landed::StoppedWaiting(chat) => Some(*chat),
+        _ => None,
+    });
+    let over = chats(|one| match one {
+        Landed::RequestEnded(chat) => Some(*chat),
+        _ => None,
+    });
+    let went_out = chats(|one| match one {
+        Landed::WentOut(chat) => Some(*chat),
+        _ => None,
+    });
+    let waits = chats(|one| match one {
+        Landed::Wait(chat) => Some(*chat),
+        _ => None,
+    });
+    let disks = chats(|one| match one {
+        Landed::DiskFull(chat) => Some(*chat),
         _ => None,
     });
     // A task asked for its report (#1981): said after anything attached, in a sentence of its
@@ -1532,6 +1597,52 @@ pub fn nudge(landed: &[Landed]) -> String {
             many.join(", ")
         )),
     }
+    match over.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes that the request a task this chat dispatched waited on has ended (chat \
+             {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes that the requests tasks this chat dispatched waited on have ended \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
+    match went_out.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes what became of a message this chat queued for a task (chat {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes what became of messages this chat queued for tasks (chats {})",
+            many.join(", ")
+        )),
+    }
+    match waits.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes what became of a task below this chat that waited on its request (chat \
+             {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes what became of tasks below this chat that waited on their requests \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
+    match disks.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes that the disk a task this chat dispatched works on is almost full \
+             (chat {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes that the disks tasks this chat dispatched work on are almost full \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
     let one = reports.len()
         + ended.len()
         + questions.len()
@@ -1542,10 +1653,15 @@ pub fn nudge(landed: &[Landed]) -> String {
         + answered_for.len()
         + quiet.len()
         + stopped.len()
+        + over.len()
+        + went_out.len()
+        + waits.len()
+        + disks.len()
         == 1;
-    // purlis's own note on a quiet or a stopped task is purlis's words, and is not said to be
-    // quoted.
-    let only_purlis_s = !(quiet.is_empty() && stopped.is_empty())
+    // purlis's own note on a quiet, a stopped or a waiting task, on a task's request, on a queued
+    // message or on a task's disk, is purlis's words, and is not said to be quoted.
+    let notes = [&quiet, &stopped, &over, &went_out, &waits, &disks];
+    let only_purlis_s = notes.iter().any(|one| !one.is_empty())
         && reports.is_empty()
         && ended.is_empty()
         && questions.is_empty()
@@ -1658,6 +1774,21 @@ impl Ledger {
         }
     }
 
+    /// When task `task` was last heard from, and how it stands across the app's last restart:
+    /// what its liveness is read from, for its home to read it too (#10617).
+    pub fn heard_of(
+        &self,
+        task: u32,
+    ) -> (
+        crate::dispatchliveness::Heard,
+        crate::dispatchliveness::Restart,
+    ) {
+        self.tasks
+            .get(&task)
+            .map(|entry| (entry.lately, entry.restart))
+            .unwrap_or_default()
+    }
+
     /// Task `task`'s liveness at `now` (#3900), where `running` is what the board says of its
     /// program.
     pub fn liveness(
@@ -1738,6 +1869,7 @@ impl Ledger {
         self.landed.remove(&chat);
         self.typed.remove(&chat);
         self.keyed.remove(&chat);
+        self.begun.remove(&chat);
         self.sent.remove(&chat);
         for told in self.landed.values_mut() {
             told.retain(|one| match one {
@@ -1748,9 +1880,15 @@ impl Ledger {
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
                 | Landed::ReportOwed
+                // The task it is of closes as it is said.
+                | Landed::RequestEnded(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
-                Landed::Quiet(of) | Landed::StoppedWaiting(of) => *of != chat,
+                Landed::Quiet(of)
+                | Landed::StoppedWaiting(of)
+                | Landed::WentOut(of)
+                | Landed::Wait(of)
+                | Landed::DiskFull(of) => *of != chat,
             });
         }
         self.gone.retain(|(_, gone)| gone.asker != chat);
@@ -1796,6 +1934,10 @@ impl Ledger {
                     | Landed::PersonAnsweredFor(of)
                     | Landed::Quiet(of)
                     | Landed::StoppedWaiting(of)
+                    | Landed::RequestEnded(of)
+                    | Landed::WentOut(of)
+                    | Landed::Wait(of)
+                    | Landed::DiskFull(of)
                         if *of == old =>
                     {
                         *of = new;
@@ -1811,6 +1953,7 @@ impl Ledger {
         }
         // A fresh program: whatever the person keyed went to the old one.
         self.keyed.remove(&old);
+        self.begun.remove(&old);
         self.talk.followed(old, new);
     }
 
@@ -2135,14 +2278,12 @@ impl Ledger {
     /// The outcome `task`'s report is delivered with, given the one its chat `said`: a
     /// cancelled task's is `cancelled` whatever it says, and no other task's can be.
     pub fn outcome_for(&self, task: u32, said: Outcome) -> Result<Outcome, String> {
-        let cancelled = self.tasks.get(&task).is_some_and(|task| task.cancelled);
-        match (cancelled, said) {
-            (true, _) => Ok(Outcome::Cancelled),
-            (false, Outcome::Cancelled) => Err(NOT_CANCELLED.to_owned()),
-            // purlis's word alone (#1981): no line a chat sends can say it of itself.
-            (false, Outcome::LastMessage) => Err(NOT_LAST_MESSAGE.to_owned()),
-            (false, said) => Ok(said),
-        }
+        crate::taskreport::outcome_for(self.cancelled(task), said)
+    }
+
+    /// Whether the chat that asked cancelled `task`.
+    pub fn cancelled(&self, task: u32) -> bool {
+        self.tasks.get(&task).is_some_and(|task| task.cancelled)
     }
 
     /// `task`'s report was delivered: `report`, left in `file` for the asking chat `asker`'s
@@ -2496,6 +2637,10 @@ impl Ledger {
                 | Landed::ReportOwed
                 | Landed::Quiet(_)
                 | Landed::StoppedWaiting(_)
+                | Landed::RequestEnded(_)
+                | Landed::WentOut(_)
+                | Landed::Wait(_)
+                | Landed::DiskFull(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
             });
@@ -2596,8 +2741,8 @@ impl Ledger {
         let landed: Vec<Landed> = waiting
             .iter()
             .filter_map(|message| match message.kind {
-                Kind::FollowUp | Kind::Answer if ending => None,
-                Kind::FollowUp => Some(Landed::FollowUp),
+                Kind::FollowUp | Kind::FromAbove | Kind::Answer if ending => None,
+                Kind::FollowUp | Kind::FromAbove => Some(Landed::FollowUp),
                 Kind::Answer => Some(Landed::Answer),
                 Kind::Question => Some(Landed::Question(message.chat)),
                 Kind::Note => None,
@@ -2779,6 +2924,18 @@ impl Ledger {
         true
     }
 
+    /// **The request task `task` waited on merged or closed** (#10650): its program is to be
+    /// ended, at once where it is `asleep` or at rest, and where a turn of it is under way, as
+    /// that turn ends. Answers whether one is.
+    pub fn wait_over(&mut self, task: u32, seen: Seen, asleep: bool) -> bool {
+        let in_a_turn = !asleep && seen.heard && !seen.ended && !seen.turn_ended();
+        let entry = self.tasks.entry(task).or_default();
+        entry.end = Some(End::Reported);
+        entry.later_turn = in_a_turn;
+        entry.bound_owed = false;
+        in_a_turn
+    }
+
     /// **Whether task `task`, waiting on its request, owes a report of a fix it was told**
     /// (#10636), as its turn ends: it is `awake`, a turn of it was handed a follow-up since it
     /// last reported, and it is not long-running, which is never asked ([`owes_at_turn_end`]).
@@ -2851,6 +3008,7 @@ impl Ledger {
         self.landed.remove(&chat);
         self.typed.remove(&chat);
         self.keyed.remove(&chat);
+        *self.begun.entry(chat).or_default() += 1;
         self.sent.remove(&chat);
         self.talk.turn_began(chat);
     }
@@ -2924,6 +3082,41 @@ impl Ledger {
             return Vec::new();
         }
         self.nudged(chat, seen)
+    }
+
+    /// How many turns of chat `chat` were heard to begin: read with [`Self::nudge_step_at`], for
+    /// [`Self::not_nudged`].
+    pub fn begun_so_far(&self, chat: u32) -> u64 {
+        self.begun.get(&chat).copied().unwrap_or_default()
+    }
+
+    /// **The line [`Self::nudge_step_at`] took `landed` for was not typed**, the chat's prompt not
+    /// being empty as it was to be: all of it is left for the next line. A phone's message only
+    /// where one is still kept.
+    ///
+    /// `begun` is what [`Self::begun_so_far`] was then. **Nothing is left where a turn began since**:
+    /// that turn was handed all of it ([`Self::turn_began`]), and needs no line for it.
+    pub fn not_nudged(&mut self, chat: u32, landed: Vec<Landed>, begun: u64) {
+        // A line never typed asked for no report, whatever has begun since.
+        if landed.contains(&Landed::ReportOwed)
+            && let Some(entry) = self.tasks.get_mut(&chat)
+        {
+            entry.report_asked = false;
+        }
+        if self.begun_so_far(chat) != begun {
+            return;
+        }
+        let phone_waits = self.talk.holds_from_a_phone(chat);
+        let since = self.landed.remove(&chat).unwrap_or_default();
+        let mut left: Vec<Landed> = Vec::new();
+        for one in landed.into_iter().chain(since) {
+            if !left.contains(&one) && (one != Landed::FromAPhone || phone_waits) {
+                left.push(one);
+            }
+        }
+        if !left.is_empty() {
+            self.landed.insert(chat, left);
+        }
     }
 
     /// What was left for chat `chat`'s next turn, taken where it takes a line.

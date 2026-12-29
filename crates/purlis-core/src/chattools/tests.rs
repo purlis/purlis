@@ -115,6 +115,8 @@ fn the_tools_are_the_ones_charter_names_and_each_says_what_it_does() {
             "workspace_vision",
             "workspace_section",
             "change_status",
+            // What a chat says of a request's head, added on purpose (#10645).
+            "vouch",
             "forge_milestones",
             "dispatch",
             "dispatch_list",
@@ -1974,5 +1976,65 @@ mod forge_milestones_tool {
         );
         let said = ask(p.path(), json!({}), &forge).unwrap();
         assert!(said.contains("due ２０２６年十一月三十 "), "{said}");
+    }
+}
+
+#[test]
+fn a_vouch_is_handed_to_the_app_by_the_server_and_never_recorded_by_call() {
+    // #10645: only the app knows which chat asks, and only it may write the record.
+    let p = tempfile::tempdir().unwrap();
+    let before = snapshot(p.path());
+    let refused = call(
+        p.path(),
+        &in_ws("alpha"),
+        VOUCH,
+        &args(json!({"repo": "acme/app"})),
+        at(9, 0),
+    )
+    .unwrap_err();
+    assert!(refused.contains("purlis's MCP server"), "{refused}");
+    assert_eq!(snapshot(p.path()), before, "call wrote something");
+}
+
+#[test]
+fn a_vouchs_arguments_name_a_request_a_whole_commit_and_a_verdict_and_never_who_says_it() {
+    use crate::forge::requestvouch::Verdict;
+    let good = json!({
+        "repo": "acme/app",
+        "request": 12,
+        "sha": "a".repeat(40),
+        "verdict": "not ready",
+        "summary": "The parser drops the last line.",
+    });
+    let with = |key: &str, value: Value| {
+        let mut changed = good.clone();
+        changed[key] = value;
+        vouch_args(&args(changed), 3)
+    };
+    let read = vouch_args(&args(good.clone()), 3).expect("it reads");
+    assert_eq!(
+        read,
+        crate::hookwire::VouchAsk {
+            chat: 3,
+            repo: "acme/app".to_owned(),
+            request: 12,
+            sha: "a".repeat(40),
+            verdict: Verdict::NotReady,
+            summary: "The parser drops the last line.".to_owned(),
+        }
+    );
+    for forged in ["chat", "project_id"] {
+        assert_eq!(with(forged, json!(9)), Ok(read.clone()), "{forged}");
+    }
+    for (key, bad) in [
+        ("repo", json!(" ")),
+        ("request", json!(0)),
+        ("request", json!("12")),
+        ("sha", json!("abc1234")),
+        ("sha", json!("g".repeat(40))),
+        ("verdict", json!("READY")),
+        ("summary", json!("")),
+    ] {
+        assert!(with(key, bad.clone()).is_err(), "{key}: {bad}");
     }
 }

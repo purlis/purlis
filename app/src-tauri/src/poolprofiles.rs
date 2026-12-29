@@ -138,6 +138,40 @@ impl Linked {
     }
 }
 
+/// **Has pool `pool`'s runner keep each of `profiles` the pool has** (#10753), so an older runner's
+/// conversations of them have a place there: a runner an update made keeps none until a chat
+/// starts on it. Whether it keeps any of them now. Nothing waits in the Inbox for one signed out
+/// there: its sign-in follows as the older runner drains. One the person took off the pool, or
+/// this machine no longer has, is not put back.
+#[cfg(unix)]
+pub(crate) fn kept_for_a_carry(config: &Path, pool: &str, profiles: &[String]) -> bool {
+    let Ok(on_the_pool) = purlis_core::runners::profiles_of(config, pool) else {
+        return false;
+    };
+    let kept_any = std::cell::Cell::new(false);
+    for profile in profiles {
+        if on_the_pool
+            .as_ref()
+            .is_some_and(|names| !names.contains(profile))
+        {
+            continue;
+        }
+        let _readying = Readying::of(pool, profile);
+        let kept = onrunner::ready_to_move_on(config, pool, profile, &|kept| {
+            let standing = keep_on_as(yours(config, pool), config, pool, kept, Waking::Yes)?;
+            kept_any.set(kept_any.get() || standing.is_some());
+            Ok(standing)
+        });
+        if let Err(onrunner::NotYet::Refused(why)) = kept {
+            tracing::warn!(
+                "purlis: pool {pool}'s runner does not keep a profile whose conversations are on \
+                 its older one: {why}"
+            );
+        }
+    }
+    kept_any.get()
+}
+
 /// **What a start on pool `pool` on `profile` names of its settings**: `digest`, and, where its
 /// runner refuses it as not holding them, the profile readied again by `ready`, after which that
 /// runner is kept on at every start until the app restarts (#7863).

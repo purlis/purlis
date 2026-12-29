@@ -46,7 +46,8 @@ final class LinkerTests: XCTestCase {
     }
 
     private func linker(pairing: @escaping @MainActor () -> Bool = { false }) -> Linker {
-        let linker = Linker(keys: keys, pairing: pairing)
+        let linker = Linker(
+            keys: keys, biometrics: SoftwareBiometrics().biometrics, pairing: pairing)
         linkers.append(linker)
         return linker
     }
@@ -89,7 +90,8 @@ final class LinkerTests: XCTestCase {
     private func linked(on phone: Phone) throws -> Linker {
         _ = try paired()
         let linker = Linker(
-            keys: keys, pairing: { false }, behind: phone.behind, center: phone.center)
+            keys: keys, biometrics: SoftwareBiometrics().biometrics, pairing: { false },
+            behind: phone.behind, center: phone.center)
         linkers.append(linker)
         linker.start()
         linker.took(ClientStep(send: Data(), events: [.linked]))

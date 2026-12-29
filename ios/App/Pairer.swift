@@ -8,7 +8,7 @@ import UIKit
 /// **Pairs this phone with a computer** (#9911, ADR 0136 §4): scans the computer's code, makes a
 /// key set for it and keeps it aside, with what it read, before it connects; carries the
 /// connection with Network's TCP, never over a cellular network, the bytes on it all Rust's
-/// (`Pairing`); signs with the Secure Enclave's keys, the signing key after the phone's unlock;
+/// (`Pairing`); signs with the Secure Enclave's keys, the approval key after Face ID or Touch ID;
 /// shows the number once the computer waits for it; and makes the pairing the computer's once it
 /// is paired. A pairing that does not pair leaves the one the phone had, and a code with another
 /// key for a computer the phone is paired with is refused before anything is made or sent.
@@ -54,6 +54,7 @@ final class Pairer {
     }
 
     private let keys: Keys
+    private let biometrics: Biometrics
     private let connectsWithin: TimeInterval
     private let begins: @MainActor () -> Void
     private var going: Going?
@@ -62,12 +63,20 @@ final class Pairer {
     /// person to let the app use the local network. `begins` is called as a pairing makes its keys,
     /// before it connects.
     init(
-        keys: Keys = .standard, connectsWithin: TimeInterval = 60,
+        keys: Keys = .standard, biometrics: Biometrics = Biometrics(),
+        connectsWithin: TimeInterval = 60,
         begins: @escaping @MainActor () -> Void = {}
     ) {
         self.keys = keys
+        self.biometrics = biometrics
         self.connectsWithin = connectsWithin
         self.begins = begins
+    }
+
+    /// The page's word for a pairing that ended as Face ID or Touch ID, which stands so, could not
+    /// be used: locked only where iOS says that it is.
+    nonisolated static func unusable(_ stands: BiometryStands) -> String {
+        stands == .locked ? "unlock_locked" : "unlock_unavailable"
     }
 
     static let shared = Pairer(begins: { Linker.shared.pairingBegins() })
@@ -114,37 +123,53 @@ final class Pairer {
         guard pairingCodeIsOnAPrivateNetwork(text: text) else {
             return .ended("not_private", said: nil)
         }
-        let linkKey = keys.makeLinkKey()
-        guard let pairing = try? Pairing(scanned: text, linkKey: linkKey) else {
-            return .ended("not_a_code", said: nil)
+        let found = biometrics.look()
+        guard found.hasPasscode else { return .ended("no_passcode", said: nil) }
+        // It comes back by itself, and a phone that paired without it would only read.
+        if found.stands == .locked || found.stands == .unavailable {
+            return .ended(Self.unusable(found.stands), said: nil)
         }
-        let read = pairing.home()
+        let approves = found.stands == .ready
+        let linkKey = keys.makeLinkKey()
         // Refused before the computer is asked for anything, so neither side has a new pairing.
         // Where the Keychain does not say what is paired, no pairing begins.
         guard let homes = try? keys.readHomes() else { return .ended("keys_failed", said: nil) }
-        if let had = homes.first(where: { $0.home == read.home }), had.key != read.key {
-            return .ended("other_key", said: nil)
-        }
+        guard let read = (try? Pairing(scanned: text, linkKey: linkKey, replaces: nil))?.home()
+        else { return .ended("not_a_code", said: nil) }
+        let had = homes.first { $0.home == read.home }
+        if let had, had.key != read.key { return .ended("other_key", said: nil) }
+        // Paired again, its new record on the computer takes the place of the one it has there.
+        guard
+            let pairing = try? Pairing(scanned: text, linkKey: linkKey, replaces: had?.device)
+        else { return .ended("not_a_code", said: nil) }
         // A pairing kept aside and tried on the live link is let go before this one's keys exist.
         begins()
         let id: String
         do {
-            id = try keys.makeKeySet(linkKey: linkKey)
+            id = try keys.makeKeySet(linkKey: linkKey, approves: approves)
         } catch Keys.Failure.noPasscode {
             return .ended("no_passcode", said: nil)
         } catch {
             return .ended("keys_failed", said: nil)
         }
-        let pinned = PinnedHome(
+        var pinned = PinnedHome(
             home: read.home, key: read.key, address: read.address, port: read.port, keys: id)
         do {
+            var approvals = ApprovalKeys()
+            if approves {
+                approvals.signing = ApprovalKey(
+                    slot: .signing, half: try keys.publicKey(.signing, of: id),
+                    madeUnder: found.enrolled)
+            }
+            pinned.approvals = approvals
             try keys.pinAside(pinned)
         } catch {
             keys.forgetAside(pinned)
             return .ended("keys_failed", said: nil)
         }
         let going = Going(
-            pairing: pairing, pinned: pinned, keys: keys, connectsWithin: connectsWithin)
+            pairing: pairing, pinned: pinned, keysItHad: had?.keys, keys: keys,
+            biometrics: biometrics, found: found, connectsWithin: connectsWithin)
         self.going = going
         going.start()
         return took(await going.next(), from: going)
@@ -174,7 +199,12 @@ final class Pairer {
 final class Going {
     private let pairing: Pairing
     private var pinned: PinnedHome
+    /// The key set the phone has for this computer already, where it pairs again.
+    private let keysItHad: String?
     private let keys: Keys
+    private let biometrics: Biometrics
+    /// How Face ID or Touch ID stood as the keys were made.
+    private let found: Biometrics.Found
     private let connectsWithin: TimeInterval
     private let connection: NWConnection
     private var outcomes: [Pairer.Outcome] = []
@@ -187,10 +217,16 @@ final class Going {
     /// How long a pairing may take, from the scan: the computer's code lives two minutes.
     private static let within: TimeInterval = 150
 
-    init(pairing: Pairing, pinned: PinnedHome, keys: Keys, connectsWithin: TimeInterval) {
+    init(
+        pairing: Pairing, pinned: PinnedHome, keysItHad: String?, keys: Keys,
+        biometrics: Biometrics, found: Biometrics.Found, connectsWithin: TimeInterval
+    ) {
         self.pairing = pairing
         self.pinned = pinned
+        self.keysItHad = keysItHad
         self.keys = keys
+        self.biometrics = biometrics
+        self.found = found
         self.connectsWithin = connectsWithin
         let parameters = NWParameters.tcp
         // A route is on the person's own network, never reached over a cellular one.
@@ -292,8 +328,12 @@ final class Going {
         send(step.send)
         for event in step.events {
             switch event {
-            case .sign(let deviceBytes, let signingBytes):
-                sign(device: deviceBytes, signing: signingBytes)
+            case .sign(let deviceBytes, let signingBytes, let replacesBytes, let knowsKinds):
+                // An older computer takes no phone that brings no key to approve with.
+                guard knowsKinds || pinned.approvals?.signing != nil else {
+                    return end(.ended("home_needs_update", said: nil))
+                }
+                sign(device: deviceBytes, signing: signingBytes, replaces: replacesBytes)
             case .number(let number):
                 told(.number(number))
             case .paired(let device, let service, let host):
@@ -328,36 +368,54 @@ final class Going {
         }
     }
 
-    /// Signs the handshake with both Secure Enclave keys, off the main thread since the signing
-    /// key waits for the person's unlock, and introduces the phone.
-    private func sign(device deviceBytes: Data, signing signingBytes: Data) {
-        let (keys, id) = (keys, pinned.keys)
-        DispatchQueue.global(qos: .userInitiated).async {
-            let signed = Result {
-                (
+    /// What the phone introduces itself with.
+    private struct Signed {
+        var deviceKey: Data
+        var device: Data
+        var approval: BroughtKey?
+        var replaces: Data?
+    }
+
+    /// Signs the handshake with the Secure Enclave's keys, off the main thread, the approval key
+    /// once the person gave Face ID or Touch ID, and introduces the phone. A phone with no approval
+    /// key asks for nothing.
+    private func sign(device deviceBytes: Data, signing signingBytes: Data, replaces: Data?) {
+        let (keys, id, had) = (keys, pinned.keys, keysItHad)
+        let (biometrics, biometry) = (biometrics, found.biometry)
+        let key = pinned.approvals?.signing
+        Task.detached(priority: .userInitiated) {
+            let signed: Result<Signed, Error>
+            do {
+                var made = Signed(
                     deviceKey: try keys.publicKey(.device, of: id),
-                    device: try keys.sign(deviceBytes, with: .device, of: id, reason: ""),
-                    signingKey: try keys.publicKey(.signing, of: id),
-                    signing: try keys.sign(
-                        signingBytes, with: .signing, of: id,
-                        reason: "Pair this phone with your computer")
-                )
+                    device: try keys.sign(deviceBytes, with: .device, of: id))
+                if let had, let replaces {
+                    made.replaces = try keys.sign(replaces, with: .device, of: had)
+                }
+                if let key {
+                    let unlock = try await biometrics.ask("Pair this phone with your computer")
+                    defer { unlock.invalidate() }
+                    made.approval = BroughtKey(
+                        key: key.half,
+                        signature: try keys.sign(
+                            signingBytes, with: key.slot, of: id, unlock: unlock),
+                        biometry: biometry)
+                }
+                signed = .success(made)
+            } catch {
+                signed = .failure(error)
             }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self.introduce(signed) }
-            }
+            await self.introduce(signed)
         }
     }
 
-    private func introduce(
-        _ signed: Result<(deviceKey: Data, device: Data, signingKey: Data, signing: Data), Error>
-    ) {
+    private func introduce(_ signed: Result<Signed, Error>) {
         guard !over else { return }
         switch signed {
         case .success(let made):
             let introduction = try? pairing.introduce(
                 deviceKey: made.deviceKey, deviceSignature: made.device,
-                signingKey: made.signingKey, signingSignature: made.signing,
+                approval: made.approval, replacesSignature: made.replaces,
                 name: UIDevice.current.name, app: Self.version)
             guard let introduction else { return end(.ended("not_understood", said: nil)) }
             send(introduction)
@@ -365,8 +423,12 @@ final class Going {
             pinned.introducedAt = Date()
             try? keys.pinAside(pinned)
         case .failure(let failure):
-            let cancelled = (failure as? Keys.Failure) == .unlockCancelled
-            end(.ended(cancelled ? "unlock_cancelled" : "keys_failed", said: nil))
+            switch failure as? Biometrics.Refused {
+            case .declined: end(.ended("unlock_cancelled", said: nil))
+            case .unusable:
+                end(.ended(Pairer.unusable(biometrics.look().stands), said: nil))
+            case nil: end(.ended("keys_failed", said: nil))
+            }
         }
     }
 

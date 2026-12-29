@@ -63,6 +63,7 @@ mod browserneedsyou;
 mod browserproof;
 mod browsers;
 mod buildslots;
+mod carriedmerges;
 mod changes;
 mod chatbrowsers;
 mod chatcard;
@@ -121,6 +122,7 @@ mod findfiles;
 mod finished;
 mod firstrun;
 mod firsttask;
+mod foldersapply;
 mod forgeaccounts;
 mod forgepkce;
 #[cfg(feature = "forge-wiring")]
@@ -160,6 +162,7 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homefacts;
 mod homepush;
 mod hooks;
 mod host;
@@ -281,6 +284,7 @@ mod personcommands;
 mod reposacts;
 mod reposevents;
 mod reposmodel;
+mod requestends;
 mod restored;
 mod restoring;
 #[cfg(unix)]
@@ -327,6 +331,7 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
@@ -339,10 +344,12 @@ mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
 mod views;
+mod waitends;
 mod watchset;
 mod windowevents;
 mod windowprefs;
@@ -1075,6 +1082,22 @@ pub struct HandedFromNote {
     /// open (`Owed::Waiting`). Absent for every other chat.
     #[specta(optional, type = Option<u32>)]
     pub request: Option<u64>,
+    /// What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+    /// chat that waits on no request.
+    #[specta(optional)]
+    pub waiting: Option<WaitingNote>,
+}
+
+/// What a waiting task's dispatch record says of its wait, as its row and its Update say it
+/// (#10654).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct WaitingNote {
+    /// The dispatch record's id: what its finished row is keyed by once it ends.
+    pub id: String,
+    /// The repo its request is in, or `null` where the record says none.
+    pub repo: Option<String>,
+    /// When it last reported, UTC, or `null` where the record keeps no report of it.
+    pub reported: Option<String>,
 }
 
 impl HandedFromNote {
@@ -1098,6 +1121,8 @@ impl HandedFromNote {
             request: (from.mode == purlis_core::reopen::Mode::Task)
                 .then(|| from.report.request())
                 .flatten(),
+            // As its outcome is: from its dispatch record, for a list of rows.
+            waiting: None,
         }
     }
 }
@@ -1157,6 +1182,9 @@ fn with_task_standing(
         && (from.reported || from.unreported)
     {
         from.outcome = outcomes.of_task(session).map(str::to_owned);
+        if from.request.is_some() {
+            from.waiting = outcomes.waiting_of(session);
+        }
     }
     drawn
 }
@@ -2867,7 +2895,7 @@ fn close_session(
     plane: PlaneId,
     session: u32,
 ) -> Result<(), String> {
-    planes.held(&plane)?.close_chat(session)
+    planes.held(&plane)?.close_chat_by_the_person(session)
 }
 
 /// Drops a chat's request for the operator until it asks again — the needs-you item's Ignore
@@ -4164,6 +4192,8 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
+        // The event something of the paired phones changed on.
+        .constant("PHONES_CHANGED", phones::PHONES_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
         // Every step of the step contract, by its name in the log (#7865): what the window's
@@ -4500,12 +4530,25 @@ pub fn serve_as_a_login_item_if_asked() -> Option<i32> {
 /// it: the window, or the service manager.
 #[cfg(unix)]
 fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
-    {
-        // The core's warnings raised in this host go to its standard error, which the window
-        // reads into its own log (#2745): this process installs no log of its own.
-        purlis_core::applog::install_for_a_terminal();
+    // The core's warnings raised in this host go to its standard error, which the window
+    // reads into its own log (#2745): this process installs no log of its own.
+    purlis_core::applog::install_for_a_terminal();
+    hosting_in(
+        place,
         // The event log, opened as the host first holds a project (#2003).
-        let kept = purlis_core::hookchannel::EventLog::on_this_machine();
+        purlis_core::hookchannel::EventLog::on_this_machine(),
+        purlis_core::machine::config_root(),
+    )
+}
+
+/// [`hosting_here`], with its event log `kept` and what this machine keeps read in `config`.
+#[cfg(unix)]
+fn hosting_in(
+    place: &purlis_host::Place,
+    kept: purlis_core::hookchannel::EventLog,
+    config: Option<PathBuf>,
+) -> purlis_host::Hosting {
+    {
         let hosting = purlis_host::Hosting::kept(
             &place.credentials,
             sessionhost::Composes::shipped(),
@@ -4517,9 +4560,13 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         .saving_with(hostsaving::InTheHost)
         // Said to each window that links, which may be of another build (#10478).
         .built_as(ownbuild::here())
-        .making_way();
+        .making_way()
+        // Its chats' quick questions are answered here, a window there or not (#10617).
+        .deciding_with(purlis_core::decider::Decides::as_the_app(
+            hostsaving::as_the_window,
+        ));
         // `purlis stop --all` is heard with no window there (#2190).
-        let hosting = match purlis_core::machine::config_root() {
+        let hosting = match config {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
             Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))
@@ -5095,6 +5142,13 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::runners::telling_of_sign_ins(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
+                }));
+            }
+            // A paired phone's new key raises its Notice, and a press on it puts it away.
+            {
+                let window = app.handle().clone();
+                phones::telling_of_changes(Box::new(move || {
+                    let _ = window.emit(phones::PHONES_CHANGED, ());
                 }));
             }
             // A pool that gained its proof is no longer said to wait for a first chat in a Pools
@@ -5754,6 +5808,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({
@@ -5816,6 +5873,7 @@ pub fn run() {
                     app.handle().clone(),
                     dispatched::keep_update,
                 ))
+                .asking_whether_updates_are_kept(std::sync::Arc::new(dispatched::can_keep_update))
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())
@@ -5978,6 +6036,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

@@ -22,6 +22,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use purlis_core::buildslots::{Label, Owner, Shape, Slots, shim};
@@ -32,7 +33,9 @@ use rustix::process::{
 use crate::support;
 
 /// The stand-in for cargo: logs its arguments and the jobserver it was handed to `$FAKE_LOG`,
-/// prints which half it is, and does what `$FAKE_DOES` says.
+/// prints which half it is, and does what `$FAKE_DOES` says. One told to hang leaves a file once
+/// it is ready for a signal, as its child does, and its child runs until that file goes with the
+/// test's folder, so neither can outlive the test for long.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 printf '%s | make=[%s] fifo=[%s] jobs=[%s]\n' "$*" "$CARGO_MAKEFLAGS" \
   "$PURLIS_BUILD_SLOT_FIFO" "$CARGO_BUILD_JOBS" >> "$FAKE_LOG"
@@ -42,8 +45,8 @@ case "$FAKE_DOES" in
   hang)
     trap 'echo cargo-term >> "$FAKE_LOG"; trap - TERM; kill -TERM $$' TERM
     /bin/sh -c 'trap "echo child-term >> \"$FAKE_LOG\"; exit 0" TERM
-      echo $$ > "$FAKE_LOG.child"; while :; do sleep 0.1; done' &
-    echo $$ > "$FAKE_LOG.pid"
+      : > "$FAKE_LOG.child"; while [ -e "$FAKE_LOG.child" ]; do sleep 0.1; done' &
+    : > "$FAKE_LOG.cargo"
     wait
     ;;
 esac
@@ -105,11 +108,20 @@ impl Setup {
             .env_remove("CARGO_MAKEFLAGS")
             .env_remove("MAKEFLAGS")
             .env_remove(shim::FIFO_ENV)
+            .env_remove(shim::INSIDE_ENV)
             .env_remove("CARGO_BUILD_JOBS");
         for (name, value) in env {
             command.env(name, value);
         }
         command
+    }
+
+    /// Waits for a stand-in cargo told to hang, and its child, to be ready for a signal.
+    fn wait_until_it_hangs(&self) {
+        for (who, ending) in [("cargo's child", "child"), ("cargo", "cargo")] {
+            let ready = PathBuf::from(format!("{}.{ending}", self.log().display()));
+            wait_for(&format!("{who} to run"), || ready.exists());
+        }
     }
 
     fn output(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -125,48 +137,31 @@ fn wait_for(what: &str, until: impl Fn() -> bool) {
     }
 }
 
-/// The pid a stand-in wrote to `path`, once the whole line is there: the file exists from the
-/// moment the shell opens it, before the number is written.
-fn written_pid(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let line = text.strip_suffix('\n')?;
-    line.parse::<u32>().is_ok().then(|| line.to_owned())
-}
-
-/// Waits, for at most 30 s, for the stand-in's pid in `path`. The stand-in writes cargo's pid
-/// after it starts cargo's child, so the child's pid can be there first.
-fn wait_for_pid(what: &str, path: &Path) -> String {
-    wait_for(&format!("{what} in {}", path.display()), || {
-        written_pid(path).is_some()
-    });
-    written_pid(path).expect("a pid, once written")
-}
-
-/// Whether a process with this pid runs.
-fn runs(pid: &str) -> bool {
-    Command::new("/bin/kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
 /// `purlis build-slot` as a test started it, leading a process group of its own with its
 /// stand-ins in it. The group is ended on every way out of the test, a panic's included, so that
 /// nothing it started outlives the test.
 struct Started {
     child: Child,
+    /// Disconnected once the pipe the command was started with as its stdout is at its end:
+    /// everything it started holds that pipe, so by then all of it has ended. Unlike a pid, it
+    /// never comes to mean another process (#10333).
+    held: mpsc::Receiver<()>,
 }
 
 impl Started {
     fn new(command: &mut Command) -> Started {
-        Started {
-            child: command
-                .stdout(Stdio::null())
-                .process_group(0)
-                .spawn()
-                .expect("purlis starts"),
-        }
+        let mut child = command
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .expect("purlis starts");
+        let mut stdout = child.stdout.take().expect("its stdout");
+        let (holds, held) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+            drop(holds);
+        });
+        Started { child, held }
     }
 
     /// Waits for the command to end, for at most 30 s, and leaves it unreaped: until `Drop`
@@ -183,6 +178,12 @@ impl Started {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// Whether anything a command started still runs after `within`: whether its pipe
+/// ([`Started::held`]) is still held then.
+fn still_runs(held: &mpsc::Receiver<()>, within: Duration) -> bool {
+    held.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout)
 }
 
 impl Drop for Started {
@@ -277,13 +278,8 @@ fn cargo_run_with_json_messages_prints_them_once() {
 #[test]
 fn a_term_is_passed_on_to_cargo_and_ends_the_command_by_it() {
     let setup = Setup::new();
-    let pids = [
-        PathBuf::from(format!("{}.pid", setup.log().display())),
-        PathBuf::from(format!("{}.child", setup.log().display())),
-    ];
     let started = Started::new(&mut setup.command(&["build"], &[("FAKE_DOES", "hang")]));
-    wait_for_pid("cargo's child's pid", &pids[1]);
-    wait_for_pid("cargo's pid", &pids[0]);
+    setup.wait_until_it_hangs();
     let sent = Command::new("/bin/kill")
         .args(["-TERM", &started.child.id().to_string()])
         .status()
@@ -313,13 +309,8 @@ fn a_term_is_passed_on_to_cargo_and_ends_the_command_by_it() {
 #[test]
 fn a_kill_of_the_commands_process_group_ends_cargo_with_it() {
     let setup = Setup::new();
-    let pids = [
-        PathBuf::from(format!("{}.pid", setup.log().display())),
-        PathBuf::from(format!("{}.child", setup.log().display())),
-    ];
     let started = Started::new(&mut setup.command(&["build"], &[("FAKE_DOES", "hang")]));
-    wait_for_pid("cargo's child's pid", &pids[1]);
-    let cargo = wait_for_pid("cargo's pid", &pids[0]);
+    setup.wait_until_it_hangs();
     let sent = Command::new("/bin/kill")
         .args(["-KILL", "--", &format!("-{}", started.child.id())])
         .status()
@@ -327,13 +318,8 @@ fn a_kill_of_the_commands_process_group_ends_cargo_with_it() {
     assert!(sent.success());
     let status = started.ended();
     assert_eq!(status.terminating_signal(), Some(9), "{status:?}");
-    let gone_by = Instant::now() + Duration::from_secs(5);
-    while runs(&cargo) && Instant::now() < gone_by {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let survived = runs(&cargo);
     assert!(
-        !survived,
+        !still_runs(&started.held, Duration::from_secs(5)),
         "cargo ran on after its command's process group was killed"
     );
 }
@@ -345,25 +331,22 @@ fn what_a_test_started_ends_with_it() {
     purlis_core::unsteered!();
     let setup = Setup::new();
     let mut started = Started::new(&mut setup.command(&["build"], &[("FAKE_DOES", "hang")]));
-    let left = wait_for_pid(
-        "cargo's child's pid",
-        &PathBuf::from(format!("{}.child", setup.log().display())),
-    );
+    setup.wait_until_it_hangs();
     started.child.kill().expect("SIGKILL sent");
     started.ended();
-    assert!(runs(&left), "cargo's child ended with the command alone");
+    assert!(
+        still_runs(&started.held, Duration::from_millis(200)),
+        "cargo ended with the command alone"
+    );
+    let (_, nobody) = mpsc::channel();
+    let held = std::mem::replace(&mut started.held, nobody);
     drop(started);
-    let gone_by = Instant::now() + Duration::from_secs(5);
-    while runs(&left) && Instant::now() < gone_by {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let outlived = runs(&left);
-    if outlived {
-        // It holds this test's stderr, which the run around the test reads to its end: left
-        // running, it would hang the test where it should fail.
-        let _ = Command::new("/bin/kill").args(["-KILL", &left]).status();
-    }
-    assert!(!outlived, "cargo's child outlived the test");
+    // Where it fails, what is left ends with `setup`'s folder: it holds this test's stderr, which
+    // the run around the test reads to its end, so left running it would hang the test.
+    assert!(
+        !still_runs(&held, Duration::from_secs(5)),
+        "something the test started outlived it"
+    );
 }
 
 /// The hook channel's part, stood in for on a bound socket: each connection's one line read,
@@ -407,10 +390,6 @@ fn a_killed_build_slot_command_frees_its_slot_for_the_next_chat() {
     let slots = Slots::new(Shape { slots: 1, width: 2 });
     host(listener, slots.clone());
     let socket = socket.display().to_string();
-    let pids = [
-        PathBuf::from(format!("{}.pid", first.log().display())),
-        PathBuf::from(format!("{}.child", first.log().display())),
-    ];
     let mut holder = Started::new(&mut first.command(
         &["build"],
         &[
@@ -419,8 +398,7 @@ fn a_killed_build_slot_command_frees_its_slot_for_the_next_chat() {
             (purlis_core::hookwire::CHAT_ENV, "1"),
         ],
     ));
-    wait_for_pid("the first build's cargo's child's pid", &pids[1]);
-    wait_for_pid("the first build's cargo's pid", &pids[0]);
+    first.wait_until_it_hangs();
     let next = Started::new(&mut second.command(
         &["build"],
         &[
