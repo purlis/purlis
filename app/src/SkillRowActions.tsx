@@ -13,7 +13,8 @@ export type SkillRowAction = {
   /** What a screen reader hears: `Edit deploy`. */
   name: string;
   onPress: () => void;
-  disabled?: boolean;
+  /** Off, with the keyboard kept: while another act works, say. */
+  unavailable?: boolean;
   /** Drawn as the row's destructive action. */
   danger?: boolean;
 };
@@ -39,7 +40,7 @@ export function SkillRowActions({
       key={one.id}
       variant={one.danger === true ? "danger" : "secondary"}
       aria-label={one.name}
-      isDisabled={one.disabled}
+      unavailable={one.unavailable}
       onPress={one.onPress}
     >
       {one.label}

@@ -908,14 +908,23 @@ use crate::view::{Limits, Views};
 /// home says in its answer whether it takes any. A host before it is given none, so on it a window
 /// alone allows a permission ask, as before.
 ///
-/// 1.134 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// 1.134 has the home settle what its chats say at their end while no window holds the project
+/// (#2226, ADR 0134): the window tells which chats' reports and session records are the home's to
+/// take, whose tab waits on a record and what the person stepped into (`settles_here`,
+/// `records_here`, `smart_closing` and `stepped_in` of a chat in [`Command::TellHome`]). The home
+/// says what it settled, which records it wrote and whether it writes one still (`settled`, `wrote`
+/// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
+/// a field more in a frame of 1.130: a window before 1.134 says none, so nothing is settled or
+/// written for it, and a host before it does neither.
+///
+/// 1.135 has a window say that a chat's screen, or a read of it, is on the computer because the chat
 /// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
 /// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
-/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.134 passes over it, and its phone
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.135 passes over it, and its phone
 /// is told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 134,
+    minor: 135,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before

@@ -109,7 +109,7 @@
 //! (#10617, id 300).
 //! 1.132's word of whose bytes are typed into a chat (#10601, id 305).
 //! 1.133's part of what a window masks, given to its home with the facts (#10619, id 306).
-//! 1.134's screen and read of a chat that began before what the window knows of its secrets (#10585,
+//! 1.135's screen and read of a chat that began before what the window knows of its secrets (#10585,
 //! ids 307 and 308).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by

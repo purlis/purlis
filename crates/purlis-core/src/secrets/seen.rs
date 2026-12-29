@@ -51,6 +51,7 @@ use sha2::Sha256;
 
 pub mod given;
 mod kept;
+mod marked;
 
 pub use kept::{
     DIR, began, began_here, is_shown_whole, keep_across_restarts, root, show_whole,
@@ -58,6 +59,9 @@ pub use kept::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use kept::{keep_in_for_tests, more_becomes_unknown_for_tests};
+#[cfg(any(test, feature = "test-support"))]
+pub use marked::starts_again_for_tests;
+pub use marked::{any_is_marked, handed_one_not_masked, is_marked};
 
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;

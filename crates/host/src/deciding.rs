@@ -30,6 +30,8 @@ pub trait Decide: Send + Sync + 'static {
 pub trait Asking {
     /// The board the channel keeps, whole, as the board says it.
     fn board(&self) -> Value;
+    /// The hook connection it was asked on, numbered by the channel.
+    fn connection(&self) -> u64;
     /// Whether whoever asked still waits for the answer.
     fn still_waits(&self) -> bool;
 }
@@ -98,6 +100,9 @@ pub trait Decider: Send + Sync + 'static {
     fn moved(&self, number: u32);
     /// Chat `number`'s program ended.
     fn ended(&self, number: u32);
+    /// Chat `number`'s program ended while no window held the project, and its end is kept already. `board`
+    /// is the board the channel keeps, as [`Asking::board`] gives it.
+    fn ended_with_no_window(&self, _number: u32, _board: Value) {}
     /// Chat `number` is closed: nothing of it is kept.
     fn closed(&self, number: u32);
     /// No window holds the project now.

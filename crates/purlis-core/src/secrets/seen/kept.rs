@@ -985,7 +985,10 @@ pub fn keep_across_restarts() {
         return;
     }
     let data = crate::datahome::root().filter(|data| crate::datahome::refusal(data).is_none());
-    let Some((dir, started)) = begins(OWNERS_MATTER, data.map(|data| data.join(DIR))) else {
+    let dir = data.map(|data| data.join(DIR));
+    // On every platform: it holds no value, and no digest of one.
+    super::marked::starts(dir.clone());
+    let Some((dir, started)) = begins(OWNERS_MATTER, dir) else {
         return;
     };
     let kept = std::thread::Builder::new()
@@ -1163,6 +1166,7 @@ pub fn unknown_before() -> Option<u64> {
 /// **Chat `id` begins in this process**: the app sees it begin, so it is no chat from before what is
 /// unknown now, in this run or a later one.
 pub fn began_here(id: &str) {
+    super::marked::begins(id);
     let mut held = state();
     if let Some(kept) = held.kept.as_mut() {
         kept.begins(id.to_owned());

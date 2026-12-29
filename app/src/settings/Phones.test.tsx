@@ -303,7 +303,7 @@ describe("the chats from before what purlis knows of their secrets", () => {
 
   it("says where there are none", async () => {
     const page = await phonesPage();
-    expect(await within(page).findByText("Phones can be shown every open chat.")).toBeVisible();
+    expect(await within(page).findByText("No open chat is an older one.")).toBeVisible();
   });
 
   it("lets phones be shown the one pressed and no other, and takes it back, in its place", async () => {

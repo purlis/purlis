@@ -500,7 +500,7 @@ const routePort: LiveSetting = {
           ? undefined
           : {
               label: `Reset to ${DEFAULT_PORT}`,
-              disabled: route.port === DEFAULT_PORT,
+              nothing: route.port === DEFAULT_PORT,
               onReset: () => write(DEFAULT_PORT),
             },
     };

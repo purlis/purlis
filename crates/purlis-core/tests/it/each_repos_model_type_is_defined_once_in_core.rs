@@ -48,6 +48,9 @@ const OWNED: &[(&str, &str)] = &[
     ("RemovedEntry", "src/reposmodel.rs"),
     ("RemovedRestore", "src/reposmodel.rs"),
     ("SetAsideNote", "src/reposmodel.rs"),
+    // The confirm list (F2.2). Its rows are left out: other modules have a `Going`.
+    ("ConfirmAction", "src/reposmodel/confirm.rs"),
+    ("ConfirmList", "src/reposmodel/confirm.rs"),
     ("Because", "src/sweep.rs"),
     ("SetAsideWhy", "src/sweep.rs"),
     ("FailWhy", "src/sweep.rs"),
@@ -82,7 +85,7 @@ const HOMONYMS: &[(&str, &str)] = &[
     ("Act", "src/skills/verbs/set.rs"),
     ("Act", "../../app/src-tauri/src/worklinks.rs"),
     ("Act", "../../app/src-tauri/src/asknotify.rs"),
-    ("Act", "../../app/src-tauri/src/stopping.rs"),
+    ("Act", "src/stops.rs"),
     ("Commit", "src/provenance/tests.rs"),
     ("Commit", "src/artifact/discuss.rs"),
     ("Commit", "src/artifact/history.rs"),

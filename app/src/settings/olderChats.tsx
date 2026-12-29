@@ -123,9 +123,7 @@ export const olderChats: LiveSetting = {
             <p className="ui-setting-help ui-text-secondary">Reading the open chats…</p>
           )}
           {chats?.length === 0 && (
-            <p className="ui-setting-help ui-text-secondary">
-              Phones can be shown every open chat.
-            </p>
+            <p className="ui-setting-help ui-text-secondary">No open chat is an older one.</p>
           )}
           {chats !== undefined && chats.length > 0 && (
             <OlderChatsTable chats={chats} onPress={press} />

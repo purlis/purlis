@@ -835,6 +835,21 @@ impl Steps for Telling {
         })
     }
 
+    fn remove(
+        &self,
+        agreed: &purlis_core::sweep::Agreed,
+        limiter: &purlis_core::sweep::sweeper::Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(purlis_core::sweep::Heard) + Sync),
+    ) -> purlis_core::sweep::Swept {
+        self.inner.remove(agreed, limiter, stopped, &|one| {
+            heard(one);
+            if let Some(held) = self.held.upgrade() {
+                held.repos_model_moved();
+            }
+        })
+    }
+
     fn measure(
         &self,
         pending: &purlis_core::sweep::Pending,

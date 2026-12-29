@@ -28,6 +28,10 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
 - **The chat is then as any other:** its screen, history, report, changes and asks. All of it is masked
   by what the masks know now, and by the shape of a credential, as before. The masking check itself is
   as it was.
+- **It shows no marked chat.** One that was handed a value this computer does not mask, or that goes on
+  from one that was, is read on no phone ([the amendment of the same
+  day](2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)). It is not
+  listed, and one pressed before it was marked is shown no more.
 - **It says nothing of what the masks know.** The window never tells the project's home that its masks
   know all such a chat may repeat (ADR 0134 as amended 2026-12-28), pressed or not.
 - **It covers what the chat goes on from**, as the chat may draw that again, and so each chat a
@@ -43,7 +47,7 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
 ## What the phone is told
 
 `open_on_your_computer` has one more field, `from_before`, on a read and on a watched screen: client
-protocol 1.11 and session protocol 1.134. It is left out where it is false. An older phone, home or
+protocol 1.11 and session protocol 1.135. It is left out where it is false. An older phone, home or
 window passes over it, and that phone says what it said before.
 
 - It is said only where there is a press to make. A chat Settings cannot list, as it has no id, is on
