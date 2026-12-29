@@ -34,7 +34,7 @@ function Group() {
         origin={SAYS}
         badge={{ label: "This machine", says: SAYS }}
         modified
-        reset={{ label: "Reset", disabled: false, onReset: () => {} }}
+        reset={{ label: "Reset", nothing: false, onReset: () => {} }}
         control={(ids) => (
           <Choice
             ids={ids}
@@ -206,6 +206,29 @@ describe("a form outside a settings page", () => {
       "ui-setting-help",
     );
     expect(screen.queryByRole("img", { name: /^About / })).toBeNull();
+  });
+});
+
+describe("a Reset beside its control (#10789)", () => {
+  const drawn = (state: { nothing: boolean; writing?: boolean }) =>
+    render(
+      <SettingRow
+        label="Mode"
+        reset={{ label: "Reset", ...state, onReset: () => {} }}
+        control={(ids) => <Field ids={ids} kind="text" value="" onChange={() => {}} />}
+      />,
+    );
+
+  it("is no stop of the keyboard with nothing to reset", () => {
+    drawn({ nothing: true });
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+  });
+
+  it("is off and still a stop while the value is written", () => {
+    drawn({ nothing: false, writing: true });
+    const reset = screen.getByRole("button", { name: "Reset" });
+    expect(reset).toBeEnabled();
+    expect(reset).toHaveAttribute("aria-disabled", "true");
   });
 });
 

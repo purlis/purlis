@@ -372,7 +372,7 @@ export const RefusedInTheFile: Story = {
     await canvas.findByText(/can't be used/);
     await expect(
       canvas.getByRole("button", { name: /Reset to .*Most a profile may send: size/ }),
-    ).not.toHaveAttribute("aria-disabled");
+    ).toBeEnabled();
   },
 };
 
@@ -608,7 +608,7 @@ export const CodeTriesDefault: Story = {
       within(code).getByRole("button", {
         name: "Reset to 3: Most tries of a code send on pool builds",
       }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toBeDisabled();
     await expect(within(code).queryByText("You set this")).toBeNull();
     select.focus();
     await untilFocused(() => select, "the tries' select");

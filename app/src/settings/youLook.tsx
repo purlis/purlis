@@ -93,7 +93,7 @@ export const yourColours: Setting = {
       ),
       reset: {
         label: "Use the theme's",
-        disabled: shown === "",
+        nothing: shown === "",
         onReset: () => setColours({}),
       },
     };

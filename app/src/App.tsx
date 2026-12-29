@@ -1628,6 +1628,12 @@ function App() {
     [leaveSettings],
   );
 
+  /** Shows `plane`'s Saving tab, once its project is in front. */
+  const showSaving = useCallback(
+    (plane: PlaneId) => setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
+    [],
+  );
+
   const windowDoes = useMemo<WindowDoing>(
     () => ({
       // Not a retarget: under Settings, it closes Settings first (spec #9987 T1's stopgap).
@@ -1654,10 +1660,7 @@ function App() {
         ),
       openSettings: (plane: string) => showSettings({ level: "project", plane }),
       // Saving is a tab: under Settings, it closes it first (`leaving.ts`).
-      openSaving: (plane: string) =>
-        leaveSettingsToOpen(plane, () =>
-          setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
-        ),
+      openSaving: (plane: string) => leaveSettingsToOpen(plane, () => showSaving(plane)),
       // A pool's setup runs in Settings › Pools (#10265).
       openPoolSetup: (plane: string) => void goOnSettingUpAPool(plane),
       // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
@@ -1680,6 +1683,7 @@ function App() {
       closeProject,
       leaveSettings,
       leaveSettingsToOpen,
+      showSaving,
       moveProject,
       pinProject,
       retryProject,
@@ -3438,6 +3442,20 @@ function App() {
       });
   }, [windowDoes]);
 
+  /** Asked as Saving opens and not before, so an Update that never left Settings (Keep editing,
+   *  another ask in its place) is not waiting there for the next time Saving opens. */
+  const updateFromBar = useCallback(
+    (plane: PlaneId) =>
+      leaveSettingsToOpen(plane, () => {
+        askUpdate(plane, (update) => {
+          setUpdatingIn(plane);
+          void update.finally(() => setUpdatingIn((now) => (now === plane ? undefined : now)));
+        });
+        showSaving(plane);
+      }),
+    [leaveSettingsToOpen, showSaving],
+  );
+
   const pressHere = useCallback((plane: string, offer: Offer) => {
     if (offer.does.verb === "showChat" || offer.does.verb === "focusChat")
       setShowing({ at: "plane", plane });
@@ -3820,13 +3838,7 @@ function App() {
                     // Under Settings it stays, and opens Saving (spec #9987 story 25).
                     onSave: settings.shows ? () => windowDoes.openSaving(inFront) : saveInFront,
                     // The incoming count's press: the Saving tab opens and runs it (qw348).
-                    onUpdate: () => {
-                      setUpdatingIn(inFront);
-                      void askUpdate(inFront).then(() =>
-                        setUpdatingIn((now) => (now === inFront ? undefined : now)),
-                      );
-                      windowDoes.openSaving(inFront);
-                    },
+                    onUpdate: () => updateFromBar(inFront),
                     // A read-only project's save is refused by the core: off, with why (#826).
                     off: reports[inFront]?.readOnly,
                   }

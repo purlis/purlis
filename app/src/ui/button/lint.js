@@ -24,8 +24,9 @@
  *
  * **What it can't read**, since one file is all a rule sees: props spread on a button
  * (`<Button {...rest}>`), an answer or a part of one that comes from a prop or another file
- * (`...props.main`), a `disabled` handed on under another name (`off={disabled}`), and words that
- * are not written out (`{label}`).
+ * (`...props.main`), a `disabled` handed on under another name (`off={disabled}`), what a later
+ * spread puts in place of an answer's own `isDisabled` (`{ isDisabled: lacks, ...atWork() }`),
+ * and words that are not written out (`{label}`).
  */
 
 import { attributeOf, classStrings } from "../familyLint.js";

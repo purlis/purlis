@@ -130,15 +130,18 @@ describe("the title bar's Update, in the window (#10789)", () => {
     render(<App />);
     const bar = within(screen.getByTestId("title-bar"));
     const update = await bar.findByRole("button", { name: /^Update: bring in 2/ });
-    await userEvent.click(update);
+    // By keyboard: with every box at 0 × 0 here, a click is also a press on a panel's resize handle.
+    act(() => update.focus());
+    await userEvent.keyboard("{Enter}");
 
     await waitFor(() => expect(asked).toBe(1));
     await waitFor(() => expect(update.querySelector(".spinning")).not.toBeNull());
     expect(update).toHaveAttribute("aria-busy", "true");
+    expect(update).toHaveFocus();
     const save = bar.getByRole("button", { name: "Save the project" });
     expect(save).toHaveAttribute("aria-disabled", "true");
     expect(save.querySelector(".spinning")).toBeNull();
-    await userEvent.click(update);
+    await userEvent.keyboard("{Enter}");
     expect(asked).toBe(1);
 
     act(() =>
@@ -147,6 +150,7 @@ describe("the title bar's Update, in the window (#10789)", () => {
     await waitFor(() => expect(update).not.toHaveAttribute("aria-busy"));
     expect(update.querySelector(".spinning")).toBeNull();
     expect(save).not.toHaveAttribute("aria-disabled");
+    expect(update).toHaveFocus();
   });
 });
 

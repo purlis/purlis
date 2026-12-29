@@ -61,33 +61,27 @@ export function askSavingTab(plane: string): void {
  *  in one place. */
 export const UPDATE_ASKED = "charter-update-asked";
 
-/** An Update asked for: what its asker waits on, and what says it has answered. */
-type UpdateAsk = { answered: Promise<void>; answer: () => void };
+/** What an asker is given once its Update runs: the update, which settles as it answers. */
+type Follow = (update: Promise<void>) => void;
 
 /** The projects whose Update was asked and not yet taken: an ask outlives the moment it takes
  *  the Saving tab to open. */
-const updatesAsked = new Map<string, UpdateAsk>();
+const updatesAsked = new Map<string, Follow>();
 
-/** Ask the Saving view of the project `plane` to update it from its remote. Settles once the
- *  update has answered, however it did, so the button that asked can say it works until then. */
-export function askUpdate(plane: string): Promise<void> {
-  let ask = updatesAsked.get(plane);
-  if (ask === undefined) {
-    let answer = () => {};
-    const answered = new Promise<void>((done) => (answer = done));
-    ask = { answered, answer };
-    updatesAsked.set(plane, ask);
-  }
+/** Ask the Saving view of the project `plane` to update it from its remote. `follow` is given the
+ *  update as the view starts it, so the button that asked says it works while one runs, and never
+ *  for an ask no view took. */
+export function askUpdate(plane: string, follow: Follow): void {
+  updatesAsked.set(plane, follow);
   window.dispatchEvent(new CustomEvent<{ plane: string }>(UPDATE_ASKED, { detail: { plane } }));
-  return ask.answered;
 }
 
 /** The Update asked of `plane` and not yet taken, taking it: asked once, run once. What it gives
- *  back is called when the update has answered. */
-export function takeUpdateAsk(plane: string): (() => void) | undefined {
-  const ask = updatesAsked.get(plane);
+ *  back is told of the update it starts. */
+export function takeUpdateAsk(plane: string): Follow | undefined {
+  const follow = updatesAsked.get(plane);
   updatesAsked.delete(plane);
-  return ask?.answer;
+  return follow;
 }
 
 /** Say that a save of some project finished. */

@@ -157,10 +157,8 @@ export function SavingView({
   const asked = useRef<() => void>(() => undefined);
   useEffect(() => {
     asked.current = () => {
-      const answered = takeUpdateAsk(plane);
-      if (answered === undefined) return;
-      if (busy) answered();
-      else void update().finally(answered);
+      const follow = takeUpdateAsk(plane);
+      if (follow !== undefined && !busy) follow(update());
     };
   });
   useEffect(() => {

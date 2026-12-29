@@ -196,16 +196,15 @@ describe("Update from remote in the Saving view", () => {
 
   it("runs an update the title bar asked for, once", async () => {
     const asked = core(standing(), [ended()]);
-    const answered = askUpdate(PLANE);
+    askUpdate(PLANE, vi.fn());
     render(<SavingView plane={PLANE} />);
 
     expect(await screen.findByText(/Updated: brought in/)).toBeTruthy();
     expect(did(asked)).toEqual(["update_project"]);
     expect(takeUpdateAsk(PLANE)).toBeUndefined();
-    await answered;
   });
 
-  it("answers the title bar once a refused update has said why, and one it drops at once", async () => {
+  it("gives the title bar the update it runs, which ends once a refusal is said, and none for one it drops", async () => {
     let refuse: (why: string) => void = () => undefined;
     mockIPC((cmd) => {
       if (cmd === "plane_saving") return standing();
@@ -215,10 +214,13 @@ describe("Update from remote in the Saving view", () => {
     render(<SavingView plane={PLANE} />);
     await screen.findByRole("button", { name: "Update" });
     const answered = vi.fn();
-    act(() => void askUpdate(PLANE).then(answered));
+    act(() => askUpdate(PLANE, (update) => void update.then(answered)));
     await screen.findByRole("button", { name: /^Update/, busy: true });
-    // One asked for while it runs is dropped, and its asker is not left waiting.
-    await act(() => askUpdate(PLANE));
+    // One asked for while it runs is dropped, and its asker is told of no update.
+    const dropped = vi.fn();
+    act(() => askUpdate(PLANE, dropped));
+    expect(dropped).not.toHaveBeenCalled();
+    expect(takeUpdateAsk(PLANE)).toBeUndefined();
     expect(answered).not.toHaveBeenCalled();
     act(() => refuse("no such remote"));
     expect(await screen.findByText(/no such remote/)).toBeTruthy();
