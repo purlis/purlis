@@ -531,6 +531,8 @@ fn a_run_reads_the_yes_only_from_this_machine_s_own_mark() {
     purlis_core::unsteered!();
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().canonicalize().unwrap();
+    // The app state is this user's alone: one others may reach is not read.
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o700)).unwrap();
     let given = |mark: Option<&str>, device: Option<&str>| {
         let at = state.join("sweep-consent.json");
         let _ = std::fs::remove_file(&at);

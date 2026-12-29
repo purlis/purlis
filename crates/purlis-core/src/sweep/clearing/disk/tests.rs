@@ -26,14 +26,14 @@ enum Goes {
 }
 
 /// The disk, and what a pass did with it, in order.
-struct Disk {
+struct Kept {
     room: Room,
     goes: Goes,
     each: Vec<(Candidate, u64)>,
     did: Vec<String>,
 }
 
-impl Disk {
+impl Kept {
     fn of(size: u64, free: u64) -> Self {
         Self {
             room: Room {
@@ -121,7 +121,7 @@ impl Disk {
 fn clearing_goes_reached_base_then_longest_unused_then_largest_and_stops_at_its_threshold() {
     crate::unsteered!();
     let on = |size, free| {
-        Disk::of(size, free)
+        Kept::of(size, free)
             .with("ahead-new", false, 9, 1)
             .with("ahead-old-small", false, 1, 1)
             .with("reached-new", true, 8, 1)
@@ -150,7 +150,7 @@ fn clearing_goes_reached_base_then_longest_unused_then_largest_and_stops_at_its_
 #[test]
 fn before_the_yes_the_floor_clearing_stops_at_twenty_gb() {
     crate::unsteered!();
-    let folders = |mut disk: Disk| {
+    let folders = |mut disk: Kept| {
         for n in 1..=99 {
             disk = disk.with(&format!("{n:02}"), false, n, 1);
         }
@@ -165,24 +165,24 @@ fn before_the_yes_the_floor_clearing_stops_at_twenty_gb() {
         (20, 1, 2, 5),
     ] {
         for goes in [Goes::Free, Goes::Trash] {
-            let mut disk = folders(Disk::of(size, free));
+            let mut disk = folders(Kept::of(size, free));
             disk.goes = goes;
             assert_eq!(disk.pass(false).len(), before, "{size} GB, before the yes");
-            let mut disk = folders(Disk::of(size, free));
+            let mut disk = folders(Kept::of(size, free));
             disk.goes = goes;
             assert_eq!(disk.pass(true).len(), after, "{size} GB, with the yes");
         }
     }
     // Past the floor nothing begins before the yes, though the stop is further on.
-    assert_eq!(folders(Disk::of(1_000, 16)).pass(false), [""; 0]);
-    assert_eq!(folders(Disk::of(20, 2)).pass(false), [""; 0]);
+    assert_eq!(folders(Kept::of(1_000, 16)).pass(false), [""; 0]);
+    assert_eq!(folders(Kept::of(20, 2)).pass(false), [""; 0]);
 }
 
 /// **R-613**: a batch is one folder, and free space is read after each.
 #[test]
 fn a_clearing_batch_is_one_folder_and_free_space_is_re_read_after_each() {
     crate::unsteered!();
-    let mut disk = Disk::of(1_000, 14)
+    let mut disk = Kept::of(1_000, 14)
         .with("a", false, 1, 3)
         .with("b", false, 2, 3)
         .with("c", false, 3, 3);
@@ -198,7 +198,7 @@ fn a_clearing_batch_is_one_folder_and_free_space_is_re_read_after_each() {
 fn a_reached_base_folder_goes_at_any_free_space_after_the_yes_and_only_at_the_floor_before_it() {
     crate::unsteered!();
     let at = |size, free, yes| {
-        Disk::of(size, free)
+        Kept::of(size, free)
             .with("reached", true, 1, 1)
             .with("ahead", false, 1, 1)
             .pass(yes)
@@ -216,7 +216,7 @@ fn a_reached_base_folder_goes_at_any_free_space_after_the_yes_and_only_at_the_fl
 #[test]
 fn a_folder_ahead_of_its_base_goes_under_pressure_after_the_yes_or_at_the_floor() {
     crate::unsteered!();
-    let at = |size, free, yes| Disk::of(size, free).with("ahead", false, 1, 1).pass(yes);
+    let at = |size, free, yes| Kept::of(size, free).with("ahead", false, 1, 1).pass(yes);
     assert_eq!(at(1_000, 40, true), ["ahead!"]);
     assert_eq!(at(1_000, 40, false), [""; 0]);
     assert_eq!(at(1_000, 14, false), ["ahead!"]);
@@ -224,7 +224,7 @@ fn a_folder_ahead_of_its_base_goes_under_pressure_after_the_yes_or_at_the_floor(
     assert_eq!(at(100, 24, true), ["ahead!"]);
     assert_eq!(at(100, 25, true), [""; 0]);
     // Pressure that was on lasts to its end, 105 GB, as the notice does.
-    let mut lasting = Disk::of(1_000, 102).with("ahead", false, 1, 1);
+    let mut lasting = Kept::of(1_000, 102).with("ahead", false, 1, 1);
     lasting
         .passed(true, &Pressure::On { threshold: 1e11 })
         .unwrap();
@@ -247,7 +247,7 @@ fn a_disk_that_cannot_be_read_clears_nothing_more() {
                 })
             },
         ] {
-            let disk = Disk::of(1_000, 1)
+            let disk = Kept::of(1_000, 1)
                 .with("a", true, 1, 1)
                 .with("b", true, 2, 1);
             let (mut reads, mut cleared) = (0, 0);
