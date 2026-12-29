@@ -3303,7 +3303,7 @@ fn the_home_is_told_as_a_task_is_stopped_and_as_one_is_cancelled() {
         let here = Arc::new(Mutex::new(None));
         held.hooks().home().tell_through(Arc::new({
             let here = Arc::clone(&here);
-            move |telling: purlis_core::decider::Telling| {
+            move |telling: purlis_core::decider::Telling, _| {
                 if let Some(one) = telling.chats.iter().find(|one| one.chat == task) {
                     *here.lock().unwrap() = Some(one.settles_here);
                 }
