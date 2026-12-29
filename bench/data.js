@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798500315696,
+  "lastUpdate": 1798503832018,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -91098,6 +91098,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2524245,
             "unit": "ms",
             "extra": "median of 5 runs: 99.708, 101.082, 101.252, 102.170, 102.277 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "713f044878339ec03a524ad3d4663610dcfc95a4",
+          "message": "B-07: a waiting task outlives its asking chat, and at most 16 of a lineage wait (#10649) (#10879)\n\n* Tests: what becomes of a waiting task as the chats above it end (#10649)\n\nThe tests, with what they call declared and deciding nothing, so that CI shows them red.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQ066CHV9B7CACWE8P1TCE\nPurlis-Persona: steward\n\n* A waiting task outlives its asking chat while one above may wake it, and at most 16 of a lineage wait (#10649)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYB5J7F6JZW7RWTBPBAZ7TQ\nPurlis-Persona: steward\n\n* B-07 review round: a closed waiting task moves its last report, reads its wait under the lock, and names only the chat one step up (#10649)\n\n- The close of a waiting task moves its last report out of the earlier ones, as a request's end does. The activity shows two equal reports in a row again.\n- A close reads whether the task waits on its request under the lock it is decided under, so the asking chat is told of the close or of the request's end, never both.\n- Who can still merge is asked of the merge rule's own one-step link.\n- A look at waiting tasks leaves one that is being stopped or cancelled to its stop, and looks again after it.\n- A waiting task with no dispatch record that outlives its asking chat is logged.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYQ7A7Q54N5A9AW5BMVCT62\nPurlis-Persona: steward\n\n* B-07 second review round: a look at waiting tasks ends them under one hold, and an unwatched end tells nobody twice (#10649)\n\n- A look reads the records, then decides and ends everything under one hold of the lock a stop is pressed under. A task in a stop or a cancel, and those that would end with it, are left for the look after it, so one chat's end leaves one Update.\n- A cancel's end looks again too, so a task held back beside it does not wait for ever.\n- A waiting task whose program ended with no window there is no longer marked failed and owed: it had reported. One whose chat is gone ends with the last report it sent.\n- The log line for a waiting task with no dispatch record is written once for each task.\n- The race test's gate is at a stop's end too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYQ7A7Q54N5A9AW5BMVCT62\nPurlis-Persona: steward\n\n* Test: a second note of one close is seen once the first was read (#10649)\n\nOne note is kept for each task, so the race test at a stop's end passed with its fix undone. The asking chat's turn now reads the first note before the stop goes on, and the test fails without the fix.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYQ7A7Q54N5A9AW5BMVCT62\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T23:31:45Z",
+          "tree_id": "505f51c5db7842c82c0a29491ac083df8fe94f34",
+          "url": "https://github.com/purlis/purlis/commit/713f044878339ec03a524ad3d4663610dcfc95a4"
+        },
+        "date": 1798503813163,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5495695,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.532, 0.533, 0.550, 0.554, 0.555 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.551734,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.341, 16.434, 16.552, 16.594, 16.610 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2608395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.836, 102.066, 102.261, 103.308, 103.771 ms"
           }
         ]
       }
