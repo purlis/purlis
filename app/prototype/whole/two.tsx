@@ -45,7 +45,8 @@ export const handSays = () => {
   const s = get();
   const here = asksOf(s, "project");
   if (here.length === 0) return "Nothing needs you, open Asks";
-  return `${here.length} need you, open Asks. ${waitingIn(s).map(([ws, n]) => `${ws} ${n}`).join(", ")}${here.some((one) => one.kind === "save") ? ", and the project could not be saved" : ""}`;
+  // Its name begins with what it shows, so that a person who speaks to the window can say what they see.
+  return `${here.length > 9 ? "9+: " : ""}${here.length} need you, open Asks. ${waitingIn(s).map(([ws, n]) => `${ws} ${n}`).join(", ")}${here.some((one) => one.kind === "save") ? ", and the project could not be saved" : ""}`;
 };
 
 /** The bell of the pane in front, there only while it holds something. */

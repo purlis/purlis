@@ -1,5 +1,6 @@
 // PROTOTYPE (#10913), throwaway: never merged.
 import type { ReactNode } from "react";
+import { Working } from "./Working";
 
 /** A chat's nine states: the app's eight, and Hibernated, which has none of its own yet. */
 export const STATES = [
@@ -27,7 +28,8 @@ const DRAWN: Record<State, ReactNode> = {
   stuck: (
     <>
       <circle cx="6.5" cy="6.5" r="6" fill="currentColor" />
-      <path className="cut" d="M4.9 5.2a1.65 1.65 0 1 1 2.5 1.4c-.6.35-.9.7-.9 1.2M6.5 9.6v.05" fill="none" strokeWidth="1.4" strokeLinecap="round" />
+      <path className="cut was-asked" d="M4.9 5.2a1.65 1.65 0 1 1 2.5 1.4c-.6.35-.9.7-.9 1.2M6.5 9.6v.05" fill="none" strokeWidth="1.4" strokeLinecap="round" />
+      <path className="cut now-said" d="M6.5 3.3v3.7M6.5 9.6v.05" fill="none" strokeWidth="1.7" strokeLinecap="round" />
     </>
   ),
   failed: (
@@ -50,6 +52,7 @@ export function Shape({ state, alone = false }: { state: State; alone?: boolean 
   return (
     <span className="calm-shape" data-state={state} data-alone={alone || undefined} aria-hidden="true">
       <svg viewBox={loud(state) ? "0 0 13 13" : "0 0 11 11"}>{DRAWN[state]}</svg>
+      {state === "working" && <Working />}
     </span>
   );
 }

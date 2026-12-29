@@ -8,7 +8,7 @@ export const CHOICES = {
   says: { says: "Pane head says", options: { name: "name", doing: "name and what it does", tab: "nothing the tab says" } },
   buttons: { says: "Pane buttons", options: { front: "front pane, others on hover", always: "always, every pane", hover: "on hover only", bar: "one set, beside the tabs", head: "in the front pane's head, others on hover" } },
   accent: { says: "Accent", options: { lavender: "lavender", workspace: "the workspace's colour" } },
-  work: { says: "Working chats", options: { quiet: "a quiet grey block", none: "no block, only the lit mark", lit: "a white block", colour: "a blue block" } },
+  work: { says: "Working", options: { ring: "A an open ring that turns", light: "B a light round the square", line: "C a line under the square", quiet: "a quiet grey block", none: "no block, only the lit mark", lit: "a white block", colour: "a blue block" } },
   marks: { says: "State shapes", options: { out: "beside whole letters", in: "over the letters" } },
   pick: { says: "Selected", options: { c: "C the pane's own piece", a: "A hugs the item", b: "B name and ring", was: "as D was" } },
   pitch: { says: "Row space", options: { "34": "34 px", "36": "36 px", "30": "30 px, as D was" } },
@@ -28,7 +28,7 @@ export type V = "m" | "a" | "b" | "c" | "d";
 export const VERSIONS: Record<V, { name: string; choices: Choices }> = {
   // The maintainer's own mix, put together on the bar, on the second round's behaviour.
   m: { name: "The mix", choices: {
-    frame: "shared", rail: "joined", head: "line", column: "two", says: "doing", buttons: "head", accent: "workspace", work: "quiet", marks: "out", count: "nine",
+    frame: "shared", rail: "joined", head: "line", column: "two", says: "doing", buttons: "head", accent: "workspace", work: "ring", marks: "out", count: "nine",
     pick: "c", pitch: "36", icons: "16", tight: "no", card: "ask", low: "ends", signs: "one", acts: "two",
   } },
   d: { name: "Round two", choices: { ...was, card: "hover", acts: "two", accent: "lavender", work: "none", marks: "out", count: "true", frame: "lifted", rail: "joined", head: "line", column: "one", says: "tab", buttons: "head" } },
