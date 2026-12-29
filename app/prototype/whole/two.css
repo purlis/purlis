@@ -1,0 +1,144 @@
+/* PROTOTYPE (#10905), throwaway: never merged. What the second round draws, over `whole.css`. */
+
+/* ---- The ground --------------------------------------------------------------------------------
+   The nearer, the lighter, in light as in dark. The theme has it the other way round in light, so
+   there the desk takes a darker step, and what stands over the work takes the lightest. */
+html[data-ground="lifted"] { --front: var(--terminal-background); --ground-back: var(--surface-deep); --edge: var(--border-subtle); --edge-front: var(--border-strong); --edge-wide: 1px; }
+html[data-ground="lifted"][data-calm="light"] { --front: var(--window-background); --ground-back: var(--surface-raised); --surface-overlay: var(--window-background) !important; --elevation-overlay: 0 0 0 1px var(--border-subtle), 0 8px 24px #2523291f !important; }
+html[data-ground="lifted"][data-contrast="more"] { --edge: var(--border-strong); --edge-front: var(--text-secondary); --edge-wide: 2px; }
+html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevation-overlay: 0 0 0 1px var(--border-strong), 0 8px 24px #2523291f !important; }
+.w-window:is([data-frame="lifted"], [data-frame="shared"]) .w-title { background: transparent; }
+.w-window:is([data-frame="lifted"], [data-frame="shared"]) { --desk: var(--ground-back); --side: transparent; --card: var(--surface-raised); --work: transparent; }
+[data-calm="light"] .w-window:is([data-frame="lifted"], [data-frame="shared"]) { --card: var(--window-background); }
+.w-window:is([data-frame="lifted"], [data-frame="shared"]) .w-pane[data-front] { background: var(--front); }
+.w-window[data-frame="lifted"] .w-pane::before { content: ""; position: absolute; z-index: 1; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge); pointer-events: none; }
+.w-window[data-frame="lifted"] .w-pane[data-front]::before { box-shadow: inset 0 0 0 var(--edge-wide) var(--edge-front); }
+/* One frame: a single line round the work, and one where two panes touch. */
+.w-window[data-frame="shared"] .w-panes { position: relative; overflow: hidden; border-radius: var(--round); }
+.w-window[data-frame="shared"] .w-panes::after { content: ""; position: absolute; z-index: 1; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--edge); pointer-events: none; }
+.w-window[data-frame="shared"] .w-pane { border-radius: 0; }
+.w-window[data-frame="shared"] .w-handle[data-at="panes"] { background: var(--edge); }
+.w-window[data-frame="shared"] .w-handle[data-at="panes"][data-dir="row"] { inline-size: 1px; }
+.w-window[data-frame="shared"] .w-handle[data-at="panes"][data-dir="column"] { block-size: 1px; }
+.w-window[data-frame="shared"] .w-handle[data-at="panes"][data-dir="row"]::before { content: ""; position: absolute; inset: 0 -4px; }
+.w-window[data-frame="shared"] .w-handle[data-at="panes"][data-dir="column"]::before { content: ""; position: absolute; inset: -4px 0; }
+.w-window[data-frame="shared"] .w-handle[data-at="panes"]::after { inset-inline: -1px; }
+
+/* ---- The pane's head -------------------------------------------------------------------------- */
+.w-window[data-buttons="head"] .w-pane-head { position: relative; }
+.w-window[data-buttons="head"] .w-pane:not([data-front]) .w-pane-words { flex: 1 1 0; }
+.w-window[data-buttons="head"] .w-pane-name { inline-size: fit-content; max-inline-size: 100%; }
+.w-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); padding-inline-start: 4px; }
+.w-window .w-pane-buttons .w-stop { stroke-width: 0; opacity: 0.85; }
+/* Stop is one thing, the layout another. */
+.w-window[data-buttons="head"] .w-pane-buttons > [aria-label="Stop"] { margin-inline-end: 8px; }
+/* The others' lie over the end of the name, which fades under them. Nothing moves. */
+.w-window[data-buttons="head"] .w-pane:not([data-front]) .w-pane-buttons { position: absolute; inset-inline-end: 4px; opacity: 0; transition: opacity 100ms ease-out; }
+.w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-buttons { opacity: 1; }
+.w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-words { mask-image: linear-gradient(to left, transparent 152px, #000 172px); }
+@container (width < 340px) { .w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-words { mask-image: linear-gradient(to left, transparent 96px, #000 116px); } }
+.w-window[data-buttons="head"][data-says="tab"] .w-pane[data-single] { --round-it: 60px; }
+.w-window[data-buttons="head"][data-says="tab"] .w-pane[data-single] > .w-peek { inset-block-start: 40px; }
+.w-window .w-pane > .w-held { inset: 40px auto auto 12px; padding: 8px 4px 8px 12px; align-items: flex-start; }
+.w-held > div { flex: 1 1 0; min-inline-size: 0; padding-block: 2px; line-height: 18px; }
+
+/* ---- Marks ------------------------------------------------------------------------------------- */
+.w-window { --calm-working: var(--calm-grey); }
+.w-window[data-work="lit"] { --calm-working: var(--text-primary); }
+.w-window[data-work="colour"] { --calm-working: var(--state-running); }
+.w-window[data-work="none"] .calm-shape[data-state="working"] { display: none; }
+.w-window[data-work="none"] .calm-mark[data-state="working"] .calm-who { mask-image: none; }
+
+/* ---- Tabs, the narrow window, the foot --------------------------------------------------------- */
+.w-pin { position: absolute; inset-inline-end: 8px; display: grid; color: var(--text-quiet); pointer-events: none; }
+.w-pin > svg { inline-size: 12px; block-size: 12px; stroke-width: 1.5; }
+.w-folds { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; gap: 4px; }
+.w-folds[data-as="bar"] { flex-direction: column; }
+.w-fold { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; inline-size: 36px; padding-block: 2px; }
+.w-fold[data-as="bar"] { flex-direction: row; inline-size: auto; block-size: 32px; padding: 0 4px; }
+.w-fold-one { display: flex; align-items: center; justify-content: center; gap: 4px; inline-size: 32px; block-size: 32px; border-radius: var(--radius-control); min-inline-size: 0; }
+.w-fold[data-as="bar"] > .w-fold-one { inline-size: auto; flex: 0 1 auto; padding-inline: 6px 10px !important; color: var(--text-muted) !important; }
+.w-fold-one > span:last-child:not(.calm-mark) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-fold-one:hover { background: var(--step-1) !important; }
+.w-fold-one:active { background: var(--step-3) !important; }
+.w-window[data-narrow] .w-head { padding-inline: 12px 4px; }
+.w-window[data-narrow] .w-side[data-side="right"] .w-head { padding-inline-start: 16px; }
+.w-window[data-narrow] .w-scopes { gap: 0; }
+.w-window[data-narrow] .w-scopes > .w-pick { padding-inline: 6px !important; }
+.w-window[data-narrow] .w-ask { padding: 8px; }
+.w-window[data-narrow] .w-title { padding-inline-end: 8px; }
+.w-window[data-two] .w-status { gap: 8px; }
+.w-window[data-two] .w-status > button { display: flex; align-items: center; gap: 6px; margin: 0; }
+.w-window[data-two] .w-status > button:last-child { margin-inline-end: -8px; }
+/* Stop everything: at the far end of the window from the hand. Stopped, it is the one filled thing
+   down there, in the words' own colour: red is kept for what needs you. */
+.w-window[data-two] .w-status > .w-stop-all { margin-inline: -8px 4px; color: var(--text-secondary) !important; }
+.w-stop-all > svg { inline-size: 14px; block-size: 14px; stroke-width: 1.5; }
+.w-window[data-two] .w-status > .w-stop-all:hover { background: var(--step-2) !important; color: var(--text-primary) !important; }
+.w-window[data-two] .w-status > .w-stop-all:active { background: var(--step-3) !important; }
+.w-window[data-two] .w-status > .w-stop-all[data-stopped] { margin-inline: -8px 8px; padding-inline: 10px !important; background: var(--text-primary) !important; color: var(--window-background) !important; font-weight: 600 !important; }
+.w-window[data-two] .w-status > .w-stop-all[data-stopped]:is(:hover, :active) { background: var(--text-secondary) !important; color: var(--window-background) !important; }
+.w-stopped { color: var(--text-primary); }
+.w-stopped:empty { display: none; }
+.w-status > .w-doctor { color: var(--text-secondary); }
+.w-doctor > svg { inline-size: 14px; block-size: 14px; stroke-width: 1.5; }
+
+/* ---- The hand's list, the card, the bridges ----------------------------------------------------- */
+.w-hand-tip { display: grid; gap: 2px; min-inline-size: 180px; padding-block: 2px; }
+.w-hand-tip > span { display: flex; justify-content: space-between; gap: 24px; }
+.w-hand-tip > span > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-hand-tip > span > span:last-child { font-variant-numeric: tabular-nums; }
+.w-hand-tip > .w-hand-rest { color: var(--text-muted); }
+[data-scope="tooltip"][data-part="root"][data-bridge] { pointer-events: auto; }
+[data-scope="tooltip"][data-bridge]::before, .w-card::before { content: ""; position: absolute; inset-inline-start: var(--bridge-x, 0); inset-block-start: var(--bridge-y, 0); inline-size: var(--bridge-w, 0); block-size: var(--bridge-h, 0); }
+.w-card { position: fixed; z-index: 15; inset: 0 auto auto 0; box-sizing: border-box; inline-size: 272px; padding: 12px; border-radius: var(--radius-lg); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); color: var(--text-primary); font: 13px/18px var(--font-ui); animation: w-fade 100ms ease-out; }
+.w-card-top { display: flex; gap: 8px; }
+.w-card-top b { display: block; font-weight: 600; text-wrap: pretty; }
+.w-card-top span:not([class]) { color: var(--text-muted); font-size: 12px; }
+.w-card dl { display: grid; gap: 2px; margin: 8px 0 0; font-size: 12px; }
+.w-card dl > div { display: flex; gap: 8px; }
+.w-card dt { flex: none; inline-size: 64px; color: var(--text-muted); }
+.w-card dd { margin: 0; min-inline-size: 0; color: var(--text-secondary); text-wrap: pretty; }
+@keyframes w-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .w-card { animation: none; } }
+@media (forced-colors: active) { .w-pane, .w-card { border: 1px solid CanvasText; } }
+
+/* The tab in front has its pane's ground: the two are one thing. */
+.w-window:is([data-frame="lifted"], [data-frame="shared"]) .w-tab[data-on] { background: var(--front); box-shadow: inset 0 0 0 1px var(--edge); }
+.w-unsaved { display: flex; align-items: center; gap: 6px; }
+.w-window[data-two] .w-answers [data-variant="grants"] [data-part="icon"] { display: none; }
+/* ---- The last mending ---------------------------------------------------------------------------
+   Red is for the hand, and for a hand, "?" or ✕ on a chat's own mark. */
+.w-window[data-two] .w-icon[data-wrong] { color: var(--text-muted); }
+.w-window[data-two] .w-project-tile > b { background: color-mix(in srgb, var(--text-primary) 18%, var(--window-background)); color: var(--text-primary); }
+/* Finished is over: its shapes say how each ended, and nothing in it calls. */
+.w-window[data-two] [data-row^="finished/"] .calm-shape { color: var(--calm-grey) !important; }
+.w-window[data-two] [data-row^="finished/"] .calm-who { background: transparent !important; border-color: color-mix(in srgb, var(--accent-base) 62%, transparent) !important; color: var(--accent-base) !important; }
+/* The choices of the search stand over the list as a line, never on it. */
+.w-window .w-narrowed { display: flex; flex-wrap: wrap; gap: 4px; }
+.w-window .w-narrowed > .w-pick { background: var(--step-1) !important; }
+.w-window .w-narrowed > .w-pick:hover { background: var(--step-2) !important; }
+.w-window .w-narrowed > .w-pick:active { background: var(--step-3) !important; }
+/* What an answer did, at the foot of Asks. */
+.w-answered { flex: none; }
+.w-answered > div { margin: 0 8px 8px; padding: 6px 12px; border-radius: var(--radius-control); background: var(--step-1); line-height: 18px; animation: w-fade 100ms ease-out; }
+.w-answered b { display: block; font-weight: 600; }
+.w-answered span { display: block; color: var(--text-secondary); font-size: 12px; text-wrap: pretty; }
+/* A split with no room, and the way that has it. */
+.w-window .w-pane > .w-refused { inset-block-start: 40px; flex-wrap: wrap; justify-content: flex-end; padding: 8px 4px 8px 12px; outline: none; }
+.w-refused > p { flex: 1 1 60%; line-height: 18px; }
+.w-pane-buttons > [data-no-room] { color: var(--text-quiet) !important; }
+.w-pane-buttons > [data-no-room] svg { opacity: 0.55; }
+/* A split tab's picture. */
+.w-tab > button > .w-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-tab [data-scope="tabs"][data-part="picture"] { flex: none; inline-size: 14px; block-size: 14px; margin-inline-start: 4px; color: var(--text-quiet); }
+/* No sandbox: a full shield with a "!" cut out. */
+.w-window[data-two] .w-view[data-view="chats"] .calm-fact { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill-rule='evenodd' d='M21.5 13c0 5.6-3.9 8.6-8.7 10.3a2 2 0 0 1-1.6 0C6.4 21.6 2.5 18.6 2.5 13V5.500a2 2 0 0 1 2-2c2 0 4.300-1.200 6.100-2.700a2.200 2.200 0 0 1 2.800 0c1.800 1.500 4.100 2.700 6.100 2.700a2 2 0 0 1 2 2zM10.500 6.200v7.600h3V6.200zM10.500 16v3h3v-3z'/%3E%3C/svg%3E"); }
+.w-open > .w-no-sandbox { inline-size: 14px; block-size: 14px; stroke-width: 0; }
+/* 1024: half the step in, so the name keeps the rest. The line runs down nearer the mark's side. */
+.w-window[data-narrow] .w-view[data-view="chats"] { --row-in: 8px; }
+.w-window[data-narrow] .w-view[data-view="chats"] [data-scope="tree"][data-part="root"]::before { --at: 3.5px; }
+.w-window[data-narrow] .w-view[data-view="chats"] [data-scope="tree"][data-part="root"][data-turn]::after { inset-inline-start: calc(var(--row-pad) + 3.5px + (var(--drawn) - 1) * var(--row-in)); inline-size: 4.5px; }
+
+/* Only the pane in front needs the space: elsewhere the buttons lie over the head. */
+.w-window[data-buttons="head"] .w-pane:not([data-front]) .w-space { display: none; }

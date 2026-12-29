@@ -1,0 +1,193 @@
+// PROTOTYPE (#10913), throwaway: never merged. The few parts #10900 adds to the app's families.
+// Buttons, fields, selects, switches and menus have no part here: use the app's own from `src/ui`
+// under `[data-calm]`, and `calm.css` draws them.
+import { useMemo, type CSSProperties, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
+import { IconButton } from "../../src/ui/button/Button";
+import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
+import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
+import { Tree, TreeRow, type Key } from "../../src/ui/tree/Tree";
+import { initialsOf } from "../../src/PersonaMark";
+import { tintVariables, type Theme } from "../../src/theme/theme";
+import { isQuiet, SAID, Shape, type State } from "./Shape";
+import { lineStyle, linesOf } from "./lines";
+
+/** Colours a persona gets by itself: never red or orange, which mean something. */
+// Not pink: the engine holds an accent apart from danger, and in dark that leaves pink grey.
+const OWN = ["purple", "blue", "teal", "green"];
+const colourOf = (who: string) => OWN[[...who].reduce((sum, one) => sum + one.charCodeAt(0), 0) % OWN.length];
+
+/** A persona's mark, lit or outlined, with its chat's state in the cut corner. */
+export function Mark({ who, state, theme, colour }: { who: string; state?: State; theme: Theme; colour?: string }) {
+  return (
+    <span className="calm-mark" data-state={state}>
+      <span
+        className="calm-who"
+        data-initials={initialsOf(who)}
+        style={tintVariables(theme, colour ?? colourOf(who), ["accent.base"]) as CSSProperties}
+        aria-hidden="true"
+      />
+      {state !== undefined && <Shape state={state} />}
+    </span>
+  );
+}
+
+/** One row of a tree, as data. */
+export type Node = {
+  id: string;
+  name: string;
+  who?: string;
+  state?: State;
+  /** There is something you have not looked at. */
+  news?: boolean;
+  /** One fact, as plain words. */
+  fact?: string;
+  /** Stands in the mark's place: a file's icon. */
+  icon?: ReactNode;
+  /** The icon while its rows are shown. */
+  iconOpen?: ReactNode;
+  under?: Node[];
+  /** All under it is over: nothing in it waits for you. */
+  over?: boolean;
+};
+
+export type CalmTreeProps = {
+  label: string;
+  nodes: readonly Node[];
+  theme: Theme;
+  open: ReadonlySet<string>;
+  onFold: (open: Set<string>) => void;
+  chosen?: string;
+  /** A press on the row, or Enter. It never folds. */
+  onOpen: (id: string) => void;
+  /** The state in the mark's corner (the rule), or at the row's end. */
+  stateAt?: "mark" | "end";
+  chevron?: "hover" | "always";
+  /** Files: the chevron in front, 24 high, straight lines. */
+  files?: boolean;
+  /** ⋯'s rows; none draws no ⋯. */
+  acts?: readonly string[];
+  onAct?: (act: string, id: string) => void;
+  /** Other rows in ⋯ for one row, such as a group's; `undefined` leaves it `acts`. */
+  actsFor?: (id: string) => readonly string[] | undefined;
+  /** Only the rows in sight are drawn. The tree then needs a height of its own. */
+  inPart?: boolean;
+  /** A folded row with something that waits says a hand and how many wait, never all it holds. */
+  hand?: boolean;
+  className?: string;
+};
+
+const count = (node: Node): number => (node.under ?? []).reduce((sum, one) => sum + 1 + count(one), 0);
+/** The loudest state under a folded row, where it needs you: it must not hide. */
+const LOUD: readonly State[] = ["needs", "stuck", "failed"];
+function loudest(node: Node): State | undefined {
+  const all: State[] = [];
+  const walk = (one: Node) => (one.under ?? []).forEach((below) => (below.state && all.push(below.state), walk(below)));
+  walk(node);
+  return LOUD.find((one) => all.includes(one));
+}
+
+const LOUDEST = (state: State | undefined) => state !== undefined && LOUD.includes(state);
+/** How many under it wait for you. */
+const waits = (node: Node): number => node.over ? 0 : (node.under ?? []).reduce((sum, one) => sum + Number(LOUDEST(one.state)) + waits(one), 0);
+
+/** The rows of a tree on the app's own `Tree`, so its keys are the window's. */
+export function CalmTree({
+  label, nodes, theme, open, onFold, chosen, onOpen, stateAt = "mark", chevron = "hover",
+  files = false, acts, onAct, actsFor, inPart = false, hand = false, className,
+}: CalmTreeProps) {
+  const lines = useMemo(() => {
+    const ids: string[] = [];
+    const levels: number[] = [];
+    const walk = (list: readonly Node[], level: number) => {
+      for (const one of list) {
+        ids.push(one.id);
+        levels.push(level);
+        if (one.under?.length && open.has(one.id)) walk(one.under, level + 1);
+      }
+    };
+    walk(nodes, 0);
+    const drawn = linesOf(levels);
+    return new Map(ids.map((id, at) => [id, drawn[at]]));
+  }, [nodes, open]);
+
+  const row = (node: Node): ReactNode => {
+    const line = lines.get(node.id);
+    const parent = (node.under?.length ?? 0) > 0;
+    const folded = parent && !open.has(node.id);
+    const waiting = hand && folded ? waits(node) : 0;
+    const below = hand ? (waiting > 0 ? "needs" as const : undefined) : folded && !files ? loudest(node) : undefined;
+    const said = [node.who, node.state && SAID[node.state], node.news && "new", below && (hand ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${SAID[below]} below`), node.fact].filter(Boolean).join(", ");
+    return (
+      <TreeRow
+        key={node.id}
+        id={node.id}
+        textValue={node.name}
+        description={said}
+        current={chosen === node.id}
+        onAction={() => onOpen(node.id)}
+        style={line && lineStyle(line)}
+        data-row={node.id}
+        data-turn={line && line.drawn > 0 ? "" : undefined}
+        data-quiet={(isQuiet(node.state) && !node.news) || undefined}
+        data-news={node.news || undefined}
+        data-below={below}
+        data-waits={hand ? waiting + Number(LOUDEST(node.state)) : undefined}
+        data-state-end={(stateAt === "end" && node.state !== undefined) || undefined}
+        content={
+          <>
+            {(node.who !== undefined || node.icon !== undefined) && (
+              <RowLead>
+                {node.who === undefined ? ((parent && !folded && node.iconOpen) || node.icon) : (
+                  <Mark who={node.who} state={stateAt === "mark" ? node.state : undefined} theme={theme} />
+                )}
+              </RowLead>
+            )}
+            <RowLabel>{node.name}</RowLabel>
+            {/* No column where there is nothing to say: the name takes it. */}
+            {((folded && !files) || node.fact !== undefined || (stateAt === "end" && node.state !== undefined)) && (
+            <RowTrail>
+              {folded && !files ? (
+                <>
+                  {below && <Shape state={below} alone />}
+                  <span>{waiting || count(node)}</span>
+                </>
+              ) : (
+                node.fact !== undefined && <span className="calm-fact">{node.fact}</span>
+              )}
+              {stateAt === "end" && node.state !== undefined && <Shape state={node.state} alone />}
+            </RowTrail>
+            )}
+            {acts !== undefined && (
+              <span className="calm-more">
+                <MenuTrigger>
+                  <IconButton size="sm" variant="ghost" excludeFromTabOrder aria-label={`More for ${node.name}`} icon={<Ellipsis aria-hidden="true" />} />
+                  <Menu aria-label={`More for ${node.name}`} onAction={(key) => onAct?.(String(key), node.id)}>
+                    {(actsFor?.(node.id) ?? acts).map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
+                  </Menu>
+                </MenuTrigger>
+              </span>
+            )}
+          </>
+        }
+      >
+        {node.under?.map(row)}
+      </TreeRow>
+    );
+  };
+
+  return (
+    <div data-calm-own="" data-files={files ? "" : undefined} data-chevron={chevron} style={{ display: "contents" }}>
+      <Tree
+        aria-label={label}
+        twist={files ? "lead" : "trail"}
+        className={className}
+        drawnInPart={inPart}
+        expandedKeys={open}
+        onExpandedChange={(keys: Set<Key>) => onFold(new Set([...keys].map(String)))}
+      >
+        {nodes.map(row)}
+      </Tree>
+    </div>
+  );
+}
