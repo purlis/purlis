@@ -746,7 +746,7 @@ fn settled_tree(
         if !resolving.by_hand.contains(path) && markers_in(&text) {
             return Err(Settled::Refused(said_markers(path, "is staged with")));
         }
-        holds_no_secret(root, resolving, path, &text, say)?;
+        holds_no_secret(root, resolving, path, &text, false, say)?;
     }
     // Only the files in conflict change: everything else is as the folder was cut.
     let changed = ondisk::listed(
