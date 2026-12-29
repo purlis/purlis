@@ -85,6 +85,7 @@ import { FIRST_PAGE, keepInView, pageHistory } from "./historyPages";
 const RESET = new TextEncoder().encode("\x1bc");
 
 import {
+  chatLeft,
   chatShown,
   keepTerminal,
   keptKey,
@@ -100,10 +101,11 @@ import {
  * has and then its output, so a pane can come and go without the session noticing — the core
  * has held its terminal all along.
  *
- * **The last three chats shown keep their terminal when the pane leaves them**
- * (`keptTerminals.ts`, #4735): off the window, with their view open, taking what the program
- * writes. Switching back to one puts that terminal in the pane as it is, so nothing is started
- * and nothing is sent again. A chat further back is let go of, and showing it starts a terminal.
+ * **The last chats shown keep their terminal when the pane leaves them** (`keptTerminals.ts`,
+ * #4735): every pane of the tab just left, and older chats while they come to three at most, off the
+ * window, with their view open, taking what the program writes. Switching back to one puts that
+ * terminal in the pane as it is, so nothing is started and nothing is sent again. A chat further
+ * back is let go of, and showing it starts a terminal.
  *
  * **A pane of a project that is not in front stays drawn** (`projectShown.tsx`): its terminal
  * and its view stay open and go on taking what the program writes, so the project comes back
@@ -311,9 +313,13 @@ export function SessionPane({
   }, [focused, shown]);
 
   // **A chat on screen is one of the last shown** (`keptTerminals.ts`), and is marked so before
-  // its pane takes its terminal below: a chat drawn in a project off the window is not shown.
+  // its pane takes its terminal below, and marked as having left before its pane offers it: a
+  // chat drawn in a project off the window is not shown.
   useEffect(() => {
-    if (shown) chatShown(keptKey(plane, session));
+    if (!shown) return;
+    const key = keptKey(plane, session);
+    chatShown(key);
+    return () => chatLeft(key);
   }, [plane, session, shown]);
 
   useEffect(() => {

@@ -169,7 +169,8 @@ pub struct PlaneSaving {
     #[specta(optional)]
     pub to_resolve: Option<String>,
     /// What git is stopped part-way in, by kind: `merge`, `rebase`, `am`, `cherry-pick`,
-    /// `revert`, `bisect`, or `conflicts` for unmerged files alone; `null` when it is not.
+    /// `revert`, `sequence` (a cherry-pick or a revert, not known which), `bisect`, or
+    /// `conflicts` for unmerged files alone; `null` when it is not.
     #[specta(optional)]
     pub stopped_by: Option<String>,
     /// Since when a fetch of the target has failed while a request is open, and why (#5824 F8):

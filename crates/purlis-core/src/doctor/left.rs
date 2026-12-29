@@ -12,6 +12,9 @@
 //!   trash to a read, the row says it cannot read it, and never a count.
 //! - **Something is where a removed folder was**: a directory at a branch-folder place whose
 //!   name is a piece in Removed or in an open mark, and that git does not list.
+//! - **Why purlis removes none by itself here** (F2.2, R-190), where something is wrong: the one
+//!   cause a run reads of its own stores ([`crate::sweep::Because::of_records`]). A choice of the
+//!   person's is no row.
 //! - **Folders are deleted at normal priority**: the deleting queue found the background class
 //!   refused ([`crate::sweep::small::Priority`]).
 //!
@@ -23,7 +26,7 @@ use std::path::{Path, PathBuf};
 use super::{Doctor, Row};
 use crate::sweep::intent::{MarkFile, StateRecords};
 use crate::sweep::small::{self, Priority, Small};
-use crate::sweep::{Limits, Step, StepKind, removed::Removed, trash};
+use crate::sweep::{Because, Limits, Step, StepKind, removed::Removed, trash};
 
 const NAME: &str = "removed folders";
 
@@ -48,6 +51,9 @@ pub(super) fn rows(d: &Doctor) -> Vec<Row> {
             "Run `purlis doctor` in your own terminal to see what purlis left in its trash.",
         )];
     }
+    if !crate::appstate::kept_here(&d.root) {
+        return proposes(&Because::NoDataFolder).into_iter().collect();
+    }
     let Some(state) = crate::appstate::dir(&d.root)
         .filter(|state| std::fs::symlink_metadata(state).is_ok_and(|meta| meta.is_dir()))
     else {
@@ -56,12 +62,31 @@ pub(super) fn rows(d: &Doctor) -> Vec<Row> {
     let records = StateRecords::reading(&state, &d.root);
     let depth = Limits::default().manifest_depth;
     let mut rows = leftovers(d, &state, &records, depth);
+    rows.extend(proposes(&match may_be_written(&state) {
+        Ok(()) => Because::of_records(&records),
+        Err(why) => Because::StateUnwritable(why.to_string()),
+    }));
     rows.extend(where_removed(d, &state, &records, depth));
     let priority: Priority = small::read(&state, Small::DeletingPriority);
     if priority.plain.is_some() {
         rows.push(Row::warn(NAME, NORMAL_PRIORITY, ""));
     }
     rows
+}
+
+/// Whether purlis's app can write its records in `state`, told as the app tells it: its lock
+/// file opens for writing. Nothing is written, and one not made yet says nothing.
+fn may_be_written(state: &Path) -> std::io::Result<()> {
+    let lock = state.join(crate::sweep::sweeper::LOCK_FILE);
+    match std::fs::OpenOptions::new().write(true).open(lock) {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+        _ => Ok(()),
+    }
+}
+
+/// The row of why purlis only proposes here; none where it is the person's to choose.
+fn proposes(because: &Because) -> Option<Row> {
+    Some(Row::warn(NAME, because.in_doctor()?, ""))
 }
 
 /// The leftovers rows: the count with its advice, each path with its size, then each set-aside
@@ -115,6 +140,13 @@ fn where_removed(d: &Doctor, state: &Path, records: &StateRecords, depth: usize)
         pieces.extend(
             every
                 .into_iter()
+                // A clearing removed no folder.
+                .filter(|(_, entry)| {
+                    !matches!(
+                        entry.why,
+                        crate::sweep::RemovedWhy::BuildOutputsCleared { .. }
+                    )
+                })
                 .map(|(ws, entry)| (ws, entry.repo, entry.piece)),
         );
     }

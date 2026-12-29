@@ -72,7 +72,8 @@
 //! **Nothing a chat can write carries the person's mark.** A message file ([`Message`]) has no
 //! field for it, and a file that claims one reads as what it is, a chat's message, under a
 //! sentence that says it is not the person's word. What the person said is kept in the app's
-//! memory ([`PersonSaid`]) and handed to the chat it is for by the app itself, over the
+//! memory alone ([`PersonSaid`], where purlis's own words of a waiting task are also kept in the
+//! record of messages, #10653) and handed to the chat it is for by the app itself, over the
 //! channel the app answers a chat on: to the command that waits for the answer, or to the
 //! chat's next turn. It is quoted as data all the same, with purlis's words around it.
 //!
@@ -292,6 +293,10 @@ pub struct Talk {
     messages: Sent,
     /// Where [`Talk::messages`] is kept.
     kept_at: Option<PathBuf>,
+    /// The key each chat's words are kept under ([`Talk::keep_words`]).
+    words_of: HashMap<u32, String>,
+    /// The words kept before the app restarted whose chat is not back yet, by its key.
+    words_unclaimed: HashMap<String, Vec<serde_json::Value>>,
 }
 
 /// **What became of each chat's messages, and the last instruction number each has used**, by
@@ -315,13 +320,22 @@ struct Sent {
     /// plain JSON and read one by one, so one that does not read loses that one alone.
     #[serde(default)]
     questions: HashMap<String, serde_json::Value>,
+    /// **By chat's key: purlis's own words of its waiting tasks that no turn of it has had**
+    /// (#10653, [`outlives_a_restart`]), oldest first. Read one by one, as the questions are.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    words: HashMap<String, Vec<serde_json::Value>>,
     /// How many questions have been asked in this project, ever: a question's number is never
     /// another's, across a restart too.
     #[serde(default)]
     asked: u32,
+    /// What a newer build keeps here that this one does not know (#10653): written back as it was
+    /// read, so a downgrade loses nothing of it.
+    #[serde(flatten)]
+    rest: crate::unknownkeys::Unknown,
 }
 
-/// The version of the file [`Sent`] is kept in: 2 keeps open questions (#4553).
+/// The version of the file [`Sent`] is kept in: 2 keeps open questions (#4553). No build refuses a
+/// higher one: a key a later build adds is kept by `rest`, and by no build before it.
 const SENT_VERSION: u32 = 2;
 
 /// Seconds since 1970, by the clock of the machine the app runs on.
@@ -735,7 +749,9 @@ pub enum Closed {
 }
 
 /// **Something the person said to a chat through the purlis window**, kept by the app until
-/// that chat has it (#1496). It is in the app's memory and in no file: a chat is handed it by
+/// that chat has it (#1496), and what purlis itself has to say to it. What the person said is in
+/// the app's memory and in no file. purlis's own words of a waiting task are also kept in the
+/// record of messages, for a restart ([`outlives_a_restart`], #10653). A chat is handed either by
 /// the app, on the channel the app answers that chat on, and by nothing a chat can write.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -798,9 +814,23 @@ pub enum PersonSaid {
     /// purlis's own note, with the way to start it again. `number` is minted for it alone
     /// ([`Talk::stopped_word`]).
     StoppedWaiting { number: u32, word: StoppedWord },
+    /// **The request a task this chat dispatched waited on merged or closed, so the task ends**
+    /// (#10650): purlis's own note. `number` is minted for it alone
+    /// ([`Talk::request_ended_word`]).
+    RequestEnded {
+        number: u32,
+        word: crate::requestended::Word,
+    },
     /// **What became of a tell of this chat's that waited for room under a task limit**
     /// (#10646): purlis's own note. `number` is minted for it alone ([`Talk::went_out_word`]).
     WentOut { number: u32, word: WentOutWord },
+    /// **What became of a waiting task below this chat** (#10649), as the chat that asked for it
+    /// ended or the person closed it: purlis's own note. `number` is minted for it alone
+    /// ([`Talk::wait_word`]).
+    Wait {
+        number: u32,
+        word: crate::waitingwords::WaitWord,
+    },
     /// **The disk a task this chat dispatched works on is almost full** (#9010): purlis's own
     /// note, sent whether or not the task can start a command. `number` is minted for it alone
     /// ([`Talk::disk_word`]).
@@ -956,6 +986,18 @@ impl RemovalWord {
 /// up from one, so the two never name each other.
 const NETWORK_NUMBERS: u32 = 1 << 30;
 
+/// Whether `said` is purlis's word of a task that waits, or waited, on its request: each is said
+/// once, so it is kept until a turn of the chat has it, a restart of the app included.
+fn outlives_a_restart(said: &PersonSaid) -> bool {
+    matches!(
+        said,
+        PersonSaid::StoppedWaiting { .. }
+            | PersonSaid::RequestEnded { .. }
+            | PersonSaid::WentOut { .. }
+            | PersonSaid::Wait { .. }
+    )
+}
+
 impl PersonSaid {
     /// The number of the question it is about: what names it when a chat says it has it.
     pub fn number(&self) -> u32 {
@@ -969,7 +1011,9 @@ impl PersonSaid {
             | Self::McpServer { number, .. }
             | Self::Quiet { number, .. }
             | Self::StoppedWaiting { number, .. }
+            | Self::RequestEnded { number, .. }
             | Self::WentOut { number, .. }
+            | Self::Wait { number, .. }
             | Self::DiskFull { number, .. }
             | Self::QuestionLost { number }
             | Self::Proposal { number, .. }
@@ -1016,6 +1060,7 @@ impl Talk {
             Err(_) => Sent::default(),
         };
         self.unclaimed = std::mem::take(&mut self.messages.questions);
+        self.words_unclaimed = std::mem::take(&mut self.messages.words);
         self.asked = self.asked.max(self.messages.asked);
         self.kept_at = Some(path.to_path_buf());
     }
@@ -1041,6 +1086,20 @@ impl Talk {
                 self.messages.questions.insert(known.key.clone(), value);
             }
         }
+        self.messages.words = self.words_unclaimed.clone();
+        for (chat, key) in &self.words_of {
+            let words: Vec<serde_json::Value> = self
+                .person
+                .get(chat)
+                .into_iter()
+                .flatten()
+                .filter(|said| outlives_a_restart(said))
+                .filter_map(|said| serde_json::to_value(said).ok())
+                .collect();
+            if !words.is_empty() {
+                self.messages.words.insert(key.clone(), words);
+            }
+        }
         let written = serde_json::to_vec(&self.messages)
             .map_err(std::io::Error::other)
             .and_then(|bytes| {
@@ -1054,6 +1113,79 @@ impl Talk {
                  memory until the next write"
             );
         }
+    }
+
+    /// **purlis's words of chat `chat`'s waiting tasks are kept under `key`** (#10653), those it
+    /// has now and any later one: called as one is left for it.
+    pub fn keep_words(&mut self, chat: u32, key: &str) {
+        self.words_of.insert(chat, key.to_owned());
+        self.save();
+    }
+
+    /// **Chat `chat`, known by `key`, is back from a restart**: the words it had not read are its
+    /// again, under numbers of this run, and are answered. One that does not read is dropped.
+    pub fn words_restored(&mut self, chat: u32, key: &str) -> Vec<PersonSaid> {
+        let kept = self.words_unclaimed.remove(key).unwrap_or_default();
+        let mut back = Vec::new();
+        for value in kept {
+            let mut said: PersonSaid = match serde_json::from_value(value) {
+                Ok(said) => said,
+                Err(why) => {
+                    tracing::warn!("purlis: a word kept for chat {chat} does not read ({why})");
+                    continue;
+                }
+            };
+            self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+            let now = NETWORK_NUMBERS + self.network;
+            match &mut said {
+                PersonSaid::StoppedWaiting { number, .. }
+                | PersonSaid::RequestEnded { number, .. }
+                | PersonSaid::WentOut { number, .. }
+                | PersonSaid::Wait { number, .. } => *number = now,
+                _ => continue,
+            }
+            back.push(said);
+        }
+        if !back.is_empty() {
+            self.person.entry(chat).or_default().extend(back.clone());
+            self.keep_words(chat, key);
+        }
+        back
+    }
+
+    /// Whether a word that waits for chat `chat` says the wait of the task of id `task` on request
+    /// `request` is over. By its id alone: a wake gives it another number, a number is dealt again
+    /// in another launch, and two tasks may have one name. A word that names no id says it of no
+    /// task, so at worst the chat is told twice.
+    pub fn says_wait_over(&self, chat: u32, task: &str, request: u64) -> bool {
+        let its = |id: &Option<String>, waited_on: u64| {
+            waited_on == request && id.as_deref() == Some(task)
+        };
+        self.person.get(&chat).into_iter().flatten().any(|said| {
+            use crate::waitingwords::Became;
+            match said {
+                PersonSaid::RequestEnded { word, .. } => its(&word.id, word.request),
+                PersonSaid::Wait { word, .. } => {
+                    its(&word.id, word.request)
+                        && !matches!(
+                            word.became,
+                            Became::WaitsOn { .. } | Became::LeftOpen { waits: true }
+                        )
+                }
+                _ => false,
+            }
+        })
+    }
+
+    /// Whether a follow-up to the task known by `key` was said to wait for room (#10646), by the
+    /// record of messages, which a restart keeps.
+    pub fn is_queued(&self, key: &str) -> bool {
+        self.messages
+            .records
+            .values()
+            .flatten()
+            .flat_map(|record| &record.to)
+            .any(|to| to.key == key && to.state == Delivered::Queued)
     }
 
     /// **Numbers one more instruction of chat `sender`'s** (#3904): a follow-up, by which its
@@ -1563,6 +1695,8 @@ impl Talk {
                 self.trail.push((task, Step::Closed { number, by }));
             }
         }
+        // And purlis's words for a chat that did not come back reach nobody (#10653).
+        self.words_unclaimed.retain(|key, _| keys.contains(key));
         self.save();
     }
 
@@ -2074,6 +2208,19 @@ impl Talk {
         said.push(PersonSaid::StoppedWaiting { number, word });
     }
 
+    /// **Keeps purlis's note to chat `chat` that the request its task `word.chat` waited on
+    /// ended** (#10650): handed to its next turn as purlis's other words are. The note that the
+    /// task's program had stopped goes, since no message can start it again.
+    pub fn request_ended_word(&mut self, chat: u32, word: crate::requestended::Word) {
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        let said = self.person.entry(chat).or_default();
+        said.retain(|one| {
+            !matches!(one, PersonSaid::StoppedWaiting { word: was, .. } if was.chat == word.chat)
+        });
+        said.push(PersonSaid::RequestEnded { number, word });
+    }
+
     /// **Keeps purlis's note to chat `chat` of what became of its queued tell to task
     /// `word.chat`** (#10646), as [`Self::quiet_word`] keeps its own: one note a task, the latest.
     pub fn went_out_word(&mut self, chat: u32, word: WentOutWord) {
@@ -2084,6 +2231,17 @@ impl Talk {
             |one| !matches!(one, PersonSaid::WentOut { word: was, .. } if was.chat == word.chat),
         );
         said.push(PersonSaid::WentOut { number, word });
+    }
+
+    /// **Keeps purlis's note to chat `chat` of what became of waiting task `word.chat`** (#10649),
+    /// as [`Self::quiet_word`] keeps its own: one note a task, the latest
+    /// ([`crate::waitingwords::WaitWord::replaces`]).
+    pub fn wait_word(&mut self, chat: u32, word: crate::waitingwords::WaitWord) {
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        let said = self.person.entry(chat).or_default();
+        said.retain(|one| !matches!(one, PersonSaid::Wait { word: was, .. } if word.replaces(was)));
+        said.push(PersonSaid::Wait { number, word });
     }
 
     /// **What was queued for task `task` is now `state`** (#10646), by its key: every follow-up,
@@ -2248,9 +2406,16 @@ impl Talk {
     pub fn handed_from_person(&mut self, chat: u32, numbers: &[u32]) {
         self.phone_read.retain(|number| !numbers.contains(number));
         if let Some(said) = self.person.get_mut(&chat) {
+            let kept =
+                |said: &[PersonSaid]| said.iter().filter(|one| outlives_a_restart(one)).count();
+            let before = kept(said);
             said.retain(|one| !numbers.contains(&one.number()));
+            let read = kept(said) != before;
             if said.is_empty() {
                 self.person.remove(&chat);
+            }
+            if read {
+                self.save();
             }
         }
     }
@@ -2409,6 +2574,9 @@ impl Talk {
         if let Some(said) = self.person.remove(&old) {
             self.person.insert(new, said);
         }
+        if let Some(key) = self.words_of.remove(&old) {
+            self.words_of.insert(new, key);
+        }
         if self.closed_unread.remove(&old) {
             self.closed_unread.insert(new);
         }
@@ -2428,7 +2596,17 @@ impl Talk {
             {
                 word.chat = new;
             }
+            if let PersonSaid::RequestEnded { word, .. } = said
+                && word.chat == old
+            {
+                word.chat = new;
+            }
             if let PersonSaid::WentOut { word, .. } = said
+                && word.chat == old
+            {
+                word.chat = new;
+            }
+            if let PersonSaid::Wait { word, .. } = said
                 && word.chat == old
             {
                 word.chat = new;
@@ -2465,6 +2643,7 @@ impl Talk {
         self.closed.remove(&chat);
         self.overridable.remove(&chat);
         self.person.remove(&chat);
+        self.words_of.remove(&chat);
         self.closed_unread.remove(&chat);
         self.restored.remove(&chat);
         self.failures.retain(|(task, _)| *task != chat);
@@ -3127,7 +3306,9 @@ pub fn person_said(said: &PersonSaid) -> String {
         PersonSaid::McpServer { word, .. } => mcp_said(word),
         PersonSaid::Quiet { word, .. } => quiet_said(word),
         PersonSaid::StoppedWaiting { word, .. } => stopped_said(word),
+        PersonSaid::RequestEnded { word, .. } => crate::requestended::said(word),
         PersonSaid::WentOut { word, .. } => went_out_said(word),
+        PersonSaid::Wait { word, .. } => crate::waitingwords::wait_said(word),
         PersonSaid::DiskFull { word, .. } => disk_said(word),
         PersonSaid::QuestionLost { .. } => QUESTION_LOST.to_owned(),
         PersonSaid::Proposal { word, .. } => proposal_said(word),

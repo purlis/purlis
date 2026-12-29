@@ -1169,6 +1169,50 @@ describe("a change's Push and Land (#474)", () => {
     });
   });
 
+  it("says what a running push waits for, as the core tells it (#10977)", async () => {
+    let finish: (lines: string[]) => void = () => undefined;
+    let waiting: { onmessage: (now: { on: string }) => void } | undefined;
+    forge({
+      change_push_question: () => ({
+        destinations: [
+          {
+            repo: "widget",
+            branch: "change/api-2",
+            head: HEAD,
+            head_short: HEAD.slice(0, 12),
+            to: "https://github.com/acme/widget.git",
+            base: "main",
+            forge: "github" as const,
+            request: "pull request",
+            closes: null,
+          },
+        ],
+        not_pushed: [],
+      }),
+      change_push: (args) => {
+        waiting = args.waiting as typeof waiting;
+        return new Promise<string[]>((done) => {
+          finish = done;
+        });
+      },
+    });
+    open("push-waits");
+    await userEvent.click(await screen.findByRole("button", { name: "Push api-2…" }));
+    const asking = await screen.findByRole("alertdialog");
+    await within(asking).findByText(/at 6dcb09b5b578 →/);
+    await userEvent.click(within(asking).getByRole("button", { name: "Push" }));
+
+    act(() => waiting?.onmessage({ on: "git" }));
+    expect(await within(asking).findByText("Waiting for git…")).toBeInTheDocument();
+    act(() => waiting?.onmessage({ on: "GitHub" }));
+    expect(await within(asking).findByText("Waiting for GitHub…")).toBeInTheDocument();
+    expect(within(asking).queryByText("Waiting for git…")).toBeNull();
+
+    finish(["✓ widget opened → #7"]);
+    expect(await within(asking).findByText("✓ widget opened → #7")).toBeInTheDocument();
+    expect(within(asking).queryByText(/^Waiting for/)).toBeNull();
+  });
+
   it("asks again after a push is refused, so the next Push hands back what is shown now", async () => {
     const at = (head: string) => ({
       destinations: [

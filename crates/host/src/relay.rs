@@ -796,8 +796,8 @@ fn not_linked(down: &Down) -> Refusal {
         return stopped(
             session::RefusalReason::Refused,
             format!(
-                "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: use Check \
-                 pool in the pool's settings, then send this again"
+                "The runner's machine refused ({why}). purlis sent it nothing and stopped trying: open \
+                 the pool in Settings › Pools and check its connection, then send this again"
             ),
         );
     }
@@ -2224,6 +2224,17 @@ impl session::Host for Relay {
                 why: format!(
                     "`{}` is for the host on the window's own machine, which holds a runner \
                      chat's asks too, and is relayed to no other",
+                    command.word()
+                ),
+                data: None,
+            });
+        }
+        // A runner is no project's home (1.131, #10618): its projects are its desktop's.
+        if command.power() == Power::Home {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: format!(
+                    "`{}` is for the host on the person's own machine, and is relayed to no other",
                     command.word()
                 ),
                 data: None,

@@ -53,6 +53,8 @@ mod asks;
 #[cfg(unix)]
 mod browsers;
 #[cfg(unix)]
+mod clearing;
+#[cfg(unix)]
 mod code;
 #[cfg(unix)]
 mod confining;
@@ -64,6 +66,7 @@ mod deciding;
 mod grading;
 #[cfg(unix)]
 mod hearing;
+mod home;
 mod hosting;
 #[cfg(unix)]
 mod hostrecord;
@@ -106,6 +109,8 @@ pub use browsers::{
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
 #[cfg(unix)]
+pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, OpenHere};
+#[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
 pub use confining::{
@@ -116,9 +121,13 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing};
+pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing, ValueLine};
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
+pub use hearing::{
+    AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,
+};
+#[cfg(unix)]
+pub use home::{Homes, Left};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,

@@ -302,7 +302,8 @@ const UNKNOWN_HARNESS_DEADLINE: Duration = Duration::from_secs(180);
 /// (91 seconds on Claude Code and opencode, 8.5 on Codex), or [`UNKNOWN_HARNESS_DEADLINE`] where
 /// that is not known. The
 /// clock counts again from each frame, and the app sends a note as it raises an ask (which it
-/// holds for [`super::ask::holds_for`] that harness), so an open ask is never cut off; the
+/// holds for [`super::ask::holds_for`] that harness) and another as it is answered
+/// ([`answered_said`]), so an open ask is never cut off, nor the run its answer allows; the
 /// deadline is for an app that has gone quiet.
 #[cfg(unix)]
 pub(crate) fn of_the_app(harness: Option<crate::harness::Harness>) -> Patience {
@@ -1497,6 +1498,19 @@ fn need_of(
     }
 }
 
+/// **What the asker is told once the person's answer lets its run of `program` go on** (#10691).
+/// The asker stops waiting [`super::ask::EXEC_WAITS_PAST_THE_HOLD`] past the hold, counted from
+/// the last frame, and making the run ready can take longer: with no frame of its own, an answer
+/// given at the hold's end started a command whose asker had stopped listening.
+fn answered_said(program: &str) -> String {
+    format!("the person answered; going on with `{program}`")
+}
+
+/// What the asker is told as its run of `program` takes the person's Allow once.
+fn starting_said(program: &str) -> String {
+    format!("starting `{program}`, which the person allowed once")
+}
+
 /// **Holds a run on its one notice** (#5242), telling the app's gate it took the run, so no vault
 /// ask is raised beside it. What it came to, or the chat's refusal.
 fn held_on(
@@ -1509,15 +1523,24 @@ fn held_on(
         gate.took_it
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    match missing
+    let program = need.bound.program_name();
+    let mut asked = false;
+    let held = missing
         .asks
         .allowed_or_held(need, missing.within, &mut |line: &str| {
+            asked = true;
             (missing.moved)();
             say(line);
-        }) {
+        });
+    match held {
         RunHeld::Refused { line } => Err((1, line)),
         RunHeld::StillOpen { line } => Err((WAITING_ON_THE_PERSON, line)),
-        held => Ok(held),
+        held => {
+            if asked {
+                say(&answered_said(&program));
+            }
+            Ok(held)
+        }
     }
 }
 
@@ -4587,6 +4610,8 @@ pub(crate) fn serve_recorded(
                             }
                             return refuse(&mut *writer, 1, why);
                         }
+                        let answered = answered_said(&command_name(&command[0]));
+                        let _ = send(&mut *writer, &Frame::Note(answered));
                         filled.push(key);
                     }
                     // Stored where this run does not read it: said, so the chat runs it again
@@ -4621,6 +4646,24 @@ pub(crate) fn serve_recorded(
         Err(Stopped::Said(code, why)) => return refuse(&mut *writer, code, why),
         Err(Stopped::Signal(code)) => return refuse(&mut *writer, code, "stopped".to_owned()),
     };
+    // Allow once is spent on no asker that has gone (#10691): its harness stopped it, or it
+    // stopped waiting. A frame that can't be sent says so, and the grant stays for the retry. A
+    // grant for the chat is not used up, so its run says nothing here.
+    if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants)
+        && !asks.covers_for_the_chat(bound)
+        && send(
+            &mut *writer,
+            &Frame::Note(starting_said(&bound.program_name())),
+        )
+        .is_err()
+    {
+        tracing::info!(
+            "purlis: chat {}'s command had ended before its run started, so nothing ran and its \
+             Allow once is kept",
+            asker.chat
+        );
+        return;
+    }
     // The grant it goes under is used now, as it starts: Allow once goes with this run, and a
     // grant taken back meanwhile stops it (#5242).
     if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants)

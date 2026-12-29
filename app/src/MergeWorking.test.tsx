@@ -44,17 +44,31 @@ const HOLD: Shown = {
       author: "octo",
       base: "main",
       checks: "PASSED",
+      by_required: false,
+      required_unread: false,
+      required_refused: null,
+      unconfirmed: [],
+      app_unchecked: false,
+      waiting: [],
+      failed: [],
+      other_red: [],
+      changed: null,
+      question: 1,
       read_at: 1_763_000_000,
       ruleset: "none",
       ruleset_why: null,
       lock_changed: false,
       unaccepted: false,
+      reason: null,
+      owner: null,
+      vouch: null,
       look: "viewed",
       approved_by: null,
       since_viewed: null,
       pushed_here: true,
       digest: "d-passed",
     },
+    queues: false,
     performing: null,
   },
   risk: {
@@ -117,13 +131,20 @@ describe("a held merge's buttons while a press runs (#10789)", () => {
   });
 });
 
-/** The hold of a request that joins a merge queue, whose Merge the core words Enqueue. */
+/** The hold of a request that joins a merge queue, as the core says it: its press reads Enqueue. */
 const QUEUED: Shown = {
   ...HOLD,
+  answer: { ...HOLD.answer, queues: true } as Shown["answer"],
   options: [
     { id: "merge", label: "Enqueue", allows: true },
     { id: "dont-merge", label: "Don't merge", allows: false },
   ],
+};
+
+/** The same under other words: what the press does is the core's `queues`, never its label. */
+const RELABELLED: Shown = {
+  ...QUEUED,
+  options: QUEUED.options.map((one) => (one.allows ? { ...one, label: "Queue it" } : one)),
 };
 
 /** A core that reads the request again when told to, and never answers the merge. */
@@ -148,31 +169,40 @@ const working = () =>
 
 describe("the words of a held merge's press follow what is under way (#10789)", () => {
   it.each([
-    ["on the chat's pane", HOLD, "Merge", "Merging…"],
-    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing…"],
-    ["on its row in Asks", HOLD, "Merge", "Merging…"],
-    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing…"],
-  ])("%s, %#: Checking… while it is read again, then the act", async (where, ask, label, doing) => {
-    const user = userEvent.setup();
-    const core = phasedCore(ask);
-    if (where === "on its row in Asks") {
-      render(<Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />);
-      await user.click(screen.getByRole("button", { name: /^Answer/ }));
-    } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
-    await screen.findByRole("button", { name: label });
-    await settled();
-    await user.click(screen.getByRole("button", { name: label }));
-    await waitFor(() => expect(working()).toHaveLength(1));
-    await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking…$/));
+    ["on the chat's pane", HOLD, "Merge", "Merging on the forge…"],
+    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing on the forge…"],
+    ["on its row in Asks", HOLD, "Merge", "Merging on the forge…"],
+    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing on the forge…"],
+    ["on the chat's pane, whatever its label", RELABELLED, "Queue it", "Enqueueing on the forge…"],
+  ])(
+    "%s, %#: Checking with the forge… while it is read again, then the act",
+    async (where, ask, label, doing) => {
+      const user = userEvent.setup();
+      const core = phasedCore(ask);
+      if (where === "on its row in Asks") {
+        render(
+          <Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />,
+        );
+        await user.click(screen.getByRole("button", { name: /^Answer/ }));
+      } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
+      await screen.findByRole("button", { name: label });
+      await settled();
+      await user.click(screen.getByRole("button", { name: label }));
+      await waitFor(() => expect(working()).toHaveLength(1));
+      await waitFor(() => expect(working()[0]).toHaveTextContent(/^Checking with the forge…$/));
 
-    act(() => core.read());
-    await screen.findByRole("button", { name: "Cancel" });
-    expect(working()).toEqual([]);
-    await settled();
-    const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
-    await user.click(sure);
-    await waitFor(() => expect(working()).toEqual([sure]));
-    await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
-  });
+      act(() => core.read());
+      await screen.findByRole("button", { name: "Cancel" });
+      expect(working()).toEqual([]);
+      await settled();
+      const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
+      await user.click(sure);
+      await waitFor(() => expect(working()).toEqual([sure]));
+      await waitFor(() => expect(sure).toHaveTextContent(new RegExp(`^${doing}$`)));
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    },
+  );
 });

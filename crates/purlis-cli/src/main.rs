@@ -1401,7 +1401,13 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     // What a chat's end leaves, kept as the window's own host keeps it (#2494),
                     // and the skills folders no running program uses tidied after each end, as
                     // the window tidies them after a chat closes (#2879).
-                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log))
+                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log.clone()))
+                    // The build outputs of its ended chats, and of idle ones when its disk is low,
+                    // cleared with no desktop linked (#10748).
+                    .clearing_with(purlis_core::sweep::runner::OnARunner::here(
+                        config.clone(),
+                        log,
+                    ))
                     // Said to each client that links, which may be of another build (#10478).
                     .built_as(purlis_session_protocol::version::Build::of(
                         purlis_core::adopt::release_version(),
@@ -1411,6 +1417,9 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     .heeding(purlis_core::halt::OnDisk(config.clone()))
                     // Its chats' quick questions, answered here with no window there (#10617).
                     .deciding_with(purlis_core::decider::Decides::default())
+                    // The projects this machine is the home of, opened as it starts and held
+                    // with no window; none on a paired runner (#10618).
+                    .being_home_with(purlis_core::homeprojects::Homes::kept_in(config.clone()))
                     // The projects it holds for its desktop, each in `<data>/projects/<id>`,
                     // and the code the desktop moves in them over the link (#2046).
                     .moving_code_with(purlis_core::codelink::Moves::on_this_runner()),

@@ -694,7 +694,8 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
         *answered,
         Answered::Closed {
             of: task,
-            name: "check prod".to_owned()
+            name: "check prod".to_owned(),
+            left: None,
         }
     );
     assert!(!open_chats(&held).contains(&task), "its program is ended");

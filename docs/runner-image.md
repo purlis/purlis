@@ -222,6 +222,14 @@ project downloads and compiles only what changed. A chat reaches crates.io and t
 through its sandbox's *Toolchains* preset. The image needs nothing from `static.rust-lang.org`
 at run time.
 
+**An ended chat's build outputs are cleared** (#10748). The session host does it by itself, with no
+desktop linked. Once a chat is closed and its folder's build outputs (`target/`, `node_modules/`,
+`dist/`) are unused for an hour, they go. While the runner's disk is low, those of folders whose
+commits reached their base and of chats idle for an hour go too, the longest unused first, until
+there is room again. The folder, its branch and uncommitted work stay, and so do the caches above.
+A build still running in the background keeps its outputs. Each clearing is a line in the runner's
+event log. On an SSH host only the project copies in purlis's data home are looked at.
+
 **One download serves every chat of a project.** The project's chats share one `CARGO_HOME`, so
 what one downloads the others have. cargo holds its package-cache lock while it downloads and
 unpacks, and not while it builds, so a chat that needs the same crates waits for that download and

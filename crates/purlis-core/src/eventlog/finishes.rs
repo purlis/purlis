@@ -42,9 +42,11 @@ use super::stops::{
 use super::{Event, Phase};
 
 /// The kind a turn's prompt is recorded under.
-const PROMPT: &str = "hook.userpromptsubmit";
+pub(super) const PROMPT: &str = "hook.userpromptsubmit";
 /// The kind a turn's end is recorded under.
-const TURN_ENDED: &str = "hook.stop";
+pub(super) const TURN_ENDED: &str = "hook.stop";
+/// The kind the end of a run is recorded under.
+pub(super) const RUN_ENDED: &str = "run.ended";
 /// The start of a failed call's post-tool words, which are no call that came back.
 const FAILED: &str = "posttoolusefailure";
 
@@ -236,7 +238,7 @@ impl Record {
             ),
             PROMPT if own => Step::Prompt,
             TURN_ENDED if own => Step::TurnEnded(ending()),
-            "run.ended" if own => Step::RunEnded(
+            RUN_ENDED if own => Step::RunEnded(
                 (event.body.get("state").and_then(serde_json::Value::as_str) == Some("failed"))
                     .then(ending),
             ),
@@ -306,6 +308,43 @@ pub fn finishes(events: &[Event], chat: &str) -> Vec<Finish> {
             .collect::<Vec<_>>()
             .iter(),
     )
+}
+
+/// **Where chat `chat`'s own turns stand**, as `events` say it ([`turn_now`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnNow {
+    /// It was prompted, and nothing says that turn ended.
+    Running,
+    /// Its latest finish ([`finishes`]), at this time; `None` where the event's id says none.
+    Ended(Option<u64>),
+    /// It has no finish: nothing says when it last worked.
+    NoFinish,
+}
+
+/// **Whether chat `chat` is in a turn, and when its last one ended** (R-237): its latest
+/// [`Finish`] among `events`, unless a prompt of its own came after it. What says whether a
+/// branch folder's build outputs are unused ([`crate::sweep::clearing::unused`]).
+pub fn turn_now(events: &[Event], chat: &str) -> TurnNow {
+    let records: Vec<Record> = events
+        .iter()
+        .filter(|event| event.chat.as_deref() == Some(chat))
+        .filter_map(Record::of)
+        .collect();
+    let running = records
+        .iter()
+        .rev()
+        .find_map(|record| match record.step {
+            Step::Prompt => Some(true),
+            Step::TurnEnded(_) | Step::RunEnded(_) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if running {
+        return TurnNow::Running;
+    }
+    fold(records.iter())
+        .last()
+        .map_or(TurnNow::NoFinish, |finish| TurnNow::Ended(finish.at_ms))
 }
 
 /// **The finishes one chat's records say**, in the order they come, which may be several files'

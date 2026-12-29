@@ -38,12 +38,16 @@ fn facts(ruleset: Ruleset, read_at: u64) -> Facts {
             ci: Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset,
         gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     }
 }
 

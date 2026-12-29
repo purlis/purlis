@@ -85,6 +85,11 @@ fn a_chat(chat: u32) -> ChatFacts {
         left_work: None,
         asks_open: false,
         notice_in_turn: None,
+        masks_know: false,
+        settles_here: false,
+        records_here: false,
+        smart_closing: false,
+        stepped_in: false,
         hibernated: false,
         heard: Heard::default(),
         restart: Restart::default(),
@@ -95,11 +100,15 @@ fn a_chat(chat: u32) -> ChatFacts {
 #[derive(Default)]
 struct Asks {
     board: Board,
+    connection: u64,
 }
 
 impl Asking for Asks {
     fn board(&self) -> Value {
         serde_json::to_value(self.board.kept()).expect("a board")
+    }
+    fn connection(&self) -> u64 {
+        self.connection
     }
     fn still_waits(&self) -> bool {
         true
@@ -730,6 +739,30 @@ fn a_log_line_is_written_by_the_home_alone_whether_or_not_it_can_verify_the_poli
     assert!(matches!(decided, Decided::Answered(_)), "{decided:?}");
 }
 
+/// #10657: a carried merge's line is the forge route's alone to write. One handed over the hook
+/// socket with any of its fields does not read as an ask, so nothing is kept of it.
+#[test]
+fn a_line_handed_over_with_a_carried_merges_fields_is_no_ask() {
+    let ask = Ask::PolicyLog(PolicyLogAsk {
+        chat: 4,
+        family: "guards.merge".to_owned(),
+        rule: crate::enforcement::RULE_MERGE_HOLD.to_owned(),
+        host: None,
+    });
+    let plain = serde_json::to_string(&ask).expect("JSON");
+    assert_eq!(serde_json::from_str::<Ask>(&plain).expect("an ask"), ask);
+    for more in [
+        "\"request\":7",
+        "\"head\":\"1111111111111111111111111111111111111111\"",
+        "\"voucher\":\"01JABCDEFGHJKMNPQRSTVWXYZ0\"",
+        "\"ending\":\"merged\"",
+    ] {
+        let forged = plain.replacen("\"chat\":4", &format!("\"chat\":4,{more}"), 1);
+        assert_ne!(forged, plain);
+        assert!(serde_json::from_str::<Ask>(&forged).is_err(), "{forged}");
+    }
+}
+
 /// Whether the home answers chat `chat`'s attendance and policy from what it was told.
 fn answers_for(home: &dyn purlis_host::Decider, chat: u32) -> bool {
     let policy = Ask::Policy(crate::hookwire::PolicyAsk { chat });
@@ -964,3 +997,5 @@ fn a_chat_reported_unattended_and_told_by_nobody_yet_is_answered_so_with_a_windo
     let told = answered(&*home, &attendance(8, false, None));
     assert_eq!(told, Answer::Attended { attended: true });
 }
+
+mod settles;

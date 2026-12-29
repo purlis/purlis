@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use purlis_core::forge::Forge;
 use purlis_core::forge::createdbranches::{
-    CreatedBranch, HeadToMerge, NameHold, OwnedTip, Standing,
+    AtMerge, CreatedBranch, HeadToMerge, NameHold, OwnedTip,
 };
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::listener::{
@@ -92,7 +92,8 @@ pub(crate) fn seams_that_push(
 /// **[`seams`], of a project the window holds** (#10642): `listener` in front of `fake`, `held` as
 /// the project's held acts and push gate, `merges` as how its merges run, the administrator's pin
 /// as the app reads it, the record of its chats' branches the app's own under `config`, and what
-/// a request names asked of `fake`, as the run's sign-in.
+/// a request names asked of `fake`, as the run's sign-in. The forge fails to take as many of the
+/// comments purlis posts as `comments` says.
 pub(crate) fn seams_of_a_project(
     fake: &Arc<fake_forge::FakeForge>,
     listener: Arc<super::prod::CoreListenerKeeping>,
@@ -100,8 +101,12 @@ pub(crate) fn seams_of_a_project(
     config: &Path,
     held: Arc<dyn super::HeldSinks>,
     merges: super::MergesOf,
+    comments: Arc<FailsComments>,
 ) -> Seams {
-    let over = Arc::new(crate::mergeholds::journey::OverTheFake(Arc::clone(fake)));
+    let over = Arc::new(CommentsFail {
+        fake: crate::mergeholds::journey::OverTheFake(Arc::clone(fake)),
+        fails: comments,
+    });
     Seams {
         listener,
         recorded: Arc::new(ItsRecord {
@@ -127,6 +132,43 @@ pub(crate) fn seams_of_a_project(
             ))
         }),
         ..seams(fake, Refusing::Nothing, clone, config)
+    }
+}
+
+/// How many of the next comments sent the forge answers with a 502.
+pub(crate) type FailsComments = std::sync::atomic::AtomicUsize;
+
+/// The fake, but for the comments it fails to take.
+struct CommentsFail {
+    fake: crate::mergeholds::journey::OverTheFake,
+    fails: Arc<FailsComments>,
+}
+
+impl Transport for CommentsFail {
+    fn send(
+        &self,
+        forge: &Forge,
+        call: &purlis_core::forge::transport::Call,
+    ) -> Result<purlis_core::forge::transport::Reply, purlis_core::forge::transport::NoAnswer> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let fails = call.path().ends_with("/comments")
+            && self
+                .fails
+                .try_update(SeqCst, SeqCst, |left| left.checked_sub(1))
+                .is_ok();
+        if fails {
+            return Ok(purlis_core::forge::http::reply_of_for_a_test(
+                call,
+                502,
+                "{}".to_owned(),
+                Vec::new(),
+            ));
+        }
+        self.fake.send(forge, call)
+    }
+
+    fn check_auth(&self, forge: &Forge) -> Result<(), purlis_core::forge::ForgeError> {
+        self.fake.check_auth(forge)
     }
 }
 
@@ -159,7 +201,7 @@ impl Recorded for ItsRecord {
     ) -> Option<OwnedTip> {
         self.record.own_tip(project, chat, host, repo_id, branch)
     }
-    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> Standing {
+    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> AtMerge {
         self.record.standing(project, chat, head)
     }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
@@ -202,9 +244,9 @@ impl Recorded for ItsRecord {
         open: &[purlis_core::reopen::Chat],
         chat: &str,
         head: &HeadToMerge<'_>,
-        verdict: purlis_core::forge::requestvouch::Verdict,
-    ) -> Result<(), super::vouching::NotVouched> {
-        self.record.vouch(project, open, chat, head, verdict)
+        said: &super::vouching::Said<'_>,
+    ) -> Result<super::vouching::Vouched, super::vouching::NotVouched> {
+        self.record.vouch(project, open, chat, head, said)
     }
 }
 

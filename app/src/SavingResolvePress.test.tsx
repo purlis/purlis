@@ -170,6 +170,32 @@ describe("Resolve, from the press until the core answers (#10581)", () => {
     ).not.toBeNull();
   });
 
+  it("shows which step is under way, and the others off, in a tab closed and opened again", async () => {
+    const steps: string[] = [];
+    mockIPC((cmd, args) => {
+      if (cmd === "plane_saving") return READY;
+      if (cmd === "settle_save_conflict") {
+        steps.push((args as { step: string }).step);
+        return new Promise(() => undefined);
+      }
+      return null;
+    });
+    const first = render(<SavingView plane={PLANE} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(steps).toEqual(["continue"]));
+
+    first.unmount();
+    render(<SavingView plane={PLANE} />);
+
+    expect(await screen.findByRole("button", { name: /^Continue/ })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    const abort = screen.getByRole("button", { name: "Abort" });
+    expect(abort).toHaveAttribute("aria-disabled", "true");
+    expect(abort).not.toHaveAttribute("aria-busy");
+  });
+
   it("says a refusal that arrives after the Saving tab was closed and opened again", async () => {
     const { steps, refuse } = resolveOnItsWay();
     const first = render(<SavingView plane={PLANE} />);

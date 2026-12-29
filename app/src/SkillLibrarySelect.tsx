@@ -313,7 +313,7 @@ function ActionsList<A extends string>({
               <Button
                 size="sm"
                 variant={one.danger === true ? "danger" : "secondary"}
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => onAct(one.act)}
               >
                 {`${one.label}…`}
@@ -391,7 +391,7 @@ export function SelectionPage({
           <Counted count={chosen.length} notShown={hidden.length} only={only} onOnly={onOnly} />
         }
         actions={
-          <Button size="sm" variant="ghost" isDisabled={busy} onPress={onClear}>
+          <Button size="sm" variant="ghost" unavailable={busy} onPress={onClear}>
             Clear
           </Button>
         }
@@ -660,7 +660,7 @@ export function DeletedSelectionPage({
       <ViewPageHeader
         name={selectedSaid(chosen.length)}
         actions={
-          <Button size="sm" variant="ghost" isDisabled={busy} onPress={onClear}>
+          <Button size="sm" variant="ghost" unavailable={busy} onPress={onClear}>
             Clear
           </Button>
         }

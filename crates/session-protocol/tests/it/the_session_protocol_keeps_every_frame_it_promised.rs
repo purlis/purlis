@@ -107,6 +107,8 @@
 //! id 299).
 //! 1.130's word of what a window knows of a held project's chats, and what the home holds of them
 //! (#10617, id 300).
+//! 1.132's word of whose bytes are typed into a chat (#10601, id 305).
+//! 1.133's part of what a window masks, given to its home with the facts (#10619, id 306).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

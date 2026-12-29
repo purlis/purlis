@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { whyOf } from "../commandAnswer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   commands,
@@ -166,10 +167,13 @@ export function SignInsStep({
   const skip = (skipped: boolean) => {
     setSaid(undefined);
     setLines(false);
-    void commands.poolSetupSkip(pool, "signins", skipped).then((done) => {
-      if (done.status === "error") setSaid(done.error);
-      else changed();
-    });
+    return commands
+      .poolSetupSkip(pool, "signins", skipped)
+      .then((done) => {
+        if (done.status === "error") setSaid(done.error);
+        else changed();
+      })
+      .catch((why: unknown) => setSaid(whyOf(why)));
   };
   const told = said && (
     <p className="pool-setup-does" role="status">
@@ -221,7 +225,7 @@ export function SignInsStep({
           <Action
             does={step.next.does}
             main={step.next.label}
-            busy={recording}
+            pressing={recording}
             onMain={() => {
               setRecording(true);
               setSaid(undefined);
@@ -450,10 +454,11 @@ export function SignInsStep({
                       {hit.older_runner === "move" && (
                         <Button
                           variant="primary"
-                          isDisabled={moving}
+                          pending={moving}
+                          pendingSays="Replacing…"
                           onPress={() => setMovingAsked(true)}
                         >
-                          {moving ? "Replacing…" : "Replace the runner…"}
+                          Replace the runner…
                         </Button>
                       )}
                       <Button variant="ghost" onPress={() => tick(row.name, false)}>
@@ -513,7 +518,7 @@ export function SignInsStep({
                 ? "Save and continue"
                 : "Continue"
         }
-        busy={recording}
+        pressing={recording}
         onMain={() => void go()}
       >
         {skipButton}

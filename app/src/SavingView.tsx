@@ -1,7 +1,14 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from "react";
+import {
+  type FocusEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { CircleAlert, CircleCheck, CircleDot, LoaderCircle, Save } from "lucide-react";
 import {
   commands,
@@ -50,6 +57,10 @@ import { clockNow } from "./rowClock";
 /** Settings › Saving › Mode: where a project's save mode is changed (SE-22's address). */
 const SAVING_MODE: SettingsLink = { group: "project.saving", setting: "project.saving.plane.mode" };
 
+/** What the Saving view has under way. */
+type Doing =
+  { act: "save" | "save-all" | "update" | "remote" } | { act: "save-repo"; repo: string };
+
 /**
  * **The Saving view** (charter-app#294, ADR 0051): where this plane's unsaved work sits, what
  * the next save takes, how far a save goes, a save button, and the last saves.
@@ -75,7 +86,9 @@ export function SavingView({
   /** Why the last save was refused — kept across the reads that follow it. */
   const [refused, setRefused] = useState<string | null>(null);
   const [said, setSaid] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** What is under way: one act at a time, a repo's own save by the repo's name. */
+  const [doing, setDoing] = useState<Doing>();
+  const busy = doing !== undefined;
   const [message, setMessage] = useState("");
   /** Why the project is read-only, when it is (#826): its own Save is off with the sentence,
    *  and Save all saves the repos only. A repo is a clone, and a clone is still written. */
@@ -84,7 +97,7 @@ export function SavingView({
   const planeSavable = (now: PlaneSaving) => readOnly === undefined && savable(now);
 
   const save = async () => {
-    setBusy(true);
+    setDoing({ act: "save" });
     setSaid(null);
     setRefused(null);
     const typed = message.trim();
@@ -100,7 +113,7 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -113,7 +126,7 @@ export function SavingView({
    *  update*): what `first` refuses is said, and nothing is then updated. The update's own
    *  answer is the core's, which leaves the project at the new commit or exactly as it was. */
   const update = async (first?: () => Promise<string | null>) => {
-    setBusy(true);
+    setDoing({ act: "update" });
     setSaid(null);
     setRefused(null);
     setLeft(null);
@@ -133,7 +146,7 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -152,8 +165,8 @@ export function SavingView({
   const asked = useRef<() => void>(() => undefined);
   useEffect(() => {
     asked.current = () => {
-      if (!takeUpdateAsk(plane) || busy) return;
-      void update();
+      const follow = takeUpdateAsk(plane);
+      if (follow !== undefined && !busy) follow(update());
     };
   });
   useEffect(() => {
@@ -177,7 +190,7 @@ export function SavingView({
    *  run from its confirmation (ADR 0051, amended 2026-09-25). */
   const saveEverything = async (what: { plane: PlaneSaving | null; repos: RepoSaving[] }) => {
     setConfirming(undefined);
-    setBusy(true);
+    setDoing({ act: "save-all" });
     setSaid(null);
     setRefused(null);
     const typed = message.trim();
@@ -196,7 +209,7 @@ export function SavingView({
         onSaved?.();
       }
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -204,7 +217,7 @@ export function SavingView({
   /** One repo's own Save. The message box is the plane's; a repo's commit says its files. */
   const saveOne = async (name: string) => {
     if (workspace === undefined) return;
-    setBusy(true);
+    setDoing({ act: "save-repo", repo: name });
     setSaid(null);
     setRefused(null);
     try {
@@ -214,7 +227,7 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -223,7 +236,7 @@ export function SavingView({
    *  #1852): record `shown`, the remote the Notice named, or keep the recorded one (`null`);
    *  then save as Save does. */
   const answerRemote = async (repo: string | null, shown: string | null) => {
-    setBusy(true);
+    setDoing({ act: "remote" });
     setSaid(null);
     setRefused(null);
     const from = repo === null ? null : (workspace ?? null);
@@ -238,13 +251,12 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
 
-  const anyToSave =
-    saving !== undefined && (planeSavable(saving) || (repos ?? []).some(repoSavable));
+  const anyToSave = (now: PlaneSaving) => planeSavable(now) || (repos ?? []).some(repoSavable);
 
   return (
     <div className="saving" data-testid="saving-view">
@@ -280,6 +292,7 @@ export function SavingView({
           {(saving.behind ?? 0) > 0 && (
             <UpdateFromRemote
               incoming={saving.behind ?? 0}
+              updating={doing?.act === "update"}
               busy={busy}
               saveFirst={saving.changed.length > 0 && planeSavable(saving)}
               onUpdate={() => void update()}
@@ -443,15 +456,13 @@ export function SavingView({
             <Button
               size="sm"
               onPress={() => void save()}
-              isDisabled={busy || !planeSavable(saving)}
+              pending={doing?.act === "save"}
+              // Nothing left to save is what its own press comes to: off, with the keyboard kept.
+              unavailable={busy || !planeSavable(saving)}
               tooltip={readOnly}
+              icon={<Save className="node-icon" aria-hidden="true" />}
               className="panel-view"
             >
-              {busy ? (
-                <LoaderCircle className="node-icon spinning" aria-hidden="true" />
-              ) : (
-                <Save className="node-icon" aria-hidden="true" />
-              )}
               Save
             </Button>
             {workspace !== undefined && (
@@ -463,7 +474,8 @@ export function SavingView({
                     repos: (repos ?? []).filter(repoSavable),
                   })
                 }
-                isDisabled={busy || !anyToSave}
+                pending={doing?.act === "save-all"}
+                unavailable={busy || !anyToSave(saving)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
               >
@@ -484,6 +496,7 @@ export function SavingView({
             <RepoRows
               workspace={workspace}
               repos={repos}
+              atWork={doing?.act === "save-repo" ? doing.repo : undefined}
               busy={busy}
               onSave={(name) => void saveOne(name)}
             />
@@ -527,11 +540,14 @@ export function SavingView({
 function RepoRows({
   workspace,
   repos,
+  atWork,
   busy,
   onSave,
 }: {
   workspace: string;
   repos: readonly RepoSaving[];
+  /** The repo being saved, and whether any save is under way. */
+  atWork?: string;
   busy: boolean;
   onSave: (name: string) => void;
 }) {
@@ -574,7 +590,9 @@ function RepoRows({
                 size="sm"
                 aria-label={`Save ${repo.name}`}
                 tooltip={`Save ${repo.name}: ${repoSaveGoesTo(repo, workspace)}`}
-                isDisabled={busy || !repoSavable(repo)}
+                pending={atWork === repo.name}
+                unavailable={busy}
+                isDisabled={!repoSavable(repo)}
                 onPress={() => onSave(repo.name)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
@@ -729,7 +747,8 @@ function ModeQuestion({ plane, branch }: { plane: PlaneId; branch: string }) {
       <SettingActions>
         <Button
           variant="primary"
-          isDisabled={busy || picked === undefined}
+          pending={busy}
+          isDisabled={picked === undefined}
           onPress={() => {
             if (picked !== undefined) void choose(picked);
           }}
@@ -761,7 +780,10 @@ export type SaveShown = {
    *  stage across them and the plane. Its save is the project's only — a repo is saved from
    *  the Saving tab, where it says where the save goes (ADR 0051, amended 2026-09-25). */
   repos?: readonly RepoSaving[];
+  /** A save of the project's is under way. */
   busy: boolean;
+  /** An update the bar asked for is under way: the Saving view runs it, so the owner says so. */
+  updating?: boolean;
   onOpen: () => void;
   onSave: () => void;
   /** Update from remote (qw348): what pressing `↓N` does. With it, the count is a button of
@@ -773,18 +795,47 @@ export type SaveShown = {
 };
 
 /**
+ * **The keyboard, when Save or Update goes** (#10977): a save that worked leaves nothing to save,
+ * and an update nothing to bring in, so the button just pressed goes. Focus on an element that
+ * goes is focus on the page, where the next key does nothing: it goes to the stage's button,
+ * which always stays and says what the press came to. `held` is the button the keyboard was last
+ * on here, kept while nothing else took the keyboard.
+ */
+function useKeyboardKept(stage: RefObject<HTMLButtonElement | null>) {
+  const held = useRef<Element | null>(null);
+  // After every draw: a button goes in any of them.
+  useLayoutEffect(() => {
+    if (held.current === null || held.current.isConnected) return;
+    held.current = null;
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost) stage.current?.focus();
+  });
+  return {
+    onFocus: (event: FocusEvent) => {
+      held.current = event.target;
+    },
+    onBlur: (event: FocusEvent) => {
+      if (event.relatedTarget !== null) held.current = null;
+    },
+  };
+}
+
+/**
  * **The title bar's save indicator** (charter-app#294): the stage of the project in front, as
  * a button that opens its Saving tab, and — while there is anything to take — a save button
  * beside it. Both are `<button tabIndex={0}>`: the tag is what the drag handler stops at, and
  * the tab index is what WebKit's sequence needs (`TitleBar.tsx`).
  */
 export function SaveIndicator(props: SaveShown | SaveStillReading) {
+  const where = useRef<HTMLButtonElement>(null);
+  const keyboard = useKeyboardKept(where);
   // **One button from reading to read** (#5325): the stage's button is the same element while
   // the standing is still coming, as its own mark, so the keyboard on it stays on it as it lands.
   if ("reading" in props)
     return (
-      <span className="save-indicator" data-stage="reading">
+      <span className="save-indicator" data-stage="reading" {...keyboard}>
         <StatusItem
+          ref={where}
           variant="pill"
           aria-label="Saving: reading the project"
           tooltip="Reading the project"
@@ -796,7 +847,7 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
         </StatusItem>
       </span>
     );
-  const { saving, repos, busy, onOpen, onSave, onUpdate, off } = props;
+  const { saving, repos, busy, updating = false, onOpen, onSave, onUpdate, off } = props;
 
   const back = furthestBack(saving, repos ?? []);
   const { stage, incoming, red } = back;
@@ -814,8 +865,14 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // Words stay the pill's; only the mark takes the stage's colour.
   const tone = alarm ? "failed" : stage === "saved" && !busy ? "success" : "waiting";
   return (
-    <span className="save-indicator" data-stage={stage} data-checks={red ? "failed" : undefined}>
+    <span
+      className="save-indicator"
+      data-stage={stage}
+      data-checks={red ? "failed" : undefined}
+      {...keyboard}
+    >
       <StatusItem
+        ref={where}
         variant="pill"
         tone={tone}
         aria-label={name}
@@ -851,7 +908,8 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label={updateSaid(incoming)}
           tooltip={updateSaid(incoming)}
-          isDisabled={busy}
+          pending={updating}
+          unavailable={busy}
           onPress={onUpdate}
           className="save-indicator-incoming"
         >
@@ -863,7 +921,9 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label="Save the project"
           tooltip={off ?? "Save the project"}
-          isDisabled={busy || off !== undefined}
+          pending={busy}
+          unavailable={updating}
+          isDisabled={off !== undefined}
           onPress={onSave}
           data-testid="save-indicator-save"
           icon={<Save aria-hidden="true" />}
@@ -962,6 +1022,7 @@ const ONLY_GIT_FINISHES = new Set([
   "am",
   "cherry-pick",
   "revert",
+  "sequence",
   "bisect",
   // A resolve folder's (#5824 F7): its own Notice offers the chat, for its folder.
   "resolve",

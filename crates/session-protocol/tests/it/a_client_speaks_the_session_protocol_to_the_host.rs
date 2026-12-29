@@ -109,6 +109,7 @@ async fn every_command_reaches_the_host_as_it_was_sent() {
             Command::Write {
                 chat: chat.into(),
                 bytes: b"ls\r\x1b[<0;3;4M\xff".to_vec(),
+                whose: None,
             },
             Command::Resize {
                 chat: chat.into(),

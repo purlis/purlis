@@ -37,12 +37,7 @@ import {
   type ReactNode,
 } from "react";
 import { useFocusRing } from "react-aria";
-import {
-  AnchoredTooltip,
-  onTooltipEscape,
-  TOOLTIP_CLOSE_DELAY,
-  TOOLTIP_DELAY,
-} from "../tooltip/Tooltip";
+import { AnchoredTooltip, onTooltipRest, TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
 import { useWindowLeft } from "../windowLeft";
 import { drawnCut } from "../drawnCut";
 
@@ -227,11 +222,12 @@ function Chosen({
   const { focusProps, isFocusVisible } = useFocusRing();
   const [pointed, setPointed] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const soon = useRef(0);
+  // What ends the pointer's wait on the words, while it waits.
+  const soon = useRef(() => {});
   const leaving = useRef(0);
   useEffect(
     () => () => {
-      window.clearTimeout(soon.current);
+      soon.current();
       window.clearTimeout(leaving.current);
     },
     [],
@@ -239,25 +235,31 @@ function Chosen({
   const onPointerEnter = useCallback((event: React.PointerEvent) => {
     if (event.pointerType === "touch") return;
     window.clearTimeout(leaving.current);
-    window.clearTimeout(soon.current);
-    soon.current = window.setTimeout(() => setPointed(true), TOOLTIP_DELAY);
+    soon.current();
+    soon.current = onTooltipRest(() => {
+      setDismissed(false);
+      setPointed(true);
+    });
   }, []);
   const onPointerLeave = useCallback(() => {
-    window.clearTimeout(soon.current);
+    soon.current();
     // Time for the pointer to cross onto the tooltip, which keeps it (WCAG 1.4.13, hoverable).
     leaving.current = window.setTimeout(() => setPointed(false), TOOLTIP_CLOSE_DELAY);
   }, []);
   const onTip = useCallback(() => window.clearTimeout(leaving.current), []);
-  // Gone from the window, which an engine may not say on the words: no tooltip to cross to (#3095).
-  useWindowLeft((why) => {
-    if (why !== "pointer") return;
-    window.clearTimeout(soon.current);
+  /** The pointer's tooltip goes at once. */
+  const gone = useCallback(() => {
+    soon.current();
     window.clearTimeout(leaving.current);
     setPointed(false);
+  }, []);
+  // Gone from the window, which an engine may not say on the words: no tooltip to cross to (#3095).
+  useWindowLeft((why) => {
+    if (why === "pointer") gone();
   }, cut);
 
   const keyboard = ownStop ? isFocusVisible : keyboardOn;
-  // A dismissed tooltip comes back only once the pointer and the keyboard have both left.
+  // A dismissed tooltip comes back once the pointer rests again, or the keyboard has left.
   const away = !pointed && !keyboard;
   const [wasAway, setWasAway] = useState(away);
   if (away !== wasAway) {
@@ -265,10 +267,6 @@ function Chosen({
     if (away) setDismissed(false);
   }
   const shown = cut && (pointed || keyboard) && !dismissed;
-  useEffect(() => {
-    if (!shown) return;
-    return onTooltipEscape(() => setDismissed(true));
-  }, [shown]);
 
   // The view's lengths, on the words: a column that fills is at least its whole cell, and at
   // least its own least where it chose one.
@@ -298,7 +296,15 @@ function Chosen({
         {children}
       </span>
       {shown && (
-        <AnchoredTooltip anchor={words} onPointerEnter={onTip} onPointerLeave={onPointerLeave}>
+        <AnchoredTooltip
+          anchor={words}
+          onDismiss={() => {
+            gone();
+            setDismissed(true);
+          }}
+          onPointerEnter={onTip}
+          onPointerLeave={onPointerLeave}
+        >
           {whole}
         </AnchoredTooltip>
       )}

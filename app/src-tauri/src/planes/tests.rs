@@ -6261,6 +6261,70 @@ fn a_picker_s_enter_on_sm_is_a_pass_when_the_harness_ran_smart_close() {
     held.close_chat(session).unwrap();
 }
 
+/// The record chat `session` wrote, as the home that wrote it with no window there tells of it.
+#[cfg(unix)]
+fn written_at_home(
+    held: &Arc<Held>,
+    session: u32,
+    smart_closing: bool,
+) -> purlis_core::decider::WroteRecord {
+    let answer = a_record_asked(held, session, session);
+    let purlis_core::hookwire::Answer::Recorded { record, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    purlis_core::decider::WroteRecord {
+        settlement: "a-record".to_owned(),
+        chat: session,
+        id: held.chats().id_of(session),
+        path: record,
+        smart_closing,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_smart_close_whose_record_its_home_wrote_closes_the_tab_once_the_window_is_back() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, told) = planes_telling_smart_closes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let session = a_waiting_closable_chat(&held, dir.path(), "home-wrote-stand-in");
+    let wrote = written_at_home(&held, session, true);
+    crate::smartclose::begin(&held, session).expect("its prompt is sent");
+
+    crate::smartclose::written_at_home(&held, &wrote);
+
+    assert!(becomes(|| !is_open(&held, session)), "its tab stayed open");
+    assert_eq!(
+        phases(&told, session).last(),
+        Some(&crate::smartclose::Phase::Closed)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_smart_close_a_relaunched_window_does_not_know_keeps_the_tab_and_says_so() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, told) = planes_telling_smart_closes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let session = a_waiting_closable_chat(&held, dir.path(), "home-kept-stand-in");
+
+    let on_its_own = written_at_home(&held, session, false);
+    crate::smartclose::written_at_home(&held, &on_its_own);
+    assert!(
+        phases(&told, session).is_empty(),
+        "nobody asked for a close"
+    );
+
+    let asked_for = written_at_home(&held, session, true);
+    crate::smartclose::written_at_home(&held, &asked_for);
+
+    assert_eq!(phases(&told, session), [crate::smartclose::Phase::KeptOpen]);
+    assert!(is_open(&held, session));
+    held.close_chat(session).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_smart_close_with_no_typed_command_behind_it_saves_and_offers_close_tab() {
@@ -7766,6 +7830,15 @@ fn a_chat_at_rest(held: &Held, dir: &Path) -> u32 {
 /// A Codex chat started on the pretend host, a harness that resumes by its id, before any of its
 /// hooks has reported: one whose row may offer Hibernate.
 fn a_codex_chat(held: &Held, dir: &Path) -> u32 {
+    a_codex_chat_that(held, dir, |_| {})
+}
+
+/// [`a_codex_chat`], its record changed by `changed` before it starts.
+fn a_codex_chat_that(
+    held: &Held,
+    dir: &Path,
+    changed: impl FnOnce(&mut purlis_core::reopen::Chat),
+) -> u32 {
     // A program that is there, outside the project and outside every temp folder, as a start
     // sandboxed at full asks (`sandbox::program::temp_roots`): under the build's own `target`.
     // The pretend host never runs it. The chat works in a folder of the project, to be confined
@@ -7778,6 +7851,7 @@ fn a_codex_chat(held: &Held, dir: &Path) -> u32 {
     let here = dir.join("plane/workspaces/alpha");
     std::fs::create_dir_all(&here).expect("a folder of the project");
     chat.cwd = Some(here);
+    changed(&mut chat);
     let session = held
         .chats()
         .start(&chat, STARTING)
@@ -8083,6 +8157,15 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
     });
     let session = a_codex_chat(&held, dir.path());
     let facts = || told.lock().expect("told").clone();
+    // Opening the project and starting the chat were told as they happened (#10710).
+    assert_eq!(
+        facts(),
+        [
+            Fact::milestone(Milestone::FirstProjectOpened),
+            Fact::milestone(Milestone::FirstChatStarted)
+        ]
+    );
+    told.lock().expect("told").clear();
 
     for event in [
         SessionStart,
@@ -8095,6 +8178,38 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
     }
     heard_from_its_harness(&held, session, Stop);
     assert_eq!(facts(), [Fact::milestone(Milestone::FirstChatAnswered)]);
+}
+
+/// #10710: neither a project that is open already nor the person's own shell is a first time.
+#[test]
+fn only_a_project_that_opens_and_an_agent_that_starts_are_told() {
+    use purlis_core::usagedata::{Fact, Milestone};
+    let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
+    let dir = tempfile::tempdir().expect("a directory");
+    let telling = Arc::clone(&told);
+    let (planes, _logs, held) = hibernating_on_with(&Pretend::default(), dir.path(), |planes| {
+        planes.telling_usage_data(Arc::new(move |fact| {
+            telling.lock().expect("told").push(fact);
+        }))
+    });
+    let opened = [Fact::milestone(Milestone::FirstProjectOpened)];
+    assert_eq!(*told.lock().expect("told"), opened);
+    planes.open(held.root());
+    assert_eq!(*told.lock().expect("told"), opened, "it was open already");
+
+    let shell = one_chat_on("/bin/sh").chats.remove(0);
+    held.chats()
+        .start_operator_shell(&shell, STARTING)
+        .expect("the shell starts");
+    assert_eq!(*told.lock().expect("told"), opened, "a shell is no chat");
+
+    // Nor is a chat purlis starts for itself, as Try it on a pool does.
+    use purlis_core::state::Event::{SessionStart, Stop, UserPromptSubmit};
+    let tried = a_codex_chat_that(&held, dir.path(), |chat| chat.unrecorded = true);
+    for event in [SessionStart, UserPromptSubmit, Stop] {
+        heard_from_its_harness(&held, tried, event);
+    }
+    assert_eq!(*told.lock().expect("told"), opened, "nobody worked in it");
 }
 
 /// [`a_chat_at_rest`], its harness heard without the plane's socket.
@@ -8306,6 +8421,11 @@ fn a_line_the_host_refused_still_holds_hibernate_back() {
     .expect_err("the host refused it");
 
     host.refuses_input(None);
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        purlis_core::dispatched::InPrompt::NotKnown,
+        "some of the line may be there"
+    );
     assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
     assert_eq!(
         held.hibernate_chat(session),
@@ -10302,9 +10422,49 @@ fn a_prompt_typed_after_the_intent_is_held_then_wakes_the_chat_and_reaches_its_w
 
     assert_eq!(host.typed(woken), [b"go on".to_vec()]);
     assert_eq!(
+        host.typed_by(woken),
+        [purlis_session_protocol::session::Whose::PersonAsItWoke]
+    );
+    assert_eq!(
         held.closing().left_in_prompt(woken),
         purlis_core::dispatched::InPrompt::Words,
         "its prompt holds what it was handed"
+    );
+}
+
+#[test]
+fn what_is_typed_into_a_chat_says_whose_it_is() {
+    // #10601: the session host follows the chat's prompt by it.
+    use purlis_session_protocol::session::Whose;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_heard_at_rest(
+        &held,
+        dir.path(),
+        purlis_core::ownwork::Said::default(),
+        false,
+    );
+    let before = host.typed_by(session).len();
+
+    held.operator_input(session, b"go on").expect("typed");
+    held.operator_input(session, b"\x1b[I").expect("typed");
+    held.operator_input(session, b"\x1b[<64;3;4M")
+        .expect("typed");
+    held.type_in_turn(session, b"a line of purlis's\r")
+        .expect("typed");
+    held.put_in_prompt_in_turn(session, b"a prompt")
+        .expect("typed");
+
+    assert_eq!(
+        host.typed_by(session)[before..],
+        [
+            Whose::Person,
+            Whose::Terminal,
+            Whose::Terminal,
+            Whose::Purlis,
+            Whose::PurlisPutThere,
+        ]
     );
 }
 
@@ -10384,6 +10544,278 @@ fn the_terminals_own_answer_at_any_step_neither_aborts_the_act_nor_is_held() {
         assert_eq!(held.hibernated().unsent(session), None, "at {step:?}");
         assert!(host.typed(session).is_empty(), "at {step:?}");
     }
+}
+
+/// A wheel over a pane whose program tracks the mouse.
+const WHEEL: &[u8] = b"\x1b[<64;3;4M";
+
+/// A chat at rest on the pretend host, whose prompt is known to be empty.
+fn a_chat_with_an_empty_prompt(dir: &Path) -> (Pretend, Planes, Arc<Held>, u32) {
+    let host = Pretend::default();
+    let (planes, _logs, held) = hibernating_on(&host, dir);
+    let session = a_chat_heard_at_rest(&held, dir, purlis_core::ownwork::Said::default(), false);
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        purlis_core::dispatched::InPrompt::Nothing
+    );
+    (host, planes, held, session)
+}
+
+#[test]
+fn a_report_the_host_does_not_take_leaves_the_prompt_known_to_be_empty() {
+    // #10601: a window coming to the front sends a focus report by itself. A host too busy to
+    // take it left the prompt not known, and refused every phone message until a line was typed.
+    use purlis_core::dispatched::InPrompt;
+    for report in [FOCUS_IN, WHEEL, b"\x1b[?1;2c"] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.refuses_input(Some("the session host did not answer"));
+
+        the_pane_sends(&held, session, report);
+        // What waits in the lane has run once a turn of the lane's own comes.
+        held.lanes.in_turn(session, || {});
+        assert!(held.operator_input(session, report).is_err(), "it is taken");
+
+        assert_eq!(
+            held.closing().left_in_prompt(session),
+            InPrompt::Nothing,
+            "{report:?}"
+        );
+    }
+}
+
+#[test]
+fn a_key_the_host_does_not_take_leaves_the_prompt_not_known() {
+    use purlis_core::dispatched::InPrompt;
+    for queued in [true, false] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+        host.refuses_input(Some("the session host did not answer"));
+
+        if queued {
+            the_pane_sends(&held, session, b"x");
+            held.lanes.in_turn(session, || {});
+        } else {
+            assert!(held.operator_input(session, b"x").is_err(), "it is taken");
+        }
+
+        assert_eq!(
+            held.closing().left_in_prompt(session),
+            InPrompt::NotKnown,
+            "queued: {queued}"
+        );
+    }
+}
+
+#[test]
+fn keys_dropped_behind_a_report_that_failed_leave_the_prompt_not_known() {
+    // The words reached the prompt, and the Backspaces that would take them back did not.
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    the_pane_sends(&held, session, b"abc");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"abc".to_vec()]);
+
+    held.lanes.in_turn(session, || {
+        host.refuses_input(Some("the session host did not answer"));
+        the_pane_sends(&held, session, FOCUS_IN);
+        the_pane_sends(&held, session, b"\x7f\x7f\x7f");
+    });
+    held.lanes.in_turn(session, || {});
+
+    assert_eq!(host.typed(session), [b"abc".to_vec()], "nothing more came");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::NotKnown);
+}
+
+#[test]
+fn what_is_refused_is_logged_the_same_for_a_key_and_a_report_on_both_paths() {
+    for (why, logged) in [
+        (
+            "the session host did not answer",
+            "the session host did not answer",
+        ),
+        (
+            crate::inputlanes::LANE_STILL_BUSY,
+            "its host has not yet taken what was sent before",
+        ),
+        (
+            crate::hibernation::HOLDS_NO_MORE,
+            "purlis can hold no more for it until it is ready",
+        ),
+    ] {
+        for (sent, queued) in [
+            (&b"x"[..], true),
+            (b"x", false),
+            (FOCUS_IN, true),
+            (FOCUS_IN, false),
+        ] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+            host.refuses_input(Some(why));
+
+            if queued {
+                the_pane_sends(&held, session, sent);
+                held.lanes.in_turn(session, || {});
+            } else {
+                assert!(held.operator_input(session, sent).is_err(), "it is taken");
+            }
+
+            assert_eq!(
+                held.input_refusals.lines(),
+                [format!(
+                    "purlis: what a pane sent chat {session} did not reach it: {logged}"
+                )],
+                "queued: {queued}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keys_are_no_longer_on_their_way_once_they_are_there_refused_or_cut_off_by_a_panic() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+
+    held.operator_input(session, b"x").expect("it is taken");
+    assert_eq!(held.closing().keys_under_way(session), 0, "there");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.panics_at_next_input();
+    let cut_off = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        held.operator_input(session, b"\x7f")
+    }));
+    assert!(cut_off.is_err(), "precondition: it panicked");
+    assert_eq!(held.closing().keys_under_way(session), 0, "cut off");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::NotKnown);
+
+    host.refuses_next_input("the session host did not answer");
+    assert!(held.operator_input(session, b"x").is_err(), "it is taken");
+    assert_eq!(held.closing().keys_under_way(session), 0, "refused");
+}
+
+/// What typing `line` at chat `session`'s empty prompt comes to, asked while the lane is held, with
+/// `meanwhile` done once it waits there.
+fn typed_at_an_empty_prompt(
+    held: &Arc<Held>,
+    session: u32,
+    line: &[u8],
+    meanwhile: impl FnOnce(),
+) -> Result<(), super::NotTyped> {
+    std::thread::scope(|scope| {
+        let typing = held.lanes.in_turn(session, || {
+            let waiting = held.lanes.waiting(session);
+            let typing = scope.spawn(|| held.type_at_an_empty_prompt(session, line));
+            assert!(becomes(|| held.lanes.waiting(session) == waiting + 1));
+            meanwhile();
+            typing
+        });
+        typing.join().expect("it types")
+    })
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_where_the_prompt_is_empty_as_its_turn_comes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        // A report is no key.
+        the_pane_sends(&held, session, FOCUS_IN);
+    });
+    assert!(typed.is_ok(), "{typed:?}");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(session),
+        [b"a line\r".to_vec(), FOCUS_IN.to_vec()]
+    );
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_only_where_it_is_still_empty_as_its_turn_comes() {
+    use crate::smartclose::NotEmpty;
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        the_pane_sends(&held, session, b"x");
+    });
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::Holds(
+                InPrompt::Words,
+                _
+            )))
+        ),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"x".to_vec()]);
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_way() {
+    use crate::smartclose::NotEmpty;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    the_pane_sends(&held, session, b"abc");
+    held.lanes.in_turn(session, || {});
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        the_pane_sends(&held, session, b"\x7f\x7f\x7f");
+    });
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::BeingTypedIn))
+        ),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(session),
+        [b"abc".to_vec(), b"\x7f\x7f\x7f".to_vec()]
+    );
+    // Once they are there, it is typed.
+    held.type_at_an_empty_prompt(session, b"a line\r")
+        .expect("the prompt is empty");
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_whose_turn_never_comes_is_said_not_to_have_been_typed() {
+    use crate::smartclose::NotEmpty;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = held.lanes.in_turn(session, || {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| held.type_at_an_empty_prompt(session, b"a line\r"))
+                .join()
+                .expect("it answers")
+        })
+    });
+    assert!(
+        matches!(typed, Err(super::NotTyped::NotEmpty(NotEmpty::NotAsked))),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert!(host.typed(session).is_empty());
+}
+
+#[test]
+fn a_wheel_over_a_hibernated_chat_neither_wakes_it_nor_is_held() {
+    // #10601: held as if typed, it woke the chat, and was then followed as keys in its prompt.
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    held.hibernate_chat(session).expect("it hibernates");
+
+    the_pane_sends(&held, session, WHEEL);
+    held.lanes.in_turn(session, || {});
+
+    assert!(held.hibernated().of(session).is_some(), "it woke");
+    assert_eq!(held.hibernated().woken_as(session), None);
+    assert_eq!(held.hibernated().unsent(session), None);
+    assert!(host.typed(session).is_empty());
 }
 
 #[test]
@@ -13503,7 +13935,7 @@ fn the_persons_stop_of_a_waiting_task_ends_its_program_and_keeps_it_waiting() {
 
 #[cfg(unix)]
 #[test]
-fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_not_told_to_start_it_again() {
+fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_told_so_and_not_to_start_it_again() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, _logs, held) = hibernating_on(&host, dir.path());
@@ -13514,7 +13946,20 @@ fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_not_told_to_start_
     crate::dispatched::woke_later::settled();
 
     assert!(held.chats().recorded_chat(task).is_none(), "its tab goes");
-    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
+    is_told_once_of_the_close(&held, asker);
+}
+
+/// Chat `asker` was told once that the person closed its waiting task, and never that it can start
+/// that task again.
+#[cfg(unix)]
+fn is_told_once_of_the_close(held: &Held, asker: u32) {
+    let told = held.tasks().ledger().talk.from_person(asker);
+    let [told] = told.as_slice() else {
+        panic!("told once: {told:?}");
+    };
+    let told = purlis_core::dispatchtalk::person_said(told);
+    assert!(told.contains("the person closed"), "{told}");
+    assert!(!told.contains("dispatch_tell"), "{told}");
 }
 
 /// Each step of a stop the window is told, as `(chat, phase)`.
@@ -13671,7 +14116,7 @@ fn a_waiting_task_is_stopping_until_it_sleeps_and_is_closed_as_any_other_where_i
         last_step(&steps, task),
         Some(crate::stopping::StopPhase::Stopped)
     );
-    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
+    is_told_once_of_the_close(&held, asker);
 }
 
 #[cfg(unix)]
@@ -13691,8 +14136,9 @@ fn a_waiting_task_whose_program_ends_as_close_now_closes_it_is_not_said_to_be_st
     crate::stopping::carry_out_in_a_test(&held, acts);
     crate::dispatched::woke_later::settled();
     assert!(held.chats().recorded_chat(task).is_none(), "it is closed");
-    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
-    assert_eq!(typed_lines(&host, asker), Vec::<String>::new());
+    is_told_once_of_the_close(&held, asker);
+    let line = purlis_core::dispatched::nudge(&[purlis_core::dispatched::Landed::Wait(task)]);
+    assert_eq!(typed_lines(&host, asker), [typed_as(&line)]);
 }
 
 #[cfg(unix)]
@@ -13826,3 +14272,11 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
 /// Who may wake a task waiting on its request, and the task limits it is woken under (#10646).
 #[cfg(unix)]
 mod wake_rights;
+
+/// What becomes of a waiting task as the chats above it end, and who is told (#10649).
+#[cfg(unix)]
+mod wait_ends;
+
+/// What the end of its request does to a task that waits on it (#10650).
+#[cfg(unix)]
+mod request_ends;

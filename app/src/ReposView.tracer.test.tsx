@@ -142,7 +142,7 @@ describe("a row's name is core's alone (#9089)", () => {
 /**
  * **V3's typed fixture, holding every shape the app may send**: built with its own builders, a
  * row of each folder state core serializes and of the tracer's, one measured, and a workspace
- * being read beside one read, with an event that upserts every row and names one gone.
+ * being read beside one read, a proposal, and an event that upserts every row and names one gone.
  */
 function typed(): { model: ReposModel; event: ReposModelChanged } {
   const rows = EVERY_STATE.map((state, n) => ({
@@ -156,15 +156,29 @@ function typed(): { model: ReposModel; event: ReposModelChanged } {
     // The commit its listing read (#8995): a row on no branch is sent none.
     last_commit: { sha: "9f31e19d", subject: "Retry once", at: "2026-11-28T18:00:00Z" },
   }));
-  const model = aModel([
-    aWorkspace([aRepo("api", rows)], { kind: "reading", done: 4, of: 7 }),
-    aWorkspace([aRepo("web", [])], undefined, "beta"),
-  ]);
+  const model: ReposModel = {
+    ...aModel([
+      aWorkspace([aRepo("api", rows)], { kind: "reading", done: 4, of: 7 }),
+      aWorkspace([aRepo("web", [])], undefined, "beta"),
+    ]),
+    // What purlis proposes, and why (F2.2, R-190).
+    proposal: {
+      because: { kind: "not_chosen_yet" },
+      folders: 2,
+      bytes: 1,
+      workspaces: 1,
+      branches_left_behind: 0,
+      still_checking: 0,
+    },
+  };
   return { model, event: anEvent(1, model, { upserted: rows, gone: [rows[0].id] }) };
 }
 
+/** A kind of reason a row may have: `list_changed` is an act's refusal, never a row's. */
+type RowReason = Extract<ReasonKind, string>;
+
 /** Every kind of reason, the record making the compiler hold the list to `ReasonKind`. */
-const REASON_KINDS: Record<ReasonKind, true> = {
+const REASON_KINDS: Record<RowReason, true> = {
   uncommitted: true,
   ahead: true,
   ahead_unasked: true,
@@ -191,7 +205,7 @@ const REASON_KINDS: Record<ReasonKind, true> = {
   no_commit: true,
 };
 
-const EVERY_REASON: Reason[] = (Object.keys(REASON_KINDS) as ReasonKind[]).map((kind) => ({
+const EVERY_REASON: Reason[] = (Object.keys(REASON_KINDS) as RowReason[]).map((kind) => ({
   kind,
   in_window: "Said.",
   next_step: kind === "failed" ? null : "Do this.",

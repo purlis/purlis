@@ -618,6 +618,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "repo_branch_change",
     // Reveal in {Finder} of a folder purlis set aside (A4.3, R-124): the person's, from their window.
     "folder_reveal",
+    // The yes to a list of folders to remove (F2.2, R-319): it deletes them, so it is the person's.
+    "folders_apply",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
     "allow_sandbox_block",
     "allow_sandbox_block_for_tasks",
@@ -1715,6 +1717,10 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // Why a Repos view row was kept (F2.1, #8152): a read of the model, as `repos_model` is,
     // whose fresh reading is a local one.
     "folder_why_kept",
+    // What a Remove takes and leaves, and the first proposal's list (F2.2, #8164): reads of the
+    // model, whose yes stays the window's.
+    "folders_preview",
+    "proposal_preview",
     // The runners a re-arm re-arms with this machine (#2051): a read, as whether it is stopped.
     // The project's `[policy]` as it stands for you (Q308): a read; Accept stays the window's.
     "project_policy_state",
@@ -1819,6 +1825,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "quiet_now",
     "installed_extensions",
     "locate_project",
+    // The project's low disks, for the title bar's notice (#10747): a read, as `repos_model` is.
+    "low_disks",
     "mcp_failures",
     // What a chat's missing-skills Notice says (#2768), read as an MCP failure is.
     "chat_skills_missing",

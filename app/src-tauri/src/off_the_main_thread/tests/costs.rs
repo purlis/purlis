@@ -456,7 +456,6 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "start_chat_step",
             "take_up_sandbox_block",
             "task_question",
-            "persona_chats_of",
             "chats_that_would_not_start",
             "skill_move_needs_grant",
             "chat_states",
@@ -474,13 +473,14 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // `Viewers`' lock, in memory. It overtakes an async `repos_model` still out, so the
             // window sends it only once its last ask has settled.
             "repos_view_closed",
+            // The project's low disks, as its measure worker last read them (#10747): in memory.
+            "low_disks",
             // A move waiting on a sign-in prepared again (#3477): in memory, the preparing on its
             // own thread.
             "chat_move_signed_in",
             // A command confirmation's answer (`poolsignin_confirm`): in memory.
             "answer_pool_sign_in",
             "smart_closing",
-            "task_ending",
             "all_tasks_ending",
             "stopping_chats",
             "vault_refusals",
@@ -1086,12 +1086,12 @@ fn the_doors_are_the_two_in_lib_and_no_counted_command_reaches_a_raw_hand_off() 
 /// one hand-off the doors make (`handed_off` in lib.rs), in the files the app ships. FS-M1b
 /// (#7897) moves each to a door: an answer to `crate::answer`, other work to
 /// `crate::off_the_window_background`. Only ever lowered.
-const RAW_HAND_OFF_CEILING: usize = 223;
+const RAW_HAND_OFF_CEILING: usize = 217;
 
 /// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
 /// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
 /// recorded. Only ever lowered.
-const UNCOUNTED_CEILING: usize = 317;
+const UNCOUNTED_CEILING: usize = 310;
 
 /// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
 /// lowered, so it is only ever lowered.

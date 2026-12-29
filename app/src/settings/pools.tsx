@@ -527,6 +527,7 @@ export function RemovePool({
         children: discarding.length > 0 ? "Remove pool…" : "Remove pool",
         variant: "danger",
         onPress: () => (discarding.length > 0 ? setAgain(true) : onRemove([])),
+        // eslint-disable-next-line purlis/button-at-work -- the question is still being read: what the press lacks, not that it is at work
         isDisabled: named.state === "reading" || held.state === "reading",
       }}
     />
@@ -1304,7 +1305,7 @@ function RemoveButton({
     <Button
       size="sm"
       variant="danger"
-      aria-label={removing ? `Removing pool ${name}` : `Remove pool ${name}`}
+      aria-label={`Remove pool ${name}`}
       pending={removing}
       pendingSays="Removing pool…"
       onPress={onAsk}
@@ -1639,8 +1640,8 @@ export function olderVersionSaid({ version, chats }: NativeOlder): string {
 }
 
 /** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, how it
- *  is reached, changed in place (#10265), the forge tokens it holds (#10267), its profiles, signed
- *  in there as a Docker pool's are, and Remove. */
+ *  is reached, changed in place (#10265), the forge tokens it holds (#10267), its limits, as a
+ *  Docker pool's are (#10847), its profiles, signed in there as a Docker pool's are, and Remove. */
 function NativeHostEntry({
   pool,
   plane,
@@ -1692,6 +1693,7 @@ function NativeHostEntry({
           <>
             <PoolConnection pool={pool.name} host={pool.route} plane={plane} native />
             <HostForge key={plane} pool={pool.name} plane={plane} />
+            <PoolLimits pool={pool.name} plane={plane} />
             <PoolRemoveRow says={NATIVE_REMOVE_SAYS}>
               <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
             </PoolRemoveRow>

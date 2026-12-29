@@ -1031,8 +1031,9 @@ pub static TOOLS: [Tool; 34] = [
                       it: a chat above the one that pushed the head may, and so may a chat in \
                       another lineage. A chat that pushed to the branch may not, nor one below \
                       it, nor one on a runner or a native host. It answers whether it was \
-                      recorded, and otherwise why not and who can act. It merges nothing and \
-                      posts nothing on the request.",
+                      recorded, and otherwise why not and who can act. A vouch that stands is \
+                      posted on the request as a comment, which anyone who can read the request \
+                      can read. It merges nothing.",
         schema: || {
             json!({
                 "type": "object",
@@ -1058,7 +1059,9 @@ pub static TOOLS: [Tool; 34] = [
                     },
                     "summary": {
                         "type": "string",
-                        "description": "One line: what you looked at and what you found.",
+                        "description": "One line, 500 characters at most: what you looked at and \
+                                        what you found. It is posted on the request: no secret, \
+                                        no absolute or private path, no backtick, no bot command.",
                     },
                 },
                 "required": ["repo", "request", "sha", "verdict", "summary"],

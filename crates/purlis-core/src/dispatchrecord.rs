@@ -73,7 +73,9 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Lineage, Link, TaskOn, lineage_of, link_on, task_on};
+pub use lineage::{
+    Asked, Dispatches, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, task_on,
+};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -384,6 +386,27 @@ pub struct Earlier {
     pub rest: Unknown,
 }
 
+/// **The request a task waits on** (#10653), from when its wait starts ([`starts_waiting`]) and
+/// past its end: what says a task waits, whether or not a report of its could be written here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waits {
+    pub request: u64,
+    /// It was sent a message since its last report, so a restart that cuts it off tells it to
+    /// carry on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fix_owed: bool,
+    /// Its wait is over and that was said, to a chat above it or to the person. A record that
+    /// ended without this ended as the app went, and the next launch says it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end_told: bool,
+    /// Its request merged or closed, so nothing of it is left to merge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub request_ended: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
+}
+
 /// What the persona chat's harness said the work cost ([`crate::usage::Spent`]). Every part is
 /// absent where the harness did not say it, and the whole is absent for a harness that reports
 /// none: never a zero.
@@ -553,11 +576,19 @@ pub struct Record {
     /// a handoff, and for every record written before this key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undelivered: Option<Undelivered>,
+    /// Set where the task's home settled its report while no window held the project (#2226):
+    /// see [`SettledAtHome`]. Taken off once a window knows it. Absent for every other report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at_home: Option<SettledAtHome>,
     /// The reports a task sent before [`Self::report`], oldest first (#1768): see [`Earlier`].
     /// At most [`MOST_EARLIER`], the newest kept. Absent for a task that reported once, which
     /// is every record written before the key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<Earlier>,
+    /// The request the task waits on, or waited on (#10653): see [`Waits`]. Absent for a task
+    /// that never waited, which is every record written before the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<Waits>,
     /// The newest session record the asking chat wrote since this dispatch, by its
     /// project-relative path (#1513): what a Resume of any of its records is matched by, where
     /// [`Asker::session_record`] keeps the first, which lists the dispatch. Absent until it
@@ -688,6 +719,35 @@ pub struct Undelivered {
     pub rest: Unknown,
 }
 
+/// **A report the task's home settled with no window there** (#2226), for the window that comes
+/// back to take over. It says nothing of whose task it is: a window reads it only of a chat it
+/// holds as a task itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SettledAtHome {
+    /// Which settlement it is, a ULID.
+    pub id: String,
+    /// What the task's chat owes since.
+    pub owes: crate::reopen::Owed,
+    /// The report reached no chat, so the window that comes back tells the person of it, as of one
+    /// it took itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+}
+
+/// What a home settles a report with ([`settled_at_home`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtHome {
+    pub lands: crate::taskreport::Lands,
+    pub ending: Ending,
+    /// What the task's chat owes after it.
+    pub owes: crate::reopen::Owed,
+    /// Set where the report reached no chat: the name it is kept under for its workspace, where it
+    /// has one ([`Undelivered`]).
+    pub undelivered: Option<Option<String>>,
+    /// See [`SettledAtHome::unread`]: a task the person started is owed to no workspace.
+    pub unread: bool,
+}
+
 /// Who ended a dispatch, where the app knows it was not the persona chat's own report alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -784,6 +844,23 @@ pub fn mint() -> String {
     ulid::Ulid::generate().to_string()
 }
 
+/// **Which settlement the next report of `record`'s task is** (#2226), by the record before it: the
+/// same for a report sent again because nothing of the first was recorded, and another once one
+/// was. Thirty-two hex digits, as the file a report waits in is named by.
+pub fn settlement_of(record: &Record) -> String {
+    use sha2::Digest as _;
+
+    let sent = record.earlier.len() + usize::from(record.report.is_some());
+    let last = record.earlier.last().map_or("", |one| one.at.as_str());
+    let ended = record.ended.as_deref().unwrap_or_default();
+    let state = format!("{}|{sent}|{last}|{ended}", record.id);
+    sha2::Sha256::digest(state.as_bytes())
+        .iter()
+        .take(16)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Opens the record of a dispatch that started at `now`, and answers it.
 pub fn open(root: &Path, opening: Opening, now: jiff::Timestamp) -> io::Result<Record> {
     open_as(root, mint(), opening, now)
@@ -854,7 +931,9 @@ pub fn open_on(
         worked: 0,
         limit: None,
         undelivered: None,
+        settled_at_home: None,
         earlier: Vec::new(),
+        waits: None,
         asker_last_record: None,
         from_a_phone,
         rest: Default::default(),
@@ -1119,6 +1198,12 @@ pub fn said_by(
         if kind == crate::dispatchtalk::Kind::Note {
             record.last_note = Some(crate::dispatch::stamp(now));
         }
+        use crate::dispatchtalk::Kind;
+        if matches!(kind, Kind::FollowUp | Kind::FromAbove)
+            && let Some(waits) = record.waits.as_mut()
+        {
+            waits.fix_owed = true;
+        }
         // Read whole, before any cut: a credential the cut would split is still one.
         let left_out = holds_a_secret(text);
         let text = if left_out {
@@ -1379,30 +1464,75 @@ pub fn reported_again(
     ending: Ending,
     now: jiff::Timestamp,
 ) -> io::Result<bool> {
+    change(root, id, |record| once_more(record, ending, now))
+}
+
+/// Ends `record` once more in memory, as [`reported_again`] writes it.
+fn once_more(record: &mut Record, ending: Ending, now: jiff::Timestamp) -> bool {
+    let (Some(at), Some(report)) = (record.ended.clone(), record.report.clone()) else {
+        return false;
+    };
+    if record.mode != Mode::Task || record.ended_by.is_some() {
+        return false;
+    }
+    let Some(later) = ending.report.as_ref().map(capped_report) else {
+        return false;
+    };
+    keep_earlier(
+        record,
+        Earlier {
+            at,
+            report,
+            rest: Default::default(),
+        },
+    );
+    record.ended = Some(crate::dispatch::stamp(now));
+    record.report = Some(later);
+    if let Some(usage) = ending.usage.filter(|usage| !usage.is_empty()) {
+        record.usage = Some(usage);
+    }
+    true
+}
+
+/// **Task `id` waits on request `request` from now on** (#10653): its record says so before
+/// anything else of the wait is written. `false` for a record that is not there, has ended, is
+/// not a task's, or says it already.
+pub fn starts_waiting(root: &Path, id: &str, request: u64) -> io::Result<bool> {
     change(root, id, |record| {
-        let (Some(at), Some(report)) = (record.ended.clone(), record.report.clone()) else {
-            return false;
-        };
-        if record.mode != Mode::Task || record.ended_by.is_some() {
+        let says_it = record
+            .waits
+            .as_ref()
+            .is_some_and(|waits| waits.request == request);
+        if record.mode != Mode::Task || !record.running() || says_it {
             return false;
         }
-        let Some(later) = ending.report.as_ref().map(capped_report) else {
-            return false;
-        };
-        keep_earlier(
-            record,
-            Earlier {
-                at,
-                report,
-                rest: Default::default(),
-            },
-        );
-        record.ended = Some(crate::dispatch::stamp(now));
-        record.report = Some(later);
-        if let Some(usage) = ending.usage.filter(|usage| !usage.is_empty()) {
-            record.usage = Some(usage);
-        }
+        record.waits = Some(Waits {
+            request,
+            fix_owed: false,
+            end_told: false,
+            request_ended: false,
+            rest: Default::default(),
+        });
         true
+    })
+}
+
+/// **That the wait of task `id` is over has been said** (#10653), so no later launch says it;
+/// `request_ended` where its request merged or closed. `false` for a record that is not there,
+/// still runs, never waited, or says it already.
+pub fn wait_end_told(root: &Path, id: &str, request_ended: bool) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.running() {
+            return false;
+        }
+        match record.waits.as_mut() {
+            Some(waits) if !waits.end_told => {
+                waits.end_told = true;
+                waits.request_ended |= request_ended;
+                true
+            }
+            _ => false,
+        }
     })
 }
 
@@ -1416,23 +1546,116 @@ pub fn reported_while_waiting(
     ending: Ending,
     now: jiff::Timestamp,
 ) -> io::Result<bool> {
+    change(root, id, |record| while_it_waits(record, &ending, now))
+}
+
+/// Keeps a report on `record` in memory, as [`reported_while_waiting`] writes it.
+fn while_it_waits(record: &mut Record, ending: &Ending, now: jiff::Timestamp) -> bool {
+    if !record.running() || record.mode != Mode::Task {
+        return false;
+    }
+    let Some(report) = ending.report.as_ref().map(capped_report) else {
+        return false;
+    };
+    let at = crate::dispatch::stamp(now);
+    keep_earlier(
+        record,
+        Earlier {
+            at,
+            report,
+            rest: Default::default(),
+        },
+    );
+    if let Some(waits) = record.waits.as_mut() {
+        waits.fix_owed = false;
+    }
+    true
+}
+
+/// **The home of task `id` settles its report** (#2226), at `now` and with no window there: in one
+/// write, so that whoever reads the record finds all of it settled or none. `false`, and nothing
+/// changed, for a record that is not there, is not a task's, or cannot take a report that lands
+/// so.
+pub fn settled_at_home(
+    root: &Path,
+    id: &str,
+    settling: AtHome,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    use crate::taskreport::Lands;
+
     change(root, id, |record| {
-        if !record.running() || record.mode != Mode::Task {
+        if record.mode != Mode::Task {
             return false;
         }
-        let Some(report) = ending.report.as_ref().map(capped_report) else {
-            return false;
+        let landed = match settling.lands {
+            Lands::AsItsEnd => end(record, settling.ending, None, None, now),
+            Lands::OnceMore => once_more(record, settling.ending, now),
+            Lands::WhileItWaits => while_it_waits(record, &settling.ending, now),
         };
-        let at = crate::dispatch::stamp(now);
-        keep_earlier(
-            record,
-            Earlier {
-                at,
-                report,
+        if !landed {
+            return false;
+        }
+        if let Some(kept) = settling.undelivered {
+            record.undelivered = Some(Undelivered {
+                kept: kept.filter(|name| crate::handback::a_kept_name(name)),
+                rest: Default::default(),
+            });
+        }
+        record.settled_at_home = Some(SettledAtHome {
+            id: mint(),
+            owes: settling.owes,
+            unread: settling.unread,
+        });
+        true
+    })
+}
+
+/// A window knows settlement `settlement` of task `id` ([`settled_at_home`]): the record says it no
+/// more. `false` where it says another or none.
+pub fn settlement_known(root: &Path, id: &str, settlement: &str) -> io::Result<bool> {
+    change(root, id, |record| {
+        let it = record
+            .settled_at_home
+            .as_ref()
+            .is_some_and(|one| one.id == settlement);
+        if it {
+            record.settled_at_home = None;
+        }
+        it
+    })
+}
+
+/// **The wait of task `id` on its request is over**, as the request ended (#10650) or as the task
+/// was closed (#10649): its record ends at `now` with the last report it kept while it waited
+/// ([`reported_while_waiting`]), moved out of [`Record::earlier`], or with `otherwise`, purlis's
+/// words, where it kept none. Nothing on it says which it was. `false` for a record that is not
+/// there, has ended or is not a task's.
+pub fn wait_over(
+    root: &Path,
+    id: &str,
+    otherwise: &str,
+    usage: Option<Usage>,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if record.mode != Mode::Task || !record.running() {
+            return false;
+        }
+        let report = record.earlier.pop().map_or_else(
+            || Report {
+                outcome: Outcome::Done,
+                text: otherwise.to_owned(),
+                changed: Changed::default(),
                 rest: Default::default(),
             },
+            |last| last.report,
         );
-        true
+        let ending = Ending {
+            report: Some(report),
+            usage,
+        };
+        end(record, ending, None, None, now)
     })
 }
 
@@ -1766,17 +1989,27 @@ pub fn kept_open(root: &Path, id: &str) -> io::Result<bool> {
 /// **The report of task `id` reached no chat** (#1513): the chat that asked had gone, and the
 /// report was kept in `kept` for its workspace, or for nobody where `kept` is none. `false`
 /// for a record that is not there, is not a task's, or says so already: the first word is
-/// the one kept. A name that is not one a kept report has is not written.
+/// the one kept. **But a record that says it with no name is given `kept`** (#2226): its session
+/// host marked it owed before any copy was kept, and a copy no record names is never taken back.
+/// A name that is not one a kept report has is not written.
 pub fn kept_undelivered(root: &Path, id: &str, kept: Option<&str>) -> io::Result<bool> {
     let kept = kept.filter(|name| crate::handback::a_kept_name(name));
     change(root, id, |record| {
-        if record.mode != Mode::Task || record.undelivered.is_some() {
+        if record.mode != Mode::Task {
             return false;
         }
-        record.undelivered = Some(Undelivered {
-            kept: kept.map(str::to_owned),
-            rest: Default::default(),
-        });
+        match record.undelivered.as_mut() {
+            Some(owed) if owed.kept.is_none() && kept.is_some() => {
+                owed.kept = kept.map(str::to_owned);
+            }
+            Some(_) => return false,
+            None => {
+                record.undelivered = Some(Undelivered {
+                    kept: kept.map(str::to_owned),
+                    rest: Default::default(),
+                });
+            }
+        }
         true
     })
 }
@@ -2270,6 +2503,16 @@ pub fn unread(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether the store at `root` holds a task whose chat started, or may: a folder that does not list
+/// whole and a file that does not read as a record may each hold one.
+pub fn may_hold_a_task(root: &Path) -> bool {
+    let (ids, whole) = listed_ids(root);
+    !whole
+        || ids
+            .iter()
+            .any(|id| read(root, id).is_none_or(|one| one.mode == Mode::Task && !one.did_not_start))
+}
+
 /// The text of record `id`'s file, however it reads as a record ([`unread`]).
 fn raw(root: &Path, id: &str) -> Option<String> {
     use std::io::Read;
@@ -2523,6 +2766,7 @@ fn capped(record: &Record) -> Record {
         worked: record.worked,
         limit: record.limit,
         undelivered: record.undelivered.clone(),
+        settled_at_home: record.settled_at_home.clone(),
         earlier: record
             .earlier
             .iter()
@@ -2532,6 +2776,7 @@ fn capped(record: &Record) -> Record {
                 rest: earlier.rest.clone(),
             })
             .collect(),
+        waits: record.waits.clone(),
         asker_last_record: record.asker_last_record.as_deref().map(path),
         from_a_phone: record.from_a_phone,
         rest: record.rest.clone(),
@@ -2649,6 +2894,10 @@ pub fn sound(record: &Record) -> bool {
             .as_ref()
             .and_then(|kept| kept.kept.as_deref())
             .is_none_or(crate::handback::a_kept_name)
+        && record
+            .settled_at_home
+            .as_ref()
+            .is_none_or(|settled| an_id(&settled.id))
         && record.report.as_ref().is_none_or(a_report)
         && record.earlier.len() <= MOST_EARLIER
         && record
@@ -2995,10 +3244,21 @@ pub fn listed_on(root: &Path, path: &str) -> Vec<Record> {
     made
 }
 
+/// Whether `record`'s task reported and waits on its request ([`Waits`]). A running task that keeps
+/// a report it sent does too: `waits` may not have been written, or an older build dropped it, and
+/// reading that as a task that owes its report would fail one that had sent it.
+fn waits_on_its_request(record: &Record) -> bool {
+    record.mode == Mode::Task
+        && record.running()
+        && (record.waits.is_some() || !record.earlier.is_empty())
+}
+
 /// Ends every running dispatch whose persona chat `still_open` does not answer for, at `now`:
 /// as [`ENDED_WITHOUT_A_REPORT`], failed, where it owed a report, and with none where it owed
 /// none. **A task that owed a chat its report is marked [`Undelivered`]** (#1513): that chat
-/// is not open either, and is told when it comes back. How many ended.
+/// is not open either, and is told when it comes back. **One that waited on its request had
+/// reported** ([`waits_on_its_request`]): it ends with the last report it kept, as [`wait_over`]
+/// ends it, and is owed to nobody (#10649). How many ended.
 ///
 /// **A task whose asking chat `still_open` does not answer for either is cleared and forgotten
 /// as it ends** ([`clear_forgetting`], #1556), as one that ends after its asking chat closed
@@ -3030,6 +3290,27 @@ pub fn settle_asked(
             let owed = record.mode == Mode::Task && record.report_owed && !record.asker.by_person;
             // Ended and owed in one write (#2272): no reader finds it ended and owed to nobody.
             let ended = change(root, &record.id, |held| {
+                if waits_on_its_request(held) {
+                    let request = held.waits.as_ref().map_or(0, |waits| waits.request);
+                    let report = held.earlier.pop().map(|last| last.report).or_else(|| {
+                        Some(Report {
+                            outcome: Outcome::Done,
+                            text: crate::waitingwords::reported_and_waited_on(request),
+                            changed: Changed::default(),
+                            rest: Default::default(),
+                        })
+                    });
+                    return end(
+                        held,
+                        Ending {
+                            report,
+                            usage: None,
+                        },
+                        None,
+                        None,
+                        now,
+                    );
+                }
                 let ending = ended_unreported(held, None);
                 if !end(held, ending, by, None, now) {
                     return false;
@@ -3056,7 +3337,16 @@ pub fn settle_asked(
 /// settles one whose chat is gone, at `now`. Failed as [`ENDED_WITHOUT_A_REPORT`] where it owed a
 /// report, and kept as owed to its asking chat ([`Undelivered`]), which the window hands it when
 /// it is back; its row is kept, since the chat that asked may still be at work. How many ended.
+///
+/// **Not one that waits on its request** (#10649): it had reported, and its program's end does not
+/// end its wait. The window brings it back waiting, and is what tells the chat that asked.
 pub fn ended_unwatched(root: &Path, id: &str, number: u32, now: jiff::Timestamp) -> usize {
+    let waits = running(root)
+        .iter()
+        .any(|one| named(&one.worker.chat, Some(id), Some(number)) && waits_on_its_request(one));
+    if waits {
+        return 0;
+    }
     settle_asked(
         root,
         |worker| !named(worker, Some(id), Some(number)),
@@ -3167,6 +3457,37 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
             outcome: Outcome::Failed,
             text: ENDED_WITHOUT_A_REPORT.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
+        }),
+        usage,
+    }
+}
+
+/// How `record`'s dispatch ends with its persona chat's report: `outcome` and `text` are the
+/// report's, and `changed` is what it says changed, where it says.
+pub fn ended_reporting(
+    record: &Record,
+    outcome: Outcome,
+    text: &str,
+    changed: Option<&str>,
+    usage: Option<Usage>,
+) -> Ending {
+    Ending {
+        report: Some(Report {
+            outcome,
+            text: text.to_owned(),
+            // What it says changed is the chat's own words, kept as said (#1452). The branch
+            // is the one the app cut for it (#1453), from this record and never from the
+            // report.
+            changed: Changed {
+                said: changed.map(str::to_owned),
+                branch: record
+                    .place
+                    .worktree
+                    .as_ref()
+                    .and_then(|tree| tree.branch.clone()),
+                ..Changed::default()
+            },
             rest: Default::default(),
         }),
         usage,

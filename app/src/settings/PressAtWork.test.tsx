@@ -11,7 +11,9 @@ import { userEvent } from "@testing-library/user-event";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostForgeRow } from "../bindings";
-import type { CollectionEntry, LiveSetting } from "./groups";
+import { CollectionView } from "./Collection";
+import type { Driven, EntryRefusal } from "./driver";
+import type { Collection, CollectionEntry, LiveSetting } from "./groups";
 import { HostForge } from "./HostForge";
 import { HostsTable } from "./HostsTable";
 import { forgetPools } from "../pools";
@@ -170,4 +172,99 @@ describe("a press in Settings", () => {
     expect(await screen.findByText(/It did not answer/)).toBeInTheDocument();
     expect(check).toHaveAccessibleName("Check this machine");
   });
+
+  it("says why a pool's machine was not checked when the call itself fails, and stops turning", async () => {
+    const at = { route: "ssh://me@lab", identity: null, ca: null, cert: null, key: null };
+    mockIPC((cmd) => {
+      if (cmd === "pool_connection")
+        return { ...at, key_vault: null, key_name: null, context: "lab" };
+      if (cmd === "pool_connection_meet") throw new Error("the core went away");
+      return null;
+    });
+    render(<PoolConnection pool="work" host="lab" plane="p" />);
+    const check = await screen.findByRole("button", { name: "Check this machine" });
+    await userEvent.click(check);
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(check).not.toHaveAttribute("aria-busy");
+    expect(button("Stop comparing with lab")).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("says why a signing key was not replaced when the call itself fails, and stops turning", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "signing_state") return { on: true, title: "purlis", accounts: [] };
+      if (cmd === "signing_accounts_keys") return [];
+      if (cmd === "signing_replace_key") throw new Error("the core went away");
+      return null;
+    });
+    function Card() {
+      const { control } = (signedCommits as LiveSetting).useControl();
+      return <>{control({ id: "signing", labelledBy: "signing-label" })}</>;
+    }
+    render(<Card />);
+    const replace = await screen.findByRole("button", { name: "Replace key" });
+    await userEvent.click(replace);
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(replace).not.toHaveAttribute("aria-busy");
+    expect(button("Remove signing…")).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("a collection's forms in Settings (#10789)", () => {
+  const ENTRY: CollectionEntry = { id: "a", label: "alpha", name: "alpha", settings: [] };
+  const COLLECTION: Collection = {
+    name: "profiles",
+    noun: "profile",
+    base: null,
+    entries: [ENTRY],
+    fields: [{ field: "name", label: "Name", kind: "text", help: "" }],
+    renames: true,
+  };
+  /** The collection, whose every send is `entry`'s to answer. */
+  function shown(entry: () => Promise<EntryRefusal | undefined>) {
+    const sent = vi.fn(entry);
+    const driver = { entry: sent, pending: {}, refused: {} } as unknown as Driven<unknown>;
+    render(
+      <CollectionView
+        id="profiles"
+        collection={COLLECTION}
+        settings={[]}
+        driver={driver}
+        row={() => null}
+        onGo={vi.fn()}
+        reachable={() => true}
+      />,
+    );
+    return sent;
+  }
+  const FORMS = [
+    ["Add profile", "Name", "Add profile"],
+    ["Rename", "New name", "Rename"],
+  ] as const;
+
+  it.each(FORMS)("%s is sent once, though Enter is pressed twice", async (opens, field, sends) => {
+    const sent = shown(() => new Promise(() => undefined));
+    await userEvent.click(button(new RegExp(`^${opens}`)));
+    const form = screen.getByRole("form");
+    await userEvent.type(within(form).getByLabelText(field), "beta{Enter}{Enter}");
+    expect(sent).toHaveBeenCalledTimes(1);
+    const send = within(form).getByRole("button", { name: new RegExp(`^${sends}`) });
+    await waitFor(() => expect(send.querySelector(".spinning")).not.toBeNull());
+    await userEvent.type(within(form).getByLabelText(field), "{Enter}");
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(FORMS)(
+    "%s says why a send failed, and can be sent again",
+    async (opens, field, sends) => {
+      const sent = shown(() => Promise.reject(new Error("the core went away")));
+      await userEvent.click(button(new RegExp(`^${opens}`)));
+      const form = screen.getByRole("form");
+      await userEvent.type(within(form).getByLabelText(field), "beta{Enter}");
+      expect((await screen.findAllByText(/the core went away/)).length).toBeGreaterThan(0);
+      const send = within(form).getByRole("button", { name: new RegExp(`^${sends}`) });
+      expect(send).not.toHaveAttribute("aria-busy");
+      await userEvent.click(send);
+      expect(sent).toHaveBeenCalledTimes(2);
+    },
+  );
 });

@@ -5,7 +5,12 @@ import { useState } from "react";
 import { commands, type PlaneId, type PlaneSaving, type SaveKey } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { Radio, RadioGroup } from "./ui/choice/Radio";
-import { beginResolveStep, endResolveStep, useResolvePress } from "./resolvePress";
+import {
+  beginResolveStep,
+  endResolveStep,
+  useResolvePress,
+  type ResolveStep,
+} from "./resolvePress";
 import { clockNow } from "./rowClock";
 import {
   askWayOut,
@@ -51,7 +56,11 @@ export function SaveConflict({
   onSaved?: () => void;
 }) {
   const { running, said, empty, files: stoppedIn } = useResolvePress(plane);
-  const busy = running !== undefined;
+  /** Which button is at work and which are off, known in a tab opened after the press too. */
+  const work = (which: ResolveStep): Pick<NoticeAction, "pending" | "unavailable"> => ({
+    pending: running === which,
+    unavailable: running !== undefined && running !== which,
+  });
   /** The person's choice for each settings key in conflict, by its file, its key and the two
    *  values it was made between: a folder made again with another value asks again. */
   const [picks, setPicks] = useState<Record<string, "ours" | "theirs">>({});
@@ -133,7 +142,7 @@ export function SaveConflict({
       <Notice
         cause="saving-resolve-making"
         running
-        fixes={[{ label: "Resolve", onPress: () => undefined, busy: true }]}
+        fixes={[{ label: "Resolve", onPress: () => undefined, ...work("start") }]}
         under={files || undefined}
       >
         {`Making the resolve folder and bringing ${incoming} into it… You can go on working meanwhile; saves wait.`}
@@ -149,14 +158,14 @@ export function SaveConflict({
     const marked = saving.conflicts.filter(
       (path) => !(saving.resolving?.keys ?? []).some((one) => one.file === path),
     );
-    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, busy };
+    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, ...work("chat") };
     const carryOn: NoticeAction = {
       label: "Continue",
       onPress: () => step("continue"),
-      busy,
+      ...work("continue"),
     };
-    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), busy };
-    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), busy };
+    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), ...work("abort") };
+    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), ...work("skip") };
     const keys = saving.resolving?.keys ?? [];
     const pick = (one: SaveKey, picked: "ours" | "theirs") =>
       setPicks((was) => ({ ...was, [keyId(one)]: picked }));
@@ -210,14 +219,14 @@ export function SaveConflict({
   }
   if (saving.stoppedBy === "rebase" || saving.stoppedBy === "merge") {
     const stop = saving.stoppedBy === "merge" ? "merge" : "replay";
-    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, busy };
+    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, ...work("chat") };
     const carryOn: NoticeAction = {
       label: "Continue",
       onPress: () => step("continue"),
-      busy,
+      ...work("continue"),
     };
-    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), busy };
-    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), busy };
+    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), ...work("abort") };
+    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), ...work("skip") };
     return (
       <Notice
         cause="saving-resolving"
@@ -243,7 +252,7 @@ export function SaveConflict({
   const resolve: NoticeAction = {
     label: "Resolve",
     onPress: () => step("start"),
-    busy,
+    ...work("start"),
   };
   return (
     <Notice

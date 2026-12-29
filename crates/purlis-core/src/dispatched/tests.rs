@@ -364,6 +364,54 @@ fn a_prompt_not_known_to_be_empty_holds_back_a_line_for_a_phone_though_a_turn_en
 }
 
 #[test]
+fn a_line_not_typed_leaves_what_it_was_for_to_the_next_one() {
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
+    let number = ledger.from_a_phone(ASKER, "go on".to_owned());
+    let landed = ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing);
+    assert_eq!(landed.len(), 2, "{landed:?}");
+
+    let begun = ledger.begun_so_far(ASKER);
+    ledger.not_nudged(ASKER, landed.clone(), begun);
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        landed
+    );
+
+    // A message taken back meanwhile needs no line.
+    assert_eq!(
+        ledger.phone_message_taken_back(ASKER, number),
+        PhoneMessage::TakenBack
+    );
+    ledger.not_nudged(ASKER, landed, begun);
+    let left = ledger.nudge_step(ASKER, WAITING);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert!(!left.contains(&Landed::FromAPhone), "{left:?}");
+}
+
+#[test]
+fn a_line_not_typed_leaves_nothing_to_the_next_one_where_a_turn_began_meanwhile() {
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    let begun = ledger.begun_so_far(ASKER);
+    let landed = ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing);
+    assert_eq!(landed.len(), 2, "{landed:?}");
+
+    // The person's own line begins a turn, whose hook reads the message.
+    ledger.turn_began(ASKER);
+    assert_eq!(ledger.talk.read_from_person(ASKER).len(), 1);
+    ledger.not_nudged(ASKER, landed, begun);
+    ledger.turn_ended(ASKER);
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        Vec::new(),
+        "that turn was handed it all"
+    );
+}
+
+#[test]
 fn keys_that_left_the_prompt_empty_still_hold_back_a_line_about_a_report() {
     let mut ledger = Ledger::default();
     ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
@@ -1480,7 +1528,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
 // ----- cancelling ----------------------------------------------------------------------
 //
 // How a cancel's one bounded turn goes (what is typed, and when the task is ended) is the
-// app's stop machine's, and is tested there (`stopping::tests`, #1459). The ledger keeps
+// stop machine's, and is tested there (`crate::stops`, #1459). The ledger keeps
 // what a cancel is: who asked for it, that it is under way, and the outcome it sets.
 
 fn cancelling() -> Ledger {
@@ -3891,6 +3939,50 @@ fn a_waiting_task_is_cancelled_whether_or_not_its_program_runs() {
     assert!(!ledger.cancelled_while_waiting(TASK));
 }
 
+/// #10650: a waiting task whose request ended is ended at once asleep, at rest, or where it was
+/// never heard from, and in a turn as that turn ends, however long it takes.
+#[test]
+fn a_waiting_task_whose_request_ended_ends_at_rest_or_as_its_turn_does() {
+    for (seen, asleep) in [(WAITING, false), (RUNNING, true), (ENDED, false)] {
+        let mut ledger = Ledger::default();
+        assert!(!ledger.wait_over(TASK, seen, asleep), "{seen:?}");
+        assert!(ledger.ending(TASK), "{seen:?}");
+        assert_eq!(
+            ledger.end_step(
+                TASK,
+                if asleep { WAITING } else { seen },
+                false,
+                Looked::WaitedOut
+            ),
+            Ends::End,
+            "{seen:?}"
+        );
+    }
+
+    let mut ledger = Ledger::default();
+    assert!(ledger.wait_over(TASK, RUNNING, false), "its turn goes on");
+    let look = |ledger: &mut Ledger, seen, looked| ledger.end_step(TASK, seen, false, looked);
+    assert_eq!(look(&mut ledger, RUNNING, Looked::WaitedOut), Ends::Hold);
+    assert_eq!(look(&mut ledger, WAITING, Looked::Moved), Ends::Settle);
+    assert_eq!(look(&mut ledger, WAITING, Looked::Settled), Ends::End);
+}
+
+#[test]
+fn the_asking_chat_is_typed_one_line_for_a_request_that_ended_though_its_task_has_closed() {
+    assert_eq!(
+        nudge(&[Landed::RequestEnded(9)]),
+        "purlis: purlis notes that the request a task this chat dispatched waited on has ended \
+         (chat 9). It is attached to this turn as context."
+    );
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::RequestEnded(TASK));
+    ledger.forget(TASK, Some((ASKER, "check the queue")));
+    assert_eq!(
+        ledger.nudge_step(ASKER, WAITING),
+        vec![Landed::RequestEnded(TASK)]
+    );
+}
+
 #[test]
 fn a_waiting_task_owes_a_report_at_its_turns_end_only_awake_and_for_a_fix_it_was_told() {
     let from = waiting_on_its_request();
@@ -3989,6 +4081,19 @@ fn a_waiting_tasks_report_keeps_the_answers_on_their_way_to_it() {
     assert!(told.contains(&Landed::Answer), "{told:?}");
     assert!(told.contains(&Landed::PersonAnswered), "{told:?}");
     assert_eq!(ledger.talk.from_person(TASK).len(), 1, "to be handed over");
+}
+
+#[test]
+fn a_chat_is_typed_one_line_when_a_waiting_task_below_it_loses_the_chat_that_asked() {
+    assert_eq!(
+        nudge(&[Landed::Wait(9)]),
+        "purlis: purlis notes what became of a task below this chat that waited on its request \
+         (chat 9). It is attached to this turn as context."
+    );
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::Wait(TASK));
+    ledger.followed(TASK, 12);
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), vec![Landed::Wait(12)]);
 }
 
 #[test]

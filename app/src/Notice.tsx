@@ -61,6 +61,7 @@ import {
   ToggleButton,
   type ButtonVariant,
 } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import {
   MessageBody,
   MessageForm,
@@ -144,13 +145,13 @@ export type NoticeAction = {
   /** For a press that opens something under the line (a fix's form, #1250): the id of what
    *  it opens and whether it is open, said to a screen reader as the button's state. */
   opens?: { id: string; open: boolean };
-  /** While what the press started is on its way: the button says it is busy and cannot be
-   *  pressed, and a press sends nothing (an Undo in flight, #1190). `aria-disabled` and not
-   *  `disabled`, so the keyboard stays on it rather than dropping to the page (#1700). */
+  /** While what a press of the Notice's started is on its way (an Undo in flight, #1190): the one
+   *  pressed says it works and the others are off, a press sends nothing, and the keyboard stays
+   *  where it is (#1700). For an owner with one flag for all its ways out. */
   busy?: boolean;
   /** **The press of this one is at work** (#10789): the button draws its turning mark and keeps
-   *  the focus. Beside it, the others are `unavailable`, so one button alone says it works. A
-   *  Notice still to move says `busy`, which marks no button as the one pressed. */
+   *  the focus. Beside it, the others are `unavailable`, so one button alone says it works. For
+   *  an owner that knows which is at work; one that knows only that something is says `busy`. */
   pending?: boolean;
   /** What the button says while `pending`, true of what is under way. */
   pendingSays?: string;
@@ -862,6 +863,7 @@ export function FixWay({
    *  as an answer that grants or a plain one. */
   variant?: ButtonVariant;
 }) {
+  const [pressed, press] = usePressed<"this">(busy === true);
   return (
     <Button
       ref={button}
@@ -872,19 +874,15 @@ export function FixWay({
       data-lead={lead ? "" : undefined}
       aria-expanded={opens?.open}
       aria-controls={opens?.open ? opens.id : undefined}
-      aria-disabled={busy || off !== undefined || undefined}
-      aria-busy={busy || undefined}
-      pending={pending}
+      pending={pending === true || pressed !== undefined}
       pendingSays={pendingSays}
-      unavailable={unavailable}
+      unavailable={unavailable === true || busy === true || off !== undefined}
       tooltip={off}
-      onPress={
-        busy || off !== undefined
-          ? undefined
-          : (press) => {
-              if (mayAct(press.target)) onPress();
-            }
-      }
+      onPress={(at) => {
+        if (!mayAct(at.target)) return;
+        press("this");
+        onPress();
+      }}
     >
       {label}
     </Button>

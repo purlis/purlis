@@ -2043,6 +2043,7 @@ fn a_close_says_the_task_is_closed_and_a_refused_one_says_why() {
         What::Close { of: 9 } => Answer::Task(Box::new(Answered::Closed {
             of: 9,
             name: "check the queue".to_owned(),
+            left: Some("Request 12 is still open; this chat can still merge it.".to_owned()),
         })),
         What::Close { of } => Answer::No {
             why: purlis_core::dispatched::not_yours(*of),
@@ -2062,6 +2063,7 @@ fn a_close_says_the_task_is_closed_and_a_refused_one_says_why() {
         "{}",
         text(&out.stdout)
     );
+    assert!(text(&out.stdout).contains("shows it. Request 12 is still open; this chat can still"));
     let out = purlis_as(
         &root(&tmp),
         Some(&app),
@@ -3312,6 +3314,7 @@ fn a_cancel_of_a_task_whose_chat_never_started_says_its_dispatch_ended() {
         Answer::Task(Box::new(Answered::Closed {
             of: 77,
             name: "tidy up".to_owned(),
+            left: None,
         }))
     });
 

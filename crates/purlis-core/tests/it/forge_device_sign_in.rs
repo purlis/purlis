@@ -30,6 +30,7 @@ use purlis_core::forge::signingkeys;
 use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Failure, Forge, ForgeError, Kind};
 use purlis_core::secrets::keyring::Store;
+use purlis_core::usagedata::{Blocked, SignInReason, blocked_on_this_thread};
 use secrecy::ExposeSecret;
 
 /// What the stand-in grants. Not shaped like any forge's token: the commit hook scans for those.
@@ -357,13 +358,19 @@ fn a_person_confirms_the_code_and_comes_back_signed_in_on_github_com() {
 #[test]
 fn a_code_that_lapses_or_is_refused_signs_nobody_in_and_keeps_nothing() {
     purlis_core::unsteered!();
-    for (answer, ended, says) in [
+    for (answer, ended, says, reason) in [
         (
             "expired_token",
             Ended::Expired,
             "Sign in again to get a new",
+            SignInReason::Expired,
         ),
-        ("access_denied", Ended::Denied, "was not signed in"),
+        (
+            "access_denied",
+            Ended::Denied,
+            "was not signed in",
+            SignInReason::Declined,
+        ),
     ] {
         let machine = Machine::new();
         let forge = Scripted::answering(&[
@@ -373,6 +380,8 @@ fn a_code_that_lapses_or_is_refused_signs_nobody_in_and_keeps_nothing() {
         ]);
         let why = machine.sign_in(&forge).unwrap_err();
         assert_eq!(why, ended);
+        // All that Usage data is told of it (#10710).
+        assert_eq!(blocked_on_this_thread(), [Blocked::SignIn(reason)]);
         assert!(why.said("GitHub").contains(says), "{}", why.said("GitHub"));
         assert!(machine.list().is_empty());
         assert!(machine.files_but_the_keyring().is_empty());
@@ -394,6 +403,10 @@ fn a_grant_without_a_scope_purlis_needs_is_refused_naming_it() {
         panic!("a grant without read:org was taken");
     };
     assert!(why.contains("without the read:org scope"), "{why}");
+    assert_eq!(
+        blocked_on_this_thread(),
+        [Blocked::SignIn(SignInReason::Other)]
+    );
     assert!(why.contains("Sign in again"), "{why}");
     assert!(!why.contains(ACCESS), "{why}");
     assert!(machine.list().is_empty());

@@ -4,14 +4,19 @@
 //! **Usage data on a computer** (#10706, spec #10702; ADR 0083 as amended 2026-12-27): what the
 //! desktop hands [`purlis_usage_data`], the crate that decides what is kept and what leaves.
 //!
-//! - **Its folder** is purlis's machine directory, so its files are Machine, device-bound (ADR
-//!   0069), and a chat's sandbox neither reads nor writes them (`sandbox::denied`, over
-//!   [`FILES`]). The answer is the machine's, never a project's.
+//! - **Its folder** is [`DIR`], its own in purlis's machine directory, so its files are Machine,
+//!   device-bound (ADR 0069), and a chat's sandbox neither reads nor writes anything in it, a file
+//!   being written included (`sandbox::denied`). The answer is the machine's, never a project's.
 //! - **Every send is in the network log** under a feature of its own, as a third party's:
-//!   [`send_due`] is the desktop's one way to send, and lists what its carrier did.
+//!   [`send_due`] is the desktop's one way to send, and lists what its carrier did. What cannot
+//!   be listed is not sent. No chat reads the log, which says when this machine sent.
 //! - **What had already happened at the yes** ([`passed`]) is read from what purlis keeps of its
-//!   own projects, and errs towards "it had": a milestone wrongly passed is not sent.
+//!   own projects, and errs towards "it had": a milestone wrongly passed is not sent. It is read
+//!   again as [`follow`] starts, for what happened under `DO_NOT_TRACK`.
 //! - **A chat that is really answered** is [`answered`]'s to tell, from its own harness's hook.
+//! - **A setup step that was blocked** (#10710) is told by the function that refused it
+//!   ([`step_was_blocked`]), with a reason of the fixed list and never the refusal's words. Only
+//!   the window's process hears of one ([`telling_of_blocked_steps`]).
 //!
 //! **No build has a recipient yet** ([`this_build`]): #10712 adds the one there will be. Until
 //! then no yes can be given, no thread starts and nothing is sent.
@@ -20,30 +25,31 @@
 //! own hook listener. The `purlis` binary, which is also a chat's tools, names it nowhere
 //! (`tests/it/usage_data_is_answered_in_the_window_alone.rs`).
 
+use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 #[cfg(feature = "test-support")]
 pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
-    About, Agreed, Answer, Build, Carried, Carrier, Channel, Device, Event, Fact, LOOK_EVERY,
-    Milestone, NotKept, Os, Outcome, Recipient, Request, Sends, Sent, Standing, Terms, UsageData,
+    About, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
+    CreateProjectReason, Deleted, Device, Event, Fact, GetProjectReason, GitReason, LOOK_EVERY,
+    LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request, SENT_FILE, Sends,
+    Sent, SignInReason, Standing, StartChatReason, Terms, UsageData,
 };
 
 use crate::hookwire::Report;
+use crate::machine::Dropped;
 use crate::netlog;
 use crate::state;
 
-/// The files Usage data is kept in, in purlis's machine directory. No chat reads or writes one.
-pub const FILES: [&str; 3] = [
-    purlis_usage_data::FILE,
-    purlis_usage_data::SENT_FILE,
-    purlis_usage_data::LOCK_FILE,
-];
+/// The folder Usage data is kept in, in purlis's machine directory, `0700` and holding nothing
+/// else. No chat reads or writes anything in it.
+pub const DIR: &str = "usage-data";
 
 /// A device purlis has been on for longer than this may have had a chat in a project it has since
 /// forgotten.
@@ -110,7 +116,8 @@ fn main_number(version: &str) -> Option<u16> {
 /// whether `DO_NOT_TRACK` is set ([`crate::updates::opted_out_here`]).
 pub fn open(config_root: &Path, build: Option<Build>, do_not_track: bool) -> io::Result<UsageData> {
     crate::machine::supported()?;
-    let dir = crate::machine::private_dir(config_root)?;
+    let dir = crate::machine::private_dir(config_root)?.join(DIR);
+    crate::machine::tightened(&dir)?;
     Ok(UsageData::at(
         dir,
         purlis_usage_data::Host {
@@ -128,45 +135,94 @@ fn random() -> io::Result<u128> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-/// **The person's answer, kept.** A yes notes what has already happened on this machine.
+/// **The person's answer, kept.** A yes notes what has already happened on this machine. A no
+/// answers what it deleted ([`UsageData::say_no`]); a yes deletes nothing.
 pub fn answer(
     data: &UsageData,
     config_root: &Path,
     yes: bool,
     now: Timestamp,
-) -> Result<(), NotKept> {
-    if yes {
-        data.say_yes(&passed(config_root, now), now)
+) -> Result<Deleted, NotKept> {
+    let deleted = if yes {
+        data.say_yes(&passed(config_root, now), now)?;
+        Deleted::default()
     } else {
-        Ok(data.say_no(now)?)
-    }
+        data.say_no(now)?
+    };
+    *lock_answers().entry(config_root.to_path_buf()).or_default() += 1;
+    Ok(deleted)
+}
+
+/// How many answers this process has kept, by the folder they are kept under. A fact told before
+/// the last of them is not kept under it: it may have happened while the answer was no.
+static ANSWERS: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+
+fn lock_answers() -> MutexGuard<'static, BTreeMap<PathBuf, u64>> {
+    ANSWERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn answers_under(config_root: &Path) -> u64 {
+    lock_answers().get(config_root).copied().unwrap_or_default()
 }
 
 /// **The milestones that have already happened here**, as far as the projects this machine
 /// remembers can say.
 ///
 /// A chat counts as answered once any was ever started, and a store or a project that cannot be
-/// read counts as one with chats. So does a device more than a day old, whose chats may have been
-/// in a project it no longer remembers. Someone who has used purlis for months never looks new, and
+/// read counts as one with chats. So does a project the person took off the list, and a device more
+/// than a day old. Someone who has used purlis for months never looks new, and
 /// the cost is a milestone not told: of a person who said yes days after they installed purlis, or
-/// between starting a chat and its answer.
+/// between starting a chat and its answer, or who said yes on the first day and reached their first
+/// answer only after opening purlis again on a later one ([`follow`]).
+///
+/// The other milestones are taken the same way (#10710): a project this machine remembers was
+/// opened, a chat that may have been answered was started, and a task's record says it was
+/// dispatched. **A phone needs no such guess**: the file its record is in is made with the first
+/// pairing and never taken away.
 pub fn passed(config_root: &Path, now: Timestamp) -> Vec<Milestone> {
     let machine = crate::machine::read(config_root);
-    let had_a_chat = machine.unreadable.is_some()
+    let cannot_tell = machine.unreadable.is_some()
+        || machine.store.forgot_a_project
+        // What it read and could not take: the whole store, or a project no one can then ask.
+        || machine
+            .dropped
+            .iter()
+            .any(|one| matches!(one, Dropped::TheStore(_) | Dropped::Recent { .. }))
+        // The next write replaces such a store, and keeps what it was beside the new one.
+        || crate::machine::dir(config_root)
+            .join(crate::machine::UNREAD)
+            .symlink_metadata()
+            .is_ok()
         || machine.store.device.as_ref().is_some_and(|device| {
             let age = i128::from(now.as_second()) - i128::from(device.created);
             age > i128::from(NEW_FOR.as_secs())
-        })
-        || machine
-            .store
-            .recents
-            .iter()
-            .any(|recent| may_have_had_a_chat(&recent.plane));
-    if had_a_chat {
-        vec![Milestone::FirstChatAnswered]
-    } else {
-        Vec::new()
-    }
+        });
+    let in_any = |may_have: fn(&Path) -> bool| {
+        cannot_tell
+            || machine
+                .store
+                .recents
+                .iter()
+                .any(|recent| may_have(&recent.plane))
+    };
+    let had_a_chat = in_any(may_have_had_a_chat);
+    let had_a_phone = crate::machine::dir(config_root)
+        .join(crate::machine::PHONES_FILE)
+        .symlink_metadata()
+        .is_ok();
+    [
+        (Milestone::FirstProjectOpened, in_any(|_| true)),
+        (Milestone::FirstChatStarted, had_a_chat),
+        (Milestone::FirstChatAnswered, had_a_chat),
+        (
+            Milestone::FirstTaskDispatched,
+            in_any(may_have_dispatched_a_task),
+        ),
+        (Milestone::PhonePaired, had_a_phone),
+    ]
+    .into_iter()
+    .filter_map(|(milestone, had)| had.then_some(milestone))
+    .collect()
 }
 
 /// Whether the project at `plane` ever dealt a chat its number, or cannot be asked.
@@ -176,6 +232,11 @@ fn may_have_had_a_chat(plane: &Path) -> bool {
         Ok(None) => !plane.is_dir(),
         Err(_) => true,
     }
+}
+
+/// Whether a chat of the project at `plane` ever gave another a task, or it cannot be asked.
+fn may_have_dispatched_a_task(plane: &Path) -> bool {
+    !plane.is_dir() || crate::dispatchrecord::may_hold_a_task(plane)
 }
 
 /// **What `report` says happened, if a chat was answered**: its own harness ended a turn, under
@@ -188,7 +249,9 @@ pub fn answered(report: &Report, conversation: Option<&str>) -> Option<Fact> {
         .then_some(Fact::milestone(Milestone::FirstChatAnswered))
 }
 
-/// **Sends what is due**, if anything is, and lists it in the network log.
+/// **Sends what is due**, if anything is, and lists it in the network log. What could not be
+/// listed is not sent, and waits for another day. Its line is written once an answer came or
+/// did not, as every call's is.
 pub fn send_due(
     data: &UsageData,
     carrier: &dyn Carrier,
@@ -202,26 +265,31 @@ struct Listed<'a>(&'a dyn Carrier);
 
 impl Carrier for Listed<'_> {
     fn carry(&self, request: &Request) -> Carried {
+        let uri = request.url.parse::<http::Uri>().ok();
+        let host = uri.as_ref().and_then(netlog::host_of);
+        let (Some(uri), Some(host), true) = (uri, host, netlog::can_list()) else {
+            tracing::warn!(
+                "purlis: Usage data was not sent: it could not be listed in the network log"
+            );
+            return Carried::NotSent;
+        };
         let started = Instant::now();
         let carried = self.0.carry(request);
-        if let Ok(uri) = request.url.parse::<http::Uri>()
-            && let Some(host) = uri.authority()
-        {
-            let status = match carried {
-                Carried::Answered(status) => Some(status),
-                Carried::NoAnswer => None,
-            };
-            netlog::record(netlog::Call {
-                feature: netlog::Feature::UsageData,
-                via: netlog::Via::Https,
-                host: host.as_str(),
-                method: "POST",
-                path: uri.path(),
-                status,
-                answered: status.is_some(),
-                took: started.elapsed(),
-            });
-        }
+        let status = match carried {
+            Carried::Answered(status) => Some(status),
+            Carried::NoAnswer => None,
+            Carried::NotSent => return carried,
+        };
+        netlog::record(netlog::Call {
+            feature: netlog::Feature::UsageData,
+            via: netlog::Via::Https,
+            host: &host,
+            method: "POST",
+            path: uri.path(),
+            status,
+            answered: status.is_some(),
+            took: started.elapsed(),
+        });
         carried
     }
 }
@@ -234,18 +302,108 @@ pub fn to_no_one() -> Teller {
     Arc::new(|_| {})
 }
 
+/// Who hears of each setup step that was blocked.
+static TOLD_OF_BLOCKED: OnceLock<Teller> = OnceLock::new();
+
+/// **Tells `told` each setup step that is blocked in this process** (#10710). The window's to
+/// call, once: the `purlis` binary, a session host and a runner never do, so what is refused there
+/// is told to no one.
+pub fn telling_of_blocked_steps(told: Teller) {
+    let _ = TOLD_OF_BLOCKED.set(told);
+}
+
+/// **A step of setting up was blocked**, told by what refused it. Whether it is kept, once and
+/// only while the person sets up, is [`purlis_usage_data`]'s to say.
+pub(crate) fn step_was_blocked(blocked: Blocked) {
+    #[cfg(any(test, feature = "test-support"))]
+    BLOCKED_HERE.with(|here| here.borrow_mut().push(blocked));
+    if let Some(told) = TOLD_OF_BLOCKED.get() {
+        told(Fact::SetupBlocked(blocked));
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static BLOCKED_HERE: std::cell::RefCell<Vec<Blocked>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The steps blocked on this thread since this was last asked, for a test.
+#[cfg(any(test, feature = "test-support"))]
+pub fn blocked_on_this_thread() -> Vec<Blocked> {
+    BLOCKED_HERE.with(std::cell::RefCell::take)
+}
+
+/// A refusal on its way to the person: what it says, and the reason Usage data may give for it.
+/// One made of its words alone is a reason purlis does not recognise.
+#[derive(Debug)]
+pub(crate) struct Refusal<R> {
+    pub(crate) reason: R,
+    pub(crate) said: String,
+}
+
+impl From<String> for Refusal<Option<StartChatReason>> {
+    fn from(said: String) -> Self {
+        let reason = Some(StartChatReason::Other);
+        Self { reason, said }
+    }
+}
+
+impl From<String> for Refusal<Option<SignInReason>> {
+    fn from(said: String) -> Self {
+        let reason = Some(SignInReason::Other);
+        Self { reason, said }
+    }
+}
+
+impl From<String> for Refusal<CreateProjectReason> {
+    fn from(said: String) -> Self {
+        let reason = CreateProjectReason::Other;
+        Self { reason, said }
+    }
+}
+
 /// **Keeps and sends on a thread of its own**, looking for a due send every `every`, for as long
 /// as a teller is held. Quitting waits for none of it: what was not kept is lost, and what was not
 /// sent waits for the next launch. A failure is a line in the diagnostic log and nothing more.
-pub fn follow(data: UsageData, carrier: Box<dyn Carrier + Send>, every: Duration) -> Teller {
-    let (tell, hear) = mpsc::channel::<Fact>();
+///
+/// **What happened while purlis did not follow is noted first** ([`passed`]), where a yes stands: a
+/// first answer under `DO_NOT_TRACK` is not told later as the first. Until that is noted no fact is
+/// kept.
+///
+/// **A fact is only kept: a send leaves at a look**, and those keep their own times. Else a send that
+/// is due would leave as a chat is answered, and say when that was.
+///
+/// **A fact waits here while a send is on its way**, and one told before the person's last answer is
+/// dropped: a no and a new yes meanwhile do not make it theirs.
+pub fn follow(
+    data: UsageData,
+    config_root: &Path,
+    carrier: Box<dyn Carrier + Send>,
+    every: Duration,
+) -> Teller {
+    let (tell, hear) = mpsc::channel::<(Fact, u64)>();
+    let config_root = config_root.to_path_buf();
+    let told_under = config_root.clone();
     let started = std::thread::Builder::new()
         .name("usage-data".into())
         .spawn(move || {
+            let mut noted = false;
+            let mut look_at = Instant::now();
             loop {
-                said(send_due(&data, &*carrier, Timestamp::now()));
-                match hear.recv_timeout(every) {
-                    Ok(fact) => said(data.record(fact, Timestamp::now())),
+                if look_at <= Instant::now() {
+                    if !noted {
+                        let done = note_passed(&data, &config_root, Timestamp::now());
+                        noted = done.is_ok();
+                        said(done);
+                    }
+                    said(send_due(&data, &*carrier, Timestamp::now()));
+                    look_at = Instant::now() + every;
+                }
+                match hear.recv_timeout(look_at.saturating_duration_since(Instant::now())) {
+                    Ok((fact, answers)) if noted && answers == answers_under(&config_root) => {
+                        said(data.record(fact, Timestamp::now()));
+                    }
+                    Ok(_) => {}
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
@@ -256,8 +414,16 @@ pub fn follow(data: UsageData, carrier: Box<dyn Carrier + Send>, every: Duration
         return to_no_one();
     }
     Arc::new(move |fact| {
-        let _ = tell.send(fact);
+        let _ = tell.send((fact, answers_under(&told_under)));
     })
+}
+
+/// Notes what has [`passed`], where a yes stands: nothing is read of any project where none does.
+fn note_passed(data: &UsageData, config_root: &Path, now: Timestamp) -> io::Result<()> {
+    if data.standing(now)?.sends == Sends::Yes {
+        data.note_passed(&passed(config_root, now), now)?;
+    }
+    Ok(())
 }
 
 fn said<T>(done: io::Result<T>) {

@@ -150,11 +150,12 @@ describe("Sign in with GitLab", () => {
     expect(document.body.innerHTML).not.toMatch(/oauth\/authorize|code_challenge|[?&]state=/);
   });
 
-  it("can be worked from the keyboard: Cancel is the first stop while it waits", async () => {
+  it("can be worked from the keyboard: it starts on Cancel, and its answer stays a stop while it waits", async () => {
     opened();
     await waitFor(() => expect(starts()).toHaveLength(1));
-    await userEvent.tab();
     expect(document.activeElement?.textContent).toBe("Cancel");
+    await userEvent.tab();
+    expect(document.activeElement?.textContent).toBe("Waiting…");
   });
 });
 

@@ -243,7 +243,7 @@ function FinishedRow({
   const doing = (what: Promise<string | undefined>) => {
     setBusy(true);
     setRefused(undefined);
-    void what.then(setRefused).finally(() => {
+    return what.then(setRefused).finally(() => {
       setBusy(false);
       setEnding(false);
     });
@@ -252,7 +252,7 @@ function FinishedRow({
     if (cannot !== undefined || busy) return;
     setBusy(true);
     setRefused(undefined);
-    void onReopen(task)
+    return onReopen(task)
       .then(setRefused)
       .finally(() => setBusy(false));
   };
@@ -314,7 +314,7 @@ function FinishedRow({
                 <Button
                   size="sm"
                   excludeFromTabOrder
-                  isDisabled={busy}
+                  unavailable={busy}
                   aria-label={`Try to start ${task.name} again`}
                   tooltip="Starts every chat of this project that did not come back, this one among them. It stays a task of the chat that asked."
                   onPress={() => doing(ways.retry(task).then(() => undefined))}
@@ -326,7 +326,7 @@ function FinishedRow({
                   <Button
                     size="sm"
                     excludeFromTabOrder
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`Review and approve what ${task.name} would run`}
                     onPress={() => waits.approval !== null && ways.approve(task, waits.approval)}
                     className="finished-reopen"
@@ -339,7 +339,7 @@ function FinishedRow({
                     <Button
                       size="sm"
                       excludeFromTabOrder
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`End ${task.name} now`}
                       onPress={() => doing(ways.end(task))}
                       className="finished-clear"
@@ -349,7 +349,7 @@ function FinishedRow({
                     <Button
                       size="sm"
                       excludeFromTabOrder
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`Keep ${task.name}`}
                       onPress={() => setEnding(false)}
                       className="finished-clear"
@@ -361,7 +361,7 @@ function FinishedRow({
                   <Button
                     size="sm"
                     excludeFromTabOrder
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`End task ${task.name}`}
                     tooltip="Ends the task: the chat that asked is told it failed and why, and it is not tried again. Its conversation can still be reopened as an ordinary chat."
                     onPress={() => setEnding(true)}
@@ -377,7 +377,7 @@ function FinishedRow({
               <Button
                 size="sm"
                 excludeFromTabOrder
-                aria-disabled={cannot !== undefined || busy || undefined}
+                unavailable={cannot !== undefined || busy}
                 aria-label={`Reopen ${task.name}`}
                 aria-description={cannot}
                 tooltip={
