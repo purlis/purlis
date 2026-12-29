@@ -42,12 +42,17 @@ import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
 import { Button, IconButton } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import { clockNow } from "./rowClock";
 
 /** Settings › Saving › Mode: where a project's save mode is changed (SE-22's address). */
 const SAVING_MODE: SettingsLink = { group: "project.saving", setting: "project.saving.plane.mode" };
+
+/** What the Saving view has under way. */
+type Doing =
+  { act: "save" | "save-all" | "update" | "remote" } | { act: "save-repo"; repo: string };
 
 /**
  * **The Saving view** (charter-app#294, ADR 0051): where this plane's unsaved work sits, what
@@ -74,7 +79,9 @@ export function SavingView({
   /** Why the last save was refused — kept across the reads that follow it. */
   const [refused, setRefused] = useState<string | null>(null);
   const [said, setSaid] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** What is under way: one act at a time, a repo's own save by the repo's name. */
+  const [doing, setDoing] = useState<Doing>();
+  const busy = doing !== undefined;
   const [message, setMessage] = useState("");
   /** Why the project is read-only, when it is (#826): its own Save is off with the sentence,
    *  and Save all saves the repos only. A repo is a clone, and a clone is still written. */
@@ -83,7 +90,7 @@ export function SavingView({
   const planeSavable = (now: PlaneSaving) => readOnly === undefined && savable(now);
 
   const save = async () => {
-    setBusy(true);
+    setDoing({ act: "save" });
     setSaid(null);
     setRefused(null);
     const typed = message.trim();
@@ -99,7 +106,7 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -112,7 +119,7 @@ export function SavingView({
    *  update*): what `first` refuses is said, and nothing is then updated. The update's own
    *  answer is the core's, which leaves the project at the new commit or exactly as it was. */
   const update = async (first?: () => Promise<string | null>) => {
-    setBusy(true);
+    setDoing({ act: "update" });
     setSaid(null);
     setRefused(null);
     setLeft(null);
@@ -132,7 +139,7 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -176,7 +183,7 @@ export function SavingView({
    *  run from its confirmation (ADR 0051, amended 2026-09-25). */
   const saveEverything = async (what: { plane: PlaneSaving | null; repos: RepoSaving[] }) => {
     setConfirming(undefined);
-    setBusy(true);
+    setDoing({ act: "save-all" });
     setSaid(null);
     setRefused(null);
     const typed = message.trim();
@@ -195,7 +202,7 @@ export function SavingView({
         onSaved?.();
       }
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -203,7 +210,7 @@ export function SavingView({
   /** One repo's own Save. The message box is the plane's; a repo's commit says its files. */
   const saveOne = async (name: string) => {
     if (workspace === undefined) return;
-    setBusy(true);
+    setDoing({ act: "save-repo", repo: name });
     setSaid(null);
     setRefused(null);
     try {
@@ -213,7 +220,7 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
@@ -222,7 +229,7 @@ export function SavingView({
    *  #1852): record `shown`, the remote the Notice named, or keep the recorded one (`null`);
    *  then save as Save does. */
   const answerRemote = async (repo: string | null, shown: string | null) => {
-    setBusy(true);
+    setDoing({ act: "remote" });
     setSaid(null);
     setRefused(null);
     const from = repo === null ? null : (workspace ?? null);
@@ -237,13 +244,12 @@ export function SavingView({
     } catch (err: unknown) {
       setRefused(String(err));
     } finally {
-      setBusy(false);
+      setDoing(undefined);
       tellSaved();
     }
   };
 
-  const anyToSave =
-    saving !== undefined && (planeSavable(saving) || (repos ?? []).some(repoSavable));
+  const anyToSave = (now: PlaneSaving) => planeSavable(now) || (repos ?? []).some(repoSavable);
 
   return (
     <div className="saving" data-testid="saving-view">
@@ -274,6 +280,7 @@ export function SavingView({
           {(saving.behind ?? 0) > 0 && (
             <UpdateFromRemote
               incoming={saving.behind ?? 0}
+              updating={doing?.act === "update"}
               busy={busy}
               saveFirst={saving.changed.length > 0 && planeSavable(saving)}
               onUpdate={() => void update()}
@@ -437,15 +444,14 @@ export function SavingView({
             <Button
               size="sm"
               onPress={() => void save()}
-              isDisabled={busy || !planeSavable(saving)}
+              pending={doing?.act === "save"}
+              unavailable={busy}
+              // eslint-disable-next-line purlis/button-at-work -- `saving` is how the project's save stands, not an act under way
+              isDisabled={!planeSavable(saving)}
               tooltip={readOnly}
+              icon={<Save className="node-icon" aria-hidden="true" />}
               className="panel-view"
             >
-              {busy ? (
-                <LoaderCircle className="node-icon spinning" aria-hidden="true" />
-              ) : (
-                <Save className="node-icon" aria-hidden="true" />
-              )}
               Save
             </Button>
             {workspace !== undefined && (
@@ -457,7 +463,10 @@ export function SavingView({
                     repos: (repos ?? []).filter(repoSavable),
                   })
                 }
-                isDisabled={busy || !anyToSave}
+                pending={doing?.act === "save-all"}
+                unavailable={busy}
+                // eslint-disable-next-line purlis/button-at-work -- `saving` is how the project's save stands, not an act under way
+                isDisabled={!anyToSave(saving)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
               >
@@ -478,6 +487,7 @@ export function SavingView({
             <RepoRows
               workspace={workspace}
               repos={repos}
+              atWork={doing?.act === "save-repo" ? doing.repo : undefined}
               busy={busy}
               onSave={(name) => void saveOne(name)}
             />
@@ -521,11 +531,14 @@ export function SavingView({
 function RepoRows({
   workspace,
   repos,
+  atWork,
   busy,
   onSave,
 }: {
   workspace: string;
   repos: readonly RepoSaving[];
+  /** The repo being saved, and whether any save is under way. */
+  atWork?: string;
   busy: boolean;
   onSave: (name: string) => void;
 }) {
@@ -568,7 +581,9 @@ function RepoRows({
                 size="sm"
                 aria-label={`Save ${repo.name}`}
                 tooltip={`Save ${repo.name}: ${repoSaveGoesTo(repo, workspace)}`}
-                isDisabled={busy || !repoSavable(repo)}
+                pending={atWork === repo.name}
+                unavailable={busy}
+                isDisabled={!repoSavable(repo)}
                 onPress={() => onSave(repo.name)}
                 icon={<Save className="node-icon" aria-hidden="true" />}
                 className="panel-view"
@@ -722,7 +737,8 @@ function ModeQuestion({ plane, branch }: { plane: PlaneId; branch: string }) {
       <SettingActions>
         <Button
           variant="primary"
-          isDisabled={busy || picked === undefined}
+          pending={busy}
+          isDisabled={picked === undefined}
           onPress={() => {
             if (picked !== undefined) void choose(picked);
           }}
@@ -772,6 +788,7 @@ export type SaveShown = {
  * the tab index is what WebKit's sequence needs (`TitleBar.tsx`).
  */
 export function SaveIndicator(props: SaveShown | SaveStillReading) {
+  const [pressed, press] = usePressed<"update" | "save">("busy" in props && props.busy);
   // **One button from reading to read** (#5325): the stage's button is the same element while
   // the standing is still coming, as its own mark, so the keyboard on it stays on it as it lands.
   if ("reading" in props)
@@ -836,8 +853,12 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label={updateSaid(incoming)}
           tooltip={updateSaid(incoming)}
-          isDisabled={busy}
-          onPress={onUpdate}
+          pending={pressed === "update"}
+          unavailable={busy}
+          onPress={() => {
+            press("update");
+            onUpdate();
+          }}
           className="save-indicator-incoming"
         >
           ↓{incoming}
@@ -848,16 +869,16 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           variant="pill"
           aria-label="Save the project"
           tooltip={off ?? "Save the project"}
-          isDisabled={busy || off !== undefined}
-          onPress={onSave}
+          // A save of the project's started elsewhere turns here too, as it always has.
+          pending={busy && pressed !== "update"}
+          unavailable={busy}
+          isDisabled={off !== undefined}
+          onPress={() => {
+            press("save");
+            onSave();
+          }}
           data-testid="save-indicator-save"
-          icon={
-            busy ? (
-              <LoaderCircle className="spinning" aria-hidden="true" />
-            ) : (
-              <Save aria-hidden="true" />
-            )
-          }
+          icon={<Save aria-hidden="true" />}
         />
       )}
     </span>

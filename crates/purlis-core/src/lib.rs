@@ -102,6 +102,7 @@ pub mod driver;
 /// The terminal engine, from the crate that holds it without the rest of the core (#1995).
 pub use purlis_terminal::engine;
 pub mod askrules;
+pub mod askshown;
 pub mod browserfiles;
 pub mod browserlimits;
 #[cfg(unix)]
@@ -158,6 +159,8 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+#[cfg(unix)]
+pub mod homeprojects;
 #[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;
@@ -253,8 +256,10 @@ pub mod profilesignin;
 pub mod profilestore;
 pub mod profiletrust;
 pub mod programs;
+pub mod projectgate;
 pub mod projectgit;
 pub mod projectindex;
+pub mod promptline;
 pub mod proposed;
 pub mod proseguard;
 pub mod provenance;
@@ -281,6 +286,7 @@ pub mod report;
 pub mod repos;
 pub mod reposave;
 pub mod reposmodel;
+pub mod requestended;
 pub mod restartends;
 pub mod rested;
 pub mod retention;
@@ -345,6 +351,7 @@ pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
 pub mod taskdisk;
+pub mod taskreport;
 pub mod template;
 pub mod terminalsignins;
 pub mod tlsroute;
@@ -377,6 +384,7 @@ pub mod updates;
 pub mod usage;
 pub mod usagedata;
 pub mod version;
+pub mod waitingwords;
 pub mod wakeline;
 pub mod wallclock;
 #[cfg(unix)]

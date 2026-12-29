@@ -456,6 +456,12 @@ export const commands = {
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
 	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
+	/**
+	 *  **The project's low disks, as last read** (#10747, R-258): what the title bar's notice is
+	 *  drawn from as a window opens the project, before anything moves. The window does not hold the
+	 *  Repos view by asking, so its sweeper does nothing for it (R-281).
+	 */
+	lowDisks: (plane: PlaneId) => typedError<LowDisks, string>(__TAURI_INVOKE("low_disks", { plane })),
 	folderReveal: (plane: PlaneId, ws: string, mark: string) => typedError<null, string>(__TAURI_INVOKE("folder_reveal", { plane, ws, mark })),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
@@ -693,10 +699,12 @@ export const commands = {
 	 */
 	usageData: () => typedError<UsageDataStanding, string>(__TAURI_INVOKE("usage_data")),
 	/**
-	 *  Keeps the person's answer about Usage data. A no deletes the ID and everything waiting; a yes
-	 *  is refused by a build that has nobody to send it to. The window's alone.
+	 *  Keeps the person's answer about Usage data. A yes is refused by a build that has nobody to send
+	 *  it to. A no deletes everything of Usage data but what stops a repeat, and answers every ID it
+	 *  deleted: kept nowhere, so this is the one time the window can offer them for Delete my data. It
+	 *  answers them also where the sent list would not go, and says so. The window's alone.
 	 */
-	answerUsageData: (yes: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
+	answerUsageData: (yes: boolean) => typedError<UsageDataDeleted, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -7519,6 +7527,11 @@ export type AnswerPath =
  */
 { via: "merge-hold"; repo: string; number: number; head: string; facts: MergeShown; 
 /**
+ *  Whether a press puts the request in the merge queue, rather than merging it: what the
+ *  window says while it is at the forge (#10789).
+ */
+queues: boolean; 
+/**
  *  **What is running, while a press of the ask is at the forge** (#9156), in purlis's
  *  words: the window says them, and its Merge or Enqueue and Don't merge are off.
  */
@@ -8906,6 +8919,20 @@ export type ByHand = {
 	cwd: string | null,
 };
 
+/**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
+export type CarriedMerge = {
+	/**  Its repo's path on its forge, `owner/repo`. */
+	repo: string,
+	/**  The request's number. */
+	request: number,
+	/**  The commit it was pinned to, as it is shown: its first 12 characters. */
+	head: string,
+	/**  Whether it was carried on a chat's vouch. */
+	vouched: boolean,
+	/**  The number of the chat that vouched, while it is open here. */
+	voucher: number | null,
+};
+
 /**
  *  **Whether a chat here has the system's certificate check, and why not** (the operator's
  *  ruling R1 of 2026-10-13, amending ADR 0093): what a chat's next start compiles in
@@ -9920,6 +9947,29 @@ export type ClashOutcome =
  */
 "either-one";
 
+/**
+ *  **Why a folder's build outputs were cleared** (design §5.1, D14.5), as its Removed line and its
+ *  mark write it.
+ */
+export type ClearedBecause = 
+/**  Its disk was low. */
+"pressure" | 
+/**  Its commits reached its base, and something keeps the folder. */
+"reached_base" | 
+/**  The person's **Clear build outputs**. */
+"you";
+
+/**
+ *  **What one clearing under pressure cleared on a disk** (R-241, D14.5): the sum of its Removed
+ *  lines there, one a folder.
+ */
+export type ClearedSum = {
+	folders: number,
+	/**  The cleared outputs' sizes as last measured, never a change in free space (C56). */
+	bytes: number | null,
+	at: string,
+};
+
 /**  How far a repo's clone has got, as the window shows it (#4079). */
 export type CloneProgress = {
 	/**  The stage, in the person's words ("Downloading"). */
@@ -10386,6 +10436,11 @@ export type Disk = {
 	 *  further step. The window reads it here and never holds the number.
 	 */
 	hysteresis: number | null,
+	/**
+	 *  What the last clearing under this disk's pressure cleared (R-241), until its pressure
+	 *  turns off.
+	 */
+	cleared: ClearedSum | null,
 };
 
 /**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
@@ -10410,10 +10465,22 @@ export type DiskNotice = {
 	mount: string,
 };
 
-/**  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone. */
+/**
+ *  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone, and
+ *  the title bar's low-disk notice its words (#10747).
+ */
 export type DiskPressure = {
 	mount: string,
 	pressure: Pressure,
+	/**  What the notice says is free. */
+	free_bytes: number | null,
+	/**
+	 *  [`Disk::hysteresis`]: a dismissed notice comes back once free space falls this much
+	 *  further.
+	 */
+	hysteresis: number | null,
+	/**  Whether the notice names the disk: only where more than one holds folders. */
+	named: boolean,
 };
 
 /**  Why a grant the person accepted before waits for a yes again. */
@@ -14051,6 +14118,18 @@ export type LostChat = {
 	ended: string | null,
 };
 
+/**
+ *  **The disks under pressure, and whose folders are on them** (#10747): what the title bar's
+ *  low-disk notice is drawn from. A window asks for it once as it opens a project, and follows
+ *  it by the glance, or by the head where it holds the Repos view.
+ */
+export type LowDisks = {
+	/**  Each disk under pressure, by mount; none while every disk has room. */
+	pressure: DiskPressure[],
+	/**  Each workspace with a disk notice, and its notices. */
+	notices: WorkspaceNotices[],
+};
+
 /**  A profile made or imported into, and what its import did. */
 export type MachineProfileImported = {
 	profile: MachineProfileRow,
@@ -14329,9 +14408,55 @@ export type MergeShown = {
 	base: string,
 	/**
 	 *  The checks at its head, as one of the five words: `PASSED`, `FAILED`, `RUNNING`, `NOT
-	 *  RUN` or `UNKNOWN`.
+	 *  RUN` or `UNKNOWN`. Of the checks its base requires alone where `by_required` (#10785).
 	 */
 	checks: string,
+	/**
+	 *  **Whether `checks` is the word of the checks its base requires** (#10785). Where the forge
+	 *  names none, it is every check's.
+	 */
+	by_required: boolean,
+	/**
+	 *  **Whether which checks its base requires is not known now** (#10785): the row offers no
+	 *  press until purlis, which asks the forge again by itself, has read them.
+	 */
+	required_unread: boolean,
+	/**
+	 *  **Why which checks its base requires can't be read as things stand, and what to do**
+	 *  (#10785), written out inertly: the row offers no press, and purlis does not ask by itself
+	 *  again.
+	 */
+	required_refused: string | null,
+	/**
+	 *  The required checks still running or not reported, by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	waiting: string[],
+	/**  The required checks that failed, by name, written out inertly. */
+	failed: string[],
+	/**
+	 *  The required checks passed by a status that does not say which app posted it, where the
+	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
+	 *  `app_unchecked`.
+	 */
+	unconfirmed: string[],
+	/**
+	 *  **Whether GitHub would not confirm the app of those** (#10785): the sign-in purlis uses can
+	 *  bypass the rule, so the row offers no press.
+	 */
+	app_unchecked: boolean,
+	/**
+	 *  The checks that failed and are not required, by name, written out inertly: never the
+	 *  verdict.
+	 */
+	other_red: string[],
+	/**  **What changed since the person was asked** (#10785), in one line of purlis's. */
+	changed: string | null,
+	/**
+	 *  **Which question the ask puts** (#10785): another number where a fact changed that the
+	 *  person is asked of again. An open confirmation holds while it is the same.
+	 */
+	question: number,
 	/**  When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02". */
 	read_at: number,
 	/**
@@ -16669,6 +16794,8 @@ export type PolicyLogLine = {
 	session: number | null,
 	/**  The host it was about, where the rule is about one. */
 	host: string | null,
+	/**  The merge it was, where the forge route carried one without the person. */
+	carried: CarriedMerge | null,
 };
 
 /**  One family the project's `[policy]` sets apart from its template. */
@@ -19118,7 +19245,9 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 { kind: "none" };
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
-export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" };
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
+{ kind: "build_outputs_cleared"; because: ClearedBecause };
 
 /**
  *  What opening a repo on the first run came to: opened, or a question about the forge.
@@ -24210,6 +24339,16 @@ export type TaskEnding = {
 	 *  one. Ending it then tells the chat that asked nothing more.
 	 */
 	reported: boolean,
+	/**
+	 *  The chat that can still merge the request it waits on once it has ended, as its row names
+	 *  it. Nothing where no chat can, or where it waits on no request.
+	 */
+	can_merge: string | null,
+	/**
+	 *  Whether any chat can still merge that request, or only the person. Nothing where it waits
+	 *  on no request.
+	 */
+	any_can_merge: boolean | null,
 };
 
 /**  One file a task changed. */
@@ -24862,6 +25001,14 @@ export type UsageDataAnswer = {
 	day: string,
 	/**  The company, the recipient and the notice's version, or none where this build had none. */
 	terms: UsageDataTerms | null,
+};
+
+/**  What a no deleted. A yes deletes nothing: an empty list, and no error. */
+export type UsageDataDeleted = {
+	/**  Every ID, oldest first. Kept nowhere, so this is the one time they are told. */
+	ids: string[],
+	/**  Why the list of what was sent is still on the disk, or none where it is gone too. */
+	sent_list_left: string | null,
 };
 
 /**  What came of a send. */

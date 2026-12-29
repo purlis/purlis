@@ -281,6 +281,12 @@ fn unheld(socket: &Path) -> Result<Option<std::fs::File>, Live> {
 /// ([`READ_AT_MOST`]). A line that can't be read, a torn last one among them, is passed over, as
 /// the host passes it over.
 fn left_running(record: &Path) -> Option<bool> {
+    still_running(record).map(|running| !running.is_empty())
+}
+
+/// Each program the host record at `record` names started and not ended whose process still runs,
+/// read as [`left_running`] says.
+pub(crate) fn still_running(record: &Path) -> Option<Vec<purlis_host::Started>> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "snake_case")]
     enum Line {
@@ -288,7 +294,7 @@ fn left_running(record: &Path) -> Option<bool> {
         Ended { program: String },
     }
     match std::fs::symlink_metadata(record) {
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(false),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
         Ok(found) if found.is_file() && found.len() <= READ_AT_MOST => {}
         _ => return None,
     }
@@ -307,8 +313,9 @@ fn left_running(record: &Path) -> Option<bool> {
     }
     Some(
         running
-            .values()
-            .any(|started| started.still_running().is_some()),
+            .into_values()
+            .filter(|started| started.still_running().is_some())
+            .collect(),
     )
 }
 

@@ -29,8 +29,8 @@ use crate::support::forge_proxy::{Scene, graphql};
 
 const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 
-/// Which repo, and which pull request number, a node id is.
-struct Pulls;
+/// Which repo, and which pull request number, a node id is, and the head the forge has for it.
+struct Pulls(String);
 
 impl ObjectRepo for Pulls {
     fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
@@ -53,8 +53,8 @@ impl ObjectRepo for Pulls {
             .map(|node| (node.repo, 7)))
     }
 
-    /// Pull request 7 of `acme/app` is from a branch no chat here pushed, which the forge keeps
-    /// once merged, so a carried merge deletes nothing (#7848).
+    /// Pull request 7 of `acme/app` is from a branch the chat pushed itself, at that head, so a
+    /// merge pinned to it is the chat's to make (#10651).
     fn pull_head(&self, _: Kind, _: &str, _: u16, pull: PullRef<'_>) -> Option<PullHead> {
         let ours = match pull {
             PullRef::Node(id) => id == "PR_kwDO_7",
@@ -63,7 +63,7 @@ impl ObjectRepo for Pulls {
         ours.then(|| PullHead {
             repo: "acme/app".to_owned(),
             branch: "topic".to_owned(),
-            oid: HEAD.to_owned(),
+            oid: self.0.clone(),
             deletes_on_merge: Some(false),
             number: Some(7),
             base_ref: Some("main".to_owned()),
@@ -88,6 +88,11 @@ type Lines = Arc<Mutex<Vec<(String, String)>>>;
 /// A scene whose `guards.merge` is `mode`, with a person to ask where `asks`, the lines `log`
 /// recorded, and what the person was asked.
 fn scene(mode: Mode, asks: bool) -> (Scene, Lines, Arc<Asked>) {
+    scene_at(HEAD, mode, asks)
+}
+
+/// [`scene`], with pull request 7 at `head`.
+fn scene_at(head: &str, mode: Mode, asks: bool) -> (Scene, Lines, Arc<Asked>) {
     let lines: Lines = Arc::default();
     let kept = lines.clone();
     let stance = PolicyMergeStance::reading(
@@ -100,7 +105,8 @@ fn scene(mode: Mode, asks: bool) -> (Scene, Lines, Arc<Asked>) {
     );
     let asked = Arc::new(Asked::default());
     let sink = asked.clone();
-    let s = Scene::tuned(Pulls, move |proxy| {
+    let pulls = Pulls(head.to_owned());
+    let s = Scene::tuned_owning(pulls, &[("topic", head)], move |proxy| {
         let proxy = proxy.with_merge_stance(Arc::new(stance));
         if asks {
             proxy.with_held(Box::new(Sink(sink)))
@@ -184,7 +190,7 @@ fn under_log_gh_pr_merge_with_its_head_pinned_is_carried_and_logged_by_every_met
 }
 
 #[test]
-fn under_off_both_are_carried_and_nothing_is_logged() {
+fn under_off_both_are_carried_and_each_has_its_line() {
     purlis_core::unsteered!();
     let (s, lines, _) = scene(Mode::Off, true);
     assert!(forwarded(&rest_merge(&s, "acme/app", "merge", Some(HEAD))));
@@ -194,7 +200,7 @@ fn under_off_both_are_carried_and_nothing_is_logged() {
         "MERGE",
         Some(HEAD)
     )));
-    assert!(lines.lock().unwrap().is_empty());
+    assert_eq!(lines.lock().unwrap().len(), 2);
 }
 
 #[test]
@@ -409,6 +415,7 @@ fn under_log_a_pin_shorter_than_a_whole_commit_id_is_not_carried() {
     }
     assert!(lines.lock().unwrap().is_empty());
     let sha256 = format!("{HEAD}{}", &HEAD[..24]);
+    let (s, _, _) = scene_at(&sha256, Mode::Log, true);
     assert!(forwarded(&rest_merge(
         &s,
         "acme/app",

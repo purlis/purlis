@@ -717,6 +717,7 @@ impl Hosting {
                     number: started.number,
                     run: started.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process: Some(process),
                     cwd: left.cwd,
@@ -891,11 +892,12 @@ impl Hosting {
     fn held_for_no_window(&self, at: &HeldAt) -> Option<Arc<dyn Channel>> {
         let mut state = self.state();
         if !state.projects.contains_key(at) {
-            let channel = self.opened_channel(at);
+            let channel = self.opened_channel(at).unwrap_or(None);
             state.projects.insert(
                 at.clone(),
                 Held {
                     links: HashMap::new(),
+                    home: false,
                     channel,
                 },
             );

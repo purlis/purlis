@@ -339,7 +339,7 @@ pub enum PhoneScreen {
     /// Not sent: the window could not be sure every secret on it is masked.
     OpenOnYourComputer {
         /// Whether that is because the chat began before what the window knows of its secrets
-        /// (1.132, #10585).
+        /// (1.133, #10585).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
     },
@@ -431,7 +431,7 @@ pub enum PhoneRead {
     /// Not sent: the window could not be sure every secret in it is masked.
     OpenOnYourComputer {
         /// Whether that is because the chat began before what the window knows of its secrets
-        /// (1.132, #10585).
+        /// (1.133, #10585).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
     },

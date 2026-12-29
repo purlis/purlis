@@ -259,15 +259,20 @@ pub trait Recorded: Send + Sync {
     /// ADR 0128, amended 2026-12-25), or why neither, each record read once. **Asked at a merge
     /// alone**: no push and no other write is let through by it. Any doubt is no standing. By
     /// default only what [`Self::own_tip`] answers, and no word of why not.
+    ///
+    /// **And what the vouches for the head come to** (#10655), from the same one read of each
+    /// record. By default none counts.
     fn standing(
         &self,
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-    ) -> purlis_core::forge::createdbranches::Standing {
-        use purlis_core::forge::createdbranches::Standing;
-        self.own_tip(project, chat, head.host, head.repo_id, head.branch)
-            .map_or(Standing::Not(None), Standing::Own)
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        use purlis_core::forge::createdbranches::{AtMerge, Standing};
+        AtMerge::unvouched(
+            self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+                .map_or(Standing::Not(None), Standing::Own),
+        )
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
@@ -332,7 +337,9 @@ pub trait Recorded: Send + Sync {
         false
     }
     /// **Records what `chat` says of the head `head`** (#10645), where `chat` may vouch for it:
-    /// judged here, from the app's own records read now, for *ready* and *not ready* alike.
+    /// judged here, from the app's own records read now, for *ready* and *not ready* alike. A
+    /// vouch whose comment can't be posted ([`purlis_core::forge::proxy::vouch_comment`]) is not
+    /// recorded. The answer holds the comment, which the caller posts.
     /// `open` is the project's open chats. Any doubt records nothing, and says why and who can
     /// act. None records anything by default.
     fn vouch(
@@ -341,9 +348,9 @@ pub trait Recorded: Send + Sync {
         _open: &[purlis_core::reopen::Chat],
         _chat: &str,
         _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-        _verdict: purlis_core::forge::requestvouch::Verdict,
-    ) -> Result<(), vouching::NotVouched> {
-        Err(vouching::NotVouched::HeadUnread)
+        _said: &vouching::Said<'_>,
+    ) -> Result<vouching::Vouched, vouching::NotVouched> {
+        Err(vouching::NotVouched::NoRoute)
     }
 }
 
@@ -1319,8 +1326,9 @@ impl ForgeRoutes {
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
+        // Nor does it carry a merge without the person (#10651).
         let floors = if peer.is_some() {
-            purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+            purlis_core::forge::mergestance::ChatFloors::away(chain)
         } else {
             self.seams.held.floors(project, chat, chain)
         };
@@ -2876,7 +2884,9 @@ fn owning_by_the_record(
         .with_tips(Arc::new(move |host, repo_id, branch| {
             tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
         }))
-        .with_standing(Arc::new(move |head| stands.standing(&project, &chat, head)))
+        .with_standing(Arc::new(move |head| {
+            stands.standing(&project, &chat, head).standing
+        }))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each

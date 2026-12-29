@@ -1372,7 +1372,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     (
         "reposmodel.rs",
         "reads, and writes nothing",
-        &["repos_model", "folder_why_kept"],
+        &["repos_model", "folder_why_kept", "low_disks"],
     ),
     (
         "reposmodel.rs",

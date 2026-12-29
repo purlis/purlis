@@ -532,6 +532,32 @@ pub(crate) fn reported_while_waiting(
     held.rows_changed();
 }
 
+/// **The wait of task chat `session` on its request is over** (#10650): its record ends with the
+/// last report it kept, or with `otherwise`, purlis's words, where it kept none
+/// ([`dispatchrecord::wait_over`]), and the window and an open Activity tab hear of it as of any
+/// report.
+pub(crate) fn wait_over(held: &Held, session: u32, otherwise: &str) {
+    let Some(record) = running_for(held, session) else {
+        return;
+    };
+    end_its_wait(held, session, &record, otherwise);
+    held.rows_changed();
+}
+
+/// Ends `record`, of waiting task chat `session`, as [`wait_over`] says.
+fn end_its_wait(held: &Held, session: u32, record: &Record, otherwise: &str) {
+    let (usage, now) = (spent(held, session), jiff::Timestamp::now());
+    match dispatchrecord::wait_over(held.root(), &record.id, otherwise, usage, now) {
+        Ok(true) => {
+            crate::activity::ended(held, &record.id);
+            forget_where_its_asker_is_gone(held, record);
+        }
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not closed ({why})"),
+    }
+    ended_in(held, session, record);
+}
+
 /// **The files task chat `session` changed are written on its record** (#1457), beside its
 /// report: `report.changed.files`, each a path inside the folder it worked in. They are what
 /// its Changes tab lists at this moment ([`crate::taskchanges::changes_of`]): for a task on a
@@ -596,26 +622,7 @@ fn ending_of(
     text: &str,
     changed: Option<&str>,
 ) -> Ending {
-    Ending {
-        report: Some(dispatchrecord::Report {
-            outcome,
-            text: text.to_owned(),
-            // What it says changed is the chat's own words, kept as said (#1452). The branch
-            // is the one the app cut for it (#1453), from this record and never from the
-            // report.
-            changed: dispatchrecord::Changed {
-                said: changed.map(str::to_owned),
-                branch: record
-                    .place
-                    .worktree
-                    .as_ref()
-                    .and_then(|tree| tree.branch.clone()),
-                ..dispatchrecord::Changed::default()
-            },
-            rest: Default::default(),
-        }),
-        usage: spent(held, session),
-    }
+    dispatchrecord::ended_reporting(record, outcome, text, changed, spent(held, session))
 }
 
 /// Dispatch `record` has ended, with its persona chat `session` in the conversation the app
@@ -672,6 +679,19 @@ pub(crate) fn ended(held: &Held, session: u32) {
         }
         return;
     };
+    // One that waited on its request had reported: it ends with the last report it sent (#10649).
+    if let Some((_, request)) = crate::dispatched::waiting_on_its_request(held, session) {
+        let kept = held
+            .tasks()
+            .ledger()
+            .report(session)
+            .map(|kept| kept.report.summary.clone());
+        let otherwise =
+            kept.unwrap_or_else(|| purlis_core::waitingwords::reported_and_waited_on(request));
+        answer_never_handed(held, &record);
+        end_its_wait(held, session, &record, &otherwise);
+        return;
+    }
     let ending = dispatchrecord::ended_unreported(&record, spent(held, session));
     // purlis's own word for a chat that went owing a report, said as the app's fact.
     let by = record
@@ -842,8 +862,23 @@ pub(crate) fn tidy_opened(root: &Path, at_open: &purlis_core::dispatchplace::AtO
     }
 }
 
-fn running_for(held: &Held, session: u32) -> Option<Record> {
+pub(crate) fn running_for(held: &Held, session: u32) -> Option<Record> {
     dispatchrecord::running_for(held.root(), &chat_ref(held, session)?)
+}
+
+/// **An answer of the person's the task never had** (#1496): where the app still holds one for the
+/// task of `record` as its dispatch ends, no turn of the task was handed it. The record says so on
+/// that answer, so the timeline does not read as if the task worked from it.
+fn answer_never_handed(held: &Held, record: &Record) {
+    let task = crate::activity::session_of(&record.worker.chat, &open_chats(held));
+    if !task.is_some_and(|task| held.tasks().ledger().talk.unread_answer(task)) {
+        return;
+    }
+    match dispatchrecord::answer_unread(held.root(), &record.id) {
+        Ok(true) => crate::activity::answer_unread(held, &record.id),
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not updated ({why})"),
+    }
 }
 
 fn close(
@@ -853,17 +888,7 @@ fn close(
     by: Option<dispatchrecord::EndedBy>,
     way: Option<dispatchrecord::EndedWay>,
 ) {
-    // **An answer of the person's the task never had** (#1496): where the app still holds
-    // one for this task as its dispatch ends, no turn of the task was handed it. The record
-    // says so on that answer, so the timeline does not read as if the task worked from it.
-    let task = crate::activity::session_of(&record.worker.chat, &open_chats(held));
-    if task.is_some_and(|task| held.tasks().ledger().talk.unread_answer(task)) {
-        match dispatchrecord::answer_unread(held.root(), &record.id) {
-            Ok(true) => crate::activity::answer_unread(held, &record.id),
-            Ok(false) => {}
-            Err(why) => tracing::warn!("purlis: a dispatch's record was not updated ({why})"),
-        }
-    }
+    answer_never_handed(held, record);
     match dispatchrecord::close_as(
         held.root(),
         &record.id,

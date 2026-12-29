@@ -308,16 +308,22 @@ impl Hosting {
         let handed = self.while_paired(device, || {
             let mut state = self.state();
             let state = &mut *state;
-            let (link, chat) = state.asks.marked(project, ask, digest)?;
+            let (gave_it, chat) = state.asks.marked(project, ask, digest)?;
             let no_window = || AskOutcome::Refused {
                 why: NO_WINDOW_TO_MARK.to_owned(),
             };
-            let told = state
+            // The marks are the windows' to keep: one its home raised is marked by any that holds
+            // the project.
+            let marks_it = |link| match gave_it {
+                Some(gave_it) => link == gave_it,
+                None => state.windows.contains(&link) && held_by(state, project, link).is_some(),
+            };
+            let (link, told) = state
                 .subscribers
                 .iter()
                 .rev()
-                .find(|one| one.link == link && one.marks && !one.told.is_closed())
-                .map(|one| one.told.clone())
+                .find(|one| marks_it(one.link) && one.marks && !one.told.is_closed())
+                .map(|one| (one.link, one.told.clone()))
                 .ok_or_else(no_window)?;
             let (question, kept) = state.phone_reads.ask_to_mark(link);
             let pushed = Pushed::MarkForAPhone(MarkForAPhone {

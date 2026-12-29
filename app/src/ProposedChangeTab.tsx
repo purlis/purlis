@@ -68,7 +68,7 @@ export function ProposedChangeTab({ plane, id }: { plane: PlaneId; id: number })
               ? { status: "ok" as const, data: "Dismissed: nothing was written." }
               : one,
           );
-    void sent
+    return sent
       .then((one) => (one.status === "ok" ? setDone(one.data) : setSaid(one.error)))
       .catch((err: unknown) => setSaid(String(err)))
       .finally(() => {
@@ -107,15 +107,19 @@ export function ProposedChangeTab({ plane, id }: { plane: PlaneId; id: number })
       )}
       <ButtonRow>
         {read.applies && (
-          <Button variant="grants" aria-disabled={busy || !drawn} onPress={() => answer(true)}>
+          <Button variant="grants" unavailable={busy || !drawn} onPress={() => answer(true)}>
             Apply
           </Button>
         )}
-        <Button aria-disabled={busy} onPress={() => answer(false)}>
+        <Button unavailable={busy} onPress={() => answer(false)}>
           Dismiss
         </Button>
       </ButtonRow>
-      {said !== undefined && <p className="inbox-refused">{said}</p>}
+      {said !== undefined && (
+        <p className="inbox-refused" role="alert">
+          {said}
+        </p>
+      )}
     </section>
   );
 }

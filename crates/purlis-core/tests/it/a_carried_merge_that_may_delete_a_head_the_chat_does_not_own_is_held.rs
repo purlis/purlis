@@ -112,7 +112,7 @@ fn scene_told(
             .with_tips(tips)
             .with_standing(Arc::new(move |head| {
                 stands(head.host, head.repo_id, head.branch)
-                    .map_or(Standing::Not(why), Standing::Own)
+                    .map_or_else(|| Standing::Not(why.clone()), Standing::Own)
             }))
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
@@ -222,8 +222,8 @@ fn a_merge_that_deletes_a_head_the_chat_does_not_own_falls_back_to_the_hold() {
     let asks = *asked_under_enforce.lock().unwrap();
     assert!(asks > 0, "enforce asked nothing");
     for mode in [Mode::Log, Mode::Off] {
-        // The forge says it deletes the head, or does not say.
-        for deletes in [Some(true), None] {
+        // The forge says it deletes the head or keeps it, or does not say.
+        for deletes in [Some(true), Some(false), None] {
             for head in [Head::Theirs, Head::Allowed] {
                 let (s, asked) = scene(mode, head, deletes);
                 for (shape, expected) in shapes().iter().zip(&expected) {
@@ -364,7 +364,7 @@ fn a_held_merge_says_which_rule_held_it() {
         (Head::Mine, OTHER, None, "names another commit"),
     ] {
         for shape in shapes_pinned(pin) {
-            let (s, _) = scene_told(Mode::Log, head, Some(true), why);
+            let (s, _) = scene_told(Mode::Log, head, Some(true), why.clone());
             let out = send(&s, &shape);
             assert!(held(&out), "{head:?} {why:?} {}: {out:?}", shape.what);
             let Outcome::Held(told) = out else { continue };
@@ -374,7 +374,7 @@ fn a_held_merge_says_which_rule_held_it() {
                 shape.what
             );
             // Under `enforce` the rule is `guards.merge` itself, and nothing is added.
-            let (s, _) = scene_told(Mode::Enforce, head, Some(true), why);
+            let (s, _) = scene_told(Mode::Enforce, head, Some(true), why.clone());
             let out = send(&s, &shape);
             assert!(
                 matches!(&out, Outcome::Held(told) if !told.said.contains(RULE)),
@@ -391,11 +391,15 @@ fn a_held_merge_says_which_rule_held_it() {
 #[test]
 fn the_decision_on_a_merge_says_what_it_came_to() {
     purlis_core::unsteered!();
-    let decide = |deletes: bool, query: &str| {
+    let decide = |own: bool, query: &str| {
         let objects = ObjectsWithHeads::default()
             .pull_at("acme/app", "PR_7", 7, "acme/app", "theirs", TIP)
-            .deleting("acme/app", "PR_7", 7, deletes);
-        let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main").unwrap();
+            .deleting("acme/app", "PR_7", 7, false);
+        let mut repo =
+            AllowedRepo::new(Kind::GitHub, "github.com", 443, "Acme/App", "main").unwrap();
+        if own {
+            repo = repo.with_own_branches(&[("theirs", TIP)]);
+        }
         ChatPolicy::new(vec![repo]).decide_merging(
             &RequestHead::new("POST", "api.github.com", 443, "/graphql")
                 .with_content_type(Some("application/json")),
@@ -408,9 +412,8 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
             "mutation{{ mergePullRequest(input:{{pullRequestId:\"PR_7\"{pin}}}){{ clientMutationId }} }}"
         )
     };
-    // The chat owns nothing here, so only a head the forge keeps is carried.
     let pinned = merge(&format!(", expectedHeadOid:\"{}\"", TIP.to_uppercase()));
-    let (decision, merging) = decide(false, &pinned);
+    let (decision, merging) = decide(true, &pinned);
     assert!(matches!(decision, Decision::Allow(_)), "{decision:?}");
     assert_eq!(
         merging,
@@ -426,7 +429,7 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
         request: 7,
     };
     assert_eq!(
-        decide(true, &pinned),
+        decide(false, &pinned),
         (refused.clone(), Merging::Held(not_owned))
     );
     let (decision, merging) = decide(false, &merge(""));
@@ -452,8 +455,9 @@ impl MergeStance for Told {
         Mode::Log
     }
 
-    fn forwarded(&self, _: &str, _: &str, _: &str, merging: &Merging) {
+    fn forwarded(&self, _: &str, _: &str, _: &str, merging: &Merging) -> Result<(), MergeHeldBy> {
         self.0.lock().unwrap().push(merging.clone());
+        Ok(())
     }
 }
 
@@ -471,6 +475,7 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
     let (stance, sink) = (Told(sent.clone()), Asks(asked.clone()));
     let s = Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
         proxy
+            .with_standing(Arc::new(|_| Standing::RunningTask(TIP.to_owned())))
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
     });
@@ -506,7 +511,7 @@ fn told(head: Head, why: Option<NotOwned>) -> Vec<(&'static str, String)> {
     shapes()
         .iter()
         .map(|shape| {
-            let (s, _) = scene_told(Mode::Log, head, Some(true), why);
+            let (s, _) = scene_told(Mode::Log, head, Some(true), why.clone());
             match send(&s, shape) {
                 Outcome::Held(told) => (shape.what, told.said),
                 out => panic!("{head:?} {why:?} {}: {out:?}", shape.what),
@@ -543,7 +548,7 @@ fn a_held_merge_speaks_of_deleting_the_head_only_where_that_is_why_it_is_held() 
         (Head::Theirs, Some(NotOwned::DoesNotCount), false),
         (Head::Theirs, Some(NotOwned::MovedSince), false),
     ] {
-        for (shape, said) in told(head, why) {
+        for (shape, said) in told(head, why.clone()) {
             assert_eq!(
                 said.contains("the forge may delete the head once merged"),
                 about_deletion,
@@ -554,17 +559,13 @@ fn a_held_merge_speaks_of_deleting_the_head_only_where_that_is_why_it_is_held() 
 }
 
 #[test]
-fn a_merge_that_keeps_a_head_the_chat_does_not_own_is_carried() {
+fn a_merge_that_keeps_a_head_the_chat_does_not_own_is_held_as_one_that_deletes_it_is() {
     purlis_core::unsteered!();
     for head in [Head::Theirs, Head::Allowed] {
         let (s, _) = scene(Mode::Off, head, Some(false));
         for shape in shapes() {
             let out = send(&s, &shape);
-            assert!(
-                matches!(out, Outcome::Forward(_)),
-                "{head:?} {}: {out:?}",
-                shape.what
-            );
+            assert!(held(&out), "{head:?} {}: {out:?}", shape.what);
         }
     }
 }

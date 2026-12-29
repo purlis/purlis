@@ -7,8 +7,7 @@
  * in its own folder (`src/ui/<family>/lint.js`), tested beside it (`lint.test.ts`), and the
  * window's lint (`eslint.config.js`) turns each on as an error in every file. A family once said
  * which files its rule was still off in while its lane moved them (`off`); every family has moved
- * (#2930), so a family's lint names none (#6029), but for the one rule whose files are still
- * moving: the button family's `button-at-work` (#10789), until its list is empty.
+ * (#2930, #10789), so a family's lint names none (#6029).
  */
 import { ESLint } from "eslint";
 import { existsSync } from "node:fs";
@@ -36,14 +35,12 @@ describe("the families' lint", () => {
     }
   });
 
-  it("turns no family's rule off in any file (#6029), but the one still moving (#10789)", async () => {
+  it("turns no family's rule off in any file (#6029)", async () => {
     for (const family of LINTED_FAMILIES) {
       const lint: { off?: Record<string, unknown> } = await import(
         /* @vite-ignore */ pathToFileURL(join(UI, family, "lint.js")).href
       );
-      expect(Object.keys(lint.off ?? {}), family).toEqual(
-        family === "button" ? ["button-at-work"] : [],
-      );
+      expect(Object.keys(lint.off ?? {}), family).toEqual([]);
     }
   });
 });

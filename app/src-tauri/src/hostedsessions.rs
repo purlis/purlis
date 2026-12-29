@@ -8414,6 +8414,22 @@ impl SessionHost for HostedSessions {
         link.call(Command::Write {
             chat: program,
             bytes: bytes.to_vec(),
+            whose: None,
+        })
+        .map(|_| ())
+    }
+
+    fn input_of(
+        &self,
+        id: u32,
+        whose: purlis_session_protocol::session::Whose,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let (link, program) = self.program(id)?;
+        link.call(Command::Write {
+            chat: program,
+            bytes: bytes.to_vec(),
+            whose: Some(whose),
         })
         .map(|_| ())
     }

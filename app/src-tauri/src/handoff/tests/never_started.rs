@@ -126,7 +126,8 @@ fn a_task_whose_chat_never_started_is_listed_cancelled_and_dispatched_again() {
         cancelled,
         Answer::Task(Box::new(Answered::Closed {
             of: 77,
-            name: "tidy up".to_owned()
+            name: "tidy up".to_owned(),
+            left: None,
         }))
     );
     let ended = dispatchrecord::read(held.root(), &record).expect("its record");

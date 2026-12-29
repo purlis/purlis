@@ -5,7 +5,7 @@
 //! amended 2026-11-22).
 //!
 //! `enforce` holds a merge for the person; `log` forwards it and records one line (the chat and
-//! the repo, never a body); `off` forwards it. Every shape a chat merges by is covered: REST and
+//! the repo, never a body); `off` forwards it, with a line for what merges alone. Every shape a chat merges by is covered: REST and
 //! GraphQL on GitHub (merge, auto-merge, the merge queue and their undoing) and on GitLab (merge,
 //! merge when the pipeline succeeds). What `log` and `off` open is only that: another repo, a
 //! branch merge, a release, a tag, a ruleset, administration and a request with no sentinel stay
@@ -309,7 +309,7 @@ fn every_shape_is_forwarded_and_logged_once_under_log() {
 }
 
 #[test]
-fn every_shape_is_forwarded_and_not_logged_under_off() {
+fn every_shape_is_forwarded_under_off_and_only_what_merges_is_logged() {
     purlis_core::unsteered!();
     let (s, lines) = in_mode(Mode::Off);
     for shape in shapes() {
@@ -319,8 +319,17 @@ fn every_shape_is_forwarded_and_not_logged_under_off() {
             "{}: {out:?}",
             shape.what
         );
+        // Turning auto-merge off and leaving the queue merge nothing (#10657).
+        let undoes = ["disable", "dequeue", "cancel"]
+            .iter()
+            .any(|undo| shape.what.contains(undo));
+        assert_eq!(
+            lines.lock().unwrap().drain(..).count(),
+            usize::from(!undoes),
+            "{}",
+            shape.what
+        );
     }
-    assert!(lines.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -875,7 +884,7 @@ fn raw_enqueue(selection: &str) -> Vec<u8> {
         ),
         serde_json::json!({
             "id": "PR_kwDO_1",
-            "head": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "head": "abc1234def5678abc1234def5678abc1234def56",
             "jump": false,
         }),
     )

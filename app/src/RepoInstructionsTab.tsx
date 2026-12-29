@@ -161,7 +161,7 @@ export function RepoInstructionsTab({
       {/* `tabIndex={0}` on every button, per `docs/ui-primitives.md` (charter-app#189). Add to
           memory trusts the repository's text, so it is as plain as Not now (D-2591-1). */}
       <SettingActions>
-        <Button isDisabled={ticked.length === 0 || adding} onPress={add}>
+        <Button pending={adding} isDisabled={ticked.length === 0} onPress={add}>
           Add to memory
         </Button>
         <Button onPress={onClose}>{added === undefined ? "Not now" : "Done"}</Button>

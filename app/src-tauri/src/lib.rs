@@ -282,6 +282,7 @@ mod personcommands;
 mod reposacts;
 mod reposevents;
 mod reposmodel;
+mod requestends;
 mod restored;
 mod restoring;
 #[cfg(unix)]
@@ -346,6 +347,7 @@ mod vaultroute;
 mod vaults;
 mod vaultswaiting;
 mod views;
+mod waitends;
 mod watchset;
 mod windowevents;
 mod windowprefs;
@@ -2870,7 +2872,7 @@ fn close_session(
     plane: PlaneId,
     session: u32,
 ) -> Result<(), String> {
-    planes.held(&plane)?.close_chat(session)
+    planes.held(&plane)?.close_chat_by_the_person(session)
 }
 
 /// Drops a chat's request for the operator until it asks again — the needs-you item's Ignore

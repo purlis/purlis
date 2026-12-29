@@ -141,7 +141,7 @@ export function TaskBlocksNotice({
     const members = group.members;
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .allowSandboxBlockForTasks(plane, group.session, seenOf(members), level)
       .then((done) => {
         if (done.status === "error") setSaid(done.error);
@@ -258,10 +258,8 @@ export function TaskBlocksNotice({
               size="sm"
               variant="grants"
               key={level}
-              isDisabled={busy}
-              onPress={(press) => {
-                if (mayAct(press.target)) allow(level);
-              }}
+              unavailable={busy}
+              onPress={(press) => (mayAct(press.target) ? allow(level) : undefined)}
             >
               {scope[level]}
             </Button>

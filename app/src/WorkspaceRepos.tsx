@@ -93,6 +93,8 @@ export function useWorkspaceRepos(
   const adding = have === undefined ? [] : [...picked].filter((n) => !have.has(n)).sort();
   const removing = have === undefined ? [] : [...have].filter((n) => !picked.has(n)).sort();
 
+  const unchanged = adding.length === 0 && removing.length === 0;
+
   const apply = async () => {
     setApplying(true);
     const refused: string[] = [];
@@ -133,15 +135,16 @@ export function useWorkspaceRepos(
           {failed.map(([repo]) => (
             <Button
               key={repo}
-              isDisabled={applying}
-              onPress={() => void cloneRepos(plane, workspace, [repo]).then(read)}
+              unavailable={applying}
+              onPress={() => cloneRepos(plane, workspace, [repo]).then(read)}
               className="panel-view"
             >
               Retry {repo}
             </Button>
           ))}
           <Button
-            isDisabled={applying || (adding.length === 0 && removing.length === 0)}
+            pending={applying}
+            isDisabled={unchanged}
             onPress={() => void apply()}
             className="panel-view"
           >
@@ -225,7 +228,7 @@ export function useNotClonedHere(
                       <Button
                         variant="danger"
                         aria-label={dropMembershipTitle(repo)}
-                        isDisabled={busy}
+                        unavailable={busy}
                         tooltip={busy ? `${repo} is being cloned.` : undefined}
                         onPress={() => setAsking(repo)}
                       >

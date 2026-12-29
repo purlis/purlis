@@ -44,7 +44,7 @@ export function GitMissing({ gate }: { gate: GitGate }) {
             Install
           </Button>
         )}
-        <Button isDisabled={gate.checking} onPress={() => void gate.checkAgain()}>
+        <Button pending={gate.checking} onPress={() => void gate.checkAgain()}>
           Check again
         </Button>
         <Button onPress={gate.cancel}>Not now</Button>

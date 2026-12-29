@@ -75,7 +75,7 @@
   justify-content: center;
 }
 
-[data-scope="button"][data-part="icon"][data-over] ~ :is([data-part="label"], [data-part="icon"]) {
+[data-scope="button"][data-part="icon"][data-over] ~ * {
   opacity: 0;
 }
 

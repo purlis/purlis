@@ -223,11 +223,21 @@ pub struct Asks {
 struct Held {
     /// Waiting, in the order they were raised.
     open: Vec<Open>,
-    /// Closed, the chat that raised each, and why: what a late answer is refused with.
-    closed: HashMap<AskId, (String, Refused)>,
+    /// Closed: what a late answer is refused with.
+    closed: HashMap<AskId, Closed>,
     closed_order: VecDeque<AskId>,
     /// How long each applied answer took, for the median (QA-16's bar for HP-5).
     waits: VecDeque<Duration>,
+}
+
+/// An ask no longer open.
+#[derive(Debug)]
+struct Closed {
+    /// The chat that raised it.
+    chat: String,
+    why: Refused,
+    /// Who answered it, where somebody did.
+    by: Option<Answerer>,
 }
 
 #[derive(Debug)]
@@ -265,12 +275,21 @@ impl Open {
 
 impl Held {
     fn close(&mut self, id: AskId, chat: String, why: Refused) {
-        self.closed.insert(id.clone(), (chat, why));
+        let by = None;
+        self.closed.insert(id.clone(), Closed { chat, why, by });
         self.closed_order.push_back(id);
         while self.closed_order.len() > REMEMBERED {
             if let Some(old) = self.closed_order.pop_front() {
                 self.closed.remove(&old);
             }
+        }
+    }
+
+    /// Closed ask `id` was answered, by `by`.
+    fn answered(&mut self, id: &AskId, by: Answerer) {
+        if let Some(closed) = self.closed.get_mut(id) {
+            closed.why = Refused::AnsweredElsewhere;
+            closed.by = Some(by);
         }
     }
 
@@ -339,15 +358,14 @@ impl Asks {
     ) -> Result<Applied, Refused> {
         let mut held = self.held();
         let Some(open) = held.open.iter().find(|open| open.raised.id == *id) else {
-            let closed = held.closed.get(id).filter(|(of, _)| of == chat);
-            return Err(closed.map_or(Refused::Unknown, |(_, why)| why.clone()));
+            let closed = held.closed.get(id).filter(|closed| closed.chat == chat);
+            return Err(closed.map_or(Refused::Unknown, |closed| closed.why.clone()));
         };
         if open.raised.chat != chat {
             return Err(Refused::Unknown);
         }
+        // It stays until it expires, so what expires it still has the ask whole (#6007).
         if open.past_deadline(now) {
-            held.take(id);
-            held.close(id.clone(), chat.to_owned(), Refused::TimedOut);
             return Err(Refused::TimedOut);
         }
         let ask = &open.raised.ask;
@@ -373,6 +391,7 @@ impl Asks {
         }
         let open = held.take(id).expect("found above, under the same lock");
         held.close(id.clone(), chat.to_owned(), Refused::AnsweredElsewhere);
+        held.answered(id, by);
         let waited = now.saturating_duration_since(open.at);
         held.waits.push_back(waited);
         if held.waits.len() > REMEMBERED {
@@ -386,6 +405,18 @@ impl Asks {
             by,
             waited,
         })
+    }
+
+    /// Ask `id`, which timed out here, was answered since, by `by` (#6007): an answer after it is
+    /// refused as any second one is.
+    pub(super) fn answered_late(&self, id: &AskId, by: Answerer) {
+        self.held().answered(id, by);
+    }
+
+    /// Who answered ask `id` of chat `chat`, where somebody did.
+    pub fn answered_by(&self, chat: &str, id: &AskId) -> Option<Answerer> {
+        let held = self.held();
+        held.closed.get(id).filter(|one| one.chat == chat)?.by
     }
 
     /// Withdraws ask `id`: its turn moved on, its hook went away, or its chat was stopped.

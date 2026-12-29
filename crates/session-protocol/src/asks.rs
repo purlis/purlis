@@ -4,7 +4,11 @@
 //! **The asks a session host holds** (1.115, #9756; ADR 0135 as it applies to asks): what the
 //! window gives its host to hold, what every client reads of them, and how one is answered once.
 //!
-//! **The window says what an ask shows, and the host holds it.** Only the window knows the
+//! **A project's home raises its own chats' asks where no window takes them** (#10619, ADR 0134),
+//! and masks and answers them itself: they stay while the host holds the project, whichever window
+//! comes or goes. The rest is the window's.
+//!
+//! **The window says what an ask of its own shows, and the host holds it.** Only the window knows the
 //! vault's values an ask's text is masked of, for a chat on this machine and for one on a
 //! runner alike, so it gives its own host a project's asks as it shows them
 //! ([`crate::session::Command::HoldAsks`]). The host writes each one's digest, holds it, and is
@@ -21,8 +25,9 @@
 //! wins; a later one is told who answered.
 //!
 //! **Two limits.** Only permission asks are held: any other ask is the window's to show and to
-//! answer. And only while a window holds the project: with none, the host holds no asks of it,
-//! and a permission is decided at the harness's own prompt.
+//! answer. And a chat its home was not told of, a runner's among them, has its asks held only
+//! while a window holds the project: with none, its permission is decided at the harness's own
+//! prompt.
 
 use serde::{Deserialize, Serialize};
 

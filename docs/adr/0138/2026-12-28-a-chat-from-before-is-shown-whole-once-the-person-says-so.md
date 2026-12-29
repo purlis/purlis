@@ -41,7 +41,7 @@ other thing shows such a chat whole. And the phone says why it is not shown, and
 ## What the phone is told
 
 `open_on_your_computer` has one more field, `from_before`, on a read and on a watched screen: client
-protocol 1.11 and session protocol 1.132. It is left out where it is false. An older phone, home or
+protocol 1.11 and session protocol 1.133. It is left out where it is false. An older phone, home or
 window passes over it, and that phone says what it said before.
 
 - It is said only where there is a press to make. A chat Settings cannot list, as it has no id, is on

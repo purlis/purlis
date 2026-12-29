@@ -145,7 +145,7 @@ export function BlockWaysOut({
     setBusy(true);
     setAllowed(undefined);
     // One chat's row names no chat: its grant is that chat's.
-    void (session === undefined ? allowNext(target, level) : allowNext(target, level, session))
+    return (session === undefined ? allowNext(target, level) : allowNext(target, level, session))
       .then(setAllowed)
       .catch((err: unknown) =>
         setAllowed({ why: `purlis could not allow ${target}: ${String(err)}` }),
@@ -156,7 +156,7 @@ export function BlockWaysOut({
     if (busy) return;
     setBusy(true);
     setTold(undefined);
-    void tell()
+    return tell()
       .then(setTold)
       .catch((err: unknown) =>
         setTold({ why: `purlis could not type in the chat: ${String(err)}` }),
@@ -212,7 +212,7 @@ export function BlockWaysOut({
               <Button
                 key={level}
                 variant="grants"
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => allowIt(target, level, session)}
               >
                 {SANDBOX_ALLOW_SAID[level]}
@@ -282,7 +282,7 @@ export function BlockWaysOut({
         <section id={detail} className="block-ways-detail" aria-label={OPENS[open]}>
           <p className="ui-text-body">{tellAsksOf(into)}</p>
           <ButtonRow size="sm">
-            <Button variant="secondary" isDisabled={busy} onPress={typeIt}>
+            <Button variant="secondary" unavailable={busy} onPress={typeIt}>
               {TYPE_IT}
             </Button>
           </ButtonRow>
