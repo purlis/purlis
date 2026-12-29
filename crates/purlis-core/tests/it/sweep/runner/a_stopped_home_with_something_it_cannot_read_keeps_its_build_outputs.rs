@@ -24,7 +24,9 @@ fn chats_that_cannot_be_read_keep_every_output() {
         let one = bench.built("one", 28);
         bench.knows(CHAT, &one, true);
         let chats = format!("{}{unread}", bench.chats_kept());
-        assert_eq!(bench.look_once(120, &chats).cleared, 0);
+        let looked = bench.look_once(120, &chats);
+        assert_eq!(looked.cleared, 0);
+        assert!(looked.more, "they are said to be left: {unread}");
         assert!(has_its_target(&one), "{unread}");
         // The same home, its chats read.
         assert!(bench.look_once(240, &bench.chats_kept()).cleared > 0);
@@ -38,9 +40,12 @@ fn claims_that_cannot_be_read_keep_their_workspaces_outputs() {
     let bench = low();
     let one = bench.built("one", 28);
     bench.knows(CHAT, &one, true);
-    // A folder where the claims' log is a file.
+    // A log that is not text.
     let logs = purlis_core::pieces::dir_for(&bench.plane, WS);
-    std::fs::create_dir_all(logs.join("unreadable.jsonl")).unwrap();
-    assert_eq!(bench.look_once(120, &bench.chats_kept()).cleared, 0);
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("another.jsonl"), [0xff, 0xfe, b'\n']).unwrap();
+    let looked = bench.look_once(120, &bench.chats_kept());
+    assert_eq!(looked.cleared, 0);
     assert!(has_its_target(&one));
+    assert!(looked.more, "they are said to be left");
 }

@@ -39,8 +39,8 @@ fn earlier(config: &Path, hours: u64) {
     let path = crate::machine::dir(config).join(FILE);
     let mut record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let at = record["runners"][0]["cleared"].as_u64().unwrap();
-    record["runners"][0]["cleared"] = (at - hours * 3600).into();
+    let at = record["runners"][0]["looked"].as_u64().unwrap();
+    record["runners"][0]["looked"] = (at - hours * 3600).into();
     std::fs::write(&path, record.to_string()).unwrap();
 }
 
@@ -123,7 +123,12 @@ fn a_low_disk_clears_a_stopped_home_again_where_more_was_left() {
 
     earlier(config.path(), 2);
     assert_eq!(look(config.path(), &engine), HomeLook::LeftAsItIs, "room");
+    let asked = || engine.fake.file("log").matches("--entrypoint df").count();
+    let once = asked();
     engine.fake.set("free", &disk(3));
+    assert_eq!(look(config.path(), &engine), HomeLook::LeftAsItIs);
+    assert_eq!(asked(), once, "the disk is asked after once an hour");
+    earlier(config.path(), 2);
     assert_eq!(look(config.path(), &engine), cleared(0, true, None));
     assert_eq!(
         look(config.path(), &engine),
@@ -236,4 +241,26 @@ fn the_record_keeps_what_it_does_not_know_and_only_the_runners_kept() {
     assert_eq!(record["later"], "kept");
     assert_eq!(record["runners"].as_array().unwrap().len(), 1, "{record}");
     assert_eq!(record["runners"][0]["container"], ID);
+}
+
+/// **A runner removed while its home was cleared is swept under the runners' lock**: a pool being
+/// added again under its name holds that, and its new container must not be taken for a leftover.
+#[test]
+fn a_runner_removed_during_its_clearing_is_swept_only_once_no_pool_is_being_added() {
+    let config = tempfile::tempdir().unwrap();
+    let engine = a_stopped_runner(config.path(), runners::now() - 3600);
+    let kept = first_kept(config.path());
+    let locked = runners::lock(config.path());
+    runners::forget_locked(config.path(), "first", &locked).unwrap();
+    std::thread::scope(|scope| {
+        let sweeps = scope.spawn(|| {
+            crate::pools::clearing::swept_if_removed(config.path(), &engine.docker(), &kept)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let log = engine.fake.file("log");
+        assert!(!log.contains("--filter name="), "{log}");
+        drop(locked);
+        assert!(sweeps.join().unwrap().unwrap());
+    });
+    assert!(engine.fake.file("log").contains("--filter name="));
 }

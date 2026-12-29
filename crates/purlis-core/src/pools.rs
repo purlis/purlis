@@ -2136,7 +2136,8 @@ fn both_stand(config_root: &Path, before: &Kept, now: &Kept, to: &Kept) -> bool 
 
 /// **What a container that mounted the home of `gone` left is removed**, the runner having been
 /// removed meanwhile: a home the mount made again of its name goes too. Nothing else claims that
-/// name: it was a draining runner, never its pool's runner now, though the pool may share it.
+/// name: it was a draining runner, never its pool's runner now, though the pool may share it. Of a
+/// pool's own runner, that holds only under the runners' lock.
 fn swept_after_a_mount(config_root: &Path, docker: &Docker, gone: &Kept) {
     if let Err(why) = docker.remove_leftovers_of(
         gone.name(),

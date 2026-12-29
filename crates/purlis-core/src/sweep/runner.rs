@@ -75,7 +75,8 @@ pub struct OnARunner {
 pub struct Looked {
     /// The bytes that went.
     pub cleared: u64,
-    /// Whether build outputs stayed that only a low disk clears.
+    /// Whether build outputs stayed that only a low disk clears, or that could not be read or
+    /// cleared.
     pub more: bool,
     /// When the first of an ended chat's outputs will have been unused for long enough, where
     /// some are not yet.
@@ -105,8 +106,9 @@ struct Seen {
     projects: HashMap<PathBuf, Project>,
     /// The bytes cleared so far.
     cleared: u64,
-    /// Whether the disk was no longer short of what a folder would have given.
-    spared: bool,
+    /// Whether outputs stayed that another look may clear: the disk had room again, or they could
+    /// not be cleared.
+    left: bool,
 }
 
 struct Project {
@@ -122,6 +124,8 @@ struct Project {
     /// The folders whose outputs may go once unused for long enough: whether their chats had
     /// ended, and when that is.
     waiting: HashMap<Folder, (bool, Timestamp)>,
+    /// The folders whose outputs were kept for something that could not be read.
+    unread: BTreeSet<Folder>,
     measured: HashMap<Folder, Measured>,
 }
 
@@ -175,7 +179,7 @@ impl OnARunner {
                 pressure: Pressure::Off,
                 projects: HashMap::new(),
                 cleared: 0,
-                spared: false,
+                left: false,
             }),
             turns: Mutex::default(),
             deletes_here: false,
@@ -203,7 +207,12 @@ impl OnARunner {
                 .map(|(_, at)| *at)
         };
         let more = if seen.pressure.is_on() {
-            seen.spared || waiting(false).next().is_some()
+            seen.left
+                || waiting(false).next().is_some()
+                || seen
+                    .projects
+                    .values()
+                    .any(|project| !project.unread.is_empty())
         } else {
             seen.projects.keys().any(|plane| has_outputs(plane))
         };
@@ -234,7 +243,7 @@ impl OnARunner {
             pressure,
             projects,
             cleared: gone,
-            spared,
+            left,
         } = &mut *seen;
         projects.retain(|plane, _| planes.contains(plane));
         for plane in &planes {
@@ -244,6 +253,8 @@ impl OnARunner {
                 projects.insert(plane.clone(), project);
             }
         }
+        // One whose app state cannot be made is not looked at.
+        *left |= projects.len() < planes.len();
         // A deletion that failed is tried again, for its space has not come.
         for (plane, project) in projects.iter_mut() {
             if after(project.settled, self.limits.measure_closed_every) <= now
@@ -267,6 +278,7 @@ impl OnARunner {
         let mut each: Vec<(PathBuf, Read)> = Vec::new();
         for (plane, project) in projects.iter_mut() {
             if self.runs_elsewhere(plane) {
+                *left = true;
                 continue;
             }
             let at = At { host, plane, now };
@@ -285,7 +297,7 @@ impl OnARunner {
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
         for due in order(&candidates, pressure, &self.limits, now) {
             if due.only_while_short() && !self.is_short(root, projects, now) {
-                *spared = true;
+                *left = true;
                 continue;
             }
             if !super::may_clear(self.with.consent.as_ref(), pressure, due.because) {
@@ -306,6 +318,7 @@ impl OnARunner {
             let at = At { host, plane, now };
             let cleared = self.clear(&at, project, read, &due, links);
             *gone += cleared.bytes;
+            *left |= !cleared.refused.is_empty();
             // What stayed is tried again after a while, not at every look.
             let wait = if cleared.refused.is_empty() {
                 self.limits.unused_after
@@ -365,6 +378,7 @@ impl OnARunner {
             deleting,
             again: HashMap::new(),
             waiting: HashMap::new(),
+            unread: BTreeSet::new(),
             measured: HashMap::new(),
         };
         self.settle(plane, &mut project, now);
@@ -437,6 +451,7 @@ impl OnARunner {
         }
         project.again.retain(|folder, _| folders.contains(folder));
         project.waiting.clear();
+        project.unread.clear();
         project
             .measured
             .retain(|folder, _| folders.contains(folder));
@@ -472,6 +487,8 @@ impl OnARunner {
         pressure: &Pressure,
     ) -> Result<Read, Timestamp> {
         let later = after(at.now, self.limits.unused_after);
+        // Until all of it is read.
+        project.unread.insert(folder.clone());
         let isolation = git::Isolated::default();
         let listed = clearing::listed(at.plane, folder, &isolation).map_err(|why| {
             tracing::warn!(folder = %folder.piece, "purlis: its build outputs are kept: {why}");
@@ -488,6 +505,10 @@ impl OnARunner {
             .into_iter()
             .filter(|(_, kind)| clearing::takes(because, reached_base, *kind))
             .collect();
+        if outputs.is_empty() {
+            project.unread.remove(folder);
+            return Err(later);
+        }
         let root = worktree::path_for(at.plane, &folder.ws, &folder.repo, &folder.piece)
             .map_err(|_| later)?;
         // The latest use of any of them: one that cannot be read keeps them all.
@@ -514,6 +535,7 @@ impl OnARunner {
             .map_err(|_| after(at.now, self.limits.measure_closed_every))?;
             unused.since.map_or(used, |since| since.max(used))
         };
+        project.unread.remove(folder);
         let mut candidate = Candidate {
             folder: folder.clone(),
             reached_base,

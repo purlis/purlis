@@ -1326,8 +1326,10 @@ mod a_stopped_runners_conversations_are_carried {
 
 /// **A stopped older runner held for its chats' conversations loses its build outputs and nothing
 /// else** (#10754), on real containers: its home is cleared by a container of the pool's image, as
-/// the engine runs it, over a chat's branch folder that the chat itself made its work in. **The
-/// home's disk is filled to the floor**, where an ended chat's outputs do not wait their hour.
+/// the engine runs it, over a chat's branch folder that the chat itself made its work in. **The home
+/// is copied to a small disk of the test's own, filled to the floor**, where an ended chat's outputs
+/// do not wait their hour: no test can move back when a file last changed. The machine's own disk is
+/// never filled.
 mod a_stopped_older_runner_loses_its_build_outputs_alone {
     use super::*;
     use crate::poolfollow::{Stopped, stopped_homes_cleared};
@@ -1348,12 +1350,144 @@ mod a_stopped_older_runner_loses_its_build_outputs_alone {
         mkdir -p target/debug && echo made > target/debug/made && echo 'BUILT.'\n\
         read line\n";
 
-    /// Leaves half of the floor free on the home's disk, by a file of the home's own.
+    /// How large the small disk is, in MiB.
+    const DISK_MIB: u64 = 512;
+
+    /// Leaves half of the floor, a tenth of the disk, free on the small disk, and refuses any other.
     const FILLS_THE_DISK: &str = r#"set -e
 set -- $(df -P -B1 "$HOME" | tail -n 1)
-size=$2 free=$4 floor=$(($2 / 10))
-[ "$floor" -le 15000000000 ] || floor=15000000000
-[ "$free" -le $((floor / 2)) ] || fallocate -l $((free - floor / 2)) "$HOME/fills-the-disk""#;
+[ "$2" -le 536870912 ] || { echo "not the small disk: $*" >&2; exit 1; }
+[ "$4" -le $(($2 / 20)) ] || fallocate -l $(($4 - $2 / 20)) "$HOME/fills-the-disk""#;
+
+    /// **A stopped runner's home on a small disk of its own**: a sized volume in memory, there while
+    /// a container that only sleeps mounts it. The runner is kept with that home until this is
+    /// dropped, which puts its own back and removes the disk, however the test ends.
+    struct SmallDisk<'a> {
+        docker: &'a Docker,
+        config: &'a Path,
+        own: Made,
+        there: Made,
+        keeps: String,
+    }
+
+    impl<'a> SmallDisk<'a> {
+        fn of(docker: &'a Docker, config: &'a Path, own: &Made) -> SmallDisk<'a> {
+            let volume = format!("{}-small-home", own.runner.container());
+            let mut there = own.clone();
+            there.runner = own
+                .runner
+                .clone()
+                .named_as_kept(own.runner.tag().map(str::to_owned), Some(volume.clone()));
+            let disk = SmallDisk {
+                docker,
+                config,
+                own: own.clone(),
+                there,
+                keeps: format!("{volume}-keeps"),
+            };
+            let user = own.runner.user();
+            let sized = format!("o=size={DISK_MIB}m,uid={0},gid={0},mode=0700", user.uid());
+            ran(
+                docker,
+                &[
+                    "volume",
+                    "create",
+                    "--driver",
+                    "local",
+                    "--opt",
+                    "type=tmpfs",
+                    "--opt",
+                    "device=tmpfs",
+                    "--opt",
+                    &sized,
+                    &volume,
+                ],
+            );
+            let (user, image) = (user.spelled(), own.runner.image().as_str());
+            let to = mount(&disk.there, own.runner.home());
+            ran(
+                docker,
+                &[
+                    "run",
+                    "--detach",
+                    "--rm",
+                    "--name",
+                    &disk.keeps,
+                    "--network",
+                    "none",
+                    "--user",
+                    &user,
+                    "--mount",
+                    &to,
+                    "--entrypoint",
+                    "sleep",
+                    image,
+                    "1200",
+                ],
+            );
+            let from = format!("{},readonly", mount(own, "/from"));
+            ran(
+                docker,
+                &[
+                    "run",
+                    "--rm",
+                    "--network",
+                    "none",
+                    "--user",
+                    &user,
+                    "--mount",
+                    &from,
+                    "--mount",
+                    &to,
+                    "--entrypoint",
+                    "cp",
+                    image,
+                    "-a",
+                    "/from/.",
+                    own.runner.home(),
+                ],
+            );
+            disk.keep(&disk.there).expect("kept with the small disk");
+            disk
+        }
+
+        fn keep(&self, made: &Made) -> Result<(), purlis_core::runners::Refused> {
+            let locked = purlis_core::runners::lock(self.config);
+            purlis_core::runners::note_locked(
+                self.config,
+                self.own.runner.name(),
+                |kept| kept.made = made.clone(),
+                &locked,
+            )
+        }
+    }
+
+    impl Drop for SmallDisk<'_> {
+        fn drop(&mut self) {
+            let _ = self.keep(&self.own);
+            let volume = self.there.runner.volume();
+            for words in [
+                ["container", "rm", "--force", self.keeps.as_str()],
+                ["volume", "rm", "--force", volume.as_str()],
+            ] {
+                if let Ok(mut command) = self.docker.command() {
+                    let _ = purlis_core::forklock::output(command.args(words));
+                }
+            }
+        }
+    }
+
+    fn mount(made: &Made, at: &str) -> String {
+        format!("type=volume,source={},target={at}", made.runner.volume())
+    }
+
+    /// What `docker` prints for `words`.
+    fn ran(docker: &Docker, words: &[&str]) -> String {
+        let mut command = docker.command().expect("a bare docker command");
+        let out = purlis_core::forklock::output(command.args(words)).expect("docker runs");
+        assert!(out.status.success(), "{words:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
 
     #[test]
     fn in_a_docker_pool() {
@@ -1380,19 +1514,26 @@ size=$2 free=$4 floor=$(($2 / 10))
 
     /// What `script` prints in `made`'s home, its runner stopped.
     fn in_its_home(docker: &Docker, made: &Made, script: &str) -> String {
-        let runner = &made.runner;
-        let mount = format!(
-            "type=volume,source={},target={}",
-            runner.volume(),
-            runner.home()
-        );
-        let mut command = docker.command().expect("a bare docker command");
-        command.args(["run", "--rm", "--network", "none", "--user"]);
-        command.args([&runner.user().spelled(), "--mount", &mount]);
-        command.args(["--entrypoint", "sh", runner.image().as_str(), "-c", script]);
-        let out = purlis_core::forklock::output(&mut command).expect("docker runs");
-        assert!(out.status.success(), "{script}: {out:?}");
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        let (user, image) = (made.runner.user().spelled(), made.runner.image().as_str());
+        let home = mount(made, made.runner.home());
+        ran(
+            docker,
+            &[
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--user",
+                &user,
+                "--mount",
+                &home,
+                "--entrypoint",
+                "sh",
+                image,
+                "-c",
+                script,
+            ],
+        )
     }
 
     fn it_does(
@@ -1461,7 +1602,8 @@ size=$2 free=$4 floor=$(($2 / 10))
         moves();
         purlis_core::pools::hold(&machine.config, old.name()).expect("held");
         docker.stop(&old.made).expect("it stops");
-        in_its_home(&docker, &old.made, FILLS_THE_DISK);
+        let disk = SmallDisk::of(&docker, &machine.config, &old.made);
+        in_its_home(&docker, &disk.there, FILLS_THE_DISK);
 
         let project =
             purlis_core::scaffold::planefile::id_to_hold_by(&target.root).expect("its id");
@@ -1477,12 +1619,12 @@ size=$2 free=$4 floor=$(($2 / 10))
             kept[0], kept[1]
         );
         let built = format!("ls -d '{folder}/target' 2>/dev/null || echo none");
-        let before = in_its_home(&docker, &old.made, &work);
+        let before = in_its_home(&docker, &disk.there, &work);
         assert!(
             before.contains("the task\n M Cargo.toml\n?? notes.md\n"),
             "{before}"
         );
-        assert_ne!(in_its_home(&docker, &old.made, &built).trim(), "none");
+        assert_ne!(in_its_home(&docker, &disk.there, &built).trim(), "none");
 
         let said = stopped_homes_cleared(machine, Stopped::Draining);
 
@@ -1491,9 +1633,9 @@ size=$2 free=$4 floor=$(($2 / 10))
                 .any(|line| line.contains("build outputs are cleared")),
             "{said:?}"
         );
-        assert_eq!(in_its_home(&docker, &old.made, &built).trim(), "none");
+        assert_eq!(in_its_home(&docker, &disk.there, &built).trim(), "none");
         assert_eq!(
-            in_its_home(&docker, &old.made, &work),
+            in_its_home(&docker, &disk.there, &work),
             before,
             "its branch, its uncommitted files, its conversation and its sign-in are as they were"
         );
@@ -1502,21 +1644,22 @@ size=$2 free=$4 floor=$(($2 / 10))
             Vec::<String>::new(),
             "once a stop"
         );
-        in_its_home(&docker, &old.made, "rm \"$HOME/fills-the-disk\"");
+        drop(disk);
 
         // The runner starts while a clearing has its home: the clearing goes first.
         let with = purlis_core::runners::runner_for(&machine.config, pool).expect("its runner");
         let label = purlis_core::runners::desktop_label(&machine.config);
-        let mut clearing = docker.command().expect("a bare docker command");
-        clearing.args(with.made.clear_home_args(&old.made, &label));
-        let made = purlis_core::forklock::output(&mut clearing).expect("docker runs");
-        assert!(made.status.success(), "{made:?}");
+        let args = with.made.clear_home_args(&old.made, &label);
+        ran(
+            &docker,
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
         let resumed = docker.resumed(&old.made).expect("it starts");
         assert!(resumed.started);
-        let mut listed = docker.command().expect("a bare docker command");
-        listed.args(["container", "ls", "--all", "--format", "{{.Names}}"]);
-        let listed = purlis_core::forklock::output(&mut listed).expect("docker runs");
-        let names = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let names = ran(
+            &docker,
+            &["container", "ls", "--all", "--format", "{{.Names}}"],
+        );
         assert!(
             !names.lines().any(|name| name == old.made.clear_container()),
             "neither the clearing nor the start's hold is left: {names}"

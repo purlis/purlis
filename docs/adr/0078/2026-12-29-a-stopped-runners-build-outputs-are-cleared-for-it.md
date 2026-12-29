@@ -18,7 +18,10 @@ D-DISK-1 of [`docs/disk.md`](../../disk.md) says. The session protocol does not 
    start stops the clearing**, because it can always go on later and a person waits: it removes the
    clearing's container and holds the name with a container that never runs until the runner does.
    Where a clearing cannot be stopped within ten seconds, the start is refused and says so. A
-   second desktop finds the same name.
+   second desktop finds the same name. Once the runner runs, its start removes whatever has the name
+   by then, so one that slept and lost it stops the clearing that took it. While a clearing runs,
+   its desktop asks every five seconds whether the runner does, and ends the clearing then: a
+   person's own `docker start` takes no name.
 4. **Nothing left behind blocks the runner.** A clearing ends itself after ten minutes and its
    container goes with it, also where the desktop that started it has quit. A start takes the name
    from whatever has it. A clearing cut short is settled by the next one, or by the runner's own

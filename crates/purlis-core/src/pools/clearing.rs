@@ -6,14 +6,14 @@
 //! pool's image ([`Docker::clear_home`]).
 //!
 //! **Once a stop**: `<config>/runner-clearings.json`, `{"version": 1, "runners": [{"container",
-//! "stopped", "cleared", "more", "again"}]}`, keeps for each runner's container the end of the run
+//! "stopped", "looked", "more", "again"}]}`, keeps for each runner's container the end of the run
 //! after which its home was cleared, as Docker says it (`FinishedAt`). One that ran since has
 //! another. The same stop is cleared again only for what the last clearing had to leave:
 //!
 //! - `again`: an ended chat's outputs used less than an hour before the runner stopped, once the
 //!   hour is over;
-//! - `more`: outputs only a low disk clears, while the engine's disk is low, and an hour after the
-//!   last at the soonest.
+//! - `more`: outputs only a low disk clears, or that could not be read, while the engine's disk is
+//!   low. The disk is asked after once an hour, for that takes a container too (`looked`).
 //!
 //! **What cannot be known clears nothing**: a runner Docker does not say is stopped, or since when;
 //! a container that is gone; a record that cannot be read, which is never written over.
@@ -51,8 +51,8 @@ struct Cleared {
     container: String,
     /// When the run before it ended, in seconds since the epoch, as Docker says it.
     stopped: u64,
-    /// When it was cleared, in seconds since the epoch.
-    cleared: u64,
+    /// When it was cleared, or the disk last found to have room, in seconds since the epoch.
+    looked: u64,
     more: bool,
     again: Option<u64>,
     rest: Unknown,
@@ -108,9 +108,15 @@ fn looked(config_root: &Path, docker: &Docker, kept: &runners::Kept) -> Result<H
     let held = read(config_root)?;
     let last = held.runners.iter().find(|one| one.container == container);
     let with = runners::runner_for(config_root, kept.pool())?.made;
-    let low = || is_low(docker, with.runner.image());
-    if !is_due(last, stopped, runners::now(), &low) {
-        return Ok(HomeLook::LeftAsItIs);
+    match due(last, stopped, runners::now()) {
+        Due::Now => {}
+        Due::WhileLow(_) if is_low(docker, with.runner.image()) => {}
+        Due::WhileLow(last) => {
+            let looked = runners::now();
+            note(config_root, Cleared { looked, ..last })?;
+            return Ok(HomeLook::LeftAsItIs);
+        }
+        Due::Not => return Ok(HomeLook::LeftAsItIs),
     }
     if with.runner.home() != kept.made.runner.home()
         || with.runner.user() != kept.made.runner.user()
@@ -123,9 +129,7 @@ fn looked(config_root: &Path, docker: &Docker, kept: &runners::Kept) -> Result<H
     }
     let desktop = runners::desktop_label(config_root);
     let did = docker.clear_home(&kept.made, &with, &desktop);
-    if runners::named(config_root, kept.name())?.is_none() {
-        // Removed meanwhile, and the clearing's mount may have made its home again.
-        swept_after_a_mount(config_root, docker, kept);
+    if swept_if_removed(config_root, docker, kept)? {
         return Ok(HomeLook::LeftAsItIs);
     }
     let Clearing::Done(said) = did.map_err(other)? else {
@@ -136,7 +140,7 @@ fn looked(config_root: &Path, docker: &Docker, kept: &runners::Kept) -> Result<H
         Cleared {
             container: container.to_owned(),
             stopped,
-            cleared: runners::now(),
+            looked: runners::now(),
             more: said.more,
             again: said.again,
             rest: Unknown::default(),
@@ -145,18 +149,45 @@ fn looked(config_root: &Path, docker: &Docker, kept: &runners::Kept) -> Result<H
     Ok(HomeLook::Cleared(said))
 }
 
+/// **What the clearing's mount may have made again goes, where the runner `kept` was removed
+/// meanwhile**, and whether it was. Under the runners' lock, which a pool being added again under
+/// the same name holds, so its new container is not taken for one left behind.
+pub(crate) fn swept_if_removed(
+    config_root: &Path,
+    docker: &Docker,
+    kept: &runners::Kept,
+) -> Result<bool, Refused> {
+    let _locked = runners::lock(config_root);
+    if runners::named(config_root, kept.name())?.is_some() {
+        return Ok(false);
+    }
+    swept_after_a_mount(config_root, docker, kept);
+    Ok(true)
+}
+
+/// Whether a home is worth clearing.
+enum Due {
+    Now,
+    /// Only while the engine's disk is low: the last clearing, after which that is.
+    WhileLow(Cleared),
+    Not,
+}
+
 /// **Whether a home whose runner's last run ended at `stopped` is worth clearing `now`**, `last`
-/// cleared as it says. `low` is asked only where the answer hangs on it: it starts a container.
-fn is_due(last: Option<&Cleared>, stopped: u64, now: u64, low: &dyn Fn() -> bool) -> bool {
+/// cleared as it says.
+fn due(last: Option<&Cleared>, stopped: u64, now: u64) -> Due {
     let Some(last) = last.filter(|last| last.stopped == stopped) else {
-        return true;
+        return Due::Now;
     };
     let hour = Limits::default().unused_after.as_secs();
     let latest = stopped.saturating_add(hour + AGAIN_AT_MOST);
     if last.again.is_some_and(|at| at <= now && at <= latest) {
-        return true;
+        return Due::Now;
     }
-    last.more && now >= last.cleared.saturating_add(hour) && low()
+    if last.more && now >= last.looked.saturating_add(hour) {
+        return Due::WhileLow(last.clone());
+    }
+    Due::Not
 }
 
 /// Whether the engine's disk is low, by the runner's own rule for its disk. One not known is not.
@@ -231,14 +262,14 @@ fn from_row(row: &serde_json::Value) -> Option<Cleared> {
     Some(Cleared {
         container: row.get("container")?.as_str()?.to_owned(),
         stopped: row.get("stopped")?.as_u64()?,
-        cleared: row.get("cleared")?.as_u64()?,
+        looked: row.get("looked")?.as_u64()?,
         more: row.get("more")?.as_bool()?,
         again: if again.is_null() {
             None
         } else {
             Some(again.as_u64()?)
         },
-        rest: Unknown::of(row, &["container", "stopped", "cleared", "more", "again"]),
+        rest: Unknown::of(row, &["container", "stopped", "looked", "more", "again"]),
     })
 }
 
@@ -250,7 +281,7 @@ fn write(config_root: &Path, held: &Held) -> Result<(), Refused> {
             let mut row = serde_json::json!({
                 "container": one.container,
                 "stopped": one.stopped,
-                "cleared": one.cleared,
+                "looked": one.looked,
                 "more": one.more,
                 "again": one.again,
             });

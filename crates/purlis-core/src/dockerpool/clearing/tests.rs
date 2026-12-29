@@ -445,3 +445,42 @@ fn the_engines_disk_is_what_df_says_of_it() {
     engine.fake.set("free", "nothing df prints\n");
     assert_eq!(engine.docker().disk(made().runner.image()), None);
 }
+
+/// **A start that lost the name while it had it stops the clearing that took it**: a desktop that
+/// slept between the two is behind one that found its container left there.
+#[test]
+fn a_start_that_lost_the_name_stops_the_clearing_that_took_it() {
+    let engine = Engine::stopped();
+    engine.at(
+        "as-it-starts",
+        &format!(
+            "{}\necho '{CLEARS} [] running' > '{}'\n",
+            engine.it_runs(),
+            engine.fake.file_path("engine-with-names/held").display()
+        ),
+    );
+    let resumed = engine.docker().resumed(&made());
+    assert_eq!(resumed.map(|resumed| resumed.started), Ok(true));
+    assert_eq!(
+        engine.calls(),
+        ["create hold", "start runner", "rm clearing"]
+    );
+    assert!(!engine.is_held());
+}
+
+/// **A runner started past purlis, by a person's own `docker start`, ends the clearing**: its
+/// desktop asks after the runner as it works.
+#[test]
+fn a_clearing_ends_where_its_runner_is_started_past_purlis() {
+    let engine = Engine::stopped();
+    engine.at(
+        "as-it-clears",
+        &format!(
+            "{}\nn=0; while [ -f '{}' ] && [ $n -lt 100 ]; do n=$((n+1)); sleep 0.05; done\n",
+            engine.it_runs(),
+            engine.fake.file_path("engine-with-names/held").display()
+        ),
+    );
+    assert_eq!(engine.clears(), Ok(Clearing::Runs));
+    assert!(engine.calls().contains(&"rm clearing".to_owned()));
+}

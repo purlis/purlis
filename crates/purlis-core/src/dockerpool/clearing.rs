@@ -13,13 +13,20 @@
 //! - **A start stops a clearing**: it removes the clearing's container and takes the name with a
 //!   container that never runs, until the runner does ([`Docker::held_for_a_start`]). What a
 //!   clearing cut short left half done is settled by the next, or by the runner's own host.
+//! - **Both look again.** Once the runner runs, its start removes whatever has the name by then: a
+//!   desktop that slept in the middle of a start may have lost it. And while a clearing runs, its
+//!   desktop asks after the runner every [`LOOKS_EVERY`] and ends the clearing where it runs, since
+//!   a person's own `docker start` and an older purlis take no name. The container cannot ask: it
+//!   is given nothing of the engine.
 //!
 //! **Neither holds the name for good.** A clearing ends itself after [`CLEARED_WITHIN`] and goes as
 //! it ends, whether or not the desktop that started it is still there. A start takes the name from
-//! whatever has it. A clearing that finds a container there that does not run leaves it for
-//! [`LEFT_BEHIND_AFTER`], then removes it.
+//! whatever has it. A clearing that finds a container there that does not run leaves it until this
+//! desktop has seen that same container, by its id, for [`LEFT_BEHIND_AFTER`], then removes it. So
+//! it is at least that old, whatever the engine's clock or this machine's says.
 
 use std::collections::HashMap;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -45,6 +52,13 @@ const TRIES_EVERY: Duration = Duration::from_millis(100);
 
 /// How long a container that has the name and does not run is left before a clearing removes it.
 const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(10 * 60);
+
+/// How often a clearing's desktop asks whether the runner runs meanwhile.
+const LOOKS_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    Duration::from_secs(5)
+};
 
 /// The label of a container that holds the name for a runner's start.
 const HOLDS_LABEL: &str = "purlis.holds";
@@ -214,10 +228,11 @@ impl Docker {
             }
         }
         let start = ["container", "start", "--attach", id.as_str()].map(str::to_owned);
-        let ran = self
-            .clone()
-            .within(CLEARED_WITHIN + ENDS_WITHIN)
-            .read(&start, MOST_INSPECTED);
+        let ran = self.watched(home, &id, || {
+            self.clone()
+                .within(CLEARED_WITHIN + ENDS_WITHIN)
+                .read(&start, MOST_INSPECTED)
+        });
         let said = ran.and_then(|printed| {
             HomeCleared::said(&printed).ok_or_else(|| {
                 refused(format!(
@@ -237,6 +252,25 @@ impl Docker {
                 }
             }
         }
+    }
+
+    /// What `clears` answers, the clearing `id` it waits for ended as soon as `home`'s runner is
+    /// found running beside it. A Docker that does not answer says nothing.
+    fn watched<T>(&self, home: &Made, id: &ContainerId, clears: impl FnOnce() -> T) -> T {
+        let (over, waits) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while waits.recv_timeout(LOOKS_EVERY) == Err(RecvTimeoutError::Timeout) {
+                    if self.ran(home).is_ok_and(|ran| ran.running) {
+                        self.ended(id);
+                        return;
+                    }
+                }
+            });
+            let cleared = clears();
+            drop(over);
+            cleared
+        })
     }
 
     /// **The name taken for the start of `made`'s runner**, whose container was made of `image`: a
@@ -311,14 +345,16 @@ impl Docker {
     }
 
     /// **What took the name for the start of `made`'s runner is let go**, the runner `started` or
-    /// not: a clearing sees one that runs.
+    /// not. Once it runs, whatever has the name goes, a clearing that took it from this start among
+    /// them: one that comes after sees that the runner runs.
     pub(super) fn runs_now(&self, made: &Made, held: Option<HeldForStart>, started: bool) {
-        match held {
-            // Another desktop's, still starting it, unless the runner runs already.
-            Some(held) if held.ours || started => self.ended(&held.id),
-            Some(_) => {}
-            None if started => self.clearing_stopped(made),
-            None => {}
+        if started {
+            self.clearing_stopped(made);
+        } else if let Some(held) = held
+            // Another desktop's may still be starting it.
+            && held.ours
+        {
+            self.ended(&held.id);
         }
     }
 
@@ -415,13 +451,18 @@ impl Docker {
         let since = *seen.entry(whose.clone()).or_insert(now);
         if now.saturating_duration_since(since) >= LEFT_BEHIND_AFTER {
             seen.remove(&whose);
-            let _ = self.run(&["container", "rm", id].map(str::to_owned), None, MOST_SAID);
+            let _ = self.run(
+                &["container", "rm", "--volumes", id].map(str::to_owned),
+                None,
+                MOST_SAID,
+            );
         }
     }
 
-    /// Ends and removes the container `id`. One that is gone already is.
+    /// Ends and removes the container `id`, with any volume its image alone gave it. One that is
+    /// gone already is.
     fn ended(&self, id: &ContainerId) {
-        let args = ["container", "rm", "--force", id.as_str()].map(str::to_owned);
+        let args = ["container", "rm", "--force", "--volumes", id.as_str()].map(str::to_owned);
         if let Err(why) = self.run(&args, None, MOST_SAID) {
             tracing::debug!("purlis: a container of a clearing was not removed: {why}");
         }
