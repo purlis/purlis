@@ -456,6 +456,12 @@ export const commands = {
 	 *  it, so a close sent at once could land first. The window sends it once its last ask settled.
 	 */
 	reposViewClosed: (plane: PlaneId) => __TAURI_INVOKE<void>("repos_view_closed", { plane }),
+	/**
+	 *  **The project's low disks, as last read** (#10747, R-258): what the title bar's notice is
+	 *  drawn from as a window opens the project, before anything moves. The window does not hold the
+	 *  Repos view by asking, so its sweeper does nothing for it (R-281).
+	 */
+	lowDisks: (plane: PlaneId) => typedError<LowDisks, string>(__TAURI_INVOKE("low_disks", { plane })),
 	folderReveal: (plane: PlaneId, ws: string, mark: string) => typedError<null, string>(__TAURI_INVOKE("folder_reveal", { plane, ws, mark })),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
@@ -8900,6 +8906,20 @@ export type ByHand = {
 	cwd: string | null,
 };
 
+/**  A merge the forge route carried without the person, as its line of the log names it (#10657). */
+export type CarriedMerge = {
+	/**  Its repo's path on its forge, `owner/repo`. */
+	repo: string,
+	/**  The request's number. */
+	request: number,
+	/**  The commit it was pinned to, as it is shown: its first 12 characters. */
+	head: string,
+	/**  Whether it was carried on a chat's vouch. */
+	vouched: boolean,
+	/**  The number of the chat that vouched, while it is open here. */
+	voucher: number | null,
+};
+
 /**
  *  **Whether a chat here has the system's certificate check, and why not** (the operator's
  *  ruling R1 of 2026-10-13, amending ADR 0093): what a chat's next start compiles in
@@ -9899,6 +9919,29 @@ export type ClashOutcome =
  */
 "either-one";
 
+/**
+ *  **Why a folder's build outputs were cleared** (design §5.1, D14.5), as its Removed line and its
+ *  mark write it.
+ */
+export type ClearedBecause = 
+/**  Its disk was low. */
+"pressure" | 
+/**  Its commits reached its base, and something keeps the folder. */
+"reached_base" | 
+/**  The person's **Clear build outputs**. */
+"you";
+
+/**
+ *  **What one clearing under pressure cleared on a disk** (R-241, D14.5): the sum of its Removed
+ *  lines there, one a folder.
+ */
+export type ClearedSum = {
+	folders: number,
+	/**  The cleared outputs' sizes as last measured, never a change in free space (C56). */
+	bytes: number | null,
+	at: string,
+};
+
 /**  How far a repo's clone has got, as the window shows it (#4079). */
 export type CloneProgress = {
 	/**  The stage, in the person's words ("Downloading"). */
@@ -9994,6 +10037,13 @@ export type ClosingChat = {
 	 *  any, the close asks once: keep them running, or stop them.
 	 */
 	running: string[],
+	/**
+	 *  How many tasks that wait on their requests end with it (#10654): those no chat is left
+	 *  above to send a fix. One a chat further up can still wake waits on, and is not counted.
+	 */
+	waiting: number,
+	/**  The same, where the chats of `running` are stopped with it. */
+	waiting_if_stopped: number,
 };
 
 /**  The contexts of a kubeconfig, as the Add a pool dialog offers them. */
@@ -10365,6 +10415,11 @@ export type Disk = {
 	 *  further step. The window reads it here and never holds the number.
 	 */
 	hysteresis: number | null,
+	/**
+	 *  What the last clearing under this disk's pressure cleared (R-241), until its pressure
+	 *  turns off.
+	 */
+	cleared: ClearedSum | null,
 };
 
 /**  **A task's disk that is almost full** (#9010), as its row and its Notice show it. */
@@ -10389,10 +10444,22 @@ export type DiskNotice = {
 	mount: string,
 };
 
-/**  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone. */
+/**
+ *  A disk under pressure (R-258): the Repos icon draws its dot from it, never colour alone, and
+ *  the title bar's low-disk notice its words (#10747).
+ */
 export type DiskPressure = {
 	mount: string,
 	pressure: Pressure,
+	/**  What the notice says is free. */
+	free_bytes: number | null,
+	/**
+	 *  [`Disk::hysteresis`]: a dismissed notice comes back once free space falls this much
+	 *  further.
+	 */
+	hysteresis: number | null,
+	/**  Whether the notice names the disk: only where more than one holds folders. */
+	named: boolean,
 };
 
 /**  Why a grant the person accepted before waits for a yes again. */
@@ -12869,6 +12936,11 @@ export type HandedFromNote = {
 	 *  open (`Owed::Waiting`). Absent for every other chat.
 	 */
 	request?: number | null,
+	/**
+	 *  What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+	 *  chat that waits on no request.
+	 */
+	waiting?: WaitingNote | null,
 };
 
 /**
@@ -14028,6 +14100,18 @@ export type LostChat = {
 	 *  end ([`ended_with_it`]). None where it had nothing running: only then was nothing lost.
 	 */
 	ended: string | null,
+};
+
+/**
+ *  **The disks under pressure, and whose folders are on them** (#10747): what the title bar's
+ *  low-disk notice is drawn from. A window asks for it once as it opens a project, and follows
+ *  it by the glance, or by the head where it holds the Repos view.
+ */
+export type LowDisks = {
+	/**  Each disk under pressure, by mount; none while every disk has room. */
+	pressure: DiskPressure[],
+	/**  Each workspace with a disk notice, and its notices. */
+	notices: WorkspaceNotices[],
 };
 
 /**  A profile made or imported into, and what its import did. */
@@ -16694,6 +16778,8 @@ export type PolicyLogLine = {
 	session: number | null,
 	/**  The host it was about, where the rule is about one. */
 	host: string | null,
+	/**  The merge it was, where the forge route carried one without the person. */
+	carried: CarriedMerge | null,
 };
 
 /**  One family the project's `[policy]` sets apart from its template. */
@@ -19143,7 +19229,9 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 { kind: "none" };
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
-export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" };
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
+{ kind: "build_outputs_cleared"; because: ClearedBecause };
 
 /**
  *  What opening a repo on the first run came to: opened, or a question about the forge.
@@ -24245,6 +24333,8 @@ export type TaskEnding = {
 	 *  on no request.
 	 */
 	any_can_merge: boolean | null,
+	/**  The number of that request (#10654). Absent where it waits on none. */
+	request?: number | null,
 };
 
 /**  One file a task changed. */
@@ -25267,6 +25357,19 @@ export type ViewTab = {
 	 *  moved.
 	 */
 	split?: number | null,
+};
+
+/**
+ *  What a waiting task's dispatch record says of its wait, as its row and its Update say it
+ *  (#10654).
+ */
+export type WaitingNote = {
+	/**  The dispatch record's id: what its finished row is keyed by once it ends. */
+	id: string,
+	/**  The repo its request is in, or `null` where the record says none. */
+	repo: string | null,
+	/**  When it last reported, UTC, or `null` where the record keeps no report of it. */
+	reported: string | null,
 };
 
 /**  One project's share of the question: which, and how much of it would come back. */

@@ -34,6 +34,7 @@ const report = (how: Partial<TaskFacts>): TaskFacts => ({
   report: "sent",
   outcome: "done",
   asking: null,
+  request: null,
   ...how,
 });
 const FAILED_BELOW = { failuresUnseen: 1 };

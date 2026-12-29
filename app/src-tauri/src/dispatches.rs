@@ -267,17 +267,32 @@ impl<'a> Outcomes<'a> {
     /// report: its own, or the one the app wrote in its place. The app's record, which a
     /// restart of the app keeps.
     pub(crate) fn of_task(&mut self, session: u32) -> Option<&'static str> {
+        // **A task the person ended says which way** (#1488), by the app's own fact and never
+        // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
+        // record's outcome word, as it was.
+        dispatchrecord::outcome_word(&self.newest(session)?)
+    }
+
+    /// What the record of task `session`, which waits on its request, says of that wait (#10654).
+    pub(crate) fn waiting_of(&mut self, session: u32) -> Option<crate::WaitingNote> {
+        let record = self.newest(session)?;
+        Some(crate::WaitingNote {
+            repo: record.place.worktree.map(|tree| tree.repo),
+            // Each report it sends while it waits is kept there (`reported_while_waiting`).
+            reported: record.earlier.last().map(|one| one.at.clone()),
+            id: record.id,
+        })
+    }
+
+    /// The newest dispatch of task `session`, from the one reading of the store.
+    fn newest(&mut self, session: u32) -> Option<dispatchrecord::Record> {
         let me = chat_ref(self.held, session)?;
         let root = self.held.root();
         let listed = self
             .listed
             .get_or_insert_with(|| dispatchrecord::ledger(root));
         // A task no chat ever was is nobody's by its number (#1497).
-        let newest = &listed.latest_for(root, &me)?;
-        // **A task the person ended says which way** (#1488), by the app's own fact and never
-        // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
-        // record's outcome word, as it was.
-        dispatchrecord::outcome_word(newest)
+        listed.latest_for(root, &me)
     }
 }
 

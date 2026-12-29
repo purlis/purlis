@@ -22,6 +22,10 @@ use crate::forge::createdbranches::NotOwned;
 /// No hold follows the vouch, so a refusal for want of one has no later hold to name. **A
 /// condition ever placed after it must be named in that refusal**, or a chat vouches and is then
 /// held for a reason purlis already knew. The third and fourth steps have no condition yet.
+///
+/// **A merge whose line the enforcement log does not take is held after all of them** (#10657):
+/// the line is written as the merge is sent, so only one that is about to go has one. No vouch
+/// is lost by it: the person is asked about the same head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Merging {
     /// The request merges and enqueues nothing, or was refused before it was read as a merge.
@@ -61,7 +65,14 @@ pub enum MergeHeldBy {
     MovedSince,
     /// The record gives the chat no tip on the head of `request`, and why, where that is known.
     NotOwned { why: Option<NotOwned>, request: u64 },
+    /// The chat's enforcement log has no room for the merge's line and its ending (#10657).
+    LogFull,
+    /// The merge's line could not be written to the enforcement log at `log`, in the project.
+    LogUnwritten { log: String },
 }
+
+// The number the sentence of `LogFull` says.
+const _: () = assert!(crate::enforcement::MOST_LINES == 10_000);
 
 impl MergeHeldBy {
     /// The sentence the 403 ends with. Only a rule about deleting the head speaks of that.
@@ -87,6 +98,13 @@ impl MergeHeldBy {
             ),
             Self::MovedSince => MOVED_SINCE.to_owned(),
             Self::NotOwned { why, request } => not_owned(why.as_ref(), *request),
+            Self::LogFull => "this chat's enforcement log is full (10,000 lines), so the person \
+                              merges from here"
+                .to_owned(),
+            Self::LogUnwritten { log } => format!(
+                "purlis can't write its enforcement log (`{log}`), so it carries no merge without \
+                 the person"
+            ),
         };
         format!("Held whatever `guards.merge` says: {why}.")
     }

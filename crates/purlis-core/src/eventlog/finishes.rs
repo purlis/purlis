@@ -308,6 +308,43 @@ pub fn finishes(events: &[Event], chat: &str) -> Vec<Finish> {
     )
 }
 
+/// **Where chat `chat`'s own turns stand**, as `events` say it ([`turn_now`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnNow {
+    /// It was prompted, and nothing says that turn ended.
+    Running,
+    /// Its latest finish ([`finishes`]), at this time; `None` where the event's id says none.
+    Ended(Option<u64>),
+    /// It has no finish: nothing says when it last worked.
+    NoFinish,
+}
+
+/// **Whether chat `chat` is in a turn, and when its last one ended** (R-237): its latest
+/// [`Finish`] among `events`, unless a prompt of its own came after it. What says whether a
+/// branch folder's build outputs are unused ([`crate::sweep::clearing::unused`]).
+pub fn turn_now(events: &[Event], chat: &str) -> TurnNow {
+    let records: Vec<Record> = events
+        .iter()
+        .filter(|event| event.chat.as_deref() == Some(chat))
+        .filter_map(Record::of)
+        .collect();
+    let running = records
+        .iter()
+        .rev()
+        .find_map(|record| match record.step {
+            Step::Prompt => Some(true),
+            Step::TurnEnded(_) | Step::RunEnded(_) => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
+    if running {
+        return TurnNow::Running;
+    }
+    fold(records.iter())
+        .last()
+        .map_or(TurnNow::NoFinish, |finish| TurnNow::Ended(finish.at_ms))
+}
+
 /// **The finishes one chat's records say**, in the order they come, which may be several files'
 /// one after the other.
 fn fold<'a>(records: impl Iterator<Item = &'a Record>) -> Vec<Finish> {

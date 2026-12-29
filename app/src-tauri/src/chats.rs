@@ -8904,6 +8904,7 @@ impl Chats {
         let started = lock(&self.reattached_starts).get(id).cloned().flatten();
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
+            chat: Some(id.to_owned()),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {

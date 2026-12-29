@@ -48,6 +48,9 @@ export type ListedChat = {
   /** That chat is not open because a launch could not start it, and it waits to: it has not
    *  closed (#1513). */
   askerWaiting?: boolean;
+  /** The repo of the request it waits on (`RowFacts.request`), where its dispatch record says
+   *  one (#10654). */
+  requestRepo?: string | null;
   /** Whether it has a tab. A task has none until its row is clicked. */
   tab: boolean;
   /** The branch of its own a task works on, where its dispatch gave it one (#1453): purlis cut
@@ -173,6 +176,7 @@ export function listedChat(
     mode: chat.from ? (chat.from.task ? "task" : "handoff") : null,
     from: chat.from?.name ?? null,
     askerWaiting: chat.from?.asker_waiting === true,
+    requestRepo: chat.from?.waiting?.repo ?? null,
     tab,
     branch: ownBranch(chat),
     tasksLimit: chat.tasks_limit ?? null,
