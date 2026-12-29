@@ -306,7 +306,8 @@ function NewKey({ phone, waiting }: { phone: PhoneShown; waiting: PhoneWaitingKe
           : newKeySaid(phone.name, waiting, new Date())}
       </p>
       <p className="ui-text-secondary">
-        Key <code className="ui-text-code">{shortKey(waiting.key)}</code>
+        New key from <bdi>{phone.name}</bdi>:{" "}
+        <code className="ui-text-code">{shortKey(waiting.key)}</code>
       </p>
       <ButtonRow>
         <Button

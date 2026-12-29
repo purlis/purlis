@@ -35,7 +35,8 @@ echo "The launch screen's script, the page's own rules, and what an approval ask
 node --test launch-ground.test.mjs page.test.mjs approvals.test.mjs
 
 echo "The bridge's Rust"
-PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin" cargo test --locked -p purlis-phone-bridge
+PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin" cargo test --locked -p purlis-phone-bridge ||
+  bridge=failed
 
 sh build.sh aarch64-apple-ios-sim
 
@@ -60,3 +61,4 @@ udid=$(xcrun simctl create "purlis tests" "$device") || stop "no $device simulat
 echo "The app's tests, on a $device simulator"
 xcodebuild test -project Purlis.xcodeproj -scheme Purlis -destination "id=$udid" \
   -derivedDataPath "$derived" -resultBundlePath "$out/tests.xcresult"
+[ -z "${bridge:-}" ] || stop "the bridge's tests failed."

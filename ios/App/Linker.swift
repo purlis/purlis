@@ -368,7 +368,8 @@ final class Linker {
             var made: [Data] = []
             for (one, key) in bytes {
                 do {
-                    made.append(try keys.sign(one, with: key.slot, of: id, unlock: unlock))
+                    let mine = try await made.isEmpty ? unlock : biometrics.ask(reason)
+                    made.append(try keys.sign(one, with: key.slot, of: id, unlock: mine))
                 } catch {
                     return .refused(error, key)
                 }
@@ -472,7 +473,7 @@ final class Linker {
         let approvals = keys.approvals(pinned)
         return client.approval(
             held: approvals.held, biometry: found.biometry, stands: found.stands,
-            gone: approvals.gone != nil)
+            gone: approvals.gone != nil, outlasts: false)
     }
 
     /// **Changes the old key for an approval key** (ADR 0136 as amended 2026-12-26, §4), as the

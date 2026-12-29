@@ -124,13 +124,21 @@ export const Locked: Story = {
   },
 };
 
-/** No fingerprint is set up on a phone with Touch ID. */
+/** No fingerprint is set up on a phone with Touch ID, and no key is left: it pairs again after. */
 export const TouchIDNotSetUp: Story = {
-  args: { shown: approving({ unlock: "touch", reads_only: "not_set_up" }) },
+  args: { shown: approving({ unlock: "touch", reads_only: "not_set_up", pairs_again: true }) },
   play: async ({ canvas }) => {
     await expect(
       canvas.getByText(/Set it up in Settings, Touch ID & Passcode, then pair again\.$/),
     ).toBeVisible();
+  },
+};
+
+/** No face is set up, and the phone's older key works again once one is. */
+export const FaceIDNotSetUpWithAnOlderKey: Story = {
+  args: { shown: approving({ unlock: "face", reads_only: "not_set_up", until: LAST_DAY }) },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText(/Set it up in Settings, Face ID & Passcode\.$/)).toBeVisible();
   },
 };
 

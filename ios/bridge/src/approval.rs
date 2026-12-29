@@ -110,6 +110,10 @@ pub(crate) struct ApprovalShown {
     pub(crate) unlock: Biometry,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reads_only: Option<ReadsOnly>,
+    /// Whether the phone pairs again once its Face ID or Touch ID is set up: it has no key to
+    /// approve with then. Said only while neither is set up.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pairs_again: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) step: Option<Step>,
     /// The last day of the old key it approves with, by the home's clock, in seconds.
@@ -124,6 +128,8 @@ pub(crate) struct Phone {
     pub(crate) stands: BiometryStands,
     /// The phone found that its key is gone (ADR 0136 as amended, §3).
     pub(crate) gone: bool,
+    /// The key it has in use is from before approval keys, which a changed face does not end.
+    pub(crate) outlasts: bool,
 }
 
 /// How the link and the phone's own actions stand.
@@ -214,6 +220,7 @@ pub(crate) fn shown(
     ApprovalShown {
         unlock: phone.biometry,
         reads_only,
+        pairs_again: reads_only == Some(ReadsOnly::NotSetUp),
         step: match (waits, may_offer) {
             (true, _) => Some(Step::Waiting),
             (false, true) => Some(Step::Offered),
