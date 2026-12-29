@@ -76,6 +76,8 @@ export function EndingChat({
   smart,
   running = [],
   closing = [],
+  waiting = 0,
+  waitingIfStopped = waiting,
   ownTabs = 0,
   drafts = [],
   fromALink = false,
@@ -99,6 +101,10 @@ export function EndingChat({
   running?: readonly string[];
   /** Its persona chats that have reported and close with it, by name. */
   closing?: readonly string[];
+  /** How many tasks that wait on their requests end with it (#10654), and how many do where the
+   *  chats at work below it are stopped too. */
+  waiting?: number;
+  waitingIfStopped?: number;
   /** How many tasks below the closing session have a tab of their own (#1489): the dialog
    *  says so, since those tabs go with the answer about the tasks. */
   ownTabs?: number;

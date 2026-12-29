@@ -6190,6 +6190,7 @@ export const PlaneView = memo(function PlaneView({
                 harness={factsOf(content.session)?.harness ?? null}
                 report={factsOf(content.session)?.report ?? null}
                 outcome={factsOf(content.session)?.outcome ?? null}
+                request={factsOf(content.session)?.request ?? null}
               />
             ),
             // Its mark wears the chat's state, ✋ among them: the rail draws no second (#5447).

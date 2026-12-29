@@ -189,6 +189,8 @@ export function taskUpdates(
   finished: Iterable<FinishedTask>,
   nameOf: (session: number) => string,
   now: number,
+  /** The open chats: a task among them that waits on its request has reported. */
+  open: Iterable<Pick<OpenChat, "session" | "from">> = [],
 ): UpdateNoted[] {
   const out: UpdateNoted[] = [];
   for (const task of finished) {

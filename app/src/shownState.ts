@@ -24,6 +24,7 @@ export type ShownKind =
   | "needs-you"
   | "task-failed"
   | "waiting-on-tasks"
+  | "waiting-on-request"
   | "waiting-on-own-work"
   | "asking"
   | "done"
@@ -169,6 +170,7 @@ const STATE_OF_KIND: Readonly<Record<ShownKind, ChatState>> = {
   working: "working",
   "waiting-on-own-work": "working",
   "waiting-on-tasks": "waiting",
+  "waiting-on-request": "waiting",
   asking: "waiting",
   "turn-ended-for-asker": "waiting",
   idle: "idle",
@@ -197,6 +199,9 @@ export type TaskFacts = {
   outcome: string | null;
   /** The chat it has a question open with, by name, while it has one. */
   asking: string | null;
+  /** The number of the request it waits on, once it has reported and while that request is open
+   *  (#10654). None for a task that waits on none. */
+  request: number | null;
 };
 
 /** Everything a chat's shown state is derived from. */
@@ -532,6 +537,7 @@ export function taskFactsOf(chat: Pick<OpenChat, "from">): TaskFacts | null {
     report: from.unreported ? "failed" : from.reported ? "sent" : "owed",
     outcome: from.outcome ?? null,
     asking: null,
+    request: from.request ?? null,
   };
 }
 
@@ -548,6 +554,9 @@ export type RowFacts = {
   outcome: string | null;
   /** The chat its question is with, by name, as the asks registry says (#4564). */
   asking: string | null;
+  /** The number of the request it waits on ({@link TaskFacts.request}); left out by a list that
+   *  says none. */
+  request?: number | null;
   harness: string | null;
 };
 
@@ -558,6 +567,7 @@ export function rowFactsOf(chat: Pick<OpenChat, "from" | "harness" | "card">): R
     report: task?.report ?? null,
     outcome: task?.outcome ?? null,
     asking: null,
+    request: task?.request ?? null,
     harness: harnessCalled(chat),
   };
 }

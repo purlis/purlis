@@ -120,6 +120,7 @@ type ShownFacts = {
   shell: boolean;
   report: TaskFacts["report"] | null;
   outcome: string | null;
+  request: number | null;
   harness: string | null;
 };
 
@@ -961,6 +962,8 @@ export function ChatsSection({
         shell={row.shell}
         report={row.report}
         outcome={row.outcome}
+        request={row.request ?? null}
+        requestRepo={row.requestRepo ?? null}
         harness={row.harness}
         runsOn={row.runsOn}
         // A handoff says the chat it came from, by what that chat is called now, or was when
@@ -1506,6 +1509,8 @@ function ChatRowDrawn({
   shell,
   report,
   outcome,
+  request,
+  requestRepo,
   harness,
   runsOn,
   from,
@@ -1555,6 +1560,9 @@ function ChatRowDrawn({
   /** What its state is derived from beside the board's word for it (`ChatShownState`). */
   report: TaskFacts["report"] | null;
   outcome: string | null;
+  /** The request it waits on, and that request's repo where it is known (#10654). */
+  request: number | null;
+  requestRepo: string | null;
   harness: string | null;
   /** What it runs on (`ListedChat.runsOn`), said in its card (#1673). */
   runsOn?: string | null;
@@ -1647,7 +1655,7 @@ function ChatRowDrawn({
   // row, never polled.
   const used = useTokensOnHover({ chat: session });
   const menu = useCatalogueMenu({ on: "chat", session }, onPress);
-  const state: ShownFacts = { session, shell, report, outcome, harness };
+  const state: ShownFacts = { session, shell, report, outcome, request, harness };
   // **What the row says** (#3658, #3759, #3886): a chat below it needs you, its task limit, its
   // dispatches waiting on memory and where they are named, and what its restart says. Said in
   // the row's description, after its persona and state, and drawn in its card, which describes

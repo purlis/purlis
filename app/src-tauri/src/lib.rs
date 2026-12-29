@@ -1080,6 +1080,22 @@ pub struct HandedFromNote {
     /// open (`Owed::Waiting`). Absent for every other chat.
     #[specta(optional, type = Option<u32>)]
     pub request: Option<u64>,
+    /// What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+    /// chat that waits on no request.
+    #[specta(optional)]
+    pub waiting: Option<WaitingNote>,
+}
+
+/// What a waiting task's dispatch record says of its wait, as its row and its Update say it
+/// (#10654).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct WaitingNote {
+    /// The dispatch record's id: what its finished row is keyed by once it ends.
+    pub id: String,
+    /// The repo its request is in, or `null` where the record says none.
+    pub repo: Option<String>,
+    /// When it last reported, UTC, or `null` where the record keeps no report of it.
+    pub reported: Option<String>,
 }
 
 impl HandedFromNote {
@@ -1103,6 +1119,8 @@ impl HandedFromNote {
             request: (from.mode == purlis_core::reopen::Mode::Task)
                 .then(|| from.report.request())
                 .flatten(),
+            // As its outcome is: from its dispatch record, for a list of rows.
+            waiting: None,
         }
     }
 }

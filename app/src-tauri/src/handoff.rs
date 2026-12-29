@@ -5387,23 +5387,41 @@ pub struct ClosingChat {
     /// reported, the chats it handed work to that are mid-turn, and the same below those. With
     /// any, the close asks once: keep them running, or stop them.
     pub running: Vec<String>,
+    /// How many tasks that wait on their requests end with it (#10654): those no chat is left
+    /// above to send a fix. One a chat further up can still wake waits on, and is not counted.
+    pub waiting: u32,
+    /// The same, where the chats of `running` are stopped with it.
+    pub waiting_if_stopped: u32,
 }
 
 /// What closing chat `session` would do with the chats below it: its persona chats, each with
 /// where it stands and whether it closes too, and every chat below it that is at work.
-// Its plane is a `PlaneId` the registry vouches for.
+// Its plane is a `PlaneId` the registry vouches for. Off the window's thread: in a project with a
+// task that waits on its request it reads dispatch records.
 #[tauri::command]
 #[specta::specta]
-pub fn persona_chats_of(
+pub async fn persona_chats_of(
     planes: tauri::State<'_, crate::planes::Planes>,
     plane: PlaneId,
     session: u32,
 ) -> Result<ClosingChat, String> {
     let held = planes.held(&plane)?;
-    Ok(ClosingChat {
-        tasks: persona_chats(&held, session),
-        running: running_below(&held, session),
-    })
+    crate::answer(
+        "persona_chats_of",
+        "reading what closing a chat does",
+        move || Ok(closing_chat_of(&held, session)),
+    )
+    .await
+}
+
+/// [`ClosingChat`] for chat `session` of `held`.
+pub(crate) fn closing_chat_of(held: &Held, session: u32) -> ClosingChat {
+    ClosingChat {
+        tasks: persona_chats(held, session),
+        running: running_below(held, session),
+        waiting: 0,
+        waiting_if_stopped: 0,
+    }
 }
 
 /// What a close that stops the chats below does next with the chat itself.

@@ -41,6 +41,9 @@ export type FirstChat = {
 export type PlaneReport = {
   /** Every chat it has open, with what each one is doing — what a quit would end. */
   ending: Ending[];
+  /** How many of its tasks wait on their requests (#10654): most have no tab, so {@link ending}
+   *  does not list them, and closing the project ends them too. */
+  waitingOnRequests?: number;
   /** Everything this project can do, for the window's one palette to list. */
   offers: Offer[];
   /** How the window carries a row out: this project's own dispatcher, so a row the palette

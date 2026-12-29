@@ -29,6 +29,7 @@ import { AlertDialog } from "./ui/dialog/Dialog";
 export function ClosingProject({
   name,
   chats,
+  waiting = 0,
   heard,
   onClose,
   onCancel,
@@ -37,6 +38,8 @@ export function ClosingProject({
   name: string;
   /** Every chat it has open, which is what closing it ends. */
   chats: readonly Ending[];
+  /** How many of its tasks wait on their requests, which closing it ends too (#10654). */
+  waiting?: number;
   /** Whether the project has said what it has open. Until it has, the list may be short. */
   heard: boolean;
   onClose: () => void;

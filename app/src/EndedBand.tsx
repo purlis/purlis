@@ -23,7 +23,7 @@ export function endedState(crumbs: Crumbs) {
   return shownState({
     board: "done",
     needsYou: false,
-    task: { report: shown.report ?? "owed", outcome: shown.outcome, asking: null },
+    task: { report: shown.report ?? "owed", outcome: shown.outcome, asking: null, request: null },
     harness: shown.harness,
   });
 }
