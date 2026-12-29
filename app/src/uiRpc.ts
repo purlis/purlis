@@ -2785,7 +2785,6 @@ export const commands = {
 	 *  On a blocking thread: it asks git in every member's clone.
 	 */
 	changePushQuestion: (plane: PlaneId, workspace: string, change: string) => typedError<PushQuestion, string>(__TAURI_INVOKE("change_push_question", { plane, workspace, change })),
-	changePush: __WINDOW_ONLY_RESULT,
 	/**
 	 *  What Land would do to `repo` of `change`: every gate taken, and the request, the head its
 	 *  checks passed at and how it lands named, or the gate's refusal. Merges nothing.
@@ -14274,6 +14273,12 @@ export type PresetsChanged = {
 
 /**  A press on a login's notice. */
 export type Press = "once" | "chat" | "always" | "keep";
+
+/**  What a running press waits for now (#10977), as the window says it: "Waiting for git…". */
+export type PressWaits = {
+	/**  `git`, or the forge by its name. */
+	on: string,
+};
 
 /**  What a press answered. */
 export type Pressed = 
