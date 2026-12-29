@@ -3,10 +3,10 @@
 // one cell, and the mark stands in the room before them.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "../../src/ui/button/Button";
-import { put } from "./queue";
+import { act, put, useQ, wait, type Ask } from "./queue";
+export { wait };
 import { switches } from "./switches";
 
-export const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 /** A mark that came stays at least this long. The answer itself is never held back. */
 const LEAST = 300;
 /** One card, dialog or foot: while one of its buttons works, the others are off. */
@@ -83,14 +83,15 @@ export function Act({ says, working = says, work, onRefused, after, onPhase, cou
     if (left > 0) await wait(left);
     if (!out.current) to("rest");
   };
+  return <Drawn {...rest} phase={phase} says={says} working={working} icon={icon} unavailable={unavailable || (together.busy && phase === "rest")} onPress={() => void press()} />;
+}
+function Drawn({ phase, says, working, icon, ...rest }: ButtonProps & { phase: Phase; says: string; working: string }) {
   const said = phase === "marked" ? working : says;
   return (
     <Button
       {...rest}
       icon={icon && (phase === "marked" ? <Busy /> : icon)}
       data-act="" data-same={working === says || undefined} data-phase={phase} aria-busy={phase !== "rest" || undefined}
-      unavailable={unavailable || (together.busy && phase === "rest")}
-      onPress={() => void press()}
     >
       <span className="n-words">
         <span>{phase === "marked" && !icon && <Busy />}{said}</span>
@@ -99,4 +100,48 @@ export function Act({ says, working = says, work, onRefused, after, onPhase, cou
       </span>
     </Button>
   );
+}
+
+/** Held in the next frame, marked after a moment, by when the work began: so a place that is drawn
+ *  while it runs shows it as far along as the one it was pressed in. */
+export function usePhase(since: number | undefined): Phase {
+  const [, again] = useState(0);
+  const after = Number(switches.after);
+  const left = since === undefined ? 0 : after - (performance.now() - since);
+  useEffect(() => {
+    if (since === undefined || left <= 0) return undefined;
+    const timer = setTimeout(() => again((n) => n + 1), left);
+    return () => clearTimeout(timer);
+  });
+  return since === undefined ? "rest" : left > 0 ? "held" : "marked";
+}
+/** One answer of one ask. Its work is the ask's, so every place that shows the ask shows it. */
+export function AskAct({ ask, name, says, working = says, done, job, press, unavailable, ...rest }: Omit<ButtonProps, "onPress" | "pending" | "pendingSays" | "children"> & {
+  ask: Ask; name: string; says: string; working?: string; done?: string; job?: () => Promise<string | void>;
+  /** Its own way to start, for a yes. */
+  press?: () => unknown;
+}) {
+  const work = useQ().works[ask.id];
+  const phase = usePhase(work?.act === name ? work.since : undefined);
+  return (
+    <Drawn
+      {...rest} data-work={work?.act === name || undefined} phase={phase} says={says} working={working}
+      unavailable={unavailable || (work !== undefined && phase === "rest")}
+      onPress={() => void (work === undefined && (press ? press() : act(ask, name, working, done ?? says, job ?? (() => wait(90)))))}
+    />
+  );
+}
+/** How far a slow one is: its seconds from the second one, its step and a way to stop from the tenth. */
+export function useFar(ask: Ask) {
+  const work = useQ().works[ask.id];
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!work) return undefined;
+    const timer = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(timer);
+  }, [work]);
+  if (!work) return undefined;
+  const s = Math.floor((performance.now() - work.since) / 1000);
+  const step = [...(work.steps ?? [])].reverse().find(([from]) => s >= from)?.[1];
+  return { work, s, says: s < 2 ? "" : step ? `${step}, ${s} s` : `${s} s`, stop: s >= 10 ? work.stop : undefined };
 }

@@ -5,6 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme/theme";
+import { ours } from "./place";
 import { typed } from "./queue";
 
 /** Each pane's terminal by its chat, for what the floating line has to know of it. */
@@ -81,6 +82,9 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
     pane.loadAddon(fit);
     pane.open(box.current!);
     made.current = pane;
+    // As the window's keys go past a harness: the terminal never sees these.
+    pane.attachCustomKeyEventHandler((event) => !ours(event));
+    pane.textarea?.setAttribute("role", "textbox");
     terms.set(id, pane);
     let drawn = "";
     const draw = () => {

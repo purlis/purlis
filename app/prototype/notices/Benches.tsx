@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What is put side by side in the work's place, with
 // what was measured beside it. The striped words are the bench's, not the product's.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { TodayAsk } from "./Today";
 import { Bell, Copy, FilePlus, FolderPlus, Hand, ListFilter, Pencil, RefreshCw, Save, Search, Trash2, TriangleAlert } from "lucide-react";
 import type { HeldActShown } from "../../src/bindings";
 import { HeldActRow, type FirstPress, type RowPress } from "../../src/HeldActAsks";
@@ -13,7 +14,7 @@ import { Act, OneAtATime, wait } from "./Act";
 import { AskCard, Changes, Trouble } from "./Card";
 import { HandButton } from "./Hand";
 import { Asks, UpdatesWithSetup } from "./Inbox";
-import { add, CARDS, fill, inScope, make, put, useQ, type Ask } from "./queue";
+import { add, CARDS, clear, fill, inScope, make, put, useQ, type Ask } from "./queue";
 import { switches } from "./switches";
 
 export const Says = ({ children }: { children: ReactNode }) => <p className="n-says">{children}</p>;
@@ -58,7 +59,7 @@ function Column({ views, says }: { views: "three" | "two"; says: string }) {
   const all = useQ();
   const [on, setOn] = useState("updates");
   const list = [["asks", "Asks", Hand], ["updates", "Updates", Bell], ...(views === "three" ? [["notices", "Notices", TriangleAlert]] : [])] as [string, string, typeof Hand][];
-  const waits = inScope(all, s, "project").length;
+  const waits = inScope(all.asks, s, "project").length;
   return (
     <div className="n-column">
       <Says><b>{says}</b></Says>
@@ -99,19 +100,23 @@ function Today({ ask }: { ask: Ask }) {
 }
 export function AskBench() {
   const all = useQ();
-  const [done, setDone] = useState("");
-  const put_ = () => { setDone(""); const s = get(); put({ asks: [make(switches.card, frontOf(s) ?? null)], opened: {}, shows: null, presses: 0, forge: { lines: 1, moved: null } }); };
-  useEffect(put_, [switches.card]);
+  const again = () => { const s = get(); clear(); put({ asks: [make(switches.card, frontOf(s) ?? null)], presses: 0 }); };
+  useEffect(again, [switches.card]);
   const ask = all.asks[0];
-  const answered = (says: string, one: Ask) => { put((was) => ({ asks: was.asks.filter((two) => two.id !== one.id), shows: null, said: says })); setDone(says); };
+  const over = all.ended.at(-1);
   const w = Number(switches.width);
+  const kind = CARDS[switches.card].ask;
   return (
     <div className="n-bench n-ask-bench" data-shows={all.shows !== null || undefined}>
-      {all.shows && ask ? <Changes ask={ask} answered={answered} /> : ask?.kind === "push" ? (
-        <div className="n-today-side"><Measured says="Today, real part:"><div style={{ inlineSize: w }}><Today ask={ask} /></div></Measured></div>
-      ) : <div className="n-today-side"><Says>Today's card is drawn for a CI push only. The others are in <a href="./window.html?scene=right-asks&look=today">today's window</a>.</Says></div>}
+      {all.shows && ask ? <Changes ask={ask} /> : (
+        <div className="n-today-side">
+          {kind.kind === "push" ? <Measured says="Today, real part:"><div style={{ inlineSize: w }}><Today ask={ask ?? { ...kind, id: "", project: 0, chat: null, since: 0 }} /></div></Measured>
+            : ["permission", "question", "login", "merge"].includes(kind.kind) ? <Measured says="Today, real part:"><div style={{ inlineSize: w }}><TodayAsk key={switches.card} kind={kind.kind} says={kind.command ?? kind.words ?? kind.short} /></div></Measured>
+            : <Says>Today's card is drawn for a push, a command, a login, a question and a merge.</Says>}
+        </div>
+      )}
       <div>
-        <Measured says="New:"><div style={{ inlineSize: w }}>{ask ? <AskCard key={ask.id} ask={ask} answered={answered} /> : <article className="n-ask"><p>{done || "Its time ran out."}</p><div className="w-answers"><Button onPress={put_}>Ask it again</Button></div></article>}</div></Measured>
+        <Measured says="New:"><div style={{ inlineSize: w }}>{ask ? <AskCard key={ask.id} ask={ask} from="asks" /> : <article className="n-ask"><p>{over?.says ?? ""}</p><div className="w-answers"><Button onPress={again}>Ask it again</Button></div></article>}</div></Measured>
         <Says>{all.presses} {all.presses === 1 ? "press" : "presses"} so far</Says>
       </div>
     </div>
@@ -119,7 +124,7 @@ export function AskBench() {
 }
 
 // ---- 5 ------------------------------------------------------------------------------------------
-const STEPS: [number, string][] = [[0, "Reading the branch"], [8, "Sending 4 files"], [14, "Waiting for the forge"]];
+const STEPS: [number, string][] = [[0, "Reading the branch"], [4, "Sending 4 files"], [14, "Waiting for the forge"]];
 function Line({ says, ms, refused }: { says: string; ms: number; refused?: boolean }) {
   const [since, setSince] = useState<number>();
   const [, tick] = useState(0);
@@ -131,12 +136,13 @@ function Line({ says, ms, refused }: { says: string; ms: number; refused?: boole
     return () => clearInterval(timer);
   }, [since]);
   const work = async () => {
+    const from = Date.now();
     setWhy(undefined);
     setSince(Date.now());
     let stopped = false;
     await Promise.race([wait(ms), new Promise<void>((done) => { stop.current = () => { stopped = true; done(); }; })]);
     setSince(undefined);
-    if (stopped) return "Stopped. Nothing was pushed.";
+    if (stopped) return Date.now() - from < 4000 ? "Stopped before anything was sent." : "Stopped. Part of it may have been sent.";
     return refused ? "The forge refused it: the branch is protected. Nothing was pushed." : undefined;
   };
   const s = since === undefined ? 0 : Math.floor((Date.now() - since) / 1000);

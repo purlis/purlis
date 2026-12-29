@@ -10,6 +10,13 @@ import type { Choices } from "./versions";
 export const useAll = (): S => useSyncExternalStore(listen, get);
 export const Look = createContext<{ theme: Theme; choices: Choices; two: boolean }>(null as never);
 export const useLook = () => useContext(Look);
+/** What another prototype puts in this window's place for a part (#10907). Empty, D is as it was. */
+export type Slots = {
+  hand?: ReactNode; saved?: ReactNode; main?: ReactNode; foot?: ReactNode;
+  asks?: (groups: Group[]) => ReactNode; pane?: (id: string) => ReactNode; showAsks?: () => void;
+};
+export const Slot = createContext<Slots>({});
+export const useSlot = () => useContext(Slot);
 
 /** A quiet icon: 28 square, 16 drawn, its name in the shared tooltip. */
 export const Icon = (props: ComponentProps<typeof IconButton>) => <IconButton size="md" variant="ghost" {...props} />;

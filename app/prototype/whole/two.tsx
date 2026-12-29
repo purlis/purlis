@@ -78,7 +78,7 @@ export function FoldRail({ laid }: { laid: Laid & { kind: "fold" } }) {
         return (
           <button
             key={id} type="button" className="w-fold-one" data-card={id} aria-label={`${chat.name}, ${SAID[chat.state]}: show this pane`}
-            onClick={() => { focusPane(id); requestAnimationFrame(() => document.querySelector<HTMLElement>(".w-pane[data-front] .w-term")?.focus()); }}
+            onClick={() => { focusPane(id); requestAnimationFrame(() => document.querySelector<HTMLElement>(".w-pane[data-front] :is(.w-term, .n-term textarea)")?.focus()); }}
           >
             <Mark who={chat.who} state={chat.state} theme={theme} />
             {laid.as === "bar" && <span>{chat.name}</span>}

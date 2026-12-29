@@ -6,27 +6,27 @@ import "../calm/calm.css";
 import "../whole/whole.css";
 import "../whole/two.css";
 import "./notices.css";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { CircleStop, House } from "lucide-react";
 import { drawIn, facesLoaded, fetchFacesWith } from "../../src/theme/theme";
 import { reduceMotionInPurlis } from "../../src/theme/motion";
 import { Button } from "../../src/ui/button/Button";
 import { Shape } from "../calm/Shape";
 import { lookOf, LOOKS, setCalm, themeOf, type Look as Drawn } from "../calm/themes";
 import { SCENES } from "../scenes";
-import { PROJECTS } from "../world";
-import { begin, frontOf, get, panesOf, pressView, say, set, stopAll, tabOf, workspacesOf, wsOf, type Pane as Tree } from "../whole/store";
+import { begin, frontOf, get, panesOf, say, second, set, tabOf, wsOf, type Pane as Tree } from "../whole/store";
 import { bridgeTips } from "../whole/tips";
 import { choicesOf } from "../whole/versions";
-import { ViewIn, VIEWS } from "../whole/views";
-import { Icon, Look, useAll } from "../whole/ui";
+import { Shell, useWide } from "../whole/Shell";
+import { Tabs, Work } from "../whole/Work";
+import { Look, Slot, useAll } from "../whole/ui";
 import { AskBench, Buttons, cardNames, Columns, Hands, Settings, Tips } from "./Benches";
-import { TheHand, openAsks } from "./Hand";
-import { Announcer, Asks, UpdatesWithSetup } from "./Inbox";
+import { TheHand, openAsks, turnAsks } from "./Hand";
+import { Announcer, Asks } from "./Inbox";
 import { Pane } from "./Panes";
 import { Changes } from "./Card";
-import { add, drop, fill, make, put, q, useQ } from "./queue";
+import { goBack, keyTo } from "./place";
+import { add, clear, fill, finish, make, put, q, useQ } from "./queue";
 import { DEFS, keep, STOPS, stopOf, switches, type Key, type Stop } from "./switches";
 import { terms, type Program } from "./Term";
 
@@ -46,7 +46,8 @@ function lay(look: Drawn) {
   setCalm(true, look);
   document.documentElement.dataset.press = switches.press;
 }
-begin((SCENES.busy).size);
+begin(SCENES.busy.size);
+second(true);
 bridgeTips();
 document.documentElement.dataset.second = "true";
 document.documentElement.dataset.ground = "lifted";
@@ -57,75 +58,83 @@ lay(lookOf(asked.get("theme")));
 const LINED = Object.values(get().chats).filter((one) => one.project === 0 && one.ws === wsOf(get()) && one.state !== "needs").slice(0, 3).map((one) => one.id);
 const HIDDEN = Object.values(get().chats).find((one) => one.project === 0 && one.ws !== wsOf(get()))!.id;
 function setStop(stop: Stop) {
-  put({ settings: stop === "settings" ? "page" : false, shows: null, asks: [], opened: {}, folded: [] });
+  clear();
+  put({ settings: stop === "settings" ? "page" : false });
   if (stop === "line") {
     const [a, b, c] = LINED;
     const chats = { ...get().chats };
     for (const id of LINED) chats[id] = { ...chats[id], state: "working", doing: "Thinking", open: id !== b, held: [] };
     const tree: Tree = { kind: "split", dir: "row", share: 0.62, a: { kind: "chat", id: a }, b: { kind: "split", dir: "column", share: 0.7, a: { kind: "chat", id: b }, b: { kind: "chat", id: c } } };
-    set((s) => ({ chats, tabs: [{ id: "lined", project: 0, ws: wsOf(s), tree, focus: a }, ...s.tabs.filter((one) => one.id !== "lined")], front: { ...s.front, [`0/${wsOf(s)}`]: "lined" }, asks: [] }));
+    set((s) => ({ chats, tabs: [{ id: "lined", project: 0, ws: wsOf(s), tree, focus: a }, ...s.tabs.filter((one) => one.id !== "lined")], front: { ...s.front, [`0/${wsOf(s)}`]: "lined" }, left: { top: "chats", low: null }, right: { top: "updates", low: null } }));
   } else {
-    set((s) => ({ tabs: s.tabs.filter((one) => one.id !== "lined"), asks: [] }));
+    // Where cards or buttons are compared, the right side is not asked for a second time.
+    const right = stop === "hand" || stop === "settings" ? "asks" : null;
+    set((s) => ({ tabs: s.tabs.filter((one) => one.id !== "lined"), left: { top: "chats", low: null }, right: { top: right, low: null } }));
     fill(stop === "asks" ? 0 : stop === "settings" ? 0 : Number(stop === "hand" || stop === "inbox" ? switches.waiting : 5));
   }
 }
 setStop(stopOf());
 
-function Title() {
+function Saved() {
   const s = useAll();
   const all = useQ();
-  const stuck = all.asks.some((one) => one.kind === "save" && one.project === s.project);
-  return (
-    <header className="title-bar w-title" data-tips="below">
-      <Icon aria-label={`${PROJECTS[s.project]}: overview`} icon={<House aria-hidden="true" />} />
-      <span className="w-project">{PROJECTS[s.project]}</span>
-      <div className="w-workspaces" role="group" aria-label="Workspaces">
-        {workspacesOf(s).slice(0, 4).map((one) => <button key={one} type="button" className="w-ws" aria-current={one === wsOf(s) || undefined} onClick={() => { set((now) => ({ ws: { ...now.ws, [now.project]: one } })); }}><i /><span>{one}</span></button>)}
-      </div>
-      <span className="w-space" />
-      {stuck
-        ? <Button variant="ghost" tooltip="Open its ask" onPress={() => { openAsks("project"); requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] button')?.focus())); }}><span className="w-unsaved" data-quiet={switches.save === "quiet" || undefined}>{switches.save === "red" && <Shape state="failed" alone />}Not saved</span></Button>
-        : <span className="w-saved">Saved</span>}
-      <Icon aria-label={s.stopped === null ? "Stop everything" : "Start again"} icon={<CircleStop aria-hidden="true" />} onPress={stopAll} />
-      <TheHand />
-    </header>
-  );
+  const stuck = all.asks.find((one) => one.kind === "save" && one.project === s.project);
+  if (!stuck) return <span className="w-saved">Saved</span>;
+  const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
+  return <Button variant="ghost" tooltip="The forge refused the push. Open its ask" onPress={go}><span className="w-unsaved" data-quiet={switches.save === "quiet" || undefined}>{switches.save === "red" && <Shape state="failed" alone />}Not saved</span></Button>;
 }
-function Panes({ program, lined }: { program: Program; lined: boolean }) {
+const PROGRAMS: Program[] = ["diff", "editor", "shell", "prompt"];
+const programOf = (id: string, stop: Stop): Program => (stop === "line" ? (switches.program as Program) : id === tabOf(get())?.focus && stop === "hand" ? "editor" : PROGRAMS[Number(id.split(":")[1]) % 4]);
+/** Each pane keeps the program it opened with. */
+const opened = new Map<string, Program>();
+const paneIn = (stop: Stop) => (id: string) => {
+  const key = `${stop} ${id}`;
+  if (stop === "line") return <Pane key={`${id} ${switches.program}`} id={id} program={programOf(id, stop)} />;
+  if (!opened.has(key)) opened.set(key, id.includes("new") ? "fresh" : programOf(id, stop));
+  return <Pane key={id} id={id} program={opened.get(key)!} />;
+};
+/** Three panes at their hardest sizes, 60 and 36 columns and 140 px. A window under 1200 px folds
+ *  panes away as version D does, so there it is D's own. */
+function Lined() {
   const s = useAll();
   const tab = tabOf(s);
-  if (!tab) return null;
-  const ids = panesOf(tab.tree).slice(0, lined ? 3 : 2);
-  return <div className="w-panes n-panes" data-lined={(lined && ids.length === 3) || undefined}>{ids.map((id, at) => <Pane key={id} id={id} program={lined || at === 0 ? program : "diff"} />)}</div>;
-}
-function Tabs() {
-  const s = useAll();
-  const tab = tabOf(s);
+  const wide = useWide();
+  if (wide < 1200 || tab?.id !== "lined") return <Work />;
   return (
-    <header className="bar w-tabs"><div className="w-strip"><div role="tablist" aria-label="Chats in tabs">
-      {s.tabs.filter((one) => one.project === s.project && one.ws === wsOf(s)).slice(0, 4).map((one) => <span className="w-tab" role="presentation" key={one.id} data-on={one.id === tab?.id || undefined}><button type="button" role="tab" aria-selected={one.id === tab?.id} onClick={() => set((now) => ({ front: { ...now.front, [`${now.project}/${wsOf(now)}`]: one.id } }))}><span>{s.chats[one.focus]?.name}</span></button></span>)}
-    </div></div></header>
+    <main className="w-work" aria-label="Editor">
+      <header className="bar w-tabs" data-tips="below"><Tabs /></header>
+      <div className="w-panes n-panes" data-lined="">{panesOf(tab.tree).slice(0, 3).map(paneIn("line"))}</div>
+      <Keeps key={s.tabs.length} />
+    </main>
   );
 }
 function Main({ stop }: { stop: Stop }) {
-  const s = useAll();
   const all = useQ();
-  const showing = all.shows && all.asks.find((one) => one.id === all.shows!.ask);
-  const answered = (says: string, one: { id: string }) => { drop(one.id); say(says); };
-  if (stop === "asks") return <main className="w-work" aria-label="Editor"><AskBench /></main>;
-  if (showing) return <main className="w-work" aria-label="Editor"><Changes ask={showing} answered={answered} /></main>;
-  if (all.settings) return <main className="w-work" aria-label="Settings"><Settings /></main>;
+  const showing = stop === "asks" ? null : all.shows && all.asks.find((one) => one.id === all.shows!.ask);
+  // An answer given under the changes: the keyboard goes on in the list, or back.
+  const shown = showing != null;
+  useEffect(() => {
+    if (!shown) return undefined;
+    return () => { setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      const next = document.querySelector<HTMLElement>('[data-view="asks"] .n-asks [data-ask]');
+      if (next) keyTo(() => next.matches("button") ? next : next.querySelector<HTMLElement>("[data-no], [data-choices] button, .w-answers button:not([data-yes])")); else goBack();
+    }, 60); };
+  }, [shown]);
+  const bench = (on: ReactNode) => <main className="w-work" aria-label="Editor">{on}</main>;
+  if (stop === "asks") return bench(<AskBench />);
+  if (stop === "inbox") return bench(<Columns />);
+  if (stop === "buttons") return bench(<Buttons />);
+  if (stop === "tips") return bench(<Tips />);
+  // The terminals stay where they are under the changes: what was typed in them is not drawn again.
   return (
-    <main className="w-work" aria-label="Editor">
-      {stop === "inbox" ? <Columns /> : stop === "buttons" ? <Buttons /> : stop === "tips" ? <Tips /> : (
-        <>
-          <Tabs />
-          {stop === "hand" && <Hands />}
-          <Panes key={stop} program={stop === "line" ? (switches.program as Program) : "editor"} lined={stop === "line"} />
-          {stop === "line" && <Keeps key={s.tabs.length} />}
-        </>
-      )}
-    </main>
+    <div className="n-stage">
+      <div className="n-under" inert={shown}>
+        {stop === "hand" && <Hands />}
+        {all.settings ? bench(<Settings />) : stop === "line" ? <Lined /> : <Work />}
+      </div>
+      {showing && <div className="n-over-work"><Changes key={showing.id} ask={showing} /></div>}
+    </div>
   );
 }
 /** What each terminal has, and what the line takes of it, read off the terminals themselves. */
@@ -150,24 +159,6 @@ function Keeps() {
   }, []);
   return <p className="n-says n-keeps">{says.map((one, at) => <span key={at}><b>{["Left", "Right", "140 px"][at]}</b> {one}</span>)}</p>;
 }
-function Side({ side }: { side: "left" | "right" }) {
-  const s = useAll();
-  const { top } = s[side];
-  if (top === null) return null;
-  return (
-    <div className="w-side" data-side={side} role="region" aria-label={side === "left" ? "Navigation" : "Attention"} style={{ inlineSize: side === "left" ? 240 : 280 }}>
-      {side === "right" && top === "asks" ? <section className="w-view" aria-label="Asks"><Asks /></section>
-        : side === "right" && top === "updates" && switches.views === "two" ? <section className="w-view" aria-label="Updates"><UpdatesWithSetup /></section>
-        : <ViewIn key={top} side={side} id={top} low={false} />}
-    </div>
-  );
-}
-function Bar({ side }: { side: "left" | "right" }) {
-  const s = useAll();
-  const mine = VIEWS.filter((one) => one.side === side && !one.more && !(one.id === "notices" && switches.views === "two"));
-  return <nav className="w-bar" aria-label={side === "left" ? "Left views" : "Right views"}>{mine.map((one) => <span key={one.id} className="w-view-icon" data-on={s[side].top === one.id || undefined}><Icon aria-label={one.name} aria-pressed={s[side].top === one.id} icon={one.icon} onPress={() => pressView(side, one.id)} /></span>)}</nav>;
-}
-
 // ---- The bench's own bar ------------------------------------------------------------------------
 let soon = 0;
 function Acts({ stop }: { stop: Stop }) {
@@ -176,8 +167,8 @@ function Acts({ stop }: { stop: Stop }) {
   const [left, setLeft] = useState(0);
   const chat = () => (where === "hidden" ? HIDDEN : LINED[Number(where)]);
   if (stop === "hand") {
-    const come = (card: string) => add(make(card, HIDDEN));
-    return <><button type="button" onClick={() => come("question")}>An ask arrives</button><button type="button" onClick={() => come("reach")}>One with 60 s arrives</button><button type="button" onClick={() => set((s) => ({ quiet: !s.quiet }))}>Quiet on or off</button></>;
+    const come = (card: string, to = HIDDEN) => add(make(card, to));
+    return <><button type="button" onClick={() => come("question")}>An ask arrives</button><button type="button" onClick={() => come("reach")}>One with 60 s arrives</button><button type="button" onClick={() => { come("reach", frontOf(get())); come("permission", frontOf(get())); }}>Two in the pane in front</button><button type="button" onClick={() => come("slow", frontOf(get()))}>A push of 20 s</button><button type="button" onClick={() => set((s) => ({ quiet: !s.quiet }))}>Quiet on or off</button></>;
   }
   if (stop === "asks") return <><button type="button" onClick={() => put((s) => ({ forge: { ...s.forge, moved: "same" } }))}>main moves, same lines</button><button type="button" onClick={() => put((s) => ({ forge: { ...s.forge, moved: "other" } }))}>The branch moves, other lines</button></>;
   if (stop !== "line") return null;
@@ -190,13 +181,13 @@ function Acts({ stop }: { stop: Stop }) {
   };
   return (
     <>
-      <select aria-label="Which ask" value={kind} onChange={(event) => setKind(event.target.value)}>{["question", "reach", "permission", "stopped", "login", "ci2", "run"].map((one) => <option key={one} value={one}>{cardNames[one]}</option>)}</select>
+      <select aria-label="Which ask" value={kind} onChange={(event) => setKind(event.target.value)}>{["question", "reach", "permission", "stopped", "login", "ci6", "run", "slow"].map((one) => <option key={one} value={one}>{cardNames[one]}</option>)}</select>
       <select aria-label="In which pane" value={where} onChange={(event) => setWhere(event.target.value)}><option value="0">in the left pane</option><option value="1">in the right pane</option><option value="2">in the 140 px pane</option><option value="hidden">in a chat not on screen</option></select>
       <button type="button" data-does="now" onClick={() => add(make(kind, chat()))}>arrives now</button>
       <button type="button" onClick={later}>{left > 0 ? `type now: ${left}` : "in 3 s, while I type"}</button>
       <button type="button" data-does="ten" onClick={() => { for (let at = 0; at < 10; at++) add(make(["question", "reach", "permission", "login", "question"][at % 5], [...LINED, HIDDEN][at % 4])); }}>ten at once</button>
       <button type="button" data-does="undo" onClick={() => say("Tab closed. Its chats go on.", {})}>an act with Undo</button>
-      <button type="button" data-does="clear" onClick={() => { for (const one of q().asks) drop(one.id); put({ folded: [] }); }}>Clear</button>
+      <button type="button" data-does="clear" onClick={() => { for (const one of q().asks) finish(one.id, "Cleared"); put({ folded: [], ended: [] }); }}>Clear</button>
     </>
   );
 }
@@ -220,22 +211,18 @@ function App() {
   const theme = themeOf(look);
   const mine = (Object.keys(DEFS) as Key[]).filter((key) => (DEFS[key].on as readonly string[]).some((one) => one === stop || one === "all"));
   return (
-    <Look.Provider value={{ theme, choices: choicesOf("d", new URLSearchParams()), two: true }}>
-      <div className="w-window" data-frame="lifted" data-rail="joined" data-buttons="head" data-work="none" data-says="name" data-marks="out" data-two="">
-        {today ? <iframe key={look} title="Today's window" className="n-frame" src={`./window.html?look=today&bar=off&scene=right-asks&theme=${look}`} /> : (
-          <>
-            <Title />
-            <div className="w-body" key={`${switches.mark}${switches.after}`}>
-              <Bar side="left" />{stop !== "asks" && <Side side="left" />}<Main stop={stop} />{stop !== "asks" && stop !== "inbox" && <Side side="right" />}{stop !== "asks" && stop !== "inbox" && <Bar side="right" />}
-            </div>
-            <footer className="w-status" aria-label="Status"><span>{Object.values(get().chats).filter((one) => one.project === 0 && one.state === "working").length} running in {PROJECTS[0]}</span></footer>
-            <Announcer />
-          </>
-        )}
-      </div>
+    <Look.Provider value={{ theme, choices: { ...choicesOf("d", new URLSearchParams()), says: "name" }, two: true }}>
+      {today ? <iframe key={look} title="Today's window" className="n-frame" src={`./window.html?look=today&bar=off&scene=right-asks&theme=${look}`} /> : (
+        <Slot.Provider value={{ hand: <TheHand />, saved: <Saved />, main: <Main key={stop} stop={stop} />, asks: (groups) => <Asks groups={groups} />, pane: paneIn(stop), showAsks: turnAsks }}>
+          <Shell />
+          <Announcer />
+        </Slot.Provider>
+      )}
       {asked.get("bar") !== "off" && (
         <div className="n-bar" role="toolbar" aria-label="Prototype: not part of purlis">
           <div>
+            <button type="button" aria-pressed>Round two</button>
+            <button type="button" onClick={() => { location.href = `./notices-one.html?stop=${stop}&theme=${look}`; }}>Round one</button>
             {(Object.keys(STOPS) as Stop[]).map((one) => <button key={one} type="button" aria-pressed={one === stop && !today} onClick={() => go(one)}>{STOPS[one]}</button>)}
             <button type="button" aria-pressed={today} onClick={() => setToday(!today)}>Today's window</button>
             <select aria-label="Theme" value={look} onChange={(event) => { const next = event.target.value as Drawn; keep("theme", next); lay(next); setLook(next); }}>{LOOKS.map((one) => <option key={one} value={one}>{one}</option>)}</select>
@@ -254,4 +241,4 @@ function App() {
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { notices: { get, set, q, put, add, make, terms, LINED, HIDDEN, frontOf } });
+Object.assign(window, { notices: { get, set, q, put, add, make, fill, terms, LINED, HIDDEN, frontOf } });

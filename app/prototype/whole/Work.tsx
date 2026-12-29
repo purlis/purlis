@@ -17,7 +17,7 @@ import { AskCard } from "./views";
 import { lay, leastOf, space, type Laid } from "./fold";
 import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
-import { Handle, Icon, More, useAll, useLook } from "./ui";
+import { Handle, Icon, More, useAll, useLook, useSlot } from "./ui";
 
 export function Work() {
   const s = useAll();
@@ -58,7 +58,7 @@ export function Work() {
 const layoutOf = (tree: Pane): Layout => tree.kind === "chat" ? { kind: "pane", pane: 0 } as unknown as Layout
   : { kind: "split", direction: tree.dir, share: Math.round(tree.share * 1000), children: [layoutOf(tree.a), layoutOf(tree.b)] };
 
-function Tabs() {
+export function Tabs() {
   const s = useAll();
   const { theme, two } = useLook();
   const all = two ? pinnedFirst(tabsOf(s)) : tabsOf(s);
@@ -112,10 +112,12 @@ function Tabs() {
 }
 
 function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean }) {
+  const { pane } = useSlot();
   if (laid.kind === "fold") {
     const rail = <FoldRail laid={laid} />;
     return <div className="w-folds" data-as={laid.as}>{laid.first && rail}<Tree node={laid.kept} tab={tab} inBar={inBar} />{!laid.first && rail}</div>;
   }
+  if (laid.kind === "chat" && pane) return pane(laid.id);
   if (laid.kind === "chat") return <PaneBox id={laid.id} tab={tab} inBar={inBar} />;
   const { node } = laid;
   const whole = (box: DOMRect) => (node.dir === "row" ? box.width : box.height);
@@ -129,7 +131,7 @@ function Tree({ node: laid, tab, inBar }: { node: Laid; tab: Tab; inBar: boolean
 }
 
 /** Stop, the splits, ⋯ and close, for one pane. */
-function PaneButtons({ id, always }: { id: string; always: boolean }) {
+export function PaneButtons({ id, always }: { id: string; always: boolean }) {
   const s = useAll();
   const chat = s.chats[id];
   const tab = always ? undefined : false;
@@ -156,7 +158,7 @@ function PaneButtons({ id, always }: { id: string; always: boolean }) {
 }
 
 /** A split that has no room: why, and the way that has. Nothing in view goes away for a new pane. */
-function RefusedSplit({ refused }: { refused: Refused }) {
+export function RefusedSplit({ refused }: { refused: Refused }) {
   const close = () => { set({ refused: null }); toTerminal(); };
   return (
     <div

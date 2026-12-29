@@ -16,6 +16,9 @@ export const DEFS = {
   views: { says: "Views", on: ["hand"], options: { three: "three: Asks, Updates, Notices", two: "two: setup inside Updates" } },
   program: { says: "Terminal", on: ["line"], options: { editor: "an editor", diff: "a diff", prompt: "a permission prompt", fresh: "a new chat", shell: "a shell, no foot" } },
   line: { says: "In a pane", on: ["line"], options: { float: "a floating line", none: "nothing", today: "today: a strip above the terminal" } },
+  stands: { says: "It stands", on: ["line"], options: { top: "at the top right", foot: "at the bottom right" } },
+  rest: { says: "A long list", on: ["hand", "inbox"], options: { few: "the first three open", all: "every short one open" } },
+  weight: { says: "Allow and Deny", on: ["asks", "hand", "line"], options: { same: "weigh the same", edge: "Allow has the accent edge" } },
   allow: { says: "A permission", on: ["line"], options: { without: "without the line (decided)", with: "with the line" } },
   card: { says: "Ask", on: ["asks"], options: {} as Record<string, string> },
   flow: { says: "A push", on: ["asks"], options: { b: "B, two presses", a: "A, three presses" } },
@@ -29,7 +32,7 @@ export const DEFS = {
 export type Key = keyof typeof DEFS;
 const asked = new URLSearchParams(location.search);
 /** Keys that are numbers come in their own order, so these are named. */
-const FIRST: Record<string, string> = { card: "ci2", waiting: "5", width: "280" };
+const FIRST: Record<string, string> = { card: "ci6", waiting: "5", width: "280" };
 export const switches = Object.fromEntries(
   Object.entries(DEFS).map(([key, def]) => [key, asked.get(key) ?? (FIRST[key] ?? Object.keys(def.options)[0])]),
 ) as Record<Key, string>;

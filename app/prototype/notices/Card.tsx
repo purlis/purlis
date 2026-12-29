@@ -1,214 +1,220 @@
 // PROTOTYPE (#10907), throwaway: never merged. One ask, by the rule of #10969: the question, where
 // and who, what a yes does, what it changes, the chat's own words, the answers. Nothing scrolls in
-// it, and nothing is cut: a thing is whole, or named with its size.
-import { Fragment, useEffect, useRef, useState } from "react";
+// it. What gives way first is who asked and the chat's words, never what a yes changes.
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
+import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Shape } from "../calm/Shape";
 import { openChat } from "../whole/store";
 import { Icon, useAll } from "../whole/ui";
-import { Act, OneAtATime, wait } from "./Act";
-import { CI_MOVED, put, q, useQ, type Ask, type FileChange } from "./queue";
+import { AskAct, useFar } from "./Act";
+import { FileName, inMiddle, Words } from "./Cut";
+import { firstOf, goBack, keyTo } from "./place";
+import { act, hold, no as answerNo, opened as open_, openView, put, tooSoon, unseen, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
 
-/** Words in backticks are code. A long name may break after a slash or a hyphen. */
+/** Words in backticks are code. A long name may break after a slash. */
 export function Rich({ text }: { text: string }) {
   return text.split("`").map((one, at) => (at % 2 ? <code key={at}><Breaks text={one} /></code> : <Fragment key={at}>{one}</Fragment>));
 }
 const Breaks = ({ text }: { text: string }) => text.split(/(?<=[/])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
-const total = (files: readonly FileChange[] = []) => files.reduce((sum, one) => sum + one.lines.length, 0);
 /** A change this short stands whole in its card. */
-export const isSmall = (ask: Ask) => ask.files !== undefined && (ask.others?.length ?? 0) === 0 && total(ask.files) <= 6;
-const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+export const isSmall = (ask: Ask) => ask.files !== undefined && (ask.others?.length ?? 0) === 0 && ask.files.reduce((sum, one) => sum + one.lines.length, 0) <= 6;
 
-/** The seconds left, drawn by itself so a card is not drawn again each second. */
-export function Left({ until, says = " left" }: { until: number; says?: string }) {
+/** The seconds left, drawn by itself so a card is not drawn again each second. Its room never
+ *  changes, so nothing beside it moves. */
+export function Left({ until }: { until: number }) {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(timer); }, []);
   const s = Math.max(0, Math.ceil((until - now) / 1000));
-  return <span className="n-left" data-soon={s <= 15 || undefined}>{s >= 120 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}{says}</span>;
+  return <span className="n-left" data-soon={s < 300 || undefined}><span className="sr-only">Runs out in </span>{s >= 3600 ? `${Math.floor(s / 3600)} h` : s >= 300 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</span>;
 }
-
-/** What the forge says as a press reads it again: nothing when all is as it was shown. */
-function readAgain(ask: Ask): string | undefined {
-  const { moved, lines } = q().forge;
-  if (moved === null || ask.kind !== "push") return undefined;
-  if (moved === "same") {
-    put({ forge: { lines, moved: null } });
-    return "main moved. The changed lines are the same as you opened. Nothing was pushed yet.";
-  }
-  const { [ask.id]: _gone, ...opened } = q().opened;
-  put((s) => ({
-    forge: { lines: lines + 1, moved: null }, opened,
-    asks: s.asks.map((one) => (one.id === ask.id ? { ...one, files: one.files?.map((file) => (file.path === CI_MOVED.path ? CI_MOVED : file)) } : one)),
-  }));
-  return "The branch moved, and its lines are others now. Nothing was pushed. Open the changes again.";
-}
-/** Opening the changes is the first press: it reads the forge again too. */
-export async function openView(ask: Ask, what: "changes" | "brief") {
-  await wait(what === "changes" ? 420 : 40);
-  readAgain(ask);
-  put((s) => ({ shows: { ask: ask.id, what }, opened: { ...s.opened, [ask.id]: { at: clock(), lines: s.forge.lines } } }));
-}
-async function perform(ask: Ask): Promise<string | void> {
-  await wait(ask.yes!.ms);
-  const moved = readAgain(ask);
-  if (moved) return moved;
-  if (ask.refuses) {
-    const why = ask.refuses;
-    put((s) => ({ asks: s.asks.map((one) => (one.id === ask.id ? { ...one, refuses: undefined } : one)) }));
-    return why;
-  }
-}
-
 export function Trouble({ says }: { says: string }) {
-  return <p className="n-trouble" role="alert"><Shape state="failed" alone /><span>{says}</span></p>;
+  return <p className="n-trouble" role="alert"><Shape state="failed" alone /><span><Rich text={says} /></span></p>;
+}
+
+/** The answers of one row. While a slow yes works, how far it is and Stop take the others' place, so
+ *  the card keeps its height and nothing below it moves. */
+function Answers({ ask, children, ...rest }: { ask: Ask; children: React.ReactNode; "data-choices"?: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const far = useFar(ask);
+  const on = far !== undefined && far.says !== "";
+  const [at, setAt] = useState({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    const button = on ? box.current!.querySelector<HTMLElement>("[data-work]") : null;
+    if (button) setAt({ x: button.offsetLeft + button.offsetWidth + 8, y: button.offsetTop });
+  }, [on]);
+  return (
+    <div {...rest} ref={box} className="w-answers" data-far={on || undefined}>
+      {children}
+      {on && (
+        <span className="n-far" style={{ insetInlineStart: at.x, insetBlockStart: at.y }}>
+          <span role="status">{far.says}</span>{far.stop && <Button size="sm" onPress={far.stop}>Stop</Button>}
+        </span>
+      )}
+    </div>
+  );
 }
 /** Asked once more, in the same place, with the keyboard on Cancel. */
-function OnceMore({ ask, answered, cancel, refused }: { ask: Ask; answered: (says: string) => void; cancel: () => void; refused: (why: string) => void }) {
+function OnceMore({ ask, cancel }: { ask: Ask; cancel: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.querySelector<HTMLElement>("[data-cancel]")?.focus(), []);
+  useEffect(() => { box.current?.querySelector<HTMLElement>("[data-cancel]")?.focus(); }, []);
   const yes = ask.yes!;
   return (
-    <>
+    <div ref={box} className="n-once">
       <p className="n-again" role="status"><Rich text={yes.again ?? `${ask.q} There is no undo.`} /></p>
-      <div className="w-answers" ref={box}>
-        <Act variant={yes.variant} says={yes.says} working={yes.working} onRefused={refused} work={async () => { const why = await perform(ask); if (why) return why; answered(yes.done); }} />
+      <Answers ask={ask}>
+        <AskAct ask={ask} name="yes" variant={yes.variant === "grants" ? "secondary" : yes.variant} says={yes.says} working={yes.working} press={() => answerYes(ask)} />
         <Button data-cancel="" onPress={cancel}>Cancel</Button>
-      </div>
-    </>
+      </Answers>
+    </div>
   );
+}
+/** The keyboard is never on nothing: what had it went, so the card's first answer takes it. */
+function useKept(box: React.RefObject<HTMLElement | null>) {
+  const had = useRef(false);
+  useEffect(() => {
+    const el = box.current!;
+    const inn = () => { had.current = true; };
+    const out = (event: FocusEvent) => { if (event.relatedTarget && !el.contains(event.relatedTarget as Node)) had.current = false; };
+    const press = (event: PointerEvent) => { if (!el.contains(event.target as Node)) had.current = false; };
+    el.addEventListener("focusin", inn); el.addEventListener("focusout", out); addEventListener("pointerdown", press, true);
+    return () => { el.removeEventListener("focusin", inn); el.removeEventListener("focusout", out); removeEventListener("pointerdown", press, true); };
+  }, [box]);
+  useLayoutEffect(() => {
+    if (!had.current || document.activeElement !== document.body || document.querySelector("[role='menu']")) return;
+    const el = box.current!;
+    (el.querySelector<HTMLElement>("[data-cancel], [data-yes]") ?? firstOf(el))?.focus({ preventScroll: true });
+  });
 }
 
 export type CardProps = {
   ask: Ask;
-  /** Answered: what was done, in purlis's words. */
-  answered: (says: string, ask: Ask) => void;
+  from: "asks" | "pane";
   /** Its head is a row it closes by. */
   close?: () => void;
-  bare?: boolean;
 };
-export function AskCard({ ask, answered, close, bare }: CardProps) {
+export function AskCard({ ask, from, close }: CardProps) {
   const s = useAll();
   const all = useQ();
   const [sure, setSure] = useState(false);
-  const [why, setWhy] = useState<string>();
   const [details, setDetails] = useState(false);
-  const [reply, setReply] = useState("");
-  const [other, setOther] = useState(false);
   const box = useRef<HTMLElement>(null);
+  const asked = useRef(false);
+  useKept(box);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
   const opened = all.opened[ask.id];
   const small = isSmall(ask);
   const { yes, no } = ask;
-  const waits = yes?.opens !== undefined && opened === undefined;
-  // Two presses for a push at least: B opens the change first, so its yes needs no second one.
-  const again = yes?.again !== undefined || (ask.kind === "push" && (switches.flow === "a" || small));
   const files = ask.files ?? [];
-  const shownFiles = files.length > 3 ? files.slice(0, 2) : files;
-  const done = (says: string) => answered(says, ask);
-  const refused = (one: string) => { setSure(false); setWhy(one); };
+  const missed = small ? [] : files.filter((one) => !(all.seen[ask.id] ?? []).includes(one.path));
+  const waits = yes?.opens !== undefined && (opened === undefined || missed.length > 0);
+  // Two presses for a push at least: B opens the change first, so its yes needs no second one.
+  const sending = all.works[ask.id]?.act === "yes";
+  const again = !sending && (yes?.again !== undefined || (ask.kind === "push" && (switches.flow === "a" || small)));
+  const why = all.troubles[ask.id];
+  // A failure takes the first press back: what it was asked of may have moved.
+  useEffect(() => { if (why !== undefined) setSure(false); }, [why]);
   // The place goes back to the button that asked once more.
-  const cancel = () => { setSure(false); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>("[data-yes]")?.focus()); };
+  const cancel = () => { setSure(false); hold(); keyTo(() => box.current?.querySelector<HTMLElement>("[data-yes]")); };
   const brief = ask.brief !== undefined && opened !== undefined;
   // Its answers are under the changes then: one place, one main button.
   const reading = all.shows?.ask === ask.id;
+  const view = (path?: string) => void openView(ask, from).then(() => path && requestAnimationFrame(() => document.querySelector(`.n-view [data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" })));
+  const writing = all.writing[ask.id];
+  const draft = all.drafts[ask.id] ?? "";
+  const write = (on: boolean) => { asked.current = on; put((was) => ({ writing: { ...was.writing, [ask.id]: on } })); if (!on) keyTo(() => box.current?.querySelector<HTMLElement>("[data-write]")); };
+  const send = () => void (draft.trim() && act(ask, "send", "Sending", "Answered", () => wait(90)));
   return (
-    <article ref={box} className="n-ask" data-kind={ask.kind} data-bare={bare || undefined} data-ask={ask.id} aria-label={ask.short}>
+    <article ref={box} className="n-ask" data-kind={ask.kind} data-ask={ask.id} aria-label={ask.short}>
       <div className="n-q">
         <h3><Rich text={ask.q} /></h3>
-        {close && <Icon size="sm" aria-label="Fold this ask" excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={close} />}
+        {ask.until !== undefined && <Left until={ask.until} />}
+        {close && <Icon size="sm" aria-label="Fold this ask" excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { if (!tooSoon()) close(); }} />}
       </div>
-      {ask.same
-        ? <p className="n-by">{ask.same} chats ask the same</p>
-        : (chat || ask.where) && (
-          <p className="n-by">
-            {ask.where}{ask.where && chat && ", "}
-            {chat && <button type="button" className="n-chat" onClick={() => openChat(chat.id)}>{ask.where ? `asked by ${chat.name}` : chat.name}</button>}
-            {ask.until !== undefined && <>{", "}<Left until={ask.until} /></>}
-          </p>
-        )}
+      <p className="n-by n-who">
+        {ask.where && <span>{ask.where}</span>}
+        {ask.same ? <span>{ask.same} chats ask the same</span> : chat
+          ? <Tooltip tip={`Asked by ${chat.name}. Open the chat`}><button type="button" className="n-chat" onClick={() => openChat(chat.id)}>{chat.name}</button></Tooltip>
+          : !ask.where && <span>This project</span>}
+        {ask.details && <button type="button" className="n-more" aria-expanded={details} onClick={() => setDetails(!details)}>Details<ChevronRight aria-hidden="true" /></button>}
+      </p>
       {ask.words && <p>{ask.words}</p>}
       {ask.facts?.map((one) => (opened && one.says.startsWith("You haven't") ? null : <p key={one.says} data-warn={one.warn || undefined}>{one.warn && <Shape state="stuck" alone />}<span><Rich text={one.says} /></span></p>))}
       {ask.command && <code className="n-command">{ask.command}</code>}
       {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
-      {!small && <Files files={shownFiles} />}
-      {small && files.map((one) => <div key={one.path} className="n-small"><FileLine file={one} /><Lines lines={one.lines} /></div>)}
-      {files.length > shownFiles.length && <p>{files.length - shownFiles.length} more CI files</p>}
-      {ask.kind === "push" && !small && (ask.others?.length ?? 0) > 0 && <p>{ask.others!.length} other files differ from <code>main</code> too.</p>}
-      {ask.quote && <Quote text={ask.quote} is={ask.kind === "merge" ? "Title, as written" : "Message, from the chat"} />}
+      {!small && files.length > 0 && <Files files={files} press={view} />}
+      {small && files.map((one) => <div key={one.path} className="n-small"><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} /></div>)}
+      {ask.kind === "push" && !small && (ask.others?.length ?? 0) > 0 && <p>And {ask.others!.length} other files that differ from <code>main</code>.</p>}
+      {ask.quote && <Words text={ask.quote} label={ask.kind === "merge" ? "Its title" : "The chat says"} />}
       {ask.signIn && <p data-warn=""><Shape state="stuck" alone /><span>It needs your sign-in that allows CI files, and that is not made yet.</span></p>}
-      {opened && !brief && <p className="n-by">{reading ? "You are reading its changes. The answers are under them." : `Opened at ${opened.at}.${ask.kind === "push" && switches.flow === "b" ? " There is no undo." : ""}`}</p>}
+      {opened && !brief && <p className="n-by">{reading ? "You are reading its changes. The answers are under them." : missed.length > 0 ? `Opened at ${opened.at}. ${missed.length} of ${files.length} CI files not in view yet.` : `Opened at ${opened.at}.${ask.kind === "push" && switches.flow === "b" ? " There is no undo." : ""}`}</p>}
       {brief && <div className="n-brief">{ask.brief!.map((one, at) => <p key={at}>{one || "\u00a0"}</p>)}</div>}
       {ask.brief && !opened && <p>Its brief: {ask.brief.length} lines.</p>}
-      {!reading && <OneAtATime>
+      {!reading && (
         <div className="n-foot">
           {why && <Trouble says={why} />}
-          {sure ? <OnceMore ask={ask} answered={done} refused={refused} cancel={cancel} /> : ask.kind === "question" ? (
-            <>
-              {!other && (
-                <div className="w-answers" data-choices="">
-                  {ask.choices!.map((one) => <Act key={one} says={one} work={async () => { await wait(90); done(`Answered: ${one}`); }} />)}
-                  <Button variant="ghost" onPress={() => setOther(true)}>Write an answer…</Button>
-                </div>
-              )}
-              {other && (
-                <form className="n-reply" onSubmit={(event) => { event.preventDefault(); if (reply.trim()) done("Answered"); }}>
-                  <textarea autoFocus aria-label="Your answer" rows={3} value={reply} onChange={(event) => setReply(event.target.value)} onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (reply.trim()) done("Answered"); }
-                    if (event.key === "Escape") { event.stopPropagation(); setOther(false); requestAnimationFrame(() => box.current?.querySelector<HTMLElement>(".w-answers button")?.focus()); }
-                  }} />
-                  <div className="w-answers"><Button type="submit" variant={reply.trim() ? "primary" : "secondary"} unavailable={!reply.trim()}>Send</Button><Button onPress={() => setOther(false)}>Cancel</Button></div>
-                </form>
-              )}
-            </>
+          {sure ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "question" ? (writing ? (
+            <form className="n-reply" onSubmit={(event) => { event.preventDefault(); send(); }}>
+              <textarea ref={(on) => { if (on && asked.current) { asked.current = false; on.focus(); on.setSelectionRange(draft.length, draft.length); } }} aria-label="Your answer" rows={3} value={draft}
+                onChange={(event) => { const text = event.target.value; put((was) => ({ drafts: { ...was.drafts, [ask.id]: text } })); }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); }
+                  if (event.key === "Escape") { event.stopPropagation(); write(false); }
+                }} />
+              <Answers ask={ask}>
+                <AskAct ask={ask} name="send" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
+                <Button onPress={() => write(false)}>Back to the choices</Button>
+              </Answers>
+            </form>
           ) : (
-            <div className="w-answers">
-              {ask.signIn && <Act variant="primary" says="Allow CI files" working="Opening the forge" work={async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); }} />}
-              {(ask.files ?? ask.others) && !small && (
-                <Act variant="secondary" data-yes={waits || undefined} says="View changes" working="Reading" work={() => { setWhy(undefined); return openView(ask, "changes"); }} />
-              )}
-              {ask.brief && !opened && <Act variant="secondary" says="Read the brief" work={() => put((was) => ({ opened: { ...was.opened, [ask.id]: { at: clock(), lines: 1 } } }))} />}
+            <Answers ask={ask} data-choices="">
+              {ask.choices!.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
+              <Button variant="ghost" data-write="" onPress={() => write(true)}>{draft ? "Go on writing…" : "Write an answer…"}</Button>
+            </Answers>
+          )) : (
+            <Answers ask={ask}>
+              {ask.signIn && <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening the forge" press={() => act(ask, "signin", "Opening the forge", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />}
+              {(ask.files ?? ask.others) && !small && <AskAct ask={ask} name="view" data-yes={waits || undefined} says="View changes" working="Reading" press={() => view()} />}
+              {ask.brief && !opened && <Button onPress={() => open_(ask.id)}>Read the brief</Button>}
               {yes && !waits && !ask.signIn && (again
-                ? <Button data-yes="" variant={yes.variant} onPress={() => { put((was) => ({ presses: was.presses + 1 })); setWhy(undefined); setSure(true); }}>{`${yes.says}…`}</Button>
-                : <Act data-yes="" variant={yes.variant} says={yes.says} working={yes.working} onRefused={setWhy} work={async () => {
-                    setWhy(undefined);
-                    if (ask.settings) return put({ settings: "row" });
-                    const one = await perform(ask);
-                    if (one) return one;
-                    done(yes.done);
-                  }} />)}
-              {no && <Act data-no="" says={no.says} work={async () => { await wait(60); done(no.done); }} />}
+                ? <Button data-yes="" variant={weight(yes.variant)} onPress={() => { if (tooSoon()) return; hold(); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
+                : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
+              {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
               {ask.more && (
                 <MenuTrigger>
                   <Button>Other…</Button>
-                  <Menu aria-label="Other answers" onAction={(key) => done(String(key))}>{ask.more.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}</Menu>
+                  <Menu aria-label="Other answers" onAction={(key) => void act(ask, "more", String(key), String(key), () => wait(90))}>{ask.more.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}</Menu>
                 </MenuTrigger>
               )}
-              {ask.details && <Button variant="ghost" aria-expanded={details} className="n-more" onPress={() => setDetails(!details)}>Details<ChevronRight aria-hidden="true" /></Button>}
-            </div>
+            </Answers>
           )}
         </div>
-      </OneAtATime>}
+      )}
       {details && <dl className="n-details">{ask.details!.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
     </article>
   );
 }
-/** Past two rows it is named with its size, and one press shows it whole. */
-function Quote({ text, is }: { text: string; is: string }) {
-  const [whole, setWhole] = useState(false);
-  if (text.length > 64 && !whole) return <p>{is}: {text.length} letters. <button type="button" className="n-link" onClick={() => setWhole(true)}>Show it</button></p>;
-  return <p>{is}: “{text}”</p>;
-}
+/** Allow and Deny weigh the same: neither is the answer purlis would like. */
+const weight = <T extends string>(variant: T) => (variant === "grants" && switches.weight === "same" ? "secondary" : variant);
 const Counts = ({ file }: { file: FileChange }) => <span className="n-counts"><span>+{file.plus}</span> <span>−{file.minus}</span></span>;
-/** Files of one folder say it once, so each name is a row of its own. */
-function Files({ files }: { files: readonly FileChange[] }) {
-  const folder = files[0]?.path.replace(/[^/]+$/, "");
-  if (files.length < 2 || !files.every((one) => one.path.replace(/[^/]+$/, "") === folder)) return files.map((one) => <FileLine key={one.path} file={one} />);
-  return <div className="n-folder"><p><code>{folder}</code></p>{files.map((one) => <FileLine key={one.path} file={{ ...one, path: one.path.slice(folder.length) }} />)}</div>;
+/** What it changes in when it runs, what it may do and which secrets it gets, under its name. */
+const Said = ({ file }: { file: FileChange }) => file.says.map((one) => <p key={one} className="n-said" data-warn=""><Shape state="stuck" alone /><span><Rich text={one} /></span></p>);
+const FileLine = ({ file, says, press }: { file: FileChange; says?: string; press?: () => void }) => <p className="n-file"><FileName path={file.path} says={says} press={press} /> <Counts file={file} /></p>;
+/** Every file by name, those that change a trigger, a permission or a secret first. Files of one
+ *  folder say it once, so each name is a row of its own. */
+function Files({ files, press }: { files: readonly FileChange[]; press: (path: string) => void }) {
+  const by = new Map<string, FileChange[]>();
+  for (const one of files) { const folder = one.path.match(/^(?:[^/]+\/){1,2}/)?.[0] ?? ""; by.set(folder, [...(by.get(folder) ?? []), one]); }
+  return [...by].map(([folder, some]) => {
+    const list = [...some].sort((a, b) => Number(b.says.length > 0) - Number(a.says.length > 0));
+    // One short path stands whole on its own row.
+    const alone = list.length === 1 && list[0].path.length <= 30;
+    return <div key={folder} className="n-folder" data-one={alone || undefined}>{!alone && folder && <p><code>{folder}</code></p>}{list.map((one) => <Fragment key={one.path}><FileLine file={one} says={alone ? one.path : one.path.slice(folder.length)} press={() => press(one.path)} /><Said file={one} /></Fragment>)}</div>;
+  });
 }
-const FileLine = ({ file }: { file: FileChange }) => <p className="n-file"><code><Breaks text={file.path} /></code> <Counts file={file} /></p>;
 export function Lines({ lines }: { lines: readonly string[] }) {
   return (
     <div className="n-lines" role="group" aria-label="Changed lines">
@@ -218,40 +224,71 @@ export function Lines({ lines }: { lines: readonly string[] }) {
 }
 
 // ---- The main area ------------------------------------------------------------------------------
+/** Which CI files have been in view, every row of each: gone past by a jump to the end is not seen. */
+function useSeen(ask: Ask, box: React.RefObject<HTMLElement | null>, ready: boolean) {
+  const had = useRef(new Map<string, [number, number]>());
+  const look = useCallback(() => {
+    const view = box.current?.getBoundingClientRect();
+    if (!view || view.height < 40) return;
+    const now: string[] = [];
+    for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ci]")) {
+      const at = el.getBoundingClientRect();
+      const from = Math.max(view.top, at.top) - at.top, to = Math.min(view.bottom, at.bottom) - at.top;
+      if (to - from < 1) continue;
+      const key = `${el.dataset.file}#${el.dataset.lines}`;
+      const was = had.current.get(key) ?? [from, to];
+      // Only what touches what was read before adds to it.
+      const next: [number, number] = to < was[0] - 1 || from > was[1] + 1 ? [from, to] : [Math.min(was[0], from), Math.max(was[1], to)];
+      had.current.set(key, next);
+      if (next[0] <= 2 && next[1] >= at.height - 2) now.push(el.dataset.file!);
+    }
+    put((all) => { const mine = all.seen[ask.id] ?? []; return now.every((one) => mine.includes(one)) ? {} : { seen: { ...all.seen, [ask.id]: [...new Set([...mine, ...now])] } }; });
+  }, [ask.id, box]);
+  useEffect(() => {
+    if (!ready) return undefined;
+    const el = box.current!;
+    look();
+    el.addEventListener("scroll", look);
+    const seen = new ResizeObserver(look);
+    seen.observe(el);
+    return () => { el.removeEventListener("scroll", look); seen.disconnect(); };
+  }, [look, ready, ask.files, box]);
+}
 /** Every line, read where there is room, with the answers always in sight at its foot. */
-export function Changes({ ask, answered }: { ask: Ask; answered: CardProps["answered"] }) {
+export function Changes({ ask }: { ask: Ask }) {
   const [sure, setSure] = useState(false);
-  const [why, setWhy] = useState<string>();
   const [open, setOpen] = useState<string[]>([]);
   const all = useQ();
   const box = useRef<HTMLElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  useKept(box);
   const opened = all.opened[ask.id];
+  const why = all.troubles[ask.id];
+  useSeen(ask, scroll, opened !== undefined);
+  useEffect(() => { if (why !== undefined) setSure(false); }, [why]);
   const push = ask.kind === "push";
   const straight = push && switches.flow === "b";
-  const leave = () => {
-    put({ shows: null });
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-ask="${ask.id}"] .w-answers button`)?.focus());
-  };
-  useEffect(() => box.current?.querySelector<HTMLElement>(".n-view-scroll")?.focus(), []);
+  const leave = () => { put({ shows: null }); keyTo(() => firstOf(document.querySelector(`[data-ask="${ask.id}"]`))); setTimeout(() => { if (document.activeElement === document.body) goBack(); }, 200); };
+  useEffect(() => { scroll.current?.focus(); }, []);
   const yes = ask.yes!;
-  const done = (says: string) => { put({ shows: null }); answered(says, ask); };
-  const refused = (one: string) => { setSure(false); setWhy(one); };
   const files = ask.files ?? [];
   const others = ask.others ?? [];
+  const left = push ? unseen(ask) : [];
   const into = ask.q.split("`")[1];
+  const show = (path: string) => { scroll.current!.querySelector(`[data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" }); };
   return (
     <section ref={box} className="n-view" aria-label="Changes" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (sure) setSure(false); else leave(); } }}>
       <header>
         <Icon aria-label="Back to the ask" icon={<ArrowLeft aria-hidden="true" />} onPress={leave} />
         <h2>{push ? <>What goes to <code>{into}</code></> : <Rich text={ask.q.replace("?", "")} />}</h2>
       </header>
-      <div className="n-view-scroll" tabIndex={0} role="region" aria-label="Changed files">
+      <div ref={scroll} className="n-view-scroll" tabIndex={0} role="region" aria-label="Changed files">
         <div className="n-view-in">
           {files.length > 0 && <h3>{files.length === 1 ? "The CI file" : `${files.length} CI files`}</h3>}
-          {files.map((one) => <div key={one.path} className="n-change"><FileLine file={one} /><Lines lines={one.lines} /></div>)}
+          {files.map((one) => <div key={one.path} className="n-change" data-ci="" data-file={one.path} data-lines={one.lines.length}><FileLine file={one} /><Said file={one} /><Lines lines={one.lines} /></div>)}
           {others.length > 0 && <h3>{files.length > 0 ? `${others.length} other files that differ from main` : `${others.length} files`}</h3>}
           {others.map((one) => (
-            <div key={one.path} className="n-change" data-folded={!open.includes(one.path) || undefined}>
+            <div key={one.path} className="n-change" data-file={one.path} data-folded={!open.includes(one.path) || undefined}>
               <button type="button" aria-expanded={open.includes(one.path)} onClick={() => setOpen(open.includes(one.path) ? open.filter((was) => was !== one.path) : [...open, one.path])}>
                 <ChevronRight aria-hidden="true" /><FileLine file={one} />
               </button>
@@ -260,24 +297,24 @@ export function Changes({ ask, answered }: { ask: Ask; answered: CardProps["answ
           ))}
         </div>
       </div>
-      <OneAtATime>
-        <footer>
-          {why && <Trouble says={why} />}
-          {sure ? <OnceMore ask={ask} answered={done} refused={refused} cancel={() => setSure(false)} /> : (
-            <>
-              {straight && opened && <p className="n-again">Pushes {files.length} CI files and {others.length} others to <code>{into}</code> on {ask.where}. There is no undo.</p>}
-              <div className="w-answers">
-                {opened === undefined
-                  ? <Act variant="secondary" says="Open the new changes" working="Reading" work={() => { setWhy(undefined); return openView(ask, "changes"); }} />
-                  : ask.signIn ? <span className="n-by">Push waits for your sign-in that allows CI files.</span>
-                  : straight ? <Act variant={yes.variant} says={yes.says} working={yes.working} onRefused={refused} work={async () => { setWhy(undefined); const one = await perform(ask); if (one) return one; done(yes.done); }} />
-                  : <Button variant={yes.variant} onPress={() => { put((was) => ({ presses: was.presses + 1 })); setWhy(undefined); setSure(true); }}>{`${yes.says}…`}</Button>}
-                {ask.no && <Act says={ask.no.says} work={async () => { await wait(60); done(ask.no!.done); }} />}
-              </div>
-            </>
-          )}
-        </footer>
-      </OneAtATime>
+      <footer>
+        {why && <Trouble says={why} />}
+        {sure ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
+          <>
+            {straight && opened && (left.length > 0 ? (
+              <p className="n-again n-unseen">Push comes once you had every CI file in view. Not yet: {left.map((one, at) => <Fragment key={one.path}>{at > 0 && ", "}<button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button></Fragment>)}</p>
+            ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. There is no undo.</p>)}
+            <Answers ask={ask}>
+              {opened === undefined
+                ? <AskAct ask={ask} name="view" says="Read the new lines" working="Reading" press={() => void openView(ask, all.shows?.from ?? "asks").then(() => { show(".github/workflows/ci.yml"); scroll.current?.focus(); })} />
+                : ask.signIn ? <span className="n-by">Push waits for your sign-in that allows CI files.</span>
+                : straight || all.works[ask.id]?.act === "yes" ? <AskAct ask={ask} name="yes" data-yes="" variant={yes.variant} says={yes.says} working={yes.working} unavailable={left.length > 0} press={() => { if (unseen(ask).length === 0) void answerYes(ask); }} />
+                : <Button data-yes="" variant={yes.variant} unavailable={left.length > 0} onPress={() => { if (tooSoon()) return; hold(); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>}
+              {ask.no && <AskAct ask={ask} name="no" data-no="" says={ask.no.says} press={() => answerNo(ask)} />}
+            </Answers>
+          </>
+        )}
+      </footer>
     </section>
   );
 }

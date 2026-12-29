@@ -1,37 +1,42 @@
 // PROTOTYPE (#10907), throwaway: never merged. Version D's panes round a real xterm, with the
-// floating line of #10912 over it: at most 320 by 32, it never takes the keyboard, and the
-// terminal's size never changes for it.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+// floating line of #10912 over it. The line never takes the keyboard, the terminal's size never
+// changes for it, what it asks is whole, and it gives way to the cursor.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Bell, Columns2, Hand, ShieldOff, X } from "lucide-react";
+import { Bell, Clock, Hand, ShieldOff, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { closePane, focusPane, frontOf, say, set, split, stopChat } from "../whole/store";
-import { StopShape } from "../whole/two";
+import { focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
+import { PaneButtons, RefusedSplit } from "../whole/Work";
+import { NoSandbox } from "../whole/two";
 import { Icon, useAll, useLook } from "../whole/ui";
-import { AskCard, Left } from "./Card";
-import { drop, put, useQ, type Ask } from "./queue";
+import { Busy, usePhase } from "./Act";
+import { AskList } from "./AskList";
+import { Left, Rich } from "./Card";
+import { firstOf, goBack, keyTo } from "./place";
+import { dismiss, hold, inOrder, put, q, tooSoon, urgent, useQ, type Ask, type Work } from "./queue";
 import { switches } from "./switches";
 import { Term, terms, type Program } from "./Term";
 
-type Place = "high" | "low" | "bell" | "head";
-/** Decided once, as it arrives, so nothing jumps under the pointer afterwards. */
-function placeFor(id: string, box: HTMLElement): Place {
-  const term = terms.get(id);
-  if (!term || term.rows < 10 || term.cols < 30) return "head";
-  const now = term.buffer.active;
-  const at = box.getBoundingClientRect();
-  const row = at.height / term.rows;
-  const overTop = pointer.x >= at.left && pointer.x <= at.right && pointer.y >= at.top && pointer.y < at.top + 4 * row;
-  if (now.viewportY < now.baseY || term.hasSelection() || overTop) return "bell";
-  return now.cursorY <= 2 ? "low" : "high";
-}
+type Spot = "high" | "low" | "bell";
 const pointer = { x: -1, y: -1 };
 addEventListener("pointermove", (event) => { pointer.x = event.clientX; pointer.y = event.clientY; }, true);
-
-/** What only purlis shows opens it. A prompt the terminal has already does not, nor a stop. */
-const opensLine = (ask: Ask) => ask.kind !== "stopped" && (!ask.inTerminal || switches.allow === "with");
+/** What only purlis shows opens it. A prompt the terminal has already does not while it is in view,
+ *  nor does a stop. */
+const opensLine = (ask: Ask, back: boolean) => ask.kind !== "stopped" && (!ask.inTerminal || back || switches.allow === "with");
+/** The rows the cursor and the words being typed are on, on the screen. */
+function typedRows(id: string, body: HTMLElement) {
+  const term = terms.get(id);
+  const grid = body.querySelector(".xterm-screen")?.getBoundingClientRect();
+  if (!term || !grid) return undefined;
+  const now = term.buffer.active;
+  const high = grid.height / term.rows;
+  if (now.viewportY < now.baseY) return undefined;
+  let first = now.cursorY;
+  while (first > 0 && now.getLine(now.baseY + first)?.isWrapped) first -= 1;
+  return { top: grid.top + first * high, bottom: grid.top + (now.cursorY + 1) * high, grid, high };
+}
 
 export function Pane({ id, program }: { id: string; program: Program }) {
   const s = useAll();
@@ -40,102 +45,162 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const chat = s.chats[id];
   const front = frontOf(s) === id;
   const body = useRef<HTMLDivElement>(null);
-  const [places, setPlaces] = useState<Record<string, Place>>({});
-  const [open, setOpen] = useState<{ ask: string; from: DOMRect } | null>(null);
-  const mine = all.asks.filter((one) => one.chat === id);
-  useLayoutEffect(() => {
-    const fresh = mine.filter((one) => places[one.id] === undefined);
-    if (fresh.length > 0) setPlaces({ ...places, ...Object.fromEntries(fresh.map((one) => [one.id, opensLine(one) ? placeFor(id, body.current!) : "bell"])) });
-  });
+  const line = useRef<HTMLDivElement>(null);
+  const [spot, setSpot] = useState<Spot>("high");
+  const [low, setLow] = useState(false);
+  const [back, setBack] = useState(false);
+  const [open, setOpen] = useState<DOMRect | null>(null);
+  const moves = useRef<number[]>([]);
   const mode = switches.line;
-  const first = mine.find((one) => places[one.id] !== undefined && opensLine(one) && !all.folded.includes(one.id) && places[one.id] !== "bell") ?? mine[0];
-  const place: Place | undefined = first && (all.folded.includes(first.id) || !opensLine(first) ? "bell" : places[first.id]);
-  const asked = open && mine.find((one) => one.id === open.ask);
-  const show = (ask: Ask, on: Element) => setOpen(open ? null : { ask: ask.id, from: on.getBoundingClientRect() });
+  // By time left. What stands in sight in Asks is not said here again.
+  const mine = inOrder(all.asks.filter((one) => one.chat === id));
+  const told = mine.filter((one) => !all.inSight.includes(one.id));
+  const first = told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
+  const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
+  const lined = first !== undefined && opensLine(first, back) && !all.folded.includes(first.id);
+  const shown = lined || (first === undefined && over !== undefined && !(s.right.top === "asks" || s.right.low === "asks"));
+  const place = low ? "head" : spot;
+  const which = first?.id ?? over?.ask.id;
+
+  // ---- Where it stands
+  const covers = useCallback((at: Spot) => {
+    const typed = body.current && typedRows(id, body.current);
+    if (!typed || at === "bell") return false;
+    const high = (line.current?.offsetHeight ?? 32) + 4;
+    const pane = body.current!.parentElement!.getBoundingClientRect();
+    const top = at === "high" ? pane.top + 37 : pane.bottom - (pane.width < 460 ? 26 : 2) - high;
+    return typed.top < top + high && typed.bottom > top;
+  }, [id]);
+  /** The end the switch asks for, unless the cursor is there. Read back or selecting: the bell. */
+  useLayoutEffect(() => {
+    if (which === undefined) return;
+    const term = terms.get(id);
+    if (!term) return;
+    const now = term.buffer.active;
+    const at = body.current!.getBoundingClientRect();
+    const over_ = pointer.x >= at.left && pointer.x <= at.right && pointer.y >= at.top && pointer.y < at.top + 70;
+    const want: Spot = switches.stands === "foot" ? "low" : "high";
+    const other: Spot = want === "high" ? "low" : "high";
+    moves.current = [];
+    setSpot(term.hasSelection() || (now.viewportY < now.baseY && !first?.inTerminal) || (over_ && want === "high") ? "bell" : !covers(want) ? want : !covers(other) ? other : "bell");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [which === undefined, id, switches.stands, covers]);
+  // The terminal goes on after it was placed: once the cursor comes under it, it gives way.
+  useEffect(() => {
+    const term = terms.get(id);
+    const box = body.current;
+    if (!term || !box) return undefined;
+    const look = () => {
+      setLow(term.rows < 10);
+      setBack(term.buffer.active.viewportY < term.buffer.active.baseY);
+      setSpot((now) => {
+        if (!line.current || !covers(now)) return now;
+        const other: Spot = now === "high" ? "low" : "high";
+        moves.current = [...moves.current.filter((at) => Date.now() - at < 10_000), Date.now()];
+        return moves.current.length > 2 || covers(other) ? "bell" : other;
+      });
+    };
+    look();
+    const all_ = [term.onCursorMove(look), term.onRender(look), term.onScroll(look), term.onResize(look)];
+    return () => all_.forEach((one) => one.dispose());
+  }, [id, program, covers]);
+
+  const show = (on: Element) => { hold(); setOpen(open ? null : on.getBoundingClientRect()); };
   // All of this pane's: × would otherwise bring the next one under the pointer.
-  const fold = () => put({ folded: [...all.folded, ...mine.map((one) => one.id)] });
-  const shell = program === "shell";
+  const fold = () => { if (tooSoon()) return; hold(); if (!first && over) dismiss(over.ask.id); else put({ folded: [...all.folded, ...mine.map((one) => one.id)] }); };
+  const shut = useCallback(() => { setOpen(null); if (document.activeElement === document.body || document.activeElement?.closest(".n-over")) goBack(); }, []);
+  const card = open !== null && all.shows === null;
+  const work = first && all.works[first.id];
+  const trouble = first && all.troubles[first.id];
   const result = front ? s.result : null;
-  const shut = () => { setOpen(null); requestAnimationFrame(() => (body.current?.parentElement?.querySelector<HTMLElement>("[data-opens]") ?? body.current?.querySelector<HTMLElement>("textarea"))?.focus()); };
+  const come = (on: EventTarget) => { if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
+  const head = mode === "float" && place === "head" && lined;
   return (
-    <section className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} onPointerDownCapture={(event) => { if (!(event.target as Element).closest(".n-over")) focusPane(id); }} onFocusCapture={() => focusPane(id)}>
-      <header className="w-pane-head" data-tips="below">
+    <section className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
+      <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
         <Mark who={chat.who} state={chat.state} theme={theme} />
-        <span className="w-pane-words"><span className="w-pane-name">{chat.name}</span></span>
-        <span className="w-space" />
-        {mode === "float" && first && place === "head" && <Button size="sm" data-opens="" className="n-head-answer" icon={<Hand aria-hidden="true" />} onPress={(event) => show(first, event.target)}>{mine.length > 1 ? `Answer, ${mine.length}` : "Answer"}</Button>}
-        {mode !== "today" && first && (place === "bell" || mode === "none") && (
-          <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${mine.length > 1 ? `, and ${mine.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Bell aria-hidden="true" />} onPress={(event) => show(first, event.target)} /></span>
+        {head ? (
+          <span className="n-asked-head" role="group" aria-label={`Asked in ${chat.name}`}>
+            <LineSays ask={first!} work={work} trouble={trouble} />
+            <Count ask={first!} work={work} more={told.length - 1} />
+            <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>Answer</Button>
+          </span>
+        ) : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span></span>}
+        {!head && <span className="w-space" />}
+        {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
+          <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Bell aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
         )}
-        <span className="w-pane-buttons" role="group" aria-label={`Actions for ${chat.name}`}>
-          {chat.state === "working" && <Icon aria-label="Stop" tooltip="This chat only" icon={<StopShape />} onPress={() => stopChat(id)} />}
-          <Icon aria-label="Split to the right" icon={<Columns2 aria-hidden="true" />} onPress={() => split(id, "row")} />
-          <Icon aria-label="Close the pane" icon={<X aria-hidden="true" />} onPress={() => closePane(id)} />
-        </span>
+        {tabOf(s) && <PaneButtons id={id} always={front} />}
       </header>
-      {mode === "today" && first && <TodayStrip ask={first} />}
+      {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
       <div ref={body} className="n-term-box"><Term id={id} name={chat.name} program={program} theme={theme} front={front} /></div>
-      {mode === "float" && first && (place === "high" || place === "low") && (
+      {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
+      {mode === "float" && shown && (place === "high" || place === "low") && !card && (
         <div
-          className="n-line" data-at={place} data-shell={shell || undefined} data-under={open ? "" : undefined} role="group" aria-label="Asked in this chat"
-          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); fold(); body.current?.querySelector<HTMLElement>("textarea")?.focus(); } }}
+          ref={line} className="n-line" data-at={place} data-over={!first || undefined} role="group" aria-label="Asked in this chat"
+          onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); hold(); if (first) put({ folded: [...q().folded, ...mine.map((one) => one.id)] }); else if (over) dismiss(over.ask.id); goBack(); } }}
         >
-          <Shape state="needs" alone />
-          <span className="n-line-says">{first.short}</span>
-          {mine.length > 1 && <span className="n-line-more" aria-label={`${mine.length - 1} more`}><span>{mine.length - 1} more</span><span>+{mine.length - 1}</span></span>}
-          {first.until !== undefined && <Left until={first.until} says="" />}
-          <Button size="sm" data-opens="" onPress={(event) => show(first, event.target.closest(".n-line")!)}>Answer</Button>
-          <Icon size="sm" aria-label="Fold this ask away" icon={<X aria-hidden="true" />} onPress={() => fold()} />
+          {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: {over!.ask.short}</span></span>}
+          <span className="n-line-acts">
+            {first && <Count ask={first} work={work} more={told.length - 1} />}
+            {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target.closest(".n-line")!)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
+            <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
+          </span>
         </div>
       )}
-      {asked && open && (
-        <Over from={open.from} close={shut}>
-          {mine.map((one) => <AskCard key={one.id} ask={one} answered={(says, ask) => { drop(ask.id); say(says); if (mine.length < 2) shut(); else setOpen({ ...open, ask: mine.find((two) => two.id !== ask.id)!.id }); }} close={one.id === asked.id ? shut : undefined} />)}
+      {card && (
+        <Over from={open} close={shut}>
+          <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={shut} />
         </Over>
       )}
-      {!shell && (
-        <footer className="w-foot">
-          {chat.open && <span className="w-open"><ShieldOff aria-hidden="true" />No sandbox</span>}
-          {result && <Result />}
-        </footer>
-      )}
-      {shell && result && <div className="n-shell-result" data-high={(terms.get(id)?.buffer.active.cursorY ?? 0) >= (terms.get(id)?.rows ?? 99) - 2 || undefined}><Result /></div>}
+      <footer className="w-foot">
+        {chat.open && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
+        {result && <Result />}
+      </footer>
     </section>
   );
 }
+/** What it asks, whole. At work, or refused, it says that. */
+function LineSays({ ask, work, trouble }: { ask: Ask; work?: Work; trouble?: string }) {
+  const phase = usePhase(work?.since);
+  return (
+    <span className="n-line-what">
+      {phase === "marked" ? <Busy /> : <Shape state={trouble ? "failed" : "needs"} alone />}
+      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : ask.short}</span>
+    </span>
+  );
+}
+/** How many more wait here, and the time left. */
+const Count = ({ ask, work, more }: { ask: Ask; work?: Work; more: number }) => <>{more > 0 && <span className="n-line-more" aria-label={`${more} more`}>+{more}</span>}{ask.until !== undefined && !work && <Left until={ask.until} />}</>;
 /** Eight seconds; it waits while the pointer or the keyboard is on it. Undo is never cut. */
 function Result() {
   const { result } = useAll();
   if (!result) return null;
-  const wait = () => set({ result: { ...result, at: -1 } });
+  const stay = () => set({ result: { ...result, at: -1 } });
   const go = () => say(result.says, result.undo);
   return (
-    <span className="w-result" role="status" onPointerEnter={wait} onPointerLeave={go} onFocus={wait} onBlur={go}>
+    <span className="w-result" role="status" onPointerEnter={stay} onPointerLeave={go} onFocus={stay} onBlur={go}>
       <span>{result.says}</span>
-      {result.undo && <Button size="sm" onPress={() => set({ ...result.undo, result: null })}>Undo</Button>}
+      {result.undo && <Button size="sm" onPress={() => { set({ ...result.undo, result: null }); toTerminal(); }}>Undo</Button>}
     </span>
   );
 }
 
-/** The whole ask, from the line or from a pane too small for one: it may reach past the pane. */
+/** The whole ask, from the line or from a pane too small for one: it may reach past the pane. It is
+ *  placed once. What comes later comes at its end, and its beginning stays where it is. */
 export function Over({ from, close, children }: { from: DOMRect; close: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current!;
-    const place = () => {
-      const { offsetWidth: w, offsetHeight: h } = el;
-      const end = document.querySelector(".w-window")!.getBoundingClientRect().bottom - 8;
-      const below = from.bottom + 4 + h <= end;
-      el.style.insetInlineStart = `${Math.max(8, Math.min(innerWidth - w - 8, from.right - w))}px`;
-      // On the line's own place, so the answer comes where the press was; pushed up at the foot.
-      el.style.insetBlockStart = `${Math.max(8, below ? from.top : end - h)}px`;
-    };
-    place();
-    const seen = new ResizeObserver(place);
-    seen.observe(el);
+    const end = document.querySelector(".w-window")!.getBoundingClientRect().bottom - 8;
+    const { offsetWidth: w, offsetHeight: h } = el;
+    // On the line's own place, so the answer comes where the press was; pushed up at the foot.
+    const top = Math.max(8, from.top + h <= end ? from.top : end - h);
+    el.style.insetInlineStart = `${Math.max(8, Math.min(innerWidth - w - 8, from.right - w))}px`;
+    el.style.insetBlockStart = `${top}px`;
+    el.style.maxBlockSize = `${end - top}px`;
     // Pressed, so the keyboard may go in: to the first answer that is no Allow.
-    el.querySelector<HTMLElement>("[data-no], [data-choices] button, .w-answers button")?.focus();
-    return () => seen.disconnect();
+    keyTo(() => firstOf(el.querySelector(".n-ask, .n-row")));
   }, [from]);
   useEffect(() => {
     const out = (event: PointerEvent) => { if (!(event.target as Element).closest(".n-over, [role='menu'], [data-opens]")) close(); };
