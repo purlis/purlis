@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798586446629,
+  "lastUpdate": 1798586971955,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92778,6 +92778,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3100965,
             "unit": "ms",
             "extra": "median of 5 runs: 100.691, 100.949, 101.310, 101.613, 102.785 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "01545b19c14b56d3844245ec8a08e600905371d0",
+          "message": "A kept report says which chat it is of, and its reader is judged by that (#10619) (#10993)\n\n* WIP: masks a window gives its project's home (#10619)\n\nNot built yet on this runner: the tests were written against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP for part 2b, to be taken out before 2a's pull request: a window's view of its home's asks (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a home relies on its window's masks while they are all it needs (#10619)\n\nPart 1's diff (#10825) is laid in here until main has it. The rule itself\n(decider/word.rs) is still a stub, so its tests are to be seen failing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a host test for an ask masked with no window, and the ADR names #10607 (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: 2b's view of the home's asks leaves this branch until 2b (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks while they are all it needs (#10619)\n\nThe rule itself, its tests seen failing against a stub first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An Allow refused as the home's trust ran out shows every client the mask (#10619)\n\nIts test was seen failing with the rule in and this left out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The part of what a window masks is a recorded frame of the session protocol (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home relies on its window's masks in one telling, for one project (#10619)\n\nThe masks go before the facts and the word that they are all, which go\ntogether. A window's word is taken from a link that holds the project,\nstands while it is the only one, and ends as more of the masks comes.\nWhat ends the trust for good ends it for that project alone. A window\nsays of no chat it cannot be sure of that its home knows it, and to a\nhost that takes no masks it says so of none. The protocol is 1.131.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A line's trust runs from its hand-over, and what is lost stays so for the host's life (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat that only waits as its window goes was handed nothing (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What one home alone kept is known to nobody once that home has gone (#10619)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone reads a chat only where this computer masks all it may show\n\nOf any other chat it says to open it on the computer. Such a chat's line and\nasks are a mask there. ADR 0138 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A phone keeps its sentence, and a refused read of an output gives nothing\n\nThe chat that asks is told of a task's words only once it may read them. The\nnew tests build.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The chats a phone does not read are kept in a file of their own\n\nOn every platform, and written before anything is given that rests on it.\nA phone is shown a mask for the name and the branch of such a chat too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test that closes a chat says that it closes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A marked task's name is a mask in the chat that started it, and the marks' file follows no link\n\nThe two docs say it in the tiers' own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A kept report says which chat it is of, and its reader is judged by that\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A report whose chat is not known yet waits for that, and a file purlis did not write says so\n\nA chat whose start the app did not answer in time asks for its place's reports again at its next turn, and is answered while it is still starting. A report the project's home handed over is judged once that home has answered the window.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat is answered of the reports of the place the app recorded for it\n\nWhere its hook takes it to be at another place, the reports kept there wait and the chat is told so as it starts. A dispatch's record with no id of the chat that asked counts only where the open task says itself who asked.\n\nPart of #10619.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a chat had of the home is judged before the wait for the home ends\n\nThe chats that had a report from their home are judged once that home has\nanswered, and the wait ends after it. An answer of a home from before ends\nnothing and judges nothing.\n\nA chat's start is kept by the clock too, so what was left after it is told\nfrom what waited before it when the computer slept or its clock was set back.\n\nOnly the refusal that says a chat is at another place has it told so. What\npurlis says of a chat keeps that chat's id wherever it is kept, as the plane\nformat says. A prompt's hook asks once whether anyone is at the chat.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of which chat began here keeps its start as the app does\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T21:29:20Z",
+          "tree_id": "12d6b0504e5228077afa490bc85172bae6051d1a",
+          "url": "https://github.com/purlis/purlis/commit/01545b19c14b56d3844245ec8a08e600905371d0"
+        },
+        "date": 1798586949047,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5695945,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.568, 0.570, 0.576, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.346495499999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.139, 16.280, 16.346, 16.484, 16.600 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.436339,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.615, 101.209, 101.436, 101.897, 102.518 ms"
           }
         ]
       }
