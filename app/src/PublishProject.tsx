@@ -116,7 +116,7 @@ export function PublishProject({
         published
           ? { children: "Done" }
           : // While it publishes, its stages carry their own Cancel, which takes everything back.
-            { children: "Close", isDisabled: publishing }
+            { children: "Close", unavailable: publishing }
       }
       main={
         published

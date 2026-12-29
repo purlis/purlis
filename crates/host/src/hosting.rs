@@ -1302,6 +1302,9 @@ struct Hosted {
     number: u32,
     run: Option<String>,
     running: Arc<dyn Running>,
+    /// Held while bytes are typed into it, so its channel is told of them in the order its program
+    /// reads them, whichever link each came over (#10601).
+    typing: Arc<Mutex<()>>,
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
@@ -2829,6 +2832,46 @@ impl Hosting {
             .ok_or_else(|| no_such_program(program))
     }
 
+    /// Types `bytes` into `program`, whose they are as the client said. A chat's channel is told
+    /// first, and told again where they did not reach it (#10601), unless they are the terminal's own
+    /// report, which changes nothing of what the chat's prompt holds.
+    fn write(
+        &self,
+        program: &str,
+        bytes: &[u8],
+        whose: Option<session::Whose>,
+    ) -> Result<(), Refusal> {
+        let (running, typing, follows) = {
+            let state = self.state();
+            let hosted = state
+                .programs
+                .get(program)
+                .ok_or_else(|| no_such_program(program))?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(&hosted.at)?.channel.clone())
+                .flatten();
+            (
+                Arc::clone(&hosted.running),
+                Arc::clone(&hosted.typing),
+                channel.map(|channel| (channel, hosted.number)),
+            )
+        };
+        let _typing = typing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((channel, number)) = &follows {
+            channel.typed(*number, whose, bytes);
+        }
+        running.write(bytes).map_err(|why| {
+            if let Some((channel, number)) = &follows
+                && whose != Some(session::Whose::Terminal)
+            {
+                channel.not_typed(*number);
+            }
+            not_started(why)
+        })
+    }
+
     /// The programs it holds, as `version` lists them: a browser only from 1.6 on, so a client
     /// one version behind never takes one for a chat.
     fn list(&self, version: Version) -> Vec<Chat> {
@@ -2972,8 +3015,12 @@ impl Hosting {
         let Some(held) = state.projects.get_mut(&at) else {
             return Err(no_such_project(&at.project));
         };
-        *held.links.entry(link).or_default() += 1;
         let channel = held.channel.clone();
+        // Before the link is among those a line is handed to.
+        if let Some(channel) = channel.as_ref().filter(|_| !held.links.contains_key(&link)) {
+            channel.link_takes(link);
+        }
+        *held.links.entry(link).or_default() += 1;
         state.unheld_since.remove(&at);
         if peer.scope() == Scope::LocalUi {
             note_a_window(&mut state, link);
@@ -2984,11 +3031,6 @@ impl Hosting {
         // to it now, not at some chat's next line (#10009).
         if let Some(channel) = channel {
             channel.window_holds(link);
-            // The link may have ended meanwhile, its let go told before this: told again, so the
-            // last word on it is that it holds nothing.
-            if peer.has_ended() {
-                channel.link_let_go(link);
-            }
         }
         Ok(Answer::Done)
     }
@@ -3007,6 +3049,9 @@ impl Hosting {
             Some(holds) if *holds > 1 => *holds -= 1,
             Some(_) => {
                 held.links.remove(&link);
+                if let Some(channel) = &held.channel {
+                    channel.link_leaves(link);
+                }
             }
             None => return Err(no_such_project(project)),
         }
@@ -3071,6 +3116,9 @@ impl Hosting {
                 .into_iter()
                 .map(|(at, mut held)| {
                     if held.links.remove(&link).is_some() {
+                        if let Some(channel) = &held.channel {
+                            channel.link_leaves(link);
+                        }
                         let last = held.links.is_empty();
                         let_go.extend(held.channel.clone().map(|channel| (channel, last)));
                     }
@@ -3528,6 +3576,7 @@ impl Hosting {
                     number,
                     run: start.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process,
                     cwd: start
@@ -3849,6 +3898,7 @@ impl Hosting {
                 number: 0,
                 run: start.run.clone(),
                 running: Arc::clone(&running),
+                typing: Arc::default(),
                 size: Size { columns, rows },
                 process,
                 // A browser writes no project's files: its project's saver does not wait for it.
@@ -5845,8 +5895,8 @@ impl session::Host for Hosting {
                 peer.views().close(ViewId(view));
                 Ok(Answer::Done)
             }
-            Command::Write { chat, bytes } => {
-                self.running(&chat)?.write(&bytes).map_err(not_started)?;
+            Command::Write { chat, bytes, whose } => {
+                self.write(&chat, &bytes, whose)?;
                 Ok(Answer::Done)
             }
             Command::Resize { chat, cols, rows } => self.resize(
@@ -5900,15 +5950,25 @@ impl session::Host for Hosting {
                 }
                 Ok(Answer::Done)
             }
-            Command::TellHome { project, facts } => match self.held_channel(&project, peer)? {
-                Some(channel) => channel
-                    .home_told(link_of(peer), facts)
-                    .map(Answer::HomeHolds)
-                    .map_err(|why| Refusal {
+            Command::TellHome {
+                project,
+                facts,
+                masks,
+            } => match self.held_channel(&project, peer)? {
+                Some(channel) => {
+                    let link = link_of(peer);
+                    let told = channel.home_told(link, facts).and_then(|holds| {
+                        if let Some(masks) = &masks {
+                            channel.home_takes_masks(link, masks.as_str())?;
+                        }
+                        Ok(Answer::HomeHolds(holds))
+                    });
+                    told.map_err(|why| Refusal {
                         code: session::NOT_ALLOWED.into(),
                         why,
                         data: None,
-                    }),
+                    })
+                }
                 None => Ok(Answer::HomeHolds(serde_json::Value::Null)),
             },
             Command::OpenAtHome { path, approving } => self.open_at_home(path, approving).await,

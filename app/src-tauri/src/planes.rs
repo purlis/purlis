@@ -33,6 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
+use purlis_session_protocol::session::Whose;
 
 use crate::chats::Chats;
 use crate::hooks::{self, Hooks, Moved};
@@ -1606,7 +1607,7 @@ impl Held {
         let mut typing = crate::smartclose::typed_by_the_operator(bytes)
             .then(|| Typing::sets_off(&self.closing, session));
         self.operator_typing(session, bytes);
-        let typed = self.typed_in_turn(session, bytes, false);
+        let typed = self.typed_in_turn(session, bytes, whose_keys(bytes));
         if typed.is_ok()
             && let Some(typing) = &mut typing
         {
@@ -1641,6 +1642,7 @@ impl Held {
         // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633), and one
         // that is not taken changes nothing of what the prompt is known to hold (#10601).
         let answering = !crate::smartclose::typed_by_the_operator(&bytes);
+        let whose = whose_keys(&bytes);
         let mut typing = (!answering).then(|| Typing::sets_off(&self.closing, session));
         self.operator_typing(session, &bytes);
         let entered = asked.map(|asked| asked.elapsed());
@@ -1686,7 +1688,7 @@ impl Held {
             }
             held.linked(session).and_then(|()| {
                 let sent = now();
-                let written = held.chats.sessions().input(session, &bytes);
+                let written = held.chats.sessions().input_of(session, whose, &bytes);
                 if let Some(sent) = sent {
                     key.record("host_ms", crate::mainwatch::millis(sent.elapsed()));
                 }
@@ -1760,27 +1762,38 @@ impl Held {
     /// than [`crate::inputlanes::A_TURN_WAITS_AT_MOST`], as most of it is asked on the window's
     /// thread: past it, nothing is typed and the answer is a refusal.
     pub fn type_in_turn(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
-        self.typed_in_turn(session, bytes, true)
+        self.typed_in_turn(session, bytes, Whose::Purlis)
+    }
+
+    /// [`Self::type_in_turn`], for text the person is to send (#10601): marked as put in the prompt
+    /// ([`crate::smartclose::Closing::put_in_prompt`]), here and in the session host.
+    pub fn put_in_prompt_in_turn(&self, session: u32, text: &[u8]) -> Result<(), String> {
+        self.closing.put_in_prompt(session);
+        self.typed_in_turn(session, text, Whose::PurlisPutThere)
     }
 
     /// [`Self::type_in_turn`], where chat `session`'s prompt is known to be empty as the turn comes
     /// ([`crate::smartclose::Closing::prompt_is_empty`]). Where it is not, nothing is typed.
     pub fn type_at_an_empty_prompt(&self, session: u32, bytes: &[u8]) -> Result<(), NotTyped> {
-        let mut not_empty = None;
-        let typed = self.typed_in_turn_if(session, bytes, true, || {
-            not_empty = self.closing.prompt_is_empty(session).err();
-            not_empty.is_none()
+        let mut asked = None;
+        let typed = self.typed_in_turn_if(session, bytes, Whose::Purlis, || {
+            let empty = self.closing.prompt_is_empty(session);
+            asked = Some(empty);
+            empty.is_ok()
         });
-        match not_empty {
-            Some(why) => Err(NotTyped::NotEmpty(why)),
-            None => typed.map_err(NotTyped::Refused),
+        match asked {
+            // The turn never came, so nothing was typed for certain. Any other refusal may be a lost
+            // answer to a line that was.
+            None => Err(NotTyped::NotEmpty(crate::smartclose::NotEmpty::NotAsked)),
+            Some(Err(why)) => Err(NotTyped::NotEmpty(why)),
+            Some(Ok(())) => typed.map_err(NotTyped::Refused),
         }
     }
 
-    /// [`Self::type_in_turn`], where `by_purlis` says the bytes are purlis's own and not the
-    /// person's: a line of purlis's begins a turn that takes no line of theirs.
-    fn typed_in_turn(&self, session: u32, bytes: &[u8], by_purlis: bool) -> Result<(), String> {
-        self.typed_in_turn_if(session, bytes, by_purlis, || true)
+    /// [`Self::type_in_turn`], where `whose` says whose the bytes are: a line that is not the
+    /// person's begins a turn that takes no line of theirs.
+    fn typed_in_turn(&self, session: u32, bytes: &[u8], whose: Whose) -> Result<(), String> {
+        self.typed_in_turn_if(session, bytes, whose, || true)
     }
 
     /// [`Self::typed_in_turn`], where `may` answers yes, asked as the turn comes.
@@ -1788,7 +1801,7 @@ impl Held {
         &self,
         session: u32,
         bytes: &[u8],
-        by_purlis: bool,
+        whose: Whose,
         may: impl FnOnce() -> bool,
     ) -> Result<(), String> {
         let started = std::time::Instant::now();
@@ -1806,12 +1819,20 @@ impl Held {
                     if submits_a_line(bytes) {
                         // On the gate's clock, which arms for the line's bound (#8235).
                         self.lines_typed.typed(session, self.gate.now());
-                        if by_purlis {
+                        if !matches!(whose, Whose::Person | Whose::Terminal) {
                             self.closing.purlis_sent(session, sent);
                         }
+                    } else if whose == Whose::Purlis && bytes == purlis_core::dispatched::INTERRUPT
+                    {
+                        self.closing.interrupted(session);
                     }
-                    let typed = self.chats.sessions().input(session, bytes);
+                    let typed = self.chats.sessions().input_of(session, whose, bytes);
                     host = Some(sent.elapsed());
+                    // Some of it may have reached the prompt. A terminal's own report puts
+                    // nothing there.
+                    if typed.is_err() && whose != Whose::Terminal {
+                        self.closing.no_longer_known(session);
+                    }
                     typed
                 });
         typed_slowly(session, started.elapsed(), host);
@@ -2998,7 +3019,10 @@ impl Held {
                     let bytes = self.hibernated.heard_from(woken)?;
                     self.closing
                         .handed_what_was_typed(woken, &bytes, std::time::Instant::now());
-                    let typed = self.chats.sessions().input(woken, &bytes);
+                    let typed =
+                        self.chats
+                            .sessions()
+                            .input_of(woken, Whose::PersonAsItWoke, &bytes);
                     typed.err().map(|why| (bytes, why))
                 });
         let (bytes, why) = match typed {
@@ -6068,6 +6092,32 @@ impl Planes {
                         .map(|one| purlis_core::secrets::mcpstart::masked(one))
                         .collect();
                     held.tasks().ledger().said_again(chat, said);
+                }
+            })
+        });
+        // What the chat's prompt is known to hold is told of a prompt no hook was heard to say as it
+        // was sent, and of the tools that say whose turn runs (#10601). Weak for the handoff's
+        // reason.
+        held.hooks.when_prompt_unheard({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |unheard| {
+                let Some(held) = held.upgrade() else {
+                    return;
+                };
+                match unheard {
+                    crate::hooks::PromptUnheard::MadeUp { chat } => {
+                        held.closing.next_prompt_is_made_up(chat);
+                    }
+                    crate::hooks::PromptUnheard::ToolBegan { chat } => {
+                        held.closing.own_tool_began(chat, std::time::Instant::now());
+                    }
+                    crate::hooks::PromptUnheard::Late(late) => {
+                        let its_own = held.hooks.board().spoken_by(late.chat, &late.speaker);
+                        if its_own {
+                            held.closing
+                                .prompt_heard_late(late.chat, std::time::Instant::now());
+                        }
+                    }
                 }
             })
         });
@@ -9336,6 +9386,15 @@ pub use tab_windows::TabWindow;
 
 /// A line typed into a chat's pane past this is said in the log, with where the time went.
 const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Whose `bytes` from a chat's pane are: the person's, or the terminal's own answers and the mouse.
+fn whose_keys(bytes: &[u8]) -> Whose {
+    if crate::smartclose::typed_by_the_operator(bytes) {
+        Whose::Person
+    } else {
+        Whose::Terminal
+    }
+}
 
 /// **What the person typed in a pane, on its way to the chat's program** (#10601). It was followed
 /// into the chat's prompt as it was typed, so where it does not get there, what the prompt holds is

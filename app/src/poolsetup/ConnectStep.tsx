@@ -63,7 +63,7 @@ import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
  */
 
 /** What the person may be doing on the page, beside what the core read. */
-type Pressing = "connecting" | "trusting" | "checking" | undefined;
+type Pressing = "connecting" | "trusting" | "checking" | "keeping" | undefined;
 
 /** How purlis reaches the machine (ADR 0123 §2). */
 export type Over = "ssh" | "tls";
@@ -902,20 +902,27 @@ export function ConnectStep({
   const [chosenOver, setOver] = useState<Over>();
   const over = chosenOver ?? overOf(step.machine);
   const pick = (route: string | null, identity: string | null = null) => {
-    return commands.poolSetupMachine(route, identity).then((answer) => {
-      if (answer.status === "error") setTrouble(answer.error);
-      else changed();
-    });
+    return commands
+      .poolSetupMachine(route, identity)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else changed();
+      })
+      .catch(notDone);
   };
   const pickContext = (name: string) => {
-    void commands.poolSetupDockerContext(name).then((answer) => {
-      if (answer.status === "error") setTrouble(answer.error);
-      else changed();
-    });
+    void commands
+      .poolSetupDockerContext(name)
+      .then((answer) => {
+        if (answer.status === "error") setTrouble(answer.error);
+        else changed();
+      })
+      .catch(notDone);
   };
   /** Keep the pool as it is (#6268): it stays on its route, and forgets its context's name. */
   const keepAsItIs = () => {
     if (shown.pool === null) return;
+    setPressing("keeping");
     setTrouble(undefined);
     return commands
       .poolSetupKeepPoolAsItIs(shown.pool)
@@ -923,7 +930,8 @@ export function ConnectStep({
         if (answer.status === "error") setTrouble(answer.error);
         else changed();
       })
-      .catch(notDone);
+      .catch(notDone)
+      .finally(() => setPressing(undefined));
   };
   const connect = () => {
     setPressing("connecting");
@@ -1064,7 +1072,8 @@ export function ConnectStep({
       .then((answer) => {
         if (answer.status === "error") setTrouble(answer.error);
         else onShown(answer.data);
-      });
+      })
+      .catch(notDone);
   };
   const madePool = shown.pool !== null;
   /** Who can sign in there (#6271): kept for the pool to be made, or a made pool's own mark. */
@@ -1077,10 +1086,12 @@ export function ConnectStep({
       made === null
         ? commands.poolSetupChooseOwned(owned, pin)
         : commands.setRemotePoolOwned(made, owned, pin)
-    ).then((kept) => {
-      if (kept.status === "error") setTrouble(kept.error);
-      else changed();
-    });
+    )
+      .then((kept) => {
+        if (kept.status === "error") setTrouble(kept.error);
+        else changed();
+      })
+      .catch(notDone);
   };
   // A made pool's machine is never forgotten: This isn't it reads it again as it stands.
   const notIt = () => (madePool ? checkAgain() : pick(null));
@@ -1262,11 +1273,17 @@ export function ConnectStep({
               <>
                 <Button
                   variant="primary"
+                  unavailable={pressing === "keeping"}
                   onPress={() => step.prefill && onConnectAgain?.(step.prefill)}
                 >
                   {step.next?.label ?? "Connect again"}
                 </Button>
-                <Button variant="secondary" onPress={keepAsItIs}>
+                <Button
+                  variant="secondary"
+                  pending={pressing === "keeping"}
+                  unavailable={pressing !== undefined}
+                  onPress={keepAsItIs}
+                >
                   {step.other?.label ?? "Keep the pool as it is"}
                 </Button>
               </>

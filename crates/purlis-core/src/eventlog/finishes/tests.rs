@@ -205,6 +205,29 @@ fn a_finished_turn_and_a_failed_run_are_each_a_finish() {
     assert_eq!(finishes_in(dir.path(), OTHER).unwrap().len(), 1);
 }
 
+/// Whether a chat is in a turn is its own prompts and ends (R-237): a sub-agent's stop ends no
+/// turn of its own, and a chat with neither says nothing.
+#[test]
+fn a_chat_is_in_a_turn_from_its_prompt_to_its_own_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = |chat: &str| turn_now(&crate::eventlog::read(dir.path()).unwrap(), chat);
+    Turns::in_dir(dir.path(), OTHER).prompt().stop();
+    assert_eq!(now(CHAT), TurnNow::NoFinish);
+
+    Turns::in_dir(dir.path(), CHAT)
+        .prompt()
+        .write(Some(RUN), "hook.stop", serde_json::json!({}));
+    assert_eq!(now(CHAT), TurnNow::Running);
+
+    Turns::in_dir(dir.path(), CHAT).stop();
+    let ended = finishes_in(dir.path(), CHAT).unwrap()[0].at_ms;
+    assert!(ended.is_some());
+    assert_eq!(now(CHAT), TurnNow::Ended(ended));
+
+    Turns::in_dir(dir.path(), CHAT).prompt();
+    assert_eq!(now(CHAT), TurnNow::Running, "a new turn after a finish");
+}
+
 /// Q263: only a sandbox ask's Allow resolves, and only a sandbox block; an Allow of another
 /// kind of ask resolves nothing, and a guard's block stands through any Allow.
 #[test]

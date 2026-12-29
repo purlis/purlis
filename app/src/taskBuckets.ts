@@ -12,7 +12,7 @@
  * | Count | A task whose state is | Drawn as |
  * |---|---|---|
  * | `working` | working, asking the chat that asked for it, on a harness that says nothing, or itself waiting on its own tasks | ring |
- * | `waiting` | needs you, idle, or a row that says nothing yet | pause |
+ * | `waiting` | needs you, waiting on its request, idle, or a row that says nothing yet | pause |
  * | `failed` | failed, blocked, ended without a report, or did not start | cross |
  * | `done` | done, cancelled, reported, or stopped or closed by the person | tick |
  *

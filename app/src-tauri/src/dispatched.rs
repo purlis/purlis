@@ -4844,6 +4844,11 @@ fn refused_by_its_prompt(not_empty: NotEmpty) -> String {
                     again in a moment"
                 .to_owned();
         }
+        NotEmpty::NotAsked => {
+            return "this chat is still taking what was sent to it before, so nothing was sent. \
+                    Send it again in a moment"
+                .to_owned();
+        }
     };
     let why = match left {
         InPrompt::Words => {
@@ -5211,7 +5216,18 @@ fn heard_now(held: &Held, report: &Report) {
         let now = std::time::Instant::now();
         match report.event {
             Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),
-            Event::Stop | Event::StopFailure => held.closing().own_turn_ended(report.chat, now),
+            Event::Stop | Event::StopFailure => {
+                if report.detail.work_is_out() {
+                    held.closing().work_is_out(report.chat);
+                }
+                if report.detail.went_on {
+                    held.closing().next_end_is_another(report.chat);
+                }
+                held.closing().own_turn_ended(report.chat, now);
+            }
+            Event::Notification if report.detail.idle => {
+                held.closing().sits_idle(report.chat, now);
+            }
             _ => {}
         }
     }

@@ -343,6 +343,36 @@ fn close_one(held: &Held, one: &Waiting, gone: &HashSet<&str>, ended: &[Ended]) 
     })
 }
 
+/// **How many waiting tasks would end were the chats of `closing` to end** (#10654), as [`look`]
+/// would end them: those below one of them, or below a waiting task that ends so, with no chat left
+/// that may wake them. What a close says before it is answered. Nothing is read where none waits.
+pub(crate) fn ending_with(held: &Held, closing: &[u32]) -> u32 {
+    let waiting: Vec<Waiting> = waiting_now(held)
+        .into_iter()
+        .filter_map(|one| read(held, one))
+        .collect();
+    if waiting.is_empty() {
+        return 0;
+    }
+    let ids: Vec<String> = closing
+        .iter()
+        .filter_map(|chat| held.chats().id_of(*chat))
+        .collect();
+    let mut gone: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let closed = gone.len();
+    loop {
+        let before = gone.len();
+        for one in &waiting {
+            if one.chain.iter().any(|up| gone.contains(up.id.as_str())) && ends(held, one, &gone) {
+                gone.insert(&one.id);
+            }
+        }
+        if gone.len() == before {
+            return u32::try_from(before - closed).unwrap_or(u32::MAX);
+        }
+    }
+}
+
 /// Whether `one` still waits on its request, by its id: a wake since it was read gave it another
 /// number, which it is known by from here.
 fn still_waits(held: &Held, one: &mut Waiting) -> bool {

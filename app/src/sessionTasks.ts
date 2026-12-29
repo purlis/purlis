@@ -111,6 +111,7 @@ export function tasksBelowOf(
           report: task.report,
           outcome: task.outcome,
           asking: task.asking,
+          request: task.request ?? null,
           harness: task.harness,
         });
         rows.push(...(finished.get(task.session) ?? []));
@@ -177,7 +178,12 @@ export function kindsOf(states: ChatStates, chats: readonly Read[]): Stood[] {
       task:
         chat.report === null
           ? null
-          : { report: chat.report, outcome: chat.outcome, asking: chat.asking },
+          : {
+              report: chat.report,
+              outcome: chat.outcome,
+              asking: chat.asking,
+              request: chat.request ?? null,
+            },
       harness: chat.harness,
       tasksAtWork: atWork,
       ownWork: ownWorkOf(states, chat.session),
@@ -201,6 +207,7 @@ export function readOfRow(row: ListedChat): Read {
     report: row.report,
     outcome: row.outcome,
     asking: row.asking,
+    request: row.request ?? null,
     harness: row.harness,
   };
 }

@@ -11,13 +11,15 @@
  * family draws from its wrapper's attributes. A screen gives a `Button` a place (`className`
  * for margin, width, order), never a look.
  *
- * `purlis/button-at-work` (error, #10789): a `Button` or an `IconButton` says it works by its
+ * `purlis/button-at-work` (error, #10789): a button says it works by its
  * `pending`, and one beside it by its `unavailable`; never `aria-busy` or `aria-disabled` by hand,
  * nor an `isDisabled` that names a busy flag, which drops the keyboard to the page (#9835). A
  * press reaches the core through helpers and parents no rule here can follow, so this holds how a
  * button says it works, and not that every one does: a handler that returns its promise does.
- * A dialog's or a review page's `main` and `alternative` are read too, where they are written as
- * an object: one built elsewhere and passed by name is not.
+ * A card button and a status item are read as a button is, and so are a dialog's or a review page's
+ * `main`, `alternative` and `cancel`, where they are written as an object or a function of the file
+ * gives them back. A component's own `disabled` is never handed on to `isDisabled`, since what it
+ * is given is in another file; and a one-word button gives no `pendingSays`.
  */
 
 import { attributeOf, classStrings } from "../familyLint.js";
@@ -64,21 +66,32 @@ const NO_ACT =
 
 const saysBusy = (word) => BUSY.test(word) && !NO_ACT.test(word);
 
-/** What `id` holds, where it is a `const` of the file: the nearest one, as the scope has it. */
-function constOf(context, id) {
+/** Where `id` is defined in the file: the nearest one, as the scope has it. */
+function definitionOf(context, id) {
   for (let scope = context.sourceCode.getScope(id); scope !== null; scope = scope.upper) {
     const found = scope.set.get(id.name)?.defs[0];
-    if (found === undefined) continue;
-    const isConst = found.type === "Variable" && found.parent.kind === "const";
-    return isConst && found.node.id.type === "Identifier" ? found.node.init : undefined;
+    if (found !== undefined) return found;
   }
   return undefined;
 }
 
+/** What `id` holds, where it is a `const` of the file. */
+function constOf(context, id) {
+  const found = definitionOf(context, id);
+  const isConst = found?.type === "Variable" && found.parent.kind === "const";
+  return isConst && found.node.id.type === "Identifier" ? found.node.init : undefined;
+}
+
+/** Whether `node` is a component's own `disabled` or `isDisabled`, handed on as it came. */
+const isHandedOn = (context, node) =>
+  node?.type === "Identifier" &&
+  /^(?:isD|d)isabled$/.test(node.name) &&
+  definitionOf(context, node)?.type === "Parameter";
+
 /**
  * The first busy flag `node`'s expression names, a member's name (`now.busy`) included, and one
  * folded into a `const` it names (`const ready = named && !making`), one level down. What a
- * function in it does, and what a call is given, is no part of what it is. `covered` is a name
+ * function in it does is no part of what it is; what a call is given is (`Boolean(saving)`). `covered` is a name
  * the answer shows its tooltip for, which keeps the focus.
  */
 function busyFlagIn(context, node, { covered } = {}) {
@@ -92,10 +105,11 @@ function busyFlagIn(context, node, { covered } = {}) {
     if (at.type === "Literal")
       return typeof at.value === "string" && saysBusy(at.value) ? at.value : undefined;
     // A hook's name says what it reads (`useSaving`), not that something is at work.
-    if (at.type === "CallExpression")
-      return /^use[A-Z]/.test(at.callee.name ?? "") ? undefined : read(at.callee, false);
+    if (at.type === "CallExpression" && /^use[A-Z]/.test(at.callee.name ?? "")) return undefined;
     // A flag has no members: `adding.length` and `editing.title` are of what is added or edited.
-    if (at.type === "MemberExpression") return read(at.property, false);
+    // One looked up in it is the flag of that one: `busy[id]`, `deleting.has(id)`.
+    if (at.type === "MemberExpression" && !at.computed && at.parent.callee !== at)
+      return read(at.property, false);
     for (const [key, value] of Object.entries(at)) {
       if (key === "parent") continue;
       for (const child of [value].flat()) {
@@ -108,13 +122,33 @@ function busyFlagIn(context, node, { covered } = {}) {
   return read(node, true);
 }
 
-/** The object literals an answer is given as: itself, or each branch of a condition. */
-function literals(node) {
-  if (node?.type === "JSXExpressionContainer") return literals(node.expression);
+/** What the function `node` gives back: its expression, or what each `return` of its own does. */
+function returnsOf(node) {
+  if (node.body.type !== "BlockStatement") return [node.body];
+  const found = [];
+  const walk = (at) => {
+    if (!at || typeof at.type !== "string" || /Function/.test(at.type)) return;
+    if (at.type === "ReturnStatement") found.push(at.argument);
+    for (const [key, value] of Object.entries(at))
+      if (key !== "parent") for (const child of [value].flat()) walk(child);
+  };
+  walk(node.body);
+  return found;
+}
+
+/** The object literals an answer is given as: itself, each branch of a condition, or what a
+ *  function of the file it is asked of gives back (`main={main()}`). */
+function literals(context, node) {
+  const each = (...nodes) => nodes.flatMap((one) => literals(context, one));
+  if (node?.type === "JSXExpressionContainer") return each(node.expression);
   if (node?.type === "ObjectExpression") return [node];
-  if (node?.type === "ConditionalExpression")
-    return [...literals(node.consequent), ...literals(node.alternate)];
-  if (node?.type === "LogicalExpression") return literals(node.right);
+  if (node?.type === "ConditionalExpression") return each(node.consequent, node.alternate);
+  if (node?.type === "LogicalExpression") return each(node.right);
+  if (node?.type === "CallExpression" && node.callee.type === "Identifier") {
+    const found = definitionOf(context, node.callee);
+    const made = found?.type === "FunctionName" ? found.node : constOf(context, node.callee);
+    return /Function/.test(made?.type ?? "") ? each(...returnsOf(made)) : [];
+  }
   return [];
 }
 
@@ -141,6 +175,19 @@ function alwaysTipped(tip) {
   return tip.type !== "Identifier" || /^[A-Z][A-Z\d_]*$/.test(tip.name);
 }
 
+/** The families that are pressed and take `unavailable`. */
+const PRESSED = /^(?:(?:Icon|Card)?Button|StatusItem)$/;
+
+/** A dialog's or a review page's answers. */
+const ANSWER = /^(?:main|alternative|cancel)$/;
+
+/** The one word an element says, where its words are written out and are one. */
+function oneWordOf(element) {
+  const said = element.children.filter((one) => one.type !== "JSXText" || one.value.trim() !== "");
+  const words = said.length === 1 ? (said[0].value ?? said[0].expression?.value) : undefined;
+  return typeof words === "string" && /^\S+$/.test(words.trim()) ? words.trim() : undefined;
+}
+
 const buttonAtWork = {
   meta: {
     type: "problem",
@@ -150,15 +197,19 @@ const buttonAtWork = {
         "`{{name}}` by hand: the button whose press is at work is `pending`, and one off beside it is `unavailable` (docs/ui-primitives.md).",
       disabled:
         "`isDisabled` by the busy flag `{{name}}` drops the keyboard's focus: the button whose press is at work is `pending`, and one off beside it is `unavailable` (docs/ui-primitives.md).",
+      handedOn:
+        "`{{name}}` handed on to `isDisabled` hides why it is off, and a busy flag given there drops the keyboard's focus: take `unavailable` and hand that on (docs/ui-primitives.md).",
+      oneWord:
+        "`pendingSays` keeps its room at rest, so “{{word}}” is drawn wider than its word: a one-word button gives none, and its mark turns over the word (docs/ui-primitives.md).",
       answer:
-        'This answer\'s `isDisabled` by the busy flag `{{name}}` drops the keyboard\'s focus, so a refusal finds it on the page: say `"aria-disabled"` and `"aria-busy"` while it works, and keep `isDisabled` for what the act lacks (#9835).',
+        'This answer\'s `isDisabled` by the busy flag `{{name}}` drops the keyboard\'s focus, so a refusal finds it on the page: say `"aria-disabled"` and `"aria-busy"` while it works (a `cancel`, `unavailable`), and keep `isDisabled` for what the act lacks (#9835).',
     },
     schema: [],
   },
   create(context) {
-    /** A dialog's or a review page's `main` or `alternative`, given as an object. */
+    /** A dialog's or a review page's answer, given as an object. */
     const answers = (value) => {
-      for (const answer of literals(value)) {
+      for (const answer of literals(context, value)) {
         const disabled = valueOf(answer, "isDisabled");
         const tip = valueOf(answer, "tooltip");
         if (disabled === undefined || alwaysTipped(tip)) continue;
@@ -169,19 +220,26 @@ const buttonAtWork = {
     };
     return {
       JSXAttribute(node) {
-        if (/^(?:main|alternative)$/.test(node.name.name)) answers(node.value);
+        if (ANSWER.test(node.name.name)) answers(node.value);
       },
       Property(node) {
-        if (/^(?:main|alternative)$/.test(node.key.name)) answers(node.value);
+        if (ANSWER.test(node.key.name)) answers(node.value);
       },
       JSXOpeningElement(node) {
-        if (node.name.type !== "JSXIdentifier" || !/^(?:Icon)?Button$/.test(node.name.name)) return;
+        if (node.name.type !== "JSXIdentifier" || !PRESSED.test(node.name.name)) return;
         for (const name of ["aria-busy", "aria-disabled"]) {
           const at = attributeOf(node, name);
           if (at) context.report({ node: at, messageId: "byHand", data: { name } });
         }
         const disabled = attributeOf(node, "isDisabled");
         const tip = attributeOf(node, "tooltip")?.value?.expression;
+        const given = disabled?.value?.expression;
+        if (isHandedOn(context, given))
+          context.report({ node: disabled, messageId: "handedOn", data: { name: given.name } });
+        const says = attributeOf(node, "pendingSays");
+        const word = says && oneWordOf(node.parent);
+        if (word !== undefined)
+          context.report({ node: says, messageId: "oneWord", data: { word } });
         const name = busyFlagIn(context, disabled?.value, { covered: tippedBy(tip) });
         if (name !== undefined)
           context.report({ node: disabled, messageId: "disabled", data: { name } });

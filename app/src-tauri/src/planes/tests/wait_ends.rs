@@ -473,6 +473,92 @@ fn ending_a_waiting_task_says_which_chat_can_still_merge_and_whether_any_can() {
     assert_eq!(facts(unrecorded), (None, Some(false)), "no record says so");
 }
 
+/// What chat `task`'s row is told of its wait.
+fn row_says(held: &Held, task: u32) -> Option<crate::HandedFromNote> {
+    let open = held.chats().open_now();
+    let open = open.iter().find(|open| open.session == task)?.clone();
+    let mut outcomes = crate::dispatches::Outcomes::of(held);
+    crate::with_task_standing(held, &mut outcomes, crate::drawn_of(held, open)).from
+}
+
+#[test]
+fn the_row_of_a_waiting_task_says_its_request_the_requests_repo_and_when_it_last_reported() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let working = a_working_task(&held, dir.path(), asker);
+    let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+    let waiting = |task| row_says(&held, task).expect("a task").waiting;
+
+    let id = its_record(&held, &me).id;
+    let before = waiting(task).expect("it waits");
+    assert_eq!(
+        (before.id, before.repo.as_deref(), before.reported),
+        (id.clone(), Some("app"), None)
+    );
+
+    crate::dispatches::reported_while_waiting(&held, task, Outcome::Done, "Built it.", None);
+    let at = its_record(&held, &me).earlier[0].at.clone();
+    let note = row_says(&held, task).expect("a task");
+    assert_eq!(note.request, Some(12));
+    assert_eq!(note.outcome, None);
+    let after = note.waiting.expect("it waits");
+    assert_eq!((after.id, after.reported), (id, Some(at)));
+    assert_eq!(waiting(working), None);
+}
+
+#[test]
+fn ending_a_waiting_task_says_which_request_it_waits_on() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let working = a_working_task(&held, dir.path(), asker);
+    let request = |task| {
+        crate::stopping::task_ending_of(&held, task)
+            .expect("a task")
+            .request
+    };
+
+    assert_eq!(request(task), Some(12));
+    assert_eq!(request(working), None);
+}
+
+/// Checked against the close itself, so the count and what a close ends cannot come apart.
+#[test]
+fn closing_a_chat_says_how_many_waiting_tasks_end_with_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let top = a_chat(&held, dir.path());
+    let asker = a_working_task(&held, dir.path(), top);
+    let first = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    // One below a waiting task ends with it.
+    let below = a_task_waiting_on(&host, &held, dir.path(), first, 21, |_| {});
+    let own = a_task_waiting_on(&host, &held, dir.path(), top, 15, |_| {});
+    let unrelated = a_chat(&held, dir.path());
+    let other = a_task_waiting_on(&host, &held, dir.path(), unrelated, 30, |_| {});
+    let says = |chat| {
+        let closing = crate::handoff::closing_chat_of(&held, chat);
+        (closing.waiting, closing.waiting_if_stopped)
+    };
+
+    assert_eq!(says(asker), (0, 0), "the chat above can still send a fix");
+    assert_eq!(says(top), (1, 3), "the working task keeps its own waiting");
+    assert_eq!(says(unrelated), (1, 1));
+
+    closes(&held, top);
+    assert!(!is_open(&held, own));
+    assert!(is_open(&held, first) && is_open(&held, below));
+    assert_eq!(says(asker), (2, 2));
+    closes(&held, asker);
+    assert!(!is_open(&held, first) && !is_open(&held, below));
+    assert!(is_open(&held, other));
+}
+
 /// The ways the person closes a task that waits on its request.
 const WAYS_TO_CLOSE: [fn(&Arc<Held>, u32); 3] = [
     |held, task| held.close_chat_by_the_person(task).expect("it closes"),
