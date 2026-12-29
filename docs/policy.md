@@ -58,7 +58,11 @@ merge through its own forge route (REST, GraphQL, the merge queue and GitLab's m
 head is the chat's, or its task's (next); under `enforce` it is still a held act the window asks you
 about. **Every merge carried this way has its line in the chat's enforcement log before it is
 sent**, under `off` too: the chat, the repo, the request's number and the commit (#10657). Where
-the line cannot be written, or the log is full, the merge waits for your press. Turning auto-merge
+the line cannot be written, or the log is full, the merge waits for your press. **What the forge
+answered is an update in your Inbox**, "Merged without your press": the forge merged it, queued it,
+refused it, or did not answer. It says which chat merged, who pushed the head and who vouched for
+it. The log has the same on a second line, which closes the first (#10662). Where purlis can't keep
+updates on this machine, the merge waits for your press. Turning auto-merge
 off and leaving the queue merge nothing: `log` writes a line of them, the chat and the repo, and
 `off` none. **A merge of a head that is not the chat's is held for your press** under `log` and `off`
 too, whether the forge deletes the head once merged or keeps it (#7848, #10651; ADR 0128, amended
@@ -138,7 +142,7 @@ unapproved, and then its chat's tab says so as it starts.
   Accept holds it), the families an administrator locks, and Accept for a loosening. Its
   **Would have blocked** count is every chat's enforcement log, and opens it: the newest lines,
   by rule, family, chat and the `host:port` a rule was about. A merge carried without you is
-  listed by its request, repo and commit and counted once, under `off` too. A line that is not as purlis
+  listed by its request, repo and commit, with what became of it, and counted once, under `off` too. A line that is not as purlis
   writes it (an unknown rule, a host that is no `host:port`, another chat's) is left out and
   counted apart. A forge route refusal (#7779) is a line of `guards.forge` too, whatever the
   family's mode: its rule names its kind and act (`forge.no-action`, `forge.no-action.<floor

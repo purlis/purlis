@@ -4,7 +4,7 @@
 use super::*;
 use crate::handback::Outcome;
 
-fn from(mode: Mode, report: Owed) -> HandedFrom {
+pub(super) fn from(mode: Mode, report: Owed) -> HandedFrom {
     HandedFrom {
         chat: 3,
         id: None,
@@ -21,20 +21,22 @@ fn from(mode: Mode, report: Owed) -> HandedFrom {
     }
 }
 
-const DONE: TaskReport = TaskReport {
+pub(super) const DONE: TaskReport = TaskReport {
     outcome: Outcome::Done,
     changed: None,
 };
 
-const NO_STOP: Stop = Stop {
+pub(super) const NO_STOP: Stop = Stop {
     stopping: false,
     asked_for_it: false,
+    cancelling: false,
 };
 
 /// The person is stopping it, and it is sending the one report that stop asked for.
-const ITS_LAST_TURN: Stop = Stop {
+pub(super) const ITS_LAST_TURN: Stop = Stop {
     stopping: true,
     asked_for_it: true,
+    cancelling: false,
 };
 
 fn said(mode: Mode, report: Owed, stop: Stop) -> Result<bool, String> {
@@ -127,7 +129,7 @@ fn a_report_that_does_not_say_how_the_work_ended_is_told_the_command_that_does()
 /// What a holder knows of a task the chat that asked has cancelled.
 fn cancelled() -> Known {
     Known {
-        outcome: Outcome::Cancelled,
+        cancelled: true,
         record: Some("workspaces/alpha/sessions/1.md".to_owned()),
         stepped_in: true,
         branch: Some(Branch {
@@ -524,4 +526,140 @@ fn a_report_comes_from_the_workspace_its_sender_works_in_else_the_asker_s() {
     assert_eq!(sent(None, None, Some(beta.clone())).from_workspace, beta);
     assert_eq!(sent(None, None, None).from_workspace, Place::PlaneRoot);
     assert_eq!(sent(None, None, Some(beta)).to_workspace, Place::PlaneRoot);
+}
+
+#[test]
+fn a_report_the_chat_that_asked_cancelled_for_is_no_stop_s_last_words() {
+    let cancel = Stop {
+        cancelling: true,
+        ..ITS_LAST_TURN
+    };
+
+    assert_eq!(said(Mode::Task, Owed::Due, cancel), Ok(false));
+    // A handoff sends a report only as its stop's.
+    assert!(said(Mode::Handoff, Owed::Nothing, cancel).is_err());
+}
+
+#[test]
+fn a_task_being_stopped_sends_what_it_owed_and_no_more() {
+    let not_asked_yet = Stop {
+        asked_for_it: false,
+        ..ITS_LAST_TURN
+    };
+
+    assert_eq!(said(Mode::Task, Owed::Due, not_asked_yet), Ok(false));
+    for owed in [Owed::Again, Owed::Waiting { request: 7 }] {
+        assert!(said(Mode::Task, owed, not_asked_yet).is_err(), "{owed:?}");
+    }
+    assert!(said(Mode::Handoff, Owed::Nothing, not_asked_yet).is_err());
+}
+
+#[test]
+fn a_task_may_still_report_while_it_owes_one_or_may_send_one_more() {
+    let waiting = Owed::Waiting { request: 7 };
+    let may = |stopping| {
+        [
+            Owed::Due,
+            Owed::Again,
+            waiting,
+            Owed::Sent,
+            Owed::Failed,
+            Owed::Nothing,
+        ]
+        .into_iter()
+        .filter(|owed| may_still_report(*owed, stopping))
+        .collect::<Vec<_>>()
+    };
+
+    assert_eq!(may(false), [Owed::Due, Owed::Again, waiting]);
+    assert_eq!(may(true), [Owed::Due]);
+}
+
+fn claims(outcome: Outcome) -> TaskReport {
+    TaskReport {
+        outcome,
+        changed: None,
+    }
+}
+
+#[test]
+fn a_task_nobody_cancelled_cannot_say_it_was_nor_that_purlis_wrote_its_report() {
+    let from = from(Mode::Task, Owed::Due);
+    let known = || Known {
+        cancelled: false,
+        ..cancelled()
+    };
+
+    assert_eq!(
+        task_part(&from, &claims(Outcome::Cancelled), known()),
+        Err(crate::dispatched::NOT_CANCELLED.to_owned())
+    );
+    assert_eq!(
+        task_part(&from, &claims(Outcome::LastMessage), known()),
+        Err(crate::dispatched::NOT_LAST_MESSAGE.to_owned())
+    );
+    let said = task_part(&from, &claims(Outcome::Blocked), known()).unwrap();
+    assert_eq!(said.outcome, Outcome::Blocked);
+}
+
+#[test]
+fn a_handoff_s_report_says_no_outcome_purlis_alone_says() {
+    let from = from(Mode::Handoff, Owed::Nothing);
+
+    assert_eq!(
+        taken(&from, Some(&claims(Outcome::LastMessage)), ITS_LAST_TURN),
+        Err(crate::dispatched::NOT_LAST_MESSAGE.to_owned())
+    );
+    assert!(taken(&from, Some(&claims(Outcome::Blocked)), ITS_LAST_TURN).is_ok());
+}
+
+#[test]
+fn a_task_purlis_reported_for_from_its_last_message_may_still_send_its_own() {
+    let made = dispatchrecord::Outcome::LastMessage;
+
+    let left = owes_after(Mode::Task, made, false);
+
+    assert_eq!(left, Owed::Again);
+    assert_eq!(said(Mode::Task, left, NO_STOP), Ok(false));
+    assert_eq!(owes_after(Mode::Task, made, true), Owed::Sent);
+}
+
+#[test]
+fn a_stop_s_word_travels_as_it_is_and_names_its_sender_as_purlis_s_own_line_can() {
+    let from = from(Mode::Handoff, Owed::Nothing);
+    let sender = Sender {
+        name: "reviewer `7`",
+        pool: None,
+        workspace: None,
+    };
+    let word = stopped(&from, known());
+
+    let report = written(
+        &from,
+        sender,
+        "steward 3",
+        String::new(),
+        None,
+        Some(word.clone()),
+    );
+
+    assert_eq!(report.stopped, Some(word));
+    assert_eq!(report.task, None);
+    assert_eq!(report.answered, None);
+    assert_eq!(
+        report.from,
+        crate::handback::in_purlis_s_line("reviewer `7`")
+    );
+}
+
+#[test]
+fn a_dispatch_still_at_work_is_settled_by_nobody_whatever_its_record_says_ended_it() {
+    let project = tempfile::tempdir().unwrap();
+    let record = Record {
+        ended_by: Some(EndedBy::Unreported),
+        ..a_task_at_work(project.path(), false)
+    };
+
+    assert!(record.running());
+    assert!(!settled_by_its_host(&record));
 }

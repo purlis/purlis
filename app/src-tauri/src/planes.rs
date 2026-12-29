@@ -549,6 +549,8 @@ pub struct Held {
     persona_later: crate::asking::PersonaLater,
     /// Told each Update a task's question makes (#4556, #4557).
     question_updates: crate::dispatched::UpdateTeller,
+    /// Whether such an Update can be kept now (#10662).
+    updates_kept: crate::dispatched::UpdateProbe,
     /// The Asks that wait on the person to take a chat's browser over (#2015).
     needs_you: crate::browserneedsyou::NeedsYou,
     /// How many brokered writes each chat has made lately (#1333).
@@ -1519,9 +1521,15 @@ impl Held {
         });
     }
 
-    /// Keeps an Update a task's question (#4556, #4557) or a pressed merge (#9463) made.
-    pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) {
-        (self.question_updates)(self.root(), update);
+    /// Keeps an Update a task's question (#4556, #4557) or a merge (#9463, #10662) made: whether
+    /// it is kept.
+    pub fn tell_question_update(&self, update: purlis_core::inboxupdates::Update) -> bool {
+        (self.question_updates)(self.root(), update)
+    }
+
+    /// Whether an Update of this project can be kept now (#10662).
+    pub fn can_keep_updates(&self) -> bool {
+        (self.updates_kept)(self.root())
     }
 
     /// Tells the window task `session`'s quiet note (#1981): `said`, or none where it came
@@ -1544,6 +1552,8 @@ impl Held {
         ) {
             self.chats.stop_below_on_close(session, false);
         }
+        // The home is told which chats' tabs wait on a record (#2226).
+        self.hooks.home().changed();
         (self.smart)(crate::smartclose::SmartClosing {
             plane: self.id.clone(),
             session,
@@ -4635,6 +4645,8 @@ pub struct Planes {
     quiet: crate::silence::Teller,
     /// Told each Update a task's question makes (#4556, #4557).
     question_updates: crate::dispatched::UpdateTeller,
+    /// Whether such an Update can be kept now (#10662).
+    updates_kept: crate::dispatched::UpdateProbe,
     /// Told a plane's permission asks each time they change (HP-6).
     asks: crate::asking::Teller,
     /// The launch's question and its answer — see [`Relaunching`].
@@ -4890,11 +4902,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
         Some(crate::hostedasks::shown(
             held.hooks.asks(),
             std::time::Instant::now(),
-            &|session| {
-                crate::asking::chain(session, &|chat| held.chats.shown_name(chat), &|chat| {
-                    crate::asking::asker_in(&held.chats, chat)
-                })
-            },
+            &|session| crate::phonereads::chain(&held.chats, session),
             &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }
@@ -5117,7 +5125,8 @@ impl Planes {
             stops: Arc::new(|_| {}),
             activity: Arc::new(|_| {}),
             quiet: Arc::new(|_| {}),
-            question_updates: Arc::new(|_, _| {}),
+            question_updates: Arc::new(|_, _| false),
+            updates_kept: Arc::new(|_| false),
             asks: Arc::new(|_| {}),
             relaunching: Mutex::new(Relaunching::default()),
             hosting: no_host_yet(),
@@ -5587,6 +5596,13 @@ impl Planes {
     /// Who is told each Update a task's question makes (#4556, #4557).
     pub fn telling_question_updates(mut self, told: crate::dispatched::UpdateTeller) -> Self {
         self.question_updates = told;
+        self
+    }
+
+    /// Asks `kept` whether an Update can be kept, before a merge goes without the person (#10662).
+    /// Until this is set none can, and every such merge waits for the person.
+    pub fn asking_whether_updates_are_kept(mut self, kept: crate::dispatched::UpdateProbe) -> Self {
+        self.updates_kept = kept;
         self
     }
 
@@ -8312,6 +8328,7 @@ impl Planes {
             vault_refused: Arc::clone(&self.vault_refused),
             quiet: Arc::clone(&self.quiet),
             question_updates: Arc::clone(&self.question_updates),
+            updates_kept: Arc::clone(&self.updates_kept),
             needs_you,
             brokered: purlis_core::brokered::Rate::default(),
             vault_refusals: crate::vaultroute::Refusals::default(),

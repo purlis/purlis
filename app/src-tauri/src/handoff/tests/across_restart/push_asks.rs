@@ -22,7 +22,10 @@ fn planes_keeping(host: &Pretend, store: &Store) -> (Planes, Updates) {
         .keeping_push_asks(Some(store.clone()))
         .telling_question_updates({
             let updates = Arc::clone(&updates);
-            Arc::new(move |_, update| updates.lock().unwrap().push(update))
+            Arc::new(move |_, update| {
+                updates.lock().unwrap().push(update);
+                true
+            })
         });
     (planes, updates)
 }

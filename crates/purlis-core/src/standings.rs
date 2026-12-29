@@ -507,6 +507,7 @@ impl Stamp {
             "MERGE_HEAD",
             "CHERRY_PICK_HEAD",
             "REVERT_HEAD",
+            "sequencer",
             "rebase-merge",
             "rebase-apply",
             // A linked worktree's own config; the shared `config` is the common directory's,
@@ -1024,6 +1025,15 @@ mod tests {
             "scratch/\n"
         )
         .unwrap()));
+    }
+
+    /// `--quit` on a sequence paused between picks takes only this folder away (#10965).
+    #[test]
+    fn the_stamp_moves_when_a_paused_cherry_pick_is_quit() {
+        let repo = a_repo(&[]);
+        let sequencer = repo.path().join(".git/sequencer");
+        std::fs::create_dir(&sequencer).unwrap();
+        assert!(moves(repo.path(), || std::fs::remove_dir(&sequencer).unwrap()));
     }
 
     #[test]
