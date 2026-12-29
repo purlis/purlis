@@ -66,10 +66,8 @@ export const SURFACES = {
   settings: '.view-pane[aria-label="Settings"]',
 };
 
-/** A page showing the window: `query` is `{ scene, theme, settings }`. Its errors are kept in
- *  `page.troubles`. Show the next scene in the same page with `show`: closing the last page ends
- *  a single-process Chromium. */
-export async function openWindow(browser, query = {}, { width = 1440, height = 900 } = {}) {
+/** An empty page that is served the built files. */
+export async function serve(browser, { width = 1440, height = 900 } = {}) {
   const page = await browser.newPage({ viewport: { width, height } });
   page.troubles = [];
   page.on("pageerror", (error) => page.troubles.push(String(error.stack ?? error).slice(0, 600)));
@@ -85,6 +83,14 @@ export async function openWindow(browser, query = {}, { width = 1440, height = 9
       contentType: TYPES[extname(file)] ?? "application/octet-stream",
     });
   });
+  return page;
+}
+
+/** A page showing the window: `query` is `{ scene, theme, settings }`. Its errors are kept in
+ *  `page.troubles`. Show the next scene in the same page with `show`: closing the last page ends
+ *  a single-process Chromium. */
+export async function openWindow(browser, query = {}, size = {}) {
+  const page = await serve(browser, size);
   await show(page, query);
   return page;
 }

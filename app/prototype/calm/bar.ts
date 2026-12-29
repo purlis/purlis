@@ -8,9 +8,9 @@ export type Switch = {
 };
 
 const CSS = `
-.proto-bar{position:fixed;z-index:2147483000;inset:auto auto 4px 50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:3px 10px;font:12px/18px system-ui,sans-serif;color:#111;background:repeating-linear-gradient(135deg,#ffd84d 0 14px,#ffe27a 14px 28px);border:2px solid #111;max-width:96vw;flex-wrap:wrap}
+.proto-bar{position:fixed;z-index:2147483000;inset:auto auto 4px 50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center;padding:3px 10px;font:12px/18px system-ui,sans-serif;color:#111;background:repeating-linear-gradient(135deg,#ffd84d 0 14px,#ffe27a 14px 28px);border:2px solid #111;width:max-content;max-width:96vw;flex-wrap:wrap}
 .proto-bar label{display:flex;gap:4px;align-items:center;font-weight:600}
-.proto-bar select{font:inherit;font-weight:400;color:#111;background:#fff;border:1px solid #111;border-radius:0;height:22px}`;
+.proto-bar select{font:inherit;font-weight:400;color:#111;background:#fff;border:1px solid #111;border-radius:0;height:22px;min-height:0;padding:0 4px;line-height:18px;box-shadow:none}`;
 
 /** Each switch is a part of the address; one with `live` changes at once, another loads again. */
 export function bar(switches: readonly Switch[]): void {
