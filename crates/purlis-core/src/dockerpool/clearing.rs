@@ -75,7 +75,7 @@ impl HomeCleared {
     /// What `printed` says, or `None` where its last line is not one [`HomeCleared::line`] wrote.
     #[must_use]
     pub fn said(printed: &str) -> Option<HomeCleared> {
-        let line = printed.trim_end().lines().last()?;
+        let line = printed.trim_end().lines().next_back()?;
         let mut words = line.strip_prefix(SAID)?.split_whitespace();
         let said = HomeCleared {
             bytes: words.next()?.parse().ok()?,
