@@ -716,8 +716,10 @@ export const TheLimitsOfAMachineWithoutDocker: Story = {
     const size = within(code).getByRole("textbox", { name: "Largest code sent to a runner MiB" });
     await expect(size).toHaveValue("2944");
     await expect(within(detail).queryByRole("region", { name: "Runner" })).toBeNull();
-    await tabInto(() => size);
-    // It starts below the fold, and WebKit can scroll it into sight late.
+    // The browser's own focus, as the Docker pool's stories give this box: it starts below the
+    // fold, and WebKit left it there after user-event's Tab, which also resets the selection.
+    size.focus();
+    await untilFocused(() => size, "the largest code's box");
     await untilFocusInSight("Largest code sent to a runner");
     await userEvent.tab();
     await untilFocused(
