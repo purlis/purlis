@@ -15,6 +15,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 /** The sources whose every sentence is about merging along the lineage. */
 const WORDED = [
   "crates/purlis-core/src/forge/proxy/merging.rs",
+  "crates/purlis-core/src/forge/mergeending.rs",
   "crates/purlis-core/src/forge/requestvouch.rs",
   "crates/purlis-core/src/forge/requestvouch/comment.rs",
   "crates/purlis-core/src/forge/requestvouch/posting.rs",
