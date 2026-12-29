@@ -1185,6 +1185,8 @@ item families (`purlis/tooltip-family`, an error). A frame's `title` is its name
   dialog, menu, palette or terminal, and the next Esc is theirs. The pointer can move onto a tooltip it
   opened and it stays (hoverable), a menu row's note included; it stays until the pointer or the
   focus leaves, or Esc (persistent). `Tooltip.test.tsx` and the stories hold all three.
+- **A menu opened by key raises none on its first row** (#10928): the menu put the keyboard there,
+  not the person, and the tooltip would take the Esc meant for the menu. The arrows raise it.
 - **A press and a scroll take it down too** (#10927), whoever draws it: a press on its target, and a
   scroll that moves it. A row's, a cell's, a menu row's and a pane link's hear Esc, the press and the
   scroll in one place, `AnchoredTooltip`, which tells its drawer (`onDismiss`); none listens for its

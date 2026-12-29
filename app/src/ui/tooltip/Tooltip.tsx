@@ -37,6 +37,7 @@ import {
   Children,
   cloneElement,
   isValidElement,
+  type FocusEvent,
   type PointerEvent,
   type ReactElement,
   type ReactNode,
@@ -66,6 +67,7 @@ import {
   useObjectRef,
 } from "react-aria";
 import { flushSync } from "react-dom";
+import type { FocusableElement } from "@react-types/shared";
 import { unavailable } from "../unavailable";
 import { useProjectShown } from "../../projectShown";
 import { sideWithRoom, type TooltipSide } from "./side";
@@ -417,6 +419,7 @@ function Target({
   has,
   heard,
   pointerOnly: theirs = false,
+  opensOnFocus,
   unavailableNow,
   handed,
   handedRef,
@@ -426,6 +429,7 @@ function Target({
   heard: Heard;
   /** Its hint only repeats its words: the keyboard's focus never opens it. */
   pointerOnly?: boolean;
+  opensOnFocus?: () => boolean;
   unavailableNow: boolean;
   handed: Record<string, unknown>;
   handedRef: Ref<HTMLElement> | undefined;
@@ -466,7 +470,15 @@ function Target({
       : WORDS.has(children.type as object);
   const { tabIndex, onFocus, onBlur, ...rest } = focusableProps;
   // The keyboard's focus opens no tooltip that only repeats what the element says.
-  const focusable = theirs ? rest : { ...rest, onFocus, onBlur };
+  const focusable = theirs
+    ? rest
+    : {
+        ...rest,
+        onBlur,
+        onFocus: (event: FocusEvent<FocusableElement>) => {
+          if (opensOnFocus?.() ?? true) onFocus?.(event);
+        },
+      };
   const slotted = asSlot(handed, props as Record<string, unknown>);
   const drawn = mergeProps(
     focusable,
@@ -560,6 +572,7 @@ const showsWords = (children: unknown): boolean =>
 export function Tooltip({
   tip,
   shortcut,
+  opensOnFocus,
   children,
   ref,
   ...handed
@@ -567,6 +580,9 @@ export function Tooltip({
   tip: Tip;
   /** The key that does the same, drawn after the hint's words (#2921). */
   shortcut?: string;
+  /** Asked as the keyboard comes to it: whether that opens it, where not every coming is a
+   *  person's (a menu's own, onto its first row). Without it, every one does. */
+  opensOnFocus?: () => boolean;
   children: ReactElement;
   ref?: Ref<HTMLElement>;
   [prop: string]: unknown;
@@ -624,6 +640,7 @@ export function Tooltip({
         has={has}
         heard={heard}
         pointerOnly={repeats}
+        opensOnFocus={opensOnFocus}
         unavailableNow={unavailableNow}
         handed={handed}
         handedRef={ref}
