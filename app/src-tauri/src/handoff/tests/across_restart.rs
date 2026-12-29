@@ -96,7 +96,7 @@ fn planes_kept_in(host: &Pretend, config: &Path) -> Planes {
 
 /// The steward chat is resumed from its session record at `path`, as Resume does: a new chat,
 /// with what `restored::resuming` gives it.
-fn resumes_the_steward(held: &Held, path: &str) -> Result<u32, String> {
+pub(super) fn resumes_the_steward(held: &Held, path: &str) -> Result<u32, String> {
     let alpha = held.root().join("workspaces").join("alpha");
     let ready = purlis_core::start::ready(
         &purlis_core::start::Start {

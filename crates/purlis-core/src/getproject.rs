@@ -29,6 +29,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::cloning::{self, Followed, Reading, read_words};
 pub use crate::cloning::{Progress, Stage, read_progress};
+use crate::usagedata::{self, Blocked, GetProjectReason};
 use crate::worktree::git;
 
 /// Where a project goes when the person has not picked a place yet: `~/Projects` (ruling Q7).
@@ -249,6 +250,20 @@ pub enum Why {
     Git,
 }
 
+impl Why {
+    /// The reason Usage data gives for it.
+    fn for_usage_data(self) -> GetProjectReason {
+        match self {
+            Why::Missing => GetProjectReason::NotFound,
+            Why::NoAccess => GetProjectReason::NoAccess,
+            Why::Unreachable => GetProjectReason::Unreachable,
+            Why::FolderTaken => GetProjectReason::FolderNotUsable,
+            // A URL is read before a clone is asked for, so no clone is refused for one.
+            Why::BadUrl | Why::Git => GetProjectReason::Other,
+        }
+    }
+}
+
 /// A project not got: why, and the sentence the window says.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{sentence}")]
@@ -327,6 +342,18 @@ pub fn read_failure(url: &ProjectUrl, said: &[String]) -> Refused {
 /// There is no deadline: the person watches the clone and can call it off, and a large project
 /// on a slow line takes as long as it takes.
 pub fn get(
+    url: &ProjectUrl,
+    into: &Path,
+    called_off: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Got, Refused> {
+    got(url, into, called_off, progress).inspect_err(|refused| {
+        usagedata::step_was_blocked(Blocked::GetProject(refused.why.for_usage_data()));
+    })
+}
+
+/// [`get`], telling no one what it refused.
+fn got(
     url: &ProjectUrl,
     into: &Path,
     called_off: &AtomicBool,

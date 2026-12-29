@@ -21,7 +21,7 @@ use super::{
     Act, Asked, HeldActs, HeldForge, Recorded, Refused, Requested, Trees, WorkflowCredential,
     World, said,
 };
-use crate::forge::proxy::{ChatId, HeldSink};
+use crate::forge::proxy::{ChatId, HeldSink, MergeHeldBy};
 use crate::mergehold::{HeadSha, Repo, Request};
 
 /// The forge and the clone a held act of one repo reads, owned for one ask.
@@ -58,8 +58,13 @@ pub trait HeldContext: Send + Sync {
     fn world(&self, session: u32, repo: &Repo) -> Result<OwnedWorld, String>;
     /// A merge of `request`: raised on the merge hold, and the sentence the chat is told.
     fn merge(&self, chat: &ChatId, request: &Request) -> String;
-    /// [`Self::merge`], of one a rule held, in the sentence `why`: the person's row says it.
-    fn merge_held_by(&self, chat: &ChatId, request: &Request, _why: Option<&str>) -> String {
+    /// [`Self::merge`], of one the rule `why` held: the person's row says it.
+    fn merge_held_by(
+        &self,
+        chat: &ChatId,
+        request: &Request,
+        _why: Option<&MergeHeldBy>,
+    ) -> String {
         self.merge(chat, request)
     }
     /// **The person's press of chat `session`'s CI-file push `act` published `published`**
@@ -116,7 +121,12 @@ impl HeldSink for Handoff {
         self.ask_held_by(chat, requested, None)
     }
 
-    fn ask_held_by(&self, chat: &ChatId, requested: &Requested, why: Option<&str>) -> String {
+    fn ask_held_by(
+        &self,
+        chat: &ChatId,
+        requested: &Requested,
+        why: Option<&MergeHeldBy>,
+    ) -> String {
         if let Requested::Merge(request) = requested {
             return self.context.merge_held_by(chat, request, why);
         }

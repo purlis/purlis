@@ -16,6 +16,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
+use purlis_core::dispatchrecord::{self, Asker, ChatRef, Mode, Opening, Place, Worker};
 use purlis_core::hookwire::{Conversation, Report};
 use purlis_core::machine;
 use purlis_core::netlog::{self, Feature, Party};
@@ -23,7 +24,7 @@ use purlis_core::reopen;
 use purlis_core::state::Event;
 use purlis_core::usagedata::recording::Recording;
 use purlis_core::usagedata::{
-    About, Build, Carried, Carrier, Channel, DIR, Device, Event as UsageEvent, Milestone, Os,
+    About, Build, Carried, Carrier, Channel, DIR, Device, Event as UsageEvent, Fact, Milestone, Os,
     Recipient, Request, Sends, Terms, UsageData, answer, answered, follow, open, passed, send_due,
 };
 use support::forge_cli::{in_a_child, in_child};
@@ -242,21 +243,32 @@ fn a_project(root: &Path, dealt: Option<u32>) -> tempfile::TempDir {
 #[test]
 fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
     purlis_core::unsteered!();
+    use Milestone::{FirstChatAnswered, FirstChatStarted, FirstProjectOpened, FirstTaskDispatched};
     let now = Timestamp::now();
+    // What no one can tell any more is taken as passed.
+    let cannot_tell = [
+        FirstProjectOpened,
+        FirstChatStarted,
+        FirstChatAnswered,
+        FirstTaskDispatched,
+    ];
     let new = tempfile::tempdir().unwrap();
     assert_eq!(passed(new.path(), now), []);
     let _never_quit_in = a_project(new.path(), None);
     let _no_chat_yet = a_project(new.path(), Some(0));
-    assert_eq!(passed(new.path(), now), []);
+    assert_eq!(passed(new.path(), now), [FirstProjectOpened]);
 
     let used = tempfile::tempdir().unwrap();
     let _every_chat_closed = a_project(used.path(), Some(3));
-    assert_eq!(passed(used.path(), now), [Milestone::FirstChatAnswered]);
+    assert_eq!(
+        passed(used.path(), now),
+        [FirstProjectOpened, FirstChatStarted, FirstChatAnswered]
+    );
 
     // A project that is gone cannot be asked.
     let moved = tempfile::tempdir().unwrap();
     drop(a_project(moved.path(), Some(0)));
-    assert_eq!(passed(moved.path(), now), [Milestone::FirstChatAnswered]);
+    assert_eq!(passed(moved.path(), now), cannot_tell);
 
     // Nor can one it has forgotten, which a device more than a day old may have had.
     let forgetful = tempfile::tempdir().unwrap();
@@ -264,13 +276,22 @@ fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
     assert_eq!(passed(forgetful.path(), now), []);
     assert_eq!(
         passed(forgetful.path(), now + SignedDuration::from_hours(25)),
-        [Milestone::FirstChatAnswered]
+        cannot_tell
     );
+
+    // Nor can one the person took off the list, on the first day as on any other.
+    let removed = tempfile::tempdir().unwrap();
+    let kept = a_project(removed.path(), Some(0));
+    let gone = a_project(removed.path(), Some(0));
+    assert_eq!(passed(removed.path(), now), [FirstProjectOpened]);
+    assert!(machine::forget_project(removed.path(), gone.path()).unwrap());
+    assert_eq!(passed(removed.path(), now), cannot_tell);
+    drop(kept);
 
     // Nor can any in a store that is not one purlis wrote, or one whose row does not read.
     let spoiled = tempfile::tempdir().unwrap();
     let _no_chat_in_it = a_project(spoiled.path(), Some(0));
-    assert_eq!(passed(spoiled.path(), now), []);
+    assert_eq!(passed(spoiled.path(), now), [FirstProjectOpened]);
     for store in [
         "not a store".to_owned(),
         format!(
@@ -279,17 +300,13 @@ fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
         ),
     ] {
         std::fs::write(machine::file(spoiled.path()), &store).unwrap();
-        assert_eq!(
-            passed(spoiled.path(), now),
-            [Milestone::FirstChatAnswered],
-            "{store}"
-        );
+        assert_eq!(passed(spoiled.path(), now), cannot_tell, "{store}");
     }
     // Still so once purlis has written a new store over one that was not its own.
     std::fs::write(machine::file(spoiled.path()), "not a store").unwrap();
     machine::device_id(spoiled.path()).expect("a device");
     assert_eq!(machine::read(spoiled.path()).dropped, []);
-    assert_eq!(passed(spoiled.path(), now), [Milestone::FirstChatAnswered]);
+    assert_eq!(passed(spoiled.path(), now), cannot_tell);
 
     // And a yes there keeps the milestone back.
     let recording = Arc::new(Recording::new(TERMS));
@@ -297,6 +314,92 @@ fn a_machine_whose_projects_ever_had_a_chat_does_not_look_new() {
     answer(&data, used.path(), true, now).expect("kept");
     let fact = answered(&report(Event::Stop), Some(CONVERSATION)).unwrap();
     assert!(!data.record(fact, now).unwrap());
+}
+
+/// A dispatch's record in `plane`, of a chat that started.
+fn a_dispatch(plane: &Path, mode: Mode) -> String {
+    let chat = |number: u32| ChatRef {
+        chat: number,
+        id: None,
+        name: format!("chat {number}"),
+        persona: None,
+    };
+    let id = dispatchrecord::mint();
+    let opening = Opening {
+        mode,
+        asker: Asker {
+            chat: chat(1),
+            workspace: None,
+            by_person: false,
+            session_record: None,
+            rest: Default::default(),
+        },
+        persona: None,
+        worker: Worker {
+            chat: chat(2),
+            harness: None,
+            profile: None,
+            session_record: None,
+            rest: Default::default(),
+        },
+        task: None,
+        place: Place {
+            workspace: None,
+            folder: None,
+            worktree: None,
+            rest: Default::default(),
+        },
+        brief: "a brief".to_owned(),
+        report_owed: mode == Mode::Task,
+    };
+    dispatchrecord::open_as(plane, id.clone(), opening, Timestamp::now()).expect("a record");
+    id
+}
+
+#[test]
+fn a_task_dispatched_before_the_yes_is_passed_and_a_handoff_is_none() {
+    purlis_core::unsteered!();
+    let now = Timestamp::now();
+    let dispatched = |root: &Path| passed(root, now).contains(&Milestone::FirstTaskDispatched);
+    let root = tempfile::tempdir().unwrap();
+    let plane = a_project(root.path(), Some(2));
+    assert!(!dispatched(root.path()));
+    a_dispatch(plane.path(), Mode::Handoff);
+    assert!(!dispatched(root.path()), "work that moved is no task");
+    a_dispatch(plane.path(), Mode::Task);
+    assert!(dispatched(root.path()));
+
+    // A record that does not read may be a task's.
+    let root = tempfile::tempdir().unwrap();
+    let plane = a_project(root.path(), Some(2));
+    let id = a_dispatch(plane.path(), Mode::Handoff);
+    let file = dispatchrecord::dir(plane.path()).join(format!("{id}.json"));
+    assert!(file.is_file(), "{}", file.display());
+    std::fs::write(&file, "cut sho").unwrap();
+    assert!(dispatched(root.path()));
+
+    // And so may a store that does not list.
+    let root = tempfile::tempdir().unwrap();
+    let plane = a_project(root.path(), Some(2));
+    let store = dispatchrecord::dir(plane.path());
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    std::fs::write(&store, "not a folder").unwrap();
+    assert!(dispatched(root.path()));
+}
+
+/// The one milestone whose evidence stays: so it is told however old the device is.
+#[test]
+fn a_phone_is_passed_only_where_one_was_ever_paired() {
+    purlis_core::unsteered!();
+    let root = tempfile::tempdir().unwrap();
+    machine::device_id(root.path()).expect("a device");
+    let later = Timestamp::now() + SignedDuration::from_hours(24 * 300);
+    assert!(!passed(root.path(), later).contains(&Milestone::PhonePaired));
+    // As it is once the last phone was removed, or where it does not read.
+    for kept in [r#"{"version":2,"phones":[]}"#, "not a record"] {
+        std::fs::write(machine::dir(root.path()).join(machine::PHONES_FILE), kept).unwrap();
+        assert!(passed(root.path(), later).contains(&Milestone::PhonePaired));
+    }
 }
 
 /// The spec's own order (#10806): a yes, `DO_NOT_TRACK` for a while, and the first answer in it.
@@ -479,6 +582,63 @@ mod unanswered {
             started.elapsed()
         );
         drop(let_go);
+    }
+
+    /// Told while the answer was no, and heard only once it was yes again.
+    #[test]
+    fn what_was_told_before_a_new_yes_is_not_kept_under_it() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let recording = Arc::new(Recording::new(TERMS));
+        open(root.path(), None, false).unwrap();
+        let soon = purlis_usage_data::UsageData::at(
+            machine::dir(root.path()).join(DIR),
+            purlis_usage_data::Host {
+                build: Some(Build {
+                    recipient: recording.clone(),
+                    about: about(),
+                }),
+                do_not_track: false,
+                random: Box::new(|| Ok(0)),
+            },
+        );
+        let now = Timestamp::now();
+        soon.say_yes(&[], now).unwrap();
+        let answered = answered(&report(Event::Stop), Some(CONVERSATION)).unwrap();
+        assert!(soon.record(answered, now).unwrap());
+        let (reached, at_the_service) = channel();
+        let (let_go, held) = channel::<()>();
+        let carrier = Box::new(Stuck {
+            reached,
+            let_go: held,
+        });
+        let tell = follow(soon, root.path(), carrier, Duration::from_secs(3600));
+        at_the_service
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the send was made");
+
+        // The thread waits for the service, so what is told now waits too.
+        let person = data(root.path(), &recording);
+        answer(&person, root.path(), false, now).unwrap();
+        tell(Fact::milestone(Milestone::PhonePaired));
+        answer(&person, root.path(), true, now).unwrap();
+        tell(Fact::milestone(Milestone::FirstTaskDispatched));
+        drop(let_go);
+
+        let kept = machine::dir(root.path())
+            .join(DIR)
+            .join(purlis_usage_data::FILE);
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut read = String::new();
+        while !read.contains("first_task_dispatched") {
+            assert!(Instant::now() < until, "it was never kept: {read}");
+            std::thread::sleep(Duration::from_millis(20));
+            read = std::fs::read_to_string(&kept).unwrap();
+        }
+        assert!(!read.contains("phone_paired"), "{read}");
     }
 }
 
