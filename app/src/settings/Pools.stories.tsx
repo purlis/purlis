@@ -717,13 +717,14 @@ export const TheLimitsOfAMachineWithoutDocker: Story = {
     await expect(size).toHaveValue("2944");
     await expect(within(detail).queryByRole("region", { name: "Runner" })).toBeNull();
     await tabInto(() => size);
-    expectFocusInSight();
+    // It starts below the fold, and WebKit can scroll it into sight late.
+    await untilFocusInSight("Largest code sent to a runner");
     await userEvent.tab();
     await untilFocused(
       () => within(code).getByRole("button", { name: /^Reset to 2048 MiB: Largest code sent/ }),
       "Tab goes on to its Reset",
     );
-    expectFocusInSight();
+    await untilFocusInSight("its Reset");
   },
 };
 
