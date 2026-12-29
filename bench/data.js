@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798563593165,
+  "lastUpdate": 1798565527855,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92400,6 +92400,48 @@ window.BENCHMARK_DATA = {
             "value": 101.37585849999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.599, 101.150, 101.376, 101.473, 102.211 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c5d7ddcf8c6a629d262f7d7b595bbb144f8344b2",
+          "message": "A press names what it waits for, and the title bar keeps the keyboard (#10977) (#10988)\n\n* Failing tests: a press names and times what it waits for, and the title bar keeps the keyboard (#10977)\n\nThe seams they need are there and do nothing yet (purlis_core::pressing, closings_for).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q2VQC2CR8YD50EC7FGRDP\nPurlis-Persona: steward\n\n* A press names and times what it waits for, and the title bar keeps the keyboard (#10977)\n\nPush tells its dialog whether it waits for git or the forge. Push and Merge are timed step by\nstep into the slow log. Push starts no git for chats on branches it does not push. When Save or\nUpdate goes, the keyboard goes to the project's saving state beside it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q2VQC2CR8YD50EC7FGRDP\nPurlis-Persona: steward\n\n* WebKit pictures of the held-merge and held-act stories, whose buttons keep room for the longer words (#10977)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q2VQC2CR8YD50EC7FGRDP\nPurlis-Persona: steward\n\n* Chromium pictures of the same held-merge and held-act stories (#10977)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0Q2VQC2CR8YD50EC7FGRDP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T16:10:44Z",
+          "tree_id": "4467fce20e43a26f2eeba9e994827dd1fe570244",
+          "url": "https://github.com/purlis/purlis/commit/c5d7ddcf8c6a629d262f7d7b595bbb144f8344b2"
+        },
+        "date": 1798565506219,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6870125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.670, 0.684, 0.687, 0.688, 0.698 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.699305000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.606, 16.676, 16.699, 16.738, 16.793 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5495765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.003, 101.440, 101.550, 101.565, 102.379 ms"
           }
         ]
       }
