@@ -14229,3 +14229,7 @@ mod wait_ends;
 /// What the end of its request does to a task that waits on it (#10650).
 #[cfg(unix)]
 mod request_ends;
+
+/// What a task's `done` report starts: a wait on the open request of its branch (#10659).
+#[cfg(unix)]
+mod wait_starts;
