@@ -783,6 +783,7 @@ import {
 import { drawnOf } from "./paneFold";
 import { usePaneRoom } from "./usePaneRoom";
 import { ChatPersonaState } from "./ChatPersonaState";
+import { keptKey, letGoOfKeptTerminal } from "./keptTerminals";
 import { carryPaneBand, forgetPaneBand, forgetPaneBands, paneBand } from "./noticeSettle";
 import { useWorkedHere } from "./workedHere";
 import { workChatStarted } from "./workStart";
@@ -985,8 +986,8 @@ function withAskersOf(
  * off the window keeps those terminals and their views of the session open. A project that
  * draws nothing has none, which costs it nothing: the core has held every session's terminal
  * all along, and a view opened again is sent the screen as it already is. Apart from those, the
- * last three chats shown across the window keep theirs (`keptTerminals.ts`), so a tab switched
- * back to one of them starts nothing either.
+ * last chats shown across the window keep theirs while they have a pane, the panes of a tab
+ * together (`keptTerminals.ts`), so switching back to the tab just left starts nothing either.
  *
  * **Held (`memo`), so the window redrawing is not this view redrawing** (SC-3). Every chat move
  * reaches the window as this project's report — the quit warning's states, the project strip's
@@ -1153,13 +1154,24 @@ export const PlaneView = memo(function PlaneView({
   const signingOutIn = useSignOutTerminals(tabs, plane);
   // **A pane closed for good lets its band's memory go** (#3167): a pane's number is never
   // used again, so one gone from every tab is gone for good.
-  const panesDrawn = useRef<{ plane: string; panes: ReadonlySet<number> }>(undefined);
+  //
+  // **And the kept terminal of the chat it showed** (`keptTerminals.ts`, #8820), unless another
+  // pane shows that chat now, such as one moved to another tab. A pane that only went on
+  // to another chat keeps the one before, which its Back shows again.
+  const panesDrawn = useRef<{ plane: string; panes: ReadonlyMap<number, Content> }>(undefined);
   useEffect(() => {
-    const panes = new Set(tabs.order.flatMap((id) => contentsOf(tabs, id).map((one) => one.pane)));
+    const drawn = tabs.order.flatMap((id) => contentsOf(tabs, id));
+    const panes = new Map(drawn.map((one) => [one.pane, one.content]));
     const was = panesDrawn.current;
     if (was !== undefined) {
-      for (const pane of was.panes) {
-        if (was.plane !== plane || !panes.has(pane)) forgetPaneBand(paneBand(was.plane, pane));
+      const chats = new Set(
+        drawn.map(({ content }) => (content.kind === "session" ? content.session : undefined)),
+      );
+      for (const [pane, content] of was.panes) {
+        if (was.plane === plane && panes.has(pane)) continue;
+        forgetPaneBand(paneBand(was.plane, pane));
+        if (content.kind === "session" && (was.plane !== plane || !chats.has(content.session)))
+          letGoOfKeptTerminal(keptKey(was.plane, content.session));
       }
     }
     panesDrawn.current = { plane, panes };

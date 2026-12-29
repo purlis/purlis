@@ -21,14 +21,22 @@
  * - **Its hint is the shared tooltip** (#2908, `ui/tooltip`), never a native `title`: `tooltip`
  *   on either member. **A disabled item with a hint keeps the focus** and does nothing, as a
  *   disabled button with one does (`ui/pressable.tsx`): the hint says why.
+ * - **At work** (#10789): `pending` turns a mark in its icon's place and is announced, and one beside
+ *   it is `unavailable`, as the button family's are (`ui/work.ts`). Its words stay.
  * - **24px tall in either density** (R115), which is also the least target (WCAG 2.2): a state
  *   changes a colour, never a size.
  */
 import { Children, type ComponentPropsWithRef, type ReactNode, type Ref } from "react";
-import { Button as AriaButton, type ButtonProps as AriaButtonProps } from "react-aria-components";
+import {
+  Button as AriaButton,
+  ProgressBar as AriaProgressBar,
+  type ButtonProps as AriaButtonProps,
+} from "react-aria-components";
+import { LoaderCircle } from "lucide-react";
 import clsx from "clsx";
 import { discloses, pressable, renderPressed, usePressTip, type Native } from "../pressable";
 import { Tipped, Tooltip, type Tip } from "../tooltip/Tooltip";
+import { useWork, WORKING, type Work } from "../work";
 
 /** The family's variants, in the order the manifest names them. */
 export const STATUS_VARIANTS = ["bar", "pill", "waiting", "accent"] as const;
@@ -62,7 +70,11 @@ interface Drawn {
 }
 
 export interface StatusItemProps
-  extends Drawn, Native, Omit<AriaButtonProps, "className" | "style" | "children" | "render"> {
+  extends
+    Drawn,
+    Native,
+    Work,
+    Omit<AriaButtonProps, "className" | "style" | "children" | "render" | "isPending"> {
   ref?: Ref<HTMLButtonElement>;
 }
 
@@ -141,7 +153,8 @@ function root({
  * **A status item that runs a command when pressed**: its icon, its words and its count, in a
  * variant. A trigger's `asChild` (a dialog's, a menu's) hands it its press too.
  */
-export function StatusItem(props: StatusItemProps) {
+export function StatusItem(given: StatusItemProps) {
+  const { working, props } = useWork(given);
   const {
     variant,
     tone,
@@ -169,7 +182,17 @@ export function StatusItem(props: StatusItemProps) {
         {...root({ variant, tone, strong, shrinks })}
         render={renderPressed(native, tip, own, { disclosure: discloses(rest) })}
       >
-        {parts({ icon, count, children }, false)}
+        {parts(
+          {
+            icon: working ? <LoaderCircle className="spinning" aria-hidden="true" /> : icon,
+            count,
+            children,
+          },
+          false,
+        )}
+        {working ? (
+          <AriaProgressBar isIndeterminate aria-label={WORKING} className="sr-only" />
+        ) : null}
       </AriaButton>
       {tip.reason}
     </Tipped>

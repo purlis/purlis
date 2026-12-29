@@ -25,7 +25,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting};
+use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting, Whose};
 
 /// Hands line `id`, as JSON, on to whoever holds the project: `false` when nobody is there to
 /// hear it.
@@ -138,6 +138,12 @@ pub trait Channel: Send + Sync + 'static {
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.
     fn commits_in(&self, _starts: &InABranchFolder<'_>) {}
+    /// **`bytes` are about to be typed into chat `number`** (#10601), and `whose` they are,
+    /// where the client said: told before its program reads them, so before any hook they set
+    /// off. A channel that follows no prompt ignores it.
+    fn typed(&self, _number: u32, _whose: Option<Whose>, _bytes: &[u8]) {}
+    /// What [`Self::typed`] told of chat `number` last did not reach its program.
+    fn not_typed(&self, _number: u32) {}
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps

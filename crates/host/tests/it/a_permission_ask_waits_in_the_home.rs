@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use purlis_host::standin::StandIns;
-use purlis_host::{AsksMoved, Channel, Compose, HandOn, Hear, Hosting, ToCompose};
+use purlis_host::{AsksMoved, Channel, Compose, HandOn, Hear, Homes, Hosting, Left, ToCompose};
 use purlis_session_protocol::asks::{
     AnswerOnce, AnswerToCarry, AskAnswered, AskChoice, AskOutcome, AskShown, AsksSnapshot,
     OutcomeClass,
@@ -22,7 +22,8 @@ use purlis_session_protocol::asks::{
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Client, Events, ProgramKind, Pushed, Reporting, Since, StartProgram, Told,
+    self, AtHome, Client, Command, Events, HomeStands, ProgramKind, Pushed, Reporting, Since,
+    StartProgram, Told,
 };
 use purlis_terminal::session::Spec;
 use serde_json::Value;
@@ -357,6 +358,59 @@ async fn the_asks_of_a_project_the_host_lets_go_of_go_with_it() {
     assert_eq!(names(&read(&shell, &mut heard).await), ["A"]);
 
     goes(window).await;
+
+    assert!(names(&read(&shell, &mut heard).await).is_empty());
+}
+
+/// The host is the home of the one project at this path, until it is left.
+struct HomeOf(Mutex<Option<String>>);
+
+impl Homes for HomeOf {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn is_a_runners(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn still_there(&self, _: &AtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn kept(&self) -> Result<Vec<AtHome>, String> {
+        let path = self.0.lock().unwrap().clone();
+        Ok(path
+            .into_iter()
+            .map(|path| AtHome {
+                project: PROJECT.into(),
+                path,
+                stands: HomeStands::Open,
+            })
+            .collect())
+    }
+    fn open(&self, _: &Path, _: Option<&str>) -> Result<AtHome, String> {
+        Err("nothing is opened here".into())
+    }
+    fn leave(&self, path: &Path) -> Left {
+        Left {
+            root: path.to_owned(),
+            was: Ok(self.0.lock().unwrap().take().is_some()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_asks_of_a_project_go_as_its_home_is_left() {
+    let project = tempfile::tempdir().unwrap();
+    let path = project.path().canonicalize().unwrap().display().to_string();
+    let home = Home::default();
+    let host = Hosting::hearing_with(Echoes, StandIns::default(), Hears(home.clone()))
+        .being_home_with(HomeOf(Mutex::new(Some(path.clone()))));
+    host.open_its_projects();
+    home.raises("A");
+    let (shell, mut heard) = linked(&host, Scope::Approval).await;
+    assert_eq!(names(&read(&shell, &mut heard).await), ["A"]);
+
+    let (device, _told) = linked(&host, Scope::LocalUi).await;
+    device.call(Command::LeaveHome { path }).await.unwrap();
 
     assert!(names(&read(&shell, &mut heard).await).is_empty());
 }

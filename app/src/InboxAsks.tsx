@@ -1051,7 +1051,7 @@ export function Ask({
               variant={grants(asking.option) ? "grants" : "primary"}
               className="inbox-answer allows"
               {...work(asking.option, "sure")}
-              pendingSays={ask.answer.via === "merge-hold" ? mergingSaid(asking.said) : undefined}
+              pendingSays={mergingSaid(ask)}
               onPress={() => answer(asking.option, asking.given)}
             >
               {asking.said}

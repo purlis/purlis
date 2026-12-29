@@ -160,6 +160,8 @@ pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
 #[cfg(unix)]
+pub mod homeprojects;
+#[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;
 pub mod hookstate;
@@ -254,8 +256,10 @@ pub mod profilesignin;
 pub mod profilestore;
 pub mod profiletrust;
 pub mod programs;
+pub mod projectgate;
 pub mod projectgit;
 pub mod projectindex;
+pub mod promptline;
 pub mod proposed;
 pub mod proseguard;
 pub mod provenance;
@@ -347,6 +351,7 @@ pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
 pub mod taskdisk;
+pub mod taskreport;
 pub mod template;
 pub mod terminalsignins;
 pub mod tlsroute;
@@ -379,6 +384,7 @@ pub mod updates;
 pub mod usage;
 pub mod usagedata;
 pub mod version;
+pub mod waitingwords;
 pub mod wakeline;
 pub mod wallclock;
 #[cfg(unix)]

@@ -83,7 +83,7 @@ export function AnswerQuestion(props: AnswerProps & { onCancel: () => void }) {
       >
         <AnswerBox answering={answering} />
         <div className="answer-actions">
-          <Button size="sm" type="submit" isDisabled={sending || shut !== undefined}>
+          <Button size="sm" type="submit" pending={sending} isDisabled={shut !== undefined}>
             Send
           </Button>
           <Button size="sm" onPress={onCancel}>

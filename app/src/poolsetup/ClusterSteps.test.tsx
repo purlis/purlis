@@ -73,6 +73,14 @@ function core(refuse?: string) {
   return sent;
 }
 
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
 describe("Install (#4493)", () => {
   it("applies a part only on its own button, and reads the setup again after", async () => {
     const sent = core();
@@ -624,5 +632,21 @@ describe("Every check line says how long it took (#7191)", () => {
     );
     expect(screen.getByText("1 min 34 s")).toBeInTheDocument();
     expect(screen.getByText(/docker pull on build-box: the image is 1.2 GB/)).toBeInTheDocument();
+  });
+});
+
+describe("a part of the install at work (#10789)", () => {
+  it("holds the other parts, which would be ignored, and shows only its own mark", async () => {
+    mockIPC((cmd) => (cmd === "pool_setup_install" ? new Promise(() => {}) : null));
+    const two = install([
+      part("definitions", "purlis's definitions", false, "install-definitions"),
+      part("operator", "Cluster operator", false, "install-operator"),
+    ]);
+    render(<InstallStep step={two} onNext={() => {}} changed={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Install purlis's definitions" }));
+    await atWork("Install purlis's definitions");
+    const other = screen.getByRole("button", { name: "Install Cluster operator" });
+    expect(other).toHaveAttribute("aria-disabled", "true");
+    expect(other.querySelector(".spinning")).toBeNull();
   });
 });

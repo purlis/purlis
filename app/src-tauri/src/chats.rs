@@ -11318,6 +11318,17 @@ impl Chats {
             .any(|one| !one.starting && Some(one.number) == front)
     }
 
+    /// Whether a task open here, or still coming back, waits on its request (#10649).
+    pub(crate) fn any_waits_on_its_request(&self) -> bool {
+        let waits = |chat: &Chat| {
+            chat.from
+                .as_ref()
+                .is_some_and(|from| from.report.request().is_some())
+        };
+        lock(&self.open).values().any(|one| waits(&one.chat))
+            || lock(&self.coming).iter().any(|one| waits(&one.chat))
+    }
+
     /// How many chats a launch has registered and not started yet, those starting among them.
     pub(crate) fn still_coming(&self) -> usize {
         lock(&self.coming).len()

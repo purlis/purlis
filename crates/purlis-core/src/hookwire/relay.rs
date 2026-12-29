@@ -62,8 +62,8 @@ use std::time::{Duration, Instant};
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
     Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
-    GitAsk, GitWork, HarnessReason, Hearing, MemoryEnded, Report, SandboxBlocked, SessionSaved,
-    StartedByHand, ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
+    GitAsk, GitWork, HarnessReason, Hearing, MemoryEnded, PromptHeardLate, Report, SandboxBlocked,
+    SessionSaved, StartedByHand, ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -121,6 +121,9 @@ pub enum Heard {
     /// A [`MemoryEnded`], said by a runner's host (#10429). Nothing is replied, and a window older
     /// than it drops it.
     MemoryEnded(MemoryEnded),
+    /// A [`PromptHeardLate`], said by the host that drained it (#10601). Nothing is replied. A
+    /// window older than it drops it, and its copy of the prompt stays not known, as before.
+    PromptLate(PromptHeardLate),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -157,6 +160,7 @@ impl Heard {
             Heard::Committed(made) => Some(made.chat),
             Heard::Undeclared(asked) => Some(asked.chat),
             Heard::MemoryEnded(ended) => Some(ended.chat),
+            Heard::PromptLate(late) => Some(late.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -1424,6 +1428,12 @@ impl Relaying {
         }
     }
 
+    /// **Tells the window a prompt was heard late** (#10601), expecting no reply. Where no window
+    /// hears it, it is not kept: one that comes back does not know what its chats' prompts hold.
+    pub fn tell_prompt_late(&self, late: PromptHeardLate) {
+        self.tell(&Heard::PromptLate(late));
+    }
+
     /// **Its chats share the runner's memory in `sharing`** (#10429), and what is ended of theirs
     /// is told to the window. The number this channel is known by there.
     pub fn sharing_memory_in(self: &Arc<Self>, sharing: crate::runnermemory::Sharing) -> u64 {
@@ -2377,7 +2387,10 @@ impl Heeding {
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
             // The window takes it as it comes, ahead of this hearing: no socket line is one.
-            Heard::Committed(_) | Heard::Undeclared(_) | Heard::MemoryEnded(_) => {}
+            Heard::Committed(_)
+            | Heard::Undeclared(_)
+            | Heard::MemoryEnded(_)
+            | Heard::PromptLate(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

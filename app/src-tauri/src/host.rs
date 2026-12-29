@@ -788,6 +788,18 @@ pub trait SessionHost: Send + Sync {
     /// (charter#493).
     fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String>;
 
+    /// [`Self::input`], with whose bytes they are, which a session host follows the chat's prompt
+    /// by (#10601). A host that follows none only types them, by default.
+    fn input_of(
+        &self,
+        id: u32,
+        whose: purlis_session_protocol::session::Whose,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let _ = whose;
+        self.input(id, bytes)
+    }
+
     /// Gives a session's terminal, and the screen its views are drawn from, a new size. The
     /// program hears of it from its terminal, as it would in any other.
     fn resize(&self, id: u32, size: Size) -> Result<(), String>;
@@ -1523,6 +1535,8 @@ pub(crate) mod pretend {
         /// every other, and a close of it answers `Ok` (#8256).
         listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
+        /// Whose each was said to be ([`SessionHost::input_of`]).
+        typed_by: Mutex<Vec<(u32, purlis_session_protocol::session::Whose)>>,
         dealt: AtomicU32,
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
@@ -2152,6 +2166,15 @@ pub(crate) mod pretend {
                 .collect()
         }
 
+        /// Whose each write to session `id`'s terminal was said to be, in order.
+        pub fn typed_by(&self, id: u32) -> Vec<purlis_session_protocol::session::Whose> {
+            lock(&self.seen.typed_by)
+                .iter()
+                .filter(|(to, _)| *to == id)
+                .map(|(_, whose)| *whose)
+                .collect()
+        }
+
         /// Says its sessions report on `socket`.
         pub fn reporting_on(&self, socket: std::path::PathBuf) {
             *lock(&self.seen.socket) = Some(socket);
@@ -2548,6 +2571,15 @@ pub(crate) mod pretend {
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())
+        }
+        fn input_of(
+            &self,
+            id: u32,
+            whose: purlis_session_protocol::session::Whose,
+            bytes: &[u8],
+        ) -> Result<(), String> {
+            lock(&self.seen.typed_by).push((id, whose));
+            self.input(id, bytes)
         }
         fn resize(&self, id: u32, size: Size) -> Result<(), String> {
             self.here(id)?;

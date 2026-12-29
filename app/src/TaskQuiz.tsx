@@ -248,7 +248,14 @@ export function TaskQuiz({
                   if (!taken) void send();
                 }}
               />
-              <Button size="sm" variant="primary" type="submit" isDisabled={held}>
+              <Button
+                size="sm"
+                variant="primary"
+                type="submit"
+                pending={sending}
+                unavailable={taken}
+                isDisabled={asked === undefined || asked === null}
+              >
                 Send
               </Button>
             </Form>

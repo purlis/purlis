@@ -162,9 +162,13 @@ describe("your repos (#1818)", () => {
 
   it("picks nothing while a clone runs", async () => {
     core(LISTED);
-    render(<YourRepos onPick={vi.fn()} busy />);
+    const onPick = vi.fn();
+    render(<YourRepos onPick={onPick} busy />);
     await screen.findByRole("list", { name: "Your repos" });
-    expect(screen.getByRole("button", { name: /^acme\/api/ })).toBeDisabled();
+    const api = screen.getByRole("button", { name: /^acme\/api/ });
+    expect(api).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(api);
+    expect(onPick).not.toHaveBeenCalled();
   });
 
   it("says, with no account at all, to sign in or paste a URL, and signs in inline", async () => {
