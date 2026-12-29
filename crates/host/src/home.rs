@@ -44,8 +44,10 @@ pub trait Homes: Send + Sync + 'static {
     /// cannot be told, and then no chat starts in it. Reads the project's folder, so it blocks.
     fn dealt(&self, path: &Path) -> Result<u32, String>;
     /// Keeps `number` as dealt in the project at `path`, before the program it is for starts, or
-    /// says why it could not, and then that one does not start. Writes a file, so it blocks.
-    fn deals(&self, path: &Path, number: u32) -> Result<(), String>;
+    /// says why it could not, and then that one does not start. `chat` is the id that program runs
+    /// under, where it has one yet: a number a closed chat had is that chat's alone. Writes a file,
+    /// so it blocks.
+    fn deals(&self, path: &Path, number: u32, chat: Option<&str>) -> Result<(), String>;
     /// This host is the home of the project at `path`, or that `path` is in, no more.
     fn leave(&self, path: &Path) -> Left;
 }

@@ -3022,7 +3022,7 @@ impl crate::Homes for HomeOfItsProject {
     fn dealt(&self, _: &std::path::Path) -> Result<u32, String> {
         Ok(0)
     }
-    fn deals(&self, _: &std::path::Path, _: u32) -> Result<(), String> {
+    fn deals(&self, _: &std::path::Path, _: u32, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
     fn leave(&self, path: &std::path::Path) -> crate::Left {
@@ -3055,7 +3055,10 @@ async fn a_projects_home_with_no_window_starts_no_chat_for_a_phone() {
         "{came_to:?}"
     );
     assert!(home.linked().await.reads().await.chats.is_empty());
-    let itself = StartProgram::of(PROJECT, session::ProgramKind::Harness);
+    let itself = crate::NamedChat {
+        project: PROJECT.into(),
+        ..crate::NamedChat::default()
+    };
     home.host
         .start_as_home(itself)
         .await

@@ -127,9 +127,6 @@ pub struct ToCompose<'a> {
     /// The word of the scope of the link the start came on, or [`THE_HOME`]: what its run says
     /// started it (#2171).
     pub started_by: &'static str,
-    /// Whether this host is the home of its project (#10618), which alone reads a key its
-    /// profile hands its program with no window there.
-    pub at_home: bool,
     /// What the host does beside a start its binary composes itself (#2171).
     pub beside: &'a dyn Beside,
 }
@@ -138,12 +135,53 @@ pub struct ToCompose<'a> {
 /// as another's says the scope of a link.
 pub const THE_HOME: &str = "home";
 
+/// **A chat a host starts as its project's home** ([`Hosting::start_as_home`]), by its names: what
+/// only a window or a relay may send with a start has no place here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedChat {
+    /// The project's stable id, whose home this host is.
+    pub project: String,
+    pub workspace: Option<String>,
+    pub persona: Option<String>,
+    pub profile: Option<String>,
+    pub harness: Option<String>,
+    /// The conversation it goes on with, where it goes on with one.
+    pub resume: Option<String>,
+    pub first_message: Option<String>,
+}
+
+impl NamedChat {
+    fn start(self) -> StartProgram {
+        StartProgram {
+            workspace: self.workspace,
+            persona: self.persona,
+            profile: self.profile,
+            harness: self.harness,
+            resume: self.resume,
+            first_message: self.first_message,
+            ..StartProgram::of(self.project, ProgramKind::Harness)
+        }
+    }
+}
+
 /// Turns a start into the program to run and the environment it runs with: the binary's, built
 /// on the core, so the host links none of it (#1998).
 pub trait Compose: Send + Sync + 'static {
     /// The program to run for `starting`, or why it cannot be started, in a sentence. Called
     /// off the host's runtime: it may read files and wait on [`ToCompose::beside`].
     fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String>;
+
+    /// **`start`, composed as chat `number` of the project at `path`, whose home this host is, did
+    /// not start** (#10618): what was kept of it as it was composed goes. It may block.
+    fn did_not_start(&self, path: &Path, number: u32, start: &StartProgram) {
+        let _ = (path, number, start);
+    }
+
+    /// **Chat `number` of the project at `path`, whose home this host is, was closed** (#10618), and
+    /// its program has ended: what was kept of it goes. It may block.
+    fn is_over(&self, path: &Path, number: u32) {
+        let _ = (path, number);
+    }
 
     /// **How the run of `spec` is sandboxed, as this host applies it** (#2636), where
     /// `confined` says whether a confinement holds it: read from what is started, never from
@@ -226,6 +264,12 @@ pub struct RouteDoor {
 /// launch is composed in the host from the project's own files, and what the window does beside
 /// its own start is done here.
 pub trait Beside {
+    /// **Whether this host is the home of the project the program is in, now** (#10618), which
+    /// alone reads a key its profile hands it with no window there. Asked anew each time, and
+    /// `false` where it cannot be told.
+    fn is_at_home(&self) -> bool {
+        false
+    }
     /// Starts the confinement `plan` plans for the program being started, in its project: the
     /// program's own from the first, so it ends with the program, or with the start where the
     /// start fails. Its proxy asks nobody, and no link hears it, unless the start named its
@@ -3221,27 +3265,24 @@ impl Hosting {
         })
     }
 
-    /// **Starts a chat of this host's own accord** (#2226), in a project it is the home of, with
-    /// no device linked: under every check a device's start is under. By the chat's names alone: a
-    /// launch, a confinement or a forge route is a window's to send.
-    pub async fn start_as_home(&self, start: StartProgram) -> Result<Answer, Refusal> {
-        let a_windows = start.launch.is_some()
-            || start.confinement.is_some()
-            || !start.alone.is_empty()
-            || start.forge.is_some();
-        if a_windows || start.kind != ProgramKind::Harness {
-            return Err(Refusal {
-                code: session::NOT_ALLOWED.into(),
-                why: "a project's home starts a chat's harness by the chat's names alone".into(),
-                data: None,
-            });
+    /// Tells what moves this host's code that a program is about to start (#4781), or refuses it.
+    fn notes_a_start(&self) -> Result<(), Refusal> {
+        match self.projects_kept_in() {
+            Some(projects) => self.code().program_starting(&projects),
+            None => Ok(()),
         }
-        self.start(start, None).await
+    }
+
+    /// **Starts a chat of this host's own accord** (#2226), in a project it is the home of, with
+    /// no device linked: under every check a device's start is under, and by names alone.
+    pub async fn start_as_home(&self, chat: NamedChat) -> Result<Answer, Refusal> {
+        self.start(chat.start(), None).await
     }
 
     /// Starts what `asked` asks for over its link, or, with none, what this host does as its
     /// project's home ([`Self::start_as_home`]).
     async fn start(&self, start: StartProgram, asked: Option<&Peer>) -> Result<Answer, Refusal> {
+        self.notes_a_start()?;
         // A stop written elsewhere since the last look is heard before anything starts (#2190).
         self.heed_a_stop_written_elsewhere().await;
         let scope = asked.map(Peer::scope);
@@ -3363,6 +3404,9 @@ impl Hosting {
                 0
             } else {
                 let dealt = state.dealt.get(&at).copied().unwrap_or(0);
+                if home.is_some() {
+                    at_home::may_name(start.number, dealt, scope)?;
+                }
                 let number = match start.number {
                     Some(wanted) if wanted > 0 && !in_use(wanted, &state) => wanted,
                     _ => match dealt.checked_add(1) {
@@ -3377,7 +3421,9 @@ impl Hosting {
         };
         // Kept before anything is composed for it, so no home that starts again deals it twice.
         if let Some(home) = &home
-            && let Err(why) = self.keeps_its_number(home, number).await
+            && let Err(why) = self
+                .keeps_its_number(home, number, start.program.as_deref())
+                .await
         {
             self.end_confinements_of(&program);
             return Err(why);
@@ -3483,8 +3529,6 @@ impl Hosting {
                     forge,
                     held: Mutex::default(),
                 };
-                // Let go of before it composes: what it does beside it takes the state too.
-                let at_home = at_home::is_home_at(&hosting.state(), &at);
                 let composed = hosting.inner.compose.compose(&ToCompose {
                     project: &at.project,
                     project_path: &at.path,
@@ -3494,7 +3538,6 @@ impl Hosting {
                     reporting: reporting.as_ref(),
                     prompt_key: prompt_key.as_ref(),
                     started_by,
-                    at_home,
                     beside: &beside,
                 });
                 let armed = beside
@@ -3598,11 +3641,15 @@ impl Hosting {
             Ok(Err(why)) => {
                 forget(&channel);
                 self.end_confinements_of(&program);
+                self.its_chat_did_not_start(home.as_ref(), &start, number)
+                    .await;
                 return Err(not_started(why));
             }
             Err(why) => {
                 forget(&channel);
                 self.end_confinements_of(&program);
+                self.its_chat_did_not_start(home.as_ref(), &start, number)
+                    .await;
                 return Err(not_started(why.to_string()));
             }
         };
@@ -3697,6 +3744,8 @@ impl Hosting {
             let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
             forget(&channel);
             self.end_confinements_of(&program);
+            self.its_chat_did_not_start(home.as_ref(), &start, number)
+                .await;
             return Err(not_started(STOPPING.into()));
         };
         // Written down before the start is answered, so a host killed from here on leaves it
@@ -4723,7 +4772,7 @@ impl Hosting {
             *dealt
         };
         if let Some(home) = &home {
-            self.keeps_its_number(home, number).await?;
+            self.keeps_its_number(home, number, None).await?;
         }
         Ok(Answer::Dealt { number })
     }
@@ -4831,6 +4880,9 @@ impl Hosting {
                 drop(state);
                 // One an earlier host ran, or one hibernated, is over too (#10748).
                 self.note_closed(program);
+                if let Some(left) = &left {
+                    self.its_chat_is_over(left.at.clone(), left.number, || {});
+                }
                 // One the last host left and this one settled is closed too (#10514): what it
                 // recorded of its turns goes with it.
                 let left = left.ok_or_else(|| no_such_program(program))?;
@@ -4853,7 +4905,7 @@ impl Hosting {
         {
             channel.forget(hosted.number);
         }
-        tokio::task::spawn_blocking(move || {
+        self.its_chat_is_over(hosted.at.clone(), hosted.number, move || {
             hosted.running.stop();
             drop(hosted);
             drop(confinements);
@@ -5352,6 +5404,10 @@ struct NamedTo {
 }
 
 impl Beside for ForTheProgram {
+    fn is_at_home(&self) -> bool {
+        self.hosting.is_surely_the_home_of(&self.at)
+    }
+
     #[cfg(unix)]
     fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
         self.forge.clone()
@@ -5954,14 +6010,14 @@ impl session::Host for Hosting {
                         data: None,
                     });
                 }
-                if let Some(projects) = self.projects_kept_in() {
-                    self.code().program_starting(&projects)?;
-                }
                 match start.kind {
                     ProgramKind::Harness | ProgramKind::Shell | ProgramKind::Probe => {
                         self.start(*start, Some(peer)).await
                     }
-                    ProgramKind::Browser => self.start_browser(*start, peer).await,
+                    ProgramKind::Browser => {
+                        self.notes_a_start()?;
+                        self.start_browser(*start, peer).await
+                    }
                 }
             }
             Command::AttachView {

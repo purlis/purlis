@@ -2402,9 +2402,23 @@ fn a_chat_on_a_native_host_with_no_mise_is_told_and_uses_the_hosts_own_tools() {
 /// The value of the key the profile `work` hands its program at its project's home.
 const THE_KEY: &str = "the-homes-key-for-this-test";
 
-/// A host that is the home of the project (#10618), beside what [`Host`] does.
-#[derive(Default)]
-struct Home(Host);
+/// A host that is the home of the project (#10618), beside what [`Host`] does, for as many of the
+/// times it is asked as its second says.
+struct Home(Host, std::cell::Cell<usize>);
+
+impl Home {
+    fn new() -> Home {
+        Home(a_host_that_confines(), std::cell::Cell::new(usize::MAX))
+    }
+}
+
+/// A host that gives a sandboxed chat its proxy and its own temp folder.
+fn a_host_that_confines() -> Host {
+    Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    }
+}
 
 impl Beside for Home {
     fn confine(&self, plan: &ConfinePlan) -> Result<Confined, String> {
@@ -2414,7 +2428,9 @@ impl Beside for Home {
         self.0.record(entry)
     }
     fn is_its_home(&self) -> bool {
-        true
+        let left = self.1.get();
+        self.1.set(left.saturating_sub(1));
+        left > 0
     }
 }
 
@@ -2505,7 +2521,7 @@ fn a_key_was_read(project: &Project) -> bool {
 fn a_home_hands_a_chats_program_its_profiles_key_and_keeps_it_nowhere() {
     purlis_core::unsteered!();
     let project = Project::on("codex");
-    let home = Home::default();
+    let home = Home::new();
 
     let spec = spec_on_a_key(
         &project,
@@ -2545,7 +2561,7 @@ fn a_home_hands_a_chats_program_its_profiles_key_and_keeps_it_nowhere() {
 fn a_host_that_is_not_the_home_starts_no_chat_on_a_key_and_reads_none() {
     purlis_core::unsteered!();
     let project = Project::on("codex");
-    let host = Host::default();
+    let host = a_host_that_confines();
 
     let refused = spec_on_a_key(
         &project,
@@ -2573,16 +2589,136 @@ fn a_start_a_home_refuses_for_another_reason_reads_no_key() {
         ..project.kit()
     };
 
-    spec_on_a_key(
+    let refused = spec_on_a_key(
         &project,
         &asking(|_| {}),
         a_start_on_a_key(&project),
         &kit,
-        &Home::default(),
+        &Home::new(),
     )
     .unwrap_err();
 
+    assert!(
+        refused.contains("Install purlis outside the project"),
+        "{refused}"
+    );
     assert!(!a_key_was_read(&project));
+}
+
+/// #10618: a host that is the home as the start begins and no more, or that cannot tell, by the time
+/// the key would be read, reads none.
+#[test]
+fn a_host_that_is_the_home_no_more_as_the_key_would_be_read_reads_none() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let home = Home(a_host_that_confines(), std::cell::Cell::new(1));
+
+    let refused = spec_on_a_key(
+        &project,
+        &asking(|_| {}),
+        a_start_on_a_key(&project),
+        &project.kit(),
+        &home,
+    )
+    .unwrap_err();
+
+    assert_eq!(refused, hoststart::NOT_HANDED);
+    assert_eq!(
+        home.0.confined.borrow().len(),
+        1,
+        "the premise: it came that far"
+    );
+    assert!(!a_key_was_read(&project));
+}
+
+/// A key kept in a keyring that cannot be read, as on a server with no desktop session, starts
+/// nothing. What the keyring said is this machine's to log: who asked is told which key.
+#[test]
+fn a_key_in_a_keyring_that_cannot_be_read_starts_nothing_and_its_words_stay_here() {
+    use purlis_core::secrets::{Ctx, Env, keyring};
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let ready = a_start_on_a_key(&project);
+    let ctx = Ctx::new(project.root(), Env::of(&[]));
+    fs::write(
+        ctx.local_registry(),
+        serde_json::json!({"vaults": {"ring": {
+            "provider": "keyring", "persona": "steward", "config": {},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let stub = ctx.state.join(keyring::STUB_FILE);
+    fs::create_dir_all(stub.parent().unwrap()).unwrap();
+    fs::write(&stub, "no keyring").unwrap();
+
+    let refused = spec_on_a_key(
+        &project,
+        &asking(|_| {}),
+        signing_in_with(ready, "vault:ring/work"),
+        &project.kit(),
+        &Home::new(),
+    )
+    .unwrap_err();
+
+    assert!(
+        refused.contains("OPENAI_API_KEY ('work' in vault 'ring')"),
+        "{refused}"
+    );
+    assert!(!refused.contains("keyring"), "its own words: {refused}");
+}
+
+/// A harness with no way to take a first message is not started with one, nor without it.
+#[test]
+fn a_first_message_for_a_harness_with_no_route_is_refused() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let no_route = purlis_core::start::Ready {
+        harness: None,
+        ..a_sandboxed_opencode_start(&project)
+    };
+
+    let refused = hoststart::told_first(no_route, Some("carry on"))
+        .err()
+        .expect("refused");
+
+    assert!(refused.contains("takes no first message"), "{refused}");
+}
+
+/// A start whose program did not start is known to the masks no more, but for one that takes up its
+/// own conversation, whose next start may draw what the earlier run was handed.
+#[test]
+fn what_a_start_was_handed_is_forgotten_where_it_did_not_start() {
+    purlis_core::unsteered!();
+    for (resume, known) in [(None, false), (Some("its-conversation"), true)] {
+        let project = Project::on("codex");
+        let start = asking(|start| {
+            start.number = Some(3);
+            start.resume = resume.map(str::to_owned);
+        });
+        spec_on_a_key(
+            &project,
+            &start,
+            a_start_on_a_key(&project),
+            &project.kit(),
+            &Home::new(),
+        )
+        .expect("composed");
+
+        hoststart::did_not_start(project.root(), 3, &start);
+
+        let drawn = purlis_core::secrets::handedto::masked_for(
+            project.root(),
+            3,
+            "01J9CHAT000000000000000000",
+            THE_KEY,
+        );
+        assert_eq!(
+            drawn.as_deref() == Some("‹secret: work›"),
+            known,
+            "{resume:?}: {drawn:?}"
+        );
+    }
 }
 
 /// A key that cannot be read starts nothing, and the refusal names the profile and the key.
@@ -2590,7 +2726,7 @@ fn a_start_a_home_refuses_for_another_reason_reads_no_key() {
 fn a_home_that_cannot_read_a_profiles_key_starts_nothing_and_names_both() {
     purlis_core::unsteered!();
     let project = Project::on("codex");
-    let home = Home::default();
+    let home = Home::new();
     let ready = signing_in_with(a_start_on_a_key(&project), "vault:keys/elsewhere");
 
     let refused =
@@ -2612,7 +2748,7 @@ fn a_home_that_cannot_read_a_profiles_key_starts_nothing_and_names_both() {
 fn a_start_that_fails_after_its_key_is_read_leaves_nothing_of_it() {
     purlis_core::unsteered!();
     let project = Project::on("codex");
-    let home = Home::default();
+    let home = Home::new();
 
     let refused = spec_on_a_key(
         &project,

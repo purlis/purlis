@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal};
+use purlis_session_protocol::auth::Scope;
+use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal, StartProgram};
 
 use super::{
     Held, HeldAt, Hosting, Peer, Saving, State, held_at, link_of, no_such_project, not_started,
@@ -367,17 +368,79 @@ impl Hosting {
         let dealt = self.of_its_numbers(move |homes| homes.dealt(&path)).await?;
         let mut state = self.state();
         let known = state.dealt.entry(at.clone()).or_default();
-        *known = (*known).max(dealt);
+        // What a link said was dealt counts only as far as a project's numbers can have gone since
+        // its files were written: past that it would leave this home no number to deal.
+        *known = if *known > dealt.saturating_add(MOST_AHEAD) {
+            dealt
+        } else {
+            (*known).max(dealt)
+        };
         drop(state);
         Ok(Some(at))
     }
 
-    /// Keeps `number` as dealt at `home`, a place this host is the home of, or refuses what it
-    /// was dealt for.
-    pub(super) async fn keeps_its_number(&self, home: &HeldAt, number: u32) -> Result<(), Refusal> {
-        let path = home.path.clone();
-        self.of_its_numbers(move |homes| homes.deals(&path, number))
+    /// Keeps `number` as dealt at `home`, a place this host is the home of, for the chat `chat`
+    /// where one is named, or refuses what it was dealt for.
+    pub(super) async fn keeps_its_number(
+        &self,
+        home: &HeldAt,
+        number: u32,
+        chat: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let (path, chat) = (home.path.clone(), chat.map(str::to_owned));
+        self.of_its_numbers(move |homes| homes.deals(&path, number, chat.as_deref()))
             .await
+    }
+
+    /// What the binary kept of chat `number` as `start` was composed at `home` goes: it did not
+    /// start.
+    pub(super) async fn its_chat_did_not_start(
+        &self,
+        home: Option<&HeldAt>,
+        start: &StartProgram,
+        number: u32,
+    ) {
+        let Some(path) = home.map(|home| home.path.clone()) else {
+            return;
+        };
+        let (hosting, start) = (self.clone(), start.clone());
+        let _ = tokio::task::spawn_blocking(move || {
+            hosting.inner.compose.did_not_start(&path, number, &start);
+        })
+        .await;
+    }
+
+    /// Off the runtime, `ends` what is left of the closed chat `number` at `at`, and then, where this
+    /// host is the home there and no chat has that number again, what the binary kept of it goes.
+    pub(super) fn its_chat_is_over(
+        &self,
+        at: HeldAt,
+        number: u32,
+        ends: impl FnOnce() + Send + 'static,
+    ) {
+        let hosting = self.clone();
+        tokio::task::spawn_blocking(move || {
+            ends();
+            let over = {
+                let state = hosting.state();
+                let again = |hosted: &super::Hosted| hosted.at == at && hosted.number == number;
+                is_home_at(&state, &at) && !state.programs.values().any(again)
+            };
+            if over {
+                hosting.inner.compose.is_over(&at.path, number);
+            }
+        });
+    }
+
+    /// Whether this host is the home of the project at `at` and no desktop's runner, asked now:
+    /// where that cannot be told, it is not. It blocks.
+    pub(super) fn is_surely_the_home_of(&self, at: &HeldAt) -> bool {
+        let held = is_home_at(&self.state(), at);
+        held && self
+            .inner
+            .homes
+            .get()
+            .is_some_and(|homes| homes.is_a_runners() == Ok(false))
     }
 
     async fn of_its_numbers<T: Send + 'static>(
@@ -471,6 +534,37 @@ pub(super) fn place_for(
     }
 }
 
+/// How far past the highest number a project's files know a start may name one, or a link may say
+/// one was dealt: a window deals a few of its own while a start of it waits on this host.
+pub(super) const MOST_AHEAD: u32 = 1000;
+
+/// Whether a start over a link of `scope` may be given the number it names, where `dealt` is the
+/// highest dealt here: a window's or its relay's, which deal the numbers of what they start, and
+/// one near those dealt.
+pub(super) fn may_name(
+    number: Option<u32>,
+    dealt: u32,
+    scope: Option<Scope>,
+) -> Result<(), Refusal> {
+    let Some(number) = number else {
+        return Ok(());
+    };
+    if !matches!(scope, Some(Scope::LocalUi | Scope::RemoteLink)) {
+        return Err(not_started(
+            "only purlis's window names a chat's number: start it with none, and its project's \
+             home deals it one"
+                .into(),
+        ));
+    }
+    if number > dealt.saturating_add(MOST_AHEAD) {
+        return Err(not_started(format!(
+            "chat {number} is far past this project's last one, chat {dealt}, so nothing was \
+             started: start it with no number, and its project's home deals it one"
+        )));
+    }
+    Ok(())
+}
+
 /// Whether the numbers at `at` may be dealt from: this host is not its home, or read what was
 /// dealt there before, as `known` says. It may have become its home since it looked.
 pub(super) fn still_knows_its_numbers(
@@ -502,4 +596,21 @@ async fn off_the_runtime<T: Send + 'static>(
         .await
         .unwrap_or_else(|why| Err(format!("this session host could not do it: {why}")))
         .map_err(refused)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chats_number_is_named_by_a_window_or_its_relay_alone_and_near_the_last() {
+        for scope in [Scope::LocalUi, Scope::RemoteLink] {
+            may_name(Some(1007), 7, Some(scope)).unwrap();
+            may_name(Some(1008), 7, Some(scope)).unwrap_err();
+        }
+        for scope in [Some(Scope::Terminal), Some(Scope::FleetMcp), None] {
+            may_name(Some(8), 7, scope).unwrap_err();
+            may_name(None, 7, scope).unwrap();
+        }
+    }
 }

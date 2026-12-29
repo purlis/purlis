@@ -384,8 +384,8 @@ impl purlis_host::Homes for Homes {
         crate::homenumbers::dealt_at_home(path)
     }
 
-    fn deals(&self, path: &Path, number: u32) -> Result<(), String> {
-        crate::homenumbers::keep(path, number)
+    fn deals(&self, path: &Path, number: u32, chat: Option<&str>) -> Result<(), String> {
+        crate::homenumbers::keep(path, number, chat)
     }
 
     fn leave(&self, path: &Path) -> Left {

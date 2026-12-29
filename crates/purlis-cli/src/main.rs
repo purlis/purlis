@@ -1654,7 +1654,6 @@ impl purlis_host::Compose for Composes {
             &ToTheHost {
                 host: beside,
                 native: self.native,
-                at_home: starting.at_home,
                 // A chat's router extension, asked at its start with this program's own
                 // executor (SK-15b).
                 router: std::sync::Arc::new(
@@ -1664,6 +1663,21 @@ impl purlis_host::Compose for Composes {
                 ),
             },
         )
+    }
+
+    /// What its start was handed is known to the masks no more (#10618).
+    fn did_not_start(
+        &self,
+        path: &std::path::Path,
+        number: u32,
+        start: &purlis_host::protocol::session::StartProgram,
+    ) {
+        purlis_core::hoststart::did_not_start(path, number, start);
+    }
+
+    /// What chat `number` was handed is known to the masks no more (#10618).
+    fn is_over(&self, path: &std::path::Path, number: u32) {
+        purlis_core::secrets::handedto::forget(path, number);
     }
 
     /// How the run of `spec` is sandboxed, read by the core from what is started (#2636).
@@ -1726,7 +1740,6 @@ struct ToTheHost<'a> {
     host: &'a dyn purlis_host::Beside,
     router: std::sync::Arc<dyn purlis_core::skills::router::AskRouter>,
     native: bool,
-    at_home: bool,
 }
 
 #[cfg(unix)]
@@ -1773,9 +1786,9 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
         self.native.then(purlis_core::sandbox::Machine::this)
     }
 
-    /// Whether `purlis serve` is the home of the chat's project (#10618).
+    /// Whether `purlis serve` is the home of the chat's project now (#10618).
     fn is_its_home(&self) -> bool {
-        self.at_home
+        self.host.is_at_home()
     }
 
     /// Its doors, held with its confinement (#8734).

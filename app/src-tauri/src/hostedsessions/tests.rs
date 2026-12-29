@@ -703,6 +703,18 @@ fn a_chat_keeps_the_number_it_already_answers_to_and_numbers_are_dealt_past_it()
     assert_eq!(hosted.sessions.process_id(7), Some(4242));
 }
 
+/// #10618: the host a window asks may not be the project's home, so what that home dealt since the
+/// window opened is read before each deal.
+#[test]
+fn a_window_deals_past_what_the_projects_home_dealt_since_it_opened() {
+    let hosted = hosted();
+    assert_eq!(hosted.sessions.deal(), 1);
+
+    purlis_core::homenumbers::keep(&hosted.root, 9, None).unwrap();
+
+    assert_eq!(hosted.sessions.deal(), 10);
+}
+
 #[test]
 fn a_pane_draws_the_screen_then_what_follows_and_is_told_when_the_program_ends() {
     let hosted = hosted();

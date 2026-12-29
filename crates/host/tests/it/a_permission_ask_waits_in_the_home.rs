@@ -392,7 +392,7 @@ impl Homes for HomeOf {
     fn dealt(&self, _: &Path) -> Result<u32, String> {
         Ok(0)
     }
-    fn deals(&self, _: &Path, _: u32) -> Result<(), String> {
+    fn deals(&self, _: &Path, _: u32, _: Option<&str>) -> Result<(), String> {
         Ok(())
     }
     fn leave(&self, path: &Path) -> Left {

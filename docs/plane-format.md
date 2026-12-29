@@ -8984,12 +8984,14 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   its own because [`app/reopen.json`](#appreopenjson) is written whole by the window alone.
 - **Format:** JSON on one line, mode 0600, replaced whole through a temp file under the lock on
   the folder that `closed.json` is written under: `{"version": 1, "dealt": <int>}`. `dealt` only
-  rises. At most 4 KiB is read.
+  rises, and is at most 1000000000: a file that says more is one that cannot be read. At most
+  4 KiB is read.
 - **Status:** **internal** — **purlis only**. Written by the home before the program a number is
   for starts: a number that cannot be kept starts nothing. The home deals above the highest of
   this, `dealt` in `app/reopen.json` and the numbers `closed.json` names, read again at each
   start, and **where any of the three is there and cannot be read it starts no chat** and names
-  the file. A window reads it as it opens the project, and passes over one it cannot read, with
+  the file, which is to be repaired or removed. A window reads it as it opens the project and
+  before each number it deals, and passes over one it cannot read, with
   a line in its log. Denied a sandboxed chat's reading and writing under every harness, as the
   rest of the folder is. A write killed before its rename leaves its temp file, which the sweep
   of `closed.json` removes.

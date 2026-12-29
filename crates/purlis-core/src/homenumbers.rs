@@ -25,6 +25,10 @@ const VERSION: u32 = 1;
 /// The most of the file that is read: it holds two numbers.
 const MOST_BYTES: u64 = 4096;
 
+/// The highest number a home deals or keeps, far past any project's: a file that says more would
+/// leave the home none to deal, so it is one that cannot be read.
+const HIGHEST: u32 = 1_000_000_000;
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct OnDisk {
     version: u32,
@@ -50,6 +54,13 @@ fn read(root: &Path) -> std::io::Result<u32> {
     let mut text = String::new();
     open.take(MOST_BYTES).read_to_string(&mut text)?;
     match serde_json::from_str::<OnDisk>(&text) {
+        Ok(kept) if kept.version == VERSION && kept.dealt > HIGHEST => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "it says chat {} was dealt, which no project has",
+                kept.dealt
+            ),
+        )),
         Ok(kept) if kept.version == VERSION => Ok(kept.dealt),
         _ => Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -58,10 +69,30 @@ fn read(root: &Path) -> std::io::Result<u32> {
     }
 }
 
-/// **Keeps `number` as dealt by the home of the project at `root`**: what is kept only rises.
-pub fn keep(root: &Path, number: u32) -> Result<(), String> {
+/// **Keeps `number` as dealt by the home of the project at `root`**, for the chat whose id is
+/// `chat` where it has one yet: what is kept only rises. A number a closed chat had is refused to
+/// every other chat, and so is one past [`HIGHEST`].
+pub fn keep(root: &Path, number: u32, chat: Option<&str>) -> Result<(), String> {
+    let refused = |why: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, why);
     let kept = || -> std::io::Result<()> {
+        if number > HIGHEST {
+            return Err(refused(format!("no project has a chat {number}")));
+        }
         let _held = chatrecords::locked(root)?;
+        let closed = chatrecords::every_strictly(root).ok_or_else(|| {
+            refused(format!(
+                "{} is not a file this build of purlis wrote",
+                chatrecords::path(root).display()
+            ))
+        })?;
+        if closed
+            .iter()
+            .any(|one| one.answers_to(number) && chat != Some(one.id.as_str()))
+        {
+            return Err(refused(format!(
+                "another chat, closed now, was chat {number}"
+            )));
+        }
         if read(root)? >= number {
             return Ok(());
         }
@@ -85,19 +116,26 @@ pub fn keep(root: &Path, number: u32) -> Result<(), String> {
     })
 }
 
-/// **The highest number ever dealt in the project at `root`**, whose record of open chats says
-/// `dealt`: never below one a closed chat's record still answers to
-/// ([`chatrecords::highest_number`]) or one its home dealt, so what opens the project deals none of
-/// them again. One that cannot be read is said and passed over, as a window always has.
-pub fn dealt_in(root: &Path, dealt: u32) -> u32 {
-    let at_home = read(root).unwrap_or_else(|why| {
+/// The highest number the home of the project at `root` has dealt, as a window reads it: one that
+/// cannot be read is said and passed over, as 0.
+pub fn at_home(root: &Path) -> u32 {
+    read(root).unwrap_or_else(|why| {
         tracing::warn!(
             "purlis: the numbers the home of {} dealt could not be read: {why}",
             root.display()
         );
         0
-    });
-    dealt.max(chatrecords::highest_number(root)).max(at_home)
+    })
+}
+
+/// **The highest number ever dealt in the project at `root`**, whose record of open chats says
+/// `dealt`: never below one a closed chat's record still answers to
+/// ([`chatrecords::highest_number`]) or one its home dealt, so what opens the project deals none of
+/// them again. One that cannot be read is said and passed over, as a window always has.
+pub fn dealt_in(root: &Path, dealt: u32) -> u32 {
+    dealt
+        .max(chatrecords::highest_number(root))
+        .max(at_home(root))
 }
 
 /// **The highest number ever dealt in the project at `root`, for its home**, or why it cannot be
@@ -167,8 +205,8 @@ mod tests {
 
         a_window_dealt(&root, 7);
         assert_eq!((dealt_at_home(&root), dealt_in(&root, 7)), (Ok(7), 7));
-        keep(&root, 9).unwrap();
-        keep(&root, 8).unwrap();
+        keep(&root, 9, None).unwrap();
+        keep(&root, 8, None).unwrap();
         assert_eq!((dealt_at_home(&root), dealt_in(&root, 7)), (Ok(9), 9));
         a_closed_chat(&root, 12);
         assert_eq!((dealt_at_home(&root), dealt_in(&root, 7)), (Ok(12), 12));
@@ -180,7 +218,7 @@ mod tests {
     fn a_home_that_cannot_read_which_numbers_were_used_says_so_and_deals_none() {
         for file in [crate::reopen::path, chatrecords::path, path] {
             let (_dir, root) = project();
-            keep(&root, 3).unwrap();
+            keep(&root, 3, None).unwrap();
             a_window_dealt(&root, 3);
             std::fs::write(file(&root), "not json").unwrap();
             let why = dealt_at_home(&root).unwrap_err();
@@ -198,11 +236,44 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_chats_number_is_kept_for_that_chat_alone() {
+        const ITS_ID: &str = "01J9Z3N8Q4W5E6R7T8Y9V0A1B2";
+        let (_dir, root) = project();
+        a_closed_chat(&root, 12);
+        for another in [None, Some("01J9CHAT000000000000000000")] {
+            let why = keep(&root, 12, another).unwrap_err();
+            assert!(why.contains("was chat 12"), "{why}");
+        }
+        keep(&root, 12, Some(ITS_ID)).unwrap();
+        keep(&root, 11, None).unwrap();
+    }
+
+    #[test]
+    fn a_number_no_project_has_is_not_kept_and_a_file_that_says_one_has_a_way_back() {
+        let (_dir, root) = project();
+        keep(&root, 3, None).unwrap();
+        keep(&root, u32::MAX, None).unwrap_err();
+        assert_eq!(dealt_at_home(&root), Ok(3));
+
+        let whole = serde_json::json!({"version": 1, "dealt": u32::MAX});
+        std::fs::write(path(&root), whole.to_string()).unwrap();
+        let why = dealt_at_home(&root).unwrap_err();
+        let file = path(&root).display().to_string();
+        assert!(why.contains(&file) && why.contains("removed"), "{why}");
+        assert_eq!(dealt_in(&root, 7), 7, "a window passes over it");
+
+        std::fs::remove_file(path(&root)).unwrap();
+        a_window_dealt(&root, 5);
+        assert_eq!(dealt_at_home(&root), Ok(5));
+        keep(&root, 6, None).unwrap();
+    }
+
+    #[test]
     fn a_number_that_cannot_be_kept_is_an_error_and_what_is_there_stays() {
         let (_dir, root) = project();
-        keep(&root, 3).unwrap();
+        keep(&root, 3, None).unwrap();
         std::fs::write(path(&root), "not json").unwrap();
-        keep(&root, 4).unwrap_err();
+        keep(&root, 4, None).unwrap_err();
         assert_eq!(std::fs::read_to_string(path(&root)).unwrap(), "not json");
     }
 }

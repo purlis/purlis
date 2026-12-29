@@ -824,9 +824,20 @@ pub fn spec_ready(
         .map(|spec| crate::chatspec::with_handed(spec, &handed))
         .inspect_err(|_| {
             if !handed.is_empty() {
-                crate::secrets::handedto::forget(starting.root, starting.number);
+                did_not_start(starting.root, starting.number, starting.start);
             }
         })
+}
+
+/// **`start`, composed at its project's home as chat `number` of the project at `root`, did not
+/// start** (#10618): what it was handed is forgotten. One that takes up its own conversation under
+/// the number it had keeps it, as the next start of it may draw again what an earlier run was
+/// handed; and what a window handed with a launch of its own is that window's to forget.
+pub fn did_not_start(root: &Path, number: u32, start: &StartProgram) {
+    let is_its_first = start.number.is_none() || start.resume.is_none();
+    if start.launch.is_none() && is_its_first {
+        crate::secrets::handedto::forget(root, number);
+    }
 }
 
 /// **What the profile of the chat `starting` starts hands its program, read at its home**
@@ -838,8 +849,13 @@ pub fn spec_ready(
 /// Nobody is there to fill a missing one, so nothing is asked and the refusal says which it is.
 /// A home on a server with no desktop session has no keyring to read, and its own sealed store is
 /// #10608's: until then a key kept in a keyring is refused there, as any that cannot be read.
+///
+/// **Whether this is its home is asked again just before the read**: it may be a desktop's runner
+/// since the start began, or be unable to tell, and then it reads none. Whoever asked for the start
+/// is told what could not be read, and this machine's log why.
 fn handed_at_home(
     starting: &Starting<'_>,
+    beside: &dyn Beside,
     sign_in: Option<&crate::profilesignin::AtStart>,
     persona: Option<&str>,
 ) -> Result<crate::profilesignin::Handed, String> {
@@ -847,13 +863,31 @@ fn handed_at_home(
     let Some(sign_in) = sign_in.filter(|sign_in| !sign_in.credentials.is_empty()) else {
         return Ok(profilesignin::Handed::default());
     };
+    if !beside.is_its_home() {
+        return Err(NOT_HANDED.into());
+    }
     let (root, chat) = (starting.root, starting.start.program.as_deref());
     let handed = profilesignin::read_for_a_start(root, persona, &sign_in.credentials, None)
         .map_err(|why| {
+            let profile =
+                crate::shown::short(starting.start.profile.as_deref().unwrap_or_default());
+            tracing::warn!("purlis: profile '{profile}' could not be signed in: {why}");
+            let named: Vec<String> = sign_in
+                .credentials
+                .iter()
+                .map(|(variable, reference)| {
+                    format!(
+                        "{variable} ('{}' in vault '{}')",
+                        crate::shown::short(&reference.key),
+                        crate::shown::short(&reference.vault)
+                    )
+                })
+                .collect();
             format!(
-                "profile '{}' could not be signed in on the machine that is this project's \
-                     home: {why}",
-                crate::shown::short(starting.start.profile.as_deref().unwrap_or_default())
+                "profile '{profile}' could not be signed in on the machine that is this project's \
+                 home, so nothing was started: it hands its program {}, and not all of it could \
+                 be read there. That machine's log says why",
+                named.join(", ")
             )
         })?;
     let remembered = chat
@@ -868,7 +902,7 @@ fn handed_at_home(
             )
         });
     remembered.map_err(|why| {
-        secrets::handedto::forget(root, starting.number);
+        did_not_start(root, starting.number, starting.start);
         secrets::brokered::not_named_said(&why)
     })?;
     Ok(handed)
@@ -1810,7 +1844,7 @@ fn composed(
     };
     // The last that can refuse it: nothing is read for a start that was not to be, and one its
     // key refuses leaves no run behind.
-    let handed = handed_at_home(starting, ready.sign_in.as_ref(), persona.as_deref())?;
+    let handed = handed_at_home(starting, beside, ready.sign_in.as_ref(), persona.as_deref())?;
     // The run this start begins, written before its program can send a line (ADR 0066), and the
     // new chat counted towards this machine's opt-out rate (ADR 0067 §7, ruling V78 d).
     if let Err(why) = begun(starting, &ready, persona.as_deref(), sandbox, beside) {
