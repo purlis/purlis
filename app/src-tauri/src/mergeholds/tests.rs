@@ -3811,10 +3811,10 @@ fn a_merge_that_waited_as_purlis_stopped_is_told_its_chat_as_lost() {
     assert!(again.told_lost(|_| Some(9)).is_empty(), "told once");
 }
 
-/// #10977: a press of Merge is several questions of the forge, one after another. Each is timed by
-/// name, so a press that takes long names the one that did.
+/// #10977: a press of Merge asks the forge several things, one after another. Each step is timed
+/// by name, so a press that takes long names the one that did.
 #[test]
-fn a_press_times_each_question_it_asks_the_forge() {
+fn a_press_times_each_step_it_waits_for_the_forge_in() {
     purlis_core::unsteered!();
     let project = Fake::new();
     assert!(matches!(
@@ -3845,10 +3845,7 @@ fn a_press_times_each_question_it_asks_the_forge() {
         [
             "reading the request again",
             "reading where it stands",
-            "reading how it lands",
-            "reading where it stands",
-            "merging it",
-            "reading where it stands",
+            "landing it",
             "reading its merge commit",
         ]
     );

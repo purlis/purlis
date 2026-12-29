@@ -702,3 +702,73 @@ fn a_pushs_closings_start_no_program_for_a_chat_on_another_branch() {
 
     assert_eq!(beside_another, alone);
 }
+
+/// **The measurement behind #10977**, by hand: `cargo test --lib changes::tests::measure -- \
+/// --ignored --nocapture`, with the machine as busy as the report's. One Push of a repo with 1,800
+/// branches of its remote's, while 40 other chats have an issue: each step's milliseconds, and
+/// what reading the closing of every one of those chats cost before. The forge answers at once
+/// here, so its steps show purlis's own share; the network's is on top.
+#[test]
+#[ignore = "a measurement, printed: run by hand"]
+// The numbers are the measurement's whole point, read with `--nocapture`.
+#[allow(clippy::disallowed_macros)]
+fn measure_a_push_step_by_step() {
+    use crate::workmodel::{ChatLive, OpenChat};
+    use purlis_core::work::log::{Op, append, fold};
+    let world = World::new(&[("widget", &[])]);
+    let root = &world.plane;
+    let clone = root.join("workspaces/alpha/widget");
+    let tip = git(&clone, &["rev-parse", "main"]);
+    let packed: String = (0..1_800)
+        .map(|n| format!("{tip} refs/remotes/origin/work-{n:04}\n"))
+        .collect();
+    let refs = clone.join(".git/packed-refs");
+    let was = std::fs::read_to_string(&refs).unwrap_or_default();
+    std::fs::write(&refs, format!("{was}{packed}")).unwrap();
+    let mut chats = Vec::new();
+    for n in 0..40 {
+        let id = format!("01K6H10000AAAAAAAAAAAAAA{n:02}");
+        let key = format!("github:github.com/acme/widget#{}", 100 + n);
+        append(
+            root,
+            "alpha",
+            "01K6H0Z8Y3V1N3G4QK0A9T5B7C",
+            "2026-12-02T09:00:00Z".parse().unwrap(),
+            &Op::link_chat(purlis_core::work::TrackerKey::parse(&key).unwrap(), &id),
+        )
+        .unwrap();
+        chats.push(OpenChat {
+            session: n,
+            id,
+            name: "a chat".to_owned(),
+            branch: Some(format!("{}-other", 100 + n)),
+            folder: Some(clone.clone()),
+            live: ChatLive::default(),
+        });
+    }
+    let links = fold(root);
+
+    let began = std::time::Instant::now();
+    let _ = world.with(json!([]), |reach| {
+        crate::workstart::closings(root, &links, &chats, reach.backend_of)
+    });
+    println!(
+        "before: reading what 40 other chats close, {} ms, twice a push",
+        began.elapsed().as_millis()
+    );
+
+    let timed = purlis_core::opening::timed(|| {
+        world.with(first_push_closing(None), |reach| {
+            let closing = closings_for(root, "alpha", SLUG, &links, chats, reach);
+            let question = push_question_in(root, "alpha", SLUG, &closing, reach)?;
+            push_in(root, "alpha", SLUG, question.destinations, &closing, reach)
+        })
+    });
+    println!("now: the question and the push, {} ms", timed.ms);
+    for step in &timed.phases {
+        println!("  {:>6} ms  {}", step.ms, step.name);
+    }
+    let (pushed, recorded) = timed.out;
+    pushed.expect("the push");
+    assert_eq!(recorded.unspent(), Vec::new());
+}

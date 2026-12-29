@@ -210,7 +210,7 @@ describe("the keyboard when the title bar's Save and Update go (#10977)", () => 
     const save = await bar.findByRole("button", { name: "Save the project" });
     act(() => save.focus());
     await userEvent.keyboard("{Enter}");
-    const about = bar.getAllByRole("button").at(-1)!;
+    const about = bar.getAllByRole("button").at(-1) as HTMLElement;
     act(() => about.focus());
 
     await waitFor(() => expect(save).not.toBeInTheDocument());
