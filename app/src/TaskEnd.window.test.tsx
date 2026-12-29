@@ -115,6 +115,8 @@ function idle(name: string, more: Partial<TaskEnding> = {}): TaskEnding {
     below: [],
     stopping: false,
     reported: false,
+    can_merge: null,
+    any_can_merge: null,
     ...more,
   };
 }

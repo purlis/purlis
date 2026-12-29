@@ -329,4 +329,4 @@ pub(crate) fn millis(took: Duration) -> u32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -808,6 +808,13 @@ pub enum PersonSaid {
     /// **What became of a tell of this chat's that waited for room under a task limit**
     /// (#10646): purlis's own note. `number` is minted for it alone ([`Talk::went_out_word`]).
     WentOut { number: u32, word: WentOutWord },
+    /// **What became of a waiting task below this chat** (#10649), as the chat that asked for it
+    /// ended or the person closed it: purlis's own note. `number` is minted for it alone
+    /// ([`Talk::wait_word`]).
+    Wait {
+        number: u32,
+        word: crate::waitingwords::WaitWord,
+    },
     /// **The disk a task this chat dispatched works on is almost full** (#9010): purlis's own
     /// note, sent whether or not the task can start a command. `number` is minted for it alone
     /// ([`Talk::disk_word`]).
@@ -978,6 +985,7 @@ impl PersonSaid {
             | Self::StoppedWaiting { number, .. }
             | Self::RequestEnded { number, .. }
             | Self::WentOut { number, .. }
+            | Self::Wait { number, .. }
             | Self::DiskFull { number, .. }
             | Self::QuestionLost { number }
             | Self::Proposal { number, .. }
@@ -2107,6 +2115,18 @@ impl Talk {
         said.push(PersonSaid::WentOut { number, word });
     }
 
+    /// **Keeps purlis's note to chat `chat` of what became of waiting task `word.chat`** (#10649),
+    /// as [`Self::quiet_word`] keeps its own: one note a task, the latest.
+    pub fn wait_word(&mut self, chat: u32, word: crate::waitingwords::WaitWord) {
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        let said = self.person.entry(chat).or_default();
+        said.retain(
+            |one| !matches!(one, PersonSaid::Wait { word: was, .. } if was.chat == word.chat),
+        );
+        said.push(PersonSaid::Wait { number, word });
+    }
+
     /// **What was queued for task `task` is now `state`** (#10646), by its key: every follow-up,
     /// whoever sent it, that waited for room to wake the task.
     pub fn queued_became(&mut self, task: &str, state: &Delivered) {
@@ -2455,6 +2475,11 @@ impl Talk {
                 word.chat = new;
             }
             if let PersonSaid::WentOut { word, .. } = said
+                && word.chat == old
+            {
+                word.chat = new;
+            }
+            if let PersonSaid::Wait { word, .. } = said
                 && word.chat == old
             {
                 word.chat = new;
@@ -3155,6 +3180,7 @@ pub fn person_said(said: &PersonSaid) -> String {
         PersonSaid::StoppedWaiting { word, .. } => stopped_said(word),
         PersonSaid::RequestEnded { word, .. } => crate::requestended::said(word),
         PersonSaid::WentOut { word, .. } => went_out_said(word),
+        PersonSaid::Wait { word, .. } => crate::waitingwords::wait_said(word),
         PersonSaid::DiskFull { word, .. } => disk_said(word),
         PersonSaid::QuestionLost { .. } => QUESTION_LOST.to_owned(),
         PersonSaid::Proposal { word, .. } => proposal_said(word),
