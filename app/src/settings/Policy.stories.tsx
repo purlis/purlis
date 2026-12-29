@@ -12,7 +12,7 @@ import { expect } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PolicyState, SettingsFile } from "../bindings";
 import { forgetPolicies } from "../projectPolicy";
-import { TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import { CARRIED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { SettingGroup } from "./components";
 import type { LiveSetting } from "./groups";
@@ -97,6 +97,31 @@ export const ForeignKey: Story = {
     await untilFocused(
       () => canvas.getByRole("button", { name: "Make a new key and accept" }),
       "Tab reaches Make a new key and accept",
+    );
+    expectFocusInSight();
+  },
+};
+
+/** **Merges carried without the person** (#10657): on a chat's vouch, on one by a chat that has
+ *  closed since, and on none. The log alone, with the count that opens it. */
+export const CarriedMerges: Story = {
+  render: () => (
+    <div style={{ inlineSize: 720 }}>
+      <span id="policy-label">Enforcement log</span>
+      <WouldHaveBlocked plane={PLANE} ids={{ ...IDS, id: "blocked" }} />
+      <PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />
+    </div>
+  ),
+  beforeEach: () => {
+    mockIPC((cmd) => (cmd === "policy_log" ? CARRIED_MERGES : null));
+  },
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByText("Would have blocked: 3");
+    await expect(await canvas.findAllByText(/^Carried for #12/)).toHaveLength(3);
+    await userEvent.tab();
+    await untilFocused(
+      () => canvas.getByRole("button", { name: "Open the enforcement log" }),
+      "Tab reaches Open the enforcement log",
     );
     expectFocusInSight();
   },

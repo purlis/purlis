@@ -120,7 +120,8 @@ pub const REPOS_MODEL_CHANGED: &str = "repos-model-changed";
 
 /// **What a window without the Repos view is sent** (R-258, R-305, design §7.2): the disks'
 /// pressure and each workspace's disk notices, only when they change, for the Repos icon's dot
-/// and the title bar's workspace chip.
+/// and the title bar's workspace chip. What is free is in it while a disk is low, since the
+/// notice says it (#10747).
 pub const REPOS_GLANCE: &str = "repos-glance";
 
 /// **Sends the Repos view's event to the windows holding `plane`'s Repos view open** (R-305),

@@ -1243,7 +1243,7 @@ function RememberDialog({
         if (!writing) onCancel();
       }}
       title={`Remember ${secret} for ${persona.persona}`}
-      cancel={{ isDisabled: writing, onPress: onCancel }}
+      cancel={{ unavailable: writing, onPress: onCancel }}
       main={{
         children: writing ? "Adding…" : "Add the line",
         reserve: ["Add the line", "Adding…"],
@@ -1310,7 +1310,7 @@ function RenameDialog({
         box?.select();
         return box;
       }}
-      cancel={{ isDisabled: busy, onPress: onCancel }}
+      cancel={{ unavailable: busy, onPress: onCancel }}
       main={{
         // Said while the core writes it (D-630-3, #1719).
         children: writing ? "Renaming…" : "Rename",
@@ -1392,7 +1392,7 @@ function NoSeedDialog({
           </p>
         </>
       }
-      cancel={{ isDisabled: marking }}
+      cancel={{ unavailable: marking }}
       main={{
         children: marking ? "Marking…" : "Mark as no 2FA seed",
         reserve: ["Mark as no 2FA seed", "Marking…"],
@@ -1449,7 +1449,7 @@ function DeleteDialog({
       }}
       title={`Delete ${secret} from ${vault}?`}
       description={<p className="came-back ui-text-secondary">{deleteSaid(held)}</p>}
-      cancel={{ isDisabled: busy }}
+      cancel={{ unavailable: busy }}
       main={{
         children: deleting ? "Deleting…" : "Delete",
         reserve: ["Delete", "Deleting…"],

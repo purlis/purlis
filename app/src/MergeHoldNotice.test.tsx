@@ -85,6 +85,7 @@ const hold: Shown = {
     number: 12,
     head: HEAD,
     facts: FACTS,
+    queues: false,
     performing: null,
   },
   risk: {
@@ -199,6 +200,7 @@ describe("a held merge on its chat's pane", () => {
         number: 12,
         head: "89abcdef",
         facts: FACTS,
+        queues: false,
         performing: null,
       },
       risk: {
@@ -253,6 +255,7 @@ describe("a held merge on its chat's pane", () => {
         number: 12,
         head: HEAD,
         facts: { ...FACTS, checks: "FAILED", question: 2 },
+        queues: false,
         performing: null,
       },
     };

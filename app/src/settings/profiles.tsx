@@ -225,21 +225,17 @@ function offeredVersion(profile: MachineProfileRow): string | undefined {
 function EntryButton({
   label,
   spoken,
-  disabled,
+  busy,
   onClick,
 }: {
   label: string;
   spoken: string;
-  disabled: boolean;
-  onClick: () => void;
+  busy: boolean;
+  /** One that gives its promise back is at work until that settles. */
+  onClick: () => unknown;
 }) {
   return (
-    <Button
-      aria-label={spoken}
-      isDisabled={disabled}
-      onPress={onClick}
-      className="ui-setting-reset"
-    >
+    <Button aria-label={spoken} unavailable={busy} onPress={onClick} className="ui-setting-reset">
       {label}
     </Button>
   );
@@ -348,7 +344,7 @@ const listed = (plane: string | undefined): LiveSetting => ({
                                   key={plan.id}
                                   label={`Sign in to ${plan.title}`}
                                   spoken={`Sign in to ${plan.title}: ${profile.name}`}
-                                  disabled={now.busy}
+                                  busy={now.busy}
                                   onClick={() => askProfileSignIn(plane, profile.name, plan.id)}
                                 />
                               ))
@@ -358,7 +354,7 @@ const listed = (plane: string | undefined): LiveSetting => ({
                                   profile.standing === "signed-in" ? "Sign in again" : "Sign in"
                                 }
                                 spoken={`${profile.standing === "signed-in" ? "Sign in again" : "Sign in"}: ${profile.name}`}
-                                disabled={now.busy}
+                                busy={now.busy}
                                 onClick={() => askProfileSignIn(plane, profile.name)}
                               />
                             ))}
@@ -378,10 +374,10 @@ const listed = (plane: string | undefined): LiveSetting => ({
                             <EntryButton
                               label="Update the pin"
                               spoken={`Update the pin of ${profile.name} to ${offeredVersion(profile)}`}
-                              disabled={now.busy}
+                              busy={now.busy}
                               onClick={() => {
                                 const version = offeredVersion(profile) ?? "";
-                                void acting(
+                                return acting(
                                   () => commands.machineProfilePin(profile.name, version),
                                   () =>
                                     `${profile.name}: its chats run on ${profile.harness} ${version} from now on.`,
@@ -397,9 +393,9 @@ const listed = (plane: string | undefined): LiveSetting => ({
                             <EntryButton
                               label="Import again"
                               spoken={`Import again: ${profile.name}`}
-                              disabled={now.busy}
+                              busy={now.busy}
                               onClick={() =>
-                                void acting(
+                                acting(
                                   () => commands.machineProfileImport(profile.name),
                                   (done) => importedSays(profile.name, done),
                                 )
@@ -409,8 +405,8 @@ const listed = (plane: string | undefined): LiveSetting => ({
                           <EntryButton
                             label="Remove…"
                             spoken={`Remove ${profile.name}`}
-                            disabled={now.busy}
-                            onClick={() => void askRemove(profile)}
+                            busy={now.busy}
+                            onClick={() => askRemove(profile)}
                           />
                         </span>
                       </ControlCell>

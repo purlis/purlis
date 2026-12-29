@@ -28,6 +28,7 @@ const KINDS: (ShownKind | undefined)[] = [
   "working",
   "needs-you",
   "waiting-on-tasks",
+  "waiting-on-request",
   "asking",
   "done",
   "failed",
@@ -49,6 +50,8 @@ describe("the count of an open task", () => {
       // A task that is itself waiting on its own tasks is at work.
       "waiting-on-tasks": "working",
       "needs-you": "waiting",
+      // It has reported, and its asking chat can still send it a fix (#10654).
+      "waiting-on-request": "waiting",
       idle: "waiting",
       // A row that says nothing yet.
       undefined: "waiting",

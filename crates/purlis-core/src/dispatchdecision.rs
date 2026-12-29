@@ -795,6 +795,36 @@ pub fn root_of(number: u32, open: &[(u32, &crate::reopen::Chat)]) -> Option<Stri
     record(number, open)?.lineage_root().map(str::to_owned)
 }
 
+/// **The most tasks of one lineage that wait on their requests at once** (#10649). Asleep they
+/// count toward no task limit, so this is what bounds them.
+pub const MOST_WAITING_PER_LINEAGE: usize = 16;
+
+/// **Why task `task`, which has reported, may not start to wait on its request** (#10649): the
+/// sentence its asking chat is told where [`MOST_WAITING_PER_LINEAGE`] others of its lineage
+/// ([`root_of`]) already wait, asleep or awake, and `None` where there is room. A lineage whose
+/// root is not known is counted with every other such one.
+///
+/// Nothing calls it yet: the report path does once a report starts the wait.
+pub fn no_room_to_wait(task: u32, open: &[(u32, &crate::reopen::Chat)]) -> Option<String> {
+    let its = record(task, open)?;
+    let root = its.lineage_root();
+    let waiting = open
+        .iter()
+        .filter(|(number, chat)| {
+            *number != task
+                && chat.lineage_root() == root
+                && chat
+                    .from
+                    .as_ref()
+                    .is_some_and(|from| from.report.request().is_some())
+        })
+        .count();
+    (waiting >= MOST_WAITING_PER_LINEAGE).then(|| {
+        let name = crate::reopen::shown_name(its, None);
+        crate::waitingwords::at_the_cap(&name, MOST_WAITING_PER_LINEAGE)
+    })
+}
+
 /// The lineage of chat `asking` among `open`, the chats the app has open by its number for
 /// each, for a dispatch across `pair`. `default` is the persona a chat that names none runs
 /// as, and `working` whether a chat's program is still running.
@@ -1537,6 +1567,39 @@ mod tests {
         assert_eq!(seen(5, &open).lineage, 2);
         assert_eq!(root_of(4, &open).as_deref(), Some(ROOT_ID));
         assert_eq!(root_of(5, &open).as_deref(), Some(OTHER_ID));
+    }
+
+    #[test]
+    fn a_seventeenth_waiting_task_of_a_lineage_has_no_room_to_wait() {
+        let waiting = |root: &str| {
+            let mut chat = under(root, 1, 1, Some("builder"));
+            chat.from.as_mut().unwrap().report = Owed::Waiting { request: 12 };
+            chat
+        };
+        let mut reports = under(ROOT_ID, 1, 1, Some("builder"));
+        reports.label = Some("build the form".to_owned());
+        let mut chats: Vec<(u32, Chat)> = (10..25).map(|n| (n, waiting(ROOT_ID))).collect();
+        // Another lineage's, and one of this lineage that waits on nothing.
+        chats.extend((40..60).map(|n| (n, waiting(OTHER_ID))));
+        chats.push((70, under(ROOT_ID, 1, 1, Some("builder"))));
+        chats.push((9, reports));
+        let refused = |chats: &[(u32, Chat)]| {
+            let open: Vec<(u32, &Chat)> = chats.iter().map(|(n, chat)| (*n, chat)).collect();
+            no_room_to_wait(9, &open)
+        };
+        assert_eq!(refused(&chats), None, "15 wait");
+
+        chats.push((25, waiting(ROOT_ID)));
+        assert_eq!(
+            refused(&chats).as_deref(),
+            Some(
+                "`build the form` ended at its report: 16 tasks of this lineage already wait on \
+                 requests."
+            )
+        );
+
+        chats.retain(|(n, _)| *n != 12);
+        assert_eq!(refused(&chats), None, "one of them ended");
     }
 
     #[test]

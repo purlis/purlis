@@ -60,12 +60,48 @@ pub struct Asked<'a> {
     /// machine's (Linux's mount table; elsewhere the manifest walk's device comparison). A test
     /// passes a fake.
     pub mounts: Option<&'a (dyn mounts::Mounts + Sync)>,
+    /// **What the person agreed to of each folder** (R-191, R-314): where it is given, a folder
+    /// it does not name, or one on another branch than it says, is kept, and a branch it says
+    /// is kept is kept whatever `branches` would do. `None` for a run nobody chose a list for.
+    pub agreed: Option<&'a Agreed>,
     /// **The trash path** (A3b.2, design §3.4 steps 10 and 11, §3.5): where it is given, a
     /// folder is moved into a trash place, checked there against M0, and deleted through the
     /// `Deleter` seam. `None` keeps today's guarded removal (`remove_as`): every caller in
     /// production passes `None` until A4.2's switch, so nothing fills a trash that nothing
     /// empties (B-12, D24.7); the trash path runs in tests.
     pub trash: Option<&'a TrashPath<'a>>,
+}
+
+/// **What the person agreed to of one folder of their list** (R-191, R-314): the branch it was
+/// shown on, `None` for no branch, and what they were told becomes of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgreedTo {
+    pub branch: Option<String>,
+    pub fate: BranchFate,
+}
+
+/// Each folder the person agreed to remove, and what they saw of it.
+pub type Agreed = std::collections::BTreeMap<Folder, AgreedTo>;
+
+impl Asked<'_> {
+    /// Which policy `folder`'s own branch goes by: every branch the person was not told is
+    /// deleted is kept.
+    fn branches_of(&self, folder: &Folder) -> BranchPolicy {
+        match self.agreed.map(|agreed| agreed.get(folder)) {
+            None => self.branches,
+            Some(Some(to)) if to.fate == BranchFate::Deleted => self.branches,
+            Some(_) => BranchPolicy::KeepAll,
+        }
+    }
+
+    /// Whether a folder found on `branch` is as the person agreed to it.
+    fn is_as_agreed(&self, folder: &Folder, branch: Option<&str>) -> bool {
+        self.agreed.is_none_or(|agreed| {
+            agreed
+                .get(folder)
+                .is_some_and(|to| to.branch.as_deref() == branch)
+        })
+    }
 }
 
 /// **What the trash path moves and deletes with** (A3b.2): the two trash places, the rename
@@ -474,9 +510,19 @@ pub trait Later: Sync {
     fn later(&self, mark: ulid::Ulid);
 }
 
-/// What `clear` cleared of build outputs (phase 4's D4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Cleared {}
+/// **Why a folder's build outputs were cleared** (design §5.1, D14.5), as its Removed line and its
+/// mark write it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum ClearedBecause {
+    /// Its disk was low.
+    Pressure,
+    /// Its commits reached its base, and something keeps the folder.
+    ReachedBase,
+    /// The person's **Clear build outputs**.
+    You,
+}
 
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
@@ -683,6 +729,37 @@ pub enum Because {
     NewerVersion,
 }
 
+impl Because {
+    /// **Why a run over `records` proposes** (R-190): the one reading of it, which a run, the
+    /// Repos view's proposal and `purlis doctor` share.
+    pub fn of_records(records: &dyn Records) -> Self {
+        match (records.unrecorded(), records.newer_version()) {
+            (Some(Unrecorded::NoDataHome), _) => Self::NoDataFolder,
+            (Some(Unrecorded::NoApp), _) => Self::NotChosenYet,
+            (None, Ok(true)) => Self::NewerVersion,
+            (None, Ok(false)) => Self::NotChosenYet,
+            (None, Err(why)) => Self::StateUnwritable(why.to_string()),
+        }
+    }
+
+    /// **Whether it stops the person's own Remove too**: purlis cannot record a removal here, or
+    /// another purlis manages these folders. The rest only stop purlis removing by itself.
+    pub fn stops_the_person(&self) -> bool {
+        match self {
+            Self::AnotherWindowSweeps
+            | Self::NoDataFolder
+            | Self::StateUnwritable(_)
+            | Self::DiskFull
+            | Self::NewerVersion => true,
+            Self::NotChosenYet
+            | Self::Listed
+            | Self::TurnedOff { .. }
+            | Self::SettingsUnreadable
+            | Self::SettingUnsaved(_) => false,
+        }
+    }
+}
+
 /// Why an entry purlis stopped working on was set aside (design §3.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -879,15 +956,28 @@ pub enum Step {
     ForwardFailed { ts: String, why: FailWhy },
     /// The person's **Delete it…**.
     DeleteAsked { ts: String },
-    /// A clearing of build outputs begins (§5.1): its mark's first line.
+    /// A clearing of build outputs begins (§5.1): its mark's first line. `line` is what its
+    /// Removed line needs, so recovery can write it from the mark alone.
     Clearing {
         ts: String,
         ws: String,
         repo: String,
         piece: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<Box<ClearingLine>>,
     },
-    /// One build output, by its identity, before its rename.
-    ClearingEntry { path: String, dev: u64, ino: u64 },
+    /// One build output, by its identity and its path in the folder, before its rename. `bytes`
+    /// is its size as last measured, where it was. `in_place` where nothing renames it: it is on
+    /// another disk, and the deleting child deletes it where it stands (R-637).
+    ClearingEntry {
+        path: String,
+        dev: u64,
+        ino: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_place: bool,
+    },
     /// The clearing is done.
     Cleared { ts: String, bytes: u64 },
 }
@@ -949,6 +1039,24 @@ pub struct Marked {
     pub by: String,
     /// The writer, for `purlis doctor` only: no liveness is read from it (R-108).
     pub writer: Writer,
+}
+
+/// **What a clearing's Removed line says of its folder** (R-241), kept on the mark's `clearing`
+/// line: everything but the bytes, which its entries' lines hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClearingLine {
+    pub because: ClearedBecause,
+    /// The folder's branch, `""` where it is on none.
+    pub branch: String,
+    pub base: String,
+    /// The owning task's or chat's title, where one exists.
+    pub title: Option<String>,
+    pub last_commit: LastCommit,
+    /// [`Trigger::spelled`].
+    pub trigger: String,
+    /// [`Trigger::request`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_request: Option<u64>,
 }
 
 /// The process that wrote a mark, for `purlis doctor` only.
@@ -1370,6 +1478,10 @@ pub enum RemovedWhy {
         chat: u32,
     },
     FromTerminal,
+    /// Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore.
+    BuildOutputsCleared {
+        because: ClearedBecause,
+    },
 }
 
 /// [`RemovedLine`] as it is written: its trigger as a word, and a merge seen's request beside
@@ -1759,6 +1871,37 @@ pub mod said {
     /// place's disk, which the sweep leaves for the person.
     pub const OTHER_DISK: &str = "It is on another disk, so purlis does not remove it by itself.";
 
+    /// [`super::clearing::NotCleared::OtherDisk`] (R-637, J-8): a folder on neither trash place's
+    /// disk, whose build outputs the sweep leaves for the person.
+    pub const OUTPUTS_ON_ANOTHER_DISK: &str =
+        "It is on another disk, so purlis does not clear its build outputs by itself.";
+
+    /// **A clearing's sentence on its Removed line** (R-241, design §3.6): why, then `bytes`, the
+    /// cleared outputs' size as last measured, where every one of them was.
+    pub fn build_outputs_cleared(
+        because: super::ClearedBecause,
+        base: &str,
+        bytes: Option<u64>,
+    ) -> String {
+        use super::ClearedBecause as B;
+        let why = match because {
+            B::Pressure => "Build outputs cleared · disk was low".to_owned(),
+            B::ReachedBase => format!("Build outputs cleared · its commits are on {base}"),
+            B::You => "You cleared its build outputs".to_owned(),
+        };
+        match bytes {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "bytes as the window's f64, exact below 2^53"
+            )]
+            Some(bytes) => format!(
+                "{why} · {}",
+                crate::reposmodel::words::gb_said(bytes as f64)
+            ),
+            None => why,
+        }
+    }
+
     /// What a mark ends `released` with where its folder changed while it was in the trash, and
     /// was put back (R-116, step 11).
     pub const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
@@ -1977,6 +2120,9 @@ pub enum Heard {
     Read {
         ws: String,
         answers: Vec<(Folder, Result<Removal, Kept>)>,
+        /// What becomes of the branch of each finished one, if its folder is removed
+        /// ([`its_branch`], R-314).
+        fates: Vec<(Folder, BranchFate)>,
     },
     /// A workspace's open removal marks, as the intent record reads them now (F1.2's
     /// `view_marks`; #8803, R-033): each folder a removal has marked, and how the Repos view
@@ -2404,6 +2550,8 @@ pub const TRASH: &str = "trash";
 #[cfg(unix)]
 pub mod child;
 #[cfg(unix)]
+pub mod clearing;
+#[cfg(unix)]
 pub mod deleter;
 pub mod here;
 #[cfg(unix)]
@@ -2430,6 +2578,8 @@ pub mod sweeper;
 #[cfg(unix)]
 pub mod trash;
 
+#[cfg(unix)]
+pub use clearing::{Cleared, clear, may_clear};
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]

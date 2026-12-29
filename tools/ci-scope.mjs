@@ -226,14 +226,16 @@ export const READ_BY_RUST = [
 export const READ_BY_WEB = ["crates/purlis-core/src/theme/built-in/"];
 
 // What the iPhone app's page and bridge are built from, outside `ios/` (#9910): the window's
-// families, theme and stylesheet, which `ios/web` imports, and the one crate the bridge links. A
-// change to one runs `ios` as well as what its path runs. `app/.storybook/` and the built-in
+// families, theme and stylesheet, which `ios/web` imports, the one crate the bridge links, and
+// Usage data's, which it will and the job builds for an iPhone (#10806). A change to one runs `ios`
+// as well as what its path runs. `app/.storybook/` and the built-in
 // themes already run everything. A folder ends in `/`.
 export const READ_BY_IOS = [
   "app/src/styles.css",
   "app/src/theme/",
   "app/src/ui/",
   "crates/client-protocol/",
+  "crates/usage-data/",
 ];
 
 // Vitest's files (from `app/`) that read Rust: `copy.rust.test.ts` holds the window's copy written
@@ -255,6 +257,7 @@ export const RUST_READERS = [
   "src/artifactPage.test.ts",
   "src/askLabels.guard.test.ts",
   "src/copy.rust.test.ts",
+  "src/keptUpdates.rust.test.ts",
   "src/layoutProjects.test.ts",
   "src/phone/home.test.ts",
   "src/settings/linkedGroups.test.ts",

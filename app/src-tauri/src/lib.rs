@@ -121,6 +121,7 @@ mod findfiles;
 mod finished;
 mod firstrun;
 mod firsttask;
+mod foldersapply;
 mod forgeaccounts;
 mod forgepkce;
 #[cfg(feature = "forge-wiring")]
@@ -347,6 +348,7 @@ mod vaultroute;
 mod vaults;
 mod vaultswaiting;
 mod views;
+mod waitends;
 mod watchset;
 mod windowevents;
 mod windowprefs;
@@ -1079,6 +1081,22 @@ pub struct HandedFromNote {
     /// open (`Owed::Waiting`). Absent for every other chat.
     #[specta(optional, type = Option<u32>)]
     pub request: Option<u64>,
+    /// What its dispatch record says of that wait (#10654), where it keeps one. Absent for every
+    /// chat that waits on no request.
+    #[specta(optional)]
+    pub waiting: Option<WaitingNote>,
+}
+
+/// What a waiting task's dispatch record says of its wait, as its row and its Update say it
+/// (#10654).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct WaitingNote {
+    /// The dispatch record's id: what its finished row is keyed by once it ends.
+    pub id: String,
+    /// The repo its request is in, or `null` where the record says none.
+    pub repo: Option<String>,
+    /// When it last reported, UTC, or `null` where the record keeps no report of it.
+    pub reported: Option<String>,
 }
 
 impl HandedFromNote {
@@ -1102,6 +1120,8 @@ impl HandedFromNote {
             request: (from.mode == purlis_core::reopen::Mode::Task)
                 .then(|| from.report.request())
                 .flatten(),
+            // As its outcome is: from its dispatch record, for a list of rows.
+            waiting: None,
         }
     }
 }
@@ -1161,6 +1181,9 @@ fn with_task_standing(
         && (from.reported || from.unreported)
     {
         from.outcome = outcomes.of_task(session).map(str::to_owned);
+        if from.request.is_some() {
+            from.waiting = outcomes.waiting_of(session);
+        }
     }
     drawn
 }
@@ -2871,7 +2894,7 @@ fn close_session(
     plane: PlaneId,
     session: u32,
 ) -> Result<(), String> {
-    planes.held(&plane)?.close_chat(session)
+    planes.held(&plane)?.close_chat_by_the_person(session)
 }
 
 /// Drops a chat's request for the operator until it asks again — the needs-you item's Ignore

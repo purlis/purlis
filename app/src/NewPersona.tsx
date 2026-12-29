@@ -90,7 +90,7 @@ export function NewPersona({
       summary={
         waits ? "Create persona needs Delegate when, or a persona it inherits from." : undefined
       }
-      cancel={{ isDisabled: making, onPress: onCancel }}
+      cancel={{ unavailable: making, onPress: onCancel }}
       main={{
         children: making ? "Creating…" : "Create persona",
         reserve: ["Create persona", "Creating…"],

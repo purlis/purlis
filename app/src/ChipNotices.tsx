@@ -23,6 +23,7 @@ import { CARD_STOP } from "./regionCycle";
 import { noticeSeenKey } from "./seenRows";
 import type { SettingsLink } from "./settings/links";
 import { HungPopover } from "./ui/popover/Popover";
+import type { NoticeTone } from "./ui/notice/Notice";
 import { mostUrgentOf, type NoticeKind } from "./ui/titlebar/TitleBarWorkspaces";
 
 /**
@@ -52,8 +53,9 @@ export type StandingNotice = {
   /** **How urgent it is**, which the chip's dot shows (#3650): a stale repo and a layout
    *  behind are warnings (▲). News (●) where it is not said. */
   kind?: NoticeKind;
-  /** Its look, as the centre's line has it: trouble once a press was refused. */
-  tone?: "news" | "trouble";
+  /** Its look, as the centre's line has it: trouble once a press was refused, attention where
+   *  something is about to go wrong (a low disk, #10747). */
+  tone?: NoticeTone;
   /** Its accessible name, where the sentence alone would not make a good one. */
   label?: string;
 } & StandingWays;

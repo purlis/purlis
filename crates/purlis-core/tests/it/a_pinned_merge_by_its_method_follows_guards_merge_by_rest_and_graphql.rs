@@ -190,7 +190,7 @@ fn under_log_gh_pr_merge_with_its_head_pinned_is_carried_and_logged_by_every_met
 }
 
 #[test]
-fn under_off_both_are_carried_and_nothing_is_logged() {
+fn under_off_both_are_carried_and_each_has_its_line() {
     purlis_core::unsteered!();
     let (s, lines, _) = scene(Mode::Off, true);
     assert!(forwarded(&rest_merge(&s, "acme/app", "merge", Some(HEAD))));
@@ -200,7 +200,7 @@ fn under_off_both_are_carried_and_nothing_is_logged() {
         "MERGE",
         Some(HEAD)
     )));
-    assert!(lines.lock().unwrap().is_empty());
+    assert_eq!(lines.lock().unwrap().len(), 2);
 }
 
 #[test]

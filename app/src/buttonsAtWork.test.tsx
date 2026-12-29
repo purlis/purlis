@@ -13,15 +13,18 @@ import type {
   RepoSaving,
   VaultContents,
 } from "./bindings";
+import { KillSwitch } from "./KillSwitch";
 import { LinkWorkItem } from "./LinkWorkItem";
 import { MemoryArchiveTab } from "./MemoryArchiveTab";
 import { Notice } from "./Notice";
+import { ProtectionRow } from "./ProtectionRow";
 import { RunnerWriteTab } from "./RunnerWriteTab";
 import { SavingView } from "./SavingView";
 import { SecretAskNotice } from "./SecretAskNotice";
 import { DeletedPage } from "./SkillStudioDeleted";
 import { VaultTab } from "./VaultTab";
 import { ENTRIES, runAsk } from "./secretAsk.testkit";
+import { CardButton } from "./ui/card/CardButton";
 import { ACCEPT_GAP, LockRows } from "./settings/lockRows";
 import { notLocked } from "./settings/lockRows.testkit";
 
@@ -213,11 +216,83 @@ describe("a press at work (#10789)", () => {
     expect(back).not.toHaveAttribute("aria-busy");
   });
 
+  it("shows on the stop of every chat, and keeps the keyboard", async () => {
+    core({ agents_stopped: false });
+    render(<KillSwitch />);
+    const stop = await screen.findByRole("button", { name: /stop every chat and shell/i });
+    await userEvent.click(stop);
+    await waitFor(() => expect(stop.querySelector(".spinning")).not.toBeNull());
+    expect(stop).toHaveAttribute("aria-busy", "true");
+    expect(stop).toHaveFocus();
+  });
+
+  it("keeps the keyboard on Use Basic sandbox while the page's act is done", () => {
+    const row = (busy: boolean) => (
+      <ProtectionRow
+        value="off"
+        onChange={vi.fn()}
+        noSandbox={{ refused: { said: "The team's file keeps a vault." } } as never}
+        disabled={busy}
+      />
+    );
+    const { rerender } = render(row(false));
+    const basic = screen.getByRole("button", { name: "Use Basic sandbox" });
+    basic.focus();
+    rerender(row(true));
+    expect(basic).toHaveFocus();
+    expect(basic).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("takes no press on a card while another is at work, and keeps the keyboard", async () => {
+    const pick = vi.fn();
+    const { rerender } = render(<CardButton title="acme/app" onPress={pick} />);
+    const card = screen.getByRole("button", { name: "acme/app" });
+    card.focus();
+    rerender(<CardButton title="acme/app" onPress={pick} unavailable />);
+    await userEvent.click(card);
+    expect(pick).not.toHaveBeenCalled();
+    expect(card).toHaveFocus();
+    expect(card).not.toHaveAttribute("disabled");
+  });
+
   it("keeps the keyboard on a dialog's answer while it links", () => {
     render(<LinkWorkItem chat="developer 7" linking onLink={vi.fn()} onCancel={vi.fn()} />);
     const link = screen.getByRole("button", { name: "Linking…" });
     expect(link).toHaveAttribute("aria-busy", "true");
     expect(link).not.toHaveAttribute("disabled");
+  });
+});
+
+describe("a store that was refused (#10789)", () => {
+  it("puts the keyboard in the emptied box of its variable, and says why", async () => {
+    const contents = {
+      name: "ops",
+      provider: "1password",
+      count: 0,
+      health: { ok: true, detail: "0 secrets" },
+      secrets: [],
+      refused: null,
+      identity_unset_elsewhere: [],
+      identity: [
+        { variable: "OP_A", held: "nowhere" },
+        { variable: "OP_B", held: "nowhere" },
+      ],
+      identity_in_app_env: [],
+      left_behind: [],
+    };
+    mockIPC((cmd) => {
+      if (cmd === "vault_open") return contents;
+      if (cmd === "secret_need_personas") return [];
+      if (cmd === "vault_identity_put") throw "the keychain said no";
+      return new Promise(() => undefined);
+    });
+    render(<VaultTab plane={PLANE} vault="ops" onChanged={vi.fn()} />);
+    const box = await screen.findByLabelText("Token for $OP_B");
+    await userEvent.type(box, "t0ken");
+    await userEvent.click(screen.getByRole("button", { name: "Store the token for $OP_B" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the keychain said no");
+    await waitFor(() => expect(box).toHaveFocus());
+    expect(box).toHaveValue("");
   });
 });
 

@@ -444,7 +444,7 @@ fn each_reason_kind_is_the_kind_reasons_names() {
     for row in table() {
         let kinds: Vec<ReasonKind> = said(&row.facts, &Limits::default(), &now())
             .iter()
-            .map(|reason| reason.kind)
+            .map(|reason| reason.kind.clone())
             .collect();
         let named = crate::reposmodel::reasons(&row.facts);
         if !named.is_empty() {
