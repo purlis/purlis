@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798552253402,
+  "lastUpdate": 1798552665971,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92022,6 +92022,48 @@ window.BENCHMARK_DATA = {
             "value": 101.80609100000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.163, 101.318, 101.806, 102.373, 102.410 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a6e76d8e4a3961ab640eb452f01f5bd16de1db6f",
+          "message": "A cherry-pick or revert paused between picks reads as stopped (#10965) (#10980)\n\n* A cherry-pick or revert paused between picks: the tests that fail (#10965)\n\ngit leaves only .git/sequencer between the picks of a sequence, so purlis\nreads the folder as not stopped.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0N4A2Y74GFS52X8CSJ2RBD\nPurlis-Persona: steward\n\n* A cherry-pick or revert paused between picks reads as stopped (#10965)\n\nBetween the picks of a sequence git leaves only .git/sequencer. It is now\none of the markers, read by the verb its todo starts with, as git status\nreads it; where that says neither, it is named as one or the other.\n\nA branch folder's record rule already refused sequencer/, before that check\ncould name it. It still refuses, and now names git's own ways out.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0N4A2Y74GFS52X8CSJ2RBD\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-29T12:52:03Z",
+          "tree_id": "f8feea406328782b8d2ceb98cff058b03456a6a9",
+          "url": "https://github.com/purlis/purlis/commit/a6e76d8e4a3961ab640eb452f01f5bd16de1db6f"
+        },
+        "date": 1798552647423,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.358992,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.357, 0.359, 0.359, 0.361, 0.362 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.401598,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.287, 16.359, 16.402, 16.411, 16.450 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.21615449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.404, 100.886, 101.216, 101.663, 101.905 ms"
           }
         ]
       }
