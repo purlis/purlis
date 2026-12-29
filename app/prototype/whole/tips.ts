@@ -8,6 +8,8 @@ export function bridgeTips() {
       for (const node of addedNodes) {
         const tip = node instanceof HTMLElement ? (node.matches('[data-scope="tooltip"]') ? node : node.querySelector<HTMLElement>('[data-scope="tooltip"][data-part="root"]')) : null;
         if (tip === null) continue;
+        // A row's ⋯ says nothing its row does not: no tooltip, so passing down a list opens none.
+        if (document.documentElement.dataset.second === "true" && document.querySelector(":is(.calm-more, .w-more-row) :hover")) { tip.style.display = "none"; continue; }
         // Placed a frame later.
         requestAnimationFrame(() => {
           const on = [...document.querySelectorAll<HTMLElement>("[data-tooltip-target]:hover, [data-scope='button'][data-part='root']:hover")].at(-1);

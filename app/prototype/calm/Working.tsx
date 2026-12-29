@@ -1,0 +1,28 @@
+// PROTOTYPE (#10909), throwaway: never merged. The one sign that says "working", wherever it stands:
+// a persona's mark in a row, a tab or a pane's head, a busy button, a line of words. `working.css`
+// draws it in three ways, by `data-work` on the window: `ring`, `light` and `line`.
+
+/** All of them turn together, however late each was drawn: every one counts from the page's start. */
+const inStep = (on: HTMLElement | null) => {
+  if (on) for (const one of on.getAnimations({ subtree: true })) one.startTime = 0;
+};
+
+/** `alone`: in a line of words or a button. Else in a mark, which places it. */
+export function Working({ alone = false }: { alone?: boolean }) {
+  return (
+    <span className="working" data-alone={alone || undefined} ref={inStep} aria-hidden="true">
+      <svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.75" /><circle cx="6" cy="6" r="4.75" /></svg>
+      <i />
+    </span>
+  );
+}
+
+/** A busy sign, once shown, stays 1 s: a flash says nothing. What it did is told at once: only the
+ *  button waits. Give the act's promise; hand the answer to the button. */
+export async function shownAWhile<T>(act: Promise<T>, shownAfter = 300): Promise<T> {
+  const from = performance.now();
+  const done = await act;
+  const took = performance.now() - from;
+  if (took > shownAfter) await new Promise((go) => setTimeout(go, Math.max(0, shownAfter + 1000 - took)));
+  return done;
+}

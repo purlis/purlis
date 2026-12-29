@@ -4,6 +4,7 @@ import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import { asksIn, chatsIn, idOf, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
+import { shownAWhile } from "../calm/Working";
 
 export type Pane = { kind: "chat"; id: string } | { kind: "split"; dir: "row" | "column"; share: number; a: Pane; b: Pane };
 export type Tab = { id: string; project: number; ws: string; tree: Pane; focus: string; pinned?: boolean };
@@ -375,13 +376,13 @@ export function second(on: boolean) {
   if (!on && has) set({ asks: state.asks.filter((one) => one.id !== "save") });
 }
 /** Resolves when it is done, so the button that asked shows its own work. */
-export const saveAgain = () => new Promise<void>((done) => setTimeout(() => {
+export const saveAgain = () => shownAWhile(new Promise<void>((done) => setTimeout(() => {
   const asks = state.asks.filter((one) => one.id !== "save");
   set({ saved: true, ...nextAsk("save", asks), asks });
   tell("Saved", "The project");
   toAsk();
   done();
-}, 1400));
+}, 1400)));
 export function showSave() {
   set({ scope: "project", openAsk: "save", ...(ends.on ? {} : { right: { ...state.right, top: "asks" } }) });
   if (ends.on) showEnd("right", "asks");

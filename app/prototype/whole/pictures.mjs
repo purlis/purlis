@@ -22,7 +22,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.mouse.move(700, 1);
     await show(page, { v: "m", ...asked });
-    if (process.env.CSS) await page.addStyleTag({ content: readFileSync(new URL("./pick.css", import.meta.url), "utf8") });
+    if (process.env.CSS) await page.addStyleTag({ content: ["./pick.css", "./tips.css", "../calm/working.css", "../calm/letters.css"].map((one) => readFileSync(new URL(one, import.meta.url), "utf8")).join("\n") });
     for (const step of steps) {
       const [, kind, what] = step.match(/^(?:(hover|press|key|js):)?([\s\S]*)$/);
       if (kind === "hover") await page.locator(what).first().hover({ timeout: 4000 });
@@ -32,7 +32,7 @@ try {
       else await page.evaluate((id) => globalThis.whole.set({ left: { top: id, low: null } }), what);
       await page.waitForTimeout(200);
     }
-    if (asked.sheet) {
+    if (asked.sheet === "1") {
       const size = await page.evaluate(() => { const box = document.querySelector(".w-sheet-in").getBoundingClientRect(); return [Math.ceil(box.width), Math.ceil(box.height)]; });
       await page.setViewportSize({ width: size[0], height: size[1] });
       await page.waitForTimeout(300);

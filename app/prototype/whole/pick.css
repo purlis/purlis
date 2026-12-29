@@ -188,3 +188,11 @@
 .w-signs > div { display: grid; grid-template-columns: 80px 250px repeat(4, 130px); align-items: center; block-size: 32px; border-block-start: 1px solid var(--border-subtle); }
 .w-signs > div > span { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
 .w-signs > div > [data-first] { color: var(--text-primary); }
+.w-working { display: grid; grid-template-columns: repeat(3, 280px); gap: 24px; padding: 16px; }
+.w-working [data-part="body"] { display: grid; }
+.w-working .w-line-of { display: flex !important; align-items: center; gap: 8px; min-block-size: 36px !important; padding-inline: 8px !important; }
+.w-trial { position: relative; display: flex; }
+.w-trial .calm-shape { visibility: hidden; }
+.w-trial > svg { position: absolute; inset: auto -1px -2px auto; inline-size: 11px; block-size: 11px; color: var(--calm-grey); }
+.w-trial > svg[data-says="stuck"] { color: var(--state-unreadable); }
+.w-trial .cut { stroke: var(--surface-base); }

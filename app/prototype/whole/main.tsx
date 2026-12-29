@@ -5,6 +5,9 @@ import "../calm/calm.css";
 import "./whole.css";
 import "./two.css";
 import "./pick.css";
+import "./tips.css";
+import "../calm/working.css";
+import "../calm/letters.css";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { drawIn, drawPerson, facesLoaded, fetchFacesWith, NO_PERSON, tintVariables, WORKSPACE_COLOURS } from "../../src/theme/theme";
@@ -15,6 +18,7 @@ import { bridgeTips } from "./tips";
 import { SwitchBar } from "./SwitchBar";
 import { Shell } from "./Shell";
 import { Sheet, Signs } from "./Sheet";
+import { WorkingSheet } from "./WorkingSheet";
 import { signs } from "./views";
 import { Look } from "./ui";
 import { choicesOf, versionOf, type Choices, type V } from "./versions";
@@ -63,6 +67,7 @@ function App() {
     second(two);
     document.documentElement.dataset.second = String(two);
     (globalThis as { purlisTipClose?: number }).purlisTipClose = two ? 16 : undefined;
+    (globalThis as { purlisTipDelay?: number }).purlisTipDelay = two ? 800 : undefined;
   }, [two]);
   useLayoutEffect(() => { document.documentElement.dataset.ground = two || choices.frame === "lifted" || choices.frame === "shared" ? "lifted" : "first"; }, [two, choices.frame]);
   useLayoutEffect(() => drawPerson({ ...NO_PERSON, density: choices.tight === "yes" ? "compact" : "comfortable" }), [choices.tight]);
@@ -74,7 +79,7 @@ function App() {
   };
   return (
     <Look.Provider value={{ theme: themeOf(look), choices, two }}>
-      {asked.get("sheet") === "signs" ? <Signs /> : asked.has("sheet") ? <Sheet /> : <Shell />}
+      {asked.get("sheet") === "working" ? <WorkingSheet /> : asked.get("sheet") === "signs" ? <Signs /> : asked.has("sheet") ? <Sheet /> : <Shell />}
       {asked.get("bar") !== "off" && (
         <SwitchBar
           v={v} look={look} choices={choices} scene={asked.get("scene") ?? "busy"}

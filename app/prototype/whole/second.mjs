@@ -279,7 +279,7 @@ const steps = {
   async "tooltips go at once, and the next comes at once"() {
     await point(700, 600);
     await point(...await at('button[aria-label="Explorer"]'));
-    await settle(750);
+    await settle(1100);
     check("a tooltip after a rest", (await tips())[0]?.startsWith("Explorer"), String(await tips()));
     const [x, y] = await at('button[aria-label="Search"]');
     await page.mouse.move(x, y);
@@ -301,7 +301,7 @@ const steps = {
       await page.mouse.move(700, 600);
       await settle(600);
       await point(...await at(css));
-      await settle(800);
+      await settle(1150);
       const from = await boxOf(css);
       const to = await boxOf('[data-scope="tooltip"][data-part="root"]').catch(() => null);
       if (to === null) { check(`a tooltip ${says}`, false); continue; }

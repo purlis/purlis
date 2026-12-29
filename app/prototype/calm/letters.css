@@ -1,0 +1,10 @@
+/* PROTOTYPE (#10909), throwaway: never merged. The letter in a 16 px square: one, 12 px and bold, so it
+   is read at once. Two narrow ones (`data-pair`) only where two personas begin with the same letter:
+   the colour alone never tells them apart. `data-short` is written by `Mark` (`parts.tsx`). */
+.w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short] { font-size: 12px; font-weight: 700; letter-spacing: 0; }
+.w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short]::before { content: attr(data-short); translate: -0.5px -1.5px; }
+.w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short][data-pair] { font-size: 10px; letter-spacing: -0.6px; }
+.w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short][data-pair]::before { translate: -0.5px -2px; }
+/* Nothing in the corner: the letter stands in the middle. */
+.w-window[data-icons="16"]:is([data-work="light"], [data-work="line"]) [data-part="root"] .calm-mark[data-state="working"] .calm-who[data-short]::before,
+.w-window[data-icons="16"]:is([data-work="ring"], [data-work="light"], [data-work="line"]) [data-part="root"] .calm-mark[data-state="idle"] .calm-who[data-short]::before { translate: 0 0; }
