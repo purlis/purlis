@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798608421771,
+  "lastUpdate": 1798609137773,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93114,6 +93114,48 @@ window.BENCHMARK_DATA = {
             "value": 100.809731,
             "unit": "ms",
             "extra": "median of 5 runs: 100.468, 100.529, 100.810, 100.992, 103.946 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "acac8de4cc71d17335f6883ac81c1492295d0b22",
+          "message": "Clear the build outputs of a runner that cannot clean itself (#10754) (#10998)\n\n* Carry an older runner's conversations in the remote parity set too (#10753)\n\nThe carry's real-Docker test ran only on this machine's engine. It now also runs on\nthe other machine's, reached over SSH. An update goes only between images of\npurlis's own name, so there the pool moves by the person's change of image, to the\nsecond image the fixture already keeps.\n\nPart of #10742.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Clear the build outputs of a runner that cannot clean itself (#10754)\n\nA stopped runner of a Docker pool kept its target/ folders on the engine's disk. A\nshort-lived container of the pool's image now runs the runner's own clearing over\nits home: no network, no capability, the home and nothing else. One container name\non the engine keeps a clearing and the runner's start apart, and a start stops the\nclearing. A home is cleared once a stop, and again only for what it had to leave.\n\nPart of #10742. Closes #10754.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Count the new hidden command among the core words (#10754)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Settle the review of a stopped runner's clearing (#10754)\n\nA start checks the name again once the runner runs, and a clearing's desktop asks\nafter the runner as it works, so neither writes beside the other for long. What\ncould not be read or cleared counts as left. The disk is asked after once an hour.\nA removed runner's leftovers are swept under the runners' lock. The Docker test\nfills only a small disk of its own.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Start the clearing's Docker test on the image that has its chat's program (#10754)\n\nThe images as shipped carry no harness, so the local test starts on the parity image and moves to\nthe shipped one, as the remote one does. The runner's data home is a shell pattern, so it is not\nquoted. The unit test's missing engine keeps its settings in the test's own folder.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Clear stopped runners' homes without holding up a look (#10754)\n\nThe clearing ran in the same background job as the drains, up to ten minutes\nfor each home, so the links to a runner just removed, the next drain look and\nthe next move to a new version all waited for it. It is now a step of its own,\nstarted once a look has ended its links, waited for by none, one at a time.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Run the look's drains on a blocking thread in its test (#10754)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations (#10754)\n\nBreaks the code once for each test, to see each of them red in CI. The next\ncommit reverts it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert \"DO NOT MERGE: mutations (#10754)\"\n\nThis puts back the tree of d4ea2c5de.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutation of the merged clearing (#10754)\n\nA folder left alone because the disk has room again is not counted as left. The\nnext commit reverts it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert \"DO NOT MERGE: mutation of the merged clearing (#10754)\"\n\nThe one break was read red on its own assertion: a look that leaves outputs\nonly a low disk clears must say so. The tree is b1f5daabc's again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T04:18:22Z",
+          "tree_id": "1acf6b7a96ff6b77f4692547621b6ebed4512943",
+          "url": "https://github.com/purlis/purlis/commit/acac8de4cc71d17335f6883ac81c1492295d0b22"
+        },
+        "date": 1798609112488,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5849995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.569, 0.570, 0.585, 0.586, 0.588 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2862095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.193, 16.207, 16.286, 16.325, 16.352 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.064801,
+            "unit": "ms",
+            "extra": "median of 5 runs: 98.944, 99.456, 101.065, 101.977, 102.082 ms"
           }
         ]
       }
