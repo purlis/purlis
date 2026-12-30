@@ -12,12 +12,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use purlis_host::standin::{Savers, StandIns};
-use purlis_host::{Channel, Compose, HandOn, Hear, Homes, Hosting, Left, ToCompose};
+use purlis_host::standin::{Latch, Savers, StandIns};
+use purlis_host::{
+    Channel, Code, Compose, HandOn, Hear, Homes, Hosting, Left, NamedChat, Run, Running, ToCompose,
+};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Answer, AtHome, Client, Command, HomeStands, ProgramKind, Reporting, StartProgram,
+    self, Answer, AtHome, Client, CodeRef, Command, HomeStands, ProgramKind, Refusal, Reporting,
+    StartProgram,
 };
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
@@ -31,13 +34,140 @@ const PATIENCE: Duration = Duration::from_secs(5);
 static HELD: std::sync::LazyLock<Credentials> =
     std::sync::LazyLock::new(|| Credentials::mint().unwrap());
 
-struct Echo;
+/// Composes every start, and keeps each chat it was told is over, by what it was told.
+#[derive(Clone, Default)]
+struct Echo(Arc<Mutex<Vec<(&'static str, u32)>>>, Arc<Mutex<Composing>>);
+
+/// A gate a test holds: opened as it goes too, so a test that fails leaves nothing waiting.
+#[derive(Default)]
+struct Gate(Latch);
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// How a start is composed, and the runs that were said to be over.
+#[derive(Default)]
+struct Composing {
+    /// How many starts began to be composed.
+    begun: usize,
+    /// What each waits on, once it has begun.
+    waits: Option<Latch>,
+    /// Each run that is over: its chat's id and its own.
+    over: Vec<(String, Option<String>)>,
+}
+
+impl Echo {
+    /// Every start waits from now on, as it is composed, until what is answered is opened.
+    fn waits(&self) -> Gate {
+        let gate = Gate::default();
+        self.1.lock().unwrap().waits = Some(gate.0.clone());
+        gate
+    }
+
+    /// Waits until `starts` starts began to be composed.
+    async fn has_begun(&self, starts: usize) {
+        tokio::time::timeout(PATIENCE, async {
+            while self.1.lock().unwrap().begun != starts {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the start is composed");
+    }
+
+    /// Waits until it was told `over` and no more.
+    async fn comes_to(&self, over: &[(&'static str, u32)]) {
+        tokio::time::timeout(PATIENCE, async {
+            while *self.0.lock().unwrap() != over {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("told {:?}, not {over:?}", self.0.lock().unwrap()));
+    }
+}
 
 impl Compose for Echo {
+    fn did_not_start(&self, _: &Path, number: u32, _: &StartProgram) {
+        self.0.lock().unwrap().push(("did not start", number));
+    }
+
+    fn is_over(&self, _: &Path, number: u32, chat: &str, run: Option<&str>) {
+        let run = (chat.to_owned(), run.map(str::to_owned));
+        self.1.lock().unwrap().over.push(run);
+        self.0.lock().unwrap().push(("is over", number));
+    }
+
     fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
+        let waits = {
+            let mut composing = self.1.lock().unwrap();
+            composing.begun += 1;
+            composing.waits.clone()
+        };
+        if let Some(gate) = waits {
+            gate.wait();
+        }
+        // As the core's refuses a profile's key where this host is not the project's home.
+        if starting.start.profile.as_deref() == Some(ON_A_KEY) && !starting.beside.is_at_home() {
+            return Err("this is not the project's home".into());
+        }
+        // What a home's start may never say.
+        if starting.started_by == purlis_host::THE_HOME {
+            let start = starting.start;
+            assert!(!start.without_sandbox && start.launch.is_none());
+            assert!(start.confinement.is_none() && start.alone.is_empty());
+            assert!(start.forge.is_none() && start.tools_allowed.is_none());
+        }
         Ok(Spec::new("/bin/echo", starting.size))
     }
 }
+
+/// Runs nothing: no terminal is to be had.
+struct RunsNothing;
+
+impl Run for RunsNothing {
+    fn run(&self, _: Spec) -> Result<Arc<dyn Running>, String> {
+        Err("no terminal is to be had".into())
+    }
+}
+
+/// Lets no program start.
+struct RefusesStarts;
+
+impl Code for RefusesStarts {
+    fn program_starting(&self, _: &Path) -> Result<(), Refusal> {
+        Err(Refusal {
+            code: session::NOT_STARTED.into(),
+            why: "its first start could not be noted".into(),
+            data: None,
+        })
+    }
+    fn take(
+        &self,
+        _: &Path,
+        _: &str,
+        _: Option<&Path>,
+        refs: &[CodeRef],
+        _: Option<&str>,
+    ) -> Result<Vec<CodeRef>, Refusal> {
+        Ok(refs.to_vec())
+    }
+    fn give(
+        &self,
+        _: &Path,
+        _: &str,
+        _: &[String],
+        _: &Path,
+    ) -> Result<(Vec<CodeRef>, bool), Refusal> {
+        Ok((Vec::new(), false))
+    }
+}
+
+/// A profile that hands its program a key.
+const ON_A_KEY: &str = "on-a-key";
 
 /// How many hook channels are open now, and whether one opens at all.
 #[derive(Clone, Default)]
@@ -77,7 +207,6 @@ impl Channel for OneChannel {
 #[derive(Clone, Default)]
 struct Keeps(Arc<Mutex<Kept>>);
 
-#[derive(Default)]
 struct Kept {
     list: Vec<String>,
     approved: Vec<String>,
@@ -89,10 +218,34 @@ struct Kept {
     cannot_tell: bool,
     /// This machine is a desktop's runner.
     paired: bool,
+    /// Whether it is one cannot be told.
+    cannot_tell_if_paired: bool,
     /// The project is not at the folder it was approved at any more.
     moved: bool,
+    /// The highest number dealt in the project, or why it cannot be read.
+    dealt: Result<u32, String>,
+    /// A number dealt cannot be kept.
+    keeps_no_number: bool,
     /// The project in the folder now, where it is not [`PROJECT`].
     now: Option<String>,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Kept {
+            list: Vec::new(),
+            approved: Vec::new(),
+            unreadable: false,
+            another_is_the_home: false,
+            cannot_tell: false,
+            paired: false,
+            cannot_tell_if_paired: false,
+            moved: false,
+            dealt: Ok(0),
+            keeps_no_number: false,
+            now: None,
+        }
+    }
 }
 
 impl Kept {
@@ -117,7 +270,11 @@ impl Homes for Keeps {
     }
 
     fn is_a_runners(&self) -> Result<bool, String> {
-        Ok(self.0.lock().unwrap().paired)
+        let kept = self.0.lock().unwrap();
+        if kept.cannot_tell_if_paired {
+            return Err("whether this machine is a runner could not be read".into());
+        }
+        Ok(kept.paired)
     }
 
     fn still_there(&self, _: &AtHome) -> Result<(), String> {
@@ -171,6 +328,19 @@ impl Homes for Keeps {
         Ok(kept.at_home(&path, HomeStands::Open))
     }
 
+    fn dealt(&self, _: &Path) -> Result<u32, String> {
+        self.0.lock().unwrap().dealt.clone()
+    }
+
+    fn deals(&self, _: &Path, number: u32, _: Option<&str>) -> Result<(), String> {
+        let mut kept = self.0.lock().unwrap();
+        if kept.keeps_no_number {
+            return Err("the number could not be kept".into());
+        }
+        kept.dealt = kept.dealt.clone().map(|dealt| dealt.max(number));
+        Ok(())
+    }
+
     /// As the core's: by the path as it was said, then by the project that path is in now.
     fn leave(&self, path: &Path) -> Left {
         let mut kept = self.0.lock().unwrap();
@@ -190,6 +360,7 @@ impl Homes for Keeps {
 
 struct Home {
     hosting: Hosting,
+    composes: Echo,
     runs: StandIns,
     channels: Channels,
     savers: Savers,
@@ -205,7 +376,13 @@ fn a_home() -> Home {
 
 /// A home that asks `homes`, which keeps its projects in `keeps`.
 fn a_home_asking(homes: impl Homes, keeps: Keeps) -> Home {
-    let (runs, channels) = (StandIns::default(), Channels::default());
+    let runs = StandIns::default();
+    a_home_running(runs.clone(), runs, homes, keeps)
+}
+
+/// [`a_home_asking`], which runs its programs in `run`.
+fn a_home_running(run: impl Run, runs: StandIns, homes: impl Homes, keeps: Keeps) -> Home {
+    let (composes, channels) = (Echo::default(), Channels::default());
     let project = tempfile::tempdir().unwrap();
     let path = std::fs::canonicalize(project.path())
         .unwrap()
@@ -213,9 +390,10 @@ fn a_home_asking(homes: impl Homes, keeps: Keeps) -> Home {
     std::fs::create_dir(&path).unwrap();
     let savers = Savers::default();
     Home {
-        hosting: Hosting::hearing_with(Echo, runs.clone(), channels.clone())
+        hosting: Hosting::hearing_with(composes.clone(), run, channels.clone())
             .saving_with(savers.clone())
             .being_home_with(homes),
+        composes,
         runs,
         channels,
         savers,
@@ -243,14 +421,14 @@ impl Home {
 
     /// A device's link, and what ends once the host has let go of all the link held.
     async fn linked_until_it_ends(&self) -> (Client, JoinHandle<()>) {
+        self.linked_as(Scope::LocalUi).await
+    }
+
+    /// [`Self::linked_until_it_ends`], of a client of `scope`.
+    async fn linked_as(&self, scope: Scope) -> (Client, JoinHandle<()>) {
         let (a, b) = duplex(256 * 1024);
         let (client, served) = tokio::join!(
-            link::connect(
-                a,
-                session::speaks(),
-                Scope::LocalUi,
-                HELD.of(Scope::LocalUi)
-            ),
+            link::connect(a, session::speaks(), scope, HELD.of(scope)),
             link::serve_any(b, session::speaks(), &HELD)
         );
         let hosting = self.hosting.clone();
@@ -284,6 +462,18 @@ impl Home {
         })
         .await
         .unwrap_or_else(|_| panic!("{} channels are open, not {open}", self.channels.open()));
+    }
+
+    /// Waits until it lists `chats` chats.
+    async fn lists(&self, chats: usize) {
+        let device = self.linked().await;
+        tokio::time::timeout(PATIENCE, async {
+            while device.list().await.unwrap().len() != chats {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("they are listed");
     }
 
     async fn projects(&self, on: &Client) -> Vec<AtHome> {
@@ -413,7 +603,7 @@ async fn a_project_a_host_is_no_more_the_home_of_goes_once_no_window_holds_it() 
 
 #[tokio::test]
 async fn a_host_that_is_no_home_opens_nothing_at_one() {
-    let hosting = Hosting::hearing_with(Echo, StandIns::default(), Channels::default());
+    let hosting = Hosting::hearing_with(Echo::default(), StandIns::default(), Channels::default());
     let home = Home {
         hosting,
         ..a_home()
@@ -439,6 +629,12 @@ impl Homes for KeptAndWaiting {
     }
     fn still_there(&self, one: &AtHome) -> Result<(), String> {
         self.keeps.still_there(one)
+    }
+    fn dealt(&self, path: &Path) -> Result<u32, String> {
+        self.keeps.dealt(path)
+    }
+    fn deals(&self, path: &Path, number: u32, chat: Option<&str>) -> Result<(), String> {
+        self.keeps.deals(path, number, chat)
     }
     fn kept(&self) -> Result<Vec<AtHome>, String> {
         self.keeps.kept()
@@ -707,4 +903,349 @@ async fn a_folder_with_another_project_in_it_now_is_held_once() {
         1,
         "the one that was there is held no more"
     );
+}
+
+/// A start that leaves its number to the host.
+async fn starts_unnumbered(on: &Client) -> Result<(), String> {
+    on.start_program(StartProgram::of(PROJECT, ProgramKind::Harness))
+        .await
+        .map(|_| ())
+        .map_err(|why| why.to_string())
+}
+
+#[tokio::test]
+async fn a_home_that_starts_again_deals_no_number_a_chat_had_before() {
+    let home = a_home();
+    home.keeps.0.lock().unwrap().dealt = Ok(7);
+    let home = home.started_with_its_project();
+    let device = home.linked().await;
+
+    starts_unnumbered(&device).await.unwrap();
+
+    assert_eq!(device.list().await.unwrap()[0].number, Some(8));
+    assert_eq!(home.keeps.0.lock().unwrap().dealt, Ok(8), "kept");
+    let dealt = device
+        .call(Command::Deal {
+            project: PROJECT.into(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(dealt, Answer::Dealt { number: 9 }), "{dealt:?}");
+}
+
+#[tokio::test]
+async fn a_home_starts_no_chat_whose_number_cannot_be_told_or_kept_and_says_why() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+
+    home.keeps.0.lock().unwrap().dealt = Err("the record could not be read".into());
+    let why = starts_unnumbered(&device).await.unwrap_err();
+    assert!(why.contains("the record could not be read"), "{why}");
+    let why = starts(&device).await.unwrap_err();
+    assert!(why.contains("the record could not be read"), "{why}");
+
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        (kept.dealt, kept.keeps_no_number) = (Ok(0), true);
+    }
+    let why = starts_unnumbered(&device).await.unwrap_err();
+    assert!(why.contains("the number could not be kept"), "{why}");
+    assert!(device.list().await.unwrap().is_empty(), "nothing ran");
+}
+
+/// Whoever starts a chat, it is composed as its home's where this host is the project's home, and
+/// not where only a window holds the project.
+#[tokio::test]
+async fn a_start_is_composed_as_its_homes_only_where_this_host_is_the_home() {
+    let on_a_key = || StartProgram {
+        profile: Some(ON_A_KEY.into()),
+        ..StartProgram::of(PROJECT, ProgramKind::Harness)
+    };
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    device.start_program(on_a_key()).await.expect("at its home");
+
+    let no_home = a_home();
+    let window = no_home.linked().await;
+    window.hold_project(PROJECT, &no_home.path).await.unwrap();
+    let why = window.start_program(on_a_key()).await.unwrap_err();
+    assert!(why.to_string().contains("not the project's home"), "{why}");
+}
+
+/// #2226: a home starts a chat of its own accord, with no device linked, under what holds for a
+/// device's start: its numbers, its project's place and the stop of every agent.
+#[tokio::test]
+async fn a_home_starts_a_chat_itself_with_nobody_linked() {
+    let home = a_home();
+    home.keeps.0.lock().unwrap().dealt = Ok(7);
+    let home = home.started_with_its_project();
+    let a_chat = || NamedChat {
+        profile: Some(ON_A_KEY.into()),
+        ..a_named_chat()
+    };
+
+    let started = home.hosting.start_as_home(a_chat()).await.unwrap();
+
+    assert!(
+        matches!(
+            started,
+            Answer::ProgramStarted {
+                number: Some(8),
+                ..
+            }
+        ),
+        "{started:?}"
+    );
+    let device = home.linked().await;
+    device.call(Command::StopAll).await.unwrap();
+    let why = home.hosting.start_as_home(a_chat()).await.unwrap_err();
+    assert_eq!(why.code, session::STOPPED);
+}
+
+fn a_named_chat() -> NamedChat {
+    NamedChat {
+        project: PROJECT.into(),
+        ..NamedChat::default()
+    }
+}
+
+#[tokio::test]
+async fn a_host_starts_nothing_itself_where_it_is_not_the_home() {
+    let host = a_home();
+    let window = host.linked().await;
+    window.hold_project(PROJECT, &host.path).await.unwrap();
+    let why = host
+        .hosting
+        .start_as_home(a_named_chat())
+        .await
+        .unwrap_err();
+    assert_eq!(why.code, session::NO_SUCH_PROJECT);
+}
+
+/// What refuses a device's start before its program refuses the home's own.
+#[tokio::test]
+async fn a_home_starts_nothing_itself_where_its_start_cannot_be_noted() {
+    let home = a_home();
+    let projects = Path::new(&home.path).parent().unwrap().to_owned();
+    let home = Home {
+        hosting: home
+            .hosting
+            .clone()
+            .keeping_projects_in(projects)
+            .moving_code_with(RefusesStarts),
+        ..home
+    }
+    .started_with_its_project();
+
+    let why = home
+        .hosting
+        .start_as_home(a_named_chat())
+        .await
+        .unwrap_err();
+
+    assert!(why.why.contains("could not be noted"), "{why:?}");
+    assert!(home.runs.ran().is_empty());
+}
+
+/// A start of chat `number`, by the window's word.
+async fn starts_as(on: &Client, number: u32) -> Result<(), String> {
+    on.start_program(StartProgram {
+        number: Some(number),
+        ..StartProgram::of(PROJECT, ProgramKind::Harness)
+    })
+    .await
+    .map(|_| ())
+    .map_err(|why| why.to_string())
+}
+
+#[tokio::test]
+async fn a_number_far_past_a_homes_last_is_refused_and_the_next_start_is_dealt_the_next() {
+    let home = a_home();
+    home.keeps.0.lock().unwrap().dealt = Ok(7);
+    let home = home.started_with_its_project();
+    let device = home.linked().await;
+
+    let why = starts_as(&device, u32::MAX).await.unwrap_err();
+    assert!(why.contains("far past"), "{why}");
+    device
+        .call(Command::DealtAlready {
+            project: PROJECT.into(),
+            dealt: u32::MAX,
+        })
+        .await
+        .unwrap();
+
+    starts_unnumbered(&device).await.unwrap();
+    assert_eq!(device.list().await.unwrap()[0].number, Some(8));
+    starts_as(&device, 12)
+        .await
+        .expect("a window deals a few of its own");
+    assert_eq!(home.keeps.0.lock().unwrap().dealt, Ok(12));
+}
+
+/// Where the home cannot tell whether this machine is a runner now, it holds its projects still and
+/// hands no key.
+#[tokio::test]
+async fn a_home_that_cannot_tell_if_it_is_a_runner_hands_no_key() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    home.keeps.0.lock().unwrap().cannot_tell_if_paired = true;
+
+    let why = device
+        .start_program(StartProgram {
+            profile: Some(ON_A_KEY.into()),
+            ..StartProgram::of(PROJECT, ProgramKind::Harness)
+        })
+        .await
+        .unwrap_err();
+
+    assert!(why.to_string().contains("not the project's home"), "{why}");
+}
+
+/// What a chat was handed is let go of where its program did not start, and once it is closed.
+#[tokio::test]
+async fn a_chat_that_did_not_start_and_one_closed_are_told_of() {
+    let keeps = Keeps::default();
+    let home = a_home_running(RunsNothing, StandIns::default(), keeps.clone(), keeps)
+        .started_with_its_project();
+    let device = home.linked().await;
+    let why = starts_unnumbered(&device).await.unwrap_err();
+    assert!(why.contains("no terminal is to be had"), "{why}");
+    home.composes.comes_to(&[("did not start", 1)]).await;
+    let why = starts(&device).await.unwrap_err();
+    assert!(
+        why.contains("no terminal is to be had"),
+        "its number is free again: {why}"
+    );
+
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    let chat = starts(&device).await.unwrap();
+    home.composes.comes_to(&[]).await;
+    device.close(&chat).await.unwrap();
+    home.composes.comes_to(&[("is over", 1)]).await;
+}
+
+/// A start of chat 1, as the window names it: its id, and `run`.
+fn in_run(run: &str) -> StartProgram {
+    StartProgram {
+        program: Some("01J9CHAT000000000000000000".into()),
+        run: Some(run.into()),
+        number: Some(1),
+        ..StartProgram::of(PROJECT, ProgramKind::Harness)
+    }
+}
+
+/// A chat closed and started again under its number, while its first run is still being stopped: the
+/// end of that run says nothing of the number's next one, being started or started.
+#[tokio::test]
+async fn the_end_of_a_closed_run_says_nothing_of_the_chat_started_again_under_its_number() {
+    for once_started in [false, true] {
+        let home = a_home().started_with_its_project();
+        let device = Arc::new(home.linked().await);
+        let chat = device.start_program(in_run("first")).await.unwrap();
+        let stops = Gate::default();
+        home.runs.last().seen().stop_waits = Some(stops.0.clone());
+        device.close(&chat).await.unwrap();
+
+        let composed = home.composes.waits();
+        let again = tokio::spawn({
+            let device = Arc::clone(&device);
+            async move { device.start_program(in_run("next")).await }
+        });
+        home.composes.has_begun(2).await;
+        if once_started {
+            composed.0.open();
+            home.lists(1).await;
+        }
+        stops.0.open();
+        tokio::time::sleep(AFTER).await;
+        assert!(home.runs.ran()[0].1.seen().stopped);
+        home.composes.comes_to(&[]).await;
+
+        composed.0.open();
+        assert_eq!(again.await.unwrap().unwrap(), chat);
+        assert_eq!(device.list().await.unwrap()[0].number, Some(1));
+        device.close(&chat).await.unwrap();
+        home.composes.comes_to(&[("is over", 1)]).await;
+        assert_eq!(
+            home.composes.1.lock().unwrap().over,
+            [(chat, Some("next".to_owned()))]
+        );
+    }
+}
+
+/// Of two starts that name one number at once, the second is refused and the first goes on.
+#[tokio::test]
+async fn a_start_that_names_a_number_being_started_is_refused() {
+    let home = a_home().started_with_its_project();
+    let device = Arc::new(home.linked().await);
+    let composed = home.composes.waits();
+    let first = tokio::spawn({
+        let device = Arc::clone(&device);
+        async move { starts_as(&device, 4).await }
+    });
+    home.composes.has_begun(1).await;
+
+    let why = tokio::time::timeout(PATIENCE, starts_as(&device, 4))
+        .await
+        .expect("it is refused before it is composed")
+        .unwrap_err();
+    assert!(why.contains("chat 4 is being started already"), "{why}");
+
+    composed.0.open();
+    first.await.unwrap().expect("the first starts");
+    let listed = device.list().await.unwrap();
+    assert_eq!((listed.len(), listed[0].number), (1, Some(4)));
+    home.composes.comes_to(&[]).await;
+}
+
+/// A chat the host stops as it is being started did not start, and is told of as one.
+#[tokio::test]
+async fn a_chat_being_started_as_the_host_stops_did_not_start() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    let composed = home.composes.waits();
+    let start = tokio::spawn(async move { starts(&device).await });
+    home.composes.has_begun(1).await;
+
+    let hosting = home.hosting.clone();
+    tokio::task::spawn_blocking(move || hosting.end_all())
+        .await
+        .unwrap();
+    composed.0.open();
+
+    let why = start.await.unwrap().unwrap_err();
+    assert!(why.contains("stopping"), "{why}");
+    assert!(home.runs.last().seen().stopped);
+    home.composes.comes_to(&[("did not start", 1)]).await;
+}
+
+/// Who may start a chat is what it is at a desktop: a client that answers asks, or the fleet's, is
+/// refused at a home with the refusal a desktop's window's project gives it, numbers unread.
+#[tokio::test]
+async fn a_client_refused_a_start_at_a_desktop_is_refused_it_at_a_home() {
+    let home = a_home().started_with_its_project();
+    home.keeps.0.lock().unwrap().dealt = Err("the numbers were read".into());
+    let desktop = a_home();
+    let window = desktop.linked().await;
+    window.hold_project(PROJECT, &desktop.path).await.unwrap();
+
+    for scope in [Scope::Approval, Scope::FleetMcp] {
+        for asks in [
+            Command::Deal {
+                project: PROJECT.into(),
+            },
+            Command::StartProgram(Box::new(StartProgram::of(PROJECT, ProgramKind::Harness))),
+        ] {
+            let mut codes = Vec::new();
+            for host in [&home, &desktop] {
+                let client = host.linked_as(scope).await.0;
+                let why = client.call(asks.clone()).await.unwrap_err();
+                codes.push(why.refusal().expect("by the host").code.clone());
+            }
+            assert_eq!(codes, [session::NOT_ALLOWED; 2], "{scope} {asks:?}");
+        }
+    }
+    assert!(window.list().await.unwrap().is_empty());
 }

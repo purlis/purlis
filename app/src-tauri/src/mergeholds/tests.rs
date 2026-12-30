@@ -57,6 +57,8 @@ struct Fake {
     told: Mutex<Vec<(u32, Outcome)>>,
     /// The commit the forge says the request merged as (#9920).
     merge_commit: Mutex<Option<String>>,
+    /// The merges to tell their chats of once the person is answered (#11020).
+    after_the_press: Mutex<Vec<(u32, MergeKey, OnForge)>>,
     /// Which request each telling of the window named as refused, in turn (#9592).
     refused_told: Mutex<Vec<Option<super::QueuedUnread>>>,
     /// How many reads of where a request landed a retarget started (#9592).
@@ -165,6 +167,7 @@ impl Fake {
             unread: Mutex::new(Vec::new()),
             told: Mutex::new(Vec::new()),
             merge_commit: Mutex::new(None),
+            after_the_press: Mutex::new(Vec::new()),
             refused_told: Mutex::new(Vec::new()),
             landing_reads: Mutex::new(0),
             landing_gate: Mutex::new(None),
@@ -341,6 +344,12 @@ impl Project for Fake {
         assert_eq!(on.path, "o/r");
         assert_eq!(key.number, 12);
         self.merge_commit.lock().unwrap().clone()
+    }
+    fn tell_merged_after(&self, session: u32, key: &MergeKey, on: &OnForge) {
+        self.after_the_press
+            .lock()
+            .unwrap()
+            .push((session, key.clone(), on.clone()));
     }
     fn read_landing(&self, on: &OnForge, key: &MergeKey) -> mergehold::LandedRead {
         assert_eq!(on.path, "o/r");
@@ -1947,6 +1956,15 @@ fn a_waiting_merge_ask_is_found_by_its_repo_number_and_forge() {
     );
 }
 
+/// The person is answered: the chat of the one merge a press left to tell is told of it (#11020).
+fn after_the_press(project: &Fake) {
+    let after = std::mem::take(&mut *project.after_the_press.lock().unwrap());
+    let [(session, key, on)] = after.as_slice() else {
+        panic!("one merge to tell its chat of: {}", after.len());
+    };
+    super::tell_merged(project, *session, key, on);
+}
+
 /// The person pressed Merge a second time on chat 4's ask at [`HEAD`], as the window presses it,
 /// through the forge `exchanges` answer.
 fn pressed_through(
@@ -2065,6 +2083,7 @@ fn a_merge_whose_base_cannot_be_read_after_says_it_could_not_confirm_the_base() 
     asked_once_more(&plain);
     assert_eq!(pressed_through(&plain, a_github_merge_at_head()), Ok(None));
     assert!(plain.updates.lock().unwrap().is_empty());
+    after_the_press(&plain);
     assert_eq!(
         told_to_4(&plain),
         [Told::Merged {
@@ -2979,28 +2998,23 @@ fn asked_and_once_more() -> Fake {
     project
 }
 
-/// GitHub's record of pull request 12 of `o/r`, merged as `commit`: what the press reads the
-/// merge commit from (#9920).
-fn github_pull_merged_as(commit: &str) -> serde_json::Value {
-    let out = serde_json::json!({"number": 12, "state": "closed", "merged": true,
-        "merge_commit_sha": commit, "head": {"sha": HEAD},
-        "base": {"ref": "main", "repo": {"allow_merge_commit": true}}});
-    serde_json::json!({"call": {"endpoint": {"rest": {"method": null, "path": "repos/o/r/pulls/12"}},
-                                "fields": []},
-                       "reply": {"code": 0, "out": out.to_string(), "err": ""}})
-}
-
 /// #9920: a press that merges as asked tells the asking chat, on its next turn and once, that it
-/// merged into the ask's base, with the merge commit the forge's record of it names.
+/// merged into the ask's base, with the merge commit the forge's record of it names. #11020: the
+/// person is answered before that commit is read.
 #[test]
 fn a_press_that_merges_tells_its_chat_the_merge_commit_once() {
     purlis_core::unsteered!();
     const COMMIT: &str = "fedcba9876543210fedcba9876543210fedcba98";
     let project = asked_and_once_more();
-    let mut exchanges = a_github_merge_at_head();
-    exchanges.push(github_pull_merged_as(COMMIT));
+    *project.merge_commit.lock().unwrap() = Some(COMMIT.to_owned());
 
-    assert_eq!(pressed_through(&project, exchanges), Ok(None));
+    assert_eq!(
+        pressed_through(&project, a_github_merge_at_head()),
+        Ok(None)
+    );
+
+    assert_eq!(told_to_4(&project), [], "answered, and the commit unread");
+    after_the_press(&project);
 
     let told = told_to_4(&project);
     assert_eq!(
@@ -3846,7 +3860,7 @@ fn a_press_times_each_step_it_waits_for_the_forge_in() {
             "reading the request again",
             "reading where it stands",
             "landing it",
-            "reading its merge commit",
-        ]
+        ],
+        "the merge commit, which only the chat needs, is read after (#11020)"
     );
 }

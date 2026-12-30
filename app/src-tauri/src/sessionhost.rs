@@ -189,7 +189,7 @@ impl purlis_host::Compose for Composes {
                 start: starting.start,
                 reporting: starting.reporting,
                 prompt_key: starting.prompt_key,
-                started_by: starting.started_by.word(),
+                started_by: starting.started_by,
             },
             starting.size,
             &self.0,

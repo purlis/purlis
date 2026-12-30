@@ -632,6 +632,16 @@ pub(crate) struct PressWaits {
     pub on: String,
 }
 
+/// Tells `waiting`'s window what each step of a press waits for. A window that has gone has
+/// nobody to tell; the press goes on.
+fn telling(waiting: Channel<PressWaits>) -> impl Fn(On) + 'static {
+    move |on| {
+        let _ = waiting.send(PressWaits {
+            on: on.name().to_owned(),
+        });
+    }
+}
+
 /// Push `change` as the operator confirmed it: `charter change push`, refused when what it would
 /// push is no longer `confirmed`.
 ///
@@ -661,17 +671,11 @@ pub(crate) async fn change_push(
     let requests = watches.cache(&root);
     let watches = Arc::clone(&watches);
     let by_phase = crate::ByPhase::of("changePush", &held);
-    // A window that has gone has nobody to tell; the push goes on.
-    let tell = move |on: On| {
-        let _ = waiting.send(PressWaits {
-            on: on.name().to_owned(),
-        });
-    };
     crate::answer("change_push", "the push", move || {
         let _running = running;
         let pushed = confirmed.clone();
         let answer = by_phase.time(|| {
-            watched(tell, || {
+            watched(telling(waiting), || {
                 real(config.as_deref(), |reach| {
                     let closing = closings_of(&root, &workspace, &change, &held, reach);
                     push_in(&root, &workspace, &change, confirmed, &closing, reach)
@@ -705,21 +709,26 @@ pub(crate) async fn change_land_question(
     change: String,
     repo: String,
 ) -> Result<LandQuestion, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
-    tauri::async_runtime::spawn_blocking(move || {
-        real(config.as_deref(), |reach| {
-            land_question_in(&root, &workspace, &change, &repo, reach)
+    let by_phase = crate::ByPhase::of("changeLandQuestion", &held);
+    crate::answer("change_land_question", "checking the landing", move || {
+        by_phase.time(|| {
+            real(config.as_deref(), |reach| {
+                land_question_in(&root, &workspace, &change, &repo, reach)
+            })
         })
     })
     .await
-    .map_err(|err| format!("checking the landing did not finish: {err}"))?
 }
 
 /// Land the landing the operator confirmed: `charter change land`, refused when the request, its
 /// head or how it lands is no longer `confirmed`.
 ///
-/// On a blocking thread: it asks the forge to merge.
+/// On a blocking thread: it asks the forge to merge. `waiting` is told what each step waits for
+/// (#11020), as [`change_push`]'s is.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn change_land(
@@ -730,18 +739,24 @@ pub(crate) async fn change_land(
     change: String,
     confirmed: LandQuestion,
     squash: bool,
+    waiting: Channel<PressWaits>,
 ) -> Result<Vec<String>, String> {
-    let root = planes.held(&plane)?.root().to_path_buf();
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
     let config = planes.config().map(Path::to_path_buf);
     let running = busy.claim(&root, &workspace, &change)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let by_phase = crate::ByPhase::of("changeLand", &held);
+    crate::answer("change_land", "the landing", move || {
         let _running = running;
-        real(config.as_deref(), |reach| {
-            land_in(&root, &workspace, &change, &confirmed, squash, reach)
+        by_phase.time(|| {
+            watched(telling(waiting), || {
+                real(config.as_deref(), |reach| {
+                    land_in(&root, &workspace, &change, &confirmed, squash, reach)
+                })
+            })
         })
     })
     .await
-    .map_err(|err| format!("the landing did not finish: {err}"))?
 }
 
 #[cfg(test)]
