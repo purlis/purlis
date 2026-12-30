@@ -56,7 +56,7 @@ await part("M5 the place of an ask", async () => {
 });
 await part("M4 what was done", async () => {
   await run(() => location.reload()); await wait(1500);
-  for (const [row, words] of [[68, "web-shop is removed from checkout-flow. Nothing is deleted"], [139, "Basket report is unpinned from checkout-flow"], [57, "Purlis could not open that link: storefront/releases"]]) {
+  for (const [row, words] of [[68, "design-kit is removed from checkout-flow. Nothing is deleted"], [139, "Basket report is unpinned from checkout-flow"], [57, "Purlis could not open that link: storefront/releases"]]) {
     await tried("Every modal");
     await run((row) => [...document.querySelectorAll(".one-every-rows button")].find((one) => one.querySelector("b").textContent === String(row)).click(), row);
     await page.getByRole("button", { name: "Show it where it belongs" }).click(); await wait(900);
@@ -66,7 +66,7 @@ await part("M4 what was done", async () => {
     if (row === 139) { await wait(9000); check("M4 it stays until the next act", await run(() => document.querySelector(".w-result") !== null)); }
   }
   await run(() => { const s = window.whole.get(); window.whole.set({ covered: false, right: { ...s.right, top: "updates" }, shut: { ...s.shut, right: false } }); }); await wait(500);
-  check("M4 and then is one line in Log", await run(() => /unpinned from checkout-flow/.test(document.querySelector('[data-view="updates"]').textContent) && /web-shop is removed/.test(document.querySelector('[data-view="updates"]').textContent)));
+  check("M4 and then is one line in Log", await run(() => /unpinned from checkout-flow/.test(document.querySelector('[data-view="updates"]').textContent) && /design-kit is removed/.test(document.querySelector('[data-view="updates"]').textContent)));
 });
 await part("S1 a finish elsewhere", async () => {
   await tried("6. When it ends"); await wait(1800);
@@ -76,7 +76,7 @@ await part("S1 a finish elsewhere", async () => {
 });
 await part("S2 whose files", async () => {
   await tried("3. What a press on it does (A or B, in the bar)"); await wait(1200);
-  const is = await run(() => ({ whose: document.querySelector(".w-whose")?.textContent, forWhom: document.querySelector(".w-tab[data-on] .w-for-whom, .w-pane[data-front] :is(.w-for-whom, .w-asked-by)")?.textContent }));
+  const is = await run(() => ({ whose: document.querySelector(".w-whose")?.textContent, forWhom: document.querySelector(".w-strip .w-space > .w-for-whom, .w-pane[data-front] :is(.w-for-whom, .w-asked-by)")?.textContent }));
   check("S2 Repos say whose they are", is.whose === "in checkout-flow", JSON.stringify(is));
   check("S3 the asker is in the head", /Make the basket/.test(is.forWhom ?? ""), JSON.stringify(is));
   await shot("s2-whose");

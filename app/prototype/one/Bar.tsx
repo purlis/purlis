@@ -95,8 +95,9 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         ["1. Reopen, before anything runs", () => wayTo("reopen")],
         ["2. Trust, when a project comes to the front", () => { harness.is = "ready"; wayTo("trust"); }],
         ["3. Its command, inside Start a chat", () => askFor({ is: "start", harness: "Codex" })],
-        ["4. Its policy, once a chat has answered", () => comeByItself({ is: "modal", row: 14, name: "lantern" })],
-        ["5. Reports, on another day", () => comeByItself({ is: "modal", row: 18 })],
+        ["4. Its policy, in the hand, once a chat has answered", () => comeByItself({ is: "modal", row: 14, name: "lantern" })],
+        ["Three projects changed their policy", () => { for (const name of ["lantern", "tidepool", "marmalade"]) comeByItself({ is: "modal", row: 14, name }); }],
+        ["5. Reports, a quiet card in Notices", () => { comeByItself({ is: "modal", row: 18 }); showEnd("right", "notices"); }],
         ["Two come at once, and you quit", () => { comeByItself({ is: "modal", row: 14, name: "lantern" }); comeByItself({ is: "modal", row: 18 }); setTimeout(() => askFor({ is: "modal", row: 2 }), 3500); }],
       ] as [string, () => void][]).map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
       <h2>A list with a page</h2>

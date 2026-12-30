@@ -24,7 +24,7 @@ import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openV
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
-const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, secret: KeyRound, dispatch: Send, policy: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
+const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, secret: KeyRound, dispatch: Send, policy: Shield, loosen: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
 /** `look`: a, b or c for the calm shape, `last` for the card before it; the bar's switch when left out. */
 export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: string }) {
   return look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />;
@@ -199,6 +199,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
             <Answers ask={ask} data-choices={ask.choices && ""}>
               {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
               {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
+              {ask.leads && <Button data-reads="" data-leads="" onPress={ask.leads.act}>{ask.leads.says}</Button>}
               {ask.signIn ? <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening it" press={() => act(ask, "signin", "Opening it", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />
                 : waits && face.first !== undefined && read ? <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes!.variant)} says={yes!.says} unavailable press={() => undefined} />
                 : waits && face.first !== undefined ? <Button data-reads="" variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>

@@ -8,6 +8,7 @@ import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { here, hold, STEP } from "./place";
 import { switches } from "./switches";
+import { put as putSettings } from "../settings/state";
 export { CARDS, CI_MOVED, type Ask, type FileChange } from "./cards";
 
 export const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
@@ -332,17 +333,22 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
 }
 export const drop = (id: string) => finish(id, "Answered");
 /** An answer that lasts, such as "Always allow": it stands at once, with a way to take it back. */
-export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => act(ask, "more", says, others.length ? `${says}, and ${others.length} waiting` : says, () => wait(90)).then(() => {
+export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => act(ask, "more", says, others.length ? `${ran(says)}, and ${others.length} waiting` : ran(says), () => wait(90)).then(() => {
   // Its words named them: the same request, which the rule answers too.
   for (const one of others) finish(one.id, `Allowed by the rule: ${says}`);
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true, also: others.length } : one)) }));
+  // For a task and what it starts: kept in the one list of what was allowed, where it is revoked (141).
+  if (/^Allow for this task/.test(says)) putSettings((was) => ({ allowed: [{ id: ask.id, kind: "task" as const, name: get().chats[ask.chat ?? ""]?.name ?? "This project", what: ask.short.replace(/`/g, "") }, ...was.allowed] }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
-  tellFoot(says, undo);
+  tellFoot(ran(says), undo);
 });
+/** What was chosen, once it is done. */
+const ran = (says: string) => says.replace(/^Allow\b/, "Allowed");
 /** What the Undo of a pane's foot does, by what the window keeps for it. */
 export const undoes = new WeakMap<object, () => void>();
 export function takeBack(id: string) {
+  putSettings((was) => ({ allowed: was.allowed.filter((one) => one.id !== id) }));
   // What was allowed has run, and no Undo takes that back.
   const ran = 1 + (state.ended.find((one) => one.ask.id === id)?.also ?? 0);
   const says = `Taken back. It asks again next time. ${ran === 1 ? "This one has" : `These ${ran} have`} run already`;

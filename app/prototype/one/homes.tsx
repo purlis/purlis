@@ -116,7 +116,8 @@ export function choicesOf(row: number): [string, string, () => void][] {
 
 // ---- Where each is -----------------------------------------------------------------------------------------------
 const page = (row: number) => () => openPage("modal", String(row));
-const undone = (says: string, on?: () => void, place: Place = "foot") => () => { on?.(); setTimeout(() => say(says, {}, place), on ? 400 : 0); };
+/** `row`: it goes from its list, and Undo puts it back. */
+const undone = (says: string, on?: () => void, place: Place = "foot", row?: string) => () => { on?.(); setTimeout(() => { const { hidden } = get(); if (row) set({ hidden: [...hidden, row] }); say(says, row ? { hidden } : {}, place); }, on ? 400 : 0); };
 const said = (says: string, on?: () => void, place?: Place) => () => { on?.(); setTimeout(() => say(says, undefined, place), on ? 400 : 0); };
 const skills = () => openPage("skills", "all");
 const asks = (card: string, words: object) => () => { const id = frontOf(get()); if (id) add({ ...make(card, id), ...words }); };
@@ -147,8 +148,8 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   57: { where: "The pane's one line", go: said("Purlis could not open that link: storefront/releases") },
   60: { where: "⌘K's second step", go: () => second(60) },
   62: { where: "The pane's one line", go: said("Purlis did not open that link") },
-  68: { where: "At once, with Undo", go: undone("web-shop is removed from checkout-flow. Nothing is deleted", undefined, "repos") },
-  72: { where: "At once, with Undo", go: undone("The branch rename-the-column is deleted. No commit is lost", () => openPage("diff", "basket-survives-a-reload"), "repos") },
+  68: { where: "At once, with Undo", go: undone("design-kit is removed from checkout-flow. Nothing is deleted", undefined, "repos", "design-kit") },
+  72: { where: "At once, with Undo", go: undone("The branch date-picker-trial is deleted. No commit is lost", () => openPage("diff", "basket-survives-a-reload"), "repos", "date-picker-trial") },
   77: { where: "The main area", go: page(77) },
   82: { where: "Settings › Accounts. Drawn in a tab here", go: page(82) },
   90: { where: "⌘K's second step", go: () => second(90) },

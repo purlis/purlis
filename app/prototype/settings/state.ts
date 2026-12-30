@@ -12,7 +12,15 @@ type Part = Partial<S> | ((s: S) => Partial<S>);
 const partOf = (one: Part, s: S) => (typeof one === "function" ? one(s) : one);
 type Save = { id: string; now: Part; was: Part; says: string; refusal?: string; undoable?: boolean };
 export type Picked = { id: string; /** One of the theme's, or `system`. */ appearance: string };
+/** What the person allowed for longer than once: a profile's command, or something for a task and the chats it starts. */
+export type Allowed = { id: string; kind: "command" | "task"; name: string; what: string; gone?: boolean };
+const ALLOWED: readonly Allowed[] = [
+  { id: "command-claude-large", kind: "command", name: "claude-large", what: "claude --model lantern-large" },
+  { id: "command-evenings", kind: "command", name: "evenings", what: "claude --settings evenings.json" },
+  { id: "task-shards", kind: "task", name: "Move the search index to the new shards without downtime", what: "Reach search.example.com" },
+];
 export type S = {
+  allowed: readonly Allowed[];
   open: boolean;
   page: string;
   words: string;
@@ -60,6 +68,7 @@ export type S = {
 /** What round two sets on arrival besides. */
 export const SET_LATER: Record<string, Value> = {};
 const first = (): S => ({
+  allowed: ALLOWED,
   open: true, page: "project.general", words: "", setHere: false, level: "project", themes: { you: { id: "purlis", appearance: "dark" }, project: null, workspace: null }, set: { ...SET, ...SET_LATER }, work: {}, refused: {}, typed: {}, again: {}, told: null, undo: null,
   limits: LIMIT_ROWS, view: "project", pool: "build-box", tab: "overview", inPool: false, removed: [], signed: {}, updated: [], replaced: {},
   rows: ROWS, grants: GRANTS, hosts: HOSTS, expects: "waits", devops: "waits", aimed: null, said: "", speed: "now",

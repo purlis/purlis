@@ -68,10 +68,12 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;
+  /** Rows taken out of a list, until Undo; whether purlis asks what it may send. */
+  hidden: string[]; reports: boolean;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
 let state: S;
@@ -109,7 +111,7 @@ export function begin(size: Size) {
     }
   }
   state = {
-    unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
+    unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, hidden: [], reports: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
@@ -276,6 +278,8 @@ export function keyTo(...places: string[]) {
   const go = () => {
     if (mine !== seeking) return;
     const to = places.map((css) => document.querySelector<HTMLElement>(css)).find(Boolean);
+    // What opened since (⌘K, a dialog, a name being typed) keeps the keyboard.
+    if (to?.closest(".w-pane, .w-start") && (state.palette || state.dialog || state.way || document.activeElement?.closest(".hm-typed"))) return;
     if (to && document.activeElement !== to) to.focus();
   };
   for (const at of [0, 50, 150, 300]) setTimeout(() => requestAnimationFrame(go), at);

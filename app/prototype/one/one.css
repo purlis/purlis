@@ -737,7 +737,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window button.w-for-whom:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .w-window button.w-for-whom:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 @container (width >= 560px) { .w-pane-head:has(.w-asked-by) .w-for-whom { display: none; } }
-@container (width < 420px) { .w-pane-head .w-for-whom { display: none; } }
+@container (width < 560px) { .w-pane-head .w-for-whom { display: none; } }
 .w-whose { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: 6px; margin-inline-start: var(--d8); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
 .w-whose > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-view:has(.w-whose) .w-head > h2 { flex: none; }
@@ -753,6 +753,30 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .dg-says, .dg-says { margin: 0; }
 .dg-place-group > h3[hidden] { display: none; }
 [data-view="updates"] .w-second { display: block; }
-[data-view="updates"] [data-past]:not([data-two]) .w-first { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+[data-view="updates"] [data-past][data-wraps] .w-first { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 [data-view="updates"] :is([data-two], [data-past]):focus-visible :is(.w-first, .w-second) { white-space: normal; display: block; -webkit-line-clamp: none; }
 [data-view="updates"] :is([data-two], [data-past]):focus-visible { block-size: auto; }
+
+.w-reports p, .w-reports b { margin: 0; font-size: var(--t12); line-height: var(--l16); }
+.w-reports p { color: var(--text-muted); }
+.w-reports b { font-weight: var(--w6); color: var(--text-primary); }
+.w-reports [role="radiogroup"] { margin-block-start: var(--d12); }
+.w-reports [role="radiogroup"] > div { display: flex; gap: var(--d16); margin-block-start: var(--d4); }
+.w-window .w-more-says { align-self: flex-start; margin-block: var(--d12) var(--d4); padding: 0; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); text-decoration: underline; text-underline-offset: 2px; }
+#w-reports-why { margin-block-start: var(--d4); }
+
+/* 148. The letter makes room for the hand: both are whole. */
+.w-project-now:has(> .w-elsewhere) > .w-own { box-sizing: border-box; padding: 0 9px 7px 0; }
+.w-window .w-project-now > .w-elsewhere { inline-size: 14px; block-size: 14px; }
+.w-window .w-project-now > .w-elsewhere .calm-shape { inline-size: 10px !important; block-size: 10px !important; }
+/* Log: one grid and one height, whoever did it. */
+[data-view="updates"] [data-past] svg.lucide-check { flex: none; box-sizing: content-box; margin-inline: 1px 6px !important; }
+/* Answers stand beside each other, or both take the whole width. */
+.w-answers:has(> [data-leads]) { flex-direction: column; align-items: stretch; }
+[data-view="asks"] { container: asks / inline-size; }
+@container asks (width < 270px) { .w-window .n-ask .w-answers > [data-scope="button"] { padding-inline: var(--d8) !important; } .w-window .n-ask .n-foot > .n-fold-end { padding-inline: 0; margin-inline-start: 0; } }
+/* Wrapped out of sight when it does not fit whole. */
+.w-strip > .w-space:has(> .w-for-whom) { display: flex; flex-wrap: wrap; justify-content: flex-end; align-self: center; block-size: 24px; overflow: hidden; }
+.w-space > i { inline-size: 1px; block-size: 24px; }
+.w-window .w-space > .w-for-whom { flex: none; line-height: 24px; padding-inline: var(--d8); overflow: visible; }
+.w-window .w-space > .w-for-whom:focus-visible { outline-offset: -2px; }

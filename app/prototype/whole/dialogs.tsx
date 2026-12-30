@@ -17,16 +17,35 @@ import { folderOf, folderSays, useDraft } from "./drafts";
 import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wrote, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
+import { add, finish, q } from "../notices/queue";
+import type { Ask } from "../notices/cards";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 
-export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
 let waits: Asked[] = [], own: Asked | null = null, keyAt = 0, pump = 0;
 addEventListener("keydown", () => { keyAt = performance.now(); }, true);
+/** A project's changed policy is an ask in the hand, on its own project: it holds nothing up, and is answered when the person wants. */
+export function policyAsks(name: string) {
+  const project = PROJECTS.indexOf(name);
+  const id = `loosen-${name}`;
+  if (q().asks.some((one) => one.id === id)) return;
+  add({
+    id, kind: "loosen", project: project < 0 ? get().project : project, chat: null, since: Date.now(), short: `Loosen 3 rules in ${name}`, q: `Loosen 3 rules in ${name}?`, heavy: "Every chat here",
+    facts: [{ says: "Its policy changed. Until you say yes, your chats keep the one you accepted before." }], no: { says: "Keep my current rules", done: "Kept the rules" },
+    leads: { says: "Read the 3 rules", act: () => readPolicy(id) },
+  } as Ask);
+}
+const policies = () => q().asks.filter((one) => one.kind === "loosen");
+/** Several projects: one after the other, and it says which of how many. */
+const readPolicy = (id: string, at = 1, of = policies().length) => { const ask = policies().find((one) => one.id === id); if (ask) askFor({ is: "modal", row: 14, name: PROJECTS[ask.project], ask: id, at, of }); };
 export function comeByItself(dialog: Asked) {
+  if (dialog.is === "modal" && dialog.row === 14) return policyAsks(dialog.name ?? PROJECTS[get().project]);
+  // What purlis may send is asked in Notices, quietly: nothing is sent before.
+  if (dialog.is === "modal" && dialog.row === 18) return set({ reports: true });
   waits.push(dialog);
   pump ||= window.setInterval(() => {
     const s = get();
@@ -269,6 +288,7 @@ function AddRepo() {
   );
 }
 
+const LATER = "Decide later";
 export function Dialogs() {
   const { dialog, leaving, chats, it } = useAll();
   if (leaving) {
@@ -279,11 +299,19 @@ export function Dialogs() {
   if (dialog.is === "discard") return <DiscardThere {...dialog} />;
   if (dialog.is === "modal") {
     if (dialog.row === 67 && atWorkIn(dialog.name ?? "search-rewrite").length > 0) return <InTheWay ws={dialog.name ?? "search-rewrite"} />;
-    const of = modalOf(dialog.row, dialog.name), { row, chat } = dialog;
-    return of ? <Shaped key={row} of={of} onDone={(answer) => {
+    const read = modalOf(dialog.row, dialog.name), { row, chat, ask, at = 1, of: total = 1 } = dialog;
+    // Opened from its ask: leaving it answers nothing, and the ask stays in the hand.
+    const of = read && ask ? { ...read, subtitle: total > 1 ? `${at} of ${total} projects whose policy changed` : read.subtitle, startsOn: "the title", escape: LATER, answers: read.answers.map((each) => (each.kind === "way out" ? { ...each, words: LATER } : each)) } : read;
+    return of ? <Shaped key={`${row}${ask ?? ""}`} of={of} onDone={(answer) => {
       close();
       if (answer === of.escape || of.answers[0].words === answer) return;
       if (row === 2) return set({ way: "reopen" });
+      if (row === 14 && ask && answer === "Loosen 3 rules") {
+        finish(ask, "3 rules are loosened");
+        const next = policies()[0];
+        if (next && at < total) setTimeout(() => readPolicy(next.id, at + 1, total), 200);
+        return;
+      }
       if (row === 67) { const ws = dialog.name ?? "search-rewrite"; deleteWs(ws); return say(`Deleted the workspace ${ws}`, undefined, "foot"); }
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `${dialog.name ?? "checkout-flow"} is live` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);

@@ -95,6 +95,7 @@ const FIXES: Record<number, Fix> = {
     shape: LEAVES, title: "Save 3 and push 2?", answers: last(one, "Save 3, push 2", "leaves"),
     lists: one.lists.map((list) => ({ ...list, rows: list.rows.map((row, at) => ({ ...row, files: [["purlis.toml", "personas/builder/persona.md", "personas/builder/memory.md", "workspaces/checkout-flow/workspace.md", "workspaces/checkout-flow/todos.md", "workspaces/search-rewrite/todos.md"], ["src/basket/keep.ts", "src/basket/keep.test.ts", "docs/basket.md"], []][at] })) })),
   }),
+  82: (one) => ({ answers: last(one, undefined, "grant"), returnAnswers: false }),
   84: end(undefined, undefined, NONE), 85: end(undefined, undefined, NONE),
   86: end("Remove identity", undefined, NONE), 87: end("Remove access"),
   95: end("Delete LANTERN_API_KEY"),

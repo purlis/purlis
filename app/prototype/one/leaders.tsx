@@ -22,7 +22,10 @@ const linesOf = (s: S, asks: readonly Ask[]) => {
   const wait = asks.filter((one) => one.project === s.project).length;
   const read = reads.length;
   const list = (of: typeof mine, says: string) => { showEnd("left", "chats"); set({ find: { ids: of.map((one) => one.id), says } }); keyTo(() => document.querySelector<HTMLElement>('.w-only-these button')); };
+  // One that finished in another workspace says both names and the place, as its line in Log does.
+  const far = s.away === null ? [] : s.past.filter((one) => one.chat !== undefined && one.project === s.project && one.at >= s.away!.from);
   return [
+    ...far.slice(0, 3).map((one) => ({ id: `far-${one.chat}`, n: 1, says: `${one.says}: ${one.second!.charAt(0).toLowerCase()}${one.second!.slice(1)}`, go: () => openChat(one.chat!) })),
     { id: "wrong", n: wrong, says: `${wrong} went wrong`, go: () => list(wrongs, `${wrong} went wrong`) },
     { id: "wait", n: wait, says: `${wait} ${wait === 1 ? "waits" : "wait"} for you`, go: () => openAsks("project") },
     { id: "read", n: read, says: `${read} to read`, go: () => list(reads, `${read} to read`) },

@@ -62,6 +62,8 @@ export type Ask = {
   inTerminal?: boolean;
   /** Where else it stands, and the way there. */
   go?: { says: string; act: () => void };
+  /** Its first answer reads: what it asks is on a page of its own. */
+  leads?: { says: string; act: () => void };
   /** Its button leads to a row of Settings. */
   settings?: boolean;
 };
@@ -127,7 +129,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
   permission: { says: "A command", ask: { kind: "permission", short: "Run npm test -- --coverage", q: "Run this command?", command: "npm test -- --coverage", inTerminal: true, yes: allow(), no: { says: "Deny", done: "Denied" }, more: ["Allow for this chat", "Always allow in this project"] } },
   same: { says: "A command, from 3 chats", ask: { kind: "permission", short: "Run npm test", q: "Run this command?", command: "npm test", same: 3, inTerminal: true, yes: allow({ says: "Allow for all 3", done: "Allowed once, for 3 chats" }), no: { says: "Deny", done: "Denied for 3 chats" } } },
   risky: { says: "A command, high risk", ask: { kind: "permission", short: "Push to main", q: "Push to `main`, a protected branch?", command: "git push origin main", risk: true, heavy: "No undo", inTerminal: true, yes: allow({ again: "Push to `main`? There is no undo." }), no: { says: "Deny", done: "Denied" } } },
-  reach: { says: "A connection, 60 seconds", ask: { kind: "reach", short: "Reach api.example.com", q: "Reach `api.example.com`?", facts: [{ says: "Allow lasts for this chat." }], until: min, yes: allow({ says: "Allow", done: "Allowed for this chat", ms: 120 }), no: { says: "Deny", done: "Kept blocked" }, more: ["Allow for you, on this machine", "Allow for everyone in this project"] } },
+  reach: { says: "A connection, 60 seconds", ask: { kind: "reach", short: "Reach api.example.com", q: "Reach `api.example.com`?", facts: [{ says: "Allow lasts for this chat." }], until: min, yes: allow({ says: "Allow", done: "Allowed for this chat", ms: 120 }), no: { says: "Deny", done: "Kept blocked" }, more: ["Allow for this task and its children", "Allow for you, on this machine", "Allow for everyone in this project"] } },
   run: {
     says: "A run with a secret, long",
     ask: {
@@ -142,7 +144,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
   banner: { says: "A question about words", ask: { kind: "question", short: "Say it in a banner or a dialog?", q: "Say it in a banner or a dialog?", words: "Two people can hold the same parcel. The second one has to be told.", choices: ["Banner", "Dialog"] } },
   name: { says: "A question about a name", ask: { kind: "question", short: "What is the new column called?", q: "What is the new column called?", words: "The old one is still read by two jobs, so both names stay for a week.", choices: ["settled_at", "paid_at"] } },
   secret: { says: "A secret to type in", ask: { kind: "secret", short: "Give the shop's API key", q: "Give the shop's API key", facts: [{ says: "Only curl to api.example.com gets it. The chat never sees it." }], until: 12 * min, no: { says: "Don't give it", done: "Not given" } } },
-  login: { says: "A login", ask: { kind: "login", short: "Log in to shop.example.com", q: "Log in to `shop.example.com` as bot?", facts: [{ says: "With its password from vault team." }, { says: "First time on this site.", warn: true }], until: 12 * min, yes: allow({ working: "Logging in", done: "Logged in once", ms: 900 }), no: { says: "Don't allow", done: "Not logged in" }, details: [["Address", "https://shop.example.com/admin/login"]] } },
+  login: { says: "A login", ask: { kind: "login", short: "Log in to shop.example.com", q: "Log in to `shop.example.com` as bot?", facts: [{ says: "With its password from vault team." }, { says: "First time on this site.", warn: true }], until: 12 * min, yes: allow({ working: "Logging in", done: "Logged in once", ms: 900 }), no: { says: "Don't allow", done: "Not logged in" }, details: [["Address", "https://shop.example.com/admin/login"]] , more: ["Allow for this task and its children"] } },
   merge: {
     says: "A merge",
     ask: {

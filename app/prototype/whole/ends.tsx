@@ -78,6 +78,7 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
           <span key={one.id} className="w-view-icon" data-lit={lit} data-view-icon={one.id} onPointerDownCapture={(event) => may && drag(event, side, one.id, part)}>
             <Icon aria-label={one.name} tooltip={key} aria-pressed={lit === "open"} aria-description={one.id === "notices" && s.size.noise && lit !== "open" ? "Something went wrong" : one.id === "updates" && lit !== "open" && awayWaits(s) ? "It says what happened while you were away" : lit === "away" ? "Put away. A press brings it back" : undefined} icon={one.icon} onPress={() => pressEnd(side, one.id)} />
             {one.id === "notices" && s.size.noise && lit !== "open" && <b className="w-dot" />}
+            {one.id === "notices" && !s.size.noise && s.reports && lit !== "open" && <b className="w-dot" data-calm="" />}
             {/* Quiet: it says that something is there, not that something is wrong. */}
             {one.id === "updates" && lit !== "open" && awayWaits(s) && <b className="w-dot" data-calm="" />}
             {/* The second press of the pointer, and ⇧F10. */}

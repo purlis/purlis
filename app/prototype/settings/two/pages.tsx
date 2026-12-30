@@ -10,7 +10,7 @@ import { PERSONAS, WORKSPACES } from "../../world";
 import { EXPECTED, PAGES, settingOf, WHY, type Grant, type Level } from "../data";
 import { EXPECTS_SAYS, ExpectedLines } from "../blocks";
 import { Why } from "../parts";
-import { allowExpected, isSet, now, put, save, takeBack, useSettings, type S } from "../state";
+import { allowExpected, isSet, now, put, save, takeBack, useSettings, type Allowed, type S } from "../state";
 import { BY, ForWhom, LimitRow, LIMITS } from "./limits";
 import { poolSheets, POOLS } from "./pools";
 import { Row, SettingRow, stand, Stays } from "./rows";
@@ -57,8 +57,21 @@ const drawn = PAGES.map((page): Page2 => ({
     foot: one.blocks.some((block) => block.kind === "grants") ? () => <AddGrant /> : undefined,
   })),
 }));
+/** One list, one Revoke. A revoked row stays until Settings closes or its Undo, so nothing under the pointer moves. */
+const allowedRow = (one: Allowed): RowDef => ({ id: `allowed:${one.id}`, words: `${one.name} ${one.what} allowed approved revoke command task children`, set: () => true, draw: () => (
+  <Row id={`allowed:${one.id}`} name={one.name} help={one.kind === "command" ? "purlis may start this command. A changed command asks again." : `${one.what}: this task and the chats it starts.`} across={one.kind === "command" ? <p className="sf-target"><code>{one.what}</code></p> : undefined}>
+    <Stays of={`allowed:${one.id}`}>{one.gone
+      ? <div className="r2-pair"><span className="sf-said">Revoked</span><Button size="sm" variant="ghost" aria-label={`Undo: ${one.name}`} onPress={() => turnAllowed(one.id, false)}>Undo</Button></div>
+      : <Button aria-label={`Revoke: ${one.name}, ${one.what}`} onPress={() => turnAllowed(one.id, true)}>Revoke</Button>}</Stays>
+  </Row>
+) });
+const turnAllowed = (id: string, gone: boolean) => put((was) => ({ allowed: was.allowed.map((one) => (one.id === id ? { ...one, gone } : one)), said: gone ? "Revoked. It asks again next time" : "Allowed again" }));
+const PROFILES_PAGE: Page2 = { id: "you.profiles", label: "Profiles", level: "you", sheets: (s) => [
+  { title: "Commands purlis may start", says: "Each profile's command, as you approved it. Revoked, its next start asks you again; a chat already running goes on.", rows: s.allowed.filter((one) => one.kind === "command").map(allowedRow) },
+  { title: "Allowed for a task and its children", says: "A host, a site or a project folder, for one task and the chats it starts. It ends with the task.", rows: s.allowed.filter((one) => one.kind === "task").map(allowedRow) },
+].filter((one) => one.rows.length > 0) };
 export const DRAWN: readonly Page2[] = [
-  ...drawn, ...THEME_PAGES,
+  ...drawn, ...THEME_PAGES, PROFILES_PAGE,
   { id: "you.machine.pools", label: "Pools", level: "you", sheets: (s) => poolSheets(s, s.pool, s.tab) },
 ];
 export const drawnOf = (id: string) => DRAWN.find((one) => one.id === id);
@@ -67,13 +80,13 @@ export const drawnOf = (id: string) => DRAWN.find((one) => one.id === id);
 export type Place = { page: Page2; under?: { pool: string; tab: string; says: string }; sheet: Sheet };
 export function everyPlace(s: S): Place[] {
   return [
-    ...[...drawn, ...THEME_PAGES].flatMap((page) => page.sheets(s).map((sheet) => ({ page, sheet }))),
+    ...[...drawn, ...THEME_PAGES, PROFILES_PAGE].flatMap((page) => page.sheets(s).map((sheet) => ({ page, sheet }))),
     ...POOLS.filter((one) => !s.removed.includes(one.name)).flatMap((one) => one.tabs.flatMap((tab) => poolSheets(s, one.name, tab.id).map((sheet) => ({ page: DRAWN.at(-1)!, under: { pool: one.name, tab: tab.id, says: `${one.name}, ${tab.label}` }, sheet })))),
   ];
 }
 /** The page a row that was refused is on, so the list can mark it. */
 export const pageOfRow = (id: string) =>
-  id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
+  id.startsWith("allowed:") ? "you.profiles" : id.startsWith("theme:") ? `${id.slice(6)}.theme` : id.startsWith("pool:") ? "you.machine.pools" : id.startsWith("limits") || id.startsWith("grants") ? "project.dispatch" : id.startsWith("hosts") ? "project.sandbox"
     : PAGES.find((page) => page.sections.some((one) => one.blocks.some((block) => (block.kind === "setting" ? block.id === id : block.kind === id))))?.id;
 
 // ---- A sheet --------------------------------------------------------------------------------------

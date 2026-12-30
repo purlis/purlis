@@ -12,6 +12,8 @@ import { List, ListRow } from "../../src/ui/list/List";
 import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
+import { Radio, RadioGroup } from "../../src/ui/choice/Radio";
+import { modalOf } from "../one/shapes";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
@@ -265,7 +267,7 @@ function Updates({ groups }: Props) {
               </ListRow>
             ))}
             {s.past.filter((one) => one.project === s.project).map((one) => (
-              <ListRow key={`past/${one.at}${one.says}`} id={`past/${one.at}${one.says}`} textValue={one.says} data-two={one.second ? "" : undefined} data-answered="" data-past="">
+              <ListRow key={`past/${one.at}${one.says}`} id={`past/${one.at}${one.says}`} textValue={one.says} data-two="" data-wraps={one.second ? undefined : ""} data-answered="" data-past="">
                 <RowLead>{one.chat && s.chats[one.chat] ? <Mark who={s.chats[one.chat].who} state="ended" theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
                 {one.second ? <Two first={one.says} second={one.second} /> : <RowLabel><span className="w-first">{one.says}</span></RowLabel>}
                 <RowTrail>{new Date(one.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</RowTrail>
@@ -287,6 +289,31 @@ function Updates({ groups }: Props) {
     </>
   );
 }
+/** Asked once, quietly, after the first chat. Both start empty, and nothing is sent before (18). */
+function Reports() {
+  const of = modalOf(18)!;
+  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const done = (says: string) => { set({ reports: false }); say(says); };
+  const all = of.fields.every((one) => chosen[one.label] !== undefined);
+  return (
+    <article className="w-ask w-reports">
+      <h3>{of.title}</h3>
+      {of.lines.slice(1).map((one) => <p key={one}>{one}</p>)}
+      {of.fields.map((one) => (
+        <RadioGroup key={one.label} aria-label={one.label} value={chosen[one.label] ?? null} onChange={(to) => setChosen({ ...chosen, [one.label]: to })}>
+          <b aria-hidden="true">{one.label}</b><p>{one.help}</p>
+          <div>{one.choices!.map((each) => <Radio key={each.label} value={each.label}>{each.label}</Radio>)}</div>
+        </RadioGroup>
+      ))}
+      <button type="button" className="w-more-says" onClick={() => askFor({ is: "modal", row: 19 })}>See exactly what is sent</button>
+      <div className="w-answers">
+        <Button unavailable={!all} aria-describedby={all ? undefined : "w-reports-why"} onPress={() => done("Saved. You can change it in Settings, Reports")}>Save</Button>
+        <Button variant="ghost" onPress={() => done("Nothing is sent. purlis asks another day")}>Not now</Button>
+      </div>
+      <p id="w-reports-why">{all ? "\u00a0" : "Choose for both first."}</p>
+    </article>
+  );
+}
 function Notices({ groups }: Props) {
   const s = useAll();
   const [gone, setGone] = useState<string[]>([]);
@@ -302,7 +329,8 @@ function Notices({ groups }: Props) {
     <>
       <Head name="Notices" groups={groups} />
       <div className="w-scroll w-cards">
-        {rows.length === 0 && <div className="w-empty"><p>Your setup is in order.</p></div>}
+        {s.reports && <Reports />}
+        {rows.length === 0 && !s.reports && <div className="w-empty"><p>Your setup is in order.</p></div>}
         {rows.map((one) => open === one.id ? (
           <article className="w-ask" key={one.id}>
             <h3>{one.subject}</h3>
@@ -428,13 +456,13 @@ function Explorer({ groups }: Props) {
 }
 function Repos({ groups, low }: Props) {
   const { theme, choices } = useLook();
-  const { branch, discarded, first } = useAll();
+  const { branch, discarded, first, hidden } = useAll();
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).map(([repo, branches]): Node => ({
+  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: "new-chat", icon: <GitBranch aria-hidden="true" />, fact: "from main" }] : [] }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo)).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />,
-    under: branches.map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
-  })), [discarded, first]);
+    under: branches.filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
+  })), [discarded, first, hidden]);
   return (
     <>
       <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
