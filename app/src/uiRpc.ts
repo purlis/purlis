@@ -17472,8 +17472,9 @@ export type SecretSettled = {
 	 *  marked or removed, and the save then failed. `refused`: nothing was marked or removed.
 	 *  For those three `lines` say why. *Include* has `saved`, `unpushed`, and `refused` or
 	 *  `unsaved` where nothing was included: `unsaved` once the file is no longer held back.
-	 *  *Ignore* has those two, `ignored` where the line in `.gitignore` is saved, and
-	 *  `ignored-unsaved` where it waits for the next save.
+	 *  *Ignore* has those two, `ignored` where the line in `.gitignore` is saved,
+	 *  `ignored-unsaved` where it waits for the next save, and `ignored-unpushed` where it is
+	 *  committed and the save after that stopped: `lines` say why.
 	 */
 	outcome: string,
 	/**  What the save said, in order. Never a value. */

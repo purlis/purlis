@@ -22,6 +22,7 @@ use std::path::Path;
 
 use purlis_core::forge::gitcredential;
 use purlis_core::planegit;
+use purlis_core::repocmd::Say;
 use purlis_core::youreditor::{Checked, Launch};
 
 use crate::piecefiles::YourEditor;
@@ -78,8 +79,9 @@ pub struct SecretSettled {
     /// marked or removed, and the save then failed. `refused`: nothing was marked or removed.
     /// For those three `lines` say why. *Include* has `saved`, `unpushed`, and `refused` or
     /// `unsaved` where nothing was included: `unsaved` once the file is no longer held back.
-    /// *Ignore* has those two, `ignored` where the line in `.gitignore` is saved, and
-    /// `ignored-unsaved` where it waits for the next save.
+    /// *Ignore* has those two, `ignored` where the line in `.gitignore` is saved,
+    /// `ignored-unsaved` where it waits for the next save, and `ignored-unpushed` where it is
+    /// committed and the save after that stopped: `lines` say why.
     pub outcome: String,
     /// What the save said, in order. Never a value.
     pub lines: Vec<String>,
@@ -233,16 +235,23 @@ fn include(root: &Path, path: &str) -> SecretSettled {
 fn ignore(root: &Path, path: &str) -> SecretSettled {
     use planegit::heldacts::IgnoreAnswer;
     let mut lines = Vec::new();
+    let mut failed = false;
     let answer = crate::forgeaccounts::window_git(|| {
         gitcredential::confirmed_if(true, || {
-            planegit::heldacts::ignore(root, path, &mut |line| lines.push(line.to_string()))
+            planegit::heldacts::ignore(root, path, &mut |line| {
+                failed |= matches!(line, Say::Fail(_));
+                lines.push(line.to_string());
+            })
         })
     });
     planegit::touch(root);
+    let after = planegit::standing(root);
     let outcome = match answer {
+        // The line is committed either way: a save that stopped after it says so in `lines`.
+        IgnoreAnswer::Saved if failed || stopped_short(&after) => "ignored-unpushed",
         IgnoreAnswer::Saved => "ignored",
         IgnoreAnswer::Unsaved => "ignored-unsaved",
-        IgnoreAnswer::Refused => not_done(&planegit::standing(root), path),
+        IgnoreAnswer::Refused => not_done(&after, path),
     };
     SecretSettled {
         outcome: outcome.to_owned(),
@@ -637,6 +646,41 @@ mod tests {
         let done = ignore(other.path(), "dump.bin");
         assert_eq!(done.outcome, "ignored-unsaved", "{:?}", done.lines);
         assert!(planegit::standing(other.path()).held.is_empty());
+    }
+
+    /// The remote refuses the push, so the line is committed here and nothing says it is saved.
+    #[cfg(unix)]
+    #[test]
+    fn ignore_whose_push_is_refused_is_not_said_to_be_saved() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = with_a_large_file();
+        let root = dir.path();
+        let forge = tempfile::tempdir().expect("a directory");
+        let far = forge.path().join("acme/plane.git");
+        std::fs::create_dir_all(&far).expect("made");
+        git(&far, &["init", "-q", "--bare", "-b", "main"]);
+        std::fs::write(root.join("purlis.toml"), "[plane]\nmode = \"push\"\n").expect("written");
+        git(root, &["commit", "-q", "-am", "two"]);
+        // A save pushes to a forge alone, over HTTPS, which this clone's git takes to the folder.
+        let origin = "git@github.com:acme/plane.git";
+        git(root, &["remote", "add", "origin", origin]);
+        let folder = format!("url.file://{}/acme/.insteadOf", forge.path().display());
+        git(root, &["config", &folder, "https://github.com/acme/"]);
+        let there = far.to_str().expect("a path");
+        git(root, &["push", "-q", there, "HEAD:refs/heads/main"]);
+        git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let refuses = far.join("hooks/pre-receive");
+        std::fs::create_dir_all(far.join("hooks")).expect("made");
+        std::fs::write(&refuses, "#!/bin/sh\nexit 1\n").expect("written");
+        std::fs::set_permissions(&refuses, std::fs::Permissions::from_mode(0o755)).expect("set");
+
+        let done = ignore(root, "dump.bin");
+
+        assert_eq!(done.outcome, "ignored-unpushed", "{:?}", done.lines);
+        git(root, &["cat-file", "-e", "HEAD:.gitignore"]);
+        let after = planegit::standing(root);
+        assert!(after.held.is_empty());
+        assert!(after.push_failed.is_some(), "the premise: it was pushed");
     }
 
     #[test]

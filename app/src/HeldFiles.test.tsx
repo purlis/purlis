@@ -391,6 +391,12 @@ describe("a new file held back for its size", () => {
     [
       "Ignore",
       "ignore_large_file",
+      { outcome: "ignored-unpushed", lines: ["Not pushed: refused.", "Added it."] },
+      ["Not pushed: refused.", "Added it."],
+    ],
+    [
+      "Ignore",
+      "ignore_large_file",
       { outcome: "unsaved", lines: ["exports/dump.bin is not held back now."] },
       ["exports/dump.bin is not held back now."],
     ],
