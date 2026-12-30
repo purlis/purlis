@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798597677549,
+  "lastUpdate": 1798601328509,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -92946,6 +92946,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5765285,
             "unit": "ms",
             "extra": "median of 5 runs: 100.770, 100.824, 101.577, 101.658, 103.068 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "65e31393c1887bc58123295bf2d77cf91aaf9725",
+          "message": "Usage data is asked about once, with a real sample and the privacy notice (#10707) (#10960)\n\n* The privacy notice is one file, read offline in the app (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* The core says whether to ask about Usage data, and shows a real sample (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* Usage data is asked about once: beside the reports for someone new, by a Notice for everyone else (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* A no keeps the IDs it deleted in this window, so what was sent can still be deleted (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* A kept answer is never asked again, a held Esc closes one layer, and the notice says only what is so (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* The phone page's build knows the privacy notice too (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* The privacy notice is a stop of the keyboard's, so the arrows scroll it (#10707)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* test: open the usage data dialogs in the token test, picture whole pages\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* test: keep the unanswered story unanswered, add the dialogs' pictures\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* test: add the unanswered question's pictures\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* fix: show setup steps in the usage data sample\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n* fix: match the generated client's comment\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY5ECCZK2RE0YK1QPDDH9J3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T01:41:54Z",
+          "tree_id": "ed4ec1a34b553fc031a53e8366d9de0ab229e3cf",
+          "url": "https://github.com/purlis/purlis/commit/65e31393c1887bc58123295bf2d77cf91aaf9725"
+        },
+        "date": 1798601308849,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.689364,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.680, 0.687, 0.689, 0.690, 0.708 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5764445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.346, 16.486, 16.576, 16.672, 16.701 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.95378,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.771, 101.953, 101.954, 102.114, 102.184 ms"
           }
         ]
       }
