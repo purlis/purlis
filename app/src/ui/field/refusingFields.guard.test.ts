@@ -42,6 +42,11 @@ const REFUSING: Record<string, { grounds: string[]; where: string }> = {
     where:
       "InstallStep: the operator's image under Options, refused unless by its digest, in a new pool's setup in Settings, the window's own ground",
   },
+  "poolsetup/MergedFields.tsx": {
+    grounds: ["surface.base"],
+    where:
+      "MergedFields: a new pool's name where trusting the machine makes the pool too, in a new pool's setup in Settings, the window's own ground",
+  },
   "poolsetup/PoolStep.tsx": {
     grounds: ["surface.base"],
     where:
