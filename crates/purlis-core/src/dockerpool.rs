@@ -3319,6 +3319,16 @@ enum Failed {
     Refused(Refused),
 }
 
+/// **Why this `docker` doesn't answer** ([`Docker::answers_or_why`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswering {
+    /// purlis ran no `docker`: what a run is given couldn't be made, as where the engine's socket
+    /// isn't one purlis uses ([`settings::trusted`]).
+    NotRun(Refused),
+    /// It ran, and failed or did not answer in its time.
+    Ran(Refused),
+}
+
 /// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
 /// time it had, or it was refused otherwise.
 #[derive(Debug)]
@@ -5021,7 +5031,16 @@ impl Docker {
     /// **Whether an engine answers this `docker` at all** (#4478): a listing Docker and Podman
     /// both answer, and fail where nothing is behind them. It changes nothing.
     pub fn answers(&self) -> Result<(), Refused> {
-        self.read(
+        self.answers_or_why().map_err(|why| match why {
+            Unanswering::NotRun(why) | Unanswering::Ran(why) => why,
+        })
+    }
+
+    /// [`Docker::answers`], saying apart a `docker` purlis did not run.
+    pub fn answers_or_why(&self) -> Result<(), Unanswering> {
+        let prepared = self.prepared().map_err(Unanswering::NotRun)?;
+        self.ran_prepared(
+            &prepared,
             &[
                 "container".into(),
                 "ls".into(),
@@ -5030,9 +5049,12 @@ impl Docker {
                 "--filter".into(),
                 "id=0".into(),
             ],
+            None,
             MOST_INSPECTED,
+            Some(&self.reads_within),
         )
         .map(|_| ())
+        .map_err(|why| Unanswering::Ran(why.into()))
     }
 
     /// **Which engine this `docker` reaches** (#4166), by the id `docker info` prints for it.

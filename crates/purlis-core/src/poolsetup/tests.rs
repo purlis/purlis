@@ -647,11 +647,11 @@ fn read_says_why_docker_is_not_used() {
     let config = tempfile::tempdir().unwrap();
     let scripts = tempfile::tempdir().unwrap();
     let silent = a_docker_that_does_not_answer(scripts.path());
-    let where_step = |engine: Result<PathBuf, String>| {
+    let where_step = |docker: &Docker, engine: Result<PathBuf, String>| {
         let here = Here {
             config: config.path(),
             plane: None,
-            docker: Some(&silent),
+            docker: Some(docker),
             engine,
             kubectl: Err(NO_KUBECTL),
         };
@@ -661,21 +661,26 @@ fn read_says_why_docker_is_not_used() {
             .unwrap()
             .clone()
     };
-    let stopped = where_step(Ok("/var/run/docker.sock".into()));
-    assert!(
-        stopped.findings[0].contains("Cannot connect"),
-        "{:?}",
-        stopped.findings
-    );
-    assert_eq!(stopped.next.unwrap().id, ActionId::StartDocker);
-    // purlis's own refusal of the socket: the same words from the run and from the look here.
-    let refusal = silent.answers().unwrap_err().0;
-    let refused = where_step(Err(refusal.clone()));
-    assert!(
-        refused.findings[0].contains(&refusal),
-        "{:?}",
-        refused.findings
-    );
+    // Docker ran and failed, whatever the look at its socket said: in the very same words even.
+    let words = silent.answers().unwrap_err().0;
+    for looked in [Ok("/var/run/docker.sock".into()), Err(words)] {
+        let stopped = where_step(&silent, looked);
+        assert!(
+            stopped.findings[0].contains("isn't answering"),
+            "{:?}",
+            stopped.findings
+        );
+        assert_eq!(stopped.findings[1], "Docker said: Cannot connect");
+        assert_eq!(stopped.next.unwrap().id, ActionId::StartDocker);
+    }
+    // purlis ran none: what a run is given can't be made where a file stands in its folder's place.
+    let in_the_way = scripts.path().join("a-file");
+    std::fs::write(&in_the_way, "").unwrap();
+    let not_run = silent.clone().with_settings_in(in_the_way);
+    let why = not_run.answers().unwrap_err().0;
+    let refused = where_step(&not_run, Ok("/var/run/docker.sock".into()));
+    assert_eq!(refused.findings.len(), 1, "{:?}", refused.findings);
+    assert!(refused.findings[0].contains(&why), "{:?}", refused.findings);
     assert!(
         !refused.findings[0].contains("isn't answering"),
         "{:?}",

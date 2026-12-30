@@ -416,7 +416,8 @@ pub enum Engine {
 pub enum Stopped {
     /// `docker` ran and said this, or did not answer in its time.
     Said(String),
-    /// purlis ran no `docker`: where its socket is isn't one purlis uses, for this reason.
+    /// purlis ran no `docker`, for this reason: most often, where its socket is isn't one
+    /// purlis uses.
     NotUsed(String),
 }
 
@@ -1851,12 +1852,11 @@ fn engine_of(here: &Here<'_>) -> (Engine, Option<Stopped>) {
     let Some(docker) = here.docker else {
         return (Engine::Missing, None);
     };
-    if let Err(why) = docker.answers() {
-        // The run was refused for the very reason the look at its socket was: none was made.
-        let stopped = if here.engine.as_ref().err() == Some(&why.0) {
-            Stopped::NotUsed(why.0)
-        } else {
-            Stopped::Said(why.0)
+    if let Err(why) = docker.answers_or_why() {
+        use crate::dockerpool::Unanswering;
+        let stopped = match why {
+            Unanswering::NotRun(why) => Stopped::NotUsed(why.0),
+            Unanswering::Ran(why) => Stopped::Said(why.0),
         };
         return (Engine::NotAnswering, Some(stopped));
     }
