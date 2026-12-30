@@ -5,6 +5,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
+import { newFile, useFiles } from "../one/homes";
 import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { List, ListRow } from "../../src/ui/list/List";
@@ -290,7 +291,7 @@ function Notices({ groups }: Props) {
             <h3>{one.subject}</h3>
             <p>{one.detail}</p>
             <div className="w-answers">
-              <Button onPress={() => { if (one.id === "doctor") return say("Doctor would open in a tab. Not drawn here."); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
+              <Button onPress={() => { if (one.id === "doctor") return openPage("modal", "8"); if (one.id === "pin") return openPage("modal", "5"); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
               <Button variant="ghost" onPress={() => away(one.id)}>Dismiss</Button>
             </div>
           </article>
@@ -373,18 +374,22 @@ function Explorer({ groups }: Props) {
   // The file of the pane in front, as Chats shows the chat of it.
   const front = frontOf(s);
   const shown = front?.startsWith("page:file:") ? front.slice(10) : undefined;
+  const own = useFiles();
   const nodes = useMemo(() => {
     const made = (some: File[], at: string): Node[] => some.flatMap((one): Node[] => {
       const id = at + one.name;
       const under = one.under && made(one.under, `${id}/`);
       if (s.branch !== null && !one.changed && !under?.length) return [];
-      return [{ id, name: one.name, icon: under ? <Folder aria-hidden="true" /> : <FileText aria-hidden="true" />, iconOpen: <FolderOpen aria-hidden="true" />, fact: one.changed ? "changed" : undefined, under }];
+      return [{ id, name: own.renamed[id] ?? one.name, icon: under ? <Folder aria-hidden="true" /> : <FileText aria-hidden="true" />, iconOpen: <FolderOpen aria-hidden="true" />, fact: one.changed ? "changed" : undefined, under }];
     });
-    return made(FILES, "");
-  }, [s.branch]);
+    const all = made(FILES, "");
+    const basket = all.find((one) => one.id === "src")?.under?.find((one) => one.id === "src/basket");
+    basket?.under?.push(...own.made.map((id): Node => ({ id, name: id.split("/").at(-1)!.trim(), icon: <FileText aria-hidden="true" />, fact: id.endsWith(" ") ? undefined : "new" })));
+    return all;
+  }, [s.branch, own]);
   return (
     <>
-      <Head name="Explorer" groups={groups} />
+      <Head name="Explorer" groups={[{ rows: [{ id: "new", says: "New file", act: () => setTimeout(newFile, 200) }] }, ...groups]} />
       {s.branch !== null && <div className="w-line"><Button onPress={() => openPage("diff", s.branch!)}>See its changes</Button></div>}
       {s.branch !== null && (
         <button type="button" className="w-back" onClick={() => { set({ branch: null, ...(below || ends.on ? {} : { left: { ...s.left, top: "repos" } }) }); if (ends.on) showEnd("left", "repos"); }}>

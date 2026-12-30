@@ -29,7 +29,7 @@ export type S = {
   /** The workspaces in the title bar, by project, in their order; and whether the list of all is open. */
   pins: Record<number, string[]>; allWs: boolean;
   /** A press on a chat of another workspace: it is shown here, or the person goes there. Rows a scene unfolds. */
-  takes: "here" | "there"; unfold: string[] | null;
+  unfold: string[] | null;
   asks: Ask[]; scope: Scope; openAsk: string | null; peeked: string[];
   left: SideHas; right: SideHas; lastTop: Record<Side, string>; lastLow: Record<Side, string>;
   wide: Record<Side, number>; low: Record<Side, number>;
@@ -59,7 +59,7 @@ export type S = {
   /** What was typed on a chat that wakes; a chat that moves at its next pause; a second line in its row; what could not be drawn. */
   words: Record<string, string>; toMove: string | null; second: Record<string, { says: string; act?: string; grave?: boolean }>; broke: "split" | "window" | null;
   /** ⌘K shows the tabs alone. */
-  among: "tabs" | null;
+  among: "tabs" | number | null;
   /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
@@ -104,7 +104,7 @@ export function begin(size: Size) {
     }
   }
   state = {
-    takes: "here", unfold: null, pins: {}, allWs: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
+    unfold: null, pins: {}, allWs: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
@@ -199,7 +199,7 @@ export function openChat(id: string) {
   // On screen somewhere: there, for a chat is never shown twice. Else in the workspace in front, if its list holds it; else at home.
   const page = id.startsWith("page:"), front = state.ws[chat.project] ?? WORKSPACES[0];
   const had = state.tabs.find((one) => one.project === chat.project && (!page || one.ws === chat.ws) && panesOf(one.tree).includes(id));
-  const ws = had?.ws ?? (!page && state.takes === "here" && state.project === chat.project && listedIn(state, front, id) ? front : chat.ws);
+  const ws = had?.ws ?? (!page && state.project === chat.project && listedIn(state, front, id) ? front : chat.ws);
   const at = `${chat.project}/${ws}`;
   const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: `tab-${id}`, project: chat.project, ws, tree: { kind: "chat", id }, focus: id } as Tab];
   set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: ws }, tabs, front: { ...state.front, [at]: had?.id ?? `tab-${id}` } });

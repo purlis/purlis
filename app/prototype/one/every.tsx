@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { set } from "../whole/store";
 import { MODALS } from "./modals-data";
 import { Shaped } from "./shapes";
+import { goHome, HOMES } from "./homes";
 
 let shown: number | null = null;
 const heard = new Set<() => void>();
@@ -37,7 +38,7 @@ export function Every() {
       <div className="one-every-page">
         <header>
           <div><button type="button" onClick={() => step(-1)}>Previous</button><button type="button" onClick={() => step(1)}>Next</button><span>{one.row}. {one.shape}. {DECIDED[one.decision.what]}{one.decision.into ? ` into ${one.decision.into}` : ""}</span></div>
-          <div>{ways.map(([is, says]) => <button key={is} type="button" aria-pressed={as === is} onClick={() => { setAs(is); setTurn(turn + 1); }}>{says}</button>)}<button type="button" onClick={() => { showEvery(null); set({ dialog: { is: "modal", row: one.row } }); }}>Open it over the window</button></div>
+          <div>{ways.map(([is, says]) => <button key={is} type="button" aria-pressed={as === is} onClick={() => { setAs(is); setTurn(turn + 1); }}>{says}</button>)}{HOMES[one.row] && <button type="button" className="one-home" onClick={() => { showEvery(null); goHome(one.row); }}>Show it where it belongs</button>}<button type="button" onClick={() => { showEvery(null); set({ dialog: { is: "modal", row: one.row } }); }}>Open it over the window</button></div>
         </header>
         <div className="one-every-stage" tabIndex={0} role="group" aria-label="The modal">
           <Shaped key={`${one.row}/${as}/${turn}`} of={one} place step={as === "second" ? 1 : 0} refused={as === "refused"} busy={as === "busy"} onDone={(answer) => { setSaid(answer); setTurn(turn + 1); }} />
@@ -46,6 +47,7 @@ export function Every() {
         <footer>
           <p><b>When</b> {one.comes}</p>
           <p><b>Keyboard</b> Starts on {one.startsOn}. Escape: {one.escape}.</p>
+          {HOMES[one.row] && <p><b>Belongs</b> {HOMES[one.row].where}</p>}
           {one.decision.what !== "keep" && <p><b>What I would do</b> {one.decision.says}</p>}
           {one.also && <details><summary>{one.also.length} other {one.also.length === 1 ? "wording" : "wordings"}</summary><ul>{one.also.map((one) => <li key={one.when + one.words}><b>{one.when}</b> {one.words}</li>)}</ul></details>}
         </footer>

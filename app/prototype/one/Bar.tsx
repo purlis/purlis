@@ -1,5 +1,5 @@
 // PROTOTYPE (#10909), throwaway: never merged. The page's one bar: what is decided with the
-// way to each, things to try, and which build this is. One question is open (#11069).
+// way to each, things to try, and which build this is. No question is open.
 import { useEffect, useRef, useState } from "react";
 import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
@@ -18,7 +18,6 @@ import { findInPane } from "../notices/Term";
 import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
 import { MORE_ELSEWHERE, SCENES_ELSEWHERE } from "./elsewhere";
-import { useAll } from "../whole/ui";
 import { Every, showEvery } from "./every";
 
 declare const __ONE_BUILD__: { n: number; at: string };
@@ -27,7 +26,6 @@ type Props = {
   look: Look; onLook: (to: Look) => void; onScene: (size: Size) => void;
 };
 export function Bar(props: Props) {
-  const { takes } = useAll();
   const [open, setOpen] = useState<"decided" | "try" | null>(null);
   const [small, setSmall] = useState<[number, number] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -41,8 +39,6 @@ export function Bar(props: Props) {
   return (
     <aside ref={box} className="one-bar" aria-label="Prototype: not part of purlis" onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); box.current?.querySelector<HTMLElement>("[aria-expanded=true]")?.focus(); setOpen(null); } }}>
       <span className="one-gap" />
-      <span className="one-asks" role="group" aria-label="A press on a chat of another workspace"><span>A press on a chat of another workspace:</span>
-        <button type="button" aria-pressed={takes === "here"} onClick={() => set({ takes: "here" })}>A shows it here</button><button type="button" aria-pressed={takes === "there"} onClick={() => set({ takes: "there" })}>B takes you there</button></span>
       <button type="button" aria-expanded={open === "decided"} onClick={() => turn("decided")}>What is decided</button>
       <button type="button" aria-expanded={open === "try"} onClick={() => turn("try")}>Try</button>
       <span className="one-build">Build {__ONE_BUILD__.n}, {__ONE_BUILD__.at}</span>

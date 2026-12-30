@@ -9,6 +9,8 @@ import { SAID } from "../calm/Shape";
 export type Chat = {
   id: string; project: number; name: string; who: string; ws: string; from?: string;
   state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
+  /** The name it began with, once it has another: its first words and its branch stay. */
+  began?: string;
   /** What its bell holds: worth knowing, and nothing the terminal shows. */
   held?: string[];
 };
@@ -70,7 +72,9 @@ export const updatesIn = (project: number, size: Size) =>
   }));
 /** What went wrong and nobody has read: the bell has a dot for it. */
 export const BLOCKER = { id: "doctor", wrong: true, subject: "Doctor", detail: "Doctor found 1 blocker: no chat can start on runner-2.", way: "Open Doctor" };
-export const noticesIn = (size: Size) => [...(size.noise ? [BLOCKER] : []), ...world.alertsOf(size).map((one, at) => ({
+/** Which version the project asks for: it was a dialog of its own. */
+const PIN = { id: "pin", wrong: false, subject: "The project pins purlis 1.4.0", detail: "This purlis is 1.3.2.", way: "See the update" };
+export const noticesIn = (size: Size) => [...(size.noise ? [BLOCKER, PIN] : []), ...world.alertsOf(size).map((one, at) => ({
   id: `n${at}`, wrong: one.severity === "fail", subject: one.subject, detail: one.detail,
   way: ["Add an email address", "Save again", "Review the hosts", "Shorten the memory", "Link the skills"][at],
 }))];
@@ -95,7 +99,7 @@ export const BRANCHES: Record<string, Branch[]> = {
 const WORKS_ON: [RegExp, string][] = [[/basket survive/, "basket-survives-a-reload"], [/search index/, "search-shards"], [/parcel map/, "parcel-map-flicker"], [/split invoices/, "split-invoices"], [/empty states/, "empty-states"], [/First-run/, "invitation-first-run"], [/old webhook/, "retire-old-webhook"]];
 export const branchNamed = (name: string) => Object.values(BRANCHES).flat().find((one) => one.name === name);
 /** The branch a chat the person started works on. */
-export const branchOf = (chat: Chat | undefined) => (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.name))?.[1] ?? "") : undefined);
+export const branchOf = (chat: Chat | undefined) => (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
 export type File = { name: string; under?: File[]; changed?: boolean };
 export const FILES: File[] = [
   { name: "src", under: [
@@ -115,11 +119,11 @@ const MORE = ["Show me the failing test before you change anything.", "Keep what
 export const wroteFirst = (chat: Chat) => {
   if (chat.from !== undefined || chat.id.includes("new") || chat.id.startsWith("page:")) return null;
   const n = Number(chat.id.split(":")[1]);
-  return { says: `${chat.name}. ${MORE[n % MORE.length]}`, when: `${String(8 + (n % 9)).padStart(2, "0")}:${String((n * 7) % 60).padStart(2, "0")}` };
+  return { says: `${chat.began ?? chat.name}. ${MORE[n % MORE.length]}`, when: `${String(8 + (n % 9)).padStart(2, "0")}:${String((n * 7) % 60).padStart(2, "0")}` };
 };
 /** What a chat asks stands in its terminal too, in the same words, and nothing else does. */
 export const screenFor = (chat: Chat, asks = "") =>
-  chat.id.includes("new") ? freshScreen : world.screenOf(chat.name, chat.state === "working" ? "running" : chat.state, asks).replace(chat.name, wroteFirst(chat)?.says ?? chat.name);
+  chat.id.includes("new") ? freshScreen : world.screenOf(chat.began ?? chat.name, chat.state === "working" ? "running" : chat.state, asks).replace(chat.began ?? chat.name, wroteFirst(chat)?.says ?? chat.name);
 
 export type Bit = { text: string; bold?: boolean; faint?: boolean; colour?: string };
 const COLOURS: Record<string, string> = { "31": "red", "32": "green", "33": "yellow", "36": "cyan" };

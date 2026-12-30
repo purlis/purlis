@@ -13,6 +13,7 @@ import { called, type Chat } from "./data";
 import { SAID } from "../calm/Shape";
 import { Lead } from "./Tabs";
 import { openPage } from "./pages";
+import { choicesOf, newFile, renameChat, second, SECOND } from "../one/homes";
 
 /** Its field, else its list, else what it can do. */
 const toView = (id: string) => keyTo(...[`input`, `:is([role="treegrid"], [role="grid"], [role="tree"]) [tabindex="0"]`, `:is([role="treegrid"], [role="grid"], [role="tree"])`, `.w-scroll :is(button, a, [tabindex="0"])`, `button`].map((css) => `[data-view="${id}"] ${css}`));
@@ -29,13 +30,17 @@ export function Palette() {
   type Line = [string, string, () => void, Chat?];
   const chatLine = (one: Chat): Line => [called(one, s.wrote), one.project === s.project ? (one.ws === wsOf(s) ? "" : one.ws) : PROJECTS[one.project], () => openChat(one.id), one];
   const chats = Object.values(s.chats).filter((one) => !one.id.startsWith("page:"));
-  const all: Line[] = s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
+  const step = typeof s.among === "number" ? SECOND[s.among] : undefined;
+  const all: Line[] = typeof s.among === "number" ? (step!.typed ? (asked.trim() ? [[step!.typed(asked.trim()), "", () => say(step!.done(asked.trim()))]] : []) : choicesOf(s.among)) : s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
     ["New chat", "⌘N", startChat],
     ["Start a chat with choices…", "", () => askFor({ is: "start" })],
     ["New workspace…", "", () => askFor({ is: "workspace" })],
     ["Find in the pane", "⌘F", findInPane],
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],
+    ["Use skill…", "", () => second(31)], ["Open vault…", "", () => second(90)], ["New file", "", () => { showEnd("left", "explorer"); setTimeout(newFile, 300); }],
+    ["Updates", "", () => openPage("modal", "5")], ["About purlis", "", () => openPage("modal", "7")], ["Doctor", "", () => openPage("modal", "8")], ["Extensions", "", () => openPage("modal", "119")],
+    ...(front && !front.startsWith("page:") ? [["Rename this chat", "F2", () => renameChat(front, true)], ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
     ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
@@ -84,11 +89,11 @@ export function Palette() {
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   return (
     <div className="w-scrim" onPointerDown={(event) => event.target === event.currentTarget && close()}>
-      <div className="w-palette" role="dialog" aria-modal="true" aria-label={s.among ? "Tabs" : "Do anything"}>
+      <div className="w-palette" role="dialog" aria-modal="true" aria-label={step?.ask ?? (s.among ? "Tabs" : "Do anything")}>
         <label><Search aria-hidden="true" />
           <input
             // eslint-disable-next-line jsx-a11y/no-autofocus
-            autoFocus role="combobox" aria-expanded="true" aria-controls="w-found" aria-activedescendant={`w-found-${at}`} aria-label={s.among ? "Find a tab" : "Do anything"} placeholder={s.among ? "Find a tab" : "Do or find anything"} value={asked}
+            autoFocus role="combobox" aria-expanded="true" aria-controls="w-found" aria-activedescendant={`w-found-${at}`} aria-label={step?.ask ?? (s.among ? "Find a tab" : "Do anything")} placeholder={step?.ask ?? (s.among ? "Find a tab" : "Do or find anything")} value={asked}
             onChange={(event) => { setAsked(event.target.value); setAt(0); }}
             onKeyDown={(event) => {
               if (event.key === "Escape") return close();
@@ -106,7 +111,7 @@ export function Palette() {
             <div key={n} id={`w-found-${n}`} role="option" aria-selected={n === at} onPointerMove={() => n !== at && setAt(n)} onClick={() => run(one)}>{one[3] && <Lead chat={one[3]} />}<span dir="auto">{one[0]}</span>{one[3]?.from && s.chats[one[3].from] && <small dir="auto">{s.chats[one[3].from].ws === one[3].ws ? "under" : "for"} {called(s.chats[one[3].from], s.wrote)}</small>}<span>{one[3] ? [SAID[one[3].state], one[1]].filter(Boolean).join(", ") : one[1]}</span></div>
           ))}
           {found.length > shown.length && <p className="w-found-more" role="status">{found.length - shown.length} more. Another word shows fewer.</p>}
-          {shown.length === 0 && <p className="w-empty">Nothing is called that.</p>}
+          {shown.length === 0 && <p className="w-empty">{step?.typed ? "Type its key." : "Nothing is called that."}</p>}
         </div>
       </div>
     </div>

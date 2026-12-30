@@ -51,7 +51,7 @@ function OneField({ of, value, to, held, refused }: { of: Field; value: string; 
 const LOOK: Record<Answer["kind"], "secondary" | "primary" | "danger" | "grants"> = { "way out": "secondary", plain: "secondary", main: "primary", red: "danger", grant: "grants" };
 const START: Record<Shape, boolean> = { "Question, two answers": true, "Destructive, with what is lost": true, "Trust page": true, Form: false, "Steps and sign-ins": false, "Pick from a list": false, "Read only": false };
 /** Over the window it holds everything; in its place it is a picture that can be pressed. */
-export function Shaped({ of, onDone, place = false, step = 0, refused = false, busy = false }: { of: Modal; onDone: (answer: string) => void; place?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
+export function Shaped({ of, onDone, place = false, page = false, step = 0, refused = false, busy = false }: { of: Modal; onDone: (answer: string) => void; place?: boolean; page?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
   const [at, setAt] = useState(step), [works, setWorks] = useState(false), [more, setMore] = useState(false);
   const face: Face = at > 0 && of.secondStep ? of.secondStep : of;
   const [values, setValues] = useState<Record<string, string>>({});
@@ -79,10 +79,10 @@ export function Shaped({ of, onDone, place = false, step = 0, refused = false, b
       {lines.length > 0 && <div className="sh-lines">{lines.map((one) => <p key={one}>{one}</p>)}</div>}
       {first.length > 0 && <div className="dg-form">{first.map((one) => <OneField key={one.label} of={one} held={held} value={values[one.label] ?? one.sample} refused={field === one ? of.refusal : undefined} to={(value) => setValues({ ...values, [one.label]: value })} />)}
         {face.fields.length > 5 && <Button inline variant="ghost" aria-expanded={more} onPress={() => setMore(!more)}>{more ? "Fewer choices" : `${face.fields.length - 5} more ${face.fields.length === 6 ? "choice" : "choices"}`}</Button>}</div>}
-      {pick ? face.lists.map((list) => <List key={list.label} aria-label={list.label} className="sh-pick" onAction={(id) => onDone(String(id))}>{list.rows.map((one) => <ListRow key={one.text} id={one.text} textValue={one.text}><RowLabel>{one.text}</RowLabel>{one.says && <RowTrail>{one.says}</RowTrail>}</ListRow>)}</List>)
+      {pick ? face.lists.map((list) => <section key={list.label} className="sh-list">{face.lists.length > 1 && <h3 aria-hidden="true">{list.label}</h3>}<List aria-label={list.label} className="sh-pick" onAction={(id) => onDone(String(id))}>{list.rows.map((one) => <ListRow key={one.text} id={one.text} textValue={one.text}><RowLabel>{one.text}</RowLabel>{one.says && <RowTrail>{one.says}</RowTrail>}</ListRow>)}</List></section>)
         : named ? <Allows lists={face.lists} /> : face.lists.map((one) => <Goes key={one.label} {...one} />)}
       {refused && !field && of.refusal && <p className="sh-refused" role="alert">{of.refusal}</p>}
-      {between.length > 1 && <div className="sh-between">{between.slice(0, -1).map((one) => <Button key={one.words} variant={LOOK[one.kind] as "secondary"} onPress={() => act(one)}>{one.words}</Button>)}</div>}
+      {!page && between.length > 1 && <div className="sh-between">{between.slice(0, -1).map((one) => <Button key={one.words} variant={LOOK[one.kind] as "secondary"} onPress={() => act(one)}>{one.words}</Button>)}</div>}
     </div>
   );
   const starts = (dialog: HTMLElement) => [...dialog.querySelectorAll<HTMLElement>("button")].find((one) => one.textContent?.trim() === face.startsOn) ?? dialog.querySelector<HTMLElement>(`[aria-label="${CSS.escape(face.startsOn)}"]`) ?? (face.fields.length > 0 && !START[of.shape] ? dialog.querySelector<HTMLElement>("input, textarea") : null);
@@ -94,6 +94,8 @@ export function Shaped({ of, onDone, place = false, step = 0, refused = false, b
     main: main ? { ...button(main), byReturn: main.kind === "main" && face.returnAnswers } as DialogAction : undefined,
     children: body, summary: nth,
   };
+  // A page is left by its tab, so its way out is no button.
+  if (page) return <div className="sh-page">{body}{rest.length > 0 && <footer>{[...rest].reverse().map((one) => { const { children, variant, onPress } = button(one) as { children: ReactNode; variant: "secondary"; onPress: () => void }; return <Button key={one.words} variant={variant} onPress={onPress}>{children}</Button>; })}</footer>}</div>;
   const alert = START[of.shape];
   return place ? <DialogInPlace key={at} alert={alert} {...props} /> : alert ? <AlertDialog key={at} {...props} /> : <Dialog key={at} {...props} />;
 }

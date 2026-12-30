@@ -15,17 +15,18 @@ import { askFor } from "./dialogs";
 import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
 import { useAll, useLook } from "./ui";
+import { modalOf, Shaped } from "../one/shapes";
 
-export type Kind = "file" | "diff" | "note" | "persona" | "table" | "saving" | "skills" | "vault" | "browser" | "shell";
+export type Kind = "file" | "diff" | "note" | "persona" | "table" | "saving" | "skills" | "vault" | "browser" | "shell" | "modal";
 /** `page:file:src/basket/keep.ts` */
 export const kindOf = (id: string): Kind | undefined => (id.startsWith("page:") ? (id.split(":")[1] as Kind) : undefined);
 const keyOf = (id: string) => id.split(":").slice(2).join(":");
 export const ICONS: Record<Kind, ReactNode> = {
   file: <FileText aria-hidden="true" />, diff: <GitCompare aria-hidden="true" />, note: <NotebookPen aria-hidden="true" />,
   persona: <UserRound aria-hidden="true" />, table: <ListTree aria-hidden="true" />, saving: <Save aria-hidden="true" />, skills: <GraduationCap aria-hidden="true" />,
-  vault: <KeyRound aria-hidden="true" />, browser: <Globe aria-hidden="true" />, shell: <SquareTerminal aria-hidden="true" />,
+  vault: <KeyRound aria-hidden="true" />, browser: <Globe aria-hidden="true" />, shell: <SquareTerminal aria-hidden="true" />, modal: <FileText aria-hidden="true" />,
 };
-const SAYS: Record<Kind, string> = { file: "file", diff: "changes", note: "note", persona: "persona", table: "table", saving: "list with a page", skills: "list with a page", vault: "vault", browser: "browser", shell: "shell" };
+const SAYS: Record<Kind, string> = { file: "file", diff: "changes", note: "note", persona: "persona", table: "table", saving: "list with a page", skills: "list with a page", vault: "vault", browser: "browser", shell: "shell", modal: "page" };
 export const kindSays = (id: string) => { const kind = kindOf(id); return kind && SAYS[kind]; };
 
 /** Opens a page in a tab of its own, or beside the pane in front; one that is open already comes to the front. */
@@ -38,8 +39,9 @@ export function openPage(kind: Kind, key: string, doing = doingOf(kind, key), be
   if (beside && front !== undefined && front !== id) split(front, "row", id);
   else openChat(id);
 }
-const nameOf = (kind: Kind, key: string) => (kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
+const nameOf = (kind: Kind, key: string) => (kind === "modal" ? modalOf(Number(key))!.title : kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
 function doingOf(kind: Kind, key: string) {
+  if (kind === "modal") return modalOf(Number(key))!.group.split(":")[0];
   if (kind === "file") return key.split("/").slice(0, -1).join("/") || "At the top of the repo";
   if (kind === "diff") return "Compared with main";
   if (kind === "persona") return "Persona";
@@ -83,7 +85,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn of={key} /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer) => say(`${answer}: done`)} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn of={key} /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }

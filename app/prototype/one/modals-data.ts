@@ -1,6 +1,7 @@
 // PROTOTYPE data (#10909), throwaway: the modals of today's purlis app, one per row of modals.md.
 // The words are the app's own, read from app/src. What is filled in is the prototype's invented world.
 // The phone's rows (145 to 148) are left out.
+// A "…" stands where the core gives a reason of its own that was not found in the source as it stands.
 
 export type Shape =
   | "Question, two answers"
@@ -323,12 +324,7 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    also: [
-      {
-        when: "It could not be read",
-        words: "purlis could not read the project's pin: purlis.toml has no version it can use",
-      },
-    ],
+    also: [{ when: "It could not be read", words: "purlis could not read the project's pin: …" }],
     comes: "Press the pin item in the status bar",
   },
   {
@@ -355,7 +351,7 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "purlis could not read what this version brought: the notes were not shipped with it",
+    refusal: "purlis could not read what this version brought: …",
     also: [
       {
         when: "What Copy diagnostics says when pointed at",
@@ -425,7 +421,7 @@ export const MODALS: Modal[] = [
       escape: "Cancel",
       returnAnswers: true,
     },
-    refusal: "The doctor could not run: git was not found",
+    refusal: "The doctor could not run: …",
     also: [
       {
         when: "The quick run",
@@ -433,7 +429,7 @@ export const MODALS: Modal[] = [
       },
       { when: "Other buttons on a row", words: "Fix it in Settings" },
       { when: "The same", words: "Open lantern-keys" },
-      { when: "A fix was refused", words: "Fix git identity was refused: git could not write its global config" },
+      { when: "A fix was refused", words: "Fix git identity was refused: …" },
       { when: "While it runs", words: "Running the doctor…" },
       { when: "Nothing yet", words: "The doctor has not answered yet." },
       {
@@ -491,7 +487,7 @@ export const MODALS: Modal[] = [
     source: "MoveIntoReposConfirm:39",
     title: "Move repos into repos/?",
     lines: [
-      "Could not read what would move: the workspaces folder did not answer. Nothing was moved. Run the doctor again, and press Fix once it shows the row.",
+      "Could not read what would move: …. Nothing was moved. Run the doctor again, and press Fix once it shows the row.",
     ],
     lists: [],
     fields: [],
@@ -1009,7 +1005,7 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "The samples could not be made: this build has no report service",
+    refusal: "The samples could not be made: …",
     comes: "Press See exactly what's sent",
   },
   {
@@ -1100,8 +1096,8 @@ export const MODALS: Modal[] = [
         help: "",
         required: true,
         choices: [
-          { label: "claude", says: "Billed to your Claude plan. claude · built in · default" },
-          { label: "codex", says: "Billed to your ChatGPT plan. codex · built in" },
+          { label: "claude", says: "Billed to Claude subscription · claude. claude · built in · default" },
+          { label: "codex", says: "Billed to whatever Codex is signed in with · codex. codex · built in" },
           { label: "opencode", says: "opencode · built in" },
         ],
       },
@@ -1783,10 +1779,7 @@ export const MODALS: Modal[] = [
         when: "The same, with the chat that asked still there",
         words: "`Audit every call site of the old formatter` waits on request #12. If you close it, `Make the basket survive a reload` can still merge the request, but no chat can push fixes to it.",
       },
-      {
-        when: "It can give no report",
-        words: "Its harness takes no last turn. Close now ends its program without a report.",
-      },
+      { when: "It can give no report", words: "… Close now ends its program without a report." },
       {
         when: "It is being stopped already",
         words: "It is being stopped already. It has one short turn to say what it did. Close now ends it without waiting for that turn.",
@@ -2053,7 +2046,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "The file could not be written: the disk is full",
     also: [
       { when: "Several files: the title", words: "Save your changes to checkout.ts and address.ts?" },
       {
@@ -2123,7 +2115,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "basket.ts is there already",
+    refusal: "'basket.ts' is already taken in this folder. Choose another name.",
     also: [
       { when: "A folder: the title", words: "New folder" },
       { when: "A folder: the field", words: "Folder name" },
@@ -2159,7 +2151,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "basket.ts is there already",
+    refusal: "'basket.ts' is already taken in this folder. Choose another name.",
     also: [{ when: "A folder: the answer", words: "Rename folder" }],
     comes: "Press Rename in Explorer",
   },
@@ -2208,7 +2200,7 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "checkout.ts could not be moved to the Trash",
+    refusal: "purlis did not delete 'src/checkout.ts': the system would not put it in the Trash (…). purlis never deletes a file for good, so it is still there. Delete it in Finder or a terminal if you mean to.",
     also: [
       {
         when: "A chat works on it: first",
@@ -2225,7 +2217,7 @@ export const MODALS: Modal[] = [
     decision: { what: "better", says: "BETTER: the one line where the files were dropped" },
     source: "WorkspaceWrites:151",
     title: "Import files did not finish",
-    lines: ["logo.svg is there already"],
+    lines: ["…"],
     lists: [],
     fields: [],
     answers: [{ words: "Close", kind: "main" }],
@@ -2311,7 +2303,7 @@ export const MODALS: Modal[] = [
     decision: { what: "merge", into: 56, says: "MERGE the four link questions into one: text, target, why" },
     source: "PaneLinkSurfaces:356",
     title: "Open this link?",
-    lines: ["Its address holds letters of more than one alphabet."],
+    lines: ["Purlis read this address across rows the program broke at the pane's edge."],
     lists: [],
     fields: [
       { label: "Its text", kind: "code", sample: "the release notes", help: "", required: false },
@@ -2496,7 +2488,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "no browser is set on this machine",
     comes: "Press a link in an artifact",
   },
   {
@@ -2567,7 +2558,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "a workspace named checkout-flow is there already",
+    refusal: "workspace 'checkout-flow' already exists",
     comes: "Press New workspace…",
   },
   {
@@ -2577,7 +2568,9 @@ export const MODALS: Modal[] = [
     decision: { what: "keep", says: "KEEP: it moves a folder and has a cost to read" },
     source: "RenameWorkspace:46",
     title: "Rename workspace checkout-flow",
-    lines: ["Address form will start fresh: its harness cannot follow the folder."],
+    lines: [
+      "This chat will start a fresh conversation after the rename: Address form. Claude Code keeps its conversation under the folder it ran in, and purlis does not move that folder.",
+    ],
     lists: [],
     fields: [
       {
@@ -2597,7 +2590,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "a chat is running in checkout-flow",
+    refusal: "workspace 'search-rewrite' already exists — pick another name or remove it first.",
     also: [{ when: "While that is read", words: "Asking which chats would start fresh…" }],
     comes: "Press Rename… in its menu",
   },
@@ -2668,7 +2661,7 @@ export const MODALS: Modal[] = [
     waitsForQuiet: false,
     secondStep: {
       title: "Make checkout-flow live?",
-      lines: ["It is live now, and the project was not saved: the remote did not answer"],
+      lines: ["It is live now, and the project was not saved: …"],
       lists: [],
       fields: [],
       answers: [{ words: "Close", kind: "way out" }, { words: "Go to Saving", kind: "plain" }],
@@ -2710,10 +2703,7 @@ export const MODALS: Modal[] = [
       },
       { when: "The repo is private", words: "That repo is private: only those given access can read it." },
       { when: "The remote is a folder here", words: "That remote is on this machine: a push publishes nothing." },
-      {
-        when: "The host did not say",
-        words: "purlis could not tell whether that repo is public: the host did not answer",
-      },
+      { when: "The host did not say", words: "purlis could not tell whether that repo is public: …" },
       { when: "While it is read", words: "Reading the workspace…" },
     ],
     comes: "Press it in the workspace's menu, the palette or Settings",
@@ -2834,7 +2824,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "a branch named basket is there already",
     comes: "Press New branch on a repo",
   },
   {
@@ -3046,7 +3035,7 @@ export const MODALS: Modal[] = [
     source: "SavingMerge:281",
     title: "Merge the pull request #12 of storefront as it stands?",
     lines: [
-      "purlis merges it into main now, without waiting for its checks. 2 checks failed. A conflict, a review its branch requires and every other rule of the forge still stop it. There is no undo.",
+      "purlis merges it into main now, without waiting for its checks. 2 checks failed: unit tests, lint. A conflict, a review its branch requires and every other rule of the forge still stop it. There is no undo.",
     ],
     lists: [{ label: "Checks that failed", rows: [{ text: "unit tests" }, { text: "lint" }] }],
     fields: [],
@@ -3059,7 +3048,7 @@ export const MODALS: Modal[] = [
     also: [
       {
         when: "No check has passed",
-        words: "purlis merges it into main now, without waiting for its checks. No check has passed on it: none has started. A conflict, a review its branch requires and every other rule of the forge still stop it. There is no undo.",
+        words: "purlis merges it into main now, without waiting for its checks. No check has passed on it: …. A conflict, a review its branch requires and every other rule of the forge still stop it. There is no undo.",
       },
     ],
     comes: "Press Merge as it stands in Saving",
@@ -3168,7 +3157,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "The code expired before it was entered. Try again for a new one.",
+    refusal: "The code expired before it was confirmed on GitHub. Sign in again to get a new one.",
     also: [
       { when: "First", words: "Asking github.com for a code…" },
       { when: "It ended: the answer", words: "Try again" },
@@ -3213,7 +3202,7 @@ export const MODALS: Modal[] = [
       escape: "Cancel",
       returnAnswers: true,
     },
-    refusal: "The sign-in was not approved in the browser.",
+    refusal: "You declined on gitlab.com, so nothing was signed in.",
     also: [{ when: "It ended: the answer", words: "Try again" }],
     comes: "The same places",
   },
@@ -3268,7 +3257,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "github.com did not take the token.",
     also: [
       { when: "The box for the token, empty", words: "Paste the token" },
       { when: "The box for the host, empty", words: "git.example.com" },
@@ -3304,7 +3292,7 @@ export const MODALS: Modal[] = [
     secondStep: {
       title: "Allow CI files",
       subtitle: "for robin-example on github.com; kept apart from your everyday sign-in",
-      lines: ["purlis may push CI files as robin-example when you approve it."],
+      lines: ["…"],
       lists: [],
       fields: [],
       answers: [{ words: "Cancel", kind: "way out" }, { words: "Done", kind: "main" }],
@@ -3312,7 +3300,6 @@ export const MODALS: Modal[] = [
       escape: "Done",
       returnAnswers: true,
     },
-    refusal: "The code expired before it was entered.",
     also: [
       { when: "First", words: "Asking github.com for a code…" },
       { when: "It ended: the answer", words: "Try again" },
@@ -3662,7 +3649,7 @@ export const MODALS: Modal[] = [
       escape: "Cancel",
       returnAnswers: true,
     },
-    refusal: "a vault named lantern-keys is there already",
+    refusal: "vault 'lantern-keys' is already registered. purlis will not replace it: the registration is the only pointer to that vault's secrets. Choose another name, or change how it signs in from its own tab.",
     also: [
       { when: "1Password, before the token is given: a field", words: "Service-account token" },
       {
@@ -3802,7 +3789,7 @@ export const MODALS: Modal[] = [
       { when: "The same: under it", words: "Reading what it holds…" },
       {
         when: "It could not be read",
-        words: "purlis could not read what it holds: the keychain is locked. Delete reads it again, and a keychain vault's secrets are still destroyed.",
+        words: "purlis could not read what it holds: …. Delete reads it again, and a keychain vault's secrets are still destroyed.",
       },
     ],
     comes: "Press Delete on a vault",
@@ -3832,7 +3819,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "LANTERN_API_KEY is in the vault already",
+    refusal: "vault 'lantern-keys' already holds 'LANTERN_API_KEY'. Edit its value instead of adding it again.",
     also: [
       { when: "From a field that takes a secret: the title", words: "New secret" },
       { when: "The same: one more field, first", words: "Vault" },
@@ -3886,7 +3873,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "SEARCH_TOKEN is in the vault already",
     comes: "Press Rename on a row",
   },
   {
@@ -4184,7 +4170,7 @@ export const MODALS: Modal[] = [
         when: "This machine made the key",
         words: "The key this machine made in Pool setup. Its runner is claimed in namespace lantern.",
       },
-      { when: "No context can be read", words: "No context to choose: the kubeconfig is not there" },
+      { when: "No context can be read", words: "No context to choose: …" },
       { when: "A limit of the pool stopped it: a button", words: "Save to the pool and add it" },
     ],
     comes: "The same, with Cluster chosen",
@@ -4304,11 +4290,11 @@ export const MODALS: Modal[] = [
       },
       {
         when: "Its older runners could not be read",
-        words: "purlis could not read whether its older runners still hold chats' conversations: Docker did not answer. If one does, nothing is removed, and purlis says so.",
+        words: "purlis could not read whether its older runners still hold chats' conversations: …. If one does, nothing is removed, and purlis says so.",
       },
       {
         when: "Who names it could not be read",
-        words: "Workspaces and projects set to run on it go back to this machine. purlis could not read which: the settings did not open",
+        words: "Workspaces and projects set to run on it go back to this machine. purlis could not read which: …",
       },
     ],
     comes: "Press Remove pool…",
@@ -4373,7 +4359,7 @@ export const MODALS: Modal[] = [
       },
       {
         when: "The replacement failed, as a notice",
-        words: "The runner was not replaced, and nothing changed for its chats: Docker did not answer",
+        words: "The runner was not replaced, and nothing changed for its chats: …",
       },
     ],
     comes: "Press Replace the runner…, or Update runner…",
@@ -4411,7 +4397,7 @@ export const MODALS: Modal[] = [
         when: "Only its home is left",
         words: "Its saved home is removed from your Docker. purlis could not check it, so any work only it holds is lost with it. So is any conversation not yet brought back.",
       },
-      { when: "Not removed, as a notice", words: "Runner harbour-2 was not removed: Docker did not answer" },
+      { when: "Not removed, as a notice", words: "Runner harbour-2 was not removed: …" },
     ],
     comes: "Press Remove… on an older runner",
   },
@@ -4506,7 +4492,7 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "Runner harbour-2 was not let go: Docker did not answer",
+    refusal: "Runner harbour-2 was not let go: …",
     also: [
       {
         when: "It was stopped before purlis checked it",
@@ -4550,7 +4536,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "github.com did not take the token.",
     also: [
       {
         when: "On GitLab",
@@ -4578,7 +4563,7 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "The machine may still hold its token for github.com: it did not answer. Delete the token on github.com to stop it now.",
+    refusal: "The machine may still hold its token for github.com: … Delete the token on github.com to stop it now.",
     comes: "Press Revoke… there",
   },
   {
@@ -4765,7 +4750,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "a persona named writer is there already",
+    refusal: "persona 'writer' already exists (personas/writer/persona.md). Edit it, or pass --force to overwrite.",
     also: [
       {
         when: "Why Create persona is off",
@@ -4871,7 +4856,7 @@ export const MODALS: Modal[] = [
       { when: "While they are read", words: "Reading the installed extensions…" },
       {
         when: "The record could not be read",
-        words: "purlis could not read this machine’s extension record, so nothing an extension declares is in force: it is not JSON",
+        words: "purlis could not read this machine’s extension record, so nothing an extension declares is in force: …",
       },
       { when: "The same: its buttons", words: "Read again" },
       { when: "The same", words: "Open in your editor" },
@@ -4932,7 +4917,6 @@ export const MODALS: Modal[] = [
     returnAnswers: false,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "Report shelf did not answer",
     also: [
       { when: "It deletes nothing", words: "Report shelf asks purlis to ask you before it runs this." },
       { when: "The same: a plain answer", words: "Run" },
@@ -5257,7 +5241,7 @@ export const MODALS: Modal[] = [
     waitsForQuiet: false,
     also: [
       { when: "Nobody does", words: "No chat gets it now." },
-      { when: "It could not be read", words: "purlis could not read who uses it: the skills folder did not open" },
+      { when: "It could not be read", words: "purlis could not read who uses it: …" },
     ],
     comes: "Press Delete…",
   },
@@ -5332,7 +5316,7 @@ export const MODALS: Modal[] = [
     title: "Export release-notes",
     lines: [
       "Writes a copy of release-notes, and figures, the skill it refers to that works outside purlis.",
-      "Stays behind: evals/cases.json, it is only for grading.",
+      "Stays behind: evals/cases.json, …",
     ],
     lists: [],
     fields: [
@@ -5354,7 +5338,6 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "the folder could not be written",
     also: [
       { when: "Something stops it: why the answer is off", words: "Fix what stops it first." },
       { when: "It refers to nothing else", words: "Writes a copy of release-notes that works outside purlis." },
@@ -5569,7 +5552,7 @@ export const MODALS: Modal[] = [
     title: "Resume the grade of release-notes?",
     lines: [
       "About 40,000 tokens left to run; cap 200,000.",
-      "It stopped at your usage limit. Resume runs only the cases it did not finish, on claude, and keeps what ran. It stops at its cap.",
+      "Stopped: the program's usage limit was reached. Resume runs only the cases it did not finish, on claude, and keeps what ran. It stops at its cap.",
       "What it spent so far was not said. The resumed grade's scorecard shows both runs, and what they spent together.",
     ],
     lists: [],
@@ -5583,7 +5566,7 @@ export const MODALS: Modal[] = [
     returnAnswers: true,
     byItself: false,
     waitsForQuiet: false,
-    refusal: "a grade of this skill is running",
+    refusal: "A grade is running in this project already: stop it, or wait for it to end.",
     also: [
       {
         when: "What is left is not known in tokens",
@@ -5653,7 +5636,7 @@ export const MODALS: Modal[] = [
     decision: { what: "better", says: "BETTER: the one line where it was pressed" },
     source: "PinToWorkspace:188, ProposedPin:66",
     title: "This page cannot be pinned",
-    lines: ["the page is not in this workspace"],
+    lines: ["…"],
     lists: [],
     fields: [],
     answers: [{ words: "Close", kind: "way out" }],
@@ -5809,7 +5792,7 @@ export const MODALS: Modal[] = [
     source: "ThemeDraftStrip:212",
     title: "Replace harbour?",
     lines: [
-      "A theme named harbour is there already. The theme there now is gone once you replace it.",
+      "Keep puts it in the workspace checkout-flow's themes, replacing the harbour that is there. The theme there now is gone once you replace it.",
     ],
     lists: [],
     fields: [],

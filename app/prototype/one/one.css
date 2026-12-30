@@ -619,8 +619,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .n-asker-place > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dg-place-group > h3 { display: flex; align-items: center; gap: 6px; margin: var(--d12) 0 var(--d4); color: var(--text-muted); font-size: var(--t12); font-weight: var(--w6); }
 .dg-works-on { display: block; margin-block-start: var(--d4); }
-.one-asks { display: flex; align-items: center; gap: 4px; }
-.one-asks > button[aria-pressed="true"] { background: #111; color: #fff; }
 /* A heading's hand and chevron stand on its second line, so whose it is can be read whole. */
 .w-view[data-view="chats"] [data-row][data-heading][data-two]:has([data-part="trail"]) [data-part="trail"] { inset-block-start: 26px; }
 .w-view[data-view="chats"] [data-row][data-heading][data-two] [data-part="twist"] { inset-block: 26px auto; }
@@ -691,3 +689,11 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 /* Under an icon the line begins 4 px lower, clear of its drawing, as under a persona's square (138). */
 [data-calm] [data-scope="tree"][data-part="root"]:not(:has(.calm-mark))::before { background-size: calc(var(--pass-0, 0) * 1px) 100%, calc(var(--pass-1, 0) * 1px) 100%, calc(var(--pass-2, 0) * 1px) 100%, calc(var(--leads, 0) * 1px) calc(50% - var(--mark) / 2 - 2px); }
+
+/* A name typed where it stands, and a modal that is a page (137). */
+.hm-typed { position: fixed; z-index: 60; }
+.hm-typed > input { box-sizing: border-box; inline-size: 100%; block-size: 28px; padding-inline: 4px; border: 1px solid var(--focus-ring, var(--accent)); border-radius: var(--radius-sm, 6px); background: var(--window-background); color: var(--text-primary); font: inherit; font-size: var(--t13); outline: none; }
+.hm-typed > p { margin: var(--d4) 0 0; padding: var(--d8); border-radius: var(--radius-sm, 6px); background: var(--window-background); color: var(--text-primary); font-size: var(--t12); line-height: var(--l16); box-shadow: 0 0 0 1px var(--border-subtle); }
+.sh-page { display: grid; gap: var(--d24); max-inline-size: 720px; padding: var(--d24); }
+.sh-page > footer { display: flex; flex-wrap: wrap; gap: var(--d8); }
+.one-home { font-weight: 600; }

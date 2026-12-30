@@ -9,6 +9,7 @@ import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
 import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S } from "./store";
 import { Palette } from "./Palette";
+import { TypedIn } from "../one/homes";
 import { ViewIn } from "./views";
 import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
@@ -97,7 +98,8 @@ export function Shell() {
       </div>
       {slot.over}
       <StatusBar />
-      {s.palette && <Palette />}
+      {s.palette && <Palette key={String(s.among)} />}
+      <TypedIn />
       {two && (choices.card === "hover" ? <ChatCards /> : <Details />)}
     </div>
   );
