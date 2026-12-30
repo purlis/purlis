@@ -28,6 +28,7 @@ use std::path::Path;
 
 use purlis_core::files::{self, Against, Branch, Discard, Discarded, Target};
 use purlis_core::humanedit::{self, HumanEdit};
+use purlis_core::outputscleared;
 
 use crate::piecefiles::{GitHunk, TurnPick, WhatChanged, branch, placed_of, what_changed_shown};
 use crate::planes::{Held, PlaneId, Planes};
@@ -318,19 +319,23 @@ fn record(held: &Held, root: &Path, edit: &HumanEdit) -> Result<(), String> {
         .record_human_edit(root, edit.chats.first().copied(), edit)
 }
 
-/// **The line chat `chat`'s turn is told of the operator's edits** (R8, V34a; ADR 0084 §8), read
-/// from the event log. A chat with no id, or a log that cannot be read, is told nothing: the
+/// **The line chat `chat`'s turn is told of what was done to its folder since its last one**: the
+/// operator's edits (R8, V34a; ADR 0084 §8), then its build outputs cleared while disk was low
+/// (R-242), read from the event log. A chat with no id, or a log that cannot be read, is told nothing: the
 /// turn goes on, and the reason is left for whoever reads the app's log.
 pub(crate) fn line_for(held: &Held, chat: u32) -> Option<String> {
     let id = held.chats().id_of(chat)?;
     let logs = held.hooks().event_log_dir()?;
-    match humanedit::since_last_turn(&logs, &id) {
-        Ok(edits) => humanedit::announcement(&edits),
-        Err(why) => {
-            tracing::warn!("purlis: the event log did not read for a turn's human edits ({why})");
-            None
-        }
-    }
+    let (edits, cleared) = outputscleared::told_since_last_turn(&logs, &id)
+        .inspect_err(|why| {
+            tracing::warn!("purlis: the event log did not read for what a turn is told ({why})");
+        })
+        .ok()?;
+    let said: Vec<String> = humanedit::announcement(&edits)
+        .into_iter()
+        .chain(cleared.then(|| outputscleared::SAID.to_owned()))
+        .collect();
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 /// How a sentence says what an undo waits on in a chat working in the folder; `None` for nothing.
