@@ -15,7 +15,7 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
 import { Ring } from "../whole/gauge";
-import { AskedBy, InPlace } from "../whole/place";
+import { AskedBy, InPlace, ForWhom } from "../whole/place";
 import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
 import { NewFiles, factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
@@ -157,6 +157,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     <span className="w-second">
       {!page && <InPlace id={id} />}
       {result ? <Result /> : page ? <span className="w-doing">{factOf(id, s)}</span> : doing}
+      {!page && !result && <ForWhom id={id} />}
       {chat.open && !page && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
     </span>
   );
@@ -234,11 +235,11 @@ export function UndoIt() {
   const { result } = useAll();
   return result?.undo ? <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); toTerminal(); }}>Undo</Button> : null;
 }
-function Result() {
+export function Result() {
   const { result } = useAll();
   if (!result) return null;
   const stay = () => set({ result: { ...result, at: -1 } });
-  const go = () => say(result.says, result.undo);
+  const go = () => say(result.says, result.undo, result.on);
   return (
     <span className="w-result" role="status" onPointerEnter={stay} onPointerLeave={go} onFocus={stay} onBlur={go}>
       <span>{result.says}</span>

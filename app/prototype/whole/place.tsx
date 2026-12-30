@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import { tinted } from "../calm/themes";
 import { COLOURS, WORKSPACES } from "../world";
 import type { Chat } from "./data";
-import { get, openChat, takeHome, wsOf, type S } from "./store";
+import { frontOf, get, openChat, takeHome, wsOf, type S } from "./store";
 import { useAll, useLook, type Row } from "./ui";
 
 export const colourOfWs = (ws: string) => COLOURS[WORKSPACES.indexOf(ws)] ?? null;
@@ -30,6 +30,18 @@ export function AskedBy({ id }: { id: string }) {
   const s = useAll();
   const asker = askerOf(s, s.chats[id]);
   return asker && placeOf(s, s.chats[id]) ? <button type="button" className="w-asked-by" aria-label={`Asked for by ${asker.name}. Go there`} onClick={() => openChat(asker.id)}><span>{asker.name}</span> ›</button> : null;
+}
+/** In the head's second line, where there is no room for the asker before the name. */
+export function ForWhom({ id }: { id: string }) {
+  const s = useAll();
+  const asker = askerOf(s, s.chats[id]);
+  return asker ? <button type="button" className="w-for-whom" aria-label={`For ${asker.name}. Go there`} onClick={() => openChat(asker.id)}>for {asker.name}</button> : null;
+}
+/** Files and repos are of the workspace in front: said while the chat in front works in another one. */
+export function WhoseFiles() {
+  const s = useAll(), front = frontOf(s);
+  const away = front !== undefined && s.chats[front] !== undefined && placeOf(s, s.chats[front]) !== undefined;
+  return away ? <span className="w-whose"><Dot ws={wsOf(s)} /><span>in {wsOf(s)}</span></span> : null;
 }
 /** The same two ways as rows of a menu. */
 export function placeRows(id: string): Row[] {

@@ -8,7 +8,8 @@ import { Button } from "../../src/ui/button/Button";
 import { Mark } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { PROJECTS } from "../world";
-import { goAsks, waitingAway } from "../whole/store";
+import { goAsks, waitingAway, wsOf } from "../whole/store";
+import { Dot, placeOf } from "../whole/place";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskCard } from "./Ask";
@@ -232,6 +233,7 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first"><Breaks text={raw(ask.short)} /></span>
+        {!here && chat && placeOf(s, chat) && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
         {(work || trouble || ask.heavy || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[ask.heavy && <b key="heavy">{ask.heavy}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : waited(ask.since)}</span>
@@ -242,7 +244,10 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
 function NoAsk({ every }: { every: number }) {
   const s = useAll();
   const away = waitingAway(s);
-  if (every > 0) return <div className="w-empty"><p>Nothing here needs you.</p></div>;
+  const all = useQ();
+  // It says what it looked at, and how many wait beside it: "nothing here" under a chip with a hand was no answer.
+  const near = all.asks.filter((one) => one.project === s.project && one.chat !== null && s.chats[one.chat]?.ws === wsOf(s)).length;
+  if (every > 0) return <div className="w-empty"><p>{all.scope === "chat" ? "Nothing in view." : `Nothing in ${wsOf(s)}.`}{all.scope === "chat" && near > 0 && ` ${near} in this workspace.`}</p>{all.scope === "chat" && near > 0 && <Button onPress={() => { put({ scope: "workspace" }); }}>Show {near === 1 ? "it" : "them"}</Button>}</div>;
   return (
     <>
       <div className="w-empty"><p>{away.length === 0 ? "Nothing needs you." : `Nothing in ${PROJECTS[s.project]} needs you.`}</p></div>

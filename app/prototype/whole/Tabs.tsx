@@ -2,7 +2,7 @@
 // `join` the open tab and the frame are one shape, `inside` the tabs are the frame's first line,
 // `head` the tab is the pane's own head. `tabs.css` draws them; `Work.tsx` asks `useTabs()` what a pane's
 // head still has to say. No name is said twice: one pane's name is in its tab, a split's in its panes.
-import { Dot, placeOf } from "./place";
+import { askerOf, Dot, placeOf } from "./place";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { ShieldOff, ChevronDown, Pin, Plus, X } from "lucide-react";
 import { Mark } from "../calm/parts";
@@ -136,11 +136,12 @@ const SLIM = 620;
 /** A tab that is one pane is its head: the fact, or what was just done; "No sandbox" never gives way. */
 function Fact({ chat, on }: { chat: Chat; on: boolean }) {
   const s = useAll();
-  const page = kindSays(chat.id) !== undefined, place = placeOf(s, chat);
+  const page = kindSays(chat.id) !== undefined, place = placeOf(s, chat), asker = page ? undefined : askerOf(s, chat);
   return (
     <span className="w-tab-fact">
       {place && <span className="w-in-place" title={`Go to ${place}`}><Dot ws={place} /><span>in {place}</span></span>}
       <span className="w-tab-doing">{on && s.result && !s.result.undo && saidIn(s.result, chat.id) ? s.result.says : page ? factOf(chat.id, s) : chat.doing}</span>
+      {on && asker && <span className="w-for-whom" title={`For ${asker.name}`}>for {asker.name}</span>}
       {!page && chat.open ? <span className="w-tab-open"><ShieldOff aria-hidden="true" />No sandbox</span> : null}
     </span>
   );

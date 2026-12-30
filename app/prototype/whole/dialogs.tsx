@@ -14,13 +14,13 @@ import { SAID } from "../calm/Shape";
 import { PERSONAS, PROJECTS, REPOS } from "../world";
 import { addRepo } from "./AtPrompt";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { closePane, get, panesOf, say, set, startChat, stopTree, tabOf, toTerminal, under, workspacesOf, wrote, wsOf } from "./store";
+import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wrote, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
-import { Dot } from "./place";
+import { askerOf, Dot } from "./place";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 
-export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -117,9 +117,23 @@ function byPlace(ids: string[]): [string, string[]][] {
   for (const id of ids) out.set(s.chats[id].ws, [...(out.get(s.chats[id].ws) ?? []), id]);
   return [...out].filter(([, all]) => all.length > 0);
 }
-function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolean }) {
+/** Chats by the workspace they work in; one that works for a chat elsewhere says for whom. */
+function ByPlace({ ids, whom = false }: { ids: string[]; whom?: boolean }) {
   const s = useAll();
   const { theme } = useLook();
+  // One place, and it is this one: nothing to tell apart.
+  const places = byPlace(ids), alone = places.length === 1 && places[0][0] === wsOf(s);
+  return places.map(([ws, all]) => (
+    <section key={ws} className="dg-place-group"><h3 hidden={alone}>{ws === wsOf(s) ? "Here" : <><Dot ws={ws} /><span>In {ws}</span></>}</h3>
+      <ul className="dg-list" aria-label={ws === wsOf(s) ? "Here" : `In ${ws}`}>{all.map((one) => {
+        const chat = s.chats[one], asker = whom ? askerOf(s, chat) : undefined;
+        return <li key={one} data-whom={asker ? "" : undefined}><Mark who={chat.who} state={chat.state} theme={theme} /><span>{chat.name}{asker && <em>for {asker.name}, in {asker.ws}</em>}</span><small>{SAID[chat.state]}</small></li>;
+      })}</ul>
+    </section>
+  ));
+}
+function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolean }) {
+  const s = useAll();
   const chats = (n: number) => (n === 1 ? "1 chat" : `${n} chats`);
   const stop = () => {
     close();
@@ -138,28 +152,50 @@ function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolea
   return (
     <AlertDialog title={title} onClose={close} description={<p>{line}</p>} summary={seen ? undefined : `${chats(ids.length)}. ${TO_END}`} main={{ children: one && !more ? "Stop chat" : `Stop ${chats(ids.length)}`, variant: "danger", unavailable: !seen, onPress: () => { if (seen) stop(); } }}>
       <div ref={inside} hidden />
-      {(!one || more) && byPlace(ids).map(([ws, all]) => (
-        <section key={ws} className="dg-place-group"><h3>{ws === wsOf(s) ? "Here" : <><Dot ws={ws} /><span>In {ws}</span></>}</h3>
-          <ul className="dg-list" aria-label={ws === wsOf(s) ? "Here" : `In ${ws}`}>{all.map((one) => <li key={one}><Mark who={s.chats[one].who} state={s.chats[one].state} theme={theme} /><span>{s.chats[one].name}</span><small>{SAID[s.chats[one].state]}</small></li>)}</ul>
-        </section>
-      ))}
+      {(!one || more) && <ByPlace ids={ids} />}
+    </AlertDialog>
+  );
+}
+
+/** The foot's Stop asks only where one of them works for a chat in another workspace. Nothing is lost by it, so nothing is red. */
+function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
+  const s = useAll();
+  const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
+  return (
+    <Dialog title={`Stop ${ids.length} chats?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length} chats`, onPress: () => { close(); stopAll(here); } }}>
+      <div className="dg-form"><p className="dg-says">{theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. Start again, at the foot of the window, sets all of them to work again.</p><ByPlace ids={theirs} whom /></div>
+    </Dialog>
+  );
+}
+export function pressStop(here: boolean | "ws" = false) {
+  const s = get(), ids = s.stopped === null ? wouldStop(s, here) : [];
+  if (ids.some((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); })) askFor({ is: "stopping", ids, here });
+  else stopAll(here);
+}
+/** A workspace is not deleted while a chat runs in it, as today: who works there is named, those that work for others first. */
+const atWorkIn = (ws: string) => { const s = get(); return Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && LIVE.includes(one.state) && !one.id.startsWith("page:")).sort((a, b) => Number(!!askerOf(s, b)) - Number(!!askerOf(s, a))).map((one) => one.id); };
+function InTheWay({ ws }: { ws: string }) {
+  const ids = atWorkIn(ws), chats = ids.length === 1 ? "1 chat" : `${ids.length} chats`;
+  const s = useAll(), others = ids.filter((one) => askerOf(s, s.chats[one])).length;
+  const inside = useRef<HTMLDivElement>(null), seen = useEnd(inside);
+  return (
+    <AlertDialog title={`Stop ${chats} to delete ${ws}?`} onClose={close} summary={seen ? undefined : `${chats}. ${TO_END}`}
+      description={<p>A workspace cannot be deleted while a chat is at work in it.{others > 0 && ` ${others === 1 ? "One works" : `${others} work`} for a chat in another workspace.`} Each gets one short turn to write what it did, then ends. What is in the workspace is asked about next.</p>}
+      main={{ children: "Stop them first", variant: "danger", unavailable: !seen, onPress: () => { if (seen) stopTree(ids[0], ids); } }}>
+      <div ref={inside} hidden /><ByPlace ids={ids} whom />
     </AlertDialog>
   );
 }
 
 function End({ id }: { id: string }) {
   const s = useAll();
-  const { theme, choices } = useLook();
   const chat = s.chats[id];
-  // Its chats of this workspace stop with it; those in another one work on, and stand there under its name.
-  const all = [id, ...under(s, id)].map((one) => s.chats[one]).filter((one) => LIVE.includes(one.state));
-  const live = all.filter((one) => one.ws === chat.ws), away = all.filter((one) => one.ws !== chat.ws);
-  // One list and one count: one in another workspace stands in it with its workspace, and goes on whatever is chosen (145).
-  const others = [...live.filter((one) => one.id !== id), ...away];
+  // One list by workspace and one count, as Stop has it: the choice is for all of them, wherever they work (146).
+  const others = under(s, id).filter((one) => LIVE.includes(s.chats[one].state));
   const [theirs, setTheirs] = useState("keep");
   const end = (smart = false) => {
     close();
-    stopTree(id, theirs === "stop" ? live.map((one) => one.id) : [id]);
+    stopTree(id, theirs === "stop" ? [id, ...others] : [id]);
     if (tabOf(get()) && panesOf(tabOf(get())!.tree).includes(id)) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
     say(smart ? `${chat.name} wrote its record and ended` : `Ended: ${chat.name}`);
@@ -174,11 +210,9 @@ function End({ id }: { id: string }) {
         <RadioGroup aria-label="Chats it started" value={theirs} onChange={setTheirs} className="dg-radios dg-theirs">
           <span className="dg-label" aria-hidden="true">{others.length === 1 ? "1 chat it started is still at work" : `${others.length} chats it started are still at work`}</span>
           <Radio value="keep" description="They go on working. A task's report goes to this chat's workspace, where the next chat to start reads it.">Keep them running</Radio>
-          <Radio value="stop" description={`They are stopped now, and so are the chats they started: each gets one short turn to write what it did, then ends. There is no undo.${away.length === 0 ? "" : ` ${away.length === 1 ? "The one" : `The ${away.length}`} in another workspace ${away.length === 1 ? "goes" : "go"} on.`}`}>Stop them</Radio>
+          <Radio value="stop" description="All of them are stopped now, in every workspace: each gets one short turn to write what it did, then ends. There is no undo.">Stop them</Radio>
         </RadioGroup>
-        <ul className="dg-list" data-work={choices.work} aria-label="Chats it started" tabIndex={others.length > 6 ? 0 : undefined}>
-          {others.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span><small>{one.ws === chat.ws ? SAID[one.state] : `in ${one.ws}, goes on`}</small></li>)}
-        </ul>
+        <div className="dg-places" tabIndex={others.length > 6 ? 0 : undefined} role="group" aria-label="Chats it started"><ByPlace ids={others} /></div>
       </>}
     </AlertDialog>
   );
@@ -201,7 +235,8 @@ function NewWorkspace() {
     if (no) return refuse(no);
     name.done();
     close();
-    say(`Made the workspace ${to}, only on this Mac`);
+    makeWs(to!);
+    say(`Made the workspace ${to}, only on this Mac`, undefined, "foot");
     // Making it live is a question of its own, with who can read it.
     setTimeout(() => askFor({ is: "modal", row: 66, name: to! }), 400);
   };
@@ -243,16 +278,18 @@ export function Dialogs() {
   if (dialog === null) return null;
   if (dialog.is === "discard") return <DiscardThere {...dialog} />;
   if (dialog.is === "modal") {
+    if (dialog.row === 67 && atWorkIn(dialog.name ?? "search-rewrite").length > 0) return <InTheWay ws={dialog.name ?? "search-rewrite"} />;
     const of = modalOf(dialog.row, dialog.name), { row, chat } = dialog;
     return of ? <Shaped key={row} of={of} onDone={(answer) => {
       close();
       if (answer === of.escape || of.answers[0].words === answer) return;
       if (row === 2) return set({ way: "reopen" });
+      if (row === 67) { const ws = dialog.name ?? "search-rewrite"; deleteWs(ws); return say(`Deleted the workspace ${ws}`, undefined, "foot"); }
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `${dialog.name ?? "checkout-flow"} is live` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "start" ? <Start program={dialog.harness} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "start" ? <Start program={dialog.harness} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

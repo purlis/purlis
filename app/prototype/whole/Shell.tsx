@@ -7,8 +7,9 @@ import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, panesOf, pressView, tabOf, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S } from "./store";
-import { UndoIt } from "../notices/Panes";
+import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S, onFoot } from "./store";
+import { Result } from "../notices/Panes";
+import { pressStop } from "./dialogs";
 import { Palette } from "./Palette";
 import { TypedIn } from "../one/homes";
 import { ViewIn } from "./views";
@@ -113,10 +114,12 @@ function useRoom(wide: number) {
   const { shut, right } = s;
   // Asks open: the chats fold first for them, for what waits is answered there.
   const order: readonly Side[] = right.top === "asks" ? ["left", "right"] : ["right", "left"];
-  const was = useRef(shut);
+  const was = useRef(shut), at = useRef(wide);
   const itself = useRef<Side[]>([]);
   useLayoutEffect(() => {
     const had = was.current;
+    if (at.current === wide && had !== shut && had.left === shut.left && had.right === shut.right) return;
+    at.current = wide;
     const fits = (to: Record<Side, boolean>) => wide - BARS - (to.left ? 0 : leastSide(s, "left", wide)) - (to.right ? 0 : leastSide(s, "right", wide)) >= WORK;
     const opened = (["left", "right"] as const).find((side) => had[side] && !shut[side]);
     let next = { ...shut };
@@ -262,7 +265,7 @@ function StatusBar() {
     const many = new Set(every.map((one) => one.project)).size;
     // What it would stop is said before the press, and the first row is what the words beside it name.
     const stop = s.stopped === null ? (
-      <button type="button" className="w-stop-all" onClick={() => stopAll(inWs > 0 ? "ws" : true)} aria-label={`Stop ${inWs || all} running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {inWs || all}</button>
+      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${inWs || all} running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {inWs || all}</button>
     ) : (
       <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped · Start again</button>
     );
@@ -274,12 +277,12 @@ function StatusBar() {
         <span hidden={s.stopped !== null}>{all === 0 ? `No chat is working in ${PROJECTS[s.project]}` : `running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}</span>
         {s.stopped === null && every.length > (inWs || all) && (
           <More label={`${inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}. Stop more`} className="w-rest-tabs w-stop-some" icon={<span>{inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}</span>} groups={[{ rows: [
-            ...(inWs > 0 && all > inWs ? [{ id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} chats`, act: () => stopAll(true) }] : []),
-            ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => stopAll() }] : []),
+            ...(inWs > 0 && all > inWs ? [{ id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} chats`, act: () => pressStop(true) }] : []),
+            ...(many > 1 ? [{ id: "all", says: `Stop everything: ${every.length} chats in ${many} projects`, act: () => pressStop() }] : []),
           ] }]} />
         )}
         {/* A tab of one pane has no room for both, so what can be undone stands here with its Undo, side by side (143). */}
-        {s.result?.undo && (tabOf(s) === undefined || panesOf(tabOf(s)!.tree).length === 1) && <span className="w-result"><span>{s.result.says}</span><UndoIt /></span>}
+        {onFoot(s, s.result) && <Result />}
         <span className="w-space" />
       </footer>
     );

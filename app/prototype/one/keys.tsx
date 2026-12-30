@@ -170,3 +170,18 @@ export function useStops() {
     return () => { cancelAnimationFrame(at); seen.disconnect(); off(); removeEventListener("focusin", inn, true); removeEventListener("keydown", down, true); };
   }, []);
 }
+
+/** After a press or a key that took its own place away (a list that closes, a name that was typed, a dialog), the keyboard goes
+ *  to the front chat's prompt, never to nothing. The one place where this is decided (146, S5). */
+const settles = (event: Event) => {
+  if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== "Escape") return;
+  const on = event.target;
+  if (!(on instanceof Element) || on.closest(".one-bar") || !on.closest("button, a, input, textarea, [role]")) return;
+  setTimeout(() => {
+    const s = get();
+    if (s.dialog || s.way || s.palette || s.leaving || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+    if (document.activeElement === null || document.activeElement === document.body) toTerminal();
+  }, 360);
+};
+addEventListener("click", settles, true);
+addEventListener("keydown", settles, true);

@@ -13,7 +13,9 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat } from "./store";
+import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
+import { WhoseFiles } from "./place";
+import { Result } from "../notices/Panes";
 import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
@@ -50,6 +52,11 @@ export function signs(one: boolean, tried: boolean) {
 }
 export const viewOf = (id: string) => VIEWS.find((one) => one.id === id)!;
 
+/** A workspace made a minute ago has nothing yet, and says what comes there. */
+const EMPTY_IN_NEW: Record<string, string> = {
+  repos: "No repo yet. Chats change code in the repos you add.", explorer: "No files yet. They come with the first repo.",
+  memory: "Nothing is remembered here yet.", todos: "No todos yet.",
+};
 /** One view in a column, whole or in its lower third. */
 export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean }) {
   const s = useAll();
@@ -73,7 +80,8 @@ export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
+      {listOf(s, s.result) === id && <Result />}
     </section>
   );
 }
@@ -82,6 +90,7 @@ function Head({ name, groups, count, children }: { name: string; groups: Group[]
   return (
     <header className="w-head">
       <h2>{name}{count !== undefined && <span>{count}</span>}</h2>
+      {(name === "Explorer" || name === "Repos") && <WhoseFiles />}
       {children}
       <More label={`More for ${name}`} groups={groups} />
     </header>
@@ -241,8 +250,8 @@ function Updates({ groups }: Props) {
       ] }, ...groups]} />
       <div className="w-scroll">
         {log && <Away />}
-        {gone || (rows.length === 0 && answers.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
-          <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? ""); }}>
+        {gone || (rows.length === 0 && answers.length === 0 && s.past.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
+          <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? s.past.find((one) => `past/${one.at}${one.says}` === id)?.chat ?? ""); }}>
             {answers.map(({ ask, says, how, at, result }) => (
               <ListRow key={ask.id} id={`answer/${ask.id}`} textValue={`${ask.short}: ${says}`} data-two="" data-answered="">
                 <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} state={result?.wrong ? "failed" : undefined} theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
@@ -253,6 +262,13 @@ function Updates({ groups }: Props) {
                   {new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
                   {ask.chat && s.chats[ask.chat]?.state === "working" && <span className="one-log-more"><More label={`More for this answer to ${s.chats[ask.chat].name}`} groups={[{ rows: [{ id: "stop", says: "Stop this chat", act: () => stopChat(ask.chat!) }, { id: "go", says: "Go to the chat", act: () => openChat(ask.chat!) }] }]} /></span>}
                 </RowTrail>
+              </ListRow>
+            ))}
+            {s.past.filter((one) => one.project === s.project).map((one) => (
+              <ListRow key={`past/${one.at}${one.says}`} id={`past/${one.at}${one.says}`} textValue={one.says} data-two={one.second ? "" : undefined} data-answered="" data-past="">
+                <RowLead>{one.chat && s.chats[one.chat] ? <Mark who={s.chats[one.chat].who} state="ended" theme={theme} /> : <Check aria-hidden="true" />}</RowLead>
+                {one.second ? <Two first={one.says} second={one.second} /> : <RowLabel><span className="w-first">{one.says}</span></RowLabel>}
+                <RowTrail>{new Date(one.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</RowTrail>
               </ListRow>
             ))}
             {rows.map((one) => {

@@ -89,11 +89,12 @@ export function useNames(on_: boolean) {
       const made = document.createElement("div");
       made.className = "w-over";
       made.setAttribute("aria-hidden", "true");
-      made.textContent = one.textContent;
+      // Every line of the row that is cut, each on its own.
+      made.textContent = all.map((each) => each.textContent).join("\n");
       const look = getComputedStyle(one);
       const column = row.closest<HTMLElement>(".w-side")?.getBoundingClientRect().right ?? innerWidth;
       // It begins on its own line, ends inside its column, and goes on under itself.
-      made.style.cssText = `left:${at.left - 4}px;top:${at.top - 1}px;max-width:${Math.max(120, column - at.left - 4)}px;font-weight:${look.fontWeight};font-size:${look.fontSize};line-height:${Math.max(16, Math.round(at.height))}px`;
+      made.style.cssText = `white-space:${all.length > 1 ? "pre-line" : "normal"};left:${at.left - 4}px;top:${at.top - 1}px;max-width:${Math.max(120, column - at.left - 4)}px;font-weight:${look.fontWeight};font-size:${look.fontSize};line-height:${Math.max(16, Math.round(at.height))}px`;
       document.querySelector(".w-window")!.append(made);
       float.current = made;
     };

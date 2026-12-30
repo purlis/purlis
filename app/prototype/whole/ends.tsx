@@ -3,7 +3,7 @@
 // foot and never move as the lower part is dragged or folded; its one line runs through the rail behind them.
 import { useRef, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Ellipsis } from "lucide-react";
-import { firstLow, get, LOW_LEAST, lowOpen, lowShare, pullLow, UP_LEAST, lowsOf, pressEnd, showEnd, moveEnd, toggleEnd, type Side } from "./store";
+import { firstLow, get, keepLow, LOW_LEAST, lowOpen, lowShare, pullLow, UP_LEAST, lowsOf, pressEnd, showEnd, moveEnd, toggleEnd, type Side } from "./store";
 import { awayWaits } from "../one/leaders";
 import { VIEWS, viewOf, type View } from "./views";
 import { Icon, More, useAll, useLook } from "./ui";
@@ -148,11 +148,14 @@ function LowHandle({ side, label, open }: { side: Side; label: string; open: boo
         // Where in the line it was taken.
         const off = event.clientY - (bottom - now), from = event.clientY;
         let moved = false;
+        const before = lowShare(s, side);
         on.setPointerCapture(event.pointerId);
         on.dataset.held = "";
         const move = (e: PointerEvent) => { if (!moved && Math.abs(e.clientY - from) < 2) return; moved = true; pullLow(side, bottom - (e.clientY - off), column); };
         on.addEventListener("pointermove", move);
-        on.addEventListener("lostpointercapture", () => { delete on.dataset.held; on.removeEventListener("pointermove", move); }, { once: true });
+        on.addEventListener("lostpointercapture", () => { delete on.dataset.held; on.removeEventListener("pointermove", move);
+          // Dragged shut: it comes back as high as it was before the drag.
+          if (moved && !lowOpen(get(), side)) keepLow(side, before); }, { once: true });
       }}
     />
   );

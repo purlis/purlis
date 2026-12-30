@@ -14,7 +14,11 @@ export type Tab = { id: string; project: number; ws: string; tree: Pane; focus: 
 export type Side = "left" | "right";
 export type SideHas = { top: string | null; low: string | null };
 export type Scope = "chat" | "workspace" | "project";
-export type Result = { says: string; undo?: Partial<S>; at: number; of?: string };
+/** `on`: the list it was done in. It speaks there, or on the window's foot, never in the head of a chat that had no part in it. */
+export type Place = "repos" | "explorer" | "skills" | "foot";
+export type Result = { says: string; undo?: Partial<S>; at: number; of?: string; on?: Place };
+/** A line of Log: what was done here, once the next act has come, or a chat that finished in another workspace. */
+export type Past = { says: string; second?: string; at: number; chat?: string; project: number };
 /** What an answer did, said in Asks with its chat's name. */
 export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
@@ -64,9 +68,10 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "start"; harness?: string } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
+  past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
 let state: S;
@@ -104,7 +109,7 @@ export function begin(size: Size) {
     }
   }
   state = {
-    unfold: null, pins: {}, allWs: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
+    unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
@@ -114,7 +119,15 @@ export function begin(size: Size) {
 
 export const panesOf = (tree: Pane): string[] => tree.kind === "chat" ? [tree.id] : [...panesOf(tree.a), ...panesOf(tree.b)];
 export const pinsOf = (s: S) => (s.pins[s.project] ?? workspacesOf(s).slice(0, 4)).filter((one) => workspacesOf(s).includes(one));
-export const goWs = (one: string) => set((now) => ({ ws: { ...now.ws, [now.project]: one }, openAsk: null, allWs: false }));
+export const goWs = (one: string) => { set((now) => ({ ws: { ...now.ws, [now.project]: one }, openAsk: null, allWs: false })); if (isTwo) toTerminal(); };
+/** It is empty, it is in the list, and one is in it. */
+export const makeWs = (one: string) => { set((now) => ({ made: { ...now.made, [now.project]: [...(now.made[now.project] ?? []), one] }, gone: { ...now.gone, [now.project]: (now.gone[now.project] ?? []).filter((is) => is !== one) } })); goWs(one); };
+export const isMade = (s: S) => s.made[s.project]?.includes(wsOf(s)) === true;
+export function deleteWs(one: string) {
+  const { project } = state, inIt = (id: string) => state.chats[id]?.project === project && state.chats[id].ws === one;
+  if (wsOf(state) === one) goWs(workspacesOf(state).find((is) => is !== one)!);
+  set((now) => ({ gone: { ...now.gone, [project]: [...(now.gone[project] ?? []), one] }, order: now.order.filter((id) => !inIt(id)), asks: now.asks.filter((ask) => !inIt(ask.chat)), tabs: now.tabs.filter((tab) => tab.project !== project || (tab.ws !== one && !panesOf(tab.tree).some(inIt))) }));
+}
 export const pinWs = (one: string) => set((now) => ({ pins: { ...now.pins, [now.project]: pinsOf(now).includes(one) ? pinsOf(now).filter((is) => is !== one) : [...pinsOf(now), one] } }));
 export const movePin = (one: string, by: number) => set((now) => {
   const all = pinsOf(now), next = all.filter((is) => is !== one);
@@ -127,7 +140,7 @@ export const tabsOf = (s: S) => s.tabs.filter((one) => one.project === s.project
 export const pinnedFirst = (all: Tab[]) => [...all.filter((one) => one.pinned), ...all.filter((one) => !one.pinned)];
 export const tabOf = (s: S) => { const all = tabsOf(s); return all.find((one) => one.id === s.front[`${s.project}/${wsOf(s)}`]) ?? all[0]; };
 export const frontOf = (s: S): string | undefined => tabOf(s)?.focus;
-export const workspacesOf = (s: S) => WORKSPACES.slice(0, s.project === 0 ? s.size.workspaces : Math.min(3, s.size.workspaces));
+export const workspacesOf = (s: S) => [...WORKSPACES.slice(0, s.project === 0 ? s.size.workspaces : Math.min(3, s.size.workspaces)), ...(s.made[s.project] ?? [])].filter((one) => !s.gone[s.project]?.includes(one));
 export const projectsOf = (s: S) => PROJECTS.slice(0, s.size.projects);
 /** A workspace's list holds what works there, and everything below that, wherever it works. */
 export function listedIn(s: S, ws: string, id: string): boolean {
@@ -145,14 +158,32 @@ export const asksOf = (s: S, scope: Scope): Ask[] => s.asks.filter((one) => one.
 export const narrowest = (s: S): Scope => (["chat", "workspace"] as const).find((one) => asksOf(s, one).length > 0) ?? "project";
 
 /** One line, where the person acted or on the foot of the pane in front, for 8 s. */
-export const saidIn = (result: Result, id: string) => result.of === undefined || result.of === id;
-export function say(says: string, undo?: Partial<S>) {
+export const saidIn = (result: Result, id: string) => !onFoot(state, result) && listOf(state, result) === null && (result.of === undefined || result.of === id);
+/** The list it was done in, while that list is in sight. */
+export function listOf(s: S, result: Result | null): Place | null {
+  const on = result?.on;
+  if (!on || on === "foot" || s.covered || s.shut.left) return null;
+  return s.left.top === on || (s.left.low === on && lowOpen(s, "left")) ? on : null;
+}
+/** The window's foot has room for a whole line; a pane's head and a tab have not. */
+const HEAD_HOLDS = 26;
+export const onFoot = (s: S, result: Result | null) => {
+  if (result === null || listOf(s, result) !== null) return false;
+  const tab = tabOf(s);
+  return result.on !== undefined || result.says.length > HEAD_HOLDS || tab === undefined || (result.undo !== undefined && panesOf(tab.tree).length === 1);
+};
+/** What could be undone, or was said of a list, goes into Log when the next act takes its place. */
+const passed = (next: string): Past[] => {
+  const was = state.result;
+  return was && was.says !== next && (was.undo || was.on) ? [{ says: was.says, at: was.at > 0 ? was.at : Date.now(), project: state.project }, ...state.past].slice(0, 60) : state.past;
+};
+export function say(says: string, undo?: Partial<S>, on?: Place) {
   const at = Date.now();
-  set({ result: { says, undo, at } });
+  set({ result: { says, undo, at, on }, past: passed(says) });
   // It is said in the pane it was done in: another one has done nothing. What is said may bring a pane to the front itself.
   setTimeout(() => state.result?.at === at && set({ result: { ...state.result, of: frontOf(state) } }));
   // A way back stays until the next act: nobody is too slow for it.
-  if (!undo) setTimeout(() => state.result?.at === at && set({ result: null }), 8000);
+  if (!undo && !on) setTimeout(() => state.result?.at === at && set({ result: null }), 8000);
 }
 const change = (id: string, to: Partial<Chat>) => ({ chats: { ...state.chats, [id]: { ...state.chats[id], ...to } } });
 const putTab = (id: string, to: Partial<Tab>) => state.tabs.map((one) => (one.id === id ? { ...one, ...to } : one));
@@ -349,7 +380,7 @@ export const under = (s: S, id: string): string[] => Object.values(s.chats).filt
 /** `only`: those that were shown, when they were asked about. */
 export function stopTree(id: string, only?: string[]) {
   const before = { chats: state.chats, asks: state.asks };
-  const ids = (only ?? [id, ...under(state, id)]).filter((one) => ["working", "needs", "stuck"].includes(state.chats[one].state));
+  const ids = (only ?? [id, ...under(state, id)]).filter((one) => [...(only ? ["waiting"] : []), "working", "needs", "stuck"].includes(state.chats[one].state));
   const chats = { ...state.chats };
   for (const one of ids) chats[one] = { ...chats[one], state: "idle", doing: "Stopped by you" };
   set({ chats, asks: state.asks.filter((one) => !ids.includes(one.chat)) });
@@ -360,13 +391,14 @@ export function stopTree(id: string, only?: string[]) {
 export const hibernate = (id: string) => set(change(id, { state: "hibernated", doing: "Hibernated", news: false }));
 /** The chats a press would stop: this project's, or every one. */
 export const running = (s: S, here: boolean) => Object.values(s.chats).filter((one) => one.state === "working" && (!here || one.project === s.project));
+export const wouldStop = (s: S, here: boolean | "ws") => running(s, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(s)).map((one) => one.id);
 export function stopAll(here: boolean | "ws" = false) {
   if (state.stopped !== null) {
     const chats = { ...state.chats };
     for (const id of state.stopped) chats[id] = { ...chats[id], state: "working", doing: "Thinking" };
     return set({ chats, stopped: null, stoppedWs: null });
   }
-  const ids = running(state, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(state)).map((one) => one.id);
+  const ids = wouldStop(state, here);
   const chats = { ...state.chats };
   for (const id of ids) chats[id] = { ...chats[id], state: "idle", doing: "Stopped by you" };
   set({ chats, stopped: ids, stoppedHere: here ? state.project : null, stoppedWs: here === "ws" ? wsOf(state) : null });
@@ -450,6 +482,7 @@ export const pullLow = (side: Side, px: number, column: number) => {
   const most = Math.max(LOW_LEAST, column - UP_LEAST);
   set({ ...(open ? { lowAt: { ...state.lowAt, [lowKey(state, side)]: Math.min(most, Math.max(LOW_LEAST, px)) / column } } : {}), ...setHand(side, open) });
 };
+export const keepLow = (side: Side, share: number) => set({ lowAt: { ...state.lowAt, [lowKey(state, side)]: share } });
 export const firstLow = (side: Side) => { const { [lowKey(state, side)]: _, ...rest } = state.lowAt; set({ lowAt: rest, ...setHand(side, true) }); };
 export const toggleEnd = (side: Side) => {
   if (state.shut[side]) return set({ shut: { ...state.shut, [side]: false }, ...setHand(side, true) });

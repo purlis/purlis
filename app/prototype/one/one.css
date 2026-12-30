@@ -723,3 +723,36 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .n-told[data-beside] { max-inline-size: 240px; white-space: normal; }
 .sh-page > h2 { margin: 0; font-size: var(--t16, 16px); font-weight: var(--w6); }
 .sh-rows > li:has(> [data-scope="button"]) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+
+/* 146 */
+.w-elsewhere { position: absolute; inset: auto -1px -1px auto; display: grid; place-items: center; inline-size: 16px; block-size: 16px; border-radius: 5px; background: var(--own); box-shadow: 0 0 0 2px var(--desk, var(--window-background)); }
+.w-window .w-elsewhere .calm-shape { inline-size: 11px !important; block-size: 11px !important; color: var(--own-letters) !important; }
+@media (forced-colors: active) { .w-elsewhere { forced-color-adjust: none; } }
+.w-window .w-status > .w-result { min-inline-size: 0; }
+.w-window .w-status > .w-result > span { white-space: normal; overflow: visible; line-height: 14px; }
+.w-window .w-status > .w-result > [data-scope="button"], .w-window .w-status > .w-result > button { flex: none; }
+.w-view > .w-result { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--d8); margin: var(--d4) var(--d8) var(--d8); padding: var(--d8) var(--d8) var(--d8) var(--d12); border-radius: var(--radius-control); background: var(--step-1); color: var(--text-primary); font-size: var(--t12); line-height: var(--l16); }
+.w-view > .w-result > span { overflow: visible; min-inline-size: 0; overflow-wrap: anywhere; }
+.w-window .w-for-whom { flex: 0 1 auto; min-inline-size: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.w-window button.w-for-whom:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
+.w-window button.w-for-whom:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+@container (width >= 560px) { .w-pane-head:has(.w-asked-by) .w-for-whom { display: none; } }
+@container (width < 420px) { .w-pane-head .w-for-whom { display: none; } }
+.w-whose { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: 6px; margin-inline-start: var(--d8); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.w-whose > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-view:has(.w-whose) .w-head > h2 { flex: none; }
+.w-whose + * { margin-inline-start: auto; }
+.w-window .w-row .n-row-place { display: flex; align-items: center; gap: 6px; }
+.n-row-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The sign of the context moves left of the buttons, which take their own room while the pointer is in the pane. */
+.w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-buttons { position: static; }
+.w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-words { mask-image: none; }
+.dg-places { max-block-size: min(400px, 48vh); overflow-y: auto; }
+.dg-place-group li[data-whom] { block-size: auto; min-block-size: 44px; }
+.dg-place-group li em { display: block; font-style: normal; color: var(--text-muted); font-size: var(--t12); overflow: hidden; text-overflow: ellipsis; }
+.w-window .dg-says, .dg-says { margin: 0; }
+.dg-place-group > h3[hidden] { display: none; }
+[data-view="updates"] .w-second { display: block; }
+[data-view="updates"] [data-past]:not([data-two]) .w-first { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+[data-view="updates"] :is([data-two], [data-past]):focus-visible :is(.w-first, .w-second) { white-space: normal; display: block; -webkit-line-clamp: none; }
+[data-view="updates"] :is([data-two], [data-past]):focus-visible { block-size: auto; }

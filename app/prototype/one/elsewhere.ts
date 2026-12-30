@@ -3,7 +3,7 @@ import { openAsks } from "../notices/Hand";
 import { add, make, put, q } from "../notices/queue";
 import { stopAsks } from "../whole/dialogs";
 import type { Chat } from "../whole/data";
-import { get, goWs, openChat, panesOf, set, showEnd } from "../whole/store";
+import { get, goWs, listen, openChat, panesOf, set, showEnd } from "../whole/store";
 
 const A = "checkout-flow", B = "search-rewrite", C = "infra";
 const mine = (id: string) => /^0:9\d{3}$/.test(id);
@@ -33,6 +33,22 @@ const seenFrom = (ws: string) => { goWs(ws); showEnd("left", "chats"); if (ws ==
 
 /** One of them is there from the start (136). */
 export const oneElsewhere = () => { if (rootNow()) place([{ ws: B, from: root() }]); };
+const LIVE = ["working", "needs", "stuck", "waiting"];
+let last: Record<string, Chat> = {};
+listen(() => {
+  const s = get(), was = last;
+  if (s.chats === was) return;
+  last = s.chats;
+  for (const chat of Object.values(s.chats)) {
+    const from = chat.from === undefined ? undefined : s.chats[chat.from];
+    if (!from || from.ws === chat.ws || !LIVE.includes(was[chat.id]?.state ?? "") || LIVE.includes(chat.state) || !chat.news) continue;
+    const waits = from.state === "waiting" && !Object.values(s.chats).some((one) => one.from === from.id && LIVE.includes(one.state));
+    setTimeout(() => set((now) => ({
+      past: [{ says: chat.name, second: `Finished in ${chat.ws}, for ${from.name}`, at: Date.now(), chat: chat.id, project: chat.project }, ...now.past],
+      ...(from.state === "waiting" ? { chats: { ...now.chats, [from.id]: { ...now.chats[from.id], ...(waits ? { state: "working" as const } : {}), doing: `Reads what ${chat.name} brought` } } } : {}),
+    })));
+  }
+});
 /** In the order one meets them. */
 export const SCENES_ELSEWHERE: [string, () => void][] = [
   ["1. Under the chat that asked", () => { place([{ ws: B, from: root() }]); seenFrom(A); }],

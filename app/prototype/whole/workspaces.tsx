@@ -16,7 +16,7 @@ import { More, useAll, useLook } from "./ui";
 const Colour = ({ of }: { of: string }) => {
   const { theme } = useLook();
   const at = WORKSPACES.indexOf(of);
-  return <i aria-hidden="true" style={tinted(theme, COLOURS[at] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[at] === null || undefined} />;
+  return <i aria-hidden="true" style={tinted(theme, COLOURS[at] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[at] == null || undefined} />;
 };
 const atWork = (s: S, ws: string) => Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && one.state === "working").length;
 const saidOf = (one: string, waits: number, works: number) => [one, waits > 0 && `${waits} ${waits === 1 ? "ask waits" : "asks wait"}`, works > 0 && `${works} ${works === 1 ? "chat works" : "chats work"}`].filter(Boolean).join(", ");
@@ -38,7 +38,7 @@ export function Workspaces() {
   }, []);
   // As many as fit whole, in their order; the one in front always stands.
   const wide = (one: string) => Math.min(196, 36 + (waits.has(one) ? 19 : 0) + one.length * 7.1 + (one === front && loose ? 20 : 0));
-  let used = wide(front) + 84;
+  let used = wide(front) + 103;
   const out = new Set([front]);
   for (const one of chips) {
     if (one === front) continue;
@@ -47,6 +47,7 @@ export function Workspaces() {
     out.add(one);
   }
   const more = pins.filter((one) => !out.has(one)).length;
+  const unseen = [...waits].filter(([one]) => !out.has(one));
   return (
     <div className="w-workspaces" ref={box} role="group" aria-label="Pinned workspaces">
       {chips.filter((one) => out.has(one)).map((one) => {
@@ -70,13 +71,13 @@ export function Workspaces() {
           </span>
         );
       })}
-      <All more={more} />
+      <All more={more} unseen={unseen} />
     </div>
   );
 }
 
 /** "2 more" and its chevron, or the chevron alone where every pin stands: every workspace, with a field, its pins, a new one last. */
-function All({ more }: { more: number }) {
+function All({ more, unseen }: { more: number; unseen: [string, number][] }) {
   const s = useAll();
   const button = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const [asked, setAsked] = useState("");
@@ -117,8 +118,8 @@ function All({ more }: { more: number }) {
   return (
     <>
       <Tooltip tip="Every workspace, ⌥⌘P">
-        <button ref={button} type="button" className="w-ws w-ws-all" aria-label={more > 0 ? `${more} more, every workspace` : "Every workspace"} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(false) : set({ allWs: true }))}>
-          {more > 0 && <span>{more} more</span>}<ChevronDown aria-hidden="true" />
+        <button ref={button} type="button" className="w-ws w-ws-all" aria-label={[more > 0 ? `${more} more, every workspace` : "Every workspace", ...unseen.map(([one, n]) => `${n} ${n === 1 ? "ask waits" : "asks wait"} in ${one}`)].join(", ")} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(false) : set({ allWs: true }))}>
+          {more > 0 && <span>{more} more</span>}{unseen.length > 0 && <Shape state="needs" alone />}<ChevronDown aria-hidden="true" />
         </button>
       </Tooltip>
       {open && createPortal(

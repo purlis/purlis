@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { add, make } from "../notices/queue";
 import { wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
-import { frontOf, get, openChat, say, set, showEnd } from "../whole/store";
+import { frontOf, get, openChat, say, set, showEnd, type Place } from "../whole/store";
 import { put as putSettings } from "../settings/state";
 import { MODALS } from "./mends";
 
@@ -75,7 +75,7 @@ export function renameChat(id: string, inTab = false) {
 const row = (id: string) => `[data-view="explorer"] [data-row="${CSS.escape(id)}"] ${NAME}`;
 export const renameFile = (id: string, name: string, beside: string[]) => type({
   css: row(id), label: `New name of ${name}`, value: name, taken: beside.filter((one) => one !== name),
-  done: (to) => { putFiles({ renamed: { ...files.renamed, [id]: to } }); say(`Renamed to ${to}`); },
+  done: (to) => { putFiles({ renamed: { ...files.renamed, [id]: to } }); say(`Renamed to ${to}`, undefined, "explorer"); },
 });
 const NEW = "src/basket/ ";
 /** A new row comes in the folder, and its name is typed there; no name, no row. */
@@ -84,7 +84,7 @@ export function newFile() {
   const drop = () => putFiles({ made: files.made.filter((one) => one !== NEW) });
   setTimeout(() => type({
     css: row(NEW), label: "File name", value: "", taken: ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx", ...files.made.map((one) => one.split("/").at(-1)!)],
-    done: (to) => { putFiles({ made: files.made.map((one) => (one === NEW ? `src/basket/${to}` : one)) }); say(`Made ${to} in src/basket`); },
+    done: (to) => { putFiles({ made: files.made.map((one) => (one === NEW ? `src/basket/${to}` : one)) }); say(`Made ${to} in src/basket`, undefined, "explorer"); },
   }), 60);
   // Left without a name: the row goes with the field.
   const timer = setInterval(() => { if (typed?.css === row(NEW)) return; clearInterval(timer); drop(); }, 300);
@@ -116,8 +116,8 @@ export function choicesOf(row: number): [string, string, () => void][] {
 
 // ---- Where each is -----------------------------------------------------------------------------------------------
 const page = (row: number) => () => openPage("modal", String(row));
-const undone = (says: string, on?: () => void) => () => { on?.(); setTimeout(() => say(says, {}), on ? 400 : 0); };
-const said = (says: string, on?: () => void) => () => { on?.(); setTimeout(() => say(says), on ? 400 : 0); };
+const undone = (says: string, on?: () => void, place: Place = "foot") => () => { on?.(); setTimeout(() => say(says, {}, place), on ? 400 : 0); };
+const said = (says: string, on?: () => void, place?: Place) => () => { on?.(); setTimeout(() => say(says, undefined, place), on ? 400 : 0); };
 const skills = () => openPage("skills", "all");
 const asks = (card: string, words: object) => () => { const id = frontOf(get()); if (id) add({ ...make(card, id), ...words }); };
 const chatRow = () => { const s = get(), id = s.order.find((one) => s.chats[one].project === s.project && s.chats[one].from === undefined); if (!id) return; showEnd("left", "chats"); setTimeout(() => renameChat(id), 400); };
@@ -143,20 +143,20 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   45: { where: "A page of Settings. Drawn in a tab here", go: page(45) },
   48: { where: "Typed in a new row of Explorer", go: explorer(newFile) },
   49: { where: "Typed in its row. F2 there", go: explorer(() => renameFile("src/basket/price.ts", "price.ts", ["keep.ts", "keep.test.ts", "BasketLine.tsx"])) },
-  52: { where: "The one line, where the files were dropped", go: said("2 of 5 files were not imported", () => showEnd("left", "explorer")) },
+  52: { where: "The one line, where the files were dropped", go: said("2 of 5 files were not imported", () => showEnd("left", "explorer"), "explorer") },
   57: { where: "The pane's one line", go: said("Purlis could not open that link: storefront/releases") },
   60: { where: "⌘K's second step", go: () => second(60) },
   62: { where: "The pane's one line", go: said("Purlis did not open that link") },
-  68: { where: "At once, with Undo", go: undone("web-shop is removed from checkout-flow. Nothing is deleted") },
-  72: { where: "At once, with Undo", go: undone("The branch rename-the-column is deleted. No commit is lost", () => openPage("diff", "basket-survives-a-reload")) },
+  68: { where: "At once, with Undo", go: undone("web-shop is removed from checkout-flow. Nothing is deleted", undefined, "repos") },
+  72: { where: "At once, with Undo", go: undone("The branch rename-the-column is deleted. No commit is lost", () => openPage("diff", "basket-survives-a-reload"), "repos") },
   77: { where: "The main area", go: page(77) },
   82: { where: "Settings › Accounts. Drawn in a tab here", go: page(82) },
   90: { where: "⌘K's second step", go: () => second(90) },
   98: { where: "Settings › Pools. Drawn in a tab here", go: page(98) },
   117: { where: "The persona's page. Drawn in a tab here", go: page(117) },
   119: { where: "A page of Settings. Drawn in a tab here", go: page(119) },
-  128: { where: "At once, with Undo", go: undone("release-notes is archived", skills) },
-  129: { where: "At once, with Undo", go: undone("release-notes is deprecated", skills) },
+  128: { where: "At once, with Undo", go: undone("release-notes is archived", skills, "skills") },
+  129: { where: "At once, with Undo", go: undone("release-notes is deprecated", skills, "skills") },
   130: { where: "The skill's page. Drawn in a tab here", go: page(130) },
   134: { where: "Skill studio. Drawn in a tab here", go: page(134) },
   135: { where: "Skill studio. Drawn in a tab here", go: page(135) },

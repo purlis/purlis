@@ -47,7 +47,7 @@ const FIXES: Record<number, Fix> = {
     const said = (forge: string, open: boolean): Partial<Face> => ({
       title: `Publish lantern's whole history to ${forge}?`, answers: last(one, open ? "Publish to everyone" : "Publish privately", "leaves").map((each) => (each.kind === "way out" ? { ...each, words: "Cancel" } : each)),
       // Where it goes and who can read it are the choices above these, so they are not said again (145).
-      facts: [["What goes", "Every commit of this project, from the first"], ["What it does", "Makes the repo with your own account, and makes it this project's remote"], ["Can it come back", open ? "No. Anyone can copy it at once, and Cancel cannot take that back" : "Cancel takes back everything it made"]],
+      facts: [["What goes", "Every commit of this project, from the first"], ["What it does", "Makes the repo with your own account, and makes it this project's remote"], ["Can it come back", open ? "No. Anyone can copy it at once, and Cancel cannot take that back" : "Yes, while it is still running: Cancel removes the repo again"]],
     });
     return { shape: LEAVES, ...said("GitHub", false), lines: [], returnAnswers: false, startsOn: "Cancel", escape: "Cancel", turn: (chosen) => said(chosen["Where it goes"], chosen["Who can see it"] === "Public") };
   },
@@ -83,6 +83,10 @@ const FIXES: Record<number, Fix> = {
     facts: [["What goes", "Its charter, memory and todos, now and at every save"], ["Where to", "forge.example.com/lantern/lantern"], ["Who can read it", "Everyone. That repo is public: anyone can read what is pushed to it"], ["Can it come back", "No. The repo's history keeps what was pushed"]],
     lines: [], lists: [...one.lists, { label: "The save also takes 3 other files", rows: [{ text: "purlis.toml" }, { text: "personas/builder/persona.md" }, { text: "workspaces/search-rewrite/todos.md" }] }],
   }),
+  67: (one) => ({
+    refusal: "Not deleted: storefront has uncommitted changes, and web-shop has 2 commits that were not pushed.",
+    secondStep: one.secondStep && { ...one.secondStep, title: "Delete search-rewrite and the work in it?", lines: ["It was not deleted: work in it is nowhere else. Commit and push it first, or delete it with the workspace. There is no undo."], answers: last(one.secondStep, "Delete it and the work in 2 repos") },
+  }),
   70: (one) => ({ shape: LEAVES, answers: last(one, undefined, "leaves"), facts: [["What goes", "3 commits of rename-the-column"], ["Where to", "main in storefront"]] }),
   73: (one) => ({ shape: LEAVES, title: "Push 2 repos and open their requests?", answers: last(one, "Push 2 repos", "leaves") }),
   74: (one) => ({ shape: LEAVES, title: "Merge request 12 into main?", answers: last(one, "Merge into main", "leaves") }),
@@ -111,6 +115,7 @@ const FIXES: Record<number, Fix> = {
   112: (one) => ({ answers: one.answers.slice(0, 1), comesNext: true, subtitle: one.subtitle?.replace("Inbox", "asks"), secondStep: one.secondStep && { ...one.secondStep, subtitle: one.secondStep.subtitle?.replace("Inbox", "asks") } }),
   115: end(undefined, undefined, NONE),
   118: end(undefined, undefined, `Memory that is not committed yet is lost for good. ${NONE}`),
+  116: { refusal: "There is a persona writer already. Choose another name, or open that one to change it." },
   120: (one) => ({ after: one.lines, lines: [] }),
   127: end("Delete skill"),
   133: { startsOn: "Cancel" },

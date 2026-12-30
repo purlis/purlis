@@ -71,7 +71,8 @@ const hidden = () => Object.values(get().chats).find((one) => one.project === ge
 function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => void; onSmall: (to: [number, number]) => void }) {
   const { speed } = useSettings();
   // The menu goes first, so what comes is seen.
-  const after = (act: () => void) => () => { done(); setTimeout(act, 250); };
+  // Whatever was shown before goes too: a page of the way in does not stay over what comes.
+  const after = (act: () => void) => () => { done(); set({ way: null, dialog: null, palette: false }); setTimeout(act, 250); };
   const come = (card: string, to?: string) => after(() => { const id = to ?? frontOf(get()); if (id) add(make(card, id)); });
   const fails = after(() => {
     const tab = tabOf(get());
