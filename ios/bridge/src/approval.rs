@@ -212,8 +212,8 @@ pub(crate) fn shown(
         BiometryStands::Unavailable => Some(ReadsOnly::Unavailable),
         BiometryStands::Ready => None,
     };
-    // Not looked at yet: the next commit's change.
-    let _ = phone.outlasts;
+    // A key a changed face does not end signs again once Face ID or Touch ID is set up.
+    let still_signs = phone.outlasts && !phone.gone && signs == Some(WhichKey::Signing);
     let old_until = match approves.map(|approves| &approves.with) {
         Some(ApprovesWith::OldKey { until }) => Some(*until),
         _ => None,
@@ -222,7 +222,7 @@ pub(crate) fn shown(
     ApprovalShown {
         unlock: phone.biometry,
         reads_only,
-        pairs_again: reads_only == Some(ReadsOnly::NotSetUp),
+        pairs_again: reads_only == Some(ReadsOnly::NotSetUp) && !still_signs,
         step: match (waits, may_offer) {
             (true, _) => Some(Step::Waiting),
             (false, true) => Some(Step::Offered),

@@ -739,7 +739,7 @@ impl Phones {
                 Ok(given_at) => given_at,
                 Err(why) => {
                     refused = Some(why);
-                    return true;
+                    return false;
                 }
             };
             one.waiting = Some(NewKey {
