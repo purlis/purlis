@@ -520,17 +520,13 @@ fn a_tell_kept_after_a_refused_wake_is_undeliverable_once_its_task_closes() {
     );
 }
 
-/// A task of `asker`'s waiting on its request, at rest and awake: its host would not hibernate
-/// it, and now would.
+/// A task of `asker`'s waiting on its request, at rest and awake: nothing has looked at it since.
 fn an_awake_waiting_task(host: &Pretend, held: &Held, dir: &Path, asker: u32) -> u32 {
     let task = a_task_heard_at_rest(held, dir, asker, waiting_fixture::WAITING);
     dispatched_by(held, asker, task, |_| {});
     held.tasks()
         .ledger()
         .started(task, std::time::SystemTime::now());
-    host.hibernates_not(task, Some("the host said no"));
-    a_turn(held, task);
-    host.hibernates_not(task, None);
     assert!(!sleeps(host, held, task), "it waits awake");
     task
 }

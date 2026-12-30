@@ -9,7 +9,8 @@
 
 use super::{
     Goes, Known, Lands, Stop, StoppedChat, closed_by, flagged, goes_on_waiting, goes_to, lands,
-    owes_after, recorded_as, stopped, stopped_by, stopped_reporting, taken, task_part,
+    may_start_waiting, owes_after, recorded_as, stopped, stopped_by, stopped_reporting, taken,
+    task_part,
 };
 use crate::dispatchlimits::Reached;
 use crate::dispatchrecord::{self, EndedBy, EndedWay};
@@ -42,6 +43,9 @@ pub enum Word<'a> {
         said: Option<&'a TaskReport>,
         /// The tasks its stop ended below it, by name.
         below: Vec<String>,
+        /// The open request the task starts to wait on with this report (#10659), as its holder
+        /// read it: heeded only where the report may start a wait ([`may_start_waiting`]).
+        starts: Option<u64>,
     },
     /// Its turns ended without a report, and purlis sends its `last` message (#1981).
     LastMessage {
@@ -194,7 +198,8 @@ pub fn comes_to(at: Standing<'_>, word: Word<'_>) -> Result<Option<Comes>, Strin
             summary,
             said,
             below,
-        } => reports(at, summary, said, below).map(Some),
+            starts,
+        } => reports(at, summary, said, below, starts).map(Some),
         Word::LastMessage { last, of_a_fix } => Ok(last_message(at, last, of_a_fix)),
         Word::Ended { text } => Ok(ended(at, text)),
         Word::Stopped { wrote, tell, below } => Ok(stops(at, wrote, tell, below)),
@@ -217,6 +222,7 @@ fn reports(
     summary: &str,
     said: Option<&TaskReport>,
     below: Vec<String>,
+    starts: Option<u64>,
 ) -> Result<Comes, String> {
     let from = at.from;
     let taken = taken(from, said, at.stop)?;
@@ -238,13 +244,18 @@ fn reports(
     // it says of itself.
     let stopped =
         (taken.last_words && task.is_some()).then(|| stopped_reporting(from, below, at.limit));
-    let waits = goes_on_waiting(from, at.stop.cancelling);
+    // A cancelled task's report says so by here, whatever its chat said.
+    let starts = starts.filter(|_| may_start_waiting(from, outcome, at.stop));
+    let waits = goes_on_waiting(from, at.stop.cancelling) || starts.is_some();
     let (by, way) = stopped_by(taken.last_words, at.limit.is_some());
     let says = says(from, at.asker_reads, summary.clone(), task, stopped, waits);
     Ok(Comes {
         tells: (says.goes == Goes::ToTheAsker && from.mode == Mode::Task).then_some(from.chat),
         says: Some(says),
-        owes: (!waits).then(|| owes_after(from.mode, outcome, taken.last_words)),
+        owes: match starts {
+            Some(request) => Some(Owed::Waiting { request }),
+            None => (!waits).then(|| owes_after(from.mode, outcome, taken.last_words)),
+        },
         record: Some(Recorded {
             lands: lands(from, waits),
             outcome,
@@ -384,8 +395,9 @@ fn says(
             Goes::ToItsWorkspace => Some(from.workspace.word().to_owned()),
             Goes::ToThePerson => Some(handback::FOR_THE_PERSON.to_owned()),
         },
-        // A waiting task's report of a fix ends nothing, and is the latest of several (#10641).
-        again: waits || from.report == Owed::Again,
+        // A waiting task's report of a fix ends nothing, and is the latest of several (#10641). The
+        // report its wait starts with is its first.
+        again: from.report.request().is_some() && waits || from.report == Owed::Again,
         summary,
         task,
         stopped,

@@ -1,9 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **R-006** (D17.5): before the first yes purlis clears nothing by itself above the 15 GB
-//! floor, a folder whose commits are on its base included; under it, that folder's unused
-//! `target/` goes, with a Removed line. The person's own clearing is the person's act.
+//! **R-006, as D-DISK-5 changes D17.5**: purlis asks for no yes before it clears build outputs by
+//! itself: an ended chat's at any free space, any other only while the disk is low. Until #10749
+//! nothing went above the floor before the first yes. Each clearing has a Removed line. The
+//! person's own clearing is the person's act.
 
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::{ClearedBecause, Limits, RemovedWhy, may_clear};
@@ -13,19 +14,21 @@ use super::{Ask, Bench};
 const GB: u64 = 1_000_000_000;
 
 #[test]
-fn no_build_output_is_cleared_before_the_first_yes_above_the_floor() {
+fn build_outputs_are_cleared_with_no_first_yes() {
     purlis_core::unsteered!();
     let at = |free: u64| Pressure::next(free * GB, 400 * GB, &Pressure::Off, &Limits::default());
     for because in [
         ClearedBecause::ReachedBase,
-        ClearedBecause::Pressure,
         ClearedBecause::ChatEnded,
+        ClearedBecause::You,
     ] {
-        assert!(!may_clear(None, &at(300), because), "{because:?}, roomy");
-        assert!(!may_clear(None, &at(16), because), "{because:?}, low");
-        assert!(may_clear(None, &at(14), because), "{because:?}, the floor");
+        for free in [300, 16, 14] {
+            assert!(may_clear(&at(free), because), "{because:?}, {free} GB free");
+        }
     }
-    assert!(may_clear(None, &at(300), ClearedBecause::You));
+    assert!(!may_clear(&at(300), ClearedBecause::Pressure), "roomy");
+    assert!(may_clear(&at(16), ClearedBecause::Pressure), "low");
+    assert!(may_clear(&at(14), ClearedBecause::Pressure), "the floor");
 
     let bench = Bench::built(&["target"]);
     let target = bench.at("one").join("target");

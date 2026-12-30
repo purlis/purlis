@@ -11,9 +11,10 @@ export const SAYS_AFTER = 2;
 export const READS_AGAIN_AFTER = 10;
 
 /** What a held merge's card says while its press has read the forge for `seconds`, past the first
- *  read: at most 30 (#10801). */
+ *  read. The reads take at most 30 s (#10801), and the count, which starts at the press, can pass
+ *  that by a little: so "about". */
 export const stillReadingSaid = (seconds: number) =>
-  `Still reading the request from the forge, for ${seconds} s. It gives up after 30 s.`;
+  `Still reading the request from the forge, for ${seconds} s. It gives up after about 30 s.`;
 
 /** What a card says of an act that has run `seconds`. */
 export const workingForSaid = (seconds: number) => `Working for ${seconds} s.`;

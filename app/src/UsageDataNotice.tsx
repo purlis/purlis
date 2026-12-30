@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import type { UsageDataQuestion } from "./bindings";
+import { DialogEdge, DialogEdges } from "./DialogEdges";
 import { Notice } from "./Notice";
 import { useReportConsent } from "./reportAnswers";
 import { answerUsageData, useReadAgainInFront, useUsageData } from "./usageDataAnswers";
@@ -28,7 +29,6 @@ export function UsageDataNotice() {
   const question = usage.standing?.question;
   const asks = reports.known && reports.consent.asked && usage.asks;
   useReadAgainInFront(asks);
-  if (!asks || !question) return <UsageDataOff />;
   const answer = (yes: boolean) => {
     setChoosing(false);
     void answerUsageData(yes);
@@ -36,23 +36,33 @@ export function UsageDataNotice() {
   const again = usage.standing?.sends === "other_terms";
   return (
     <>
-      <Notice
-        cause="usage-data"
-        label="Choose whether purlis may send usage data"
-        tone={usage.trouble === undefined ? "news" : "trouble"}
-        fixes={[{ label: "Choose…", onPress: () => setChoosing(true) }]}
-        onDismiss={() => answer(false)}
-        dismissSays="This counts as Don't send, and purlis will not ask again. Settings › You › Usage data still turns it on."
-      >
-        {usage.trouble !== undefined
-          ? notKeptSays(usage.trouble, usage.standing)
-          : again
-            ? TERMS_CHANGED_SAYS
-            : "purlis can send usage data, if you say so. Nothing is sent now, and your answers about reports stay as they are."}
-      </Notice>
-      {choosing && (
-        <UsageDataDialog question={question} onSave={answer} onNotNow={() => answer(false)} />
+      {!asks || !question ? (
+        <UsageDataOff />
+      ) : (
+        <Notice
+          cause="usage-data"
+          label="Choose whether purlis may send usage data"
+          tone={usage.trouble === undefined ? "news" : "trouble"}
+          fixes={[{ label: "Choose…", onPress: () => setChoosing(true) }]}
+          onDismiss={() => answer(false)}
+          dismissSays="This counts as Don't send, and purlis will not ask again. Settings › You › Usage data still turns it on."
+        >
+          {usage.trouble !== undefined
+            ? notKeptSays(usage.trouble, usage.standing)
+            : again
+              ? TERMS_CHANGED_SAYS
+              : "purlis can send usage data, if you say so. Nothing is sent now, and your answers about reports stay as they are."}
+        </Notice>
       )}
+      {/* Where it cannot be drawn, Close answers nothing, and Choose… opens it again. Drawn when
+          nothing is asked too: the dialog goes with its answer, and may fail as it does (#11035). */}
+      <DialogEdges>
+        {asks && question && choosing && (
+          <DialogEdge onClose={() => setChoosing(false)}>
+            <UsageDataDialog question={question} onSave={answer} onNotNow={() => answer(false)} />
+          </DialogEdge>
+        )}
+      </DialogEdges>
     </>
   );
 }

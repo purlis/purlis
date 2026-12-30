@@ -47,6 +47,8 @@ export type FleetChat = {
   task: boolean;
   /** Its program still runs, so Stop has something to stop. */
   stoppable: boolean;
+  /** The session host has not answered for its stop, so Stop ends it now (#2226). */
+  unanswered?: true;
 };
 
 /** The kinds of a chat whose program has ended: nothing is left to stop. */
@@ -74,10 +76,20 @@ export type FleetFrom = {
   since: ReadonlyMap<number, number>;
   /** Its asks registry's asks, in its order. */
   asks: readonly Ask[];
+  /** The chats whose stop the session host has not answered for. */
+  unanswered?: ReadonlySet<number>;
 };
 
 /** **One project's chats, as All chats lists them**, in the order its Chats list has them. */
-export function fleetOf({ plane, project, rows, states, since, asks }: FleetFrom): FleetChat[] {
+export function fleetOf({
+  plane,
+  project,
+  rows,
+  states,
+  since,
+  asks,
+  unanswered,
+}: FleetFrom): FleetChat[] {
   const stood = standingOfRows(states, rows);
   const asksOf = new Map<number, Ask[]>();
   for (const one of asks) asksOf.set(one.session, [...(asksOf.get(one.session) ?? []), one]);
@@ -110,6 +122,7 @@ export function fleetOf({ plane, project, rows, states, since, asks }: FleetFrom
         asks: held.map((one) => one.ask),
         task: row.mode === "task",
         stoppable: !ENDED.has(shown.kind),
+        ...(unanswered?.has(row.session) && { unanswered: true as const }),
       },
     ];
   });

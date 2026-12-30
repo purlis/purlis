@@ -73,14 +73,19 @@ pub trait Hands: Send + Sync + 'static {
     fn program_of(&self, number: u32) -> Option<String>;
     /// Types `bytes`, purlis's own, into `program`, or says why they did not reach it.
     fn types(&self, program: &str, bytes: &[u8]) -> Result<(), String>;
-    /// Ends `program`, as the person's own stop does, and returns once it has ended.
-    fn ends(&self, program: &str) -> Result<(), String>;
+    /// Ends `program`, as the person's own stop does, and returns once it has ended. Where the chat that
+    /// asked for it was not told so (`told`), its end is told of as one nobody saw.
+    fn ends(&self, program: &str, told: bool) -> Result<(), String>;
     /// Has `program` kept as it is now for the next host, with what the decider keeps of its stop
     /// ([`Decider::stop_to_keep`]), and returns once it is. Nothing where this host keeps none.
     fn keeps(&self, _program: &str) {}
     /// What the home holds moved: each window that holds the project asks for it. Returns at once.
     fn home_moved(&self) {}
 }
+
+/// What a chat's own start is refused with where nothing here knows whose chat it is.
+pub const NOT_KNOWN_TO_START: &str =
+    "this session host was not told of the chat that asks, so it starts none for it";
 
 /// A held project's decider, while the host holds the project.
 pub trait Decider: Send + Sync + 'static {
@@ -104,6 +109,10 @@ pub trait Decider: Send + Sync + 'static {
     /// What the window on `link` tells of its chats, kept from now; answers what the home holds
     /// that the window should too, or why nothing was kept, in a sentence.
     fn told(&self, link: u64, facts: Value) -> Result<Value, String>;
+    /// **`facts` came by `link`, which holds the project**, and [`Self::told`] is about to be given them
+    /// once it has its turn: what the person pressed is noted before that, and before the end of a program
+    /// that comes behind it. Returns at once.
+    fn notes_presses(&self, _link: u64, _facts: &Value) {}
     /// `link` holds the project now. What a link that holds it no more told is not answered
     /// from while another holds it (#10773). Told under the host's hold ([`crate::Channel::link_takes`]).
     fn held_by(&self, link: u64);
@@ -136,6 +145,11 @@ pub trait Decider: Send + Sync + 'static {
     fn ended_with_no_window(&self, _number: u32, _board: Value) {}
     /// Chat `number` is closed: nothing of it is kept.
     fn closed(&self, number: u32);
+    /// **Why chat `number` may start no chat** (#2226), in a sentence: it, or one it is below, is being
+    /// stopped, or whose chat it is is not known here. None where it may. Asked with nothing held.
+    fn starts_nothing(&self, _number: u32) -> Option<String> {
+        Some(NOT_KNOWN_TO_START.to_owned())
+    }
     /// What the next host's decider needs to go on with the stop of chat `number`, kept with the rest of
     /// the chat, in memory alone; none where it is not being stopped here. Asked with nothing of the
     /// decider's held.

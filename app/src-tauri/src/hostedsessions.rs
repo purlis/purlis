@@ -147,6 +147,12 @@ pub(crate) type ReposHeld = (Vec<purlis_session_protocol::session::RepoHeld>, Ve
 /// number of its own (#4470).
 pub(crate) const ANSWER_WITHIN: Duration = purlis_core::poollimits::ANSWER_WAIT;
 
+/// How long the window waits for its host's word of what a chat's prompt holds, the wait for the link
+/// included (#10601). It asks more than once before it types the line for a phone's message, and the
+/// host waits 30 seconds for all of that: past them the phone is told that it is not known whether
+/// the message went in, and one sent again would go in twice.
+const A_PROMPT_IS_SAID_WITHIN: Duration = Duration::from_secs(3);
+
 /// What a command no host answered in time says.
 const NOT_IN_TIME: &str = "the session host did not answer in time";
 
@@ -5894,9 +5900,13 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
-            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
-            // so there is nothing to ask it for.
-            Told::Pushed(Pushed::HomeMoved { .. }) => {}
+            // What a project's home holds moved (#2226): this window asks what, by telling it.
+            Told::Pushed(Pushed::HomeMoved { project }) => {
+                let hears = lock(&shared.hearing).get(&project).cloned();
+                if let Some(hears) = hears {
+                    hears.home().moved();
+                }
+            }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
@@ -6674,6 +6684,27 @@ impl HostedSessions {
             .map(|program| program.id.clone())
             .ok_or_else(|| gone(id))?;
         Ok((self.own_link(LINK_WITHIN)?, program))
+    }
+
+    /// The link, project and program chat `id`'s prompt is asked of with (#10601): none on a runner,
+    /// or where the host is older than being asked ([`session::KNOWS_PROMPTS`]). Refused where no link
+    /// came within [`A_PROMPT_IS_SAID_WITHIN`].
+    fn asks_of_prompts(&self, id: u32) -> Result<Option<(Arc<HostLink>, String, String)>, String> {
+        if self.on_a_runner {
+            return Ok(None);
+        }
+        let program = lock(&self.running)
+            .get(&id)
+            .map(|program| program.id.clone());
+        let Some(program) = program else {
+            return Ok(None);
+        };
+        let link = self.own_link(A_PROMPT_IS_SAID_WITHIN)?;
+        let project = lock(&self.held).as_ref().map(|held| held.project.clone());
+        let knows = link.version() >= session::KNOWS_PROMPTS;
+        Ok(project
+            .filter(|_| knows)
+            .map(|project| (link, project, program)))
     }
 
     /// The number a chat opens under: `wanted` where it can still be had, else the next the
@@ -8322,6 +8353,15 @@ impl SessionHost for HostedSessions {
             .map(|program| program.id.clone())
     }
 
+    fn ends_program(&self, program: &str) {
+        match self.link() {
+            Ok((link, _)) => link.send(Command::Close {
+                program: program.to_owned(),
+            }),
+            Err(why) => tracing::warn!("purlis: a chat's program was not ended ({why})"),
+        }
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {
@@ -8557,6 +8597,45 @@ impl SessionHost for HostedSessions {
             whose: Some(whose),
         })
         .map(|_| ())
+    }
+
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        let asked = std::time::Instant::now();
+        let Ok(Some((link, project, chat))) = self.asks_of_prompts(id) else {
+            return false;
+        };
+        let within = A_PROMPT_IS_SAID_WITHIN.saturating_sub(asked.elapsed());
+        matches!(
+            link.call_within(Command::PromptOf { project, chat }, within),
+            Ok(Answer::Prompt {
+                holds: session::PromptHolds::Nothing
+            })
+        )
+    }
+
+    fn input_if_empty(
+        &self,
+        id: u32,
+        bytes: &[u8],
+        known_empty: bool,
+    ) -> Result<crate::host::IfEmpty, String> {
+        use crate::host::IfEmpty;
+        let (link, project, chat) = match self.asks_of_prompts(id) {
+            Ok(Some(asks)) => asks,
+            Ok(None) => return Ok(IfEmpty::CannotAsk),
+            // No link came, so nothing was sent over one.
+            Err(_) => return Ok(IfEmpty::NotTyped),
+        };
+        match link.call(Command::TypeIfEmpty {
+            project,
+            chat,
+            bytes: bytes.to_vec(),
+            known_empty,
+        })? {
+            Answer::TypedIfEmpty { typed: true } => Ok(IfEmpty::Typed),
+            Answer::TypedIfEmpty { typed: false } => Ok(IfEmpty::NotTyped),
+            other => Err(format!("the session host answered a line with {other:?}")),
+        }
     }
 
     fn resize(&self, id: u32, size: Size) -> Result<(), String> {
@@ -9506,7 +9585,23 @@ impl SessionHost for HostedSessions {
         if self.link().is_err() || self.left_unread.load(Ordering::SeqCst) {
             return;
         }
-        let left: Vec<HeldProgram> = lock(&self.left).drain().map(|(_, left)| left).collect();
+        // What the project's home on this machine started is never the window's to end (#10618). Read
+        // after the host said what it holds: each is kept there before its program runs.
+        let may_end = if self.on_a_runner {
+            None
+        } else {
+            match purlis_core::homechats::may_end(&self.root) {
+                Ok(may_end) => Some(may_end),
+                Err(why) => {
+                    tracing::warn!("purlis: {why}, so no chat left in the session host is ended");
+                    return;
+                }
+            }
+        };
+        let left: Vec<HeldProgram> = lock(&self.left)
+            .extract_if(|_, left| may_end.as_ref().is_none_or(|may| may(&left.program)))
+            .map(|(_, left)| left)
+            .collect();
         self.closes_left(left);
     }
 

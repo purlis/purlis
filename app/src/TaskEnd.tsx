@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from "r
 import type { TaskEndWay } from "./actions";
 import type { TaskEnding } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
+import { askedAndNotAnswered } from "./stopping";
 import { Button } from "./ui/button/Button";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import { AlertDialog } from "./ui/dialog/Dialog";
@@ -80,19 +81,22 @@ export function waitingSaid(ending: TaskEnding): string | undefined {
   const waits = `\`${ending.name}\` waits on request ${ending.request}.`;
   return ending.can_merge === null
     ? `${waits} If you close it, only you can merge the request.`
-    : `${waits} If you close it, \`${ending.can_merge}\` can still merge the request, but no chat can push fixes to it.`;
+    : `${waits} If you close it, \`${ending.can_merge}\` can still merge the request, but no chat can push fixes to it until its branch is given to another task.`;
 }
 
 /**
  * The second step for a task that is not mid-turn and has nothing at work below it: what is
  * asked and what the answer does. Stop where it can be given its turn to report; otherwise
- * Close, with why it cannot be asked where that is what was pressed.
+ * Close, with why it cannot be asked where that is what was pressed. One whose stop the session
+ * host has not answered for is closed now, whichever was pressed (#2226).
  */
 export function inPlace(
   ending: TaskEnding,
   way: TaskEndWay,
 ): Pick<TaskEndInline, "way" | "says" | "answer"> {
   const { name } = ending;
+  if (ending.unanswered)
+    return { way: "now", says: `${askedAndNotAnswered(name)} Close it now?`, answer: "Close it" };
   const waits = waitingSaid(ending);
   if (waits !== undefined) return { way: "now", says: `${waits} Close it?`, answer: "Close it" };
   if (way === "report" && ending.no_report === null)
@@ -191,7 +195,11 @@ export function TaskEndAsk({
         <>
           {asked.working && <p className="honest">It is working.</p>}
           {waits !== undefined && <p className="honest">{waits}</p>}
-          {asked.stopping ? (
+          {asked.unanswered ? (
+            <p className="honest no-report">
+              {askedAndNotAnswered(asked.name)} Close now ends its program without a report.
+            </p>
+          ) : asked.stopping ? (
             <p className="honest no-report">
               It is being stopped already. It has one short turn to say what it did. Close now ends
               it without waiting for that turn.

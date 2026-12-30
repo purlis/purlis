@@ -30,6 +30,7 @@ import { Button } from "./ui/button/Button";
 import { List, ListRow } from "./ui/list/List";
 import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useRowsChanged } from "./planeChanged";
+import { useChangesLookedAt } from "./changesLookedAt";
 
 /** A file's mark, as the explorer says it. */
 const MARKS: Record<TaskFile["mark"], string> = {
@@ -76,6 +77,7 @@ export function TaskChangesTab({
   onOpenView: (view: ViewRef, title: string) => void;
 }) {
   const [said, setSaid] = useState<{ read?: TaskChanges; trouble?: string }>();
+  useChangesLookedAt(plane, `task ${id}`, said?.read?.places.map(placeOf));
   const [again, setAgain] = useState(0);
   /** The delete of a merged branch whose folder is gone being asked about (#1472): the commit
    *  it was shown at, with the core's refusal of the last answer. */
