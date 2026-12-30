@@ -111,7 +111,7 @@ fn the_folder_an_ended_chat_left_is_read_an_hour_later() {
         Scope::Folders(vec![one.clone()]),
         Freshness::CacheOnly,
     );
-    assert_eq!(runs.lock().unwrap()[1..], [alone.clone()]);
+    assert_eq!(runs.lock().unwrap()[1..], *std::slice::from_ref(&alone));
     // Used since: it is read again once that hour is over.
     assert_eq!(clock.waiting_for(), [110 * MINUTE]);
     clock.advance(10 * MINUTE);
@@ -152,7 +152,7 @@ fn a_folder_is_due_an_hour_after_its_chat_ended_and_at_once_on_a_disk_at_its_flo
     clock.advance(MINUTE);
     let hour = read();
     assert_eq!(leaving.next(zero), Some(hour));
-    assert_eq!(leaving.due(zero, hour), [one.clone()]);
+    assert_eq!(leaving.due(zero, hour), std::slice::from_ref(&one));
 
     // On a disk at its floor it is due at once, and a folder on another disk is not.
     let floor = disk(Pressure::Floor);
@@ -160,7 +160,7 @@ fn a_folder_is_due_an_hour_after_its_chat_ended_and_at_once_on_a_disk_at_its_flo
     let mut leaving = Leaving::default();
     leaving.told(Some(one.clone()), &floor, &limits, hour);
     leaving.told(Some(far.clone()), &floor, &limits, hour);
-    assert_eq!(leaving.due(zero, hour), [one.clone()]);
+    assert_eq!(leaving.due(zero, hour), std::slice::from_ref(&one));
     // Never before the clocks are known.
     clock.advance(30 * MINUTE);
     let later = read();
