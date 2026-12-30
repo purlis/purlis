@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798631018617,
+  "lastUpdate": 1798632455108,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93366,6 +93366,48 @@ window.BENCHMARK_DATA = {
             "value": 100.63158000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.109, 100.366, 100.632, 100.693, 101.952 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f88fe34d2df5b2893b0b01f9d184748e29722a9b",
+          "message": "Usage data: one summary per active day (#10711) (#11030)\n\n* Usage data: one summary per active day, counted on the device (#10711)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n* Usage data: count what is used where it happens (#10711)\n\nThe app tells each use of a main feature where it happens, and tells the\nperson's own acts apart from what agents do: only those make a day active.\nThe window tells that the person looks at changes. Counted on the device,\nin ranges once the day is over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n* Usage data: list the new command where the app lists its commands (#10711)\n\nchanges_looked_at has an answer class, and is named as no settings write.\nAnd one assertion as clippy asks for it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n* Usage data: the list of window commands may name its file (#10711)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n* Usage data: the core exports what an event says happened (#10711)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n* The privacy notice's pictures show what a day's summary holds (#10711)\n\nTaken from the pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n* The privacy notice's Chromium pictures show the same words (#10711)\n\nTaken from the pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1JKZ2Z1TBTS9B1SGAP3KVA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T10:07:40Z",
+          "tree_id": "20a7517d73b91a0ce6a86c6cec43ab726a2904ff",
+          "url": "https://github.com/purlis/purlis/commit/f88fe34d2df5b2893b0b01f9d184748e29722a9b"
+        },
+        "date": 1798632435369,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5732245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.542, 0.568, 0.573, 0.573, 0.575 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3702405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.233, 16.311, 16.370, 16.407, 16.439 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.7191425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.218, 100.448, 100.719, 101.144, 101.156 ms"
           }
         ]
       }
