@@ -540,7 +540,7 @@ fn every_command() -> Vec<Command> {
         },
         // Every repository a host holds (1.69, #4569): the window's, and relayed.
         Command::ReposHeld,
-        // A folder whose work the desktop fetched (1.137, #10328): the window's, and relayed.
+        // A folder whose work the desktop fetched (1.139, #10328): the window's, and relayed.
         Command::LetFolderGo {
             project: "01J9PRJCT00000000000000000".into(),
             fetched: session::FetchedFolder {

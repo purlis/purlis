@@ -37,7 +37,7 @@ impl Hosting {
         }))
     }
 
-    /// **A branch folder whose work `peer`'s desktop has fetched** (1.137, #10328): what became of
+    /// **A branch folder whose work `peer`'s desktop has fetched** (1.139, #10328): what became of
     /// it, as the binary judged it ([`Clears::fetched`]). A host that clears nothing keeps it. It
     /// goes on where the link ends: what it began it finishes.
     pub(super) async fn let_folder_go(

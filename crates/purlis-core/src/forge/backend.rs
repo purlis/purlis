@@ -809,6 +809,14 @@ pub enum BranchRules {
     Unreadable,
 }
 
+/// **What one read of a branch's rules says** ([`Requests::base_rules`], #10800).
+#[derive(Debug)]
+pub struct BaseRules {
+    pub lock: super::lock::Facts,
+    /// The checks a request into the branch must pass, or why they were not read.
+    pub required: Result<Required, ForgeError>,
+}
+
 /// Pull requests, merge requests on GitLab: opening, reading, merging and their checks.
 pub trait Requests {
     /// Open a request from `head` into `base` in the repo at `path`, or update charter's own
@@ -947,6 +955,17 @@ pub trait Requests {
     /// and shows what [`super::lock::covers_branch`] says of its base, so the ask and the lock
     /// row read one answer ([`crate::mergehold::read`]). A read that fails is in the facts.
     fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts;
+
+    /// **The rules of `branch`, read once for both facts a merge into it needs** (#10800): the
+    /// lock, as [`Self::lock_facts`] reads it with `branch` as the one that publishes, and the
+    /// checks it requires, as [`Self::required_checks`] does. On GitHub both come of the same
+    /// answers, so they never disagree. A forge whose lock names no check is asked for each.
+    fn base_rules(&self, caller: &Caller, path: &str, branch: &str) -> BaseRules {
+        BaseRules {
+            lock: self.lock_facts(caller, path, &[branch.to_owned()]),
+            required: self.required_checks(caller, path, branch),
+        }
+    }
 
     /// **Whether the forge's own rules keep `branch` of the repo at `path` from a chat** (#9296):
     /// what a chat's forge route asks before a push makes or moves the branch, made yet or not.

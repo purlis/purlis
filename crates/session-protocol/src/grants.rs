@@ -60,7 +60,7 @@
 //! | `clones_of`, the clones a host holds in a workspace of a project it keeps (1.51) | yes | | | | | relayed |
 //! | `repos_held`, every repository in the projects a host keeps, with its refs (1.69) | yes | | | | | relayed |
 //! | `heads_held`, the branches and snapshots a host holds of one repository of a project it keeps (1.100) | yes | | | | | relayed |
-//! | `let_folder_go`, a branch folder whose work the desktop has fetched, for the host to remove (1.137) | yes | | | | | relayed |
+//! | `let_folder_go`, a branch folder whose work the desktop has fetched, for the host to remove (1.139) | yes | | | | | relayed |
 //! | `read_file`, a file a chat on the host printed, read for the window's light editor (1.93) | yes | | | | | relayed |
 //! | `cancel_engine_download`, and the pushed `engine_download`: a browser engine's first download (1.37) | yes | | | | | |
 //! | `log_end`, and the host's own event log pushed from a cursor for its device (1.41) | yes | | | | | relayed |
@@ -283,7 +283,7 @@
 //!   #3811) too: it names the clones a chat the window moves back may bring with it. And
 //!   `repos_held` (1.69, #4569): what a chat's fresh runner holds, which the window proves it has
 //!   before it lets that runner go. And `heads_held` (1.100, #7866): what a runner holds of one
-//!   repository, which the window leaves out of its next send there. And `let_folder_go` (1.137,
+//!   repository, which the window leaves out of its next send there. And `let_folder_go` (1.139,
 //!   #10328): the commit the window has fetched of an ended chat's branch, for the host to judge
 //!   whether that folder may go. It removes, so no other client of the runner may ask it.
 //! - **DevTools are the window's alone, on its own host** (1.45, #2028). What DevTools reach is
@@ -432,7 +432,7 @@ pub enum Power {
     /// (1.44, #2048): a moving chat's conversation carried with it; and `clones_of` (1.51,
     /// #3811): the clones a host holds in a workspace; `repos_held` (1.69, #4569): every
     /// repository in the projects a host keeps; `heads_held` (1.100, #7866): what it holds of
-    /// one; and `let_folder_go` (1.137, #10328): a branch folder whose work is fetched, to go.
+    /// one; and `let_folder_go` (1.139, #10328): a branch folder whose work is fetched, to go.
     Code,
     /// `inspect`, `inspector_input` and `attach_view` of the kind `inspector` (1.45, #2028): the
     /// real DevTools of a page the person drives. The window's alone, on its own host: never

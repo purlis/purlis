@@ -136,6 +136,7 @@ fn an_uncommitted_file_survives_every_trigger() {
         Trigger::Prune,
         Trigger::FirstSweep,
         Trigger::SettingChanged,
+        Trigger::DiskWait,
     ] {
         let records = Memory::new().unwrap();
         let how = How {

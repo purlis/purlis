@@ -930,21 +930,27 @@ use crate::view::{Limits, Views};
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
 ///
-/// 1.137 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
+/// 1.139 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
 /// runner may let that branch folder go (#10328, ADR 0078 as amended 2026-12-30,
 /// [`Command::LetFolderGo`], [`LETS_FOLDERS_GO`]). The runner decides on its own disk, and says
-/// why a folder stays. A host before 1.137 is never asked and keeps its folders; a window before
+/// why a folder stays. A host before 1.139 is never asked and keeps its folders; a window before
 /// it asks for none, so nothing goes.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 137,
+    minor: 139,
 };
 
 /// The version that first lets a branch folder go once its desktop has fetched its work
 /// ([`Command::LetFolderGo`], #10328): a window asks nothing of a host before.
 pub const LETS_FOLDERS_GO: Version = Version {
     major: 1,
-    minor: 137,
+    minor: 139,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
@@ -2367,7 +2373,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
     },
-    /// **The window has fetched the work of a branch folder of `project`** (1.137, #10328): the
+    /// **The window has fetched the work of a branch folder of `project`** (1.139, #10328): the
     /// host removes that folder, and its branch, where nothing in it would be lost with it, as it
     /// reads it then on its own disk. Answered [`Answer::FolderLetGo`]. Only of a project the host
     /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
@@ -3246,7 +3252,7 @@ pub struct BranchFolder {
     pub base: Option<String>,
 }
 
-/// **A branch folder whose work a window has fetched** (1.137, #10328), as [`Command::LetFolderGo`]
+/// **A branch folder whose work a window has fetched** (1.139, #10328), as [`Command::LetFolderGo`]
 /// names it. No path: the host finds it among its own branch folders, by names alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FetchedFolder {
@@ -3265,7 +3271,7 @@ pub struct FetchedFolder {
     pub commit: String,
 }
 
-/// **What became of a folder whose work was fetched** ([`Command::LetFolderGo`], 1.137).
+/// **What became of a folder whose work was fetched** ([`Command::LetFolderGo`], 1.139).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderCameTo {
@@ -3945,7 +3951,7 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abilities: Vec<Ability>,
     },
-    /// What became of a folder whose work the window fetched (1.137): [`Command::LetFolderGo`].
+    /// What became of a folder whose work the window fetched (1.139): [`Command::LetFolderGo`].
     FolderLetGo { came_to: FolderCameTo },
     /// The wants a forge fetch left in the clone (1.113, #9362): [`Command::FetchForge`].
     ForgeFetched { held: Vec<ForgeWant> },
@@ -7082,7 +7088,7 @@ impl Client {
         }
     }
 
-    /// **Say that the work of a branch folder of `project` is fetched** (1.137, #10328), so the
+    /// **Say that the work of a branch folder of `project` is fetched** (1.139, #10328), so the
     /// host may let it go. Answers what became of it.
     pub async fn let_folder_go(
         &self,

@@ -363,6 +363,52 @@ fn a_key_that_waited_too_long_does_not_count_to_the_three_an_hour() {
     assert!(why.contains("too many new keys"), "{why}");
 }
 
+/// Takes every name a write of the phones' file would make its new file under, so that each write
+/// fails until they are removed.
+fn no_write_goes_through(folder: &Path) -> Vec<std::path::PathBuf> {
+    let taken: Vec<_> = (0..=64)
+        .map(|tried| format!(".{PHONES}.{}.{tried}.part", std::process::id()))
+        .map(|name| folder.join(name))
+        .collect();
+    for one in &taken {
+        std::fs::write(one, "").unwrap();
+    }
+    taken
+}
+
+#[test]
+fn a_new_key_that_is_not_taken_writes_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let phones = Phones::kept_in(folder.path(), HOME, 10_000);
+    phones.add(phone().record()).unwrap();
+    let late = a_key(60);
+    given(&phones, &late, 10_000).unwrap();
+    let now = 10_000 + 7 * DAY;
+    for seed in 61..64 {
+        given(&phones, &a_key(seed), now).unwrap();
+    }
+    let file = || std::fs::read_to_string(folder.path().join(PHONES)).unwrap();
+    let (kept, waits) = (file(), waits_from(&phones));
+    let taken = no_write_goes_through(folder.path());
+
+    // Each is refused for its own reason: a write would fail, and say so in its place.
+    for (new, reason) in [
+        (&late, "waited too long"),
+        (&a_key(64), "too many new keys"),
+    ] {
+        let why = given(&phones, new, now).unwrap_err();
+        assert!(why.contains(reason), "{why}");
+    }
+
+    assert_eq!(file(), kept);
+    assert_eq!(waits_from(&phones), waits);
+    for one in &taken {
+        std::fs::remove_file(one).unwrap();
+    }
+    let again = Phones::kept_in(folder.path(), HOME, now);
+    assert_eq!(waits_from(&again), waits);
+}
+
 #[tokio::test]
 async fn a_waiting_key_is_kept_through_a_restart() {
     let home = Home::with(Vec::new()).await;
@@ -529,14 +575,7 @@ fn a_last_day_is_kept_through_a_restart() {
 fn a_last_day_that_could_not_be_kept_lets_no_phone_in_and_is_not_given_anew() {
     let folder = tempfile::tempdir().unwrap();
     before_approval_keys(folder.path());
-    // Every name the write would make its file under is taken, so it fails.
-    let taken: Vec<_> = (0..=64)
-        .map(|tried| format!(".{PHONES}.{}.{tried}.part", std::process::id()))
-        .map(|name| folder.path().join(name))
-        .collect();
-    for one in &taken {
-        std::fs::write(one, "").unwrap();
-    }
+    let taken = no_write_goes_through(folder.path());
     let keys = phone();
     let old = written(&keys.signing_key);
 

@@ -4250,13 +4250,13 @@ impl HostLink {
         }
     }
 
-    /// Whether the runner knows the request for a folder whose work is fetched (1.137, #10328).
+    /// Whether the runner knows the request for a folder whose work is fetched (1.139, #10328).
     pub(crate) fn lets_folders_go(&self) -> bool {
         self.version() >= session::LETS_FOLDERS_GO
     }
 
     /// **What became of the branch folder `asked` names in `project`**, whose work this machine
-    /// has fetched (1.137, #10328): the runner decides it. `None` from a host before 1.137, which
+    /// has fetched (1.139, #10328): the runner decides it. `None` from a host before 1.139, which
     /// keeps its folders. It waits longer than for any answer, as the runner may first wait for a
     /// closed program to end, or for a look at its disk.
     pub(crate) fn let_folder_go(
@@ -5759,7 +5759,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                             move || Ok(here.read_for_a_phone(&read)),
                         )
                         .await
-                        .unwrap_or(PhoneRead::OpenOnYourComputer {}),
+                        .unwrap_or(PhoneRead::OpenOnYourComputer { from_before: false }),
                         None => PhoneRead::Gone {},
                     };
                     let _ = client
@@ -5796,7 +5796,12 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                     tracing::warn!("purlis: a phone could not be shown a chat's screen ({why})");
                     tokio::spawn(async move {
                         use purlis_session_protocol::phones::PhoneScreen;
-                        a_phones_screen(&told, number, PhoneScreen::OpenOnYourComputer {}).await
+                        a_phones_screen(
+                            &told,
+                            number,
+                            PhoneScreen::OpenOnYourComputer { from_before: false },
+                        )
+                        .await
                     });
                 }
             }

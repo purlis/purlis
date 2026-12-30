@@ -4,8 +4,8 @@
 //! **Every `Disk` field is filled from the readings** (R-283's later part, D3, H-12): two
 //! `Volume` fakes, one under pressure. `read_at` is the clock's wall time at the reading,
 //! `hysteresis` is the disk's own step in bytes, so the window reads the dismissed notice's step
-//! from the model and never holds the number, and `waiting_for_disk` is empty until phase 4's
-//! D5. The mounts are the test's temporary folders, so they are named in the snapshot by role.
+//! from the model and never holds the number, and `waiting_for_disk` is empty, since no
+//! task waits here. The mounts are the test's temporary folders, so they are named in the snapshot by role.
 //!
 //! `REPOSMODEL_SNAPSHOT_BLESS=1` writes the snapshot again, and its diff is read before it is
 //! committed.

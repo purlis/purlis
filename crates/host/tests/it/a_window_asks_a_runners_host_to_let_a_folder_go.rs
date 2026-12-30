@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A window that has fetched an ended chat's work asks its runner's host to let that folder go
-//! (1.137, #10328): the host hands it to the binary with the project where it keeps it, and no
+//! (1.139, #10328): the host hands it to the binary with the project where it keeps it, and no
 //! chat starts there until the binary has answered. Spoken over the session protocol on in-memory
 //! links, with stand-in programs.
 
