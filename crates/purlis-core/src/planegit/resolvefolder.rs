@@ -1663,11 +1663,12 @@ fn move_root(root: &Path, onto: &str, when: When) -> Result<(), Unmoved> {
         Ok(run) if run.ok() => Ok(()),
         Ok(run) => {
             let in_the_way = in_the_way(&run.err);
-            let held: Vec<String> = super::blockedby::holding(root, &in_the_way)
-                .files
-                .into_iter()
-                .map(|one| one.path)
-                .collect();
+            let held: Vec<String> =
+                super::blockedby::holding(root, &in_the_way, super::blockedby::Chosen::default())
+                    .files
+                    .into_iter()
+                    .map(|one| one.path)
+                    .collect();
             if !held.is_empty() {
                 return Err(Unmoved {
                     said: said_held(&held, when),
