@@ -2473,7 +2473,7 @@ fn claude_code_and_codex_both_deny_a_chat_the_forge_etag_store() {
             .is_some_and(|all| all.iter().any(|p| p == etags)),
         "{read_denied}"
     );
-    assert!(settings.keeps("Read", &etags), "{:?}", settings.deny);
+    assert!(settings.keeps("Read", etags), "{:?}", settings.deny);
     let wrap = codex::wrap(&compiled(denied, Os::MacOs)).expect("compiles");
     assert!(
         wrap.denied
@@ -2950,10 +2950,11 @@ fn a_path_denied_to_read_is_denied_to_the_sandbox_and_to_claude_codes_own_tools(
             vec!["/p/.charter/vaults".to_owned()]
         )
     );
-    assert_eq!(
-        by_path(&settings.deny)[3..],
-        ["Read(//p/.charter/vaults)", "Edit(//p/.charter/vaults)",]
-    );
+    // By the rule on every project's, which holds this one's too, so it has none of its own (#11065).
+    for tool in ["Read", "Edit"] {
+        assert!(settings.keeps(tool, "/p/.charter/vaults/ops.json"));
+    }
+    assert!(by_path(&settings.deny)[3..].is_empty());
 }
 
 #[test]
@@ -9358,7 +9359,7 @@ fn both_trash_denials_hold_on_every_backend() {
                     }
                     for tool in ["Read", "Edit"] {
                         assert!(
-                            settings.deny.contains(&format!("{tool}(/{named}/**)")),
+                            settings.keeps(tool, format!("{named}/x")),
                             "{tool} of {named}: {:?}",
                             settings.deny
                         );
