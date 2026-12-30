@@ -1463,6 +1463,15 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
     let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
     let token = tokens.issue(4).unwrap();
     tokens.issue(5).unwrap();
+    // Chat 6 is one the project's home started (#10618).
+    tokens.issue(6).unwrap();
+    let homes = crate::homechats::path(root);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(
+        homes,
+        r#"{"v":1,"chats":[{"id":"01K6W0RKER000000000000000C","number":6}]}"#,
+    )
+    .unwrap();
     let line = a_report(4, crate::state::Event::Stop);
     spool::append(&dir, 4, &token, &line).expect("spooled");
     let log = a_log_in(logs.path());
@@ -1482,7 +1491,7 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
         }],
     );
 
-    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4]);
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4, 6]);
     assert!(crate::hookwire::armed::ArmedKey::read(&socket, 4).is_some());
     let recorded = crate::eventlog::read(logs.path()).expect("the log reads");
     assert!(

@@ -243,6 +243,8 @@ struct Kept {
     /// What saying that a chat began waits on, and how many said it.
     beginning_waits: Option<Latch>,
     said_begun: usize,
+    /// The process the last one that began runs as.
+    began_as: Option<u32>,
 }
 
 impl Default for Kept {
@@ -264,6 +266,7 @@ impl Default for Kept {
             keeping_waits: None,
             beginning_waits: None,
             said_begun: 0,
+            began_as: None,
         }
     }
 }
@@ -375,10 +378,17 @@ impl Homes for Keeps {
         Ok(())
     }
 
-    fn began(&self, _: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    fn began(
+        &self,
+        _: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
         let waits = {
             let mut kept = self.0.lock().unwrap();
             kept.said_begun += 1;
+            kept.began_as = process;
             kept.beginning_waits.clone()
         };
         if let Some(gate) = waits {
@@ -698,8 +708,14 @@ impl Homes for KeptAndWaiting {
     fn starts(&self, path: &Path, chat: &ChatAtHome) -> Result<(), String> {
         self.keeps.starts(path, chat)
     }
-    fn began(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        self.keeps.began(path, id, run)
+    fn began(
+        &self,
+        path: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
+        self.keeps.began(path, id, run, process)
     }
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         self.keeps.is_over(path, id, run)
@@ -1605,6 +1621,9 @@ async fn a_chat_whose_ask_is_dropped_before_it_is_kept_as_begun_is_kept_for_the_
 
     let kept = store.0.lock().unwrap().clone();
     assert!(!kept.is_empty(), "its program is kept for no host");
+    let process = home.runs.last().process();
+    assert!(process.is_some());
+    assert_eq!(home.keeps.0.lock().unwrap().began_as, process);
 }
 
 #[tokio::test]

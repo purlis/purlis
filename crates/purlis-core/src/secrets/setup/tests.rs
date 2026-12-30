@@ -2251,6 +2251,76 @@ fn a_record_that_cannot_be_read_is_a_doubt_that_says_why() {
     assert!(why.contains("record of its open chats"), "{why}");
 }
 
+/// The home's file of the project: one chat in `sandbox`, with what else its entry says.
+fn a_home_chat(set: &Set, sandbox: &str, rest: &str) {
+    let file = crate::homechats::path(set.tmp.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let chat =
+        format!(r#"{{"id":"01K6W0RKER000000000000000A","number":7,"sandbox":"{sandbox}"{rest}}}"#);
+    std::fs::write(file, format!(r#"{{"v":1,"chats":[{chat}]}}"#)).unwrap();
+}
+
+/// #10618: a chat the project's home started stands in the home's file alone.
+#[test]
+fn a_process_below_a_chat_the_home_started_reads_as_that_chat_ran() {
+    let its = r#","began":true,"process":{"pid":30,"started":1000}"#;
+    let set = Set::new("unused");
+    let asked = |started: u64| {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(started);
+        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| Some(at), None)
+    };
+    for sandbox in ["on", "some_day"] {
+        a_home_chat(&set, sandbox, its);
+        assert_eq!(asked(1000), Sandboxed::Yes, "{sandbox}");
+    }
+    for sandbox in ["off", "none"] {
+        a_home_chat(&set, sandbox, its);
+        assert_eq!(asked(1000), Sandboxed::No, "{sandbox}");
+    }
+    a_home_chat(&set, "on", its);
+    assert_eq!(
+        asked(2000),
+        Sandboxed::No,
+        "another process has the number now"
+    );
+}
+
+/// #10618: until the home has kept which process its chat is, whatever is below the home is in
+/// doubt, and nothing else is.
+#[test]
+fn a_process_below_a_home_whose_chat_has_no_process_yet_is_a_doubt() {
+    let set = Set::new("unused");
+    a_home_chat(&set, "on", r#","home":{"pid":20,"started":1000}"#);
+    let at = |_| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000));
+    assert!(matches!(
+        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), at, None),
+        Sandboxed::Unsure(_)
+    ));
+    assert_eq!(
+        sandboxed_chat_around(&set.ctx, 20, below_chat_30, |_| Ok(20), at, None),
+        Sandboxed::No,
+        "the home itself"
+    );
+    assert_eq!(
+        sandboxed_chat_around(&set.ctx, 70, |_| Some(1), |_| Ok(70), at, None),
+        Sandboxed::No,
+        "the person's own terminal"
+    );
+}
+
+#[test]
+fn a_homes_file_that_cannot_be_read_is_a_doubt_that_names_it() {
+    let set = Set::new("unused");
+    a_home_chat(&set, "on", "");
+    std::fs::write(crate::homechats::path(set.tmp.path()), "not json").unwrap();
+    let Sandboxed::Unsure(why) =
+        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None)
+    else {
+        panic!("an unreadable file is a doubt");
+    };
+    assert!(why.contains("home.json"), "{why}");
+}
+
 #[test]
 fn an_ancestry_that_cannot_be_read_is_a_doubt() {
     let set = Set::new("unused");

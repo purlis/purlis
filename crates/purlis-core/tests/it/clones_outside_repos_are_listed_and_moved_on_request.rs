@@ -927,6 +927,26 @@ fn on_github_at(root: &Path, name: &str) -> PathBuf {
     clone
 }
 
+/// #10618: a chat the project's home started is open in its workspace though no window recorded it.
+#[test]
+fn a_chat_the_projects_home_started_is_open_in_its_workspace() {
+    let (_d, root) = plane();
+    let file = purlis_core::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": "01K6W0RKER000000000000000A", "number": 7, "began": true, "cwd": ws(&root),
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+    let its = ws(&root).file_name().unwrap().to_str().unwrap().to_owned();
+
+    assert_eq!(move_into_repos::open_in_record(&root, &its).len(), 1);
+    assert!(move_into_repos::open_in_record(&root, "another").is_empty());
+
+    std::fs::write(&file, "not json").unwrap();
+    let said = move_into_repos::open_in_record(&root, "another");
+    assert!(said[0].contains("could not be read"), "{said:?}");
+}
+
 /// **Move into repos/ trusts no new clone, and names the window** (Q260): a clone it moves that
 /// purlis has no record of is moved and left untrusted, and one line tells the person to trust
 /// it in purlis's window, in Asks › Trust these clones. The purlis binary holds no host scope,

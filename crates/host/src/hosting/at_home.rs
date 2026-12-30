@@ -453,11 +453,17 @@ impl Hosting {
 
     /// The chat `id` kept at `home` runs now, in its run `run`. Where that cannot be written it runs all the same:
     /// it is on the record, and whoever reads that asks this host what runs.
-    pub(super) async fn its_chat_began(&self, home: &HeldAt, id: &str, run: Option<&str>) {
+    pub(super) async fn its_chat_began(
+        &self,
+        home: &HeldAt,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) {
         let (path, chat) = (home.path.clone(), id.to_owned());
         let run = run.map(str::to_owned);
         if let Err(why) = self
-            .of_its_numbers(move |homes| homes.began(&path, &chat, run.as_deref()))
+            .of_its_numbers(move |homes| homes.began(&path, &chat, run.as_deref(), process))
             .await
         {
             crate::say(&format!(

@@ -161,6 +161,19 @@ pub fn descends_from(ancestor: u32) -> bool {
 /// (`purlis_same_user::Parents::started_at`).
 pub const A_RECORD_S_CLOCK_SLACK: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// When process `pid` started, as the kernel says, where it does.
+pub fn started_at(pid: u32) -> Option<std::time::SystemTime> {
+    #[cfg(unix)]
+    {
+        purlis_same_user::Parents::started_at(pid)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// Whether a process that started at `started` can be the one a record written at `written`
 /// names by its number (#1021, #1542).
 ///

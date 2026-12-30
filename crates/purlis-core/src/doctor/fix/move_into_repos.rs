@@ -293,18 +293,32 @@ fn relative(root: &Path, path: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// What stands for the chats the project's home started, where they cannot be read.
+const HOMES_UNREAD: &str = "a chat this project's home started (which ones could not be read)";
+
 /// **The chats the app's record holds in workspace `ws`**, by the name each is shown under: what
 /// a terminal's move is refused over. Read whether or not an app listens on the plane: while one
 /// does, the record is what it has open, and once it has quit, what it will reopen where the
 /// record says, which a move would take away. A record that cannot be read names nothing. A chat
-/// the record gives no folder could be in any workspace, so it is named in each (#5569).
+/// the record gives no folder could be in any workspace, so it is named in each (#5569). So are the
+/// chats the project's home started, where which they are cannot be read.
 pub fn open_in_record(root: &Path, ws: &str) -> Vec<String> {
-    let Ok(record) = crate::reopen::read_or_refusal(root) else {
-        return Vec::new();
+    let mut chats = crate::reopen::read_or_refusal(root)
+        .map(|record| record.chats)
+        .unwrap_or_default();
+    // And those the project's home started, which no window may have recorded (#10618).
+    let homes = match crate::homechats::open_at_home(root) {
+        Ok(homes) => homes,
+        Err(_) => return vec![HOMES_UNREAD.to_owned()],
     };
+    for home in homes {
+        let id = Some(home.id.as_str());
+        if !chats.iter().any(|chat| chat.identity.id.as_deref() == id) {
+            chats.push(home.as_open(root));
+        }
+    }
     let plane = crate::workspaces::Plane::open(root);
-    record
-        .chats
+    chats
         .iter()
         .filter(|chat| {
             chat.cwd

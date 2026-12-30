@@ -185,13 +185,24 @@ impl Provenance {
     /// has gone ([`still_recorded`]), and a start that cannot be read claims nothing.
     pub fn in_chat(plane: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
         let number = env(crate::active::SESSION_ID_ENV)?.trim().parse().ok()?;
-        let chat = chat_numbered(plane, number)?;
-        if !chat.pid.is_some_and(|pid| {
-            crate::process::descends_from(pid) && still_recorded(plane, pid, started_at)
-        }) {
+        let started_at = crate::process::started_at;
+        let is_its_program = |chat: &crate::reopen::Chat| {
+            chat.pid.is_some_and(|pid| {
+                crate::process::descends_from(pid) && still_recorded(plane, pid, started_at)
+            })
+        };
+        if let Some(chat) = chat_numbered(plane, number).filter(is_its_program) {
+            return Self::of(plane, &chat);
+        }
+        // One its project's home started, which no window recorded yet (#10618).
+        let chat = home_chat_numbered(plane, number)?;
+        let its = chat.process?;
+        if !crate::process::descends_from(its.pid)
+            || its.is_the_one(started_at(its.pid)) != Some(true)
+        {
             return None;
         }
-        Self::of(plane, &chat)
+        Self::of(plane, &chat.as_open(plane))
     }
 
     /// Chat `number` of the project at `plane`, for a commit **the app makes for it** (#1055):
@@ -199,7 +210,10 @@ impl Provenance {
     /// (`hookwire::ChatTokens::admission`), which is the gate [`Self::in_chat`]'s walk is for a
     /// commit the chat makes itself. Nothing else may read a chat's provenance by number.
     pub fn of_the_chat_the_app_commits_for(plane: &Path, number: u32) -> Option<Self> {
-        Self::of(plane, &chat_numbered(plane, number)?)
+        if let Some(chat) = chat_numbered(plane, number) {
+            return Self::of(plane, &chat);
+        }
+        Self::of(plane, &home_chat_numbered(plane, number)?.as_open(plane))
     }
 
     /// The trailer lines, `Key: value`, in V67's order, each once.
@@ -230,21 +244,6 @@ impl Provenance {
     }
 }
 
-/// Chat `number` as the project's record holds it, or `None` where it does not or cannot be
-/// read.
-/// When process `pid` started, as the kernel says, where it does.
-fn started_at(pid: u32) -> Option<std::time::SystemTime> {
-    #[cfg(unix)]
-    {
-        purlis_same_user::Parents::started_at(pid)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        None
-    }
-}
-
 /// Whether process `pid` is still the one the project's record of open chats names (#1021):
 /// the record names it, read with when it was last written from one descriptor, and the process
 /// with that number now started by then ([`crate::process::could_be_recorded`]).
@@ -264,6 +263,16 @@ pub(crate) fn still_recorded(
         && started(pid).is_some_and(|at| crate::process::could_be_recorded(at, written))
 }
 
+/// Chat `number` as the project's home keeps it, where it is open.
+fn home_chat_numbered(plane: &Path, number: u32) -> Option<crate::homechats::HomeChat> {
+    crate::homechats::open_at_home(plane)
+        .ok()?
+        .into_iter()
+        .find(|chat| chat.number == number)
+}
+
+/// Chat `number` as the project's record holds it, or `None` where it does not or cannot be
+/// read.
 fn chat_numbered(plane: &Path, number: u32) -> Option<crate::reopen::Chat> {
     crate::reopen::read_or_refusal(plane)
         .ok()?

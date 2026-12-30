@@ -1480,6 +1480,8 @@ fn located_around(
     let mut programs: Vec<u32> = Vec::new();
     // The chats' own programs, with what their records say of the run.
     let mut chats: Vec<crate::reopen::ChatRun> = Vec::new();
+    // Each home that started a chat whose program it has not kept yet.
+    let mut homes_starting: Vec<u32> = Vec::new();
     for project in &projects {
         // Only the chats' processes, read leniently: a record of another version still names
         // the programs it knew (#1542 review, D).
@@ -1526,6 +1528,35 @@ fn located_around(
                 }
             }
         }
+        // And those the project's home started, which no window may have recorded (#10618).
+        let at_home = match crate::homechats::every(project) {
+            Ok(chats) => chats,
+            Err(_) if doubts == Doubts::OwnAlone && *project != ctx.root => Vec::new(),
+            Err(why) => {
+                return Located::Unsure(format!(
+                    "purlis could not tell which chats run here: {}",
+                    crate::personas::one_line(&why)
+                ));
+            }
+        };
+        for chat in at_home {
+            // One whose number another process has now runs no more.
+            let runs = |its: &crate::homechats::Process| {
+                its.pid > 1 && its.is_the_one(started(its.pid)) != Some(false)
+            };
+            if let Some(its) = chat.process {
+                if runs(&its) {
+                    programs.push(its.pid);
+                    chats.push(crate::reopen::ChatRun {
+                        pid: its.pid,
+                        unsandboxed: chat.runs_without_a_sandbox(),
+                    });
+                }
+            } else if let Some(home) = chat.home.filter(runs) {
+                programs.push(home.pid);
+                homes_starting.push(home.pid);
+            }
+        }
         let fallback = fallback_bases(ctx)
             .into_iter()
             .flat_map(|base| crate::renamelocal::busy::in_fallback_for(&base, project));
@@ -1548,6 +1579,13 @@ fn located_around(
     };
     match answer {
         Ok(None) => Located::Outside,
+        // Below such a home and below no chat's program that is known: it may be that chat's. The
+        // home itself is none.
+        Ok(Some(found)) if found != me && homes_starting.contains(&found) => Located::Unsure(
+            "a chat this project's home started is not known by its program yet, and this may run \
+             inside it. Run it again once that chat has started"
+                .to_owned(),
+        ),
         // Two records naming one process: it is sandboxed if either says so.
         Ok(Some(found)) => Located::Below(
             chats

@@ -327,6 +327,40 @@ fn a_recorded_program_is_the_process_with_its_number_only_if_it_started_before_t
     );
 }
 
+/// #10618: a chat the project's home started stands in the home's file alone, with its process.
+#[cfg(unix)]
+#[test]
+fn a_process_inside_a_chat_the_home_started_finds_that_chat() {
+    let plane = plane_with(Vec::new());
+    let file = crate::homechats::path(plane.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = CHAT;
+    let kept = |started: u64| {
+        let kept = serde_json::json!({"v": 1, "chats": [{
+            "id": id, "number": 3, "began": true, "profile": "claude", "persona": "steward",
+            "process": {"pid": std::process::id(), "started": started},
+        }]});
+        kept.to_string()
+    };
+    let env = |n: &str| (n == "PURLIS_SESSION_ID").then(|| "3".to_owned());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+
+    std::fs::write(&file, kept(now)).unwrap();
+    let its = Provenance::in_chat(plane.path(), &env).expect("it is that chat");
+    assert_eq!(its.chat.as_deref(), Some(id));
+    assert_eq!(its.persona.as_deref(), Some("steward"));
+
+    std::fs::write(&file, kept(1_000_000_000)).unwrap();
+    assert_eq!(
+        Provenance::in_chat(plane.path(), &env),
+        None,
+        "this process has the number of one that began in 2001"
+    );
+}
+
 /// The same, through the check a commit makes: a record last written before this process began
 /// cannot name it, so the number it holds is another process's, and the commit claims nothing.
 #[cfg(unix)]
