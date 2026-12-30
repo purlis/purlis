@@ -288,9 +288,18 @@ fn a_decision_fact_that_changed_is_asked_of_again_in_one_line_that_says_which() 
                 !holds.shows(4, &key(), &before.facts.digest(LandAs::Merge)),
                 "{said}: the row drawn before is stale"
             );
+            // A required check that failed offers no press at all (#10798).
+            let refused = if said == "gate failed" {
+                NotMerged::ChecksFailed {
+                    checks: "gate".to_owned(),
+                    act: LandAs::Merge,
+                }
+            } else {
+                NotMerged::NotAsked
+            };
             assert_eq!(
                 press(&holds, after.facts.ruleset.seen()),
-                (Err(NotMerged::NotAsked), 0),
+                (Err(refused), 0),
                 "{said}"
             );
         }
@@ -668,6 +677,48 @@ fn no_press_acts_while_a_required_check_runs_or_has_not_reported() {
                 0
             )
         );
+    }
+}
+
+/// #10798: a required check that failed, or whose state purlis does not know, takes the press away
+/// and is named in the refusal. The press comes back once the check passes at the same head.
+#[test]
+fn no_press_acts_while_a_required_check_failed_or_its_state_is_not_known() {
+    purlis_core::unsteered!();
+    let cases = [
+        (
+            "failed",
+            checks(&[("gate", Ci::Failed), ("lint", Ci::Passed)]),
+        ),
+        ("a state not known", checks(&[("gate", Ci::Unknown)])),
+        ("checks not read", unread_checks()),
+    ];
+    for (what, checks) in cases {
+        let stopped = Facts { checks, ..shown() };
+        let holds = Holds::default();
+        holds.raise(4, key(), stopped.clone(), 1_000);
+        holds
+            .refresh(4, &key(), key(), stopped, Reread::AsksOnceMore)
+            .unwrap();
+
+        assert!(!holds.every()[0].asked, "{what}: nobody is asked");
+        let (pressed, merged) = press(&holds, Seen::Protects);
+        assert_eq!(merged, 0, "{what}");
+        let said = pressed.expect_err(what).to_string();
+        assert!(said.contains("gate"), "{what}: {said}");
+
+        let passed = Facts {
+            read_at: 1_060,
+            ..shown()
+        };
+        holds
+            .refresh(4, &key(), key(), passed.clone(), Reread::Watches)
+            .unwrap();
+        assert_eq!(holds.every()[0].held_back(), None, "{what}: offered again");
+        holds
+            .refresh(4, &key(), key(), passed, Reread::AsksOnceMore)
+            .unwrap();
+        assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1), "{what}");
     }
 }
 

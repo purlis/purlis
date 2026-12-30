@@ -606,13 +606,14 @@ impl Client {
 
     /// **What the page says of this phone's approvals**, in JSON (`Approval` in the page's
     /// `home.ts`): none before the home has shown anything. `gone` says that the phone found its
-    /// approval key ended.
+    /// approval key ended, and `outlasts` that the key in use is one a changed face does not end.
     pub fn approval(
         &self,
         held: HeldKeys,
         biometry: Biometry,
         stands: BiometryStands,
         gone: bool,
+        outlasts: bool,
     ) -> Option<String> {
         let state = self.state();
         state.view.as_ref()?;
@@ -620,6 +621,7 @@ impl Client {
             biometry,
             stands,
             gone,
+            outlasts,
         };
         let shown = approval::shown(state.approves(), &held, phone, state.going());
         serde_json::to_string(&shown).ok()
@@ -1892,7 +1894,10 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
             }
             serde_json::json!({ "masked": true, "shown": shown })
         }
-        Reading::OpenOnYourComputer {} => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { from_before: false } => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { from_before: true } => {
+            serde_json::json!({ "masked": false, "fromBefore": true })
+        }
         Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
         Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
     };
@@ -1920,7 +1925,10 @@ fn screen_for_the_page(screen: ScreenShown) -> String {
             }
             said.to_string()
         }
-        ScreenShown::OpenOnYourComputer {} => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { from_before: false } => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { from_before: true } => {
+            r#"{"is":"withheld","fromBefore":true}"#.to_owned()
+        }
         ScreenShown::TooLarge {} => r#"{"is":"too_large"}"#.to_owned(),
         ScreenShown::Gone {} => r#"{"is":"gone"}"#.to_owned(),
     }

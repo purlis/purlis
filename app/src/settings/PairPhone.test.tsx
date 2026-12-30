@@ -28,6 +28,23 @@ const WAITING: PhonePairingShown = {
   ended: null,
 };
 
+describe("a phone that scanned the code", () => {
+  it("is asked for Face ID or Touch ID only where it has one to ask for", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "pair_phone") return CODE;
+      if (cmd === "phones_shown")
+        return { phones: [], route: null, pairing: { ...WAITING, waiting: null } };
+      return null;
+    });
+    render(<PairPhone onClose={() => undefined} />);
+    expect(
+      await screen.findByText(/^A phone scanned the code/, {}, { timeout: 5_000 }),
+    ).toHaveTextContent(
+      "A phone scanned the code. If it asks for Face ID or Touch ID, use it to go on…",
+    );
+  });
+});
+
 describe("Pair a phone at work (#9953)", () => {
   it("keeps the keyboard on Pair phone while it pairs and through a refusal, pressed once", async () => {
     let refuse: (why: unknown) => void = () => undefined;

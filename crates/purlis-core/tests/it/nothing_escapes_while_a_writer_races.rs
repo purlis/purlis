@@ -84,6 +84,7 @@ fn one_chat() -> Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
         chats: vec![Chat {
             program: "claude".to_owned(),
             args: vec!["--resume".to_owned(), "abc".to_owned()],

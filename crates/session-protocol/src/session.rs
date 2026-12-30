@@ -930,6 +930,12 @@ use crate::view::{Limits, Views};
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
 ///
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
 /// 1.138 has a host say whether a chat's prompt is empty, and type a line only where it is
 /// (#10601, [`Command::PromptOf`], [`Command::TypeIfEmpty`], [`KNOWS_PROMPTS`]). The question and
 /// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`

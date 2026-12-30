@@ -583,6 +583,24 @@ pub fn send(
         // Held, not refused: every check let it through, and it waits on this machine's memory
         // (#1467). Not a failure either.
         Ok(Answer::WaitingOnMemory { to }) => Ok(waiting_on_memory(to.as_deref(), &name)),
+        // Held, not refused: it starts by itself once its disk has room (#8208).
+        Ok(Answer::WaitingForDisk {
+            chat,
+            name,
+            persona,
+        }) => {
+            let said = waiting_for_disk(chat, persona.as_deref(), &name);
+            let Some(within) = waits else {
+                return Ok(said);
+            };
+            // It waits on whatever the wait says, as one still starting does.
+            let waited = wait(chat, Some(within)).unwrap_or_else(|failed| {
+                failed
+                    .refused()
+                    .unwrap_or_else(|internal| internal.to_string())
+            });
+            Ok(format!("{said}\n{waited}"))
+        }
         Ok(Answer::No { why }) => Err(refused_on_try(&why, tries)),
         Ok(
             Answer::Ticket { .. }
@@ -778,6 +796,21 @@ fn waiting_on_memory(to: Option<&str>, task: &str) -> String {
     )
 }
 
+/// What a chat is told where its task waits for disk (#8208): its number, that nothing has started
+/// yet, and that it starts by itself.
+fn waiting_for_disk(chat: u32, persona: Option<&str>, task: &str) -> String {
+    let one = purlis_core::personas::one_line;
+    let who = persona.map_or_else(String::new, |persona| format!(" as {}", one(persona)));
+    format!(
+        "{SAYS} '{}'{who} is {} (chat {chat}), and has not started yet. It starts by itself once \
+         the disk its folder goes on has room. `purlis dispatch wait {chat}` and `purlis dispatch \
+         list` say what it needs, and its report reaches this chat as any task's does. Carry on \
+         with other work, and do not dispatch it again.",
+        one(task),
+        purlis_core::diskwait::WAITING_FOR_DISK
+    )
+}
+
 /// What a chat is told where the person is already being asked about this pair for the task
 /// `first`: this ask was not held beside it, because the person was shown one brief.
 fn not_held(from: Option<&str>, to: &str, task: &str, first: &str) -> String {
@@ -962,6 +995,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
+            | Answer::WaitingForDisk { .. }
             | Answer::Task(_)
             | Answer::Browsed { .. }
             | Answer::Previewed { .. }
@@ -2437,6 +2471,13 @@ pub fn wait(of: u32, within: Option<u32>) -> Result<String, CliError> {
         Waited::Ended => {
             format!("{SAYS} '{name}' (chat {of}) failed: its chat ended without a report.")
         }
+        Waited::ForDisk { needs } => format!(
+            "{SAYS} '{name}' (chat {of}) is {}, and has not started yet: {} It starts by itself, \
+             and its report reaches this chat as context when it lands. Carry on with other work, \
+             and do not dispatch it again.",
+            purlis_core::diskwait::WAITING_FOR_DISK,
+            purlis_core::personas::one_line(&needs)
+        ),
         Waited::Hibernated {
             not_woken: Some(why),
         } => format!(

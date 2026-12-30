@@ -5734,7 +5734,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                             move || Ok(here.read_for_a_phone(&read)),
                         )
                         .await
-                        .unwrap_or(PhoneRead::OpenOnYourComputer {}),
+                        .unwrap_or(PhoneRead::OpenOnYourComputer { from_before: false }),
                         None => PhoneRead::Gone {},
                     };
                     let _ = client
@@ -5771,7 +5771,12 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                     tracing::warn!("purlis: a phone could not be shown a chat's screen ({why})");
                     tokio::spawn(async move {
                         use purlis_session_protocol::phones::PhoneScreen;
-                        a_phones_screen(&told, number, PhoneScreen::OpenOnYourComputer {}).await
+                        a_phones_screen(
+                            &told,
+                            number,
+                            PhoneScreen::OpenOnYourComputer { from_before: false },
+                        )
+                        .await
                     });
                 }
             }

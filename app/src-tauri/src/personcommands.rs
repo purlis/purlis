@@ -103,7 +103,11 @@ pub(crate) const REGISTRY: &[Entry] = &[
     act("folder_forget"),
     act("folder_try_again"),
     act("branch_delete"),
-    act("task_start_anyway"),
+    // D5's (#8208): the project's queue of tasks waiting for disk lets go of that one.
+    Entry {
+        core: Some("start_anyway"),
+        ..act("task_start_anyway")
+    },
     act("sweep_first_answer"),
     act("sweep_setting_set"),
     act("folder_put_back"),

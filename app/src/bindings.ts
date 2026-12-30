@@ -461,6 +461,12 @@ export const commands = {
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
+	 *  **Starts task `number`, which waits for disk, now** (R-265): it alone, whatever its disk has free.
+	 *  Refused where it does not wait. Its cut and its start follow, and the chats' list says how it
+	 *  went, as it does of every task.
+	 */
+	taskStartAnyway: (plane: PlaneId, number: number) => typedError<Accepted, string>(__TAURI_INVOKE("task_start_anyway", { plane, number })),
+	/**
 	 *  **`merge_watch_focus`** (R-228, a `Model` command of R-315's): the window says what it
 	 *  shows, and every merge watch takes it at once.
 	 */
@@ -1616,6 +1622,19 @@ export const commands = {
 	 *  came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
 	 */
 	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
+	/**
+	 *  **The open chats from before what purlis knows of their secrets**, in every project open here
+	 *  (#10585, ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from
+	 *  the records of those it goes on from.
+	 */
+	chatsFromBefore: () => typedError<ChatFromBefore[], string>(__TAURI_INVOKE("chats_from_before")),
+	/**
+	 *  **The person's press that lets phones be shown chat `session` whole** (#10585), though it began
+	 *  before what purlis knows of its secrets: its screen, history, report, changes and asks, masked by
+	 *  what is known now. Or, where not `whole`, the press that takes it back. It names the chat by its own
+	 *  id `chat`. The window's alone.
+	 */
+	showChatOnPhones: (plane: PlaneId, session: number, chat: string, whole: boolean) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat, whole })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -9352,6 +9371,21 @@ export type ChatEvents = {
 	events: ChatEvent[],
 };
 
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
+};
+
 /**  **What the window shows for a chat link opened.** */
 export type ChatGo = 
 /**  The pane's own chat: nothing more. */
@@ -10466,10 +10500,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
@@ -14503,8 +14534,16 @@ export type MergeShown = {
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
-	/**  The required checks that failed, by name, written out inertly. */
+	/**
+	 *  The required checks that failed, by name, written out inertly: while there is one, the row
+	 *  offers no press.
+	 */
 	failed: string[],
+	/**
+	 *  The required checks whose state is not known (#10798), by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	unknown: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
 	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless

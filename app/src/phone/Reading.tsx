@@ -17,6 +17,12 @@ export const BeingRead = ({ what }: { what: string }) => (
   <EmptyState role="status" variant="panel" headline={`Reading the ${what}`} />
 );
 
+const TryAgain = ({ onAgain }: { onAgain: () => void }) => (
+  <Button size="touch" onPress={onAgain}>
+    Try again
+  </Button>
+);
+
 /** That the home did not answer for `what`, with Try again. */
 export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => void }) => (
   <EmptyState
@@ -24,16 +30,29 @@ export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => vo
     variant="panel"
     headline={`The ${what} couldn't be read`}
     body="Your computer didn't answer."
-    action={
-      <Button size="touch" onPress={onAgain}>
-        Try again
-      </Button>
-    }
+    action={<TryAgain onAgain={onAgain} />}
   />
 );
 
-/** That `what` is read on the computer, and why. */
-export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLarge?: boolean }) {
+/** Why the home keeps a chat's screen and its other reads to itself where the chat may have shown what
+ *  the home does not know, and the way to them. **It says no time**: the chat may be one from before an
+ *  update or a restart, one resumed from such a chat, or one open as the home let go of what it knew. */
+export const FROM_BEFORE =
+  "purlis may not know every secret this chat has shown, so it keeps this on your computer. To see it here, open Settings › You › This machine › Phones › Older chats on your computer and press Show on phones.";
+
+/** That `what` is read on the computer, and why. With Try again for a chat the person can let phones be
+ *  shown, as a read is made once: `onAgain` makes it again after they have. */
+export function OnTheComputer({
+  what,
+  tooLarge = false,
+  fromBefore = false,
+  onAgain,
+}: {
+  what: string;
+  tooLarge?: boolean;
+  fromBefore?: boolean;
+  onAgain?: () => void;
+}) {
   if (tooLarge)
     return (
       <EmptyState
@@ -47,8 +66,11 @@ export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLar
     <EmptyState
       role="status"
       variant="panel"
-      headline={`The ${what} can't be shown on a phone`}
-      body={`${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`}
+      headline={`The ${what} can't be shown ${fromBefore ? "here" : "on a phone"}`}
+      body={
+        fromBefore ? FROM_BEFORE : `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`
+      }
+      action={fromBefore && onAgain !== undefined ? <TryAgain onAgain={onAgain} /> : undefined}
     />
   );
 }
@@ -82,8 +104,16 @@ export function Reading<T>({
     };
   }, [read, tries]);
   if (got?.from !== read || got.tries !== tries) return <BeingRead what={what} />;
-  if (got.read === undefined)
-    return <NotAnswered what={what} onAgain={() => setTries((was) => was + 1)} />;
-  if (!got.read.masked) return <OnTheComputer what={what} tooLarge={got.read.tooLarge} />;
+  const again = () => setTries((was) => was + 1);
+  if (got.read === undefined) return <NotAnswered what={what} onAgain={again} />;
+  if (!got.read.masked)
+    return (
+      <OnTheComputer
+        what={what}
+        tooLarge={got.read.tooLarge}
+        fromBefore={got.read.fromBefore}
+        onAgain={again}
+      />
+    );
   return children(got.read.shown);
 }
