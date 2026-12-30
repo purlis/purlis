@@ -1128,7 +1128,7 @@ pub(super) fn doctor_by_hand(on: &str) -> String {
 /// `None` where there is no cluster pool of that name. Its runner is what this machine keeps of
 /// its claim, and nothing is asked of the cluster for it; its sign-ins are asked of the runner
 /// only where the person marked the pool as their own, through the gate a profile passes there.
-pub(super) fn pool_kept(
+pub(crate) fn pool_kept(
     here: &super::Here<'_>,
     name: &str,
 ) -> Result<Option<super::PoolFacts>, crate::runners::Refused> {

@@ -5137,7 +5137,8 @@ export const commands = {
 	/**
 	 *  **Starts pool `pool`'s runner again**, on the Sign-ins step's own button: one a day without a
 	 *  link stopped its own container, which is checked as it was made before it starts, as a link to
-	 *  it would start it. It goes back to sleep by itself.
+	 *  it would start it. A cluster's is asked for as a chat's start there asks. It goes back to
+	 *  sleep by itself.
 	 */
 	poolSetupWake: (pool: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_wake", { pool })),
 	/**

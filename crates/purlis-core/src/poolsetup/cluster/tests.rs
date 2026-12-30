@@ -511,6 +511,33 @@ fn a_cluster_pool_not_marked_as_yours_asks_to_be_marked_before_any_sign_in() {
     assert_eq!(sign_ins.next.as_ref().unwrap().id, ActionId::MarkAsOwn);
 }
 
+/// **Sign-ins says a sleeping cluster runner is asleep and offers to wake it**, and one on its way
+/// back is only asked again.
+#[test]
+fn sign_ins_offers_to_wake_a_sleeping_cluster_runner() {
+    let with = |runner: Runner, sign_ins: SignIns| {
+        let facts = Facts {
+            pool: Some(PoolFacts {
+                runner,
+                ..a_cluster_pool(true, true, sign_ins)
+            }),
+            ..on_a_cluster(operator_runs(&["team"]))
+        };
+        let setup = of(Kind::Cluster, &facts, &chose("kind-team"));
+        setup.step(StepId::Signins).unwrap().clone()
+    };
+    let asleep = with(Runner::Asleep, SignIns::NotAsked);
+    assert_eq!(asleep.state, Current, "{asleep:?}");
+    assert!(asleep.findings[0].contains("is asleep"), "{asleep:?}");
+    let next = asleep.next.as_ref().unwrap();
+    assert_eq!(next.id, ActionId::WakeRunner);
+    assert!(next.does.contains("your cluster"), "{next:?}");
+
+    let back = with(Runner::Running, SignIns::ComingBack);
+    assert!(back.findings[0].contains("is waking up"), "{back:?}");
+    assert_eq!(back.next.as_ref().unwrap().id, ActionId::CheckAgain);
+}
+
 #[test]
 fn a_cluster_pool_that_doesnt_mint_shows_the_opt_in_by_hand_and_never_a_vaults_key() {
     let facts = Facts {

@@ -2872,15 +2872,14 @@ mod cluster {
         .unwrap();
     }
 
-    /// **Sign-ins says a sleeping cluster runner is asleep, and wakes it**: no one vouches for one
-    /// asleep, which read as a runner purlis couldn't confirm as the person's.
+    /// **A sleeping cluster runner is read as asleep, and woken**: no one vouches for one asleep,
+    /// which read as a runner purlis couldn't confirm as the person's.
     #[test]
-    fn a_sleeping_cluster_runner_is_said_asleep_on_sign_ins_and_woken_from_there() {
-        use crate::poolsetup::{ActionId, StepId};
+    fn a_sleeping_cluster_runner_is_read_as_asleep_and_woken_from_pool_setup() {
+        use crate::poolsetup::{Runner, SignIns};
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
         added(config.path(), &cluster);
         runners::set_cluster_owned(config.path(), "team", true).unwrap();
-        crate::poolsetup::choose_cluster(config.path(), "team").unwrap();
         let since = "2026-12-30T10:00:00Z";
         cluster.write(
             "claim.json",
@@ -2899,10 +2898,11 @@ mod cluster {
             engine: Err("this test asks no Docker".into()),
             kubectl: Ok(&kubectl),
         };
-        let setup = crate::poolsetup::read(&here, Some("team")).unwrap();
-        let step = setup.step(StepId::Signins).unwrap();
-        assert!(step.findings[0].contains("is asleep"), "{step:?}");
-        assert_eq!(step.next.as_ref().unwrap().id, ActionId::WakeRunner);
+        let kept = crate::poolsetup::cluster::pool_kept(&here, "team")
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.runner, Runner::Asleep, "{kept:?}");
+        assert_eq!(kept.sign_ins, SignIns::NotAsked, "{kept:?}");
         assert!(!cluster.calls().contains("patch"), "a look wakes nothing");
 
         wake_cluster_runner(config.path(), &kubectl, "team").unwrap();
