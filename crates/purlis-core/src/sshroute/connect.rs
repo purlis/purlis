@@ -546,9 +546,9 @@ pub(crate) fn greets_as_ssh_within(resolved: &Resolved, within: Duration) -> boo
     })
 }
 
-/// **The key the person's own `known_hosts` holds for the machine**, where it holds one: what
-/// Connect shows as the one to confirm (ADR 0123 §3). Read by `ssh-keygen -F`, which reads
-/// hashed names too.
+/// **The key of `met`'s type the person's own `known_hosts` holds for the machine**, where it holds
+/// one: what Connect shows as the one to confirm (ADR 0123 §3). Read by `ssh-keygen -F`, which
+/// reads hashed names too.
 #[must_use]
 pub fn known_to_the_person(
     resolved: &Resolved,
@@ -587,14 +587,22 @@ pub fn known_to_the_person(
     known_in(&found, met)
 }
 
-/// **The key to hold `met` against**, among those `ssh-keygen -F` printed.
+/// **The key to hold `met` against**, among those `ssh-keygen -F` printed: `met` itself where it
+/// is there, else the first of its own type. A machine has a key of each type, so one of another
+/// type says nothing of the one met.
 #[must_use]
 pub fn known_in(printed: &str, met: &HostKey) -> Option<HostKey> {
-    let _ = met;
-    printed
+    let known: Vec<HostKey> = printed
         .lines()
         .filter(|line| !line.starts_with('#'))
-        .find_map(|line| HostKey::parse(line.split_once(' ')?.1).ok())
+        .filter_map(|line| HostKey::parse(line.split_once(' ')?.1).ok())
+        .filter(|key| key.algorithm() == met.algorithm())
+        .collect();
+    known
+        .iter()
+        .find(|key| *key == met)
+        .or(known.first())
+        .cloned()
 }
 
 /// **The sign-in and the engine's socket**, against `key`: the route with the socket found
