@@ -3947,25 +3947,35 @@ mod cluster {
     }
 
     #[test]
-    fn a_removal_waits_for_an_add_of_the_pool_still_under_way() {
+    fn a_removal_says_at_once_that_an_add_of_the_pool_is_under_way() {
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
         added(config.path(), &cluster);
-        // An add of it under way holds this until it ends.
+        // An add of it under way holds this until it ends, up to an hour on.
         let under_way = adding(config.path(), "team");
         let (done, finished) = std::sync::mpsc::channel();
         let (root, kubectl) = (config.path().to_path_buf(), cluster.kubectl());
-        let removing = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let left = remove_cluster(&root, Some(&kubectl), "team", Some(OURS), None);
-            done.send(()).unwrap();
-            left
+            done.send(left).unwrap();
         });
-        assert!(
-            finished.recv_timeout(Duration::from_millis(300)).is_err(),
-            "the removal did not wait for the add"
-        );
+        let said = finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the removal waited for the add")
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("still being added"), "{said}");
+        assert!(!deleted(&cluster), "{}", cluster.calls());
+        assert_eq!(runners::pool_names(config.path()).unwrap().len(), 1);
+
         drop(under_way);
-        finished.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert_eq!(removing.join().unwrap().unwrap(), None);
+        let left = remove_cluster(
+            config.path(),
+            Some(&cluster.kubectl()),
+            "team",
+            Some(OURS),
+            None,
+        );
+        assert_eq!(left.unwrap(), None);
         assert!(runners::pool_names(config.path()).unwrap().is_empty());
     }
 

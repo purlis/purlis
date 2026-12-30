@@ -3347,11 +3347,14 @@ pub fn fresh_runner_lost(
     }))
 }
 
-/// **The lock an add of the cluster pool `name` holds from start to end** (#3292): a removal of
-/// that pool takes it first, so it waits for the add to finish rather than meet a pool half
-/// made.
+/// **The lock an add of the cluster pool `name` holds from start to end** (#3292), and a removal
+/// of it, so neither meets a pool half made.
 fn adding(config_root: &Path, name: &str) -> crate::machine::Lock {
-    crate::machine::Lock::named(config_root, &format!("cluster-add-{name}.lock"))
+    crate::machine::Lock::named(config_root, &adding_lock(name))
+}
+
+fn adding_lock(name: &str) -> String {
+    format!("cluster-add-{name}.lock")
 }
 
 /// How long adding a cluster pool waits for the cluster operator to vouch for its runner, not
@@ -4332,9 +4335,9 @@ pub type UnpairCluster<'a> =
 
 /// **Removes the cluster pool `name`** (#3292), on the desktop whose device id is `device`:
 ///
-/// 1. once an add of it still under way has finished, this desktop out of its runner's peers
-///    with `unpair`, where given, before the store is locked, since a link's own check may keep
-///    the pool's pin;
+/// 1. refused at once while an add of it is still under way, which may wait an hour for its
+///    runner; then this desktop out of its runner's peers with `unpair`, where given, before the
+///    store is locked, since a link's own check may keep the pool's pin;
 /// 2. its claim deleted through `kubectl` (none where this machine has none), and with it its
 ///    runner, only where the claim is the one this desktop keeps (its uid) or, where no runner
 ///    was kept, one marked as this desktop's and asked for by who this kubeconfig is;
@@ -4350,9 +4353,18 @@ pub fn remove_cluster(
     device: Option<&str>,
     unpair: Option<&UnpairCluster<'_>>,
 ) -> Result<Option<String>, Refused> {
-    // An add of it still under way finishes first.
     runners::usable_pool_name(name).map_err(Refused::Other)?;
-    let _adding = adding(config_root, name);
+    let _adding = crate::machine::Lock::named_within(
+        config_root,
+        &adding_lock(name),
+        std::time::Duration::ZERO,
+    )
+    .ok_or_else(|| {
+        Refused::Other(format!(
+            "pool {name} is still being added or removed on this machine, so nothing was \
+             changed; try again once that has finished"
+        ))
+    })?;
     let pool = runners::cluster_pools(config_root)?
         .into_iter()
         .find(|pool| pool.name() == name)
