@@ -31,6 +31,9 @@ known to the home alone (#10619, under #10606).*
   that is given their words then, though the words were judged before. While the window has no link to the
   home, no phone reads them, as it reads no chat of the project. One that has no id is marked for good at
   once.
+- **What a project that is closed leaves: no chat in doubt.** Before it can be opened again, each chat of such
+  a list, each still to be heard of, and each given words of one of them is marked for good, whatever home
+  the project is at next.
 - **A chat that also read what no window is given** is named as such to every window, whatever list it is
   in, and each marks it for good as it hears so.
 - **The same home over another link** offers each list again, so a link that ends before the home heard that

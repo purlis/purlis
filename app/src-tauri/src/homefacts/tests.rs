@@ -1206,6 +1206,184 @@ fn words_judged_under_one_home_and_given_under_the_next_mark_their_reader_for_go
     chats.end_all();
 }
 
+/// #10619: a project is closed and opened again in one run of the app, at the same home or at another.
+#[cfg(unix)]
+#[test]
+fn a_chat_whose_list_was_taken_is_marked_for_good_as_its_project_is_closed_and_so_is_each_reader() {
+    use purlis_core::handback::Whose;
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    for (round, is_another) in [false, true].into_iter().enumerate() {
+        let (_dir, planes, held, session) = a_held_chat();
+        let id = held.chats().id_of(session).expect("it has an id");
+        let [before, waits, late, after] = [1, 2, 3, 4].map(|at| {
+            (
+                session + at,
+                format!("01J9CHAT000000000000000{round}{at:02}"),
+            )
+        });
+        let (_project, home) = a_real_home();
+        let told = a_followed_home(&held);
+        let mut unknown = Unknown::default();
+        is_linked(&told, &home, 1);
+        tells_all(&told, &held, &mut unknown);
+        its_link_ends(&told, &home, 1);
+        home.no_window_took_the_value(session, "read-before-its-project-is-closed-Rr9");
+        is_linked(&told, &home, 2);
+        tells_all(&told, &held, &mut unknown);
+        let words = |to: &(u32, String)| held.chats().words_of(session, to.0, Some(&to.1));
+        held.chats().is_handed_words(&words(&before));
+        let given_late = words(&late);
+        its_link_ends(&told, &home, 2);
+        held.chats().is_handed_words(&words(&waits));
+        let marked = || [&id, &before.1, &waits.1].map(|one| seen::is_marked(one));
+        assert_eq!(marked(), [false; 3], "another home: {is_another}");
+
+        let root = held.root().to_path_buf();
+        planes.close(&PlaneId::for_tests(&root)).expect("it closes");
+
+        assert_eq!(marked(), [true; 3], "another home: {is_another}");
+        held.chats().is_handed_words(&given_late);
+        assert!(seen::is_marked(&late.1));
+        let held = planes.held(&planes.open(&root)).expect("held");
+        let next = is_another.then(a_real_home);
+        let home = next.as_ref().map_or(&home, |(_, next)| next);
+        let told = a_followed_home(&held);
+        is_linked(&told, home, 3);
+        tells_all(&told, &held, &mut Unknown::default());
+        let of = Whose::Chat(id.clone());
+        held.chats()
+            .is_handed_a_kept_report(&of, after.0, Some(&after.1));
+        assert!(seen::is_marked(&after.1), "another home: {is_another}");
+        held.chats().end_all();
+    }
+}
+
+/// #10619: so is one its host named and that no home was heard of, whose project is closed first.
+#[cfg(unix)]
+#[test]
+fn a_chat_still_to_be_heard_of_as_its_project_is_closed_is_marked_for_good() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let id = chats.id_of(session).expect("it has an id");
+    chats.home_is_heard(BTreeSet::new());
+    chats.is_named_by_its_host(session);
+    assert!(!seen::is_marked(&id));
+
+    chats.leaves_none_in_doubt();
+
+    assert!(seen::is_marked(&id));
+    // And one that is named only then.
+    let later = (session + 1, Some("01J9CHAT000000000000000005".to_owned()));
+    chats.home_is_heard(BTreeSet::from([later.clone()]));
+    assert!(seen::is_marked(&later.1.expect("it has one")));
+    chats.end_all();
+}
+
+/// #10619: two windows of one home. The other took the first value and is gone with that home, and this one's
+/// next home names the chat for a second.
+#[cfg(unix)]
+#[test]
+fn a_chat_named_again_before_the_next_home_is_heard_is_still_one_the_last_home_had_named() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let (_project, home) = a_real_home();
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    tells_all(&told, &held, &mut unknown);
+    held.chats().is_named_by_its_host(session);
+    its_link_ends(&told, &home, 1);
+    drop(home);
+    // The next begins at another time.
+    std::thread::sleep(Duration::from_millis(5));
+
+    let (_project, next) = a_real_home();
+    is_linked(&told, &next, 2);
+    // Its host says so before the home there has answered anything.
+    held.chats().is_named_by_its_host(session);
+    tells_all(&told, &held, &mut unknown);
+
+    assert!(seen::is_marked(&id));
+    assert!(held.chats().may_repeat_one_not_masked(session));
+    held.chats().end_all();
+}
+
+/// #10619: a chat is given words as those they are of are being marked.
+#[cfg(unix)]
+#[test]
+fn a_chat_given_words_as_another_home_comes_is_marked_for_good_with_the_rest() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, _planes, held, session) = a_held_chat();
+    let chats = held.chats();
+    let id = chats.id_of(session).expect("it has an id");
+    let reader = "01J9CHAT000000000000000006";
+    chats.home_is_heard(BTreeSet::new());
+    chats.mark_from_the_next_start(&[(session, Some(id.clone()))]);
+    chats.as_they_are_marked(move |chats| {
+        assert!(!seen::is_marked(&id));
+        chats.hands_words_to(session, session + 1, Some(reader));
+        assert!(!seen::is_marked(reader));
+    });
+
+    assert!(chats.marks_those_of_the_next_start());
+
+    assert!(seen::is_marked(reader));
+    assert_eq!(chats.marked_next(), 0);
+    chats.end_all();
+}
+
+/// #10619: the list is in memory by then, and nothing of its chats is on the disk.
+#[cfg(unix)]
+#[test]
+fn an_app_that_stops_between_taking_a_list_and_marking_its_chats_is_named_them_again() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(dir.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let is_kept = || held.chats().may_repeat_one_not_masked(session);
+    let its = (session, id.clone());
+    let (_project, home) = a_real_home();
+    let stopped = 7;
+    another_window_comes(&home, stopped, &its);
+    home.no_window_took_the_value(session, "read-and-taken-as-the-app-stops-Rs1");
+    let holds = another_window_tells(&home, stopped, &its, Telling::default());
+    let offer = holds.offer.expect("there is one");
+    let asks_for = |list: &str, at: usize| {
+        let part = home.gives_masks(stopped, list, at)?;
+        serde_json::from_str(&part).map_err(|why| why.to_string())
+    };
+    let took = alone::takes(&offer, &asks_for, &alone::here).expect("it has all of it");
+    assert!(!took.refused);
+    stops_and_starts();
+    home.let_go_by(stopped);
+    assert!(!seen::is_marked(&id));
+
+    let told = a_followed_home(&held);
+    let mut unknown = Unknown::default();
+    is_linked(&told, &home, 1);
+    assert!(is_kept(), "its home was not heard");
+    tells_all(&told, &held, &mut unknown);
+
+    assert!(!is_kept(), "it took the list itself");
+    stops_and_starts();
+    assert!(seen::is_marked(&id));
+    held.chats().end_all();
+}
+
 /// #10619: a chat is given its id at any moment, also as the words it was given are judged.
 #[cfg(unix)]
 #[test]

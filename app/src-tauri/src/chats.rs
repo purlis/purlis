@@ -528,6 +528,8 @@ struct MarkedNext {
     ids: std::collections::BTreeMap<u32, String>,
     /// How often another home has come, or none was left: what was judged before says nothing of now.
     homes: u64,
+    /// The project is let go of ([`Chats::leaves_none_in_doubt`]): none is put here from then on.
+    is_over: bool,
 }
 
 impl MarkedNext {
@@ -582,6 +584,8 @@ struct ToHear {
     given: Vec<Words>,
     /// How many are readied for each chat, by its id ([`Chats::readies`]).
     readied: std::collections::BTreeMap<String, usize>,
+    /// The project is let go of ([`Chats::leaves_none_in_doubt`]): no home is heard here any more.
+    is_over: bool,
 }
 
 /// What became of a chat its host named.
@@ -1242,6 +1246,10 @@ pub struct Chats {
     not_masked: Mutex<std::collections::BTreeSet<u32>>,
     /// The chats to be marked from the next start on ([`Self::mark_from_the_next_start`]).
     marked_next: Mutex<MarkedNext>,
+    /// Done once as those are being marked for good, for a test.
+    #[cfg(test)]
+    #[allow(clippy::type_complexity)]
+    as_they_are_marked: Mutex<Option<Box<dyn FnOnce(&Chats) + Send>>>,
     to_hear: Mutex<ToHear>,
     /// Held as [`ToHear::given`] is judged, so only one takes any off it.
     judging: Mutex<()>,
@@ -2327,6 +2335,8 @@ impl Chats {
             origins: Mutex::default(),
             not_masked: Mutex::default(),
             marked_next: Mutex::default(),
+            #[cfg(test)]
+            as_they_are_marked: Mutex::default(),
             to_hear: Mutex::default(),
             judging: Mutex::default(),
             what_is_read: std::sync::OnceLock::new(),
@@ -4370,7 +4380,7 @@ impl Chats {
         for (session, id) in every {
             let words = self.words_for(*session, id.as_deref(), true);
             let mut next = lock(&self.marked_next);
-            if words.id.is_some() || next.ids.contains_key(session) {
+            if !next.is_over && (words.id.is_some() || next.ids.contains_key(session)) {
                 next.adds(words.number, words.id.as_deref());
             } else {
                 drop(next);
@@ -4394,6 +4404,10 @@ impl Chats {
                 break;
             }
             any = true;
+            #[cfg(test)]
+            if let Some(meanwhile) = lock(&self.as_they_are_marked).take() {
+                meanwhile(self);
+            }
             for (number, id) in &every {
                 self.is_handed_unwritten(&Words {
                     number: *number,
@@ -4412,6 +4426,37 @@ impl Chats {
         any
     }
 
+    /// **The project is let go of**: what is known here of its chats goes with it, and it may be opened again
+    /// in this run. So each chat that waits to be heard of, each given words of one that does, and each marked
+    /// from the next start on is marked for good, and so is any there comes to be after. The disk says so as
+    /// this returns.
+    pub(crate) fn leaves_none_in_doubt(&self) {
+        let (named, given) = {
+            let mut to_hear = lock(&self.to_hear);
+            to_hear.is_over = true;
+            (to_hear.of_them(), to_hear.given.clone())
+        };
+        lock(&self.marked_next).is_over = true;
+        for (session, id) in &named {
+            self.is_handed_unwritten(&self.words_for(*session, id.as_deref(), true));
+        }
+        for words in &given {
+            self.is_handed_unwritten(&Words {
+                number: words.number,
+                id: words.id.clone(),
+                ..Words::default()
+            });
+        }
+        self.marks_those_of_the_next_start();
+        purlis_core::secrets::seen::marks_are_written();
+    }
+
+    /// Does `meanwhile` once as the chats marked from the next start on are being marked for good.
+    #[cfg(test)]
+    pub(crate) fn as_they_are_marked(&self, meanwhile: impl FnOnce(&Self) + Send + 'static) {
+        *lock(&self.as_they_are_marked) = Some(Box::new(meanwhile));
+    }
+
     /// How many chats are marked from the next start on.
     pub(crate) fn marked_next(&self) -> usize {
         lock(&self.marked_next).chats.len()
@@ -4423,7 +4468,7 @@ impl Chats {
     fn is_marked_next_unwritten(&self, words: &Words, under: u64) {
         {
             let mut next = lock(&self.marked_next);
-            if next.homes == under {
+            if next.homes == under && !next.is_over {
                 next.adds(words.number, words.id.as_deref());
                 return;
             }
@@ -4501,6 +4546,10 @@ impl Chats {
 
     /// Judges what was given until the home was heard, but where it is waited for again by now.
     pub(crate) fn follows_what_was_heard(&self, moved: bool) {
+        if lock(&self.to_hear).is_over {
+            // It came as the project was let go of.
+            self.leaves_none_in_doubt();
+        }
         self.judges_what_was_given();
         if moved {
             self.what_is_read_moved();
@@ -4526,8 +4575,20 @@ impl Chats {
     /// asked since, that is so of it.
     pub(crate) fn is_named_by_its_host(&self, session: u32) {
         let one = (session, self.id_of(session));
-        let named = Named::default();
-        let is_new = lock(&self.to_hear).named.insert(one, named).is_none();
+        let (is_new, is_over) = {
+            let mut to_hear = lock(&self.to_hear);
+            let before = to_hear.named.get(&one).copied();
+            // What it was named for over a link that has ended is still to be heard of.
+            let named = Named {
+                is_from_before: before.is_some_and(|before| before.is_from_before),
+                ..Named::default()
+            };
+            to_hear.named.insert(one, named);
+            (before.is_none(), to_hear.is_over)
+        };
+        if is_over {
+            self.leaves_none_in_doubt();
+        }
         if is_new {
             self.what_is_read_moved();
         }
@@ -4635,21 +4696,9 @@ impl Chats {
             }
             (to_hear.of_them(), to_hear.given.clone())
         };
-        // Each one marked may make the next.
-        let mut left: Vec<usize> = (0..given.len()).collect();
         let from = |at: &usize| given[*at].from.as_ref().unwrap_or(&Of::NotKnown);
-        loop {
-            let (marked, rest): (Vec<usize>, Vec<usize>) =
-                left.iter().partition(|at| self.is_of_one_marked(from(at)));
-            left = rest;
-            if marked.is_empty() {
-                break;
-            }
-            for at in marked {
-                self.marks_the_reader_of(&given[at]);
-            }
-        }
-        // So may each one marked from the next start on.
+        // In the order a chat goes through them, as [`Self::words_said`] asks: after those to be heard of,
+        // those marked from the next start on. Each one may make the next.
         let mut others: Vec<usize> = (0..given.len()).collect();
         loop {
             let before = others.len();
@@ -4662,6 +4711,19 @@ impl Chats {
             });
             if others.len() == before {
                 break;
+            }
+        }
+        // So may each one marked.
+        let mut left: Vec<usize> = (0..given.len()).collect();
+        loop {
+            let (marked, rest): (Vec<usize>, Vec<usize>) =
+                left.iter().partition(|at| self.is_of_one_marked(from(at)));
+            left = rest;
+            if marked.is_empty() {
+                break;
+            }
+            for at in marked {
+                self.marks_the_reader_of(&given[at]);
             }
         }
         // As may each one kept.
@@ -4909,16 +4971,22 @@ impl Chats {
         use purlis_core::secrets::seen;
         if words.from.is_some() {
             // Judged as the home is next heard, though it was meanwhile: more locks are taken for that.
-            {
+            // Where none is heard any more, they may hold one.
+            let waits = {
                 let mut to_hear = lock(&self.to_hear);
-                if let Some(id) = &words.id {
-                    // An app that stops first starts with it marked.
-                    seen::waits_unwritten(id);
+                if !to_hear.is_over {
+                    if let Some(id) = &words.id {
+                        // An app that stops first starts with it marked.
+                        seen::waits_unwritten(id);
+                    }
+                    to_hear.waits_for(words);
                 }
-                to_hear.waits_for(words);
+                !to_hear.is_over
+            };
+            if waits {
+                self.what_is_read_moved();
+                return;
             }
-            self.what_is_read_moved();
-            return;
         }
         if let Some(under) = words.is_for_the_next_start {
             self.is_marked_next_unwritten(words, under);

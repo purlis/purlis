@@ -3695,6 +3695,9 @@ impl Held {
                 .start_keeping_finished_screens()
                 .wait_until(crate::chatcard::screens_by_from_now());
         }
+        // Before it can be opened again, and with no lock held that another project waits on. While its
+        // chats are there still, as they are known by their numbers until they end.
+        self.chats.leaves_none_in_doubt();
         self.chats.end_all();
         self.hooks.stop();
         drop(
