@@ -26,7 +26,6 @@ use purlis_session_protocol::session::Whose as Typist;
 
 use super::*;
 use crate::dispatchlimits::Reached;
-use crate::harness::Harness;
 use crate::stops::carries::{self, Carries, Clock};
 use crate::stops::keyed::Unkeyed;
 use crate::stops::presses::{Open, Press, Presses, Taken, Whose};
@@ -740,24 +739,5 @@ impl Carries for Home {
 
 /// Whether the home can carry `press` of chat `one` to its end.
 fn can_finish(one: &ChatFacts, press: &Press) -> bool {
-    // The word of a handed-off chat goes on no record of a task, which is all the home writes.
-    let handed_off = one
-        .from
-        .as_ref()
-        .is_some_and(|from| from.mode == Mode::Handoff);
-    let waits = one
-        .from
-        .as_ref()
-        .is_some_and(|from| from.report.request().is_some());
-    !waits
-        && !handed_off
-        && !one.hibernated
-        && harness_of(one).is_some()
-        && !matches!(press.whose, Whose::Asker { .. })
-}
-
-fn harness_of(one: &ChatFacts) -> Option<Harness> {
-    one.harness
-        .as_deref()
-        .and_then(Harness::of_registry_or_kind)
+    home_can_stop(one) && !matches!(press.whose, Whose::Asker { .. })
 }

@@ -54,6 +54,24 @@ pub use home::{Decides, Home, HomeHolds, StopUnderWay, StopsHere, Telling};
 use settles::ToldSettled;
 pub use settles::{Settled, WroteRecord};
 
+/// **Whether a chat's home can carry a stop of it to its end** (#2226), by what its window tells of it:
+/// the home judges each press by it, and a window which presses it leaves to the home. Not a
+/// handed-off chat, whose word goes on no record of a task, which is all the home writes; nor one that
+/// waits on its request, is hibernated, or is of a harness its window does not name.
+pub fn home_can_stop(one: &ChatFacts) -> bool {
+    let from = one.from.as_ref();
+    let handed_off = from.is_some_and(|from| from.mode == Mode::Handoff);
+    let waits = from.is_some_and(|from| from.report.request().is_some());
+    !waits && !handed_off && !one.hibernated && harness_of(one).is_some()
+}
+
+/// The harness chat `one` runs, as its window named it.
+fn harness_of(one: &ChatFacts) -> Option<crate::harness::Harness> {
+    one.harness
+        .as_deref()
+        .and_then(crate::harness::Harness::of_registry_or_kind)
+}
+
 /// **One open chat, as the window holds it**: what a question is answered from that no board and
 /// no file says. Names, places and times, never a word a chat wrote or its arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
