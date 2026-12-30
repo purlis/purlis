@@ -149,15 +149,20 @@ fn machine_sockets(home: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// **Whether nothing can answer at `socket`**: a link to nowhere, or one no engine listens on any
-/// more. Any other refusal (this user may not use it) is the engine's to say.
+/// **Whether no engine listens at `socket` any more.** Any other refusal (this user may not use
+/// it) is the engine's to say. It never waits: the connection is asked for without blocking, and
+/// an engine too busy to take it yet is still one that listens.
 fn dead(socket: &Path) -> bool {
-    std::os::unix::net::UnixStream::connect(socket).is_err_and(|why| {
-        matches!(
-            why.kind(),
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-        )
-    })
+    use rustix::io::Errno;
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
+    let asked = || -> rustix::io::Result<()> {
+        let at = SocketAddrUnix::new(socket)?;
+        let asks = rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&asks, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::io::ioctl_fionbio(&asks, true)?;
+        rustix::net::connect(&asks, &at)
+    };
+    matches!(asked(), Err(Errno::NOENT | Errno::CONNREFUSED))
 }
 
 /// **Where in the home an engine's socket is held from every chat's writes** (D-2752-7): the
@@ -194,8 +199,9 @@ pub struct Places<'a> {
 /// it is there; else the first installer's socket in the home that is there and in the
 /// installer's own folder ([`super::its_own_in`]), then a Colima or Lima machine's
 /// ([`machine_sockets`]). Of several, the first an engine listens on: one that ended leaves its
-/// socket, or the system's link to it, behind. `None` too where none is, and `docker` then
-/// says it reaches no engine. A `docker context` is never followed.
+/// socket, or the system's link to it, behind. Each is held to [`trusted`] before it is asked, so
+/// purlis connects to none it wouldn't use. `None` too where none is, and `docker` then says it
+/// reaches no engine. A `docker context` is never followed.
 ///
 /// **The socket is used only where no chat can put another in its place** ([`trusted`]): as it
 /// resolves, in a folder only root writes, or in one every chat's sandbox holds. One elsewhere,
@@ -219,11 +225,23 @@ pub fn engine(window: Option<&str>, places: &Places<'_>) -> Result<Option<String
         .chain(homes)
         .filter(|socket| std::fs::symlink_metadata(socket).is_ok())
         .collect();
-    let socket = match there.as_slice() {
-        [] => return Ok(None),
-        [only] => only,
-        [first, ..] => there.iter().find(|socket| !dead(socket)).unwrap_or(first),
+    let [first, others @ ..] = there.as_slice() else {
+        return Ok(None);
     };
+    let mut socket = first;
+    if !others.is_empty() {
+        for at in &there {
+            // A link to nowhere: there is nothing to hold to anything, or to ask.
+            if at.try_exists().is_ok_and(|there| !there) {
+                continue;
+            }
+            trusted(at, places)?;
+            if !dead(at) {
+                socket = at;
+                break;
+            }
+        }
+    }
     trusted(socket, places)?;
     Ok(Some(format!("unix://{}", socket.display())))
 }

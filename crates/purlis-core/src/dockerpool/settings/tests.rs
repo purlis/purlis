@@ -216,6 +216,79 @@ fn a_dead_socket_gives_way_to_a_live_one_in_the_home() {
     );
 }
 
+/// **A socket purlis wouldn't use is never connected to**: it is refused by where it is, with
+/// nothing asked of what listens there.
+#[test]
+fn a_socket_that_is_not_trusted_is_refused_and_never_connected_to() {
+    let (home_dir, system_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = home_dir.path().canonicalize().unwrap();
+    let planted = home.join("projects/docker.sock");
+    std::fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    let listens = std::os::unix::net::UnixListener::bind(&planted).unwrap();
+    listens.set_nonblocking(true).unwrap();
+    let system = system_dir.path().join("docker.sock");
+    std::os::unix::fs::symlink(&planted, &system).unwrap();
+    // Another is there too, so which one listens is asked.
+    socket_at(&home.join(".docker/run/docker.sock"));
+    let places = Places {
+        home: Some(&home),
+        tmp: None,
+        runtime: None,
+        system: &system,
+    };
+    assert!(engine(None, &places).is_err());
+    assert_eq!(
+        listens.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "it was connected to"
+    );
+}
+
+/// **An engine too busy to take a connection is not waited for**: it listens, so it is the one
+/// named, and looking for it holds nothing up.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_engine_whose_queue_is_full_is_named_without_a_wait() {
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketType};
+    let home_dir = tempfile::tempdir().unwrap();
+    let home = home_dir.path().canonicalize().unwrap();
+    let busy = home.join(".docker/run/docker.sock");
+    std::fs::create_dir_all(busy.parent().unwrap()).unwrap();
+    let at = SocketAddrUnix::new(&busy).unwrap();
+    let new = || rustix::net::socket(AddressFamily::UNIX, SocketType::STREAM, None).unwrap();
+    let listens = new();
+    rustix::net::bind(&listens, &at).unwrap();
+    rustix::net::listen(&listens, 0).unwrap();
+    // Callers it never takes, until its queue holds no more.
+    let mut waiting = Vec::new();
+    loop {
+        let asks = new();
+        rustix::io::ioctl_fionbio(&asks, true).unwrap();
+        if rustix::net::connect(&asks, &at).is_err() {
+            break;
+        }
+        waiting.push(asks);
+        assert!(waiting.len() < 64, "its queue never fills");
+    }
+    socket_at(&home.join(".colima/default/docker.sock"));
+    let (says, said) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let none = home.join("none.sock");
+        let places = Places {
+            home: Some(&home),
+            tmp: None,
+            runtime: None,
+            system: &none,
+        };
+        let _ = says.send(engine(None, &places));
+    });
+    assert_eq!(
+        said.recv_timeout(std::time::Duration::from_secs(20))
+            .expect("it was waited for"),
+        Ok(Some(format!("unix://{}", busy.display())))
+    );
+}
+
 /// **A pool's engine is this machine's only on a local socket** (#2050): a browser login is
 /// filled only on such a pool's runner, so a network engine (`tcp://`, `ssh://`) is refused in
 /// words, as is no engine.
