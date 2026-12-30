@@ -47,7 +47,7 @@ const began = Date.now();
 let last = null, tries = 0, was = "", shot = 0;
 while ((await left()) > 0 && Date.now() - began < 540_000) {
   let to = await target(last);
-  if (!to) { await wait(200); continue; }
+  if (!to) { if (process.argv.includes("trace")) console.log("none", JSON.stringify(await run(() => [notices.q().asks.map((one) => [one.id, one.kind, one.project, one.chat]), notices.q().scope, document.querySelector("[data-view=asks]")?.textContent.slice(0, 300)]))); await wait(2000); continue; }
   if (process.argv.includes("trace")) console.log(Math.round((Date.now() - began) / 1000), to.id, to.row ? "row" : to.yes?.says, to.yes?.off ? "off" : "", to.work ? "works" : "", tries);
   if (to.id !== was) { was = to.id; tries = 0; }
   if (to.row) {
@@ -71,6 +71,8 @@ while ((await left()) > 0 && Date.now() - began < 540_000) {
   const way = to.yes && !to.yes.off && tries < 6 ? to.yes : to.yes?.off && tries < 6 ? null : to.no;
   tries += 1;
   if (!way) { await wait(500); continue; }
+  // A button that is not whole in the list is brought there first: a press beside the list would choose another scope.
+  if (!keys && !to.view && (way.y < to.from + 8 || way.y > to.to - 8)) { if (process.argv.includes("trace")) console.log("outside", way.says, Math.round(way.y), Math.round(to.from), Math.round(to.to)); tries -= 1; await page.mouse.move(to.mid[0], (to.from + to.to) / 2); await page.mouse.wheel(0, way.y - (to.from + to.to) / 2); await wait(400); continue; }
   if (way === to.no) count.no += 1;
   await quiet();
   const n = await left();
