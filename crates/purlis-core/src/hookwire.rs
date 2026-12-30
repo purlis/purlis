@@ -324,6 +324,12 @@ impl Report {
                         .unwrap_or_default(),
                     _ => crate::skillspan::PromptMarks::default(),
                 },
+                // Whether the line the host typed is all the prompt held (#10601).
+                whole_prompt: (event == Event::UserPromptSubmit)
+                    .then(|| field("prompt"))
+                    .flatten()
+                    .and_then(|prompt| crate::promptline::WholePrompt::reported(&prompt, env))
+                    .map(Box::new),
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
@@ -348,13 +354,23 @@ impl Report {
     }
 
     /// The report as it may be kept on disk: the same report without its prompt's marks, which
-    /// are digests of what the person typed and matter only to a host that hears it live, and
+    /// are digests of what the person typed and matter only to a host that hears it live, without
+    /// the digest of the whole prompt (#10601), which is another, and
     /// without the folder the chat works in (#6367), which matters only live too.
     pub(crate) fn at_rest(&self) -> Report {
-        let mut kept = self.clone();
+        let mut kept = self.without_its_digest();
         kept.detail.prompt_marks = crate::skillspan::PromptMarks::default();
         // Where the chat is now matters only live, and a folder's name is the person's.
         kept.detail.folder = None;
+        kept
+    }
+
+    /// The report without the digest of the whole prompt (#10601): what a board is told and what
+    /// waits for a window's reply. Only the host that follows the keys reads the digest, off the
+    /// line it hears.
+    pub(crate) fn without_its_digest(&self) -> Report {
+        let mut kept = self.clone();
+        kept.detail.whole_prompt = None;
         kept
     }
 }

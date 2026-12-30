@@ -2792,7 +2792,6 @@ export const commands = {
 	 *  On a blocking thread: it asks the forge.
 	 */
 	changeLandQuestion: (plane: PlaneId, workspace: string, change: string, repo: string) => typedError<LandQuestion, string>(__TAURI_INVOKE("change_land_question", { plane, workspace, change, repo })),
-	changeLand: __WINDOW_ONLY_RESULT,
 	repoFolderPush: __WINDOW_ONLY_RESULT,
 	repoClonePull: __WINDOW_ONLY_RESULT,
 	repoFolderWireAgain: __WINDOW_ONLY_RESULT,

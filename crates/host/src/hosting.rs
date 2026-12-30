@@ -3680,6 +3680,9 @@ impl Hosting {
                 name: made.name.clone(),
                 email: made.email.clone(),
             });
+        if let Some(channel) = &channel {
+            channel.starts_with(number, &spec.env);
+        }
         // Starting a program opens a terminal and forks: off the runtime.
         let hosting = self.clone();
         seen.runs(&sandbox);

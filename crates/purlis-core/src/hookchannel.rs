@@ -1225,12 +1225,18 @@ impl HookChannels {
         let holds = holds::HomeAsks::new(path, log.clone(), board.clone(), Arc::clone(&decider));
         relaying.holding_with(crate::hookwire::relay::Holds {
             hold: {
-                let holds = Arc::clone(&holds);
-                Box::new(move |asked| holds.hold(asked))
+                let (holds, prompts) = (Arc::clone(&holds), Arc::clone(&prompts));
+                Box::new(move |asked| {
+                    prompts.asks(asked.chat);
+                    holds.hold(asked)
+                })
             },
             a_window_took: {
-                let holds = Arc::clone(&holds);
-                Box::new(move |asked| holds.a_window_took(asked))
+                let (holds, prompts) = (Arc::clone(&holds), Arc::clone(&prompts));
+                Box::new(move |asked| {
+                    prompts.asks(asked.chat);
+                    holds.a_window_took(asked);
+                })
             },
         });
         // What an ask shows is read again as a line that may hand a value goes (#10619).
@@ -1570,6 +1576,19 @@ impl purlis_host::Channel for HookChannel {
         shares_memory(self.sharing.as_ref(), number, pid);
         its_program_is(&self.tokens, &self.board, number, pid);
         self.prompts.starts_empty(number);
+    }
+
+    fn starts_with(&self, number: u32, env: &[(std::ffi::OsString, std::ffi::OsString)]) {
+        // A chat on purlis's own wrap carries its environment for its program.
+        let carried = purlis_linux_sandbox::carried::read(env.iter().cloned()).ok();
+        let env = carried.as_deref().unwrap_or(env);
+        // The last setting of a name wins, as it does for the program started with them.
+        self.prompts.starts_with(number, &|want| {
+            env.iter()
+                .rev()
+                .find(|(name, _)| name == want)
+                .and_then(|(_, value)| value.to_str().map(str::to_owned))
+        });
     }
 
     fn typed(&self, number: u32, whose: Option<session::Whose>, bytes: &[u8]) {
