@@ -1725,6 +1725,12 @@ impl purlis_host::Channel for HookChannel {
         let _ = self.decider.set(decider);
     }
 
+    fn home_notes(&self, link: u64, facts: &serde_json::Value) {
+        if let Some(decider) = self.decider.get() {
+            decider.notes_presses(link, facts);
+        }
+    }
+
     fn home_told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         self.holds
             .telling(|decider| decider.told(link, facts))

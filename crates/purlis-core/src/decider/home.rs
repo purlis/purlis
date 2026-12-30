@@ -330,6 +330,10 @@ impl Home {
         if let Some(meanwhile) = lock(&self.stops.meanwhile).take() {
             meanwhile();
         }
+        #[cfg(unix)]
+        let stays = self.stops.keeps_the_facts_of();
+        #[cfg(not(unix))]
+        let stays = BTreeSet::<u32>::new();
         let mut holds = lock(&self.holds);
         // Another window may have taken the project meanwhile.
         holds.takes_from(link, &telling)?;
@@ -385,7 +389,13 @@ impl Home {
             let kept = holds.chats.keys();
             let gone: Vec<u32> = kept.filter(|chat| !told.contains(chat)).copied().collect();
             for chat in gone {
-                holds.forget(chat);
+                // A window tells its chats before it has put each back. A stop goes on by what was
+                // told of its chat, and of the one that asked: nothing else is answered from it.
+                if stays.contains(&chat) {
+                    holds.aside.insert(chat);
+                } else {
+                    holds.forget(chat);
+                }
             }
         }
         for chat in telling.gone {
@@ -846,17 +856,36 @@ impl purlis_host::Decider for Home {
 
     fn told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         // A fixed message: serde's own text can quote what the window sent.
+        let noted = self.stops.noted_on(link);
         let mut telling: Telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
         let presses = std::mem::take(&mut telling.presses);
         // Read before what was settled is: a stop that ends meanwhile is still said to be under way,
         // so no window hears that one is over and not what it settled.
         let before = self.stops_under_way();
-        let mut holds = self.keep(link, telling)?;
+        let mut holds = match self.keep(link, telling) {
+            Ok(holds) => holds,
+            Err(why) => {
+                // Its link ended since the presses came by it: they were the person's all the same. A
+                // window that is there tells every chat next, with each press, to be judged by those.
+                let gone = !lock(&self.holds).links.contains(&link);
+                for press in &presses {
+                    if gone && noted.contains_key(&press.id) {
+                        self.judged(link, press, &noted)?;
+                    }
+                }
+                return Err(why);
+            }
+        };
         // After the facts told with them, which they are judged by.
-        holds.stops = self.stops_here(link, &presses, before)?;
+        holds.stops = self.stops_here(link, &presses, before, &noted)?;
+        self.does_what_is_late();
         self.looks_at_what_was_put_off();
         serde_json::to_value(holds).map_err(|why| why.to_string())
+    }
+
+    fn notes_presses(&self, link: u64, facts: &serde_json::Value) {
+        self.stops.notes_presses(link, facts);
     }
 
     fn stop_to_keep(&self, number: u32) -> Option<serde_json::Value> {

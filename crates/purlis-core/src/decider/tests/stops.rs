@@ -24,8 +24,13 @@ struct Programs {
     runs: Mutex<Vec<(u32, String)>>,
     typed: Mutex<Vec<(String, String)>>,
     ended: Mutex<Vec<String>>,
+    /// Those of them the chat that asked was not told of.
+    untold: Mutex<Vec<String>>,
     /// The programs kept for the next host, and what was typed by then.
     kept: Mutex<Vec<(String, usize)>>,
+    /// What the home said to keep of the task's stop, each time.
+    said: Mutex<Vec<Value>>,
+    home: std::sync::OnceLock<std::sync::Weak<Home>>,
     moved: Mutex<usize>,
 }
 
@@ -42,7 +47,10 @@ impl purlis_host::Hands for Programs {
         Ok(())
     }
 
-    fn ends(&self, program: &str) -> Result<(), String> {
+    fn ends(&self, program: &str, told: bool) -> Result<(), String> {
+        if !told {
+            lock(&self.untold).push(program.to_owned());
+        }
         lock(&self.ended).push(program.to_owned());
         Ok(())
     }
@@ -50,6 +58,9 @@ impl purlis_host::Hands for Programs {
     fn keeps(&self, program: &str) {
         let typed = lock(&self.typed).len();
         lock(&self.kept).push((program.to_owned(), typed));
+        let home = self.home.get().and_then(std::sync::Weak::upgrade);
+        let said = home.and_then(|home| home.stop_to_keep(TASK));
+        lock(&self.said).extend(said);
     }
 
     fn home_moved(&self) {
@@ -70,6 +81,7 @@ impl Stage {
         let programs = Arc::new(Programs::default());
         let board = Arc::new(Mutex::new(Board::new()));
         let reads = Arc::clone(&board);
+        let _ = programs.home.set(Arc::downgrade(&home));
         home.given_hands(Arc::clone(&programs) as Arc<dyn purlis_host::Hands>);
         home.given_board(Arc::new(move || {
             serde_json::to_value(lock(&reads).kept()).expect("a board")
@@ -401,7 +413,7 @@ fn the_home_holds_nothing_its_windows_wait_for_while_it_asks_its_host() {
             self.a_link_comes();
             Ok(())
         }
-        fn ends(&self, _program: &str) -> Result<(), String> {
+        fn ends(&self, _program: &str, _told: bool) -> Result<(), String> {
             self.a_link_comes();
             *lock(&self.ended) = true;
             Ok(())
@@ -570,7 +582,8 @@ fn a_home_started_again_ends_the_chat_at_the_deadline_it_had() {
     until("its end", || !stage.ended().is_empty());
     assert_eq!(stage.typed(), vec![]);
     // No window told this home whose task it is, so it says nothing: its record is settled by
-    // what sees its program end.
+    // what sees its program end, which is told that nobody was.
+    assert_eq!(*lock(&stage.programs.untold), vec![run_of(TASK)]);
     assert!(
         dispatchrecord::read(root, &id)
             .expect("its record")
@@ -886,4 +899,159 @@ fn a_home_from_before_drops_a_press_and_says_nothing_of_stops() {
         ..Telling::default()
     };
     assert_eq!(tell(&*home, told).stops, None);
+}
+
+#[test]
+fn a_stop_goes_on_by_what_was_told_as_it_was_pressed_where_the_window_tells_no_chat_yet() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let id = its_record(root);
+    let stage = asked_and_its_window_on_another_link(root);
+
+    // The window tells first, and puts its chats back after.
+    tell_from(ANOTHER, &*stage.home, whole_of(vec![]));
+    a_moment();
+    assert_eq!(stage.ended(), Vec::<String>::new());
+    stage.says(TASK, Event::Stop);
+
+    until("its end", || !stage.ended().is_empty());
+    assert_eq!(stage.typed().len(), 1);
+    let record = dispatchrecord::read(root, &id).expect("its record");
+    assert!(!record.running());
+    // The chat that asked is open all the while, so it is told and not its workspace.
+    assert!(left_for_the_asker(root).stopped.is_some());
+}
+
+#[test]
+fn a_task_the_home_is_stopping_is_pressed_again_by_a_window_that_has_not_told_of_it() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = asked_and_its_window_on_another_link(root);
+    tell_from(ANOTHER, &*stage.home, whole_of(vec![]));
+
+    let now = press_of("two", Way::Now, &[TASK]);
+    let answers = stage.home.pressed(ANOTHER, &now).expect("its window's");
+
+    assert_eq!(answers, vec![(TASK, Taken::Here)]);
+    until("its end", || !stage.ended().is_empty());
+}
+
+/// What a window tells that has `press` alone to tell.
+fn telling_of(press: Press) -> Value {
+    let telling = Telling {
+        presses: vec![press],
+        ..Telling::default()
+    };
+    serde_json::to_value(telling).expect("a telling")
+}
+
+#[test]
+fn a_press_that_came_before_its_window_and_the_program_went_is_carried_out() {
+    for another_window in [false, true] {
+        let plane = plane(OPEN);
+        let root = plane.path();
+        let id = its_record(root);
+        let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+        stage.waits(TASK);
+        let told = telling_of(press_of("one", Way::Now, &[TASK]));
+        let home: &dyn purlis_host::Decider = &*stage.home;
+
+        home.notes_presses(WINDOW, &told);
+        // The end sent behind it, and the end of its link, are read before its turn comes.
+        lock(&stage.programs.runs).retain(|(chat, _)| *chat != TASK);
+        stage.home.let_go_by(WINDOW);
+        if another_window {
+            stage.home.held_by(ANOTHER);
+        }
+        // Whether what it told is kept or not, and nobody hears the answer.
+        let kept = home.told(WINDOW, told);
+        assert_eq!(kept.is_err(), another_window);
+
+        until("the end on its record", || {
+            dispatchrecord::read(root, &id).is_some_and(|record| !record.running())
+        });
+        until("the stop's end", || !stage.home.stops.holds(TASK));
+        assert!(left_for_the_asker(root).stopped.is_some());
+    }
+}
+
+#[test]
+fn a_press_told_before_the_home_has_its_window_s_chats_is_judged_once_it_has() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    stage.home.let_go_by(WINDOW);
+    stage.home.held_by(ANOTHER);
+    let home: &dyn purlis_host::Decider = &*stage.home;
+    let press = press_of("one", Way::Report, &[TASK]);
+    let told = telling_of(press.clone());
+
+    home.notes_presses(ANOTHER, &told);
+    assert!(home.told(ANOTHER, told).is_err(), "it has not every chat");
+    assert!(!stage.home.stops.holds(TASK));
+
+    let whole = Telling {
+        presses: vec![press],
+        ..whole_of(vec![a_chat(ASKER), a_task(Owed::Due)])
+    };
+    let said = tell_from(ANOTHER, &*stage.home, whole)
+        .stops
+        .expect("it stops chats");
+    let taken = vec![("one".to_owned(), vec![(TASK, Taken::Here)])];
+    assert_eq!(said.answers, taken);
+}
+
+#[test]
+fn a_stop_waits_for_ten_seconds_at_most_for_its_window_to_tell_its_chats() {
+    let plane = plane(OPEN);
+    let stage = asked_and_its_window_on_another_link(plane.path());
+
+    stage.says(TASK, Event::Stop);
+    a_moment();
+    assert_eq!(stage.ended(), Vec::<String>::new());
+
+    // The window stays, and says nothing.
+    until("its end", || !stage.ended().is_empty());
+}
+
+#[test]
+fn a_clock_no_thread_could_be_started_for_runs_out_as_the_home_is_told_next() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    let none = &stage.home.stops.no_threads;
+    none.store(true, std::sync::atomic::Ordering::SeqCst);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+    assert_eq!(stage.typed().len(), 1);
+
+    stops_said(&stage.home, vec![]);
+    assert_eq!(stage.ended(), Vec::<String>::new(), "it has not run out");
+    for late in lock(&stage.home.stops.late).iter_mut() {
+        late.0 = Instant::now();
+    }
+    stops_said(&stage.home, vec![]);
+
+    assert_eq!(stage.ended(), vec![run_of(TASK)]);
+}
+
+#[test]
+fn an_end_now_is_kept_for_the_next_host_which_ends_it_at_once() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    its_record(root);
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.presses(&press_of("one", Way::Now, &[TASK]));
+    until("its end", || !stage.ended().is_empty());
+
+    let kept = lock(&stage.programs.said).first().cloned().expect("kept");
+    assert_eq!(
+        (&kept["way"], &kept["step"]),
+        (&json!("now"), &json!("ending"))
+    );
+
+    let next = after_a_restart(root, &kept);
+    until("its end", || !next.ended().is_empty());
+    assert_eq!(next.typed(), vec![]);
 }

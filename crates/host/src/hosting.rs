@@ -6041,6 +6041,7 @@ impl session::Host for Hosting {
             } => match self.held_channel(&project, peer)? {
                 Some(channel) => {
                     let link = link_of(peer);
+                    channel.home_notes(link, &facts);
                     // Off the runtime: the home may be writing what it settles, which this waits for
                     // (#2226).
                     let told = tokio::task::spawn_blocking(move || {

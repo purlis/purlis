@@ -15,7 +15,9 @@ on either side.
 - **A press has an id, and names each chat by its lasting id and its program**, deepest first, as
   the question to the person named them. A program's id is new each time a chat starts. A chat that
   is gone, or was started again since, is left out: a late press never stops the new run. The same
-  program is the same run, also where the chat had no lasting id yet as it was pressed.
+  program is the same run, also where the chat had no lasting id yet as it was pressed. A run that the
+  home knows under another lasting id is the window's: what the home was told is of another chat that
+  had its number, so it does not know whose task this one is.
 - **It says the way** (ask for a report, or now) **and whose it is**: the person's, a limit the
   person set, or the cancel of the chat that asked.
 - **It is told at once**, on its own, and not with the next change of the chats' facts.
@@ -41,7 +43,7 @@ on either side.
   a chat does nothing more, as today. A task below it that is not stopping yet gets an
   ordinary stop.
 - **What the home said it took is carried out.** Where it can start no thread for it, it does so before
-  it answers.
+  it answers, and a clock that no thread waits for is looked at as the home is next told something.
 
 ## When the window hears nothing
 
@@ -50,10 +52,15 @@ on either side.
 - **It is the window's only once a home says that it did not take it, or no home is left.**
 - **After 10 seconds with no answer the person is told** that the stop has not been taken yet, and
   that pressing again ends the chat now. The window draws "stopping" only for a stop that was taken.
-- **"Now" waits for no answer.** The window sends the end of each program right behind the press, on
-  the same link, as it does today. It names the program, never the chat's number, so it ends none
-  started since, and ending a program that has ended does nothing. The home has read
-  the press first, so it knows whose end it is and says the one word to the chat that asked.
+- **"Now" waits 2 seconds at most for an answer.** The home ends each chat, so that its word is said
+  first. The window sends the end of each program itself a tenth of a second after the answer, where the
+  home has not ended it by then, or after 2 seconds with no answer. Where an earlier press on the chat was
+  said to go unanswered it sends the end at once. The end names the program, never the chat's number, so
+  it ends none started since, and ending a program that has ended does nothing. Where the home says
+  nothing within 2 seconds of the program's end, the window says the word to the chat that asked.
+- **A press is noted as it comes, before anything that the home may wait for**, with the program each
+  of its chats runs. So a press that came while its window held the project is carried out though the
+  end of the program, or of that link, is read before the home has judged it.
 
 ## Who is believed
 
@@ -85,6 +92,8 @@ on either side.
   command waits with it.
 - **The word to the chat that asked is left before the program is ended**, and the chat counts as
   stopping until it has ended. So it starts no chat in between, and is told of once.
+- **A stop that could not leave that word says so as it ends the program**: its end is then told as one
+  nobody saw, by the window that is there, or by the host where none is.
 
 ## When a step is taken
 
@@ -94,6 +103,8 @@ on either side.
 - **A window that takes the project tells its chats a moment later, and no stop is looked at until it
   has.** What the chats did meanwhile is looked at then, a report sent meanwhile waits, and a clock that
   ran out waits too: 10 seconds at most, after which the stop goes on by what the last window told.
+  Such a window may tell its chats before it has put each back. What was told of a chat being stopped, and
+  of the chat that asked for it, stays with the stop until it is over.
   Where that window goes first, the stop goes on at once.
 
 ## Restarts
@@ -101,8 +112,8 @@ on either side.
 - **The window goes right after the press.** A press the home has read is carried out to the end
   with no window there. One it has not read is nobody's, and the chat runs on, as it does today
   where the window goes before the press is recorded.
-- **The window comes back in the middle.** The home tells it each stop under way and how far it is,
-  and each that ended meanwhile, by its number and its lasting id, until the window says it knows it.
+- **The window comes back in the middle.** The home tells it each stop under way, and
+  each that ended meanwhile, by its number and its lasting id, until the window says it knows it.
   The window begins nothing.
 - **The home starts again in the middle.** A chat whose program ended with the home has ended, and
   is settled as such. For one whose program ran on, the last home kept the press, how far it was and
@@ -110,9 +121,9 @@ on either side.
   file, and before the line was typed. The next home types nothing again, and ends the chat as its
   turn ends or at the same deadline. It ends at once one that was to end now, and takes no second
   report from one that had sent its own. Chats of one press are no longer held to deepest first then: a
-  word for a chat that has ended is kept for its workspace. With no window since, it knows of no
-  chat whose task it is, so it ends the program and leaves the word owed on the dispatch's record,
-  as for any end nobody saw.
+  word for a chat that has ended is kept for its workspace. With no window since, it does not know whose
+  task a chat is, so it ends the program and leaves the word owed on the dispatch's record, as for any
+  end nobody saw.
 - **What is kept of a press is ids, its way, its step and its deadline.** It holds no text of the
   chat, and its debug output prints none of it.
 - **Where nothing was kept**, the home says that it does not know how far the press was: the window
@@ -131,6 +142,9 @@ on either side.
   no room for one is passed over and keeps its link.
 - **What the home holds is the truth**, so a lost one costs a moment: the window asks every 3
   seconds while a stop is under way.
+- **A chat the home says it is stopping starts no chat, and nor does one below it**, though the window
+  has not drawn that stop yet or does not hold that chat. The window asks what the home last said, by
+  the chat and the run of it, as a chat's ask to start one is decided.
 
 **Not here:** a stop or a cancel asked for while no window is there. Neither is taken, as today. The
 clock of the limits the person set stays with the window.

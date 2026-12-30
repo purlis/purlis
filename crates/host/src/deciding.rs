@@ -73,8 +73,9 @@ pub trait Hands: Send + Sync + 'static {
     fn program_of(&self, number: u32) -> Option<String>;
     /// Types `bytes`, purlis's own, into `program`, or says why they did not reach it.
     fn types(&self, program: &str, bytes: &[u8]) -> Result<(), String>;
-    /// Ends `program`, as the person's own stop does, and returns once it has ended.
-    fn ends(&self, program: &str) -> Result<(), String>;
+    /// Ends `program`, as the person's own stop does, and returns once it has ended. Where the chat that
+    /// asked for it was not told so (`told`), its end is told of as one nobody saw.
+    fn ends(&self, program: &str, told: bool) -> Result<(), String>;
     /// Has `program` kept as it is now for the next host, with what the decider keeps of its stop
     /// ([`Decider::stop_to_keep`]), and returns once it is. Nothing where this host keeps none.
     fn keeps(&self, _program: &str) {}
@@ -104,6 +105,10 @@ pub trait Decider: Send + Sync + 'static {
     /// What the window on `link` tells of its chats, kept from now; answers what the home holds
     /// that the window should too, or why nothing was kept, in a sentence.
     fn told(&self, link: u64, facts: Value) -> Result<Value, String>;
+    /// **`facts` came by `link`, which holds the project**, and [`Self::told`] is about to be given them
+    /// once it has its turn: what the person pressed is noted before that, and before the end of a program
+    /// that comes behind it. Returns at once.
+    fn notes_presses(&self, _link: u64, _facts: &Value) {}
     /// `link` holds the project now. What a link that holds it no more told is not answered
     /// from while another holds it (#10773). Told under the host's hold ([`crate::Channel::link_takes`]).
     fn held_by(&self, link: u64);

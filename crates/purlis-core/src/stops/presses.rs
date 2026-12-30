@@ -217,14 +217,19 @@ fn judged(press: &Press, named: &Pressed, open: Option<&Open<'_>>) -> Taken {
     let Some(program) = open.program else {
         return Taken::NotHere;
     };
+    if program != named.program {
+        return Taken::Gone;
+    }
     // A program's id is new each time it starts, so the same one is the same run, whether or not
-    // the chat had its lasting id as it was pressed, or the home was told it since.
+    // the chat had its lasting id as it was pressed, or the home was told it since. Under another
+    // lasting id, what the home was told is of another chat that had this number: whose task this
+    // one is, it does not know, and its window does.
     let another = open
         .id
         .zip(named.id.as_deref())
         .is_some_and(|(has, was)| has != was);
-    if program != named.program || another {
-        return Taken::Gone;
+    if another {
+        return Taken::NotHere;
     }
     let Whose::Asker { chat, id } = &press.whose else {
         return Taken::Here;

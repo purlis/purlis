@@ -104,14 +104,20 @@ fn a_late_press_does_not_stop_a_chat_started_again_since() {
 }
 
 #[test]
-fn a_number_dealt_to_another_chat_is_not_the_one_pressed() {
+fn a_run_the_home_knows_as_another_chat_is_left_to_the_window() {
     let from = from_3();
     let one = press("one", Whose::Person, vec![the_task()]);
     let another = Open {
         id: Some("id-of-another"),
         ..held(&from, Some("run-1"))
     };
-    assert_eq!(answers(&one, &another), Taken::Gone);
+    assert_eq!(answers(&one, &another), Taken::NotHere);
+    // And a run that is not the one pressed is gone, whichever chat has the number.
+    let run_2 = Open {
+        program: Some("run-2"),
+        ..another
+    };
+    assert_eq!(answers(&one, &run_2), Taken::Gone);
 }
 
 #[test]
