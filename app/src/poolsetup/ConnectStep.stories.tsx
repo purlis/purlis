@@ -1060,7 +1060,7 @@ export const FindsNothingMetThroughAJumpHost: Story = {
 
 const SIGN_IN_REFUSED = sshFinding(
   "sign-in-refused",
-  "build-box didn't accept your sign-in. purlis signs in with your SSH agent and never asks for a password. Add your key to the agent with `ssh-add`, then check again.",
+  "build-box didn't accept your sign-in. purlis signs in with your SSH agent and never asks for a password. Add your key to the agent with `ssh-add`, then check again. If `ssh-add -l` in your terminal lists it already, purlis can't see an agent only your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then check again.",
   {
     note: "The first lists the keys your SSH agent holds, and the second adds your own key to it. The third signs in to build-box as purlis does, never asking for a password.",
     text: "ssh-add -l\nssh-add\nssh sam@build-box -o BatchMode=yes true",
@@ -1189,7 +1189,7 @@ export const FindsYourImageForAnotherPlatform: Story = {
 
 const IMAGE_UNREACHABLE = sshFinding(
   "image-unreachable",
-  "build-box couldn't download the runner image. Check that build-box can reach ghcr.io, then check again.",
+  "build-box couldn't download the runner image (Docker said: unauthorized). Check that build-box can reach ghcr.io and may download the image from it, then check again.",
   {
     note: "This asks ghcr.io for an answer from build-box, as Docker there does before it downloads. It only reads.",
     text: "ssh sam@build-box 'curl -sSI https://ghcr.io/v2/'",

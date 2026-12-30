@@ -779,7 +779,10 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
         Finding::SignInRefused { host } => (
             format!(
                 "{host} didn't accept your sign-in. purlis signs in with your SSH agent and never \
-                 asks for a password. Add your key to the agent with `ssh-add`, then check again."
+                 asks for a password. Add your key to the agent with `ssh-add`, then check again. \
+                 If `ssh-add -l` in your terminal lists it already, purlis can't see an agent \
+                 only your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then \
+                 check again."
             ),
             check_again(),
         ),
