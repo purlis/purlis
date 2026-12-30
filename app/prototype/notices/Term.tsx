@@ -9,7 +9,8 @@ import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme
 import { ours } from "./place";
 import { listen, q, typed } from "./queue";
 import { screenFor } from "../whole/data";
-import { frontOf, get, set, wrote, wsOf } from "../whole/store";
+import { frontOf, get, set, wsOf } from "../whole/store";
+import { lines, sent, shown, tell, told } from "./told";
 
 /** Each pane's terminal by its chat, for what the floating line has to know of it. */
 export const terms = new Map<string, Terminal>();
@@ -102,6 +103,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
     pane.attachCustomKeyEventHandler((event) => !ours(event));
     pane.textarea?.setAttribute("role", "textbox");
     terms.set(id, pane);
+    shown.set(id, pane);
     let drawn = "";
     const draw = () => {
       if (box.current === null || box.current.clientHeight < 20) return;
@@ -110,7 +112,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (now === drawn) return;
       drawn = now;
       // In the stream, not `reset()`: a page still being read would be drawn after that.
-      pane.write(`\x1bc${program === "talk" ? screenFor(get().chats[id], asksIn(id)) : page(program, pane.cols, pane.rows)}`);
+      pane.write(`\x1bc${program === "talk" ? screenFor(get().chats[id], asksIn(id)) : page(program, pane.cols, pane.rows)}${told.get(id) ?? ""}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();
@@ -120,19 +122,21 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       for (const one of q().ended) {
         if (heard.has(one.ask.id)) continue;
         heard.add(one.ask.id);
-        if (program === "talk" && one.ask.chat === id && one.how === "answered") pane.write(`${one.says.replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
+        if (program === "talk" && one.ask.chat === id && one.how === "answered" && !/:new\d+$/.test(id)) tell(id, `${one.says.replaceAll("`", "")}\r\n\r\n${ink(33, "✻")} Working… \r\n\r\n> `);
       }
     });
     const seen = new ResizeObserver(draw);
     seen.observe(box.current!);
-    let line = "";
     pane.onData((data) => {
       typed();
       // What the person sends is their last word to the chat.
-      if (data === "\r") { wrote(id, line); line = ""; } else if (data === "\x7f") line = line.slice(0, -1); else if (!data.startsWith("\x1b")) line += data;
-      pane.write(data === "\r" ? "\r\n" : data === "\x7f" ? "\b \b" : data.startsWith("\x1b") ? "" : data);
+      const line = lines.get(id) ?? "";
+      if (data === "\r") return void sent(id);
+      if (data.startsWith("\x1b") || (data === "\x7f" && line === "")) return;
+      lines.set(id, data === "\x7f" ? line.slice(0, -1) : line + data);
+      tell(id, data === "\x7f" ? "\b \b" : data);
     });
-    return () => { deaf(); seen.disconnect(); if (terms.get(id) === pane) { terms.delete(id); finders.delete(id); } pane.dispose(); };
+    return () => { deaf(); seen.disconnect(); if (terms.get(id) === pane) { terms.delete(id); shown.delete(id); finders.delete(id); } pane.dispose(); };
   }, [id, program]);
   useLayoutEffect(() => { if (made.current) made.current.options.theme = clear(theme); }, [theme]);
   return <div ref={box} className="n-term" data-front={front || undefined} role="group" aria-label={`Terminal of ${name}`} />;

@@ -56,7 +56,7 @@ await part("3 the next opens", async () => {
 });
 await part("8 the order said", async () => {
   await put([["merge"], ["stopped"], ...["npm test", "npm run lint", "npm run build", "cargo fmt", "npm ci", "git log", "git diff"].map((one) => command(one))]);
-  const heads = await run(() => [...document.querySelectorAll(".n-head")].map((one) => one.textContent)); check("8 headings with nine waiting", heads[0] === "Grave" && heads.length >= 3, heads.join()); await shot("heads");
+  const heads = await run(() => [...document.querySelectorAll(".n-head")].map((one) => one.textContent)); check("8 headings with nine waiting", heads[0] === "Cannot be undone" && heads.length >= 3, heads.join()); await shot("heads");
   await put([command("npm test"), ["stopped"]]); check("8 none with two", (await page.locator(".n-head").count()) === 0);
 });
 await part("1 read stays read", async () => {
@@ -71,7 +71,7 @@ await part("2 what is missing", async () => {
   await put([["question", { q: `Second. ${"Which of these should I do first, and why? ".repeat(14)}`, choices: ["Yes", "No"] }]]);
   await run((LIST) => { const one = document.querySelector(LIST); one.scrollTop = one.scrollHeight; }, LIST); await wait(1900);
   await press(card(0).locator(".w-answers button").first()); await wait(200); const says = await told();
-  check("2 the refusal says which lines", /Its first lines were not in sight yet|Some of its lines were/.test(says) && (await done()) === 0, says); await shot("missing");
+  check("2 the refusal says which lines", /(First|Some) lines not seen/.test(says) && (await done()) === 0, says); await shot("missing");
   await run((LIST) => { window.was = document.querySelector(LIST).scrollTop; }, LIST); await page.locator(".n-told button").click(); await wait(400); check("2 a press on it goes there", await run((LIST) => document.querySelector(LIST).scrollTop < window.was - 40, LIST), await run((LIST) => document.querySelector(LIST).scrollTop, LIST));
 });
 await page.reload(); await wait(1800);

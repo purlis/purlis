@@ -15,7 +15,7 @@ import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
 import {
-  closePane, closeTab, panesOf, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
+  emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
@@ -66,7 +66,7 @@ export function Work() {
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
         {s.broke === "split" ? <Broke what="split" /> : tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
-          <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Line /><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
+          <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Line /><Button variant="primary" onPress={() => askFor({ is: "start" })}>Start a chat</Button></div>
         )}
       </div>
     </main>
@@ -133,7 +133,7 @@ export function Tabs() {
       {rest.length > 0 && (
         <More label={`${rest.length} more tabs`} className="w-rest-tabs" icon={<><span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: rest.map((tab) => ({ id: tab.id, says: s.chats[tab.focus].name, act: () => showTab(tab.id) })) }]} />
       )}
-      <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
+      <Icon aria-label="New tab" tooltip="New tab, ⌘T" icon={<Plus aria-hidden="true" />} onPress={emptyTab} />
     </div>
   );
 }

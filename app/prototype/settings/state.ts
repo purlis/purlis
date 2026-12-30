@@ -24,6 +24,8 @@ const ALLOWED: readonly Allowed[] = [
 ];
 export type S = {
   allowed: readonly Allowed[];
+  /** The looser rules this project asks for were given. */
+  loosened: boolean;
   /** The form of a new pool stands on the page of Pools. */
   adding: boolean;
   open: boolean;
@@ -73,7 +75,7 @@ export type S = {
 /** What round two sets on arrival besides. */
 export const SET_LATER: Record<string, Value> = {};
 const first = (): S => ({
-  allowed: ALLOWED, adding: false,
+  allowed: ALLOWED, loosened: false, adding: false,
   open: true, page: "project.general", words: "", setHere: false, level: "project", themes: { you: { id: "purlis", appearance: "dark" }, project: null, workspace: null }, set: { ...SET, ...SET_LATER }, work: {}, refused: {}, typed: {}, again: {}, told: null, undo: null,
   limits: LIMIT_ROWS, view: "project", pool: "build-box", tab: "overview", inPool: false, removed: ["harbour"], signed: {}, updated: [], replaced: {},
   rows: ROWS, grants: GRANTS, hosts: HOSTS, expects: "waits", devops: "waits", aimed: null, said: "", speed: "now",

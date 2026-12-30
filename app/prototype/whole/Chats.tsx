@@ -8,7 +8,7 @@ import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { askFor, endAsks, stopAsks } from "./dialogs";
 import { colourOfWs } from "./place";
-import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
+import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import { called, type Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
@@ -294,7 +294,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       ]}
     />
   );
-  const plus = <Icon aria-label="New chat" icon={<Plus aria-hidden="true" />} onPress={startChat} />;
+  const plus = <Icon aria-label="Start a chat" tooltip="Start a chat, ⌘N" icon={<Plus aria-hidden="true" />} onPress={() => askFor({ is: "start" })} />;
   const showField = finding || asked !== "" || chosen !== "";
 
   return (

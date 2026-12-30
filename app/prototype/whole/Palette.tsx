@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
+import { emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
@@ -34,8 +34,7 @@ export function Palette() {
   const step = typeof s.among === "number" ? SECOND[s.among] : undefined;
   const all: Line[] = typeof s.among === "number" ? (step!.typed ? (asked.trim() ? [[step!.typed(asked.trim()), "", () => say(step!.done(asked.trim()))]] : []) : choicesOf(s.among)) : s.among === "tabs" ? [...tabsOf(s)].sort((a, b) => Number(s.chats[b.focus].state === "needs") - Number(s.chats[a.focus].state === "needs")).map((one): Line => [called(s.chats[one.focus], s.wrote), "", () => showTab(one.id), s.chats[one.focus]]) : [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
-    ["New chat", "⌘N", startChat],
-    ["Start a chat with choices…", "", () => askFor({ is: "start" })],
+    ["Start a chat…", "⌘N", () => askFor({ is: "start" })], ["New tab", "⌘T", emptyTab],
     ["New workspace…", "", () => askFor({ is: "workspace" })],
     ["Find in the pane", "⌘F", findInPane],
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],

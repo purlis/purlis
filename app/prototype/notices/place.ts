@@ -15,13 +15,26 @@ const READ = '[data-ask], .n-view, [role="dialog"], [role="alertdialog"], [role=
 /** Said beside what was pressed, over everything and moving nothing: why a press did nothing. */
 export function tell(says: string, x: number, y: number, on?: Element, go?: () => void) {
   if (!word) { word = document.createElement("p"); word.className = "n-told"; word.setAttribute("role", "status"); document.body.append(word); }
-  word.textContent = says;
+  const text = document.createElement("span");
+  text.textContent = says;
+  word.replaceChildren(text);
   if (go) {
     const show = document.createElement("button");
     show.type = "button"; show.tabIndex = -1; show.textContent = "Show them";
     show.addEventListener("click", () => { word!.textContent = ""; go(); });
     word.append(" ", show);
   }
+  // In a card it stands under the buttons, in the card's own free line: it covers no words, of this card or of the terminal.
+  const row = on?.closest(".n-ask")?.querySelector(".w-answers")?.getBoundingClientRect(), card = on?.closest(".n-ask")?.getBoundingClientRect();
+  word.toggleAttribute("data-inside", row !== undefined && card !== undefined);
+  if (row && card) {
+    word.removeAttribute("data-beside");
+    Object.assign(word.style, { insetInlineStart: `${row.left}px`, insetBlockStart: `${card.bottom - 20}px`, inlineSize: `${card.right - row.left - 8}px` });
+    clearTimeout(hush);
+    hush = window.setTimeout(() => { word!.textContent = ""; }, go ? 6000 : 2500);
+    return;
+  }
+  word.style.inlineSize = "";
   const about = on?.closest(READ)?.getBoundingClientRect();
   word.toggleAttribute("data-beside", about !== undefined);
   const { offsetWidth: w, offsetHeight: h } = word;

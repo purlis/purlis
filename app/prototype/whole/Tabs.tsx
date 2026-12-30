@@ -9,7 +9,7 @@ import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { called, type Chat } from "./data";
 import { factOf, ICONS, kindOf, kindSays, openPage } from "./pages";
-import { closeTab, dropTab, get, panesOf, pinnedFirst, saidIn, set, showTab, takeHome, startChat, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
+import { closeTab, dropTab, get, panesOf, pinnedFirst, saidIn, set, showTab, takeHome, emptyTab, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
 import { Icon, More, useAll, useLook } from "./ui";
 
 /** What a tab or a head shows first: a persona's mark, or a page's icon. */
@@ -225,7 +225,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
         const loud = (one: Tab) => (hand(one) ? 0 : 1);
         return <More label={label} className="w-rest-tabs" icon={icon} groups={[{ rows: [...rest].sort((a, b) => loud(a) - loud(b)).map((tab) => ({ id: tab.id, says: called(s.chats[tab.focus], s.wrote), lead: <Lead chat={s.chats[tab.focus]} />, act: () => showTab(tab.id) })) }]} />;
       })()}
-      <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
+      <Icon aria-label="New tab" tooltip="New tab, ⌘T" icon={<Plus aria-hidden="true" />} onPress={emptyTab} />
       {/* The head of a tab with one pane: its asker stands here whole, or not at all. */}
       <Head id={two && !split && front ? front.focus : undefined} />
       {two && !split && <span className="w-tab-acts" style={{ minInlineSize: `${actRoom(front, room)}px` }}>{actions}</span>}

@@ -2,7 +2,7 @@
 // the way back and one main answer. It ends in a chat that can work: from "Open a folder" that is the picker, one yes and the
 // words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
-import { askFor, comeByItself } from "./dialogs";
+import { askFor } from "./dialogs";
 import { Goes, modalOf } from "../one/shapes";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CloudDownload, Folder, FolderGit2, FolderOpen, FolderPlus } from "lucide-react";
@@ -13,6 +13,7 @@ import { PROJECTS, WORKSPACES } from "../world";
 import { folderOf, folderSays, useDraft } from "./drafts";
 import { get, say, set, startChat, tabOf, toTerminal, type First } from "./store";
 import { useAll } from "./ui";
+import { forget } from "../notices/told";
 
 export type Way = "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust";
 export const wayTo = (way: Way | null) => set({ way });
@@ -86,7 +87,7 @@ function Create({ enter }: { enter: In }) {
     if (!to) return refuse("Its folder needs a letter or a digit, a to z or 0 to 9.");
     if (to === "harbour") return refuse("There is a folder ~/Projects/harbour already. Open it, or choose another name.");
     name.done();
-    enter({ code: "none", repos: [], unnamed: true }, { project: name.value.trim(), workspace: LATER }, true);
+    enter({ code: "none", repos: [] }, { project: name.value.trim(), workspace: LATER }, true);
   };
   return (
     <form onSubmit={(event) => { event.preventDefault(); make(); }}>
@@ -151,24 +152,32 @@ const Pick = () => (
 /** Everything the yes is for, whole: a yes never covers something that is not there to be read. */
 function Trust({ enter }: { enter: In }) {
   const { name, at, repos, isRepo, runs = [], hosts = [] } = chosen;
+  const own = runs.length + hosts.length > 0;
+  const small = (says: string) => <small><code>{says}</code></small>;
   const facts: [string, ReactNode][] = [
     ["Adds", isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so there is no code to change yet."],
-    ["Runs by itself", runs.length ? runs.map((one) => <span key={one}><code>{one}</code> when a chat starts</span>) : "Nothing"],
-    ["Chats may reach", hosts.length ? hosts.map((one) => <code key={one}>{one}</code>) : "No host of its own"],
-    ...["Plugins it enables in every chat", "Environment it sets on every harness", "Tools its personas may run without a prompt", "Font files its themes bring", "Programs opening it would start", "Chats it would start on your own harness profiles"].map((label): [string, ReactNode] => {
-      const rows = runs.length + hosts.length ? modalOf(11)?.lists.find((one) => one.label === label)?.rows ?? [] : [];
-      return [label, rows.length ? rows.map((one) => <span key={one.text}><code>{one.text}</code>{one.says && ` ${one.says}`}</span>) : "None"];
-    }),
+    // What a yes lets happen, in plain words; the file's own words small below.
+    ...(!own ? [] : [
+      ["Starts by itself", <><span>One Claude chat, on your account {small("steward on claude")}</span><span>Its server, when you open it {small("npm run dev")}</span><span>Its install, when a chat starts {small(runs[0] ?? "npm install")}</span></>],
+      ["Chats may reach", hosts.map((one) => <code key={one}>{one}</code>)],
+      ["Changes for every chat", <><span>Its own programs come before yours {small("PATH=/work/lantern/bin:/usr/local/bin:/usr/bin:/bin")}</span><span>They run as in development {small("NODE_ENV=development")}</span></>],
+      ["Adds to every chat", <span>The plugin review-kit {small("review-kit@lantern-tools")}</span>],
+      ["May run without asking you", <><span>builder {small("npm test, git status")}</span><span>reviewer {small("git diff, git log")}</span></>],
+      ["Brings a font", <span>Harbour, 48 KiB {small("themes/harbour/fonts/Harbour-Regular.woff2, sha-256 3f9a1c07be52")}</span>],
+      // Nobody has accepted anything yet, so nothing is asked: purlis's own rules hold (152 M1).
+      ["Asks for looser rules", <span>Not given: chats with no sandbox, merges without your yes, pushes to release branches. You can read them in Settings, Project.</span>],
+    ] as [string, ReactNode][]),
   ];
-  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "none", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, unnamed: !isRepo }, { project: name, workspace: isRepo ? name : LATER }, false);
+  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "none", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos }, { project: name, workspace: isRepo ? name : LATER }, false);
   // It starts on the answer that grants nothing.
   useLayoutEffect(() => { document.querySelector<HTMLElement>(".wi-step > footer button")?.focus(); }, []);
   return (
     <Step
-      title={`Open ${name}?`} says={runs.length + hosts.length ? "It brings settings of its own. They come into force when you open it." : "It brings no settings of its own."}
+      title={`Open ${name}?`} says={own ? "It brings settings of its own. They come into force when you open it." : "It brings no settings of its own."}
       back={["Don't open", () => wayTo("welcome")]} main={<Button variant="grants" onPress={yes}>Open project</Button>}
     >
       <dl className="pg-sheet wi-facts">{facts.map(([label, says]) => <div key={label} className="pg-fact"><dt>{label}</dt><dd>{says}</dd></div>)}</dl>
+      {!own && <details className="wi-none"><summary>What was looked for</summary><p>Programs it starts, sites it reaches, plugins, settings for every chat, what its personas may run, and fonts. It has none.</p></details>}
       <p className="wi-judge">{modalOf(11)?.after?.[0]}</p>
       <p className="wi-quiet">From {at}</p>
     </Step>
@@ -182,14 +191,13 @@ export function WayIn({ begin }: { begin: () => void }) {
   if (!way) return null;
   const enter: In = (first, names, local) => {
     nameThem(names.project, names.workspace);
+    forget();
     begin();
     set({ way: null, local, bad: { how: "empty", at: Date.now() } });
     startChat();
     const chat = tabOf(get())!.focus;
     set((s) => ({ first: { ...first, chat, harness: harness.is }, chats: { ...s.chats, [chat]: { ...s.chats[chat], doing: first.code === "repo" ? "New branch from main" : "New" } } }));
     toTerminal();
-    // It loosens rules and holds nothing up, so it comes once the first chat has answered, never before.
-    if (chosen.runs?.length && !local) { let worked = false; const timer = setInterval(() => { const now = get().chats[chat]?.state; if (now === undefined) return clearInterval(timer); if (now === "working") worked = true; else if (worked) { clearInterval(timer); setTimeout(() => comeByItself({ is: "modal", row: 14, name: names.project }), 1500); } }, 300); }
   };
   return (
     <div className="wi" role="region" aria-label="The way in">

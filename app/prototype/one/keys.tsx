@@ -3,7 +3,8 @@
 // strip, with the arrows inside it.
 import { save } from "../whole/things";
 import { useEffect } from "react";
-import { get, handled, listen, set, showEnd, showTab, startChat, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
+import { emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
+import { askFor } from "../whole/dialogs";
 import { inWalk } from "../notices/Hand";
 import { findInPane } from "../notices/Term";
 import { keyTo } from "../notices/place";
@@ -48,10 +49,29 @@ const tabBy = (by: number) => {
 };
 const side = (which: Side) => { const shut = !get().shut[which]; set((s) => ({ shut: { ...s.shut, [which]: shut } })); setTimeout(() => { if (document.activeElement === document.body) toTerminal(); }, 30); };
 
+/** The app's own test (`aModalIsUp`): under a question the window's keys do nothing. ⌘K's own field is no question. */
+const MODAL = '[data-scope="dialog"][data-part="root"], [role="alertdialog"]';
+/** When the question that is up came. A key meant for what was there before presses nothing in it. */
+let modal: Element | null = null, cameAt = 0;
+const LEAVES = /^(Cancel|Close|Done|Don't|Decide later|Keep|Go back|Not now)/;
 export function useWindowKeys() {
   useEffect(() => {
+    const look = new MutationObserver(() => { const now = $(MODAL); if (now !== modal) { modal = now; cameAt = performance.now(); } });
+    look.observe(document.body, { childList: true, subtree: true });
+    const early = (event: KeyboardEvent) => {
+      const on = event.target as Element;
+      if (modal === null || performance.now() - cameAt > 1500 || !on.closest?.(MODAL) || on.matches("input:not([type=checkbox], [type=radio]), textarea")) return false;
+      const button = on.closest("button");
+      return event.key === " " || (event.key === "Enter" && button !== null && !LEAVES.test(button.textContent ?? ""));
+    };
     const down = (event: KeyboardEvent) => {
       const { key, code, shiftKey: up, altKey: alt } = event;
+      if ($(MODAL)) {
+        if (early(event)) { event.preventDefault(); event.stopImmediatePropagation(); return undefined; }
+        // F6 and ⌃Tab would leave the question; every key with ⌘ is the window's.
+        if (key === "F6" || (key === "Tab" && event.ctrlKey) || ((mac ? event.metaKey : event.ctrlKey) && /^[kntpjbs,1-9]$/i.test(key))) { event.preventDefault(); event.stopImmediatePropagation(); }
+        return undefined;
+      }
       const low = key.toLowerCase();
       const cmd = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       const s = get();
@@ -86,12 +106,13 @@ export function useWindowKeys() {
         if (open && id) into(id); else toTerminal();
       });
       if (low === "f") return done(findInPane);
-      if (low === "n" || low === "t") return done(startChat);
+      if (low === "n") return done(() => askFor({ is: "start" }));
+      if (low === "t") return done(emptyTab);
       if (/^[1-9]$/.test(key)) return done(() => { const to = pinsOf(s)[Number(key) - 1]; if (to) { goWs(to); toTerminal(); } });
       return undefined;
     };
     addEventListener("keydown", down, true);
-    return () => removeEventListener("keydown", down, true);
+    return () => { look.disconnect(); removeEventListener("keydown", down, true); };
   }, []);
 }
 

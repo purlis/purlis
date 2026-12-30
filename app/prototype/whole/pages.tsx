@@ -3,30 +3,33 @@
 // Every pane has one head and no foot: its lead, its name over one fact, one act at most, the pane's buttons. What was
 // just done, with Undo, and "No sandbox" stand in the head's second line.
 import { useState, type ReactNode } from "react";
-import { ChevronRight, FileText, GitCompare, Globe, GraduationCap, KeyRound, ListTree, NotebookPen, Save, SquareTerminal, Undo2, UserRound } from "lucide-react";
+import { ChevronRight, FileText, GitCompare, Globe, GraduationCap, KeyRound, ListTree, NotebookPen, Plus, Save, SquareTerminal, Undo2, UserRound } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../../src/ui/table/Table";
 import { branchNamed, branchOf, type Chat } from "./data";
-import { closeTab, frontOf, get, openChat, say, set, split, startChat, tabOf, panesOf, wsOf } from "./store";
+import { closeTab, frontOf, inPlace, get, openChat, say, set, split, startChat, tabOf, panesOf, toTerminal, wsOf } from "./store";
 import { SaveNow, Saving, Studio, Versions } from "./listpage";
-import { askFor } from "./dialogs";
+import { askFor, lastSays, startWith } from "./dialogs";
+import { useDraft } from "./drafts";
+import { TextField } from "../../src/ui/field/Field";
+import { terms } from "../notices/Term";
 import { Nothing } from "./rests";
 import { BrowserIn, factIn, FileIn, KEEP, PersonaIn, putIt, save, VaultIn } from "./things";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped } from "../one/shapes";
 
-export type Kind = "file" | "diff" | "note" | "persona" | "table" | "saving" | "skills" | "vault" | "browser" | "shell" | "modal";
+export type Kind = "file" | "diff" | "note" | "persona" | "table" | "saving" | "skills" | "vault" | "browser" | "shell" | "modal" | "empty";
 /** `page:file:src/basket/keep.ts` */
 export const kindOf = (id: string): Kind | undefined => (id.startsWith("page:") ? (id.split(":")[1] as Kind) : undefined);
 const keyOf = (id: string) => id.split(":").slice(2).join(":");
 export const ICONS: Record<Kind, ReactNode> = {
   file: <FileText aria-hidden="true" />, diff: <GitCompare aria-hidden="true" />, note: <NotebookPen aria-hidden="true" />,
   persona: <UserRound aria-hidden="true" />, table: <ListTree aria-hidden="true" />, saving: <Save aria-hidden="true" />, skills: <GraduationCap aria-hidden="true" />,
-  vault: <KeyRound aria-hidden="true" />, browser: <Globe aria-hidden="true" />, shell: <SquareTerminal aria-hidden="true" />, modal: <FileText aria-hidden="true" />,
+  vault: <KeyRound aria-hidden="true" />, browser: <Globe aria-hidden="true" />, shell: <SquareTerminal aria-hidden="true" />, modal: <FileText aria-hidden="true" />, empty: <Plus aria-hidden="true" />,
 };
-const SAYS: Record<Kind, string> = { file: "file", diff: "changes", note: "note", persona: "persona", table: "table", saving: "list with a page", skills: "list with a page", vault: "vault", browser: "browser", shell: "shell", modal: "page" };
+const SAYS: Record<Kind, string> = { file: "file", diff: "changes", note: "note", persona: "persona", table: "table", saving: "list with a page", skills: "list with a page", vault: "vault", browser: "browser", shell: "shell", modal: "page", empty: "empty tab" };
 export const kindSays = (id: string) => { const kind = kindOf(id); return kind && SAYS[kind]; };
 
 /** Opens a page in a tab of its own, or beside the pane in front; one that is open already comes to the front. */
@@ -37,7 +40,7 @@ export function openPage(kind: Kind, key: string, doing = doingOf(kind, key), be
   set({ chats: { ...s.chats, [id]: made }, ...(kind === "diff" ? { sawFiles: [...s.sawFiles, ...Object.values(s.chats).filter((one) => branchOf(one)?.name === key).map((one) => one.id)] } : {}) });
   const front = frontOf(get());
   if (beside && front !== undefined && front !== id) split(front, "row", id);
-  else openChat(id);
+  else if (!inPlace(id)) openChat(id);
 }
 const nameOf = (kind: Kind, key: string) => (kind === "modal" ? modalOf(Number(key))!.title : kind === "file" ? key.split("/").at(-1)! : kind === "diff" ? `Changes in ${key}` : kind === "table" ? "Dispatches" : kind === "saving" ? "Saving" : kind === "skills" ? "Skill studio" : key);
 function doingOf(kind: Kind, key: string) {
@@ -64,9 +67,11 @@ const CHANGED: { file: string; hunks: Hunk[] }[] = [
   { file: "docs/basket.md", hunks: [{ id: "d1", at: "How long", from: 4, lines: ["- A basket is kept for a week.", "+ A basket is kept for 30 days."] }] },
 ];
 const MORE: typeof CHANGED = ["src/basket/price.ts", "src/basket/BasketLine.tsx", "src/ui/Total.tsx"].map((file, at) => ({ file, hunks: [{ id: `m${at}`, at: "total", from: 12 + at * 9, lines: ["- const sum = add(lines);", "+ const sum = add(lines, rounding);"] }] }));
+/** What a new chat changes (152 M5). */
+const THEME: typeof CHANGED = [{ file: "src/theme.ts", hunks: [{ id: "th1", at: "themes", from: 12, lines: ["  export const light = make(\"light\");", "+ export const dark = make(\"dark\");", "+ export const asked = matchMedia(\"(prefers-color-scheme: dark)\");", "+ export const now = () => (asked.matches ? dark : light);"] }] }];
 /** What a branch changed and nobody threw away: the page, its head, Repos and the chat's own head count this. */
 export function changedIn(key: string, discarded: string[]) {
-  return [...CHANGED, ...MORE].slice(0, branchNamed(key)?.changed ?? 1).map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
+  return (branchNamed(key) || ["keep.ts", "this file"].includes(key) ? [...CHANGED, ...MORE] : THEME).slice(0, branchNamed(key)?.changed ?? 1).map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
 }
 /** "3 files" while the person has not looked at what the chat changed; nothing when there is nothing new. */
 export function NewFiles({ id, front }: { id: string; front: boolean }) {
@@ -78,14 +83,50 @@ export function NewFiles({ id, front }: { id: string; front: boolean }) {
 }
 const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 
+/** What an empty tab offers: it starts nothing before it is pressed. */
+function EmptyIn() {
+  const words = useDraft("first-words");
+  const go = () => { const says = words.value; if (!says.trim()) return; words.done(); startWith(says); };
+  return (
+    <div className="pg-new" role="group" aria-label="What goes in this tab">
+      <form onSubmit={(event) => { event.preventDefault(); go(); }}>
+        <TextField label="What is to be done?" value={words.value} onChange={words.set} spellCheck={false} help={`Return starts a chat with your last choices: ${lastSays()}.`} />
+      </form>
+      <div className="pg-new-acts">
+        <Button variant="secondary" onPress={() => askFor({ is: "start" })}>More choices…</Button>
+        <Button variant="ghost" onPress={() => openPage("shell", "zsh")}>New shell</Button>
+      </div>
+    </div>
+  );
+}
+/** Where a change is kept, and what brings it home: today's app pushes and merges a branch, and leaves the commit to the chat. */
+function KeptOn({ of }: { of: string }) {
+  const { chats, discarded } = useAll();
+  if (changedIn(of, discarded).length === 0) return null;
+  const chat = Object.values(chats).find((one) => branchOf(one)?.name === of), waits = chat?.edited !== undefined && !chat.committed;
+  if (!chat && !branchNamed(of)) return null;
+  return (
+    <div className="pg-kept">
+      <p>Kept on the branch <b>{of}</b>. {waits ? "Not committed yet. " : ""}Your folder stays as it is.</p>
+      <div>
+        {waits ? <Button size="sm" onPress={() => askToCommit(chat!.id)}>Ask the chat to commit</Button> : <>
+          <Button size="sm" onPress={() => askFor({ is: "modal", row: 73, name: of })}>Push…</Button>
+          <Button size="sm" variant="ghost" onPress={() => askFor({ is: "modal", row: 70, name: of })}>Merge…</Button></>}
+      </div>
+    </div>
+  );
+}
+/** The words stand in the chat's prompt; the person sends them. */
+export function askToCommit(id: string) { openChat(id); toTerminal(); setTimeout(() => terms.get(id)?.input("Commit this, and say what it changes."), 400); }
+
 // ---- The middle ----------------------------------------------------------------------------------------
 export function Page({ id }: { id: string }) {
   const kind = kindOf(id)!;
   const key = keyOf(id);
-  const { chats, bad } = useAll();
+  const { chats, bad, dialog } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer, says) => { const out = modalOf(Number(key))!.answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn of={key} /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {kind === "empty" ? <EmptyIn key={String(dialog === null)} /> : bad && !(kind === "diff" && Object.values(chats).some((one) => one.edited && branchOf(one)?.name === key)) ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : id.endsWith("modal:142") ? <Versions /> : kind === "modal" ? <Shaped of={modalOf(Number(key))!} page onDone={(answer, says) => { const out = modalOf(Number(key))!.answers.find((one) => one.kind === "way out"); if (answer === out?.words) return closeTab(get().tabs.find((tab) => panesOf(tab.tree).includes(id))!.id); say(says ?? `${answer}: done`); }} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <><KeptOn of={key} /><DiffIn of={key} /></> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }

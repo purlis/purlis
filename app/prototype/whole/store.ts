@@ -23,8 +23,8 @@ export type Past = { says: string; second?: string; at: number; chat?: string; p
 export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
 export type Refused = { id: string; why: string; offer: "row" | "column" | null; beside?: string };
-/** The first chat of a project just opened: what it lacks or where it works. `unnamed`: its workspace takes its first words' name. */
-export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added"; repo?: string; repos: string[]; unnamed: boolean; harness: "ready" | "missing" | "out" };
+/** The first chat of a project just opened: what it lacks or where it works. */
+export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added"; repo?: string; repos: string[]; harness: "ready" | "missing" | "out" };
 /** A view or a page with nothing to show, since when. */
 export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number };
 export type S = {
@@ -215,26 +215,14 @@ export function handled(id: string) {
 /** What the person wrote to it last. A task was given its words by a chat, so it has none of theirs. */
 export const askedOf = (chat: Chat | undefined): { says: string; when: string } | null =>
   chat === undefined ? null : state.wrote[chat.id] ?? wroteFirst(chat);
-/** Written to: it is read, and it works for a moment. */
-/** The workspace that was asked no name takes one from the first words. */
-function nameByWords(says: string) {
-  const to = says.toLowerCase().split(/[^a-z0-9]+/).filter((one) => one && !["the", "a", "an", "of", "to", "in", "on", "and"].includes(one)).slice(0, 3).join("-");
-  const from = wsOf(state);
-  if (to === "" || WORKSPACES.includes(to)) return;
-  WORKSPACES[WORKSPACES.indexOf(from)] = to;
-  const moved = <T extends { project: number; ws: string }>(one: T): T => (one.project === state.project && one.ws === from ? { ...one, ws: to } : one);
-  set({
-    ws: { ...state.ws, [state.project]: to }, chats: Object.fromEntries(Object.entries(state.chats).map(([key, one]) => [key, moved(one)])), tabs: state.tabs.map(moved), first: { ...state.first!, unnamed: false },
-    front: Object.fromEntries(Object.entries(state.front).map(([key, one]) => [key === `${state.project}/${from}` ? `${state.project}/${to}` : key, one])),
-  });
-}
-export function wrote(id: string, says: string) {
+/** Written to: it is read, and it works for a moment. `own`: what it answers is scripted, and ends it. A chat takes its name from
+ *  its first words; its workspace never does. */
+export function wrote(id: string, says: string, own = false) {
   const chat = state.chats[id];
   if (!chat || says.trim() === "" || state.stopped?.includes(id)) return;
-  if (state.first?.chat === id && state.first.unnamed) nameByWords(says);
   const goes = ["idle", "ended", "hibernated"].includes(chat.state);
-  set({ wrote: { ...state.wrote, [id]: { says: says.trim(), when: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) } }, ...change(id, { news: false, ...(goes ? { state: "working" as const, doing: "Thinking" } : {}) }) });
-  if (goes) setTimeout(() => state.chats[id]?.state === "working" && set({ ...change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined }), sawFiles: state.sawFiles.filter((one) => one !== id) }), 4000);
+  set({ wrote: { ...state.wrote, [id]: { says: says.trim(), when: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) } }, ...change(id, { news: false, ...(chat.name === "New chat" ? { name: says.trim().slice(0, 60) } : {}), ...(goes ? { state: "working" as const, doing: "Thinking" } : {}) }) });
+  if (goes && !own) setTimeout(() => state.chats[id]?.state === "working" && set({ ...change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined }), sawFiles: state.sawFiles.filter((one) => one !== id) }), 4000);
 }
 
 export function openChat(id: string) {
@@ -326,8 +314,24 @@ export function startChat(who?: unknown) {
   if (halted()) return;
   const chat = newChat("New chat", typeof who === "string" ? who : undefined);
   set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, order: [chat.id, ...s.order] }));
-  openChat(chat.id);
+  if (!inPlace(chat.id)) openChat(chat.id);
   toTerminal();
+}
+/** In an empty tab what is chosen takes its place. */
+export function inPlace(id: string) {
+  const tab = tabOf(state), was = tab?.focus;
+  if (!tab || !was?.startsWith("page:empty:") || panesOf(tab.tree).includes(id)) return false;
+  set({ tabs: putTab(tab.id, { tree: swap(tab.tree, was, () => ({ kind: "chat", id }))!, focus: id }) });
+  return true;
+}
+/** `+` and ⌘T: a tab with nothing in it. It starts nothing by itself; one that is empty already comes to the front. */
+export function emptyTab() {
+  const had = tabsOf(state).find((one) => one.tree.kind === "chat" && one.tree.id.startsWith("page:empty:"));
+  made += 1;
+  const id = had?.focus ?? `page:empty:${made}`;
+  if (!had) set((s) => ({ chats: { ...s.chats, [id]: { ...newChat("New tab"), id, doing: "" } } }));
+  openChat(id);
+  keyTo(`[data-kind="empty"] input`);
 }
 const swap = (tree: Pane, id: string, to: (was: Pane) => Pane | null): Pane | null => {
   if (tree.kind === "chat") return tree.id === id ? to(tree) : tree;

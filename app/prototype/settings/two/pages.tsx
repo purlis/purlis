@@ -16,6 +16,8 @@ import { poolSheets, POOLS } from "./pools";
 import { Row, SettingRow, stand, Stays } from "./rows";
 import { THEME_PAGES } from "./theme";
 import { Placed } from "../../one/placed";
+import { askFor } from "../../whole/dialogs";
+import { say } from "../../whole/store";
 
 export type RowDef = {
   id: string;
@@ -49,6 +51,16 @@ const OWN: Record<string, (s: S) => RowDef[]> = {
   profiles: () => [["devops", "claude"], ["writer", "claude or evenings"]].map(([who, on]): RowDef => ({ id: `profiles:${who}`, words: `${who} harness profiles starts on ${on}`, set: () => true, draw: () => <Row id={`profiles:${who}`} name={who} help={`A chat dispatched to ${who} starts on ${on}, or not at all.`}><span className="sf-said">{on}</span></Row> })),
   why: () => WHY.map((one): RowDef => ({ id: `why:${one.title}`, words: `${one.title} write ${one.rows.flat().join(" ")}`, draw: () => <Written title={one.title} rows={one.rows} /> })),
 };
+const looser: RowDef = { id: "looser", words: "looser rules policy sandbox merge release accept loosen before", set: (s) => s.loosened, draw: () => <Looser /> };
+/** The result first; the file's words are in the question. */
+function Looser() {
+  const { loosened } = useSettings();
+  return (
+    <Row id="looser" name="No sandbox, merges without your yes, pushes to release branches" help={loosened ? "Given. For every chat here." : "Not given. purlis's strict rules hold."}>
+      {loosened ? <Button onPress={() => { put({ loosened: false }); say("Back to the rules before"); }}>Back to the rules before</Button> : <Button onPress={() => askFor({ is: "modal", row: 14 })}>Read and loosen…</Button>}
+    </Row>
+  );
+}
 const drawn = PAGES.map((page): Page2 => ({
   id: page.id, label: page.label, level: page.level,
   // Every ceiling is on its own limit's row, so a list of them again says nothing.
@@ -56,7 +68,7 @@ const drawn = PAGES.map((page): Page2 => ({
     title: one.title, says: one.says,
     rows: one.blocks.flatMap((block) => (block.kind === "setting" ? [setting(block.id)] : OWN[block.kind](s))),
     foot: one.blocks.some((block) => block.kind === "grants") ? () => <AddGrant /> : undefined,
-  })), ...(page.id === "project.sandbox" ? [{ title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])],
+  })), ...(page.id === "project.sandbox" ? [{ title: "Looser rules this project asks for", rows: [looser] }, { title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])],
 }));
 /** One list, one Revoke. A revoked row stays until Settings closes or its Undo, so nothing under the pointer moves. */
 const allowedRow = (one: Allowed): RowDef => ({ id: `allowed:${one.id}`, words: `${one.name} ${one.what} allowed approved revoke command task children rule`, set: () => true, draw: () => (

@@ -19,7 +19,9 @@ export function AtPrompt({ id }: { id: string }) {
   const { first, wrote, chats } = useAll();
   const box = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const mine = first?.chat === id ? first : null;
+  const fresh = /:new\d+$/.test(id);
+  // The project has no code: every new chat says so, not the first one alone.
+  const mine = first && (first.chat === id || (fresh && ["none", "many", "adding"].includes(first.code))) ? first : null;
   // It stands two rows under the cursor, wherever that is.
   useLayoutEffect(() => {
     const on = box.current, term = terms.get(id);
@@ -41,8 +43,8 @@ export function AtPrompt({ id }: { id: string }) {
     return () => seen.forEach((one) => one.dispose());
   });
   useEffect(() => { const all = box.current?.parentElement; return () => { all?.style.removeProperty("--lift"); }; }, []);
-  useEffect(() => { const term = terms.get(id); if (!term || mine?.harness !== "missing") return undefined; term.options.disableStdin = true; return () => { term.options.disableStdin = false; }; }, [id, mine?.harness]);
   if (!mine && chats[id].doing === "Stopped by you") return <div ref={box} className="w-at-prompt"><p role="status"><span>{stopSays(chats[id])}</span></p></div>;
+  if (!mine && fresh && !wrote[id]) return <div ref={box} className="w-at-prompt"><p><span>In {first?.repo ?? chats[id].ws}, on a new branch from main. Your folder stays as it is.</span></p></div>;
   if (!mine || (wrote[id] && mine.code !== "none" && mine.code !== "many" && mine.code !== "adding")) return null;
   const to = (next: Partial<First>) => set((s) => ({ first: s.first && { ...s.first, ...next } }));
   if (mine.harness === "missing") return (
@@ -53,7 +55,7 @@ export function AtPrompt({ id }: { id: string }) {
   );
   if (mine.harness === "out") return (
     <div ref={box} className="w-at-prompt" role="group" aria-label="Signed out">
-      <p role="status"><b>Claude Code is signed out</b><span>It asks for its own sign-in here, in its first screen. Press Return in the terminal to begin.</span></p>
+      <p role="status"><b>Claude Code is signed out</b><span>Press Return in the terminal: its own sign-in opens in your browser. What you typed stays.</span></p>
       <div><Button size="sm" onPress={() => { to({ harness: "ready" }); say("Signed in to Claude Code"); toTerminal(); }}>I am signed in</Button></div>
     </div>
   );

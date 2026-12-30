@@ -189,7 +189,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
-      <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Resting id={id} />}{!page && (s.first?.chat === id || chat.doing === "Stopped by you") && !s.rest[id] && <AtPrompt id={id} />}</div>
+      <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Resting id={id} />}{!page && (s.first?.chat === id || /:new\d+$/.test(id) || chat.doing === "Stopped by you") && !s.rest[id] && <AtPrompt id={id} />}</div>
       {words && <LastWords id={id} close={() => setWords(false)} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}

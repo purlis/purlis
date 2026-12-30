@@ -88,7 +88,7 @@ function inSight(way: Element, now: number): boolean {
 }
 
 type Seen = { words: string; since: number; /** When it was first looked at. */ born: number; /** Its words were others before. */ changed?: boolean };
-const AGAIN = "Read it and press again";
+const AGAIN = "Press again";
 export function Settled() {
   const body = useRef<HTMLElement>(document.body);
   /** What was off and can be pressed now came just now, too. */
@@ -155,7 +155,7 @@ why: (on) => {
         if (!way) return { says: JUST };
         const gap = card ? gaps.get(card) : undefined;
         if (card && gap?.over) return { says: `Not counted. Something lies over ${gap.part === "middle" ? "some of its lines" : `its ${gap.part} lines`}` };
-        if (card && gap) return { says: `Not counted. ${gap.part === "middle" ? "Some of its lines" : `Its ${gap.part} lines`} were not in sight yet`, go: () => {
+        if (card && gap) return { says: `Not counted. ${gap.part === "middle" ? "Some" : gap.part === "first" ? "First" : "Last"} lines not seen.`, go: () => {
           const list = card.closest<HTMLElement>(".n-asks");
           if (list && card.offsetHeight > list.clientHeight - 8) list.scrollBy({ top: card.getBoundingClientRect().top + gap.top - list.getBoundingClientRect().top - 24 });
           else card.scrollIntoView({ block: "nearest" });

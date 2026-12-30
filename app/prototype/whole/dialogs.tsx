@@ -13,8 +13,10 @@ import { Mark } from "../calm/parts";
 import { SAID } from "../calm/Shape";
 import { PERSONAS, PROJECTS, REPOS } from "../world";
 import { addRepo } from "./AtPrompt";
+import { put as putSettings } from "../settings/state";
+import { sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wrote, wsOf } from "./store";
+import { closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, toTerminal, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q } from "../notices/queue";
@@ -69,13 +71,26 @@ const Choose = ({ label, children }: { label: string; children: ReactNode }) => 
 const all = (list: readonly string[]) => list.map((one) => ({ value: one, label: one }));
 
 const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's default", "Opus", "Sonnet"], Codex: ["Codex's default"], "A shell": [] };
-function Start({ program = "Claude Code" }: { program?: string }) {
-  const [who, setWho] = useState("steward");
+/** What the last chat was started with: the form begins with it, and a line typed in an empty tab starts with it at once. */
+const last = { who: "steward", harness: "Claude Code", model: MODELS["Claude Code"][0], where: "mac", branch: true };
+export const lastSays = () => `${last.who}, ${last.harness}, ${last.where === "mac" ? "on this Mac" : `on ${last.where}`}`;
+/** Starts a chat with the last choices, and sends it these words. */
+export function startWith(says: string, name = "") {
+  startChat(last.who);
+  const id = tabOf(get())?.focus;
+  if (!id) return id;
+  if (name.trim()) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], name: name.trim() } } }));
+  if (says.trim()) sendTo(id, says.trim().replace(/\s*\n\s*/g, " "));
+  return id;
+}
+function Start({ program = last.harness }: { program?: string }) {
+  const [who, setWho] = useState(last.who);
   const [harness, setHarness] = useState(program);
-  const [model, setModel] = useState(MODELS[program][0] ?? "");
-  const [where, setWhere] = useState("mac");
+  const [model, setModel] = useState(program === last.harness ? last.model : MODELS[program][0] ?? "");
+  const [where, setWhere] = useState(last.where);
+  const [name, setName] = useState(""), [footer, setFooter] = useState(false);
   const words = useDraft("first-words");
-  const [branch, setBranch] = useState(true);
+  const [branch, setBranch] = useState(last.branch);
   const [place, setPlace] = useState(false);
   const { first: opened } = get();
   const repo = opened ? (opened.code === "repo" || opened.code === "added" ? opened.repo! : null) : "storefront";
@@ -90,9 +105,8 @@ function Start({ program = "Claude Code" }: { program?: string }) {
   const start = () => {
     close();
     words.done();
-    startChat(who);
-    const id = tabOf(get())?.focus;
-    if (id && first.trim()) wrote(id, first);
+    Object.assign(last, { who, harness, model, where, branch });
+    const id = startWith(first, name);
     if (id && open) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], open: true } } }));
   };
   return (
@@ -111,7 +125,10 @@ function Start({ program = "Claude Code" }: { program?: string }) {
           <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
         </div>
         {/* It keeps its place where it is off, and says why. */}
-        <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
+        <div className="dg-two">
+          <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
+          <TextField label="Name" value={name} onChange={setName} spellCheck={false} help="Empty: from your first words." />
+        </div>
         <RadioGroup aria-label="Where it runs" value={where} onChange={setWhere} className="dg-radios">
           <span className="dg-label" aria-hidden="true">Where it runs</span>
           <Radio value="mac">This Mac</Radio>
@@ -119,6 +136,7 @@ function Start({ program = "Claude Code" }: { program?: string }) {
           <Radio value="runner-2" description="No answer since 11:20">runner-2</Radio>
         </RadioGroup>
         <Checkbox isSelected={steps} onChange={setSteps} description="It writes a plan first and waits for your yes.">Start with steps</Checkbox>
+        <Checkbox isSelected={footer} onChange={setFooter} description="It names the chat's workspace, which the window names only for the chat in front.">Draw purlis's footer in this chat</Checkbox>
         <Checkbox isSelected={open} onChange={setOpen} description="This project runs every chat sandboxed: it reaches only the hosts the project allows, and never your vaults. Ticked, this one chat runs without it, its tab says so, and purlis records that you turned it off. Nothing inherits it: a relaunch or a resume asks the sandbox again.">Start without the sandbox</Checkbox>
         {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this machine with the record that this chat ran without the sandbox." />}
         {fresh && <p className="sh-refused">purlis has not run this profile before. It would run: <code>codex --model lantern-large</code></p>}
@@ -256,11 +274,9 @@ function NewWorkspace() {
     close();
     makeWs(to!);
     say(`Made the workspace ${to}, only on this Mac`, undefined, "foot");
-    // Making it live is a question of its own, with who can read it.
-    setTimeout(() => askFor({ is: "modal", row: 66, name: to! }), 400);
   };
   return (
-    <Dialog title="New workspace" subtitle={`In ${PROJECTS[s.project]}`} onClose={close} main={{ children: "Make it", onPress: make }}>
+    <Dialog title="New workspace" subtitle="Chats with their own copies of your repos." onClose={close} main={{ children: "Make it", onPress: make }}>
       <div className="dg-form">
         <TextField label="Name" value={name.value} error={error} help={folderSays(name.value) ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
       </div>
@@ -301,20 +317,23 @@ export function Dialogs() {
     if (dialog.row === 67 && atWorkIn(dialog.name ?? "search-rewrite").length > 0) return <InTheWay ws={dialog.name ?? "search-rewrite"} />;
     const read = modalOf(dialog.row, dialog.name), { row, chat, ask, at = 1, of: total = 1 } = dialog;
     // Opened from its ask: leaving it answers nothing, and the ask stays in the hand.
-    const of = read && ask ? { ...read, subtitle: total > 1 ? `${at} of ${total} projects whose policy changed` : read.subtitle, startsOn: "the title", escape: LATER, answers: read.answers.map((each) => (each.kind === "way out" ? { ...each, words: LATER } : each)) } : read;
+    // Nobody accepted anything before: purlis's own rules hold (152 M1).
+    const of = read && row === 14 && !ask ? { ...read, lines: ["You have not given these. purlis's strict rules hold until you do."] } : read && ask ? { ...read, subtitle: total > 1 ? `${at} of ${total} projects whose policy changed` : read.subtitle, startsOn: "the title", escape: LATER, answers: read.answers.map((each) => (each.kind === "way out" ? { ...each, words: LATER } : each)) } : read;
     return of ? <Shaped key={`${row}${ask ?? ""}`} of={of} onDone={(answer) => {
       close();
       if (answer === of.escape || of.answers[0].words === answer) return;
       if (row === 2) return set({ way: "reopen" });
       if (row === 14 && ask && answer === "Loosen 3 rules") {
         finish(ask, "3 rules are loosened");
+        putSettings({ loosened: true });
         const next = policies()[0];
         if (next && at < total) setTimeout(() => readPolicy(next.id, at + 1, total), 200);
         return;
       }
       if (row === 67) { const ws = dialog.name ?? "search-rewrite"; deleteWs(ws); return say(`Deleted the workspace ${ws}`, undefined, "foot"); }
+      if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
-      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `${dialog.name ?? "checkout-flow"} is live` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
+      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
   return dialog.is === "start" ? <Start program={dialog.harness} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;

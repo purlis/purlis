@@ -215,6 +215,8 @@ export function updatesOf(project: number, size: Size): InboxUpdate_Serialize[] 
     ["stuck", "Has said nothing for 40 minutes"],
   ];
   const all = chatsOf(project, size);
+  // A project just opened has no chat, so nothing has happened in it.
+  if (all.length === 0) return [];
   return Array.from({ length: size.noise ? 46 : 3 }, (_, at) => {
     const one = pick(all, at * 3 + 1);
     const [kind, says] = pick(kinds, at);

@@ -802,3 +802,18 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .sf-settings[data-v="c"] .sf-rows > .r2-add { padding: var(--d8) var(--in) var(--d12); }
 .sf-settings[data-v="c"] .sf-control:has(> .sf-said:only-child) { align-items: flex-end; }
 .lp-acts + p { margin-block-start: var(--d16); }
+
+.pg-new form { inline-size: min(560px, 100%); }
+/* A refusal stands under the buttons of its card, in room that is kept for it (154 a). */
+.w-window .n-ask:has(.w-answers) { padding-block-end: var(--d24); }
+.n-told[data-inside] { max-inline-size: none; padding: 0; background: none; box-shadow: none; line-height: var(--l16); white-space: nowrap; }
+.n-told[data-inside]:not(:empty) { display: flex; gap: var(--d4); } .n-told[data-inside] > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; } .n-told[data-inside] > button { flex: none; }
+/* 152: an empty tab, where a change is kept, and what a trust row's own words are. */
+.pg-new { display: grid; justify-items: start; gap: 8px; padding: 24px 16px; }
+.pg-new-acts { display: flex; gap: 8px; }
+.pg-kept { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 16px 12px; }
+.pg-kept p { margin: 0; color: var(--text-muted); } .pg-kept p b { color: var(--text-primary); font-weight: 500; }
+.pg-kept > div { display: flex; gap: 8px; }
+.wi-facts dd > span { display: block; } .wi-facts dd small { display: block; color: var(--text-muted); font-size: inherit; overflow-wrap: anywhere; }
+.wi-none summary { cursor: pointer; color: var(--text-muted); } .wi-none p { margin: 8px 0 0; }
+.dg-two { align-items: start; }

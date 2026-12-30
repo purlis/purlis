@@ -9,6 +9,8 @@ import { SAID } from "../calm/Shape";
 export type Chat = {
   id: string; project: number; name: string; who: string; ws: string; from?: string;
   state: State; news: boolean; doing: string; open?: boolean; context: number; harness?: string;
+  /** A new chat's changed file, and whether it is committed. */
+  edited?: string; committed?: boolean;
   /** The name it began with, once it has another: its first words and its branch stay. */
   began?: string;
   /** What its bell holds: worth knowing, and nothing the terminal shows. */
@@ -99,7 +101,7 @@ export const BRANCHES: Record<string, Branch[]> = {
 const WORKS_ON: [RegExp, string][] = [[/basket survive/, "basket-survives-a-reload"], [/search index/, "search-shards"], [/parcel map/, "parcel-map-flicker"], [/split invoices/, "split-invoices"], [/empty states/, "empty-states"], [/First-run/, "invitation-first-run"], [/old webhook/, "retire-old-webhook"]];
 export const branchNamed = (name: string) => Object.values(BRANCHES).flat().find((one) => one.name === name);
 /** The branch a chat the person started works on. */
-export const branchOf = (chat: Chat | undefined) => (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
+export const branchOf = (chat: Chat | undefined): Branch | undefined => chat?.edited ? { name: (chat.began ?? chat.name).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).slice(0, 5).join("-") || "new-branch", changed: 1 } : (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.began ?? chat.name))?.[1] ?? "") : undefined);
 export type File = { name: string; under?: File[]; changed?: boolean };
 export const FILES: File[] = [
   { name: "src", under: [
@@ -156,4 +158,4 @@ export const fullTone = (full: number) => (full < 50 ? undefined : full < 80 ? "
 export const isCold = (gauge: Gauge) => gauge.cache < 50;
 export const startedAt = (chat: Chat) => { const n = Number(chat.id.split(":")[1]); return Number.isFinite(n) ? `Today, ${String(8 + n % 6).padStart(2, "0")}:${String((n * 17) % 60).padStart(2, "0")}` : "Just now"; };
 /** The repo and the branch a chat works on, where it has one. */
-export const worksOn = (chat: Chat): [string, string] | undefined => { const branch = branchOf(chat); return branch && [Object.keys(BRANCHES).find((repo) => BRANCHES[repo].includes(branch))!, branch.name]; };
+export const worksOn = (chat: Chat): [string, string] | undefined => { const branch = branchOf(chat); return branch && [Object.keys(BRANCHES).find((repo) => BRANCHES[repo].includes(branch)) ?? chat.ws, branch.name]; };

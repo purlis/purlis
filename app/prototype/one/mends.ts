@@ -41,7 +41,11 @@ const FIXES: Record<number, Fix> = {
   11: (one) => ({ title: "Open lantern?", after: one.lines, lines: [], startsOn: "the title" }),
   12: (one) => ({ title: "lantern has changed. Open it anyway?", after: one.lines, lines: [], startsOn: "the title" }),
   13: (one) => ({ title: "Allow 1 new font file in lantern?", after: one.lines.slice(2), lines: one.lines.slice(0, 2) }),
-  14: (one) => ({ title: "Loosen 3 rules in lantern?", lines: [one.lines[0].replace("Until you accept it", "Until you say yes")], lists: [{ label: "Loosens 3 rules", rows: one.lists[0].rows }], after: one.lines.slice(2), answers: last(one, "Loosen 3 rules"), startsOn: "the title" }),
+  14: (one) => ({ title: "Loosen 3 rules in lantern?", lines: [one.lines[0].replace("Until you accept it", "Until you say yes")], lists: [{ label: "What changes", rows: [
+    { text: "Chats would run with no sandbox", says: "sandbox: full to off" },
+    { text: "A merge would no longer wait for your yes. It is logged", says: "guards.merge: enforce to log" },
+    { text: "Chats may push to release branches", says: "release/*: protected to lifted" },
+  ] }], after: one.lines.slice(2), answers: last(one, "Loosen 3 rules"), startsOn: "the title" }),
   15: { turn: (chosen) => (chosen.Protection === "No sandbox" ? { answers: [{ words: "Cancel", kind: "way out" }, { words: "Open without a sandbox", kind: "grant" }] } : undefined) },
   16: (one) => {
     const said = (forge: string, open: boolean): Partial<Face> => ({
@@ -76,7 +80,7 @@ const FIXES: Record<number, Fix> = {
   55: end(undefined, undefined, `Edits made to these files since then, yours too, are lost. ${NONE}`),
   63: (one) => ({
     fields: one.fields.filter((field) => field.label !== "Live"),
-    secondStep: { title: "checkout-flow is made", lines: ["It is only on this Mac until you make it live."], lists: [], fields: [], answers: [{ words: "Done", kind: "way out" }, { words: "Make it live…", kind: "plain" }], startsOn: "Done", escape: "Done", returnAnswers: false },
+    secondStep: { title: "checkout-flow is made", lines: ["It is only on this Mac until you publish it."], lists: [], fields: [], answers: [{ words: "Done", kind: "way out" }, { words: "Publish…", kind: "plain" }], startsOn: "Done", escape: "Done", returnAnswers: false },
   }),
   66: (one) => ({
     shape: LEAVES, title: "Publish checkout-flow to the team's repo?", answers: last(one, "Publish it", "leaves"),

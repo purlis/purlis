@@ -1,7 +1,7 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
 import { askFor } from "./dialogs";
 import { Shape } from "../calm/Shape";
-import { useMemo, useState, type ReactNode } from "react";
+import { Component, useMemo, useState, type ReactNode } from "react";
 import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
@@ -60,7 +60,16 @@ const EMPTY_IN_NEW: Record<string, string> = {
   memory: "Nothing is remembered here yet.", todos: "No todos yet.",
 };
 /** One view in a column, whole or in its lower third. */
-export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean }) {
+/** A view that breaks takes its own part, never the window. */
+class Guard extends Component<{ name: string; children: ReactNode }, { broke: boolean }> {
+  state = { broke: false };
+  static getDerivedStateFromError() { return { broke: true }; }
+  render() {
+    return this.state.broke ? <section className="w-view" aria-label={this.props.name}><div className="w-empty"><p>{this.props.name} could not be drawn.</p><button type="button" className="w-rest" onClick={() => this.setState({ broke: false })}>Draw it again</button></div></section> : this.props.children;
+  }
+}
+export const ViewIn = (props: { side: Side; id: string; low: boolean }) => <Guard key={props.id} name={viewOf(props.id).name}><ViewInside {...props} /></Guard>;
+function ViewInside({ side, id, low }: { side: Side; id: string; low: boolean }) {
   const s = useAll();
   const last = VIEWS.filter((one) => one.side === side && !s.lows[side].includes(one.id)).length < 2;
   const place: Group = ends.on ? {

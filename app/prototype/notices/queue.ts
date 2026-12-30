@@ -130,12 +130,12 @@ export const useQ = () => useSyncExternalStore(listen, q);
 /** Under five minutes: it stands on top, whatever scope is open. */
 export const urgent = (ask: Ask, now = Date.now()) => ask.until !== undefined && ask.until - now < 5 * min;
 /** It carries a heavy word, or loosens rules: before what does not, and after what runs out within five minutes (143). */
-export const grave = (ask: Ask) => ask.heavy !== undefined || ask.kind === "policy" || harmOf(ask) !== undefined;
+export const grave = (ask: Ask) => ask.heavy !== undefined || ask.kind === "policy" || ask.kind === "loosen" || harmOf(ask) !== undefined;
 /** What is grave, then what runs out first, then what holds the most, then the longest wait. */
 const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
 export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
 /** The heading an ask stands under when many wait: the order, said. */
-export const groupOf = (ask: Ask) => urgent(ask) ? "Runs out soon" : grave(ask) ? "Grave" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
+export const groupOf = (ask: Ask) => urgent(ask) ? "Runs out soon" : grave(ask) ? "Cannot be undone" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
 export const belongs = (ask: Ask, s: S, scope: Scope) => {
   if (ask.project !== s.project) return false;
   if (scope === "project") return true;
