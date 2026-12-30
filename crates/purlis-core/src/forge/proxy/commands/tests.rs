@@ -497,8 +497,9 @@ fn a_word_that_only_looks_like_a_private_path_is_refused_as_what_may_be_one() {
         assert_eq!(
             why_not(text),
             "Nothing was recorded: the summary has what may be a private path (a ~ before a \
-             slash, or a word with -home- or -users- in it, reads as one). purlis posts it on \
-             the request. Vouch again with one line that can be posted."
+             slash, a folder in home/ or users/, or a word with -home- or -users- in it, reads \
+             as one). purlis posts it on the request. Vouch again with one line that can be \
+             posted."
         );
     }
 }
@@ -519,11 +520,234 @@ fn a_path_in_the_repo_a_link_and_a_slash_between_words_are_posted() {
         "Read https://github.com/acme/widgets/pull/7 and HTTP://example.com",
         "One / two",
         "It costs $5 and ~3 minutes",
-        "src/bin/x.rs, src/lib/y.rs and ask/run/z.rs read well",
-        "The well-known/x-y/z path, and var/x, are relative",
-        "Clears src/tmp and reads https://example.com/tmp",
+        "crates/purlis-core/src/forge/requestvouch/comment.rs reads well",
+        "The well-known/x-y/z path is relative",
     ] {
         assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// A reader takes a character drawn as a slash for one, and so does the screen.
+#[test]
+fn a_path_written_with_a_lookalike_is_refused_as_the_path_it_looks_like() {
+    for slash in [
+        '\u{ff0f}', '\u{2044}', '\u{2215}', '\u{29f8}', '\u{2571}', '\u{27cb}',
+    ] {
+        let of = |path: &str| format!("See {} for it", path.replace('/', &slash.to_string()));
+        for path in [
+            "/opt/x",
+            "-I/data/x",
+            "L/tmp/x",
+            "https://example.com/tmp/x",
+        ] {
+            never_posted(&of(path), Fault::AbsolutePath);
+        }
+        for path in ["/Users/someone/work", "~/work", "workspaces/alpha"] {
+            never_posted(&of(path), Fault::PrivatePath);
+        }
+    }
+    for slash in ['\u{ff3c}', '\u{fe68}', '\u{2216}', '\u{29f5}'] {
+        never_posted(
+            &format!("See c:{slash}users{slash}someone for it"),
+            Fault::PrivatePath,
+        );
+    }
+    // Letters and a tilde in a compatibility form.
+    never_posted("See \u{ff35}sers/someone/work for it", Fault::PrivatePath);
+    never_posted("See \u{ff5e}someone/work for it", Fault::PrivatePath);
+    never_posted("Looks right, \u{ff42}ors", Fault::BotName);
+    // A fraction, and a letter of a script that is only drawn like a slash, are what they are.
+    for fine in [
+        "It is ~\u{bd} done, 3\u{2044}4 of it read",
+        "\u{30ce}\u{30fc}\u{30c8} reads well",
+        "Read one \u{2044} two",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// Whoever opens a web address reads its path decoded, however often it was encoded.
+#[test]
+fn a_percent_encoded_path_is_refused_as_the_path_it_decodes_to() {
+    for path in [
+        "https://example.com/%74mp/x",
+        "https://example.com/files%2Ftmp%2Fx",
+        "https://example.com/files%2ftmp%2fx",
+        "https://example.com/files%252Ftmp%252Fx",
+        "https://example.com/files%25252Ftmp%25252Fx",
+        "https://example.com/files%2%46tmp/x",
+        "https://example.com/files%EF%BC%8Ftmp%EF%BC%8Fx",
+        "https://example.com/files\u{ff05}2Ftmp/x",
+        "https://example.com/?file=%2Fopt%2Fx",
+        "%2Fopt%2Fx",
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::AbsolutePath);
+    }
+    for path in [
+        "https://example.com/%55sers/someone/x",
+        "https://example.com/files%2FUsers%2Fsomeone%2Fx",
+        "file:%2F%2F%2Fhome%2Fsomeone",
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+    for fine in [
+        "https://example.com/tree/feature%2Fparser reads well",
+        "https%3A%2F%2Fexample.com/a%20b reads well",
+        "It is 100% read, 5%ab of it twice",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// Encodings can be nested one in the other for ever. One not undone in a few turns is refused.
+#[test]
+fn a_path_encoded_again_and_again_is_refused() {
+    let nested = |times: usize| {
+        (0..times).fold("files%2Ftmp/x".to_owned(), |text, _| {
+            text.replace('%', "%EF%BC%85")
+        })
+    };
+    for times in 0..=4 {
+        never_posted(&nested(times), Fault::AbsolutePath);
+    }
+    assert_eq!(
+        unpostable(&nested(9), Path::new(PROJECT)),
+        Some(Fault::AbsolutePath)
+    );
+}
+
+/// The user's name is as plain without the slash before the path.
+#[test]
+fn a_home_path_without_its_first_slash_is_refused() {
+    for path in [
+        "Users/someone/work",
+        "users/someone/",
+        "home/someone/work/x.rs",
+        "(Users/someone/work)",
+        "Users//someone/work",
+        "Users\\someone\\work",
+        "home\u{2215}someone\u{2215}work",
+        "Users%2Fsomeone%2Fwork",
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+    // This project's own folder is known, so no more need follow it.
+    for path in ["srv/work/a-project", "SRV/Work/A-Project/notes"] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+    // Refused on purpose: what is in a repo's folder of that name can't be told from a person.
+    never_posted("users/groups/roles.rs reads well", Fault::PrivatePath);
+    for fine in [
+        "Both users/ and home/ are read",
+        "Lists users/groups, and home/away scores",
+        "GET users/{id}/posts and users/:id/posts read well",
+        "Matches users/*/x.rs",
+        "src/superusers/list/x.rs reads well",
+        "The srv/work/a-projector is another",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// This computer's own home folder is known, so its user's name alone is enough.
+#[test]
+fn this_computers_home_folder_is_refused_without_its_first_slash() {
+    let home = dirs::home_dir().expect("a home folder");
+    let bare = home
+        .components()
+        .filter_map(|part| match part {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    // A home of one folder (`/root`) is a word like any other without its slash.
+    if bare.len() > 1 {
+        let bare = bare.join(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(
+            of_summary(&format!("See {bare} for it")),
+            Err(NotPostable::Summary(Fault::PrivatePath))
+        );
+    }
+}
+
+#[test]
+fn a_path_from_a_windows_variable_is_refused() {
+    for path in [
+        "%USERPROFILE%\\x",
+        "%userprofile%\\x",
+        "%ProgramFiles(x86)%\\x",
+        "(%TEMP%\\x)",
+        "%HOMEPATH:~0,3%\\x",
+        "$env:USERPROFILE\\x",
+        "$Env:TEMP/x",
+        "${env:APPDATA}\\x",
+        "\u{ff05}TEMP\u{ff05}\u{ff3c}x",
+    ] {
+        never_posted(&format!("See {path} for it"), Fault::PrivatePath);
+    }
+    for fine in [
+        "Reads %TEMP% and $env:TEMP once",
+        "Between 5% and 10% of it",
+        "From 5%-10% to 50%",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// A letter before a bot's name does not make it another word, unless the word is one.
+#[test]
+fn a_merge_bots_name_is_refused_with_a_letter_straight_before_it() {
+    for before in [
+        "x", "X", "z9x", "\u{e9}", "\u{44f}", "\u{5d0}", "\u{4e2d}", "\u{3b1}",
+    ] {
+        for name in ["bors", "bors merge", "bors retry", "Bors"] {
+            never_posted(&format!("Looks right {before}{name}"), Fault::BotName);
+        }
+    }
+    // Refused on purpose: a word that ends as the name does, with a merging command after it.
+    for text in [
+        "The neighbors merge",
+        "The neighbors, r+",
+        "The neighbors: r=me",
+    ] {
+        never_posted(text, Fault::BotName);
+    }
+    for fine in [
+        "It reads its neighbors and merges them",
+        "The kNearestNeighbors and list_neighbors calls read well",
+        "It harbors no lock, and labors less",
+    ] {
+        assert!(of_summary(fine).is_ok(), "{fine}");
+    }
+}
+
+/// The screen reads a text a fixed number of times, whatever is in it.
+#[test]
+fn a_long_hostile_text_is_read_in_time() {
+    const LONG: usize = 200_000;
+    let of = |part: &str, end: &str| part.repeat(LONG / part.len()) + end;
+    for (text, fault) in [
+        (
+            format!("%{}2Fopt", "25".repeat(LONG / 2)),
+            Fault::AbsolutePath,
+        ),
+        (of("%2", "%46opt/x /opt"), Fault::AbsolutePath),
+        (of("users/ ", "users/a/b"), Fault::PrivatePath),
+        (of("users/a ", "users/a/b"), Fault::PrivatePath),
+        (of("%a", "%\\x"), Fault::PrivatePath),
+        (
+            of("srv/work/a-projects ", "srv/work/a-project"),
+            Fault::PrivatePath,
+        ),
+        (of("neighbors ", "xbors"), Fault::BotName),
+        (of("\u{2215} ", "\u{2215}opt"), Fault::AbsolutePath),
+    ] {
+        let began = std::time::Instant::now();
+        let found = unpostable(&text, Path::new(PROJECT));
+        let took = began.elapsed();
+        let opening: String = text.chars().take(24).collect();
+        assert_eq!(found, Some(fault), "{opening}");
+        assert!(took.as_secs() < 20, "{opening}: {took:?}");
     }
 }
 
@@ -659,8 +883,8 @@ fn each_refusal_says_what_is_wrong_and_who_can_mend_it() {
         (Fault::BotName, "names a bot that merges"),
         (
             Fault::PrivatePath,
-            "has what may be a private path (a ~ before a slash, or a word with -home- or \
-             -users- in it, reads as one)",
+            "has what may be a private path (a ~ before a slash, a folder in home/ or users/, or \
+             a word with -home- or -users- in it, reads as one)",
         ),
     ] {
         assert_eq!(NotPostable::Summary(fault).to_string(), summary(what));
