@@ -43,7 +43,7 @@ impl purlis_host::Hands for Program {
         Ok(())
     }
 
-    fn ends(&self, _program: &str) -> Result<(), String> {
+    fn ends(&self, _program: &str, _told: bool) -> Result<(), String> {
         self.ended.store(true, Ordering::SeqCst);
         Ok(())
     }

@@ -7184,7 +7184,11 @@ impl Chats {
         // (#6309): the values themselves go to its start.
         let signed_in_with = (!handed.is_empty()).then(|| {
             (
-                handed.named(&self.project, identity.id.as_deref()),
+                handed.named(
+                    &self.project,
+                    identity.id.as_deref(),
+                    identity.run.as_deref(),
+                ),
                 handed.known(),
             )
         });
@@ -7921,6 +7925,11 @@ impl Chats {
                 tracing::warn!(
                     "purlis: chat {session}'s number was not kept with its read-here folder ({why})"
                 );
+            }
+            // What it is handed from now on is named for its run (#10618).
+            if let Some(id) = &identity.id {
+                let run = identity.run.as_deref();
+                purlis_core::secrets::handedto::begins(&self.project, session, id, run);
             }
             // Named on disk before its program exists (#6309): a crash after it starts leaves
             // what masks its screen, and where that fails the chat is ended below.
@@ -9365,7 +9374,8 @@ impl Chats {
         purlis_core::forge::mergestance::ChatFloors {
             away: false,
             chat: Some(id.to_owned()),
-            teller: None,
+            // Read for its mode alone: no merge goes through it.
+            teller: std::sync::Arc::new(purlis_core::forge::mergestance::TellsNobody),
             started,
             chain: Box::new(move || {
                 if for_chain.chain_lifted(&chain_of) {
@@ -11035,6 +11045,18 @@ impl Chats {
 
     /// What was open, to write down.
     pub fn record(&self) -> Record {
+        self.record_with(|session| self.sessions.process_id(session))
+    }
+
+    /// **The chats of [`Self::record`], but for the process each runs as**: no program is asked, so
+    /// it never waits for one that is being ended. A merge is judged by it, on the forge route's
+    /// own thread (#10664).
+    pub(crate) fn recorded_chats(&self) -> Vec<Chat> {
+        self.record_with(|_| None).chats
+    }
+
+    /// [`Self::record`], each chat's process as `process_of` says it.
+    fn record_with(&self, process_of: impl Fn(u32) -> Option<u32>) -> Record {
         // The chats a launch has still to start are written as they were recorded, each in
         // its place: a record written before one starts still holds it.
         let coming = lock(&self.coming).clone();
@@ -11043,7 +11065,7 @@ impl Chats {
         // and nothing else may wait on `open` that long (R2-2).
         let pids: HashMap<u32, Option<u32>> = ordered
             .iter()
-            .map(|&session| (session, self.sessions.process_id(session)))
+            .map(|&session| (session, process_of(session)))
             .collect();
         let models = lock(&self.models).clone();
         let attendance = lock(&self.attendance).clone();
@@ -12456,6 +12478,21 @@ impl Chats {
         let KeepingLeft { screens, by, chats } = keeping;
         screens.wait_until(by);
         self.sessions.close_left(&chats);
+    }
+
+    /// Closes each of `dropped` that the session host left running, by its number and its run.
+    pub(crate) fn close_dropped_left(&self, dropped: &[Chat]) {
+        if dropped.is_empty() {
+            return;
+        }
+        let left = self.sessions.runs_left();
+        let numbers: Vec<u32> = dropped
+            .iter()
+            .filter_map(|chat| chat.number.zip(chat.identity.run.clone()))
+            .filter(|its| left.contains(its))
+            .map(|(number, _)| number)
+            .collect();
+        self.sessions.close_left(&numbers);
     }
 
     /// Ends every chat, and does not return until their programs are gone.

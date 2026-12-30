@@ -25,6 +25,7 @@ use purlis_core::dispatchrecord::{
     self, ABOVE_MAX_HOPS, Asked, ChatRef, Lineage, WaitsFor, lineage_of,
 };
 use purlis_core::reopen::Mode;
+use purlis_core::requestended::{self, How};
 use purlis_core::waitingwords::{self, Became, StillMerges, WaitWord};
 
 use crate::planes::Held;
@@ -339,14 +340,19 @@ fn close_one(held: &Held, one: &Waiting, gone: &HashSet<&str>, ended: &[Ended]) 
     })
 }
 
-/// **How many waiting tasks would end were the chats of `closing` to end** (#10654), as [`look`]
-/// would end them: those below one of them, or below a waiting task that ends so, with no chat left
-/// that may wake them. What a close says before it is answered. Nothing is read where none waits.
-pub(crate) fn ending_with(held: &Held, closing: &[u32]) -> u32 {
+/// **How many waiting tasks would end were the chats of each of `closings` to end** (#10654), as
+/// [`look`] would end them: those below one of them, or below a waiting task that ends so, with no
+/// chat left that may wake them. What a close says before it is answered. The waiting tasks are read
+/// once.
+pub(crate) fn ending_with_each<const N: usize>(held: &Held, closings: [&[u32]; N]) -> [u32; N] {
     let waiting: Vec<Waiting> = waiting_now(held)
         .into_iter()
         .filter_map(|one| read(held, one))
         .collect();
+    closings.map(|closing| ending_among(held, &waiting, closing))
+}
+
+fn ending_among(held: &Held, waiting: &[Waiting], closing: &[u32]) -> u32 {
     if waiting.is_empty() {
         return 0;
     }
@@ -358,7 +364,7 @@ pub(crate) fn ending_with(held: &Held, closing: &[u32]) -> u32 {
     let closed = gone.len();
     loop {
         let before = gone.len();
-        for one in &waiting {
+        for one in waiting {
             if one.chain.iter().any(|up| gone.contains(up.id.as_str())) && ends(held, one, &gone) {
                 gone.insert(&one.id);
             }
@@ -458,6 +464,8 @@ pub(crate) struct Closing {
     request: u64,
     /// The limit of the person's purlis stopped it at, where they did not close it themselves.
     limit: Option<purlis_core::dispatchlimits::Reached>,
+    /// How its request ended while a stop or a cancel had it, and in which repo (#10659).
+    request_ended: Option<(String, How)>,
 }
 
 impl Closing {
@@ -470,11 +478,16 @@ impl Closing {
         if let Some(id) = me.id.as_deref() {
             crate::waitback::said_after(held, id);
         }
+        let request_ended = me
+            .id
+            .as_deref()
+            .and_then(|id| held.tasks().ended_in_a_stop(id));
         Some(Self {
             chat: task,
             me,
             request,
             limit: None,
+            request_ended,
         })
     }
 
@@ -498,6 +511,7 @@ impl Closing {
             },
             request,
             limit: None,
+            request_ended: None,
         })
     }
 
@@ -519,8 +533,11 @@ impl Closing {
     }
 
     /// What the asking chat, whose id is `asker`, is answered as it closes the task: that the
-    /// request is still open, and who can still merge it.
+    /// request is still open, and who can still merge it, or how it ended.
     pub(crate) fn left(&self, held: &Held, asker: Option<&str>) -> String {
+        if let Some((path, how)) = &self.request_ended {
+            return requestended::in_place_of_a_report(self.request, path, *how);
+        }
         let repo = repo_of(held, &self.me);
         waitingwords::still_open(self.request, repo.as_deref(), &self.merges(held, asker))
     }
@@ -549,6 +566,22 @@ pub(crate) fn closed_by_the_person(held: &Held, closed: &Closing) {
     };
     // With nobody above it, the person closed it, or set the limit, and sees it.
     if let Some(told) = chain.iter().find(stays) {
+        if let Some((repo, how)) = closed.request_ended.clone() {
+            let word = requestended::Word {
+                chat: closed.chat,
+                id: Some(id.to_owned()),
+                task: closed.me.name.clone(),
+                request: closed.request,
+                repo,
+                how,
+            };
+            if let Some(to) = held.chats().session_of_id(&told.id) {
+                crate::dispatched::request_ended_said(held, to, word);
+                crate::dispatched::told_or_settled(held, to);
+            }
+            closed.told(held);
+            return;
+        }
         let merges = closed.merges(held, Some(&told.id));
         let word = WaitWord {
             chat: closed.chat,

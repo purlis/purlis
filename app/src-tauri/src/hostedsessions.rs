@@ -5900,9 +5900,13 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // How far a forge fetch on a runner has come (#9362): the window shows it once the
             // forge source is on (G4), and nothing draws it until then.
             Told::Pushed(Pushed::CodeFetchProgress { .. }) => {}
-            // What a project's home holds moved (#2226): this window presses no stop in a home yet,
-            // so there is nothing to ask it for.
-            Told::Pushed(Pushed::HomeMoved { .. }) => {}
+            // What a project's home holds moved (#2226): this window asks what, by telling it.
+            Told::Pushed(Pushed::HomeMoved { project }) => {
+                let hears = lock(&shared.hearing).get(&project).cloned();
+                if let Some(hears) = hears {
+                    hears.home().moved();
+                }
+            }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
                 if let Some(hears) = hears {
@@ -8349,6 +8353,15 @@ impl SessionHost for HostedSessions {
             .map(|program| program.id.clone())
     }
 
+    fn ends_program(&self, program: &str) {
+        match self.link() {
+            Ok((link, _)) => link.send(Command::Close {
+                program: program.to_owned(),
+            }),
+            Err(why) => tracing::warn!("purlis: a chat's program was not ended ({why})"),
+        }
+    }
+
     /// Every chat of a pool's runner's host is that runner's: it records their turns where the
     /// link to it speaks 1.78 (#5427).
     fn records_turns_of(&self, _id: u32) -> bool {
@@ -9572,7 +9585,23 @@ impl SessionHost for HostedSessions {
         if self.link().is_err() || self.left_unread.load(Ordering::SeqCst) {
             return;
         }
-        let left: Vec<HeldProgram> = lock(&self.left).drain().map(|(_, left)| left).collect();
+        // What the project's home on this machine started is never the window's to end (#10618). Read
+        // after the host said what it holds: each is kept there before its program runs.
+        let may_end = if self.on_a_runner {
+            None
+        } else {
+            match purlis_core::homechats::may_end(&self.root) {
+                Ok(may_end) => Some(may_end),
+                Err(why) => {
+                    tracing::warn!("purlis: {why}, so no chat left in the session host is ended");
+                    return;
+                }
+            }
+        };
+        let left: Vec<HeldProgram> = lock(&self.left)
+            .extract_if(|_, left| may_end.as_ref().is_none_or(|may| may(&left.program)))
+            .map(|(_, left)| left)
+            .collect();
         self.closes_left(left);
     }
 

@@ -160,6 +160,7 @@ pub mod heldact;
 pub mod heredoc;
 pub mod hibernateafter;
 pub mod hibernatedscreens;
+pub mod homechats;
 pub mod homenumbers;
 #[cfg(unix)]
 pub mod homeprojects;

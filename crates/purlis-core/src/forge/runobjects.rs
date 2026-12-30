@@ -100,7 +100,7 @@ pub const MOST_CACHED: usize = 256;
 const MOST_ID_LEN: usize = 128;
 
 /// How long the forge has to answer. A request waits on it, so it is short.
-pub(crate) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+pub const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
     ... on PullRequest { repository { nameWithOwner } } \

@@ -999,7 +999,7 @@ struct State {
     /// that clone, as the clone's own record keeps them.
     dealt: HashMap<HeldAt, u32>,
     /// The number of each chat being started, until it is listed or has failed (#10618).
-    numbers_starting: HashSet<(HeldAt, u32)>,
+    numbers_starting: HashMap<(HeldAt, u32), Vec<at_home::EndedMeanwhile>>,
     /// What each start this host was sent came to, by its run (#10845).
     starts_seen: of_starts::StartsSeen,
     /// The profile and harness of each start under way (#4142).
@@ -1468,6 +1468,20 @@ struct Ending {
 enum OpenedBy {
     ThisHost,
     Relayed(Option<String>),
+}
+
+/// Whether chat `asker` may start a chat, by what its project's channel knows of it
+/// ([`Channel::starts_nothing`]), asked off the runtime as it may wait.
+async fn may_start(channel: Option<Arc<dyn Channel>>, asker: u32) -> Result<(), Refusal> {
+    let refuses = tokio::task::spawn_blocking(move || match channel {
+        Some(channel) => channel.starts_nothing(asker),
+        None => Some(crate::NOT_KNOWN_TO_START.to_owned()),
+    });
+    match refuses.await {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(not_started(why)),
+        Err(why) => Err(not_started(why.to_string())),
+    }
 }
 
 /// Says the host's act `by` is ending a program, keeping the highest where another is already.
@@ -3276,10 +3290,12 @@ impl Hosting {
             let mut state = self.state();
             let held = std::mem::take(&mut state.projects);
             // Every program not yet closed, running or ended: closing is what takes one out.
+            // A chat being started counts too (#10618).
             let unclosed: HashSet<HeldAt> = state
                 .programs
                 .values()
                 .map(|hosted| hosted.at.clone())
+                .chain(state.numbers_starting.keys().map(|(at, _)| at.clone()))
                 .collect();
             let (kept, gone): (Vec<_>, Vec<_>) = held
                 .into_iter()
@@ -3376,9 +3392,29 @@ impl Hosting {
     }
 
     /// **Starts a chat of this host's own accord** (#2226), in a project it is the home of, with
-    /// no device linked: under every check a device's start is under, and by names alone.
-    pub async fn start_as_home(&self, chat: NamedChat) -> Result<Answer, Refusal> {
-        self.start(chat.start(), None).await
+    /// no device linked: under every check a device's start is under, and by names alone. `asker` is
+    /// the number of the chat that asks for it, none where no chat does.
+    pub async fn start_as_home(
+        &self,
+        chat: NamedChat,
+        asker: Option<u32>,
+    ) -> Result<Answer, Refusal> {
+        let Some(asker) = asker else {
+            return self.start(chat.start(), None).await;
+        };
+        let at = at_home::place_for(&self.state(), &chat.project, None)?;
+        let channel = self.channel(&at);
+        may_start(channel.clone(), asker).await?;
+        let started = self.start(chat.start(), None).await?;
+        // A stop of it that began while this one started: what it started does not outlive it. One that
+        // begins from here on finds this one listed.
+        if let Err(why) = may_start(channel, asker).await {
+            if let Answer::ProgramStarted { program, .. } = &started {
+                self.close(program)?;
+            }
+            return Err(why);
+        }
+        Ok(started)
     }
 
     /// Starts what `asked` asks for over its link, or, with none, what this host does as its
@@ -3433,7 +3469,7 @@ impl Hosting {
             None
         };
         // The number and the id are taken under one hold, so two starts never share either.
-        let (program, number, at, mut starting_as) = {
+        let (program, number, at, starting_as) = {
             let mut state = self.state();
             let at = at_home::place_for(&state, &start.project, asked)?;
             if numbered {
@@ -3454,7 +3490,7 @@ impl Hosting {
             // One number is one start's until its chat is listed or has failed (#10618).
             if let Some(named) = start.number
                 && numbered
-                && state.numbers_starting.contains(&(at.clone(), named))
+                && state.numbers_starting.contains_key(&(at.clone(), named))
             {
                 return Err(not_started(format!(
                     "chat {named} is being started already"
@@ -3533,8 +3569,10 @@ impl Hosting {
                 state.dealt.insert(at.clone(), dealt.max(number));
                 number
             };
-            let starting_as =
-                numbered.then(|| at_home::StartingAs::taken(self, &mut state, &at, number));
+            // A window's own launch does not say, so it may.
+            let resumes = start.resume.is_some() || start.launch.is_some();
+            let starting_as = numbered
+                .then(|| at_home::StartingAs::taken(self, &mut state, &at, number, resumes));
             (program, number, at, starting_as)
         };
         // Kept before anything is composed for it, so no home that starts again deals it twice.
@@ -3610,9 +3648,14 @@ impl Hosting {
         let answers_a_launch = scope.is_some_and(|scope| scope.may(Power::Launch));
         // Read now: the link may end while the program starts, and the chat stays its window's.
         let started_for = asked.map_or(OpenedBy::ThisHost, |peer| opened_by(&self.state(), peer));
+        if let Some(starting_as) = starting_as.as_ref().filter(|_| home.is_some()) {
+            starting_as.is_composed(&start);
+        }
         // Composed off the runtime: a start the host composes itself reads the project's files
         // and starts its confinement (#2171).
         let composed = {
+            // Its number is its own until it is composed, even where this ask is dropped meanwhile.
+            let starting_as = starting_as.clone();
             let hosting = self.clone();
             let start = start.clone();
             let link = asked.map(link_of);
@@ -3632,6 +3675,7 @@ impl Hosting {
                 _ => None,
             };
             tokio::task::spawn_blocking(move || {
+                let _starting_as = starting_as;
                 let beside = ForTheProgram {
                     hosting: hosting.clone(),
                     program,
@@ -3691,8 +3735,7 @@ impl Hosting {
             Err(why) => {
                 forget(&channel);
                 self.end_confinements_of(&program);
-                self.its_chat_did_not_start(home.as_ref(), &start, number)
-                    .await;
+                at_home::did_not_start(starting_as.as_ref()).await;
                 return Err(not_started(why));
             }
         };
@@ -3758,27 +3801,54 @@ impl Hosting {
                 name: made.name.clone(),
                 email: made.email.clone(),
             });
+        // One started by its names at its home is kept as the home's before its program runs
+        // (#10618), so whoever opens the project later finds it. One with a window's launch is
+        // that window's to keep.
+        let kept_at = home.as_ref().filter(|_| start.launch.is_none());
+        if let Some(home) = kept_at {
+            let chat = crate::ChatAtHome {
+                id: program.clone(),
+                number,
+                run: start.run.clone(),
+                kind: start.kind,
+                harness: start.harness.clone(),
+                profile: start.profile.clone(),
+                workspace: start.workspace.clone(),
+                persona: start.persona.clone(),
+                cwd: cwd.clone(),
+                sandbox: sandbox.clone(),
+                without_sandbox: start.without_sandbox,
+            };
+            if let Err(why) = self.keeps_its_chat(home, chat, starting_as.clone()).await {
+                forget(&channel);
+                self.end_confinements_of(&program);
+                at_home::did_not_start(starting_as.as_ref()).await;
+                return Err(why);
+            }
+        }
         if let Some(channel) = &channel {
             channel.starts_with(number, &spec.env);
         }
         // Starting a program opens a terminal and forks: off the runtime.
-        let hosting = self.clone();
+        let (hosting, held) = (self.clone(), starting_as.clone());
+        let runs = move || {
+            let _held = held;
+            hosting.inner.run.run(spec)
+        };
         seen.runs(&sandbox);
-        let running = match tokio::task::spawn_blocking(move || hosting.inner.run.run(spec)).await {
+        let running = match tokio::task::spawn_blocking(runs).await {
             Ok(Ok(running)) => running,
             Ok(Err(why)) => {
                 seen.did_not_run();
                 forget(&channel);
                 self.end_confinements_of(&program);
-                self.its_chat_did_not_start(home.as_ref(), &start, number)
-                    .await;
+                at_home::did_not_start(starting_as.as_ref()).await;
                 return Err(not_started(why));
             }
             Err(why) => {
                 forget(&channel);
                 self.end_confinements_of(&program);
-                self.its_chat_did_not_start(home.as_ref(), &start, number)
-                    .await;
+                at_home::did_not_start(starting_as.as_ref()).await;
                 return Err(not_started(why.to_string()));
             }
         };
@@ -3865,7 +3935,7 @@ impl Hosting {
                 },
             );
             // Its number is the listed chat's now, under the one hold.
-            if let Some(starting_as) = &mut starting_as {
+            if let Some(starting_as) = &starting_as {
                 starting_as.is_listed(&mut state);
             }
             Some(windowless)
@@ -3877,8 +3947,7 @@ impl Hosting {
             let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
             forget(&channel);
             self.end_confinements_of(&program);
-            self.its_chat_did_not_start(home.as_ref(), &start, number)
-                .await;
+            at_home::did_not_start(starting_as.as_ref()).await;
             return Err(not_started(STOPPING.into()));
         };
         // Written down before the start is answered, so a host killed from here on leaves it
@@ -3912,6 +3981,12 @@ impl Hosting {
             // Before the start is answered, as its host record line is.
             let (hosting, program) = (self.clone(), program.clone());
             let _ = tokio::task::spawn_blocking(move || hosting.keep_as_it_is_now(&program)).await;
+        }
+        // Once its end is heard, the host record has it and it is kept for the next host: this may
+        // wait on the file's lock, and an ask dropped meanwhile goes no further.
+        if let Some(home) = kept_at {
+            self.its_chat_began(home, &program, start.run.as_deref())
+                .await;
         }
         if windowless {
             self.end_what_ends_with_its_window().await;
@@ -5029,8 +5104,13 @@ impl Hosting {
     }
 
     /// Forgets `program` at once, so its number is free when this answers, and ends it off the
-    /// runtime; its views end with its output.
-    fn close(&self, program: &str) -> Result<Answer, Refusal> {
+    /// runtime; its views end with its output. Answers the run it found.
+    fn close(&self, program: &str) -> Result<at_home::ClosedRun, Refusal> {
+        let found = |at: &HeldAt, run: &Option<String>| at_home::ClosedRun {
+            at: at.clone(),
+            chat: program.to_owned(),
+            run: run.clone(),
+        };
         let (hosted, confinements) = {
             let mut state = self.state();
             let Some(hosted) = state.programs.remove(program) else {
@@ -5048,7 +5128,7 @@ impl Hosting {
                 if let Some(channel) = self.channel(&left.at) {
                     channel.closed_after_its_host(left.number, program, &left.folder);
                 }
-                return Ok(Answer::Done);
+                return Ok(found(&left.at, &left.run));
             };
             stopping_by(&hosted.stopping, Stopped::Closed);
             state.closed.extend(hosted.process);
@@ -5065,12 +5145,13 @@ impl Hosting {
             channel.forget(hosted.number);
         }
         let (at, run) = (hosted.at.clone(), hosted.run.clone());
+        let closed = found(&at, &run);
         self.its_chat_is_over(at, hosted.number, program, run, move || {
             hosted.running.stop();
             drop(hosted);
             drop(confinements);
         });
-        Ok(Answer::Done)
+        Ok(closed)
     }
 
     /// **Ends every program that ends with its window** (1.42, #3274), as a quit would end it:
@@ -6221,7 +6302,11 @@ impl session::Host for Hosting {
                 Ok(Answer::Readiness(self.running(&program)?.readiness()))
             }
             Command::Stop { chat } => self.stop(&chat).await,
-            Command::Close { program } => self.close(&program),
+            Command::Close { program } => {
+                let closed = self.close(&program)?;
+                self.keeps_it_no_more(closed).await;
+                Ok(Answer::Done)
+            }
             Command::Deal { project } => self.deal(&project, peer).await,
             Command::DealtAlready { project, dealt } => self.dealt_already(&project, dealt, peer),
             Command::ReplyHeard {
@@ -6268,6 +6353,7 @@ impl session::Host for Hosting {
             } => match self.held_channel(&project, peer)? {
                 Some(channel) => {
                     let link = link_of(peer);
+                    channel.home_notes(link, &facts);
                     // Off the runtime: the home may be writing what it settles, which this waits for
                     // (#2226).
                     let told = tokio::task::spawn_blocking(move || {

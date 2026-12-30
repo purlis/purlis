@@ -45,6 +45,7 @@ fn report(said: &TaskReport) -> Word<'_> {
         summary: " The rollout is healthy. ",
         said: Some(said),
         below: vec!["check staging".to_owned()],
+        starts: None,
     }
 }
 
@@ -211,6 +212,7 @@ fn a_report_that_is_not_taken_comes_to_a_refusal_before_its_words_are_read() {
         summary: " ",
         said: Some(&DONE),
         below: Vec::new(),
+        starts: None,
     };
 
     assert_eq!(
@@ -413,4 +415,43 @@ fn a_stopped_handoff_is_told_of_and_settles_nothing() {
 
     assert!(comes.says.unwrap().stopped.is_some());
     assert_eq!((comes.owes, comes.record), (None, None));
+}
+
+/// #10659: the wait starts with the task's first report, which says it is no later one.
+#[test]
+fn a_first_done_report_starts_the_wait_on_the_open_request_and_no_other_report_does() {
+    fn starting(said: &TaskReport) -> Word<'_> {
+        Word::Report {
+            summary: "Built.",
+            said: Some(said),
+            below: Vec::new(),
+            starts: Some(12),
+        }
+    }
+    let due = from(Mode::Task, Owed::Due);
+
+    let first = comes(at(&due, NO_STOP), starting(&DONE));
+
+    assert_eq!(first.owes, Some(Owed::Waiting { request: 12 }));
+    let says = first.says.unwrap();
+    assert!(says.waits && !says.again);
+    assert_eq!(first.record.unwrap().lands, Lands::WhileItWaits);
+
+    // One that came out blocked, one that had reported before, and one being cancelled.
+    let blocked = saying(Outcome::Blocked);
+    let again = from(Mode::Task, Owed::Again);
+    let cancelling = Stop {
+        cancelling: true,
+        ..NO_STOP
+    };
+    for (from, stop, said, owes) in [
+        (&due, NO_STOP, &blocked, Owed::Again),
+        (&again, NO_STOP, &DONE, Owed::Sent),
+        (&due, cancelling, &DONE, Owed::Sent),
+    ] {
+        let comes = comes(at(from, stop), starting(said));
+        assert_eq!(comes.owes, Some(owes));
+        assert!(!comes.says.unwrap().waits);
+        assert_ne!(comes.record.unwrap().lands, Lands::WhileItWaits);
+    }
 }

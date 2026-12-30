@@ -656,3 +656,27 @@ fn a_task_waiting_on_its_request_rests_whoever_looked_at_it_and_owes_no_report()
     from.report = Owed::Again;
     assert_eq!(rested(&looked_at(&from)), Err(NotRested::LookedAt));
 }
+
+#[test]
+fn a_chat_is_never_hibernated_for_what_does_not_pass_and_what_passes_is_not_said_so() {
+    let with = |change: fn(&mut Facts)| {
+        let mut facts = at_rest();
+        change(&mut facts);
+        never(&facts)
+    };
+    assert_eq!(with(|_| {}), None);
+    assert_eq!(with(|one| one.line_coming = true), None);
+    assert_eq!(with(|one| one.looked_at = true), None);
+    assert_eq!(
+        with(|one| one.on_a_runner = true),
+        Some(NotRested::OnARunner)
+    );
+    assert_eq!(
+        with(|one| one.resumes_by_id = false),
+        Some(NotRested::CannotResume)
+    );
+    assert_eq!(
+        with(|one| one.reports_its_own_work = false),
+        Some(NotRested::CannotSeeItsOwnWork)
+    );
+}

@@ -372,6 +372,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`app/arrived/<chat>.json` — what can run later and has appeared in a chat's folders](#apparrivedchatjson--what-can-run-later-and-has-appeared-in-a-chats-folders)
   - [`app/chat-records/closed.json` — every chat that closed, by its number](#appchat-recordsclosedjson--every-chat-that-closed-by-its-number)
   - [`app/chat-records/dealt.json` — the highest number the project's home dealt](#appchat-recordsdealtjson--the-highest-number-the-projects-home-dealt)
+  - [`app/chat-records/home.json` — the chats the project's home started](#appchat-recordshomejson--the-chats-the-projects-home-started)
   - [`app/chat-screens/<ULID>.screen` — a dispatched task's last screen](#appchat-screensulidscreen--a-dispatched-tasks-last-screen)
   - [`app/chat-screens/.lock`](#appchat-screenslock)
   - [`app/hibernated-screens/<ULID>.screen` — a hibernated chat's kept screen](#apphibernated-screensulidscreen--a-hibernated-chats-kept-screen)
@@ -493,8 +494,8 @@ amended by V5, and ruled by V37 and D-FR24). It is written before the code that 
 
 **Settled by X31 and V5:**
 
-- **An additive change keeps `schema`.** A new optional key, file or section that an older
-  purlis can ignore safely does not bump anything.
+- **An additive change keeps `schema`.** A new optional key, file or section that an older purlis
+  can ignore safely does not bump anything.
 - **A reader keeps what it does not know.** A purlis that rewrites a file keeps every key,
   section and line it does not understand, in place. `charter.toml` is edited as text, one key
   at a time ([`charter.toml`](#chartertoml), *Encoding details*), and `workspace.json` is
@@ -866,7 +867,7 @@ Paths derived from the root (all in `derive`, `charter/config.py:661`) that land
 | `[risk].production_hosts` | array of str | optional; absent = `[]` | **purlis only** (#6011). **Hosts the project marks as production**, each with its subdomains (`example.com` covers `api.example.com`), compared without case. An ask that reaches one (a sandbox's host, a URL in a command or a tool's input) is high-risk, as one that reaches a host with a `prod` or `production` label is. Hand-edited; a value that is not a string is ignored. Not read from `charter.local.toml`. | stable | `crates/purlis-core/src/askrisk.rs` `Facts::read` |
 | `[workflow_dispatch]` | table: `"owner/name"` → array of str | optional; absent = nothing dispatchable | **purlis only** (ADR 0128, amended 2026-12-01, #8381). **The GitHub workflows a chat may start, per repo**, by file name: `"purlis/purlis" = ["stories.yml"]`. The forge route carries a chat's `workflow_dispatch` (`gh workflow run stories.yml --ref BRANCH`) only for a workflow listed for that repo, named by its file name (a numeric id is refused), and only on a branch the chat owns. **List only a workflow that already runs branch code, on `pull_request` or `push`**: a dispatched workflow runs the branch's code with that workflow's own secrets and permissions. A dispatch's `inputs` pass through as the chat chooses them, and a job gated on `github.event_name == 'workflow_dispatch'` runs only under a dispatch, so list a workflow only after reading those jobs, too. A key that is not `owner/name` (compared without case), a value that is not a list, and a name that is not a workflow file's (`[A-Za-z0-9._-]`, ending `.yml` or `.yaml`, not starting with `.`, no `..`) add nothing. Hand-edited. Not read from `charter.local.toml`. **Read as `[policy]` is** (`enforcement::dispatchable_workflows_in_force`): from the file at the plane root's `HEAD`, never the working tree's, and **never more than this person accepted** (kept with the policy acceptance), so a workflow a commit adds waits for the person's press (*`workflow_dispatch owner/name:file`, from refused to dispatchable*), one it drops is refused at once, in a chat already running too (the route reads the list at every dispatch), and a file or a `[policy]` that does not read lists none. | stable | `crates/purlis-core/src/enforcement.rs` `dispatchable_in`; `forgeroute`'s `start_for` (the route, `ForgeProxy::with_dispatchable_workflows`) |
 | `[gitlab_ci_storage]` | table: `"host"` or `"host:port"` → str | optional; absent = only gitlab.com's own bucket is followed | **purlis only** (ADR 0128, amended 2026-12-10, G9b-I of #7795). **The one CI storage host of each GitLab instance**: `"git.corp.example" = "objects.corp.example"`. When a chat's credentialed read of that instance's API (a job's log or artifacts) is answered with a redirect to that host, the forge route follows it once, by a GET, with no credential, as it follows gitlab.com's to its bucket. A redirect to any host the table does not name, or names for another instance (the same host at another port is another instance), is not followed, and nothing but a read is. A key is the instance's host as its repos are recorded, with `:port` where it is not 443; a value is one host name (lower-cased; no port, path, scheme or address). A key or value that does not read, and two keys for one instance, name nothing. Hand-edited. Not read from `charter.local.toml`. **Read as `[policy]` is** (`enforcement::gitlab_ci_storage_in_force`): from the file at the plane root's `HEAD`, **never more than this person accepted**, so a host a commit names waits for the person's press (*`gitlab_ci_storage instance=storage`, from refused to followed*), one it drops is no longer followed at once, in a running chat too (the route reads it at every redirect), and a file or a `[policy]` that does not read names none. | stable | `crates/purlis-core/src/enforcement.rs` `ci_storage_in`; `forgeroute`'s `start_for` (`ForgeProxy::with_gitlab_ci_storage`); `forge/proxy/policy.rs` `follows_gitlab_ci_storage` |
-| `[merge_lineage]` | table: `reach` → `"any"` | optional; absent = one step | **purlis only** (#10502; ADR 0128 and ADR 0125, both amended 2026-12-26). **How far below it a chat may merge a request**: with `reach = "any"`, a request whose head was pushed by any task below the chat, within a fixed number of steps; absent, only by a task it dispatched itself. **The same key gates `purlis worktree give`** (#10674): without it no chat may give a branch. It widens nothing else: who may push, and the vouch each merge will need (not built yet, #10660), are the same with it and without it ([`docs/policy.md`](policy.md#merges-by-lineage)). `reach` is its one key and `"any"` its one value: another value, a key beside it, or a `merge_lineage` that is no table reads as absent, with one sentence in Settings › Project › Policy (*purlis can't read `[merge_lineage]` (…), so it is off.*), and turns no family strict. Top-level, not under `[policy]`, so a build from before it skips it. Written by a person, by hand or by the row *Merges from further down* in Settings › Project › Policy (hidden for now); a chat's write, commit or brokered write of it is refused as one of `[policy]` is (#10506). Not read from `charter.local.toml`, nor from a branch folder's copy. **Read as `[policy]` is**: from the file at the plane root's `HEAD`, **never more than this person accepted** (`policy_accepted`, below), so adding it waits for the person's press (*`merge_lineage`, from one step below to any step below*) and taking it out holds at once; a file or a `[policy]` that does not read says none. Only the app acts on it. **Not in force yet**: this build reads the key and acts on it nowhere (`MERGE_LINEAGE_GATE_OPEN` is `false`), so it asks for no press and is kept in no acceptance, until #10671 opens it. | stable | `crates/purlis-core/src/enforcement.rs` `merge_lineage_in`, `Resolved::merge_lineage` |
+| `[merge_lineage]` | table: `reach` → `"any"` | optional; absent = one step | **purlis only** (#10502; ADR 0128 and ADR 0125, both amended 2026-12-26). **How far below it a chat may merge a request**: with `reach = "any"`, a request whose head was pushed by any task below the chat, within a fixed number of steps; absent, only by a task it dispatched itself. **The same key gates `purlis worktree give`** (#10674): without it no chat may give a branch. It widens nothing else: who may push, and the vouch each merge needs (#10660), are the same with it and without it ([`docs/policy.md`](policy.md#merges-by-lineage)). `reach` is its one key and `"any"` its one value: another value, a key beside it, or a `merge_lineage` that is no table reads as absent, with one sentence in Settings › Project › Policy (*purlis can't read `[merge_lineage]` (…), so it is off.*), and turns no family strict. Top-level, not under `[policy]`, so a build from before it skips it. Written by a person, by hand or by the row *Merges from further down* in Settings › Project › Policy (hidden for now); a chat's write, commit or brokered write of it is refused as one of `[policy]` is (#10506). Not read from `charter.local.toml`, nor from a branch folder's copy. **Read as `[policy]` is**: from the file at the plane root's `HEAD`, **never more than this person accepted** (`policy_accepted`, below), so adding it waits for the person's press (*`merge_lineage`, from one step below to any step below*) and taking it out holds at once; a file or a `[policy]` that does not read says none. Only the app acts on it. **Not in force yet**: this build reads the key and acts on it nowhere (`MERGE_LINEAGE_GATE_OPEN` is `false`), so it asks for no press and is kept in no acceptance, until #10671 opens it. | stable | `crates/purlis-core/src/enforcement.rs` `merge_lineage_in`, `Resolved::merge_lineage` |
 | `[memory].share` | str | default `"local"`; one of `local`,`commit`,`push` | How far a written memory travels. Unknown value clamps to `local`. **In purlis, a deprecated alias of `[plane].mode`** (`local`→*not set*, `commit`→`commit`, `push`→`push`); `[plane].mode` wins when both are present, and `doctor` warns (ADR 0051). | stable | `charter/instance.py:466`, `charter/instance.py:265` |
 | `[workspace].default` | str | default `"default"` | Workspace used when nothing else selected. Validated by `workspace_name_ok` (`^[A-Za-z0-9][A-Za-z0-9._-]*$` + `contain.segment_ok`); invalid → fallback. | stable | `charter/instance.py:243`, `charter/instance.py:181` |
 | `[persona].default` | str | optional; blank = absent = `None` | The plane's front door persona. Written by `purlis persona default`. | stable | `charter/instance.py:259` |
@@ -2201,7 +2202,8 @@ and its tab says so (#3787).
   change of a listed request's base, so a chat that wrote it could take its own request off.
 - **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
   once nothing is queued. A request is added as the person's press puts it in the queue, or as
-  the app's watch of a merge ask finds it there, and is written again as a chat is named on it;
+  the app's watch of a merge ask finds it there, or as the forge queues a merge a chat made without
+  the person (#10664), and is written again as a chat is named on it;
   it goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with
   one of the kept ids is told how it ended. A chat with no lasting id is not kept: it is told
@@ -8374,7 +8376,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     A running task's record with a report among `earlier` and no `waits` is read as waiting too.
     **Version floor:** a purlis from before this key ends such a record without `end_told`, so the
     next launch of this one may tell a chat of an end it was told of already. No purlis before it
-    starts such a wait.
+    starts such a wait: a task's `done` report starts one since #10659, which came after this key,
+    and only in the app, so a pool's runner of any version starts none.
 
   **A finished task's row** is every record with `mode: "task"` and a `report`, not `cleared`,
   whose `asker.id` is the id of a chat the app has open and whose `worker.id` is not, oldest
@@ -8936,12 +8939,16 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   whether `guards.merge` is `log` or `off`. Its `host` is the repo, `<host>/<owner>/<repo>`, and
   it alone has `"request": <the request's number>`, `"head": "<the whole commit it was pinned
   to>"`, and, each only where there is one, `"voucher": "<the id of the chat that vouched for
-  it>"` (no line has it until a merge needs a vouch, #10660) and
-  `"ending": "<what came of it>"`, on a second line of the same request and head
-  (#10662): `merged`, `queued`, `refused <the forge's reason, on one line, or HTTP <status>>`, or
-  `no answer`, where it may have merged. A reader counts the first line and not the second, which
-  closes the oldest line of its repo, request and head that has no ending. A first line with none
-  is a merge whose answer purlis has not recorded. An older build reads both without the fields it
+  it>"` (none in a line written before a merge needed a vouch, #10660), `"pushed_by": "<the id of
+  the chat that pushed the head>"` (#10664) and `"ending": "<what came of it>"`, on a later line of
+  the same request and head (#10662): `merged`, `queued`, `refused <the forge's reason, on one line, or HTTP <status>>`, `no answer`, where it may have
+  merged, or `left the queue`. **A merge that is `queued` has a second ending** (#10664), `merged`
+  or `left the queue`, as its request merges or leaves the merge queue. A reader counts the first
+  line and no ending. `merged` and `left the queue` end the oldest queued line of their repo,
+  request and head, or with none the oldest with no ending; every other ending is of the oldest
+  with none. A first line with none is a merge whose answer purlis has not recorded: the next time
+  the project opens, one younger than a day is completed from one read of the forge, as is one
+  that is `queued` and no longer in `merge-queued`. An older build reads both without the fields it
   does not know. `<chat>` is the chat's own id (its
   ULID, ADR 0066), as the app started its harness with it (`$PURLIS_CHAT_ULID`). A harness the
   app did not start has none, and writes nothing.
@@ -8952,9 +8959,11 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   a host that is no `host:port`. A log stops at 10,000 lines (`enforcement::MOST_LINES`); a line
   past it is dropped. Best effort: a line that cannot be written changes no outcome, **except a
   carried merge's**: it is on the disk before the merge is sent, and where it cannot be written,
-  or the log has no room for it and its ending, the merge is held for the person. The room for an
-  ending that has not come is kept from every other line. The ending is written once the merge's
-  Inbox update is kept, and one that cannot be written leaves the first line open. The hook socket
+  or the log has no room for it and its ending, the merge is held for the person, and a line only
+  partly written is taken out again. The room for an ending that has not come, a queued merge's
+  second one included, is kept from every other line; `queued` itself is written only where that
+  room is left. An ending is written once the merge's Inbox update is kept, and one that cannot be
+  written leaves the first line open. The hook socket
   takes no line with a merge's fields. **Out of a chat's reach**: the
   folder is in the app's own (`app/`), which every harness's compiled sandbox denies a chat
   writing; a chat with no sandbox runs as the person and can write it.
@@ -9039,6 +9048,36 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Tier:** Clone state — lost, a home may deal again a number that no other record names.
 - **Git:** gitignored (under `/.charter/`).
 - **Written by:** `crates/purlis-core/src/homenumbers.rs`.
+
+### `app/chat-records/home.json` — the chats the project's home started
+- **What:** each chat a session host started in this project as its home, by the chat's names, with
+  no window (#10618, ADR 0134), until that chat is closed: what lets a window that opens the
+  project later take each back, and end none of them. A file of its own because
+  [`app/reopen.json`](#appreopenjson) is written whole by the window alone.
+- **Format:** JSON on one line, mode 0600, replaced whole through a temp file under the lock on the
+  folder that `closed.json` is written under: `{"v": 1, "chats": [...]}`. Each chat has `id` (a
+  ULID), `number`, `began` (`false` until its program was started) and, where known, `run`,
+  `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd` and `sandbox` (`on`, `off` or
+  `none`). A `sandbox` that is missing, or is another word, is not known: such a chat is never
+  started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
+- **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
+  again once it did, and as the chat fails to start or is closed, each by its `id` and `run`: a chat
+  that cannot be kept is not started, nor one whose number is another chat's here. Read by a window
+  as it opens the project: a chat it names that still runs, by its number and run, and that
+  `app/reopen.json` does not name is taken back as it runs. No program it names is ended for having
+  no tab. One that `closed.json` holds under the same `id` and number was closed since: it is not
+  taken back, and ends. So does one a fresh start drops, in the run it dropped, whatever the two
+  files say. Where `closed.json` cannot be read, it is as where this file cannot. What is swept by
+  age at the project's open spares the chats it names, and spares every chat's where it cannot be
+  read. So does what settles the dispatches of chats that
+  are gone, and the look at the worktrees of ended dispatches, for the folder each chat stands in. **One that cannot be read, holds an id or a number twice, or is
+  of another version is never written over**: the window then ends no chat left running, takes none
+  back by it, and says so on the project's row. Opened from the project's root following no link.
+  Denied a sandboxed chat's reading and writing under every harness, as the rest of the folder is.
+- **Tier:** Clone state — lost, a window that opens the project ends the chats its home started, as
+  any it does not know.
+- **Git:** gitignored (under `/.charter/`).
+- **Written by:** `crates/purlis-core/src/homechats.rs`.
 
 ### `app/chat-screens/<ULID>.screen` — a dispatched task's last screen
 - **What:** what a dispatched task's chat showed as it closed (#6214, parent #5820; the
@@ -9126,8 +9165,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   **Never a value**: the values themselves are known only in memory, as a keyed digest
   (`secrets::handedto`), and here only as prints and seals under the plane's key.
 - **Format:** one JSON object per line, `{"chat": "<ULID>", "vault": "<vault>", "key": "<key>",
-  "nonce": "<32 hex>", "shown": [...], "seal": "<64 hex>"}`, and `"form"` where the value was handed
-  in another form than as read: `"dotenv-escaped"`, as a dotenv file holds it; `{"tunnelled":
+  "nonce": "<32 hex>", "shown": [...], "seal": "<64 hex>"}`, with `"run": "<ULID>"` where the
+  process that wrote it knew which run of the chat the value was handed in (#10618; an older line
+  names none), and `"form"` where the value was handed in another form than as read: `"dotenv-escaped"`, as a dotenv file holds it; `{"tunnelled":
   {"port": <n>, "pgsslmode": <mode or null>, "reads_hostaddr": <bool>, "escaped": <bool>}}`, pointed
   at a tunnel on the loopback's port `<n>` (#1667); or `"unrepeatable"`, a one-time code or a minted
   token, made once. `form` is a record of how the chat was handed it; nothing reads it to mask.
@@ -9140,29 +9180,39 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   the seal (purpose `a value handed to a chat, v2`) of the chat's id, the vault, the key, the nonce
   and the form. `nonce` is 16 bytes drawn at random as the line is written. The line's `seal`
   (purpose `a line naming what a chat was handed`) covers the chat's id, the vault, the key, the
-  nonce and `[<entry>, <shown>]` as JSON. **`chat` is the id (ULID) of the chat the line was written
+  nonce, `[<entry>, <shown>]` as JSON and, where the line names one, the run. **`chat` is the id (ULID) of the chat the line was written
   for, in clear, and every seal covers it** (#7129). Two chats may have had one number (#10618), so
   the file holds the lines of each, and a screen of that number is masked by all of them, each
   looked for under the id of the chat it names. Every seal is `HMAC-SHA256` of its parts, each ended
   by a NUL, under a key derived from `fingerprint.key` for its purpose alone (`fingerprint::seal`):
   no use without the plane's key, which no sandboxed chat reads. A value handed again in the same
-  form is not named again by the process that named it, though the window and the session host, or a
+  form and the same run is not named again by the process that named it, though the window and the session host, or a
   launch after a crash, each name it once more. Written whole through a temp file (mode 0600, its
   folder 0700) under an `flock` of the folder, since the window and the session host both write it,
   and read through no link.
 - **Status:** **internal** — **purlis only**. Written by the app before it hands a chat a value, for
-  every chat. As the chat closes for good its own lines go, and the file with the last one; another
-  chat's lines stay, and so does a line that cannot be told. A value whose entry cannot be named
+  every chat. As its window closes the chat for good its own lines go, and the file with the last
+  one; another chat's lines stay, and so does a line that cannot be told. As a run of it is over at
+  the project's home, the lines of that run go, with those of the runs that home knows came before
+  it and those that name no run: a line of a later run stays (#10618). A start
+  that failed takes off its own; where it was to go on with an earlier run's conversation, the lines
+  of a run that ended meanwhile stay until a later run is over. A value whose entry cannot be named
   here is not handed: the chat is told so, and a chat whose profile's sign-in cannot be is ended as
-  it starts. Denied a sandboxed chat's reading and writing under every harness: a chat that rewrote
-  its own would choose what its kept screen is masked with. **Collected at the project's open**
-  (`secrets::handedto::on_open`, from `retention::on_open`) once last written 30 days or more
-  before, but a chat's the reopen record will bring back. A file that does not read, a line in it
-  that does not, and a line whose own seal is not purlis's as it stands and for the chat it names
-  (edited, of an earlier shape, sealed under a key since made again, or one purlis did not write),
-  or that the plane has no key to check, leave that task's screen not kept. A write keeps every
-  line: one it cannot check stays, and keeps the screen not kept. A chat with no id is handed
-  nothing. A window of a screen is masked only where its print matches and it seals the same.
+  it starts. Denied a sandboxed chat's reading and writing under every
+  harness: a chat that rewrote its own would choose what its kept screen is masked with. **Collected
+  at the project's open** (`secrets::handedto::on_open`, from `retention::on_open`) once last
+  written 30 days or more before, but a chat's the reopen record will bring back or `home.json`
+  names, and none where either cannot be read. A file that does
+  not read, a line in it that does not, and a line whose own seal is not purlis's as it stands and
+  for the chat it names (edited, of an earlier shape, sealed under a key since made again, or one
+  purlis did not write), or that the plane has no key to check, leave that task's screen not kept. A
+  write keeps every line: one it cannot check stays, and keeps the screen not kept. **A file that
+  does not parse is neither written over nor taken off as its chat closes**, so until it is
+  collected a chat given that number later is handed nothing either, and is told so. A chat with no
+  id is handed nothing. **A purlis from before `run` that writes a file again leaves `run` out of its
+  lines**, which their seals then do not cover: those screens are not kept until the file is
+  collected. A window of a screen is masked only where its print matches and it seals the
+  same.
 - **Tier:** Clone state — names of vault entries only; lost, a task a crash left keeps its
   screen with what was handed before the crash unmasked, and nothing else is lost.
 - **Git:** gitignored (under `/.charter/`).
@@ -9531,8 +9581,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   - An entry of `words` (#10653) is purlis's own words of the chat's waiting tasks that no turn of
     it has had, oldest first, each as `purlis_core::dispatchtalk::PersonSaid` writes it: that one's
     program stopped, that its request ended, that a tell went out, or what became of it as a chat
-    above it ended, the person closed it, purlis stopped it at a limit or restarted, or the chat
-    that asked was resumed. A word names its task by its chat's `id`, since a number is dealt again.
+    above it ended, the person closed it, purlis stopped it at a limit or restarted, the chat
+    that asked was resumed, or why it ended at its report and did not wait (#10659: `at_the_cap`
+    with `most`, or `cannot_wait` with `why` and the `branch` a fix goes on). A word names its task by its chat's `id`, since a number is dealt again.
     Taken out as a turn has it, as its chat closes, and at a launch its chat did not come back at.
     Absent where there is none, and an entry that does not read is dropped alone.
   - **A key this purlis does not know is kept** as the file is written again (#10653). **Version

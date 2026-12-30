@@ -29,6 +29,20 @@ export function VouchSaid({ vouch }: { vouch: VouchShown }) {
   }
 }
 
+/**
+ * **purlis can't read its record of what the chats pushed** (#10664), at `path`: who pushed the head
+ * is not known, which is not that no chat did.
+ */
+export function PushesUnread({ path }: { path: string }) {
+  return (
+    <>
+      {"purlis can't read `"}
+      <Inert text={path} />
+      {"`, so it doesn't know which chat pushed this head."}
+    </>
+  );
+}
+
 /** **Which chat pushed the head** (#10656), by purlis's own record. */
 export function OwnerSaid({ owner }: { owner: string }) {
   return <Inert text={`${owner} pushed this head.`} />;

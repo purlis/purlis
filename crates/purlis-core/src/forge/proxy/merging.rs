@@ -43,6 +43,8 @@ pub enum Merging {
         voucher: String,
         /// The lasting id of the chat that pushed the head, as the record has it: only told.
         pushed_by: Option<String>,
+        /// The branch it merges into, as the forge says now.
+        base: String,
     },
     /// The person is asked.
     Held(MergeHeldBy),
@@ -225,7 +227,7 @@ pub(super) fn by_its_vouch(
                 .as_deref()
                 .filter(|name| !name.trim().is_empty())
                 .map_or_else(
-                    || "a chat purlis has no name for".to_owned(),
+                    || "a chat purlis does not know".to_owned(),
                     |name| format!("the chat {}", quoted(name, LONGEST_NAME)),
                 );
             format!(

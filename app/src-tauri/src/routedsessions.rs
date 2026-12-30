@@ -2676,6 +2676,11 @@ impl SessionHost for RoutedSessions {
         }
     }
 
+    fn ends_program(&self, program: &str) {
+        // Only this machine's host names a chat's program ([`Self::program_of`]).
+        self.here.ends_program(program);
+    }
+
     fn undo_turn_on(
         &self,
         pool: &str,

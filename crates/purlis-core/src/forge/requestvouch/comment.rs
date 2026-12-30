@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::{NotRecorded, Verdict};
 use crate::casefold::folded;
@@ -141,8 +142,8 @@ impl fmt::Display for NotPostable {
             Fault::BotName => f.write_str("names a bot that merges")?,
             Fault::Secret => f.write_str("reads as if it holds a secret")?,
             Fault::PrivatePath => f.write_str(
-                "has what may be a private path (a ~ before a slash, or a word with -home- or \
-                 -users- in it, reads as one)",
+                "has what may be a private path (a ~ before a slash, a folder in home/ or users/, \
+                 or a word with -home- or -users- in it, reads as one)",
             )?,
             Fault::AbsolutePath => f.write_str(
                 "has what may be an absolute path (a system folder's name, such as /tmp/ or \
@@ -158,14 +159,81 @@ impl fmt::Display for NotPostable {
 
 impl std::error::Error for NotPostable {}
 
+/// `text` with one turn of its disguises undone: its percent-encoding decoded, however often it
+/// was encoded, then each character a reader takes for a slash or a `~` as that one, and any other
+/// in its compatibility form. A text with none comes back as it is.
+pub(crate) fn undisguised(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    for c in percent_decoded(text).chars() {
+        match looks_like(c) {
+            Some(shape) => plain.push(shape),
+            // A fraction's own slash is part of a number.
+            None if c.nfkc().any(|part| part == '\u{2044}') => plain.push(c),
+            None => plain.extend(c.nfkc()),
+        }
+    }
+    plain
+}
+
+/// The slash or `~` that `c` is drawn as, by Unicode's table of confusables. A letter or a number
+/// is what it is, whatever it is drawn like: ordinary words hold it.
+fn looks_like(c: char) -> Option<char> {
+    if c.is_ascii() || c.is_alphanumeric() {
+        return None;
+    }
+    let mut shape = unicode_security::skeleton(c.encode_utf8(&mut [0; 4])).collect::<Vec<_>>();
+    shape
+        .pop()
+        .filter(|only| shape.is_empty() && matches!(only, '/' | '\\' | '~'))
+}
+
+/// `text` with every `%HH` decoded, one that decoding itself spells included. It is one pass, where
+/// decoding again and again would read a text of nested escapes once for each.
+fn percent_decoded(text: &str) -> String {
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    let mut read: Vec<u8> = Vec::with_capacity(text.len());
+    for byte in text.bytes() {
+        read.push(byte);
+        while let [.., b'%', high, low] = read[..]
+            && let Some(decoded) = digit(high)
+                .zip(digit(low))
+                .and_then(|(high, low)| u8::try_from(high * 16 + low).ok())
+        {
+            read.truncate(read.len() - 3);
+            read.push(decoded);
+        }
+    }
+    String::from_utf8_lossy(&read).into_owned()
+}
+
 /// A home folder's path (one a tool flattened into a name included), one from a home folder
-/// (`~/x`, `~name/x`, `$HOME/x`), or one through the project's `workspaces/`. Read of folded text.
+/// (`~/x`, `~name/x`, `$HOME/x`) or from a Windows variable, one that goes on past a folder in
+/// `home/` or `users/` with no slash before it, or one through the project's `workspaces/`. A
+/// placeholder for the folder's name is no name. Read of folded text.
 static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"/users/|/home/|\\users\\|-users-|-home-|~[\w.-]*[/\\]|\$[a-z_]\w*[/\\]|\bworkspaces[/\\]\S",
+        r"(?x)
+        /users/ | /home/ | \\users\\ | -users- | -home-
+        | ~[\w.-]*[/\\]
+        | \$(?:env:)?[a-z_]\w*[/\\] | \$\{[^}\s]*\}\\ | %[a-z_][^%\s]*%[/\\]
+        | \b(?:users|home)[/\\]+[^\s/\\:*{<\[$%][^\s/\\]*[/\\]
+        | \bworkspaces[/\\]\S",
     )
     .expect("a pattern this module wrote")
 });
+
+/// Whether `read` holds the path of `folder`, both folded, without the slash or the drive it opens
+/// with, and not as part of a longer name. A path of one folder is a word like any other.
+fn holds_without_its_root(read: &str, folder: &str) -> bool {
+    let bare = folder
+        .trim_start_matches(|c| !matches!(c, '/' | '\\'))
+        .trim_matches(['/', '\\']);
+    bare.contains(['/', '\\'])
+        && read.match_indices(bare).any(|(at, _)| {
+            !read[..at].ends_with(char::is_alphanumeric)
+                && !read[at + bare.len()..].starts_with(char::is_alphanumeric)
+        })
+}
 
 /// Whether `text` names a path that is this computer's own business: one under `project` or a home
 /// folder, a workspace's, or a vault's. Case is folded, as this computer's disk may fold it.
@@ -179,7 +247,10 @@ pub(crate) fn names_a_private_path(text: &str, project: &Path) -> bool {
             .into_iter()
             .flatten()
             .map(|folder| folded(&folder.display().to_string()))
-            .any(|folder| folder.len() > 1 && read.contains(&folder))
+            .any(|folder| {
+                folder.len() > 1
+                    && (read.contains(&folder) || holds_without_its_root(&read, &folder))
+            })
         || crate::leakguard::vault_path_matches(text)
         || [Some(project), real.as_deref()]
             .into_iter()
@@ -196,8 +267,8 @@ pub(crate) fn names_a_private_path(text: &str, project: &Path) -> bool {
 
 /// An absolute path with something written straight before it: the first slash of a flag
 /// (`-I/x`), or a folder that systems keep at their root, wherever in a path or a web address it
-/// is. `bin`, `lib` and `run` are left out, since a repo has folders of those names. Read of folded
-/// text.
+/// is. It is no whole list: a name that is as often a repo's own folder is not read as a system's.
+/// Read of folded text.
 static GLUED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)

@@ -1361,7 +1361,7 @@ The chat whose line stands for the branch in purlis's record of the branches cha
 written by its push through the forge route, or by a give to it. There is at most one. A branch whose
 standing line is the person's Allow, or which has no line, has none. The head owner, and a chat
 **above** it, may merge the branch's request without the person's press once another chat has
-**vouched** for it (ADR 0128, amended 2026-12-26; the vouch is not required yet, #10660).
+**vouched** for it (ADR 0128, amended 2026-12-26).
 _Avoid_: pusher, author (whoever wrote a commit), branch owner, running owner
 
 **Vouch**:
@@ -1370,7 +1370,7 @@ The app's record that a chat looked at a request's head at one commit, with the 
 **head owner**, or a chat in another lineage, and has never pushed to the branch or been given it. A
 merge purlis carries without the person needs a *ready* vouch at the exact head. It is a condition
 purlis checks, never the person's answer to an ask. A sentence says a chat "said not ready", never
-"vouched not ready" (ADR 0128, amended 2026-12-26; no merge needs one yet, #10660).
+"vouched not ready" (ADR 0128, amended 2026-12-26).
 _Avoid_: review (as a noun), approval (the forge's own), voucher (in text a person reads: say "the
 vouching chat"), land
 
@@ -1388,8 +1388,8 @@ it with a message, so a fix round reaches the chat that owns the branch. Its row
 `waiting on request N`. It ends when the forge says the request merged or closed, when no chat that
 may wake it is open, or when the person presses **Close now** or its asking chat cancels or closes it
 (ADR 0090, amended 2026-12-26). Built: the state (#10636), its hibernation (#10641), who may wake it
-(#10646), its limit and Close now (#10649), how it ends (#10650) and its row (#10654). **Nothing
-starts a wait until #10659**, so today a task still ends at its report.
+(#10646), its limit and Close now (#10649), how it ends (#10650), its row (#10654), its relaunch
+(#10653) and its start, at its first `done` report (#10659).
 _Avoid_: waiting for merge, parked
 
 **Dispatch grant**:
