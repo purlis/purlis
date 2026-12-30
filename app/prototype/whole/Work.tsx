@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. The middle of the window: tabs, panes, terminals.
+import { Ring } from "./gauge";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Columns2, Pin, Plus, Rows2, ShieldOff, Square, X } from "lucide-react";
 import { Mark } from "../calm/parts";
@@ -59,7 +60,7 @@ export function Work() {
   return (
     <main className="w-work" aria-label="Editor">
       <header className="bar w-tabs" data-tips={two ? "below" : undefined}>
-        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><OneAct id={tab.focus} /><BellOf id={tab.focus} /><PaneButtons id={tab.focus} always /></> : undefined} />}
+        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><OneAct id={tab.focus} /><BellOf id={tab.focus} />{!kindOf(tab.focus) && <Ring id={tab.focus} />}<PaneButtons id={tab.focus} always /></> : undefined} />}
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>

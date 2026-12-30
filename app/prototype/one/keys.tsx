@@ -3,7 +3,7 @@
 // strip, with the arrows inside it.
 import { save } from "../whole/things";
 import { useEffect } from "react";
-import { get, handled, listen, set, showEnd, showTab, startChat, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, workspacesOf, lowOpen, ends, type Side } from "../whole/store";
+import { get, handled, listen, set, showEnd, showTab, startChat, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
 import { inWalk } from "../notices/Hand";
 import { findInPane } from "../notices/Term";
 import { keyTo } from "../notices/place";
@@ -64,7 +64,8 @@ export function useWindowKeys() {
       if (event.ctrlKey && !event.metaKey && up && low === "g" && !dialog) return view("repos", "left");
       if (!cmd) return undefined;
       if (low === "k" && !up && !alt) return done(() => set({ palette: !s.palette }));
-      if (code === "KeyP" && !up && !dialog) return done(() => set({ palette: true }));
+      if (code === "KeyP" && alt && !up && (!dialog || s.allWs) && !s.palette) return done(() => set({ allWs: !s.allWs }));
+      if (code === "KeyP" && !up && !alt && !dialog) return done(() => set({ palette: true }));
       if (dialog) return undefined;
       if (alt && key.startsWith("Arrow")) return done(() => paneTo(key));
       if (code === "KeyB" && !up) return done(() => side(alt ? "right" : "left"));
@@ -86,7 +87,7 @@ export function useWindowKeys() {
       });
       if (low === "f") return done(findInPane);
       if (low === "n" || low === "t") return done(startChat);
-      if (/^[1-9]$/.test(key)) return done(() => { const to = workspacesOf(s)[Number(key) - 1]; if (to) { set({ ws: { ...s.ws, [s.project]: to } }); toTerminal(); } });
+      if (/^[1-9]$/.test(key)) return done(() => { const to = pinsOf(s)[Number(key) - 1]; if (to) { goWs(to); toTerminal(); } });
       return undefined;
     };
     addEventListener("keydown", down, true);

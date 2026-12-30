@@ -4,11 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { get } from "./store";
 import { Card } from "./two";
 
-type Shown = { id: string; on: HTMLElement; byKey: boolean };
+type Shown = { id: string; on: HTMLElement; byKey: boolean; byRest?: boolean };
 let open: (next: Shown | null) => void = () => undefined;
 let now: Shown | null = null;
 /** From a menu, or a press on a persona's square: beside `on`. The same press again closes it. */
-export const details = (id: string, on: Element | null) => { if (on instanceof HTMLElement) open(now?.on === on ? null : { id, on, byKey: false }); };
+export const details = (id: string, on: Element | null) => { if (on instanceof HTMLElement) open(now?.on === on && !now.byRest ? null : { id, on, byKey: false }); };
+/** A pointer that rests on the ring: the card goes again when the pointer leaves both; a press on the ring keeps it. */
+export const restOn = (id: string, on: HTMLElement) => { if (now === null && on.isConnected && !document.querySelector('[role="menu"], [role="dialog"]')) open({ id, on, byKey: false, byRest: true }); };
 /** From a row's menu, once the menu has gone. */
 export const detailsOfRow = (id: string) => requestAnimationFrame(() => {
   const on = document.querySelector<HTMLElement>(`.w-view[data-view="chats"] [data-row="${id}"]`);
@@ -41,9 +43,18 @@ export function Details() {
     };
     const press = (event: PointerEvent) => { const to = event.target as Element; if (now && !now.on.contains(to) && !to.closest(".w-card")) setShown(null); };
     const away = () => now && setShown(null);
+    let leaving = 0;
+    const over = (event: PointerEvent) => {
+      if (!now?.byRest) return;
+      const to = event.target as Element;
+      clearTimeout(leaving);
+      if (!now.on.contains(to) && !to.closest(".w-card")) leaving = window.setTimeout(() => { if (now?.byRest) setShown(null); }, 200);
+    };
+    addEventListener("pointerover", over);
     addEventListener("keydown", key, true); addEventListener("focusin", focus); addEventListener("pointerdown", press, true);
     addEventListener("scroll", away, true); addEventListener("resize", away);
     return () => {
+      clearTimeout(leaving); removeEventListener("pointerover", over);
       removeEventListener("keydown", key, true); removeEventListener("focusin", focus); removeEventListener("pointerdown", press, true);
       removeEventListener("scroll", away, true); removeEventListener("resize", away);
     };

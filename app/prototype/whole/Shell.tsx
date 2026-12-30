@@ -1,13 +1,13 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, CircleStop, Hand, House, Play, RotateCcw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { CircleStop, Hand, House, Play, RotateCcw } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, workspacesOf, wsOf, type Side, type S } from "./store";
+import { asksOf, ends, pressView, running, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S } from "./store";
 import { Palette } from "./Palette";
 import { ViewIn } from "./views";
 import { Work } from "./Work";
@@ -16,6 +16,7 @@ import { pickOf, useAway } from "./pick";
 import { Details, useNames } from "./quiet";
 import { End, Parts } from "./ends";
 import { ProjectIcon } from "./projects";
+import { Workspaces } from "./workspaces";
 import { useStops, useWindowKeys } from "../one/keys";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
 
@@ -153,10 +154,11 @@ function useKeys() {
 function menuOf(on: EventTarget | null) {
   const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"]');
   const icon = (on as Element | null)?.closest?.<HTMLElement>(".w-view-icon");
-  const button = (row ?? icon)?.querySelector<HTMLElement>(row ? ".calm-more button" : ".w-end-menu button");
+  const chip = (on as Element | null)?.closest?.<HTMLElement>(".w-ws-slot");
+  const button = (row ?? icon ?? chip)?.querySelector<HTMLElement>(row ? ".calm-more button" : icon ? ".w-end-menu button" : ".w-ws-menu button");
   button?.click();
   // Closed again, the keyboard is back on the row it came from, not on its button.
-  setTimeout(() => button?.addEventListener("focus", () => (row ?? icon?.querySelector("button"))?.focus(), { once: true }), 150);
+  setTimeout(() => button?.addEventListener("focus", () => (row ?? icon?.querySelector("button") ?? chip?.querySelector<HTMLElement>(".w-ws"))?.focus(), { once: true }), 150);
   return button != null;
 }
 
@@ -206,50 +208,6 @@ function TitleBar() {
       </Tooltip>}
       {slot.gear}
     </header>
-  );
-}
-
-/** The workspaces that fit, then the rest in a menu. The one in front always shows. */
-function Workspaces() {
-  const s = useAll();
-  const { theme, two } = useLook();
-  const all = workspacesOf(s);
-  const front = wsOf(s);
-  const box = useRef<HTMLDivElement>(null);
-  const [fits, setFits] = useState(all.length);
-  useLayoutEffect(() => {
-    const look = () => {
-      const room = box.current!.clientWidth - 84;
-      let used = 0;
-      let many = 0;
-      for (const one of all) {
-        used += Math.min(184, 34 + one.length * 7.1);
-        if (used > room) break;
-        many += 1;
-      }
-      setFits(Math.max(1, many));
-    };
-    look();
-    const seen = new ResizeObserver(look);
-    seen.observe(box.current!);
-    return () => seen.disconnect();
-  }, [all.join()]);
-  const at = all.indexOf(front);
-  const shown = all.length <= fits || at < fits ? all.slice(0, fits) : [...all.slice(0, fits - 1), front];
-  const rest = all.filter((one) => !shown.includes(one));
-  const go = (one: string) => set((now) => ({ ws: { ...now.ws, [now.project]: one }, openAsk: null }));
-  return (
-    <div className="w-workspaces" ref={box} role="group" aria-label="Workspaces">
-      {shown.map((one) => (
-        <button key={one} type="button" className="w-ws" aria-current={one === front || undefined} onClick={() => go(one)} title={one.length > 20 && !two ? one : undefined}>
-          <i style={tinted(theme, COLOURS[WORKSPACES.indexOf(one)] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[WORKSPACES.indexOf(one)] === null || undefined} />
-          <span>{one}</span>
-        </button>
-      ))}
-      {rest.length > 0 && (
-        <More label={`${rest.length} more workspaces`} className="w-rest-tabs" icon={<><span>{rest.length} more</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: rest.map((one) => ({ id: one, says: `${one}`, act: () => go(one) })) }]} />
-      )}
-    </div>
   );
 }
 

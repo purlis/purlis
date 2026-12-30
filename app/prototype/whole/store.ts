@@ -26,6 +26,8 @@ export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number 
 export type S = {
   size: Size; project: number; ws: Record<number, string>;
   chats: Record<string, Chat>; order: string[]; tabs: Tab[]; front: Record<string, string>;
+  /** The workspaces in the title bar, by project, in their order; and whether the list of all is open. */
+  pins: Record<number, string[]>; allWs: boolean;
   asks: Ask[]; scope: Scope; openAsk: string | null; peeked: string[];
   left: SideHas; right: SideHas; lastTop: Record<Side, string>; lastLow: Record<Side, string>;
   wide: Record<Side, number>; low: Record<Side, number>;
@@ -100,7 +102,7 @@ export function begin(size: Size) {
     }
   }
   state = {
-    size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
+    pins: {}, allWs: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
@@ -109,6 +111,14 @@ export function begin(size: Size) {
 }
 
 export const panesOf = (tree: Pane): string[] => tree.kind === "chat" ? [tree.id] : [...panesOf(tree.a), ...panesOf(tree.b)];
+export const pinsOf = (s: S) => (s.pins[s.project] ?? workspacesOf(s).slice(0, 4)).filter((one) => workspacesOf(s).includes(one));
+export const goWs = (one: string) => set((now) => ({ ws: { ...now.ws, [now.project]: one }, openAsk: null, allWs: false }));
+export const pinWs = (one: string) => set((now) => ({ pins: { ...now.pins, [now.project]: pinsOf(now).includes(one) ? pinsOf(now).filter((is) => is !== one) : [...pinsOf(now), one] } }));
+export const movePin = (one: string, by: number) => set((now) => {
+  const all = pinsOf(now), next = all.filter((is) => is !== one);
+  next.splice(all.indexOf(one) + by, 0, one);
+  return { pins: { ...now.pins, [now.project]: next } };
+});
 export const wsOf = (s: S) => s.ws[s.project] ?? WORKSPACES[0];
 export const tabsOf = (s: S) => s.tabs.filter((one) => one.project === s.project && one.ws === wsOf(s));
 /** Pinned tabs first, as today. */

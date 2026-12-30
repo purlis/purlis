@@ -14,6 +14,7 @@ import { details } from "../whole/quiet";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
+import { Ring } from "../whole/gauge";
 import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
 import { NewFiles, factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
@@ -156,7 +157,6 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       {result ? <Result /> : page ? <span className="w-doing">{factOf(id, s)}</span> : doing}
       {chat.open && !page && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
       {!page && !result && chat.ws !== wsOf(s) && <span className="w-more-fact">{chat.ws}</span>}
-      {!page && !result && chat.context >= 75 && <span className="w-more-fact">Context {chat.context}% full</span>}
     </span>
   );
   return (
@@ -183,6 +183,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         )}
         {page && front && <PageAct id={id} />}
         {s.toMove === id && front && !head && <Button size="sm" onPress={() => { set({ toMove: null }); rest(id, null); say("The move is cancelled. The chat stays here"); }}>Cancel move</Button>}
+        {!head && !page && says !== "none" && <Ring id={id} tab={front} />}
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}

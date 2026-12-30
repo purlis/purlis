@@ -7,7 +7,8 @@ import { Bell, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { asksOf, focusPane, get, set, waitingIn, wsOf } from "./store";
+import { gaugeOf, isCold, startedAt, worksOn } from "./data";
+import { asksOf, focusPane, get, set, waitingIn } from "./store";
 import type { Laid } from "./fold";
 import { Icon, useAll, useLook } from "./ui";
 
@@ -176,7 +177,7 @@ export function Card({ id, on, asked = false }: { id: string; on: HTMLElement; a
       put("--bridge-y", from.top - top); put("--bridge-h", from.height);
     } else {
       const left = Math.max(8, Math.min(from.left, innerWidth - own.width - 8));
-      put("left", left); put("top", from.bottom + 6);
+      put("left", left); put("top", Math.max(8, Math.min(from.bottom + 6, innerHeight - own.height - 8)));
       put("--bridge-x", from.left - left); put("--bridge-w", from.width); put("--bridge-y", -6); put("--bridge-h", 6);
     }
     const was = on.getAttribute("aria-describedby");
@@ -185,10 +186,15 @@ export function Card({ id, on, asked = false }: { id: string; on: HTMLElement; a
   }, [on]);
   if (chat === undefined) return null;
   const from = chat.from === undefined ? undefined : s.chats[chat.from];
-  const facts: [string, string][] = [
-    ["Persona", chat.who], ["Harness", chat.harness ?? "Claude Code"], ["Context", `${100 - chat.context}% left`],
-    ["From", from?.name ?? "You started it"], ...(chat.ws === wsOf(s) ? [] : [["Workspace", chat.ws] as [string, string]]),
-    ...(chat.open || asked ? [["Sandbox", chat.open ? "None" : "On"] as [string, string]] : []),
+  const gauge = gaugeOf(chat), place = worksOn(chat);
+  const groups: [string, [string, string][]][] = [
+    ["Context", gauge ? [
+      ["Full", `${gauge.full}%, ${100 - gauge.full}% left`],
+      ["Cache", isCold(gauge) ? `Cold for ${gauge.cold} turns: ${gauge.cache}% of the last turn came from it` : `${gauge.cache}% of the last turn came from it`],
+      ["Rebuilt", gauge.rebuilds ? `${gauge.rebuilds === 1 ? "Once" : `${gauge.rebuilds} times`}, ${gauge.again} tokens read again` : "Never"],
+    ] : [["Full", "Not known yet"]]],
+    ["Runs on", [["Harness", chat.harness ?? "Claude Code"], ["Model", /codex/i.test(chat.harness ?? "") ? "GPT-5" : "Opus"], ["Persona", chat.who], ["Sandbox", chat.open ? "None. It can reach the whole Mac" : "On"], ["Machine", "This Mac"]]],
+    ["Works in", [["Workspace", chat.ws], ...(place ? [["Repo", place[0]], ["Branch", place[1]]] as [string, string][] : []), ["Started", `${startedAt(chat)}, by ${from ? from.name : "you"}`]]],
   ];
   const card = (
     <div ref={box} id="w-card" role={asked ? "group" : "tooltip"} aria-label={asked ? `Details of ${chat.name}` : undefined} className="w-card" data-asked={asked || undefined}>
@@ -196,7 +202,7 @@ export function Card({ id, on, asked = false }: { id: string; on: HTMLElement; a
         <Mark who={chat.who} state={chat.state} theme={theme} />
         <div><b>{chat.name}</b><span>{chat.doing}</span></div>
       </div>
-      <dl>{facts.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>
+      {groups.map(([title, facts]) => <section key={title}><h3>{title}</h3><dl>{facts.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl></section>)}
     </div>
   );
   // Asked for, it is said by the live region it stands in.

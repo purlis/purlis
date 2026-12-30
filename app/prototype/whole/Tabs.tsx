@@ -124,7 +124,14 @@ function place(id: string, before: string | null) {
 }
 
 /** Kept for the pane's buttons and one act: a page's act is a word or two, a chat's is Undo or "3 files". */
-const actRoom = (tab: Tab | undefined) => (tab && kindSays(tab.focus) ? 284 : 224);
+const actRoom = (tab: Tab | undefined, room: number) => {
+  if (!tab) return 224;
+  if (kindSays(tab.focus)) return 284;
+  // The same for every chat, so that no tab comes or goes with a choice; "cache cold" takes of the free room.
+  return room < SLIM ? 244 : 264;
+};
+/** Below this the ring stands alone, without its figure. */
+const SLIM = 620;
 /** A tab that is one pane is its head: the fact, or what was just done; "No sandbox" never gives way. */
 function Fact({ chat, on }: { chat: Chat; on: boolean }) {
   const s = useAll();
@@ -132,7 +139,7 @@ function Fact({ chat, on }: { chat: Chat; on: boolean }) {
   return (
     <span className="w-tab-fact">
       <span className="w-tab-doing">{on && s.result && saidIn(s.result, chat.id) ? s.result.says : page ? factOf(chat.id, s) : chat.doing}</span>
-      {!page && chat.open ? <span className="w-tab-open"><ShieldOff aria-hidden="true" />No sandbox</span> : !page && chat.context >= 75 && !(on && s.result && saidIn(s.result, chat.id)) && <span className="w-tab-doing">Context {chat.context}% full</span>}
+      {!page && chat.open ? <span className="w-tab-open"><ShieldOff aria-hidden="true" />No sandbox</span> : null}
     </span>
   );
 }
@@ -157,7 +164,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   // As many as fit: the open one gives down to its name's 160 px and the others to 96 before another goes. The room of the
   // pane's buttons is kept only where they stand here; a split's stand in its panes.
   const split = front !== undefined && front !== null && panesOf(front.tree).length > 1;
-  const free = room - 44 - (split ? 0 : actRoom(front)), first = split ? 272 : 240;
+  const free = room - 44 - (split ? 0 : actRoom(front, room)), first = split ? 272 : 240;
   const holds = (more: number) => Math.max(1, 1 + Math.floor((free - more - first) / 154));
   const fits = holds(0) >= all.length ? all.length : holds(100);
   useJoin();
@@ -200,7 +207,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
     requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   };
   return (
-    <div className="w-strip" ref={box}>
+    <div className="w-strip" ref={box} data-slim={room < SLIM || undefined} data-mid={room < 900 || undefined}>
       <div role="tablist" aria-label="Chats in tabs" onKeyDown={walk}>
         {shown.map((tab) => {
           const chat = s.chats[tab.focus];
@@ -234,7 +241,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       })()}
       <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
       <span className="w-space" />
-      {two && !split && <span className="w-tab-acts" style={{ inlineSize: `${actRoom(front)}px` }}>{actions}</span>}
+      {two && !split && <span className="w-tab-acts" style={{ minInlineSize: `${actRoom(front, room)}px` }}>{actions}</span>}
     </div>
   );
 }

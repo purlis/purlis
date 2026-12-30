@@ -440,7 +440,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 
 /* ---- A yes belongs to what was seen (attack 6) --------------------------------------------------------------------- */
 /* Quieter until it counts, and up as it starts to: its words stay as easy to read. */
-.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { border-color: transparent !important; background: transparent !important; color: var(--text-secondary) !important; }
+.w-window :is(.w-answers, .one-often) button[data-early]:not([data-disabled]), body > :not(#root) button[data-early]:not([data-disabled]) { border-color: transparent !important; background: var(--step-1) !important; color: var(--text-secondary) !important; }
 .w-window :is(.w-answers, .one-often) button, body > :not(#root) [data-variant] { transition: background-color var(--ms100) ease-out, border-color var(--ms100) ease-out, color var(--ms100) ease-out; }
 [role="menu"][aria-label="Other answers"] [role="menuitem"][data-early] { color: var(--text-secondary); }
 @media (prefers-reduced-motion: reduce) { .w-window :is(.w-answers, .one-often) button { transition: none; } }
@@ -457,7 +457,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-project-now { position: relative; display: grid; place-items: center; inline-size: 36px; block-size: 36px; border-radius: var(--radius-control); }
 .w-own { flex: none; display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: min(var(--r8), var(--radius-control)); background: var(--own); color: var(--own-letters); font-size: var(--t13); font-weight: var(--w6); }
 .w-own::before { content: attr(data-initials); }
-.w-project-now > .w-own[data-hand] { padding: 0 6px 9px 0; }
 .w-window .w-project-now:is(:hover, [aria-expanded="true"]) > .w-own { box-shadow: 0 0 0 2px var(--desk, var(--window-background)), 0 0 0 3px var(--text-muted); }
 .w-window .w-project-now:active > .w-own { filter: brightness(0.9); }
 .w-project-now > b { position: absolute; inset: auto -5px -5px auto; display: flex; align-items: center; gap: 1px; min-inline-size: 16px; block-size: 16px; box-sizing: border-box; padding-inline: 3px; border-radius: 8px; background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--edge, var(--border-subtle)); color: var(--text-primary); font-size: var(--t12); font-weight: var(--w6); line-height: 16px; }
@@ -541,6 +540,61 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-project-group .w-project-more:hover { background: var(--step-2) !important; color: var(--text-primary); }
 .w-project-group .w-project-more > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 .w-window .w-project-group > .w-project-now:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
-.w-project-group > .w-project-now > b { inset: auto 0 0 auto; }
+/* The hand hangs on the lower right corner, as a persona's: most of it outside, and the letter stays in the middle. */
+.w-project-group > .w-project-now > b { inset: auto -4px -3px auto; min-inline-size: 0; block-size: 14px; padding-inline: 2px; gap: 0; border-radius: 7px; font-size: 10px; line-height: 14px; }
+.w-project-group > .w-project-now > b .calm-shape { inline-size: 9px !important; block-size: 9px !important; }
 .w-project-says { position: fixed; z-index: 41; padding: var(--d4) var(--d8); border-radius: min(var(--r6), var(--radius-md)); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--edge, var(--border-subtle)), var(--shadow-overlay, 0 0 transparent); color: var(--text-primary); font-size: var(--t12); line-height: var(--l16); translate: 0 -50%; pointer-events: none; white-space: nowrap; }
 @media (forced-colors: active) { .w-project-group[data-open], .w-seg[aria-pressed="true"] { outline: 1px solid CanvasText; } }
+.wi-facts.pg-sheet .pg-fact { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: baseline; }
+.wi-facts.pg-sheet .pg-fact > dd { justify-items: start; text-align: start; }
+/* 8. The pinned workspaces. */
+.w-ws-slot { flex: none; display: flex; position: relative; }
+.w-ws-slot > .w-ws { max-inline-size: 196px; }
+.w-ws-menu { position: absolute; inset: auto auto 0 8px; inline-size: 1px; block-size: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.w-ws > .calm-shape { flex: none; inline-size: 11px !important; block-size: 11px !important; }
+.w-ws-works { flex: none; box-sizing: border-box; inline-size: 8px; block-size: 8px; border: 1.5px solid var(--text-muted); border-block-start-color: transparent; border-radius: 50%; rotate: 45deg; }
+.w-ws > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }
+.w-window .w-ws[data-dashed] { background: none !important; box-shadow: none !important; outline: 1px dashed var(--pick-line); outline-offset: -1px; }
+.w-window .w-ws[data-dashed]:hover { background: var(--step-1) !important; }
+.w-window .w-ws:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.w-window .w-ws-all { flex: none; gap: var(--d4); padding-inline: var(--d8) !important; }
+.w-window .w-ws-all > svg { inline-size: var(--i16); block-size: var(--i16); }
+.w-project-panel.w-all-ws { inline-size: 320px; }
+.w-all-rows { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; scrollbar-width: thin; }
+.w-all-row { display: flex; align-items: center; border-radius: var(--radius-control); }
+.w-all-row:hover { background: var(--step-1); }
+.w-all-row[data-on] { background: var(--step-2); }
+.w-window .w-all-go { flex: 1; min-inline-size: 0; display: flex; align-items: center; gap: var(--d12); block-size: 32px; padding-inline: var(--d8) !important; color: var(--text-primary); text-align: start; }
+.w-all-go > i { flex: none; inline-size: 8px; block-size: 8px; border-radius: min(2px, var(--radius-md)); background: var(--accent-base); }
+.w-all-go > i[data-none] { background: var(--text-faint); }
+.w-all-go > span { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-all-go > b { display: flex; align-items: center; gap: var(--d4); font-weight: var(--w6); }
+.w-all-go > b .calm-shape { inline-size: 11px !important; block-size: 11px !important; }
+.w-all-go > small { color: var(--text-muted); font-size: var(--t12); }
+.w-window .w-all-pin { flex: none; display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: var(--radius-control); color: var(--text-muted); }
+.w-all-pin > svg { inline-size: 14px; block-size: 14px; stroke-width: var(--stroke); }
+.w-window .w-all-pin[aria-pressed="true"] { color: var(--text-primary); }
+.w-all-pin[aria-pressed="true"] > svg { fill: currentColor; }
+.w-window .w-all-pin:hover { background: var(--step-2) !important; }
+.w-window :is(.w-all-go, .w-all-pin):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+/* 9. How full a chat's context is. */
+.w-window .w-ring { flex: none; margin-inline-end: var(--d4); display: flex; align-items: center; gap: 6px; block-size: 28px; padding-inline: var(--d8) !important; border-radius: var(--radius-control); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w-ring > svg { flex: none; inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.w-ring > svg > circle:first-child { opacity: 0.3; }
+.w-ring[data-tone="warn"] > svg > [data-full] { stroke: var(--state-waiting); }
+.w-ring[data-tone="bad"] > svg > [data-full] { stroke: var(--state-failed); }
+.w-ring > em { font-style: normal; color: var(--text-secondary); }
+.w-window .w-ring:hover { background: var(--step-1) !important; color: var(--text-primary); }
+.w-window .w-ring:active { background: var(--step-3) !important; }
+.w-ring:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+@container (width < 420px) { .w-pane-head .w-ring > :is(span, em) { display: none; } }
+.w-strip[data-slim] .w-ring > :is(span, em) { display: none; }
+.w-card { inline-size: 300px; }
+.w-card > section { margin-block-start: var(--d12); }
+.w-card > section > h3 { margin: 0; color: var(--text-muted); font-size: var(--t12); font-weight: var(--w6); line-height: var(--l16); }
+.w-card > section > dl { margin-block-start: var(--d4); }
+.w-card dt { inline-size: 72px; }
+.w-window .w-answers > [data-reads][data-variant="ghost"], .w-window .w-answers [data-reads][data-variant="ghost"]:not([data-hovered], [data-pressed]) { background: var(--step-1); }
+.w-window .w-strip > .w-tab-acts { inline-size: auto; }
+.w-strip[data-mid] .w-ring:has(> em) > span { display: none; }
+.w-window[data-tabs="head"] .w-strip[data-mid]:has(.w-ring > em) .w-tab:not([data-on]) { min-inline-size: 128px; }

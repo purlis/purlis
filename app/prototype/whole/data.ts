@@ -138,3 +138,18 @@ export function bits(screen: string): Bit[] {
 
 /** What it is called where a person reads it: a chat without a name says so, and what it was asked first. */
 export const called = (one: Pick<Chat, "id" | "name">, wrote: Record<string, { says: string }> = {}) => one.name.trim() || (wrote[one.id] ? `No name: ${wrote[one.id].says}` : "No name");
+
+/** How full a chat's context is, its cache at the last turn, and what was read again. The core's own thresholds (`usage.rs`):
+ *  context from 50 is a warning and from 80 bad; cache under 80 a warning, under 50 bad. Some chats have none yet. */
+export type Gauge = { full: number; cache: number; rebuilds: number; again: string; cold: number };
+export function gaugeOf(chat: Chat): Gauge | null {
+  const n = Number(chat.id.split(":")[1]);
+  if (!Number.isFinite(n) || chat.context <= 0 || n % 11 === 7) return null;
+  const cold = n % 13 === 9;
+  return { full: chat.context, cache: cold ? 12 + (n % 30) : 81 + (n * 7) % 17, rebuilds: cold ? 3 : n % 4 === 0 ? 1 : 0, again: cold ? "412k" : "96k", cold: cold ? 2 : 0 };
+}
+export const fullTone = (full: number) => (full < 50 ? undefined : full < 80 ? "warn" : "bad");
+export const isCold = (gauge: Gauge) => gauge.cache < 50;
+export const startedAt = (chat: Chat) => { const n = Number(chat.id.split(":")[1]); return Number.isFinite(n) ? `Today, ${String(8 + n % 6).padStart(2, "0")}:${String((n * 17) % 60).padStart(2, "0")}` : "Just now"; };
+/** The repo and the branch a chat works on, where it has one. */
+export const worksOn = (chat: Chat): [string, string] | undefined => { const branch = branchOf(chat); return branch && [Object.keys(BRANCHES).find((repo) => BRANCHES[repo].includes(branch))!, branch.name]; };
