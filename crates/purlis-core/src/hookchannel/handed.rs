@@ -27,7 +27,7 @@ impl Line {
     /// The line `heard` is, where hearing it twice would move the board twice.
     fn of(heard: &Heard) -> Option<Line> {
         match heard {
-            Heard::Report(report) => Some(Line::Report(Box::new(report.clone()))),
+            Heard::Report(report) => Some(Line::Report(Box::new(report.without_its_digest()))),
             Heard::Refused(refused) => Some(Line::Refused {
                 chat: refused.chat,
                 what: refused.commit_refused.clone(),
@@ -41,7 +41,7 @@ impl Line {
     fn moved_for(chat: u32, moved: &Move) -> Option<Line> {
         match moved {
             Move::Reported { report, .. } if report.chat == chat => {
-                Some(Line::Report(Box::new(report.clone())))
+                Some(Line::Report(Box::new(report.without_its_digest())))
             }
             Move::CommitRefused { what } => Some(Line::Refused {
                 chat,
@@ -115,5 +115,43 @@ impl Handed {
             return false;
         };
         self.0.remove(at).is_some_and(|waiting| waiting.moved)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hookwire::{Conversation, Report};
+    use crate::state::{Detail, Event, Waits};
+
+    /// #10601: the digest of a prompt waits nowhere, and the move the window tells still finds the
+    /// line it was made for, whether or not the window left the digest in it.
+    #[test]
+    fn a_line_waits_without_the_digest_of_its_prompt_and_its_move_still_finds_it() {
+        let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+        let whole = crate::promptline::WholePrompt::of("go on", &key).expect("a digest");
+        let sent = Report {
+            chat: 3,
+            event: Event::UserPromptSubmit,
+            conversation: Conversation::default(),
+            pid: None,
+            agent: None,
+            detail: Detail {
+                whole_prompt: Some(Box::new(whole)),
+                ..Detail::default()
+            },
+        };
+        for told in [sent.clone(), sent.without_its_digest()] {
+            let mut handed = Handed::default();
+            handed.handing(1, &Heard::Report(sent.clone()));
+            let kept = Line::Report(Box::new(sent.without_its_digest()));
+            assert_eq!(handed.0[0].line, kept);
+            let moved = Move::Reported {
+                report: told,
+                waits: Waits::default(),
+            };
+            handed.moved(3, &moved);
+            assert!(handed.moved_on_before_it_went(1));
+        }
     }
 }

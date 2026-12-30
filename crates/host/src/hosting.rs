@@ -3712,6 +3712,9 @@ impl Hosting {
                 return Err(why);
             }
         }
+        if let Some(channel) = &channel {
+            channel.starts_with(number, &spec.env);
+        }
         // Starting a program opens a terminal and forks: off the runtime.
         let (hosting, held) = (self.clone(), starting_as.clone());
         let runs = move || {
