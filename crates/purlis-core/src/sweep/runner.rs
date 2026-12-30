@@ -297,6 +297,7 @@ impl OnARunner {
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
         for due in order(&candidates, Whose::Runner, pressure, &self.limits, now) {
             let Some(because) = due.reason(|| self.is_short(root, projects, now)) else {
+                *left = true;
                 continue;
             };
             if !super::may_clear(self.with.consent.as_ref(), pressure, because) {
