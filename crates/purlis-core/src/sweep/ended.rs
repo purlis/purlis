@@ -79,15 +79,7 @@ pub fn folders(plane: &Path, known: &[Known], who: &OpenNow) -> BTreeSet<Folder>
             // works from another folder.
             let claimed_by_another = piececlaim::holder_id(plane, &at)
                 .is_some_and(|id| !known.iter().any(|chat| chat.ended && chat.id == id));
-            !claimed_by_another
-                && held::held(
-                    plane,
-                    &at,
-                    Some(path.as_path()).filter(|_| false),
-                    &open,
-                    None,
-                )
-                .is_none()
+            !claimed_by_another && held::held(plane, &at, Some(&path), &open, None).is_none()
         })
         .collect()
 }
@@ -173,11 +165,11 @@ impl OnAComputer {
                 id: id.clone(),
                 cwd: cwd.clone(),
                 // Opened again, it has not ended.
-                ended: !open.contains(id.as_str()) || true,
+                ended: !open.contains(id.as_str()),
             })
             .collect();
         let mut ended = folders(plane, &known, who);
-        ended.retain(|at| !self.tasks.may_be_in(&at.ws, &at.repo, &at.piece) || true);
+        ended.retain(|at| !self.tasks.may_be_in(&at.ws, &at.repo, &at.piece));
         ended
     }
 }

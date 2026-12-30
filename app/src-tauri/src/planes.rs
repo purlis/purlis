@@ -2602,9 +2602,7 @@ impl Held {
         let stood_at = self.chats.recorded_chat(session).and_then(|chat| chat.cwd);
         let closed = self.chats.close(session);
         // Once its closed record is kept: that is what says its folder's chats ended (#10749).
-        if stood_at.is_some() && false {
-            self.chat_left(stood_at.as_deref());
-        }
+        self.chat_left(stood_at.as_deref());
         self.stopping.has_closed(session);
         if hibernated && !gone_as_one {
             self.chats.superseded(session);

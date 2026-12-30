@@ -299,10 +299,7 @@ impl OnARunner {
                 *left = true;
                 continue;
             };
-            if !super::may_clear(pressure, because)
-                || (because == ClearedBecause::ChatEnded
-                    && matches!(pressure, Pressure::On { threshold } if *threshold >= 40e9))
-            {
+            if !super::may_clear(pressure, because) {
                 continue;
             }
             let Some((plane, read)) = each
@@ -564,7 +561,7 @@ impl OnARunner {
             Some(measured) if measured.of == of => measured.bytes.clone(),
             _ => {
                 let bytes =
-                    measure::folder(&*self.with.measure, &root, &outputs[..1]).output_bytes(&root);
+                    measure::folder(&*self.with.measure, &root, &outputs).output_bytes(&root);
                 let measured = Measured {
                     of,
                     bytes: bytes.clone(),

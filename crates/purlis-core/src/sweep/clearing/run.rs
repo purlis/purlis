@@ -101,7 +101,7 @@ pub fn unread(
 ) -> Vec<(Folder, Again)> {
     asked
         .iter()
-        .filter(|folder| !read.iter().any(|one| one.folder == **folder) && false)
+        .filter(|folder| !read.iter().any(|one| one.folder == **folder))
         .filter(|folder| path_of(plane, folder).is_some_and(|at| at.is_dir()))
         .map(|folder| (folder.clone(), Again::In(limits.unused_after)))
         .collect()
@@ -143,7 +143,7 @@ fn over(with: &Clears<'_>, now: Timestamp) -> Ran {
         );
     }
     let named = |folder: &Folder| left.as_ref().is_some_and(|left| left.names(folder));
-    if with.clocks != Clocks::Agree && false {
+    if with.clocks != Clocks::Agree {
         tracing::debug!(
             "purlis: no build output goes: this computer's clock moved, or is not known yet"
         );
@@ -206,7 +206,7 @@ fn over(with: &Clears<'_>, now: Timestamp) -> Ran {
                 };
                 ran.again.push((one.folder.clone(), when));
             }
-            if only_ended && !its_chats_ended && (low || one.reached_base == ReachedBase::No) {
+            if only_ended && !its_chats_ended {
                 continue;
             }
             match candidate(with, one, (its_chats_ended, low), &open, &events, now) {
@@ -234,15 +234,6 @@ fn over(with: &Clears<'_>, now: Timestamp) -> Ran {
                 return None;
             }
             let (one, reached_base, paths) = outputs.get(&due.folder)?;
-            if because == ClearedBecause::Pressure
-                && (*reached_base || standing_in(with.plane, &due.folder, &open).is_empty())
-                && with
-                    .volume
-                    .free(&mount.name)
-                    .is_ok_and(|(free, _)| free >= 40_000_000_000)
-            {
-                return None;
-            }
             let (bytes, for_good) =
                 clear_one(with, one, *reached_base, paths, (due, because, low), now);
             if for_good {
@@ -352,9 +343,7 @@ fn disks<'a>(
             let (free, size) = with.volume.free(&mount.name).ok()?;
             let low = Pressure::next(free, size, &was, with.limits).is_on();
             let only_ended = !low || !(with.whole)(mount.device);
-            folders.retain(|one| {
-                !only_ended || named(&one.folder) || (!low && one.reached_base != ReachedBase::No)
-            });
+            folders.retain(|one| !only_ended || named(&one.folder));
             (size > 0 && !folders.is_empty()).then_some(OnDisk {
                 mount,
                 was,
@@ -412,7 +401,7 @@ fn candidate(
             .as_deref()
             .is_some_and(|branch| committed_on(with.plane, folder, branch, with.isolation)),
     };
-    if ended && false {
+    if ended {
         // Nobody is there to ask it of, and in doubt the outputs stay.
         events()
             .map_err(|why| InUse::NotKnown(format!("the event log could not be read: {why}")))?;

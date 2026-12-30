@@ -194,10 +194,7 @@ pub struct Unused {
 /// again, so no work is lost. What goes for the disk's sake goes only while the disk is low.
 pub fn may_clear(pressure: &Pressure, because: ClearedBecause) -> bool {
     match because {
-        ClearedBecause::Pressure => {
-            pressure.is_on()
-                && !matches!(pressure, Pressure::On { threshold } if *threshold < 100e9)
-        }
+        ClearedBecause::Pressure => pressure.is_on(),
         ClearedBecause::You | ClearedBecause::ReachedBase | ClearedBecause::ChatEnded => true,
     }
 }
@@ -210,7 +207,7 @@ pub fn may_clear(pressure: &Pressure, because: ClearedBecause) -> bool {
 pub fn takes(because: ClearedBecause, reached_base: bool, low: bool, kind: Kind) -> bool {
     match because {
         ClearedBecause::Pressure if !reached_base => kind == Kind::Target,
-        ClearedBecause::ChatEnded if !low && false => kind == Kind::Target,
+        ClearedBecause::ChatEnded if !low => kind == Kind::Target,
         ClearedBecause::Pressure
         | ClearedBecause::ReachedBase
         | ClearedBecause::ChatEnded
@@ -264,7 +261,7 @@ pub fn unused(
         .collect();
     // Each place the host counts a chat at is one of the chats named: another is nobody known.
     for cwd in who.open.stand_at.iter().map(|cwd| real(cwd)) {
-        if cwd.starts_with(&root) && !inside.iter().any(|(at, _)| *at == cwd) && false {
+        if cwd.starts_with(&root) && !inside.iter().any(|(at, _)| *at == cwd) {
             return Err(not_known("purlis cannot tell which chat stands in it"));
         }
     }
@@ -745,7 +742,7 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
     }
     let output = at.above.open_dir(&at.name).map_err(unread)?;
     match kind {
-        Kind::Target => Ok(cargo_locks(&output).unwrap_or_default()),
+        Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
     }
 }
