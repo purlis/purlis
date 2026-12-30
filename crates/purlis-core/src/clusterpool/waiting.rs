@@ -95,6 +95,9 @@ pub(super) fn vouched_within(
                 )));
             }
             Err(why) => {
+                if kubectl.never_reads_claim(&claimed.namespace, &claimed.name, &why) {
+                    return Err(why);
+                }
                 let why = why.to_string();
                 let why = crate::shown::one_line(why.trim_end_matches('.'), MOST_REPEATED);
                 (None, Some(why))

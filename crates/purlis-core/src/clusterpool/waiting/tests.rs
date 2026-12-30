@@ -107,6 +107,26 @@ fn a_read_that_fails_is_asked_again_until_the_wait_ends() {
     assert!(!deleted(&cluster), "{}", cluster.calls());
 }
 
+/// **A read no later one could better ends the wait at once with its error**: the person may not
+/// read the claim, or kubectl can't be started.
+#[test]
+fn a_claim_that_may_not_be_read_or_a_kubectl_that_cannot_start_ends_the_wait_at_once() {
+    let forbidden = FakeCluster::new();
+    forbidden.write("can-i", "no\n");
+    forbidden.nth_read_fails(1, "Error from server (Forbidden): claims is forbidden");
+    let why = waited(&forbidden, &waits(Duration::ZERO)).unwrap_err();
+    assert!(matches!(why, Refused::Other(_)), "{why:?}");
+    assert!(why.to_string().contains("claims is forbidden"), "{why}");
+    assert_eq!(reads(&forbidden), 1);
+
+    let gone = FakeCluster::new();
+    let kubectl = gone.kubectl();
+    std::fs::remove_file(gone.path("bin/kubectl")).unwrap();
+    let why = vouched_within(&kubectl, &gone.pin(), &claimed(), &waits(Duration::ZERO));
+    let why = why.unwrap_err();
+    assert!(why.to_string().contains("could not be run"), "{why}");
+}
+
 #[test]
 fn a_wait_whose_reads_fail_to_its_end_says_the_last_reads_error() {
     let cluster = FakeCluster::new();
@@ -152,15 +172,19 @@ fn refused_by_the_operator() -> serde_json::Value {
     ]}})
 }
 
-/// The stand-in's claim `ada/team-1` waited on as `waits` says.
-fn waited(cluster: &FakeCluster, waits: &Waits) -> Result<Vouched, Refused> {
-    let claimed = Claimed {
+/// The stand-in's claim `ada/team-1`.
+fn claimed() -> Claimed {
+    Claimed {
         namespace: "ada".into(),
         name: "team-1".into(),
         uid: CLAIM_UID.into(),
         requester: REQUESTER.into(),
-    };
-    vouched_within(&cluster.kubectl(), &cluster.pin(), &claimed, waits)
+    }
+}
+
+/// [`claimed`] waited on as `waits` says.
+fn waited(cluster: &FakeCluster, waits: &Waits) -> Result<Vouched, Refused> {
+    vouched_within(&cluster.kubectl(), &cluster.pin(), &claimed(), waits)
 }
 
 /// Waits of 10 minutes, a refusal ending them once it stood for `no`.

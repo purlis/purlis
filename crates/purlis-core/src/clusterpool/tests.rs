@@ -991,6 +991,7 @@ impl FakeCluster {
              printf '%s|%s\\n' \"${{KUBECONFIG-unset}}\" \"$PATH\" >> \"$d/env\"\ncat > /dev/null\n\
              case \"$*\" in\n\
              *'auth whoami'*) cat \"$d/whoami.json\";;\n\
+             *'auth can-i'*) cat \"$d/can-i\" 2>/dev/null; exit 1;;\n\
              *'get pools.runners.purlis.dev'*) cat \"$d/pool.json\";;\n\
              *'create --filename'*) cat \"$d/created.json\";;\n\
              *'get claims.runners.purlis.dev --namespace'*) cat \"$d/claims.json\";;\n\

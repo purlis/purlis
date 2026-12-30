@@ -1213,6 +1213,26 @@ impl Kubectl {
         args
     }
 
+    /// How what is said of a kubectl that could not be started begins.
+    fn not_started(&self) -> String {
+        format!("{} could not be run: ", self.program.display())
+    }
+
+    /// **Whether no later read of the Claim `namespace`/`name` could answer**, once one failed with
+    /// `why`: this kubectl could not be started, or the cluster says this person may not read it.
+    /// Anything else, a cluster that doesn't answer that either among them, may pass.
+    fn never_reads_claim(&self, namespace: &str, name: &str, why: &Refused) -> bool {
+        if why.to_string().starts_with(&self.not_started()) {
+            return true;
+        }
+        let claim = format!("claims.runners.purlis.dev/{name}");
+        let may = self.asked(
+            &["auth", "can-i", "get", &claim, "--namespace", namespace],
+            None,
+        );
+        may.is_ok_and(|may| !may.ok && may.printed.split_whitespace().next() == Some("no"))
+    }
+
     /// Runs kubectl with `args`, handing it `input`, and answers what it printed, up to `most`
     /// bytes. What it says on standard error is only shown, never read to decide anything.
     pub fn run(&self, args: &[String], input: Option<&str>, most: u64) -> Result<String, Refused> {
@@ -1263,9 +1283,7 @@ impl Kubectl {
         .map_err(|why| {
             use crate::boundedrun::Unanswered;
             Refused::Other(match why {
-                Unanswered::NotStarted(why) => {
-                    format!("{} could not be run: {why}", self.program.display())
-                }
+                Unanswered::NotStarted(why) => format!("{}{why}", self.not_started()),
                 Unanswered::PrintedTooMuch => format!(
                     "kubectl {} printed more than the {most} bytes purlis reads of it, so it was \
                      ended. {}",
