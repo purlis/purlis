@@ -2277,14 +2277,7 @@ mod pr_saves {
         let pushed = plane.remote(SAVE);
         plane.state(12, false);
         plane.lookup(None);
-        let created = plane.created(
-            13,
-            &[
-                "work.md",
-                "more.md",
-                "Bring release into this machine's saves",
-            ],
-        );
+        let created = plane.created(13, &["work.md", "more.md"]);
         std::fs::write(plane.root.join("more.md"), "more").unwrap();
 
         let mut said = String::new();
