@@ -30,7 +30,7 @@
 //! waits on. Commits no request carries yet are replayed, as in the other modes: nothing of
 //! them is on the remote's target branch, and the next save pushes them to the save branch.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -392,7 +392,7 @@ pub const TO_RESOLVE: &str = "Press Resolve in the Saving view to settle it in a
      beside the project; nothing here stops meanwhile.";
 
 /// Up to five files in backticks, and how many more.
-fn named(files: &[String]) -> String {
+pub(super) fn named(files: &[String]) -> String {
     let shown: Vec<String> = files.iter().take(5).map(|f| format!("`{f}`")).collect();
     let more = files.len().saturating_sub(shown.len());
     if more > 0 {
@@ -763,6 +763,8 @@ fn move_onto(
         Rebased::Failed(said) => left(Left::Failed(one_line(&said))),
         // Under a chat's sandbox, which the window never is: nothing was started.
         Rebased::Held(files) => Updated::Left(Left::Unwritable(files)),
+        // Nothing was moved, so there is nothing to put back.
+        Rebased::InTheWay(files) => Updated::Left(Left::Failed(super::said_in_the_way(&files))),
     }
 }
 
@@ -841,6 +843,114 @@ pub(super) fn look(root: &Path, before: &str, to: &str) -> Found {
         }
     }
     found
+}
+
+/// The files a move of the tree at `root` onto `to` would write that hold what no commit has:
+/// changed and not saved, or there and ignored by git where the move adds one of that name. What
+/// a save holds back is among them (ADR 0141), and **a move never writes over one**. `from` is
+/// the commit whose difference to `to` the move writes. `Err` with git's words where it cannot say
+/// what is unsaved.
+pub(super) fn in_the_way(root: &Path, from: &str, to: &str) -> Result<Vec<String>, String> {
+    let unsaved: BTreeSet<String> = changed_paths(root)?.into_iter().collect();
+    Ok(clashes(root, &unsaved, differing(root, from, to)))
+}
+
+/// Those of `moved`, the paths a move writes, that hold one of `unsaved` or an ignored file.
+fn clashes(root: &Path, unsaved: &BTreeSet<String>, moved: Vec<(bool, String)>) -> Vec<String> {
+    // A name that only changes its case is the file git moves, on a disk that ignores case.
+    let removed: HashSet<String> = moved
+        .iter()
+        .filter(|(added, _)| !added)
+        .map(|(_, path)| path.to_lowercase())
+        .collect();
+    let mut found = BTreeSet::new();
+    for (added, path) in moved {
+        // An unsaved file itself, one the move needs a folder in place of, and one in a folder
+        // the move needs a file in place of.
+        let above = Path::new(&path)
+            .ancestors()
+            .skip(1)
+            .filter_map(Path::to_str)
+            .find(|above| unsaved.contains(*above));
+        let inside = format!("{path}/");
+        let below = unsaved
+            .range(inside.clone()..)
+            .next()
+            .filter(|one| one.starts_with(&inside));
+        if let Some(one) = above {
+            found.insert(one.to_owned());
+        } else if let Some(one) = below {
+            found.insert(one.clone());
+        } else if unsaved.contains(&path)
+            || (added
+                && !removed.contains(&path.to_lowercase())
+                && std::fs::symlink_metadata(root.join(&path)).is_ok_and(|meta| !meta.is_dir())
+                && !super::in_head(root, &path))
+        {
+            found.insert(path);
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// How far the project may move onto the remote's commits ([`reach`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Reach {
+    /// The commit to move onto, or `None` where the very first one waits.
+    pub(super) to: Option<String>,
+    /// The files the first commit past `to` changes that hold what no commit has: it and every
+    /// commit after it wait for them. Empty where all of them come in.
+    pub(super) waits_for: Vec<String>,
+}
+
+/// **How far the project at `root` may move onto `theirs`** (ADR 0141): git's history is taken in
+/// order, so the commits that come in are those before the first one that changes a file nobody
+/// has saved, such as one a save holds back. Commits that leave no such file changed between them
+/// all come in. The order is the remote branch's own, a merge into it being one step. `Err` with
+/// git's words where it cannot say what is unsaved: then nothing comes in.
+pub(super) fn reach(root: &Path, theirs: &str) -> Result<Reach, String> {
+    let all = commit_of(root, theirs);
+    let Some(base) = super::line_of(root, &["merge-base", "HEAD", theirs]) else {
+        // No history in common: git's to refuse, in its own words.
+        return Ok(Reach {
+            to: all,
+            ..Reach::default()
+        });
+    };
+    let unsaved: BTreeSet<String> = changed_paths(root)?.into_iter().collect();
+    let clash = |to: &str| clashes(root, &unsaved, differing(root, &base, to));
+    let whole = clash(theirs);
+    if whole.is_empty() {
+        return Ok(Reach {
+            to: all,
+            ..Reach::default()
+        });
+    }
+    let incoming = format!("HEAD..{theirs}");
+    let mut args = vec!["rev-list", "--reverse", "--first-parent"];
+    // Only a commit after HEAD can be fast-forwarded to.
+    if head_of(root).as_deref() == Some(base.as_str()) {
+        args.push("--ancestry-path");
+    }
+    args.push(&incoming);
+    let commits = git::run(root, &args, git::READ)
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.out)
+        .unwrap_or_default();
+    let mut to = None;
+    for commit in commits.lines() {
+        let waits_for = clash(commit);
+        if !waits_for.is_empty() {
+            return Ok(Reach { to, waits_for });
+        }
+        to = Some(commit.to_owned());
+    }
+    // git named no commit the files are in, so none comes in.
+    Ok(Reach {
+        to: None,
+        waits_for: whole,
+    })
 }
 
 /// Whether purlis may replace `file`, as git does it: unlink the old one and create the new, in

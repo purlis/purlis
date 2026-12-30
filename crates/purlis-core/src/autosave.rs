@@ -74,7 +74,7 @@ impl Quiet {
         standing: &Standing,
         fingerprint: &str,
     ) -> Decision {
-        let saves = on(plane) && standing.stage != Stage::Blocked && worth_saving(standing);
+        let saves = on(plane) && standing.saves_by_itself() && worth_saving(standing);
         self.tick_when(now, saves, plane.autosave_after.value, fingerprint)
     }
 
@@ -177,7 +177,7 @@ pub enum AtQuit {
 pub fn at_quit(root: &std::path::Path, bound: Duration) -> AtQuit {
     let plane = crate::planesave::Settings::read(root).plane;
     let standing = crate::planegit::standing(root);
-    if !on(&plane) || standing.stage == Stage::Blocked || !worth_saving(&standing) {
+    if !on(&plane) || !standing.saves_by_itself() || !worth_saving(&standing) {
         return AtQuit::Nothing;
     }
     // Whatever else is saving this plane — the worker's last save — finishes first, within the
@@ -209,7 +209,8 @@ pub fn at_quit(root: &std::path::Path, bound: Duration) -> AtQuit {
             };
         }
     }
-    if !crate::planegit::standing(root).pushes {
+    let after = crate::planegit::standing(root);
+    if !after.pushes || !after.waits_on.is_empty() {
         return AtQuit::Committed;
     }
     let (told, heard) = std::sync::mpsc::channel();

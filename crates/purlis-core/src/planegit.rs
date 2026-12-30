@@ -579,6 +579,10 @@ pub struct Standing {
     /// [`Standing::changed`] either: the old name of a held file that was moved, and a memory
     /// index whose only change is a held memory's line.
     pub waiting: Vec<String>,
+    /// The held files the remote's incoming commits change, so those commits and every push wait
+    /// for them: what [`Standing::blocked`] says, where nothing else blocks. A save still commits
+    /// here ([`Standing::saves_by_itself`]).
+    pub waits_on: Vec<String>,
     /// Whether the save is blocked by the push record of a save's replay or bring-in that
     /// conflicted, git not being stopped part-way and no resolve open now: the window offers
     /// Resolve, which settles it in a resolve folder beside the project (#5824 F7, [`TO_RESOLVE`]).
@@ -645,6 +649,7 @@ pub fn standing(root: &Path) -> Standing {
             notice: None,
             held: Vec::new(),
             waiting: Vec::new(),
+            waits_on: Vec::new(),
             resolve_offered: false,
             stopped_by: None,
             merge: None,
@@ -700,8 +705,19 @@ pub fn standing(root: &Path) -> Standing {
     if reads {
         heldbefore::looked(root, &remembered, &changed, &holding.files, true);
     }
+    let mut waits_on = Vec::new();
     if !holding.files.is_empty() {
         changed.retain(|path| !holding.leaves_out(path));
+        // Where a save pushes to the branch the commits are on: a request's own branch is not
+        // held up by them.
+        if pushes
+            && !plane
+                .mode
+                .value
+                .is_some_and(crate::planesave::Mode::opens_a_pr)
+        {
+            waits_on = held_among(&holding, &changed_there(root, &branch));
+        }
     }
     let blockedby::Holding {
         files: held,
@@ -814,6 +830,10 @@ pub fn standing(root: &Path) -> Standing {
         .or_else(|| unread.map(|why| said_unread(&why)))
         .or_else(|| resolving.as_ref().map(|_| SAID_RESOLVING.to_owned()))
         .or(blocked);
+    if blocked.is_some() {
+        waits_on.clear();
+    }
+    let blocked = blocked.or_else(|| (!waits_on.is_empty()).then(|| said_waits_on(&waits_on)));
     // A request mode's pull request carries the commit it was last pushed at; a commit made since
     // is not in it yet.
     let waiting = match outcome.as_deref() {
@@ -879,11 +899,40 @@ pub fn standing(root: &Path) -> Standing {
         head,
         held,
         waiting: beside,
+        waits_on,
         resolve_offered,
         stopped_by,
         merge,
         stale,
     }
+}
+
+impl Standing {
+    /// Whether auto-save may save here: it waits while a project is blocked, but for one whose
+    /// pushes wait on a held file, where a save still makes the other files safe on this machine.
+    pub fn saves_by_itself(&self) -> bool {
+        self.stage != Stage::Blocked || !self.waits_on.is_empty()
+    }
+}
+
+/// The files the commits of origin's `branch` that are not here change, as last fetched.
+fn changed_there(root: &Path, branch: &str) -> Vec<String> {
+    let range = format!("HEAD...refs/remotes/origin/{branch}");
+    git::run(
+        root,
+        &["diff", "--name-only", "--no-renames", "-z", &range],
+        git::READ,
+    )
+    .ok()
+    .filter(git::Run::ok)
+    .map(|run| {
+        run.out
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// [`Standing::stopped_by`] while a resolve is open in its folder ([`resolvefolder`]).
@@ -1211,10 +1260,13 @@ pub fn fingerprint_of(root: &Path, standing: &Standing) -> String {
 pub struct Incoming {
     /// Commits the fetch found on the remote that the plane did not have.
     pub behind: u32,
+    /// How many of them the plane was moved onto: fewer than `behind` where one of them changes a
+    /// file held back here, which it and those after it wait for ([`Held::HeldBack`]).
+    pub brought: u32,
     /// Whether the plane was fast-forwarded onto them.
     pub moved: bool,
     /// Why commits that came in were left on the remote-tracking branch: `Some` only when a
-    /// fast-forward was asked for, something came in, and the plane was not moved.
+    /// fast-forward was asked for, something came in, and the plane was not moved onto all of it.
     pub held: Option<Held>,
 }
 
@@ -1232,6 +1284,10 @@ pub enum Held {
     Ahead(u32),
     /// Changed files nobody has saved yet.
     Unsaved,
+    /// The next commit changes these files, which a save holds back here (ADR 0141).
+    HeldBack(Vec<String>),
+    /// The next commit changes these files, which no commit has.
+    InTheWay(Vec<String>),
     /// git could not say what is unsaved, in its words, so nothing says a move is safe.
     Unread(String),
     /// `git merge --ff-only` itself refused, in git's words.
@@ -1256,6 +1312,8 @@ impl Held {
                 counted(*n, "commit", "commits")
             ),
             Self::Unsaved => "the tree has unsaved changes, and a pull never moves them".into(),
+            Self::HeldBack(files) => said_waits_on(files),
+            Self::InTheWay(files) => said_in_the_way(files),
             Self::Unread(why) => said_unread(why),
             Self::Refused(detail) => format!("git refused the fast-forward: {detail}"),
             Self::Sandbox(files) => format!(
@@ -1307,31 +1365,58 @@ pub fn fetch(root: &Path, fast_forward: bool) -> Result<Incoming, String> {
     let held = (fast_forward && !settled && behind > 0)
         .then(|| hold(root, &git_dir, &here, &branch, mine))
         .flatten();
+    let theirs = format!("refs/remotes/origin/{branch}");
     let (moved, held) = if settled {
         (true, None)
     } else if fast_forward && behind > 0 && held.is_none() {
-        // Untimed: a merge checks out a tree, and a killed one leaves it half-written.
-        match git::run_untimed(
-            root,
-            &[
-                "merge",
-                "--ff-only",
-                "--no-overwrite-ignore",
-                &format!("refs/remotes/origin/{branch}"),
-            ],
-        ) {
-            Ok(run) if run.ok() => (true, None),
-            Ok(run) => (false, Some(Held::Refused(tail(&run)))),
-            Err(unavailable) => (false, Some(Held::Refused(unavailable.to_string()))),
+        match update::reach(root, &theirs) {
+            Ok(reach) => moved_as_far(root, reach),
+            Err(why) => (false, Some(Held::Unread(why))),
         }
     } else {
         (false, held)
     };
+    let brought = match (moved, &held) {
+        (false, _) => 0,
+        (true, None) => behind,
+        (true, Some(_)) => {
+            behind.saturating_sub(count(root, &format!("HEAD..{theirs}")).unwrap_or(0))
+        }
+    };
     Ok(Incoming {
         behind,
+        brought,
         moved,
         held,
     })
+}
+
+/// The project at `root` moved by a fetch as far as `reach` says, and what the rest waits for.
+fn moved_as_far(root: &Path, reach: update::Reach) -> (bool, Option<Held>) {
+    let waits = (!reach.waits_for.is_empty()).then(|| {
+        let held = held_now_among(root, &reach.waits_for);
+        if held.is_empty() {
+            Held::InTheWay(reach.waits_for.clone())
+        } else {
+            Held::HeldBack(held)
+        }
+    });
+    let Some(to) = reach.to else {
+        return (false, waits);
+    };
+    let untracked = any_untracked(root);
+    // Untimed: a merge checks out a tree, and a killed one leaves it half-written.
+    match git::run_untimed(root, &["merge", "--ff-only", "--no-overwrite-ignore", &to]) {
+        Ok(run) if run.ok() => {
+            // A held file may be beside what came in.
+            if untracked {
+                remember_the_folders_again(root);
+            }
+            (true, waits)
+        }
+        Ok(run) => (false, Some(Held::Refused(tail(&run)))),
+        Err(unavailable) => (false, Some(Held::Refused(unavailable.to_string()))),
+    }
 }
 
 /// The network half of [`fetch`], and of the window's Update ([`update::update`]): `branch` of
@@ -1488,9 +1573,16 @@ fn hold(root: &Path, git_dir: &Path, here: &str, branch: &str, mine: u32) -> Opt
     if mine > 0 {
         return Some(Held::Ahead(mine));
     }
+    // What a save holds back stays unsaved until it is settled, so it alone holds nothing up but
+    // the commits that change it ([`update::reach`]).
     match changed_paths(root) {
         Ok(changed) if changed.is_empty() => {}
-        Ok(_) => return Some(Held::Unsaved),
+        Ok(changed) => {
+            let holding = blockedby::holding(root, &changed, Chosen::default());
+            if !changed.iter().all(|path| holding.leaves_out(path)) {
+                return Some(Held::Unsaved);
+            }
+        }
         Err(why) => return Some(Held::Unread(why)),
     }
     let stops = sandbox_would_stop(root, &format!("refs/remotes/origin/{branch}"));
@@ -1583,8 +1675,8 @@ fn line_of(root: &Path, args: &[&str]) -> Option<String> {
         .filter(|line| !line.is_empty())
 }
 
-/// `charter save --pull`'s first half: [`fetch`] the plane's target branch and fast-forward
-/// onto it, exactly as the app's incoming loop does with auto-save on (ADR 0051), and say
+/// `purlis save --pull` where nothing is committed first ([`save_and_pull`]): [`fetch`] the
+/// plane's target branch and fast-forward onto it, exactly as the app's incoming loop does with auto-save on (ADR 0051), and say
 /// what happened. The pull is asked for, so it is made whatever the plane's mode — `off`
 /// included, where the save that follows then commits nothing.
 ///
@@ -1607,10 +1699,17 @@ pub fn pull(root: &Path, say: Sink) -> u8 {
         .held
         .or_else(|| gitstate::stopped(root).map(Held::Stopped));
     match (&held, incoming.moved) {
-        (_, true) => {
+        (held, true) => {
+            let said = |n| counted(n, "incoming commit", "incoming commits");
             say(Say::Done(
-                format!("Brought in {n} incoming {commits}.").into(),
+                format!("Brought in {}.", said(incoming.brought)).into(),
             ));
+            if let Some(held) = held {
+                let left = n.saturating_sub(incoming.brought);
+                say(Say::Warn(
+                    format!("{} not brought in: {}.", said(left), held.why()).into(),
+                ));
+            }
             0
         }
         (None, false) => {
@@ -1924,6 +2023,9 @@ enum Rebased {
     /// Never started: this process runs under a chat's sandbox, which denies it writing these
     /// files the remote's commits change (qw346).
     Held(Vec<String>),
+    /// Never moved: these files hold changes no commit has, such as one a save holds back
+    /// (ADR 0141), and the move would write them. They are as they were.
+    InTheWay(Vec<String>),
 }
 
 /// Rebase the plane root onto the commit a save's retry fetched ([`fetched_for_the_retry`]),
@@ -1993,10 +2095,10 @@ fn fetched_for_the_retry(root: &Path, helper: &str, https: &str, branch: &str) -
 /// reset checks out a tree, and a killed one leaves it half-written.
 ///
 /// Each may run with files nobody has saved, a held one among them, so where any is untracked git's
-/// untracked cache is built again after it ([`remember_the_folders_again`]). The other ways commits
-/// come in need none of this: a fetch's fast-forward and the window's Update move only a project
-/// with nothing unsaved, and a save's own retry ends in the save, which builds it again where it
-/// holds a new file.
+/// untracked cache is built again after it ([`remember_the_folders_again`]), as after a fetch's
+/// fast-forward, which may run beside a held file. The other ways commits come in need none of
+/// this: the window's Update moves only a project with nothing unsaved, and what a save brings in
+/// ends in the save, which builds it again where it holds a new file.
 fn move_keeping(root: &Path, onto: &str) -> Result<git::Run, git::GitUnavailable> {
     let untracked = any_untracked(root);
     let moved = git::run_untimed(root, &["reset", "-q", "--keep", onto])?;
@@ -2061,6 +2163,12 @@ fn rebase_onto(root: &Path, onto: &str, sign: bool, deadline: Duration) -> Rebas
     let stops = sandbox_would_stop(root, &tip);
     if !stops.is_empty() {
         return Rebased::Held(stops);
+    }
+    match update::in_the_way(root, "HEAD", &tip) {
+        Ok(files) if files.is_empty() => {}
+        Ok(files) => return Rebased::InTheWay(files),
+        // Nothing is moved while git cannot say what the move would write over.
+        Err(why) => return Rebased::Refused(said_unread(&why)),
     }
     // One step: it checks out the tree and moves the branch, or refuses having moved nothing.
     // A run with no exit code is out of time only once the deadline has passed: git killed by a
@@ -2152,6 +2260,274 @@ pub(crate) fn signer_said(err: &str) -> String {
         "the signer gave no reason".to_string()
     } else {
         said.join(" ")
+    }
+}
+
+/// Why the remote's commits wait where the project has `files` that no commit has, as a clause.
+pub(crate) fn said_in_the_way(files: &[String]) -> String {
+    format!(
+        "the remote's commits change {}, which {} changes here that are not saved",
+        update::named(files),
+        plural(files.len(), "has", "have"),
+    )
+}
+
+/// Why the remote's commits and this project's pushes wait on the held files `held`, as a clause:
+/// the standing's block and a save's own words.
+pub(crate) fn said_waits_on(held: &[String]) -> String {
+    format!(
+        "the remote's commits change {}, which {} held back here, so they wait, and so does \
+         every push from here. Settle {}, then save again",
+        update::named(held),
+        plural(held.len(), "is", "are"),
+        plural(held.len(), "the file", "the files"),
+    )
+}
+
+/// Those of what `holding` holds back that wait where `files` change: the held files among
+/// them, or all of them where only what waits with a held file is, such as its memory's index.
+fn held_among(holding: &blockedby::Holding, files: &[String]) -> Vec<String> {
+    let held = || holding.files.iter().map(|one| one.path.clone());
+    let own: Vec<String> = held().filter(|path| files.contains(path)).collect();
+    let beside = files
+        .iter()
+        .any(|path| holding.waiting.contains(path) || holding.indexes.contains_key(path));
+    if own.is_empty() && beside {
+        held().collect()
+    } else {
+        own
+    }
+}
+
+/// [`held_among`], asked of the tree at `root` as it is now: empty too where git cannot say what
+/// is unsaved.
+fn held_now_among(root: &Path, files: &[String]) -> Vec<String> {
+    changed_paths(root).map_or_else(
+        |_| Vec::new(),
+        |changed| {
+            held_among(
+                &blockedby::holding(root, &changed, Chosen::default()),
+                files,
+            )
+        },
+    )
+}
+
+/// [`not_brought_in`], where git could not say what is unsaved here (`why`): the remote's commits
+/// are never moved onto over what nobody can name.
+fn unread_so_not_brought_in(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    why: &str,
+    say: Sink,
+) -> PushResult {
+    not_brought_in(
+        root,
+        branch,
+        head,
+        format!(
+            "the remote's commits were not brought in: {}",
+            said_unread(why)
+        ),
+        "Nothing was changed or pushed. `purlis save` tries again.",
+        say,
+    )
+}
+
+/// What a push ends as when the remote's commits past here change `files`, which no commit has.
+/// **Not recorded where they are held back**: the standing reads that block from what is true
+/// now, so it is gone the moment the file is settled.
+fn left_waiting(root: &Path, branch: &str, head: &str, files: &[String], say: Sink) -> PushResult {
+    let held = held_now_among(root, files);
+    if held.is_empty() {
+        let detail = said_in_the_way(files);
+        say(Say::Warn(
+            format!("Committed locally, but {detail}.").into(),
+        ));
+        say(Say::Info(IN_THE_WAY_NEXT.into()));
+        return record_push(
+            root,
+            PushResult {
+                detail,
+                ..PushResult::of(Outcome::Failed, branch)
+            },
+            head,
+        );
+    }
+    let detail = said_waits_on(&held);
+    say(Say::Warn(format!("Not pushed: {detail}.").into()));
+    PushResult {
+        detail,
+        ..PushResult::of(Outcome::Blocked, branch)
+    }
+}
+
+/// What [`said_in_the_way`] is followed by.
+const IN_THE_WAY_NEXT: &str = "  They wait, and nothing was pushed. Save those changes, or move \
+     what is in the way, then save again.";
+
+/// The commits of the project's own replayed onto `onto_id`, the remote's `branch` as fetched, or
+/// how it stopped: said, recorded as a push that did not land, and nothing here changed. `head`
+/// is the commit they end at. What a push that met a moved remote does, and what a save that
+/// brings the remote in does before it pushes.
+fn replayed_onto(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    onto_id: &str,
+    sign: bool,
+    deadline: Duration,
+    say: Sink,
+) -> Result<(), PushResult> {
+    // Known before anything starts: what is unsaved is never written over, so where git
+    // cannot say what it is, nothing is replayed.
+    let unsaved = match changed_paths(root) {
+        Ok(unsaved) => unsaved,
+        Err(why) => {
+            return Err(unread_so_not_brought_in(root, branch, head, &why, say));
+        }
+    };
+    match rebase_onto_fetched(root, onto_id, sign, deadline) {
+        Rebased::Replayed => Ok(()),
+        Rebased::Conflict(conflicts) => {
+            // Nothing was started at the root: the replay was made off to the side.
+            say(Say::Warn(
+                "Committed locally, not pushed: the remote changed the same lines. Press \
+                 Resolve in the Saving view to settle it in a resolve folder beside the \
+                 project."
+                    .into(),
+            ));
+            let detail = if conflicts.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "the remote changed the same lines in: {}",
+                    conflicts.join(", ")
+                )
+            };
+            Err(record_push(
+                root,
+                PushResult {
+                    detail,
+                    conflicts,
+                    ..PushResult::of(Outcome::Conflict, branch)
+                },
+                head,
+            ))
+        }
+        Rebased::Unsigned(signer) => {
+            // Stopped, not retried unsigned as the commit is: the commit stays on this
+            // laptop, where re-signing it is the operator's to do, while a push is
+            // public and final. The remote never gets an unsigned copy of a commit the
+            // operator asked to sign.
+            Err(rebase_undone(
+                root,
+                branch,
+                head,
+                onto_id,
+                &unsaved,
+                format!("the rebase could not sign the replayed commit: {signer}"),
+                "Nothing was pushed, so nothing unsigned reached the remote. Fix the \
+                 signer, then rebase onto the remote and push by hand.",
+                say,
+            ))
+        }
+        Rebased::Refused(said) => {
+            // git wrote nothing, so nothing is put back: the file it named holds the
+            // only copy of what is in it.
+            Err(not_brought_in(
+                root,
+                branch,
+                head,
+                format!("the rebase onto the remote did not go through: {said}"),
+                "Nothing was pushed. Settle what git names, then `purlis save`.",
+                say,
+            ))
+        }
+        Rebased::Failed(said) => {
+            // Not a conflict, and not called one (qw348): git's own words say what
+            // stopped it. Whatever the failed checkout wrote is put back.
+            // git refusing purlis's own call is purlis's fault, not a rebase that
+            // failed (#7627).
+            let refused = said.starts_with(bringin::REFUSED_BY_GIT);
+            Err(rebase_undone(
+                root,
+                branch,
+                head,
+                onto_id,
+                &unsaved,
+                if refused {
+                    said
+                } else {
+                    format!("the rebase onto the remote did not go through: {said}")
+                },
+                if refused {
+                    "Nothing was pushed. There is nothing in your project to settle: \
+                     report this with `purlis report bug`, or update purlis."
+                } else {
+                    "Nothing was pushed. Settle what git names, then `purlis save`."
+                },
+                say,
+            ))
+        }
+        Rebased::Held(files) => {
+            // Nothing was started, so there is nothing to undo. Recorded as failed,
+            // not blocked: the window's own save runs under no sandbox and lands it.
+            let detail = said_sandbox_stops(&files);
+            say(Say::Warn(
+                format!("Committed locally, but {detail}.").into(),
+            ));
+            say(Say::Info(
+                "  Nothing was rebased or pushed. The window's save brings the remote's \
+                 commits in and pushes this one, or the person runs `purlis save` in \
+                 their own terminal."
+                    .into(),
+            ));
+            Err(record_push(
+                root,
+                PushResult {
+                    detail,
+                    ..PushResult::of(Outcome::Failed, branch)
+                },
+                head,
+            ))
+        }
+        Rebased::InTheWay(files) => {
+            // Nothing was moved, so there is nothing to undo.
+            let detail = said_in_the_way(&files);
+            say(Say::Warn(
+                format!("Committed locally, but {detail}.").into(),
+            ));
+            say(Say::Info(IN_THE_WAY_NEXT.into()));
+            Err(record_push(
+                root,
+                PushResult {
+                    detail,
+                    ..PushResult::of(Outcome::Failed, branch)
+                },
+                head,
+            ))
+        }
+        Rebased::OutOfTime => {
+            // Not a conflict, and not called one: nothing says the trees disagree,
+            // only that git did not finish. The push that started this is what failed
+            // to land.
+            Err(rebase_undone(
+                root,
+                branch,
+                head,
+                onto_id,
+                &unsaved,
+                format!(
+                    "the rebase onto the remote did not finish within {} seconds, so \
+                     purlis stopped it",
+                    deadline.as_secs()
+                ),
+                "Rebase by hand, then `purlis save`.",
+                say,
+            ))
+        }
     }
 }
 
@@ -2361,6 +2737,18 @@ enum TheirCommits {
     LeftThere,
 }
 
+/// Whether a save brings the remote's commits in between its commit and its push (ADR 0141).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pulls {
+    /// Only where its push meets a remote that moved: auto-save, and a bare `purlis save`.
+    No,
+    /// Where it pushes to the target branch: the window's Save button. A remote that cannot be
+    /// asked is said, and the push still tries.
+    WithThePush,
+    /// Always, whatever the mode: `purlis save --pull`.
+    Asked,
+}
+
 /// [`push_head`] for a save the app makes for a chat: a remote that moved is not brought in.
 fn push_head_for_a_chat(root: &Path, target: Option<&str>, sign: bool, say: Sink) -> PushResult {
     let res = push_head_within(root, target, sign, TheirCommits::LeftThere, WRITE, say);
@@ -2523,153 +2911,27 @@ fn push_head_within(
                 ));
             }
             Some(onto_id) => {
-                // Known before anything starts: what is unsaved is never written over, so where git
-                // cannot say what it is, nothing is replayed.
-                let unsaved = match changed_paths(root) {
-                    Ok(unsaved) => unsaved,
-                    Err(why) => {
-                        return not_brought_in(
-                            root,
-                            &branch,
-                            &head,
-                            format!(
-                                "the remote's commits were not brought in: {}",
-                                said_unread(&why)
-                            ),
-                            "Nothing was changed or pushed. `purlis save` tries again.",
-                            say,
-                        );
-                    }
+                // Up to the first commit that changes a file held back here (ADR 0141).
+                let reach = match update::reach(root, &onto_id) {
+                    Ok(reach) => reach,
+                    Err(why) => return unread_so_not_brought_in(root, &branch, &head, &why, say),
                 };
-                match rebase_onto_fetched(root, &onto_id, sign, deadline) {
-                    Rebased::Replayed => {}
-                    Rebased::Conflict(conflicts) => {
-                        // Nothing was started at the root: the replay was made off to the side.
-                        say(Say::Warn(
-                        "Committed locally, not pushed: the remote changed the same lines. Press \
-                         Resolve in the Saving view to settle it in a resolve folder beside the \
-                         project."
-                            .into(),
-                    ));
-                        let detail = if conflicts.is_empty() {
-                            String::new()
-                        } else {
-                            format!(
-                                "the remote changed the same lines in: {}",
-                                conflicts.join(", ")
-                            )
-                        };
-                        return record_push(
-                            root,
-                            PushResult {
-                                detail,
-                                conflicts,
-                                ..PushResult::of(Outcome::Conflict, &branch)
-                            },
-                            &head,
-                        );
-                    }
-                    Rebased::Unsigned(signer) => {
-                        // Stopped, not retried unsigned as the commit is: the commit stays on this
-                        // laptop, where re-signing it is the operator's to do, while a push is
-                        // public and final. The remote never gets an unsigned copy of a commit the
-                        // operator asked to sign.
-                        return rebase_undone(
-                            root,
-                            &branch,
-                            &head,
-                            &onto_id,
-                            &unsaved,
-                            format!("the rebase could not sign the replayed commit: {signer}"),
-                            "Nothing was pushed, so nothing unsigned reached the remote. Fix the \
-                         signer, then rebase onto the remote and push by hand.",
-                            say,
-                        );
-                    }
-                    Rebased::Refused(said) => {
-                        // git wrote nothing, so nothing is put back: the file it named holds the
-                        // only copy of what is in it.
-                        return not_brought_in(
-                            root,
-                            &branch,
-                            &head,
-                            format!("the rebase onto the remote did not go through: {said}"),
-                            "Nothing was pushed. Settle what git names, then `purlis save`.",
-                            say,
-                        );
-                    }
-                    Rebased::Failed(said) => {
-                        // Not a conflict, and not called one (qw348): git's own words say what
-                        // stopped it. Whatever the failed checkout wrote is put back.
-                        // git refusing purlis's own call is purlis's fault, not a rebase that
-                        // failed (#7627).
-                        let refused = said.starts_with(bringin::REFUSED_BY_GIT);
-                        return rebase_undone(
-                            root,
-                            &branch,
-                            &head,
-                            &onto_id,
-                            &unsaved,
-                            if refused {
-                                said
-                            } else {
-                                format!("the rebase onto the remote did not go through: {said}")
-                            },
-                            if refused {
-                                "Nothing was pushed. There is nothing in your project to settle: \
-                         report this with `purlis report bug`, or update purlis."
-                            } else {
-                                "Nothing was pushed. Settle what git names, then `purlis save`."
-                            },
-                            say,
-                        );
-                    }
-                    Rebased::Held(files) => {
-                        // Nothing was started, so there is nothing to undo. Recorded as failed,
-                        // not blocked: the window's own save runs under no sandbox and lands it.
-                        let detail = said_sandbox_stops(&files);
-                        say(Say::Warn(
-                            format!("Committed locally, but {detail}.").into(),
-                        ));
-                        say(Say::Info(
-                        "  Nothing was rebased or pushed. The window's save brings the remote's \
-                         commits in and pushes this one, or the person runs `purlis save` in \
-                         their own terminal."
-                            .into(),
-                    ));
-                        return record_push(
-                            root,
-                            PushResult {
-                                detail,
-                                ..PushResult::of(Outcome::Failed, &branch)
-                            },
-                            &head,
-                        );
-                    }
-                    Rebased::OutOfTime => {
-                        // Not a conflict, and not called one: nothing says the trees disagree,
-                        // only that git did not finish. The push that started this is what failed
-                        // to land.
-                        return rebase_undone(
-                            root,
-                            &branch,
-                            &head,
-                            &onto_id,
-                            &unsaved,
-                            format!(
-                                "the rebase onto the remote did not finish within {} seconds, so \
-                             purlis stopped it",
-                                deadline.as_secs()
-                            ),
-                            "Rebase by hand, then `purlis save`.",
-                            say,
-                        );
-                    }
+                if let Some(to) = &reach.to
+                    && let Err(stopped) =
+                        replayed_onto(root, &branch, &head, to, sign, deadline, say)
+                {
+                    return stopped;
                 }
                 // The rebase rewrote it, so the commit the record names is a different one now.
                 head = git::run(root, &["rev-parse", "HEAD"], git::READ)
                     .map(|r| r.line().trim().to_string())
                     .unwrap_or_default();
+                if !reach.waits_for.is_empty() {
+                    if reach.to.is_some() {
+                        forget_replayed_push(root);
+                    }
+                    return left_waiting(root, &branch, &head, &reach.waits_for, say);
+                }
                 match push(root, &head) {
                     Ok(again) => run = again,
                     Err(_) => {
@@ -3583,11 +3845,41 @@ pub fn save_as(request: &Request, trigger: Trigger, say: Sink) -> u8 {
     save_claimed(request, trigger, &claim, say)
 }
 
+/// **`purlis save --pull`**: commit what is unsaved, bring the remote's commits in, then push, in
+/// one run (ADR 0141). A conflict leaves the commit and the folder as they are, for Resolve.
+///
+/// A project whose mode is `off` commits nothing, so what comes in does where [`pull`] allows;
+/// a tree git has stopped part-way is refused there too, in the same words.
+pub fn save_and_pull(request: &Request, say: Sink) -> u8 {
+    let root = request.root;
+    let off = crate::planesave::Settings::read(root).plane.mode.value
+        == Some(crate::planesave::Mode::Off);
+    if off || gitstate::stopped(root).is_some() {
+        let code = pull(root, say);
+        return if code == 0 { save(request, say) } else { code };
+    }
+    let Some(claim) = Claim::of(root) else {
+        say(Say::Fail(ALREADY_SAVING.into()));
+        return 1;
+    };
+    save_whole(request, Trigger::Cli, &claim, Pulls::Asked, say)
+}
+
 /// [`save_as`], for a caller that already holds the plane's [`Claim`].
 pub fn save_claimed(request: &Request, trigger: Trigger, claim: &Claim, say: Sink) -> u8 {
+    let pulls = if trigger == Trigger::Manual {
+        Pulls::WithThePush
+    } else {
+        Pulls::No
+    };
+    save_whole(request, trigger, claim, pulls, say)
+}
+
+/// A save of the whole tree, bringing the remote in as `pulls` says.
+fn save_whole(request: &Request, trigger: Trigger, claim: &Claim, pulls: Pulls, say: Sink) -> u8 {
     let stages = save_stages();
     let stages: Vec<&str> = stages.iter().map(String::as_str).collect();
-    save_staging(request, trigger, claim, Staging::Add(&stages), say)
+    save_bringing(request, trigger, claim, Staging::Add(&stages), pulls, say)
 }
 
 /// **[`save`], staging nothing at or below any of `kept_out`**: each a path relative to the
@@ -3774,12 +4066,24 @@ pub fn paths_unsaved(root: &Path, paths: &[String]) -> Option<String> {
         .then(|| OTHERS_STAGED.to_owned())
 }
 
-/// [`save_claimed`], staging as `staging` says.
+/// [`save_claimed`], staging as `staging` says, and bringing nothing in before its push.
 fn save_staging(
+    request: &Request,
+    trigger: Trigger,
+    claim: &Claim,
+    staging: Staging<'_>,
+    say: Sink,
+) -> u8 {
+    save_bringing(request, trigger, claim, staging, Pulls::No, say)
+}
+
+/// [`save_staging`], bringing the remote in as `pulls` says.
+fn save_bringing(
     request: &Request,
     trigger: Trigger,
     _claim: &Claim,
     staging: Staging<'_>,
+    pulls: Pulls,
     say: Sink,
 ) -> u8 {
     let started = std::time::Instant::now();
@@ -3822,7 +4126,7 @@ fn save_staging(
     } else {
         // A save of named files looks at no other, so it cannot say that nothing else is held.
         let beside = !matches!(staging, Staging::Add(_)) && any_untracked(request.root);
-        let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
+        let code = commit_push(request, &plane, staging, trigger, pulls, &mut attempt, say);
         // One held back once it was staged is remembered as one held before it was.
         if let Some(held) = &attempt.held {
             heldbefore::also(request.root, held);
@@ -3897,6 +4201,21 @@ impl Attempt {
             }));
         }
         Some(all)
+    }
+}
+
+impl Attempt {
+    /// It ended as its push did.
+    fn ended(&mut self, pushed: &PushResult) {
+        self.outcome = match pushed.outcome {
+            Outcome::Pushed => "saved",
+            Outcome::Branched | Outcome::PrOpen => "pr-open",
+            Outcome::Unreachable => "committed",
+            Outcome::Conflict | Outcome::Blocked => "blocked",
+            Outcome::Stranded | Outcome::Failed => "failed",
+        };
+        self.pr = pushed.url.clone();
+        self.detail = pushed.detail.clone();
     }
 }
 
@@ -4178,6 +4497,7 @@ fn commit_push(
     plane: &crate::planesave::Plane,
     staging: Staging<'_>,
     trigger: Trigger,
+    pulls: Pulls,
     attempt: &mut Attempt,
     say: Sink,
 ) -> u8 {
@@ -4454,7 +4774,7 @@ fn commit_push(
     };
     match probe.code {
         Some(0) => {
-            return nothing_to_commit(request, plane, sign, caller, attempt, say);
+            return nothing_to_commit(request, plane, sign, caller, pulls, attempt, say);
         }
         Some(1) => {}
         other => {
@@ -4575,7 +4895,7 @@ fn commit_push(
         };
         attempt.files = staged.len();
         if staged.is_empty() {
-            return nothing_to_commit(request, plane, sign, caller, attempt, say);
+            return nothing_to_commit(request, plane, sign, caller, pulls, attempt, say);
         }
     }
 
@@ -4664,7 +4984,171 @@ fn commit_push(
         .into(),
     ));
 
+    if let Err(code) = bring_in_first(request, plane, sign, caller, pulls, attempt, say) {
+        return code;
+    }
     carry(request, plane, sign, caller, attempt, say)
+}
+
+/// **The remote's commits, brought in between a save's commit and its push** (ADR 0141), as
+/// `pulls` says. `Err` is the exit status of a save that goes no further: the remote could not
+/// be asked, or the two sides do not go together by themselves. What was committed stays.
+///
+/// The person's folder is written only once the commits are known to fit: a conflict is met off
+/// to the side, and the first commit that changes a file with unsaved changes, such as one this
+/// save holds back, waits with every commit after it ([`update::reach`]). Nothing is pushed then,
+/// since the remote would refuse it.
+///
+/// In a request mode the project's own commits go through its request ([`prsave`]), so only a
+/// project with none of its own, or whose request merged, moves here.
+fn bring_in_first(
+    request: &Request,
+    plane: &crate::planesave::Plane,
+    sign: bool,
+    caller: &forge::Caller,
+    pulls: Pulls,
+    attempt: &mut Attempt,
+    say: Sink,
+) -> Result<(), u8> {
+    use crate::planesave::Mode;
+    let root = request.root;
+    let asked = pulls == Pulls::Asked;
+    let by_request = plane.mode.value.is_some_and(Mode::opens_a_pr);
+    let pushes = !request.no_push
+        && !by_request
+        && plane.mode.value != Some(Mode::Commit)
+        && origin_https(root).is_some();
+    if pulls == Pulls::No || request.for_a_chat || !(asked || pushes) {
+        return Ok(());
+    }
+    let here = line_of(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let branch = plane.branch.value.clone().unwrap_or_else(|| here.clone());
+    if let Err(why) = fetch_branch(root, &branch) {
+        if asked {
+            say(Say::Fail(format!("Could not pull the plane: {why}").into()));
+            attempt.detail = why;
+            return Err(1);
+        }
+        say(Say::Warn(
+            format!("Could not ask the remote what is new: {why}").into(),
+        ));
+        return Ok(());
+    }
+    let theirs = format!("refs/remotes/origin/{branch}");
+    let behind = count(root, &format!("HEAD..{theirs}")).unwrap_or(0);
+    if behind == 0 {
+        if asked {
+            say(Say::Info("Nothing incoming.".into()));
+        }
+        return Ok(());
+    }
+    let commits = |n: u32| counted(n, "incoming commit", "incoming commits");
+    let waits = |why: String, say: Sink| {
+        say(Say::Warn(
+            format!("{} not brought in: {why}.", commits(behind)).into(),
+        ));
+        Ok(())
+    };
+    if here != branch {
+        // The push says so itself; nothing else would say it of a pull.
+        return if asked {
+            waits(Held::OffTarget { here, branch }.why(), say)
+        } else {
+            Ok(())
+        };
+    }
+    let settled = by_request
+        && prsave::settle(root, plane, &branch, sign, None, caller, &mut |_| {})
+            == prsave::Settled::Moved;
+    let mine = count(root, &format!("{theirs}..HEAD")).unwrap_or(0);
+    let reach = if settled {
+        // The merged request moved it.
+        update::Reach::default()
+    } else {
+        match update::reach(root, &theirs) {
+            Ok(reach) => reach,
+            // The push goes on, and stops in the same words where the remote has moved.
+            Err(why) => return waits(said_unread(&why), say),
+        }
+    };
+    if let Some(to) = reach.to.as_deref().filter(|_| mine == 0) {
+        let stops = sandbox_would_stop(root, to);
+        if !stops.is_empty() {
+            return waits(Held::Sandbox(stops).why(), say);
+        }
+        // Untimed: a merge checks out a tree, and a killed one leaves it half-written.
+        let refused =
+            match git::run_untimed(root, &["merge", "--ff-only", "--no-overwrite-ignore", to]) {
+                Ok(run) if run.ok() => None,
+                Ok(run) => Some(tail(&run)),
+                Err(unavailable) => Some(unavailable.to_string()),
+            };
+        if let Some(refused) = refused {
+            return waits(Held::Refused(refused).why(), say);
+        }
+    } else if by_request && !settled && mine > 0 {
+        return waits(
+            format!(
+                "this project's own commits go through its {}, which brings them in",
+                forge::request_words_of(root, root).request_noun()
+            ),
+            say,
+        );
+    } else if let Some(to) = &reach.to {
+        let head_now = || line_of(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
+        let Some(head) = head_now() else {
+            return waits("git could not read the commits".into(), say);
+        };
+        if let Err(stopped) = replayed_onto(root, &branch, &head, to, sign, WRITE, say) {
+            attempt.ended(&stopped);
+            return Err(0);
+        }
+        // The record there was is about a commit the replay rewrote.
+        forget_replayed_push(root);
+        attempt.commit = head_now();
+    }
+    let left = if settled {
+        0
+    } else {
+        count(root, &format!("HEAD..{theirs}")).unwrap_or(0)
+    };
+    if behind > left {
+        say(Say::Done(
+            format!("Brought in {}.", commits(behind - left)).into(),
+        ));
+    }
+    if reach.waits_for.is_empty() {
+        return Ok(());
+    }
+    let held = held_now_among(root, &reach.waits_for);
+    let detail = if held.is_empty() {
+        said_in_the_way(&reach.waits_for)
+    } else {
+        said_waits_on(&held)
+    };
+    say(Say::Warn(
+        format!("{} not brought in: {detail}.", commits(left)).into(),
+    ));
+    if !pushes {
+        // A commit goes no further here, or goes through its request, which nothing holds up.
+        return Ok(());
+    }
+    attempt.outcome = if held.is_empty() { "failed" } else { "blocked" };
+    if held.is_empty() {
+        say(Say::Info(IN_THE_WAY_NEXT.into()));
+        // As [`left_waiting`] does: a push that did not land, where there was one to make.
+        if mine > 0
+            && let Some(head) = line_of(root, &["rev-parse", "HEAD"])
+        {
+            let stopped = PushResult {
+                detail: detail.clone(),
+                ..PushResult::of(Outcome::Failed, &branch)
+            };
+            said_if_unrecorded(record_push(root, stopped, &head), say);
+        }
+    }
+    attempt.detail = detail;
+    Err(0)
 }
 
 /// Takes what is staged and flagged out of the index and the object store, for a save about to
@@ -4844,10 +5328,16 @@ fn nothing_to_commit(
     plane: &crate::planesave::Plane,
     sign: bool,
     caller: &forge::Caller,
+    pulls: Pulls,
     attempt: &mut Attempt,
     say: Sink,
 ) -> u8 {
     let root = request.root;
+    if let Err(code) = bring_in_first(request, plane, sign, caller, pulls, attempt, say) {
+        // Nothing was saved where every changed file is held back, whatever else stopped.
+        let all_held = attempt.held.as_ref().is_some_and(|held| !held.is_empty());
+        return if all_held { 1 } else { code };
+    }
     // Commits a save of an explicit pushing mode left behind — pushed at quit past its bound, or
     // made by an agent with plain git — are carried on by the next save, which is what a
     // launch's save is for (ADR 0051). A plane that names no mode keeps `charter save`'s
@@ -4859,8 +5349,11 @@ fn nothing_to_commit(
         .value
         .is_some_and(crate::planesave::Mode::opens_a_pr)
         && prsave::knows_a_pr(root);
-    // The person's own press in the window carries a mode-less plane's commits too.
-    let pressed = caller.surface() == forge::backend::Surface::Window;
+    // The person's own press in the window carries a mode-less plane's commits too, and so does a
+    // save that has just replayed them: the record that would have carried them on was about the
+    // commits it rewrote.
+    let replayed = attempt.commit.is_some();
+    let pressed = replayed || caller.surface() == forge::backend::Surface::Window;
     let unpushed = unpushed(root, plane, pressed);
     if !request.no_push && (unpushed.is_some() || pr_known) {
         say(Say::Info(match unpushed {
@@ -4901,8 +5394,8 @@ fn nothing_to_commit(
 /// How many commits a clean plane has that its mode would still push: `None` unless the plane
 /// names a mode past `commit` and the target branch on the remote lacks commits HEAD has —
 /// and, in a request mode, the pull request does not already carry HEAD. A plane that names no
-/// mode counts too when the window's Save was `pressed`, or while its last push stopped and
-/// has not landed ([`retries_its_push`]): the window never answers "nothing to save" while the
+/// mode counts too when the window's Save was `pressed`, or this save replayed those commits, or
+/// while its last push stopped and has not landed ([`retries_its_push`]): the window never answers "nothing to save" while the
 /// remote lacks commits HEAD has (qw382).
 /// `1 file is`, `3 files are`: what a failed commit left staged.
 pub(crate) fn files_are(n: usize) -> String {
@@ -5030,15 +5523,7 @@ fn carry(
         .ok()
         .map(|r| r.line().trim().to_string())
         .filter(|sha| !sha.is_empty());
-    attempt.outcome = match pushed.outcome {
-        Outcome::Pushed => "saved",
-        Outcome::Branched | Outcome::PrOpen => "pr-open",
-        Outcome::Unreachable => "committed",
-        Outcome::Conflict | Outcome::Blocked => "blocked",
-        Outcome::Stranded | Outcome::Failed => "failed",
-    };
-    attempt.pr = pushed.url.clone();
-    attempt.detail = pushed.detail.clone();
+    attempt.ended(&pushed);
     u8::from(pushed.outcome == Outcome::Stranded)
 }
 

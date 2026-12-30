@@ -28,6 +28,7 @@ fn standing(stage: Stage, changed: &[&str], pushes: bool) -> Standing {
         head: String::new(),
         held: Vec::new(),
         waiting: Vec::new(),
+        waits_on: Vec::new(),
         resolve_offered: false,
         stopped_by: None,
         merge: None,
