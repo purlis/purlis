@@ -14,7 +14,7 @@
 //! names.
 
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::secretshape::{Certainty, Sighting};
@@ -367,6 +367,170 @@ pub(super) fn mark_of(path: &str, one: &crate::secretshape::Sighting) -> String 
         "{:016x}",
         key.hash_one((path, one.line, one.rule, &one.fingerprint))
     )
+}
+
+/// The largest file read for a secret as it is written: a larger one is left to the save, so an
+/// edit of a big export never makes the chat wait.
+pub const READ_AS_WRITTEN: u64 = 1 << 20;
+
+/// What an edit tool says it wrote, and what it says was there before.
+#[derive(Debug, Clone, Default)]
+pub struct Edit {
+    /// Each text the edit put in the file: the whole file, for a tool that writes one.
+    pub texts: Vec<String>,
+    /// What it took the place of: the text replaced, or the file before it.
+    pub before: Vec<String>,
+}
+
+/// What a write put in a file the project's save takes, as the save would hold it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Written {
+    /// Not a file purlis read: it is not the project's own, not there, or not a plain file. A
+    /// caller that reads memory whatever its place is asks its own question then.
+    NotRead,
+    /// Nothing the save would hold back, or a file the save does not take.
+    Clean,
+    /// The save would hold the file at `path` (from the top of the project) back, for each of
+    /// `found`, which is never empty.
+    Holds { path: String, found: Vec<Sighting> },
+}
+
+/// **What the edit `edit` added to the file at `file` that the save of the project at `root` would
+/// hold back**: the save's own rules, and the allowlist in `HEAD`. Asked after a write, so git
+/// runs only for a file that holds something.
+///
+/// A value that was there before is the save's to say, not this edit's ([`added`]). A file inside
+/// a repository of its own (a workspace's clone, a branch folder) is that repository's, and one
+/// git ignores or a save never stages is this machine's. Memory and refs are read whatever their
+/// size and whether or not git ignores them yet, since a workspace's are shared once it goes LIVE.
+pub fn written(root: &Path, file: &Path, edit: &Edit) -> Written {
+    let Some(path) = own_file(root, file) else {
+        return Written::NotRead;
+    };
+    let Some(meta) = std::fs::symlink_metadata(root.join(&path))
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+    else {
+        return Written::NotRead;
+    };
+    let memory = super::memory_or_ref(&path);
+    if !memory && meta.len() > READ_AS_WRITTEN {
+        return Written::Clean;
+    }
+    let found = super::secrets_on_disk(root, &path);
+    if found.is_empty() || !(memory || super::a_save_takes(root, &path)) {
+        return Written::Clean;
+    }
+    let left = Judge::new(root)
+        .not_allowed(&path, &found)
+        .into_iter()
+        .cloned()
+        .collect();
+    let found = added(root, &path, left, edit);
+    if found.is_empty() {
+        Written::Clean
+    } else {
+        Written::Holds { path, found }
+    }
+}
+
+/// **What `text` holds, for a new file at `path` in the project at `root`**, as [`written`]
+/// judges one: asked before a tool of purlis's own writes it.
+pub fn to_be_written(root: &Path, path: &str, text: &str) -> Written {
+    let found = super::secrets_in(path, text);
+    let found: Vec<Sighting> = Judge::new(root)
+        .not_allowed(path, &found)
+        .into_iter()
+        .cloned()
+        .collect();
+    if found.is_empty() {
+        Written::Clean
+    } else {
+        Written::Holds {
+            path: path.to_owned(),
+            found,
+        }
+    }
+}
+
+/// Those of `found`, in the file at `path`, that `edit` added: on a line it wrote, or a value its
+/// own text holds, and in neither what it replaced nor what `HEAD` has of the file.
+fn added(root: &Path, path: &str, found: Vec<Sighting>, edit: &Edit) -> Vec<Sighting> {
+    if found.is_empty() {
+        return found;
+    }
+    let values = |text: &str| -> Vec<(&'static str, String)> {
+        super::secrets_in(path, text)
+            .iter()
+            .map(|one| (one.rule, one.fingerprint.clone()))
+            .collect()
+    };
+    let mut before: HashSet<(&'static str, String)> =
+        edit.before.iter().flat_map(|text| values(text)).collect();
+    if let Some(committed) = super::at_head(root, path) {
+        before.extend(values(&String::from_utf8_lossy(&committed)));
+    }
+    let own: HashSet<(&'static str, String)> =
+        edit.texts.iter().flat_map(|text| values(text)).collect();
+    let now = std::fs::read(root.join(path)).unwrap_or_default();
+    let now = String::from_utf8_lossy(&now);
+    let lines: Vec<(usize, usize)> = edit
+        .texts
+        .iter()
+        .flat_map(|text| lines_of(&now, text))
+        .collect();
+    found
+        .into_iter()
+        .filter(|one| {
+            let value = (one.rule, one.fingerprint.clone());
+            !before.contains(&value)
+                && (own.contains(&value)
+                    || one.line.is_some_and(|line| {
+                        lines.iter().any(|(from, to)| (*from..=*to).contains(&line))
+                    }))
+        })
+        .collect()
+}
+
+/// The 1-based lines of `whole` that `part` is on, first and last, wherever it is in it.
+fn lines_of(whole: &str, part: &str) -> Vec<(usize, usize)> {
+    let newlines = |text: &str| text.bytes().filter(|byte| *byte == b'\n').count();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    if part.is_empty() {
+        return out;
+    }
+    // A text that ends its line is not on the next one.
+    let within = newlines(part.strip_suffix('\n').unwrap_or(part));
+    let (mut at, mut line) = (0, 1);
+    for (start, _) in whole.match_indices(part) {
+        line += newlines(&whole[at..start]);
+        at = start;
+        match out.last_mut() {
+            // One entry for lines that touch, so a short text that is everywhere stays small.
+            Some(last) if line <= last.1 + 1 => last.1 = last.1.max(line + within),
+            _ => out.push((line, line + within)),
+        }
+    }
+    out
+}
+
+/// `file` from the top of the project at `root`, when it is in the project and in no repository
+/// inside it. Its folder is resolved, so a link on the way is followed; the file is not.
+fn own_file(root: &Path, file: &Path) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    let folder = file.parent()?.canonicalize().ok()?;
+    let inside = folder.strip_prefix(&root).ok()?;
+    let mut at = root.clone();
+    for part in inside.components() {
+        at.push(part);
+        if std::fs::symlink_metadata(at.join(".git")).is_ok() {
+            return None;
+        }
+    }
+    let path = inside.join(file.file_name()?);
+    // As git and the allowlist spell a path, on every platform.
+    let parts: Option<Vec<&str>> = path.iter().map(std::ffi::OsStr::to_str).collect();
+    Some(parts?.join("/"))
 }
 
 /// The most characters of a file's name said in a sentence; a longer one keeps its head and

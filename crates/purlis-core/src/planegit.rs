@@ -4000,6 +4000,33 @@ fn kept_out(path: &str) -> bool {
         )
 }
 
+/// Whether the next save would take the file at `path` (plane-relative): git shows it as changed
+/// or new, so it is neither ignored nor as `HEAD` has it, and it is not [`kept_out`].
+fn a_save_takes(root: &Path, path: &str) -> bool {
+    !kept_out(path)
+        && git::run(
+            root,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=all",
+                "--no-renames",
+                "--",
+                &format!(":(literal){path}"),
+            ],
+            git::READ,
+        )
+        .ok()
+        .filter(git::Run::ok)
+        .is_some_and(|run| {
+            run.out
+                .split('\0')
+                .any(|entry| entry.get(3..) == Some(path))
+        })
+}
+
 /// Whether `path` (plane-relative) can be named to `git add -A`: git tracks something under it,
 /// or it is on disk and git does not ignore it. A name matching nothing would fail the add.
 fn stageable(root: &Path, path: &str) -> bool {
@@ -5561,7 +5588,10 @@ pub use prsave::{MergedAsItStands, settled_at, stamp_is_unusable};
 pub use update::{Left, Moved, TO_RESOLVE, Updated, update, update_for_a_chat};
 
 use blockedby::Chosen;
-pub use blockedby::{Finding, HeldFile, HeldFor, file_of as blocked_file};
+pub use blockedby::{
+    Edit, Finding, HeldFile, HeldFor, READ_AS_WRITTEN, Written, file_of as blocked_file,
+    to_be_written, written,
+};
 pub(crate) use heldbefore::workspace_renamed;
 
 #[cfg(test)]

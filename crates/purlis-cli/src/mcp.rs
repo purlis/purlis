@@ -482,10 +482,22 @@ fn persona_remember(args: &serde_json::Map<String, serde_json::Value>) -> Result
         shared,
     };
     write.check()?;
+    // Before anything is written, by the app or here. Which persona's memory it is changes
+    // nothing: the rules read every memory alike.
+    let warned = purlis_core::writecheck::before_a_tool_writes(
+        crate::Here::read()?.plane.root(),
+        purlis_core::enforcement::this_chat().as_deref(),
+        "personas/_shared/memory",
+        // The text first, so a line said is the text's own.
+        &[text.as_str(), title.as_deref().unwrap_or_default()].join("\n"),
+    )?;
     let said = |path: &str| {
-        format!(
-            "Remembered ({}persistent) → {path}",
-            if shared { "shared " } else { "" }
+        purlis_core::writecheck::with(
+            format!(
+                "Remembered ({}persistent) → {path}",
+                if shared { "shared " } else { "" }
+            ),
+            warned.clone(),
         )
     };
     match crate::brokered::forwarded(write) {

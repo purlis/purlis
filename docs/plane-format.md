@@ -343,6 +343,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`sessions/<sid>.gate` — "a ceiling was taken for this session"](#sessionssidgate--a-ceiling-was-taken-for-this-session)
   - [`sessions/<sid>.usage` — token/cache trend ring buffer](#sessionssidusage--tokencache-trend-ring-buffer)
   - [`sessions/<sid>.memnudge`](#sessionssidmemnudge)
+  - [`sessions/<sid>.secretwarn`](#sessionssidsecretwarn)
   - [`sessions/<sid>.configver`](#sessionssidconfigver)
   - [`sessions/<sid>.<tool_use_id>.<kind>.ask-pending`](#sessionssidtool_use_idkindask-pending)
   - [`sessions/<sid>.route-pending`](#sessionssidroute-pending)
@@ -7148,6 +7149,15 @@ under [Every store has a tier](#every-store-has-a-tier)).
 - **Tier:** Clone state, transient
 - **Written by:** `charter/hooks.py:7689` (`_memnudge_set`), bumped `charter/hooks.py:7698`
 - **Read by:** `charter/hooks.py:7680`
+- **Git:** gitignored
+
+### `sessions/<sid>.secretwarn`
+- **Format:** plain text, one line of 6 hex digits for each value a chat was warned of: the end of
+  a SHA-256 over the session id, the file's path, the rule and the value's fingerprint
+- **Status:** **internal**, purlis only: what keeps one value from being warned of twice in a chat.
+  Too short to say what the value was. Deleted ⇒ the chat is warned of it once more.
+- **Tier:** Clone state, transient
+- **Written and read by:** `crates/purlis-core/src/toolhooks.rs` (`first_told`)
 - **Git:** gitignored
 
 ### `sessions/<sid>.configver`
