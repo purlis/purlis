@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798609137773,
+  "lastUpdate": 1798612086153,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93156,6 +93156,48 @@ window.BENCHMARK_DATA = {
             "value": 101.064801,
             "unit": "ms",
             "extra": "median of 5 runs: 98.944, 99.456, 101.065, 101.977, 102.082 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b7fc3abd788a3c3009afdf957d104681fdf901a5",
+          "message": "The window's slowest reads stop searching and running git for nothing, and Merge and Land answer first (#11020) (#11050)\n\n* The older-sandbox look and the alerts stop walking and running git for nothing (#11020)\n\nWhich chats run on an older sandbox compiled each distinct start whole, with its search of the project for repositories, whose result is not compared. It is searched now only for a chat found behind, and once for the same finding.\n\nThe alerts built the whole Saving view to learn whether a request is red. They ask the kept standings first and run git only for a red one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB21CFMEBBEVKCPYZVTH5XYE\nPurlis-Persona: steward\n\n* A Merge answers before its merge commit is read, and Land names its wait (#11020)\n\nOnly the chat needs the merge commit, so it is read once the person is answered, and the chat is told once, with it.\n\nLand says whether it waits for git or its forge, as Push does. Land, its question, and the held acts' list and Don't go through the timed door onto the blocking pool.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB21CFMEBBEVKCPYZVTH5XYE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T04:30:46Z",
+          "tree_id": "b4017eedfdba08ded7ff9ab70a246de9d501c111",
+          "url": "https://github.com/purlis/purlis/commit/b7fc3abd788a3c3009afdf957d104681fdf901a5"
+        },
+        "date": 1798612063047,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6801835,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.653, 0.660, 0.680, 0.695, 0.707 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.410344,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.350, 16.389, 16.410, 16.576, 16.595 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.27909299999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.860, 101.251, 101.279, 101.571, 101.614 ms"
           }
         ]
       }
