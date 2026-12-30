@@ -212,6 +212,8 @@ pub(crate) fn shown(
         BiometryStands::Unavailable => Some(ReadsOnly::Unavailable),
         BiometryStands::Ready => None,
     };
+    // Not looked at yet: the next commit's change.
+    let _ = phone.outlasts;
     let old_until = match approves.map(|approves| &approves.with) {
         Some(ApprovesWith::OldKey { until }) => Some(*until),
         _ => None,
