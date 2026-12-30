@@ -62,10 +62,16 @@ types at the pane to clear a *not known*, so the home follows the keys itself.
   host knows that something is there
   ([ADR 0139, as amended](adr/0139/2026-12-30-the-window-asks-its-session-host-whether-a-prompt-is-empty.md)).
 - **Which restarts it outlives:** the host's value stays when a window crashes or its link ends while
-  the chats run on. It does not stay when purlis quits, which ends every chat, nor when the session
-  host itself restarts: a chat the next host takes back is *not known* for the rest of its run.
-- **Planned:** the home keeps the value across its own restart. The change that writes it to disk
-  gives it a tier line in [`plane-format.md`](plane-format.md) first.
+  the chats run on, and when systemd starts the session host again. It does not stay when purlis quits,
+  which ends every chat, nor when the host crashes: a chat the next host takes back is then *not
+  known* for the rest of its run.
+- **Built: the home keeps the value across its own restart**, on Linux under systemd. As it stops it
+  takes no more keys and writes *empty* or *holds something* into the memory systemd holds for each
+  chat, and into no file. The next host uses it once
+  ([ADR 0139, as amended](adr/0139/2026-12-30-a-prompt-is-known-over-the-homes-own-restart.md)).
+- **With no window**, a message is typed only where the host knows the prompt to be empty and the chat
+  is at rest. The home never types to clear a prompt. The way out of *not known* is to end the chat and
+  start it again on its conversation.
 
 ## How a client reaches it
 
