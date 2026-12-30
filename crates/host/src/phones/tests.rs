@@ -2995,3 +2995,72 @@ async fn a_window_too_full_to_hear_the_person_left_the_phone_is_told_again_on_a_
     assert!(told_left, "the window was not told again");
     assert!(!host.windows_told_at_a_phone());
 }
+
+/// Homes of the one project whose folder it names.
+struct HomeOfItsProject(String);
+
+impl crate::Homes for HomeOfItsProject {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn is_a_runners(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn still_there(&self, _: &session::AtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn kept(&self) -> Result<Vec<session::AtHome>, String> {
+        Ok(vec![session::AtHome {
+            project: PROJECT.into(),
+            path: self.0.clone(),
+            stands: session::HomeStands::Open,
+        }])
+    }
+    fn open(&self, _: &std::path::Path, _: Option<&str>) -> Result<session::AtHome, String> {
+        Err("nothing is opened here".into())
+    }
+    fn dealt(&self, _: &std::path::Path) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn deals(&self, _: &std::path::Path, _: u32, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn leave(&self, path: &std::path::Path) -> crate::Left {
+        crate::Left {
+            root: path.to_owned(),
+            was: Ok(false),
+        }
+    }
+}
+
+/// #10618: a project's home starts chats with no window, and none for a phone, whose start a window
+/// takes as before.
+#[tokio::test]
+async fn a_projects_home_with_no_window_starts_no_chat_for_a_phone() {
+    let mut home = Home::showing_its_project().await;
+    let path = home.folder.path().display().to_string();
+    home.host
+        .clone()
+        .being_home_with(HomeOfItsProject(path))
+        .open_its_projects();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    home.the_windows_link_ends().await;
+
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    let came_to = on.does(sent).await;
+
+    assert!(
+        matches!(came_to, Outcome::Gone {} | Outcome::Refused { .. }),
+        "{came_to:?}"
+    );
+    assert!(home.linked().await.reads().await.chats.is_empty());
+    let itself = crate::NamedChat {
+        project: PROJECT.into(),
+        ..crate::NamedChat::default()
+    };
+    home.host
+        .start_as_home(itself)
+        .await
+        .expect("the premise: it is the home and starts one itself");
+}
