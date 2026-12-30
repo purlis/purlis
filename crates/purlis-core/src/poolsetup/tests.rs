@@ -224,7 +224,8 @@ fn every_step_a_person_is_on_says_what_to_do_next() {
         on_a_pool(Runner::Gone, SignIns::NotAsked),
         on_a_pool(Runner::OnAnotherEngine, SignIns::NotAsked),
         on_a_pool(Runner::OnlyDraining, SignIns::NotAsked),
-        on_a_pool(Runner::Running, SignIns::Tainted),
+        on_a_pool(Runner::Running, SignIns::Tainted("why".into())),
+        on_a_pool(Runner::Running, SignIns::Checking("why".into())),
         on_a_pool(Runner::Running, SignIns::NeedsProject),
         Facts {
             identity: Identity::CannotTell,
@@ -840,9 +841,19 @@ fn a_docker_that_answers_and_is_not_on_this_machine_reads_as_elsewhere() {
 
 #[test]
 fn a_tainted_pool_needs_attention_and_offers_a_new_runner() {
-    let setup = answer(&on_a_pool(Runner::Running, SignIns::Tainted));
+    let setup = answer(&on_a_pool(Runner::Running, SignIns::Tainted("why".into())));
     assert_eq!(states(&setup)[2], Attention);
     assert_eq!(next(&setup, StepId::Signins), ActionId::RemovePool);
+}
+
+/// A new runner is not what helps there: the check ends by itself (#10845).
+#[test]
+fn a_pool_whose_lost_start_is_being_checked_says_so_and_offers_another_look() {
+    let why = "purlis is checking what chat 7's start did";
+    let setup = answer(&on_a_pool(Runner::Running, SignIns::Checking(why.into())));
+    assert_eq!(states(&setup)[2], Attention);
+    assert_eq!(setup.step(StepId::Signins).unwrap().findings, [why]);
+    assert_eq!(next(&setup, StepId::Signins), ActionId::CheckAgain);
 }
 
 #[test]
@@ -864,7 +875,7 @@ fn a_skip_does_not_hide_what_needs_attention() {
         .insert("dev-box".into(), vec![StepId::Signins]);
     let setup = of(
         Kind::Docker,
-        &on_a_pool(Runner::Running, SignIns::Tainted),
+        &on_a_pool(Runner::Running, SignIns::Tainted("why".into())),
         &chose,
     );
     assert_eq!(states(&setup)[2], Attention);
@@ -1746,4 +1757,18 @@ fn a_pools_last_check_is_told_by_its_findings_cause_word_or_passed() {
         None,
         "a pool on this machine"
     );
+}
+
+/// Every runner counts as one a chat ran on without the sandbox then, a new one too, so removing
+/// the pool helps nothing (#10845).
+#[test]
+fn a_pool_whose_marks_cannot_be_read_is_not_offered_a_new_runner() {
+    let config = tempfile::tempdir().unwrap();
+    assert!(untrusted(config.path(), "dev-box").is_none(), "none marked");
+    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config.path()))
+        .unwrap()
+        .replace_file("runners-unsandboxed.json", b"not json")
+        .unwrap();
+    let kept = untrusted(config.path(), "dev-box");
+    assert!(matches!(kept, Some(SignIns::Checking(_))), "{kept:?}");
 }

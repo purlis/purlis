@@ -520,7 +520,7 @@ fn runner_bound(
         format!("purlis keeps no pools on this machine, so nothing was filled on pool {pool}")
     })?;
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::refused_on(pool));
+        return Err(purlis_core::runnertaint::refused_on(Some(config), pool));
     }
     purlis_core::poollogins::Bound::over_the_link(config, pool, reached)
         .map_err(|why| format!("nothing was filled on pool {pool}: {why}"))

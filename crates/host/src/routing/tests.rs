@@ -598,6 +598,26 @@ async fn a_start_on_a_runner_whose_link_is_merely_down_waits_for_it() {
     assert_ne!(started.as_deref(), Some(session::NOT_STARTED), "the start");
 }
 
+/// **What is asked just before a start waits as the start does** (#10845): which host it goes to is
+/// asked over the same link, so a link that is down for a moment refuses neither.
+#[tokio::test]
+async fn an_ask_of_which_host_a_start_goes_to_waits_for_a_link_that_is_merely_down() {
+    let host = a_desktop_whose_runner_comes_back(3, not_vouched_yet, waiting(None))
+        .waiting_for_a_down_link(PATIENCE);
+    let window = routed(Scope::LocalUi, host).await;
+    tokio::time::timeout(PATIENCE, window.relay_to("builds"))
+        .await
+        .unwrap()
+        .expect("relayed");
+    let answered = tokio::time::timeout(PATIENCE, window.call(session::Command::WhichHost))
+        .await
+        .expect("it is answered");
+    assert!(
+        matches!(answered, Ok(session::Answer::ThisHost { .. })),
+        "{answered:?}"
+    );
+}
+
 /// The wait for a link that stays down ends, and a start says why it is down.
 #[tokio::test]
 async fn a_start_on_a_runner_whose_link_stays_down_is_refused_when_the_wait_ends() {

@@ -1004,9 +1004,11 @@ pub(crate) fn deliver(
     let settlement = crate::dispatches::chat_ref(held, chat)
         .and_then(|me| purlis_core::dispatchrecord::latest_for(held.root(), &me))
         .map(|record| purlis_core::dispatchrecord::settlement_of(&record));
+    let id = held.chats().id_of(chat);
+    let by = id.as_deref();
     let kept = match settlement {
-        Some(it) => handback::leave_settling(held.root(), whose, &report, &it),
-        None => handback::leave_at(held.root(), whose, &report),
+        Some(it) => handback::leave_settling(held.root(), whose, &report, by, &it),
+        None => handback::leave_of(held.root(), whose, &report, by),
     }
     .map_err(|why| format!("the report could not be kept ({why})"))?;
     // **Kept for a workspace because the chat that asked has gone**: a task's record says so,
@@ -1154,6 +1156,55 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
     }
 }
 
+/// **The chats that asked for what their home settled while no window was there have read it**, or will
+/// as they come back: each was handed words of the task's (ADR 0138). Read from the dispatches'
+/// records, so of a task that is not open here too. Asked once the home has said which chats read a
+/// value this window does not mask, and before the wait for that ends and [`settled_at_home`] takes a
+/// record's word off.
+pub(crate) fn handed_over_at_home(held: &Held) {
+    use purlis_core::handback::Whose;
+    let mut left: Vec<_> = purlis_core::dispatchrecord::list(held.root())
+        .into_iter()
+        .filter(|record| record.settled_at_home.is_some())
+        .filter_map(|record| {
+            let asker = its_asker(held, &record)?;
+            let whose = record.worker.chat.id.map_or(Whose::NotKnown, Whose::Chat);
+            Some((whose, asker))
+        })
+        .collect();
+    // A chat that had one task's words may have reported in turn, whichever record comes first.
+    loop {
+        let before = left.len();
+        left.retain(|(whose, (asker, id))| {
+            let chats = held.chats();
+            !chats.had_a_report_at_home(whose, *asker, id.as_deref())
+        });
+        if left.len() == before {
+            return;
+        }
+    }
+}
+
+/// The chat that asked for `record`'s task, by its number and its lasting id. Where the record has no id
+/// of it, its number alone does not say which it is, as another chat may have that number now: then the
+/// open task's own word on who asked, of a chat that is open, and none otherwise.
+fn its_asker(
+    held: &Held,
+    record: &purlis_core::dispatchrecord::Record,
+) -> Option<(u32, Option<String>)> {
+    let asker = &record.asker.chat;
+    if asker.id.is_some() {
+        return Some((asker.chat, asker.id.clone()));
+    }
+    let chats = held.chats();
+    let task = chats.session_of_id(record.worker.chat.id.as_deref()?)?;
+    let from = chats.handed_from(task)?;
+    chats
+        .workspace_of(from.chat)
+        .is_some()
+        .then_some((from.chat, from.id))
+}
+
 /// **Takes over what task `chat`'s home settled while no window was there** (#2226), if it did:
 /// what follows a report follows it now, as it does one taken here ([`after_a_report`]). Asked
 /// before anything of the task is decided here, and as its home says so ([`crate::homefacts`]):
@@ -1181,6 +1232,8 @@ fn taken_over(held: &Held, chat: u32) -> Option<Option<u32>> {
     let me = crate::dispatches::chat_ref(held, chat)?;
     let record = dispatchrecord::latest_for(held.root(), &me)?;
     let settled = record.settled_at_home.as_ref()?;
+    held.chats()
+        .hands_a_settled_report_to(chat, from.chat, from.id.as_deref());
     // Read as it was settled, or handed since to the chat that asked, as that one came back: one
     // the person started is kept for no workspace, so nothing hands it over later.
     let reached = !settled.unread || (record.undelivered.is_none() && !from.by_person);

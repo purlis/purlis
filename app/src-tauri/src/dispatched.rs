@@ -1002,18 +1002,11 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }),
         // The reports this chat's turn read, in its own folder or its place's, and no other:
         // taken off disk here, where the folder is the app's to write (#3718's first slice).
-        What::OwnHandbacks { folder, names } | What::TookHandbacks { folder, names } => {
+        What::OwnHandbacks { folder, names }
+        | What::LateHandbacks { folder, names }
+        | What::TookHandbacks { folder, names } => {
             let take = matches!(asked.what, What::TookHandbacks { .. });
-            let place = held
-                .chats()
-                .chat_at(asker)
-                .and_then(|at| at.cwd)
-                .map(
-                    |cwd| match purlis_core::active::workspace_of_tree(held.root(), &cwd) {
-                        Some(ws) => purlis_core::active::Place::Workspace(ws),
-                        None => purlis_core::active::Place::PlaneRoot,
-                    },
-                );
+            let (id, place) = where_it_is(held, asker);
             let its_own = [
                 purlis_core::handback::folder_of(purlis_core::handback::For::Chat(asker)),
                 place.as_ref().and_then(|place| {
@@ -1021,7 +1014,23 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
                 }),
             ];
             if !its_own.iter().flatten().any(|own| own == folder) {
-                return no("those reports are not this chat's to take".to_owned());
+                return no(purlis_core::handback::NOT_ITS_PLACE.to_owned());
+            }
+            let is_for_any = its_own[0].as_ref() != Some(folder);
+            let waited: Vec<String>;
+            let names: &[String] = if matches!(asked.what, What::LateHandbacks { .. }) {
+                waited = waited_as_it_began(held, asker, names).unwrap_or_default();
+                if is_for_any { &waited } else { &[] }
+            } else {
+                names
+            };
+            // Before it is told that it may read them. What waits for this chat alone was noted as it
+            // was left, so one of those that the app wrote with no name in it changes nothing.
+            for whose in purlis_core::handback::whose_words(held.root(), folder, names) {
+                if is_for_any || whose != purlis_core::handback::Whose::NotNamed {
+                    held.chats()
+                        .is_handed_a_kept_report(&whose, asker, id.as_deref());
+                }
             }
             if !take {
                 return task(Answered::Took {
@@ -1061,6 +1070,39 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             task(Answered::TookMessages { taken })
         }
     }
+}
+
+/// The lasting id of chat `chat` and the place it is at, as this app recorded both at its start: no place
+/// for one that was started outside the project. Its harness may ask before the chat is listed as open.
+fn where_it_is(held: &Held, chat: u32) -> (Option<String>, Option<purlis_core::active::Place>) {
+    use purlis_core::active::{Place, inside_plane, workspace_of_tree};
+    let chats = held.chats();
+    let Some(at) = chats.chat_at_or_starting(chat) else {
+        return (None, None);
+    };
+    let place = at.cwd.and_then(|cwd| {
+        let workspace = chats
+            .workspace_of(chat)
+            .unwrap_or_else(|| workspace_of_tree(held.root(), &cwd));
+        match workspace {
+            Some(workspace) => Some(Place::Workspace(workspace)),
+            None => inside_plane(held.root(), &cwd).then_some(Place::PlaneRoot),
+        }
+    });
+    (at.id, place)
+}
+
+/// Of the reports named `names`, kept for the place of chat `chat`, those that waited there as it began
+/// here: none for a chat that was resumed, or that another run of this app started.
+fn waited_as_it_began(held: &Held, chat: u32, names: &[String]) -> Option<Vec<String>> {
+    if !held.chats().began_its_conversation_here(chat) {
+        return None;
+    }
+    let began = held.chats().clock_as_it_started_here(chat)?;
+    let waited = names
+        .iter()
+        .filter(|name| purlis_core::handback::left_by(name, began));
+    Some(waited.cloned().collect())
 }
 
 /// The name the person sees chat `chat` under, as a message says it is from.

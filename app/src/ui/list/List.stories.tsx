@@ -33,7 +33,7 @@ import { TextArea, TextField } from "../field/Field";
 import { Select } from "../select/Select";
 import { RowBelow, RowDepth, RowDescription, RowLabel, RowLead, RowTrail } from "./Row";
 import { Badge } from "../badge/Badge";
-import { TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
+import { TOOLTIP_CLOSE_DELAY, TOOLTIP_DELAY } from "../tooltip/Tooltip";
 
 /** Twenty-eight personas, as Start a chat lists them (R164: a list over about seven is filtered). */
 const PERSONAS = [
@@ -688,7 +688,7 @@ export const ALineCutShortReadsWhole: Story = {
     await expect(tipShown(), "A reason that fits shows no tooltip").toBeNull();
     // A line cut short: its whole words under the pointer, and Esc takes them down.
     await userEvent.hover(cutRow);
-    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON), TIP_COMES);
     await stillOneLine("Under the pointer");
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(tipShown()).toBeNull());
@@ -696,14 +696,14 @@ export const ALineCutShortReadsWhole: Story = {
     // And under the keyboard, at once, by the row's words.
     await userEvent.tab();
     await untilFocused(() => cutRow, "Cut short: Tab lands on the first row");
-    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON), TIP_COMES);
     await stillOneLine("Under the keyboard");
     await userEvent.keyboard("{ArrowDown}");
     await untilFocused(() => fitsRow, "Cut short: Down moves to the row whose line fits");
     await waitFor(() => expect(tipShown()).toBeNull());
     await userEvent.keyboard("{ArrowUp}");
     await untilFocused(() => cutRow, "Cut short: Up comes back to the row cut short");
-    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(CUT_REASON), TIP_COMES);
     expectFocusInSight();
   },
 };
@@ -996,6 +996,12 @@ function AcrossTheWindow() {
   );
 }
 
+/**
+ * **How long a tooltip has to come up**: the window's own delay, and time for a page that is slow to
+ * draw. `waitFor`'s own second left half of one, which a busy runner has spent (#10979).
+ */
+const TIP_COMES = { timeout: TOOLTIP_DELAY + 2_500 };
+
 /** The tooltip shown now, which is drawn in the page and not in the story's frame. */
 const tipShown = () => document.querySelector<HTMLElement>('[role="tooltip"]');
 
@@ -1005,7 +1011,7 @@ async function expectReadable(where: string) {
     const up = tipShown();
     if (up === null) throw new Error(`${where}: the tooltip is not up`);
     return up;
-  });
+  }, TIP_COMES);
   const box = tip.getBoundingClientRect();
   // Its words are long enough to fill the family's widest: 320 px, or the window less its edges.
   const widest = Number.parseFloat(getComputedStyle(tip).maxInlineSize);
@@ -1723,10 +1729,10 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(chosenSaid(canvas)).toHaveTextContent("1 chosen"));
     await userEvent.hover(folder(canvas, 2));
-    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[2].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[2].tip), TIP_COMES);
     await userEvent.unhover(folder(canvas, 2));
     await userEvent.hover(folder(canvas, 3));
-    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip), TIP_COMES);
     await expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
     const tip = tipShown()?.getBoundingClientRect();
     if (tip === undefined) throw new Error("A row tip: no tooltip is up");
@@ -1743,7 +1749,7 @@ export const ARowTipStandsBesideItsRowAndOnlyOneShows: Story = {
     // The pointer's next rest on the row brings it back (#5038).
     await userEvent.unhover(folder(canvas, 3));
     await userEvent.hover(folder(canvas, 3));
-    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip));
+    await waitFor(() => expect(tipShown()).toHaveTextContent(FOLDERS[3].tip), TIP_COMES);
   },
 };
 
