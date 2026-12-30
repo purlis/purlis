@@ -96,6 +96,34 @@ describe("SaveBlockedBySecret", () => {
     expect(notice).not.toHaveTextContent("credential");
   });
 
+  it("says the size a new file is held back for, and its way out", () => {
+    core();
+    draw([
+      {
+        path: "exports/dump.bin",
+        reason: "large",
+        why: "it is new and 11.0 MB, and purlis reads no file over 10 MB",
+        was: null,
+        findings: [],
+      },
+    ]);
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("exports/dump.bin: it is new and 11.0 MB");
+    expect(notice).toHaveTextContent(
+      "Name it in the project's .gitignore, or move it out of the project, then save again.",
+    );
+  });
+
+  it("still draws a file held back for a reason this window does not know", () => {
+    core();
+    draw([{ path: "a.md", reason: "newer", why: "it waits", was: null, findings: [] }]);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "a.md: it waits. It stays on disk, and is not saved. Settle that, then save again.",
+    );
+  });
+
   it("asks the core to open the file it named, in your editor", async () => {
     const asked = core();
     setYourEditor("zed");

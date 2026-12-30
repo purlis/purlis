@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **What the person may do about a file a save does not take** (ADR 0141): say that a value in
-//! it is *Not a secret*, and take that back.
+//! it is *Not a secret*, and take that back; and for a new file too large to read, include it as
+//! it is or ignore it for good.
 //!
 //! **Each is the person's alone.** The window's own actions call these; no command, no tool of a
 //! chat's and nothing the app does for a chat may.
@@ -14,8 +15,9 @@
 
 use std::path::Path;
 
-use super::{Claim, Request, Sink, Staging, Trigger, blockedby, bringin, gitstate, line_of};
-use super::{literally, paths_unsaved, save_staging};
+use super::{Claim, HeldFor, Request, Sink, Staging, Trigger, blockedby, bringin, gitstate};
+use super::{line_of, literally, ondisk, paths_unsaved, save_staging};
+use crate::forge;
 use crate::repocmd::Say;
 use crate::rewrite::{self, Mode};
 use crate::scanallow::{self, Allowlist, Seen};
@@ -35,8 +37,12 @@ fn refuse(why: impl Into<String>, say: Sink) -> u8 {
 /// Saves the file at `path` and no other, as the person's press, and pushes what the project has
 /// not pushed: with nothing to save in it, that alone.
 fn save_one(root: &Path, path: &str, message: &str, claim: &Claim, say: Sink) -> u8 {
-    let spec = [literally(path)];
-    let spec: Vec<&str> = spec.iter().map(String::as_str).collect();
+    let spec = literally(path);
+    save_as_pressed(root, message, claim, Staging::Named(&[spec.as_str()]), say)
+}
+
+/// A save of `staging`, as the person's press.
+fn save_as_pressed(root: &Path, message: &str, claim: &Claim, staging: Staging, say: Sink) -> u8 {
     save_staging(
         &Request {
             root,
@@ -49,7 +55,7 @@ fn save_one(root: &Path, path: &str, message: &str, claim: &Claim, say: Sink) ->
         },
         Trigger::Manual,
         claim,
-        Staging::Named(&spec),
+        staging,
         say,
     )
 }
@@ -115,6 +121,154 @@ pub fn remove_entry(root: &Path, path: &str, fingerprint: &str, say: Sink) -> u8
         return refuse(why, say);
     }
     save_one(root, path, &format!("Save {short}"), &claim, say)
+}
+
+/// The largest file GitHub takes in a push. It refuses the whole push for a larger one, so a
+/// commit of one could never leave this machine.
+const GITHUB_TAKES: u64 = 100 << 20;
+
+/// The size the file at `path` is held back for now, or `None` where it is not held back for
+/// that: read from the project, never taken from the window.
+fn held_for_size(root: &Path, path: &str) -> Option<u64> {
+    super::standing(root)
+        .held
+        .iter()
+        .find(|one| one.path == path)
+        .and_then(|one| match one.reason {
+            HeldFor::Large(size) => Some(size),
+            _ => None,
+        })
+}
+
+/// **Include**: saves the new file at `path`, held back because it is too large to read, as the
+/// person's act. It is committed at once and alone, unread, so nothing has to be remembered of the
+/// choice: from then on it is a file the project has. Refused where the project's forge would
+/// refuse the push.
+pub fn include(root: &Path, path: &str, say: Sink) -> u8 {
+    let named = shown::readable(path, shown::DISPLAY_LIMIT);
+    let Some(size) = held_for_size(root, path) else {
+        return refuse(format!("{named} {LOOK_AGAIN}"), say);
+    };
+    if size > GITHUB_TAKES && on_github(root) {
+        return refuse(
+            format!(
+                "{named} is {}, and GitHub takes no file over 100 MB. Ignore it, or keep it \
+                 outside the project.",
+                crate::browserfiles::bytes_said(size)
+            ),
+            say,
+        );
+    }
+    let Some(claim) = Claim::of(root) else {
+        return refuse(super::ALREADY_SAVING, say);
+    };
+    let message = format!("Include {}", blockedby::short_path(path));
+    let spec = literally(path);
+    save_as_pressed(
+        root,
+        &message,
+        &claim,
+        Staging::Including(&[spec.as_str()], path),
+        say,
+    )
+}
+
+/// Whether the project's `origin` is on GitHub.
+fn on_github(root: &Path) -> bool {
+    line_of(root, &["remote", "get-url", "origin"])
+        .and_then(|url| forge::resolve_host(&url, root))
+        .is_some_and(|on| on.kind == forge::Kind::GitHub)
+}
+
+/// The project's own list of what git leaves alone.
+const IGNORED: &str = ".gitignore";
+
+/// **Ignore**: leaves the new file at `path`, held back because it is too large to read, out of
+/// every save, by a line for that one file in the project's `.gitignore`. The file stays on disk,
+/// and the line is a change like any other, which the next save takes.
+pub fn ignore(root: &Path, path: &str, say: Sink) -> u8 {
+    let named = shown::readable(path, shown::DISPLAY_LIMIT);
+    if held_for_size(root, path).is_none() {
+        return refuse(format!("{named} {LOOK_AGAIN}"), say);
+    }
+    let Some(line) = ignoring(path) else {
+        return refuse(
+            format!("{IGNORED} can't name {named}. Rename the file, then choose again."),
+            say,
+        );
+    };
+    // Under the claim, so no save stages the list half-way.
+    let Some(_claim) = Claim::of(root) else {
+        return refuse(super::ALREADY_SAVING, say);
+    };
+    let staged = match super::staged_names(root) {
+        Ok(staged) => staged,
+        Err(why) => return refuse(format!("git could not say what is staged: {why}"), say),
+    };
+    let file = root.join(IGNORED);
+    let mut text = match std::fs::read(&file) {
+        Ok(text) => text,
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(why) => return refuse(format!("{IGNORED} can't be read: {why}"), say),
+    };
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+    text.extend_from_slice(line.as_bytes());
+    text.push(b'\n');
+    if let Err(why) = rewrite::replace(root, &file, &text, Mode::Kept) {
+        return refuse(format!("{IGNORED} can't be written: {why}"), say);
+    }
+    // git ignores no file that is staged, so one somebody staged by hand leaves the index.
+    if staged.iter().any(|one| one == path)
+        && let Err(why) = ondisk::hold_back(root, &[path])
+    {
+        return refuse(
+            format!("{IGNORED} names {named} now, but git could not unstage the file: {why}"),
+            say,
+        );
+    }
+    // Asked of git: a folder's own list may take the file back.
+    let ignored = git::run(root, &["check-ignore", "-q", "--", path], git::READ)
+        .is_ok_and(|run| run.code == Some(0));
+    if !ignored {
+        return refuse(
+            format!(
+                "{IGNORED} names {named} now, but another {IGNORED} in the project takes it back."
+            ),
+            say,
+        );
+    }
+    say(Say::Done(
+        format!(
+            "Added {named} to the project's {IGNORED}. It stays on disk, and no save takes it. \
+             The next save takes the change to {IGNORED}."
+        )
+        .into(),
+    ));
+    0
+}
+
+/// The line of a `.gitignore` at the top of the project that names the file at `path` and no
+/// other: from the top, with each mark git reads as a pattern escaped. `None` for a name no line
+/// can hold.
+fn ignoring(path: &str) -> Option<String> {
+    if path.contains(['\n', '\r', '\0']) {
+        return None;
+    }
+    let mut line = String::from("/");
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[') {
+            line.push('\\');
+        }
+        line.push(c);
+    }
+    // git drops blanks at the end of a line unless the last is escaped.
+    if line.ends_with(' ') {
+        line.pop();
+        line.push_str("\\ ");
+    }
+    Some(line)
 }
 
 /// **Commits the allowlist as `change` makes it from the committed text**, and nothing else, under

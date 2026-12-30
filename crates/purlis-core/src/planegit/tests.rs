@@ -906,8 +906,8 @@ fn an_ordinary_file_is_saved_and_one_deleted_is_never_asked_about() {
 
 #[test]
 fn a_binary_or_oversized_file_outside_memory_is_not_scanned_and_is_said_to_be_so() {
-    // The stated rule: a file git itself calls binary (a NUL in its first 8000 bytes) or one
-    // over the size cap is committed unscanned, and the save names it.
+    // The stated rule: a file git itself calls binary (a NUL in its first 8000 bytes), or one the
+    // project has that is over the size cap, is committed unscanned, and the save names it.
     let fixture = Fixture::plane();
     let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
     let mut binary = b"\x89PNG\0\0".to_vec();
@@ -919,6 +919,7 @@ fn a_binary_or_oversized_file_outside_memory_is_not_scanned_and_is_said_to_be_so
         "{said}"
     );
 
+    assert_eq!(fixture.save_with("docs/export.txt", b"small\n").0, 0);
     let mut big = "x\n".repeat(SCAN_LIMIT / 2 + 1).into_bytes();
     big.extend_from_slice(token.as_bytes());
     let (code, said) = fixture.save_with("docs/export.txt", &big);
@@ -8758,6 +8759,226 @@ fn the_staged_blob_readers_count_what_they_start_where_the_save_does() {
     assert_eq!(tally.started, paths.len());
 }
 
+/// A new file too large to read, and what the person may do about it (ADR 0141, #10577).
+mod large {
+    use super::marking::committing;
+    use super::*;
+    use crate::planegit::heldacts::{ignore, include};
+
+    const ELEVEN_MIB: u64 = 11 << 20;
+
+    /// A file of `size` bytes, all zero, at `path`: its blocks are never written.
+    fn large(fixture: &Fixture, path: &str, size: u64) {
+        let file = fixture.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::File::create(file).unwrap().set_len(size).unwrap();
+    }
+
+    fn acting(act: impl FnOnce(Sink) -> u8) -> (u8, String) {
+        let mut said = String::new();
+        let code = act(&mut |line: Say| said.push_str(&format!("{line}\n")));
+        (code, said)
+    }
+
+    fn held(fixture: &Fixture) -> Vec<(String, HeldFor)> {
+        standing(&fixture.root)
+            .held
+            .into_iter()
+            .map(|one| (one.path, one.reason))
+            .collect()
+    }
+
+    fn in_the_last_commit(fixture: &Fixture) -> String {
+        ask(&fixture.root, &["show", "--name-only", "--format=", "HEAD"])
+            .trim()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_new_large_file_is_held_with_its_size_and_everything_else_is_saved() {
+        let fixture = Fixture::plane();
+        large(&fixture, "dump.bin", ELEVEN_MIB);
+        let expected = vec![("dump.bin".to_owned(), HeldFor::Large(ELEVEN_MIB))];
+        assert_eq!(held(&fixture), expected);
+
+        let (code, said) = fixture.save_with("other.md", b"more\n");
+
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("dump.bin  (it is new and 11.0 MB"), "{said}");
+        assert_eq!(ask(&fixture.root, &["ls-files", "dump.bin"]), "");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:other.md"]), "more\n");
+        let last = journal(&fixture.root).pop().expect("journalled");
+        assert_eq!(last["held"][0]["reason"], "large", "{last}");
+        assert_eq!(last["held"][0]["size"], ELEVEN_MIB, "{last}");
+        // Nothing else is left to save, so the next save makes no commit.
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+        fixture.just_save();
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(held(&fixture), expected);
+    }
+
+    #[test]
+    fn one_staged_by_hand_is_taken_out_of_the_index() {
+        let fixture = Fixture::plane();
+        large(&fixture, "dump.bin", ELEVEN_MIB);
+        run(&fixture.root, &["add", "dump.bin"]);
+
+        let (_, said) = fixture.save_with("other.md", b"more\n");
+
+        assert_eq!(ask(&fixture.root, &["ls-files", "dump.bin"]), "", "{said}");
+        assert_eq!(in_the_last_commit(&fixture), "other.md", "{said}");
+    }
+
+    #[test]
+    fn a_file_the_project_has_still_saves_when_it_grows_and_is_named() {
+        let fixture = Fixture::plane();
+        assert_eq!(fixture.save_with("log.txt", b"small\n").0, 0);
+        large(&fixture, "log.txt", ELEVEN_MIB);
+        assert_eq!(held(&fixture), Vec::new());
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("log.txt (over 10 MiB)"), "{said}");
+        assert_eq!(
+            ask(&fixture.root, &["cat-file", "-s", "HEAD:log.txt"]).trim(),
+            ELEVEN_MIB.to_string()
+        );
+    }
+
+    #[test]
+    fn include_saves_that_file_alone_and_it_is_a_file_the_project_has_from_then_on() {
+        let fixture = committing();
+        for name in ["in.bin", "other.bin"] {
+            large(&fixture, name, ELEVEN_MIB);
+        }
+        std::fs::write(fixture.root.join("draft.md"), "a draft\n").unwrap();
+
+        let (code, said) = acting(|say| include(&fixture.root, "in.bin", say));
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(in_the_last_commit(&fixture), "in.bin");
+        let other = vec![("other.bin".to_owned(), HeldFor::Large(ELEVEN_MIB))];
+        assert_eq!(held(&fixture), other);
+        large(&fixture, "in.bin", ELEVEN_MIB + 1);
+        assert_eq!(held(&fixture), other, "it was included once");
+    }
+
+    /// Including one file looks at no other, so a held one made in the second git's untracked
+    /// cache was written is still named after it.
+    #[test]
+    fn including_a_file_leaves_another_held_file_named() {
+        let fixture = committing();
+        twoclones::write(&fixture.root, "notes/kept.md", "kept\n");
+        assert_eq!(fixture.just_save().0, 0);
+        twoclones::made_in_the_indexs_second(
+            &fixture.root,
+            "notes/held.md",
+            "password: hunter2is\n",
+        );
+        large(&fixture, "in.bin", ELEVEN_MIB);
+
+        let (code, said) = acting(|say| include(&fixture.root, "in.bin", say));
+
+        assert_eq!(code, 0, "{said}");
+        let seen = standing(&fixture.root);
+        assert_eq!(seen.held.len(), 1, "{seen:?}");
+        assert_eq!(seen.held[0].path, "notes/held.md");
+    }
+
+    #[test]
+    fn a_file_github_would_refuse_is_not_included_and_the_reason_is_said() {
+        let fixture = committing();
+        large(&fixture, "huge.bin", (100 << 20) + 1);
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+        run(
+            &fixture.root,
+            &["remote", "add", "origin", "git@github.com:acme/plane.git"],
+        );
+
+        let (code, said) = acting(|say| include(&fixture.root, "huge.bin", say));
+
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("GitHub takes no file over 100 MB"), "{said}");
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(ask(&fixture.root, &["ls-files", "huge.bin"]), "");
+    }
+
+    #[test]
+    fn ignore_names_that_one_file_in_the_projects_list_and_says_so() {
+        let fixture = committing();
+        // A list whose last line has no end: the new line goes on one of its own.
+        let list = fixture.root.join(".gitignore");
+        let before = std::fs::read_to_string(&list).unwrap() + "*.tmp";
+        std::fs::write(&list, &before).unwrap();
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "a list"]);
+        // Read as a pattern, the first name is the second's too.
+        for name in ["data/out [1]*.bin", "data/out 1x.bin", "ends in a blank "] {
+            large(&fixture, name, ELEVEN_MIB);
+        }
+
+        for name in ["data/out [1]*.bin", "ends in a blank "] {
+            let (code, said) = acting(|say| ignore(&fixture.root, name, say));
+            assert_eq!(code, 0, "{said}");
+            assert!(said.contains(".gitignore"), "{said}");
+            assert!(fixture.root.join(name).exists());
+        }
+
+        assert_eq!(
+            held(&fixture),
+            [("data/out 1x.bin".to_owned(), HeldFor::Large(ELEVEN_MIB))]
+        );
+        let after = std::fs::read_to_string(&list).unwrap();
+        assert!(after.starts_with(&format!("{before}\n/data/")), "{after}");
+        assert_eq!(standing(&fixture.root).changed, [".gitignore"]);
+    }
+
+    #[test]
+    fn include_and_ignore_take_no_file_but_one_held_for_its_size() {
+        let fixture = committing();
+        let secret = ["pass", "word: hunter", "2is\n"].concat();
+        std::fs::write(fixture.root.join("held.md"), secret).unwrap();
+        std::fs::write(fixture.root.join("other.md"), "more\n").unwrap();
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+        for path in ["held.md", "other.md", "gone.md", "../outside.bin"] {
+            for act in [include, ignore] {
+                let (code, said) = acting(|say| act(&fixture.root, path, say));
+                assert_eq!(code, 1, "{path}: {said}");
+            }
+        }
+
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            ask(&fixture.root, &["status", "--porcelain", ".gitignore"]),
+            ""
+        );
+    }
+
+    /// Growing past what purlis reads is no way out for a file held back for a value.
+    #[test]
+    fn a_file_held_for_a_value_is_not_included_once_it_is_too_large_to_read() {
+        let fixture = committing();
+        let secret = ["pass", "word: hunter", "2is\n"].concat();
+        std::fs::write(fixture.root.join("held.md"), secret).unwrap();
+        fixture.just_save();
+        std::fs::File::options()
+            .write(true)
+            .open(fixture.root.join("held.md"))
+            .unwrap()
+            .set_len(ELEVEN_MIB)
+            .unwrap();
+
+        assert_eq!(
+            held(&fixture),
+            [("held.md".to_owned(), HeldFor::Unreadable)]
+        );
+        let (code, said) = acting(|say| include(&fixture.root, "held.md", say));
+        assert_eq!(code, 1, "{said}");
+    }
+}
+
 /// The person's own acts on the allowlist (ADR 0141, #10575).
 mod marking {
     use super::*;
@@ -8773,7 +8994,7 @@ mod marking {
         run(&fixture.root, &["commit", "-q", "-m", "how it saves"]);
     }
 
-    fn committing() -> Fixture {
+    pub(super) fn committing() -> Fixture {
         let fixture = Fixture::plane();
         told(&fixture, "commit");
         fixture

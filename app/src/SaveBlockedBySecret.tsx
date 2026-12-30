@@ -122,6 +122,8 @@ function wayOut(one: SecretAt): string {
       return "Move it into the project, then save again.";
     case "unreadable":
       return "Make it plain text or remove it, then save again. If it belongs here as it is, commit it yourself in a terminal.";
+    case "large":
+      return "Name it in the project's .gitignore, or move it out of the project, then save again.";
     default:
       return "Settle that, then save again.";
   }

@@ -17311,7 +17311,7 @@ export type SearchedPart = {
 export type SecretAt = {
 	/**  From the top of the project. */
 	path: string,
-	/**  `value`, `allowlist`, `link`, `outside` or `unreadable`: which way out it has. */
+	/**  `value`, `allowlist`, `link`, `outside`, `unreadable` or `large`: which way out it has. */
 	reason: string,
 	/**  The reason, as a clause. */
 	why: string,

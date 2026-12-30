@@ -34,6 +34,9 @@ pub enum HeldFor {
     Outside,
     /// purlis cannot read what would be committed, so it cannot say what is in it.
     Unreadable,
+    /// It is new and this many bytes, more than purlis reads ([`super::SCAN_LIMIT`]): the person
+    /// may include it or ignore it ([`super::heldacts`]).
+    Large(u64),
 }
 
 impl HeldFor {
@@ -45,12 +48,13 @@ impl HeldFor {
             HeldFor::Link => "link",
             HeldFor::Outside => "outside",
             HeldFor::Unreadable => "unreadable",
+            HeldFor::Large(_) => "large",
         }
     }
 
     /// Why, as a clause after the file's name.
-    pub fn said(self) -> &'static str {
-        match self {
+    pub fn said(self) -> String {
+        let said = match self {
             HeldFor::Value => "it looks like it holds a secret",
             HeldFor::Allowlist => super::ALLOWLIST_CHANGED,
             HeldFor::Link => {
@@ -62,7 +66,14 @@ impl HeldFor {
                 "purlis could not read what would be saved for it, so it will not commit it \
                  unexamined"
             }
-        }
+            HeldFor::Large(size) => {
+                return format!(
+                    "it is new and {}, and purlis reads no file over 10 MB",
+                    crate::browserfiles::bytes_said(size)
+                );
+            }
+        };
+        said.to_owned()
     }
 }
 
@@ -139,7 +150,7 @@ impl HeldFile {
 
     /// The save journal's record of it.
     pub(super) fn json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut line = serde_json::json!({
             "path": self.path,
             "reason": self.reason.word(),
             "was": self.was,
@@ -154,7 +165,11 @@ impl HeldFile {
                     })
                 })
                 .collect::<Vec<_>>(),
-        })
+        });
+        if let HeldFor::Large(size) = self.reason {
+            line["size"] = size.into();
+        }
+        line
     }
 }
 
@@ -178,13 +193,31 @@ impl Holding {
     }
 }
 
-/// **What a save of `paths`, changed at `root`, holds back**, whoever asked for the save. The
+/// What the person themselves chose, by a press in the window: nothing for any other save.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Chosen<'a> {
+    /// They chose to include the new file at this path, though it is too large to read
+    /// ([`super::heldacts::include`]).
+    pub(super) including: Option<&'a str>,
+}
+
+impl Chosen<'_> {
+    /// Whether the size of the file at `path` holds it back.
+    pub(super) fn holds_for_size(self, path: &str) -> bool {
+        self.including != Some(path)
+    }
+}
+
+/// **What a save of `paths`, changed at `root`, holds back**, but for what the person `chose`. The
 /// allowlist is read from `HEAD`, and only when a file holds something.
-pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
+pub(super) fn holding(root: &Path, paths: &[String], chose: Chosen<'_>) -> Holding {
     let judge = Judge::new(root);
     let (indexes, others): (Vec<&String>, Vec<&String>) =
         paths.iter().partition(|path| store_of(path).is_some());
-    let mut files: Vec<HeldFile> = others.iter().filter_map(|path| judge.one(path)).collect();
+    let mut files: Vec<HeldFile> = others
+        .iter()
+        .filter_map(|path| judge.one(path, chose))
+        .collect();
     let gone: Vec<&String> = others
         .into_iter()
         .filter(|path| {
@@ -200,7 +233,7 @@ pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
     for index in indexes {
         match index_without_held(root, index, &files) {
             // Nothing of a held memory is in it, so it is a file like any other.
-            None => held_indexes.extend(judge.one(index)),
+            None => held_indexes.extend(judge.one(index, chose)),
             Some(Index::AsCommitted) => out.waiting.push(index.clone()),
             Some(Index::With(text)) => {
                 match HeldFile::of(
@@ -236,7 +269,7 @@ impl<'r> Judge<'r> {
         }
     }
 
-    fn one(&self, path: &str) -> Option<HeldFile> {
+    fn one(&self, path: &str, chose: Chosen<'_>) -> Option<HeldFile> {
         let root = self.root;
         // Removing the allowlist changes it too, so it is asked about before whether it is there.
         if crate::scanallow::is_the_file(path) {
@@ -262,6 +295,13 @@ impl<'r> Judge<'r> {
                 .has(path)
         {
             return Some(HeldFile::whole(path, HeldFor::Unreadable));
+        }
+        // After that, so choosing to include a file for its size never saves one held for more.
+        if read.unread
+            && chose.holds_for_size(path)
+            && let Some(size) = super::too_large_and_new(root, path)
+        {
+            return Some(HeldFile::whole(path, HeldFor::Large(size)));
         }
         HeldFile::of(path, &self.not_allowed(path, &read.found))
     }
@@ -422,7 +462,7 @@ mod tests {
     }
 
     fn among(root: &Path, paths: &[String]) -> Vec<HeldFile> {
-        holding(root, paths).files
+        holding(root, paths, Chosen::default()).files
     }
 
     /// `path` held back for one guess at `line`.

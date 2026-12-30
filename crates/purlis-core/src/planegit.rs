@@ -694,7 +694,7 @@ pub fn standing(root: &Path) -> Standing {
     let stopped = gitstate::stopped(root);
     // Asked of the files as they are, so a file mended is one to save at once.
     let reads = unread.is_none();
-    let holding = blockedby::holding(root, &changed);
+    let holding = blockedby::holding(root, &changed, Chosen::default());
     // Every changed file was asked, so what is remembered is exactly what is held now. A status that
     // failed names no file, and says nothing of any.
     if reads {
@@ -3013,8 +3013,9 @@ impl Drop for Claim {
 /// The journal's words for a save with nothing to commit but what it holds back.
 pub const HELD_BACK: &str = "every changed file is held back";
 
-/// The most bytes of a file outside memory and refs the secret guard reads. Larger ones are
-/// committed unscanned and named in the save's output.
+/// The most bytes of a file outside memory, refs and artifacts the secret guard reads. A larger
+/// one the last commit has is committed unscanned and named in the save's output; a new one is
+/// held back ([`too_large_and_new`]).
 pub const SCAN_LIMIT: usize = 10 << 20;
 
 /// How far into a file git looks for a NUL before it calls the file binary, and so does the
@@ -3183,6 +3184,29 @@ fn read_on_disk(root: &Path, path: &str) -> OnDiskRead {
             Err(_) => OnDiskRead::unread(),
         })
     })
+}
+
+/// The size of the file on disk at `path` where a save holds it back for that (ADR 0141): over
+/// [`SCAN_LIMIT`], in no place that is read whatever its size, and new, which is a file the last
+/// commit does not have. git is asked only about a file that large.
+fn too_large_and_new(root: &Path, path: &str) -> Option<u64> {
+    if memory_or_ref(path) || in_an_artifact(path) {
+        return None;
+    }
+    let meta = std::fs::symlink_metadata(root.join(path)).ok()?;
+    let large = meta.is_file() && usize::try_from(meta.len()).is_ok_and(|len| len > SCAN_LIMIT);
+    (large && !in_head(root, path)).then_some(meta.len())
+}
+
+/// Whether the last commit has a file at `path`. False where git cannot say, and then a large file
+/// is held back rather than saved unread.
+fn in_head(root: &Path, path: &str) -> bool {
+    git::run(
+        root,
+        &["cat-file", "-e", &format!("HEAD:{path}")],
+        git::READ,
+    )
+    .is_ok_and(|run| run.ok())
 }
 
 /// [`read_on_disk`]'s findings alone.
@@ -3643,6 +3667,9 @@ enum Staging<'a> {
     Add(&'a [&'a str]),
     /// These literal pathspecs.
     Named(&'a [&'a str]),
+    /// These literal pathspecs of the one file at this path, which the person chose to include
+    /// though it is too large to read ([`heldacts::include`]).
+    Including(&'a [&'a str], &'a str),
 }
 
 impl<'a> Staging<'a> {
@@ -3651,7 +3678,15 @@ impl<'a> Staging<'a> {
     fn pathspec(self) -> Vec<&'a str> {
         match self {
             Staging::Add(add) => ondisk::pathspec_of(add),
-            Staging::Named(specs) => specs.to_vec(),
+            Staging::Named(specs) | Staging::Including(specs, _) => specs.to_vec(),
+        }
+    }
+
+    /// The file the person chose to include though it is too large to read.
+    fn including(self) -> Option<&'a str> {
+        match self {
+            Staging::Including(_, path) => Some(path),
+            Staging::Add(_) | Staging::Named(_) => None,
         }
     }
 }
@@ -3786,7 +3821,7 @@ fn save_staging(
         0
     } else {
         // A save of named files looks at no other, so it cannot say that nothing else is held.
-        let beside = matches!(staging, Staging::Named(_)) && any_untracked(request.root);
+        let beside = !matches!(staging, Staging::Add(_)) && any_untracked(request.root);
         let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
         // One held back once it was staged is remembered as one held before it was.
         if let Some(held) = &attempt.held {
@@ -4292,6 +4327,9 @@ fn commit_push(
     // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
     // no ending of this save leaves a held file staged, or its text in the object store.
     let remembered = heldbefore::Before::of(root);
+    let chose = Chosen {
+        including: staging.including(),
+    };
     let earlier = match staged_names(root) {
         Ok(listed) => listed,
         Err(said) => return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say),
@@ -4299,17 +4337,17 @@ fn commit_push(
     let mut paths = match ondisk::to_stage(root, &staging.pathspec(), ondisk::Listing::All) {
         Ok(listed) => listed,
         Err(said) => {
-            unstage_flagged(root, attempt, say);
+            unstage_flagged(root, chose, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
     paths.retain(|path| !kept_out(path));
     // One staged before this save is judged as it is staged too: a file git is told not to look
     // at on disk is staged as it was, whatever is there now.
-    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new()).0;
+    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new(), chose).0;
     let mut asked = paths.clone();
     asked.extend(earlier.iter().filter(|path| !paths.contains(path)).cloned());
-    let mut holding = blockedby::holding(root, &asked);
+    let mut holding = blockedby::holding(root, &asked, chose);
     heldbefore::looked(root, &remembered, &asked, &holding.files, false);
     let mut unstage: Vec<&str> = earlier
         .iter()
@@ -4344,7 +4382,7 @@ fn commit_push(
         say_held(&holding.files, say);
     }
     attempt.held = Some(holding.files.iter().cloned().chain(gone).collect());
-    attempt.looked = matches!(staging, Staging::Named(_)).then_some(asked);
+    attempt.looked = (!matches!(staging, Staging::Add(_))).then_some(asked);
     match unstaged {
         Ok(unstaged) => say_unstaged(root, &unstaged, say),
         Err(said) => return refuse_still_staged(&said, attempt, say),
@@ -4385,7 +4423,7 @@ fn commit_push(
     let held = match staged {
         Ok(held) => held,
         Err(said) => {
-            unstage_flagged(root, attempt, say);
+            unstage_flagged(root, chose, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
@@ -4394,7 +4432,7 @@ fn commit_push(
     // A file whose own descriptor showed a second name was not staged, and is refused as one
     // found once staged is.
     if let Some(refusal) = ondisk::refused(root, &Ok(held)) {
-        unstage_flagged(root, attempt, say);
+        unstage_flagged(root, chose, attempt, say);
         return refuse_not_as_staged(refusal, attempt, say);
     }
 
@@ -4404,7 +4442,7 @@ fn commit_push(
     let probe = match git::run(root, &["diff", "--cached", "--quiet"], git::READ) {
         Ok(run) => run,
         Err(unavailable) => {
-            unstage_flagged(root, attempt, say);
+            unstage_flagged(root, chose, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4420,7 +4458,7 @@ fn commit_push(
         }
         Some(1) => {}
         other => {
-            unstage_flagged(root, attempt, say);
+            unstage_flagged(root, chose, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4436,7 +4474,7 @@ fn commit_push(
     let mut staged = match staged_paths(root) {
         Ok(listed) => listed,
         Err(said) => {
-            unstage_flagged(root, attempt, say);
+            unstage_flagged(root, chose, attempt, say);
             return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say);
         }
     };
@@ -4471,11 +4509,11 @@ fn commit_push(
     let names = match staged_names(root) {
         Ok(listed) => listed,
         Err(said) => {
-            unstage_flagged(root, attempt, say);
+            unstage_flagged(root, chose, attempt, say);
             return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say);
         }
     };
-    let (mut late, skipped) = guarded(root, &names, &held_back);
+    let (mut late, skipped) = guarded(root, &names, &held_back, chose);
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
@@ -4635,7 +4673,7 @@ fn commit_push(
 /// A save refused before it looks at any file (git stopped part-way through a merge, a project
 /// purlis may not write) leaves the index as the person has it: nothing is committed or sent, and
 /// what is staged there is theirs to finish.
-fn unstage_flagged(root: &Path, attempt: &mut Attempt, say: Sink) {
+fn unstage_flagged(root: &Path, chose: Chosen<'_>, attempt: &mut Attempt, say: Sink) {
     let staged = match staged_names(root) {
         Ok(listed) => listed,
         Err(said) => {
@@ -4646,7 +4684,7 @@ fn unstage_flagged(root: &Path, attempt: &mut Attempt, say: Sink) {
             return;
         }
     };
-    let flagged = guarded(root, &staged, &std::collections::HashSet::new()).0;
+    let flagged = guarded(root, &staged, &std::collections::HashSet::new(), chose).0;
     if flagged.is_empty() {
         return;
     }
@@ -4696,6 +4734,7 @@ fn guarded(
     root: &Path,
     staged: &[String],
     not_asked: &std::collections::HashSet<String>,
+    chose: Chosen<'_>,
 ) -> (Vec<HeldFile>, Vec<(String, &'static str)>) {
     let (mut flagged, mut skipped) = (Vec::new(), Vec::new());
     if staged.is_empty() {
@@ -4780,7 +4819,12 @@ fn guarded(
                 continue;
             }
             Err(why) => {
-                skipped.push(((*path).clone(), why));
+                if blob.len() > SCAN_LIMIT && chose.holds_for_size(path) && !in_head(root, path) {
+                    let size = u64::try_from(blob.len()).unwrap_or(u64::MAX);
+                    flagged.push(HeldFile::whole(path, HeldFor::Large(size)));
+                } else {
+                    skipped.push(((*path).clone(), why));
+                }
                 continue;
             }
         };
@@ -5031,6 +5075,7 @@ pub use merging::{MergeState, Merging, Seen, changed_since};
 pub use prsave::{MergedAsItStands, settled_at, stamp_is_unusable};
 pub use update::{Left, Moved, TO_RESOLVE, Updated, update, update_for_a_chat};
 
+use blockedby::Chosen;
 pub use blockedby::{Finding, HeldFile, HeldFor, file_of as blocked_file};
 pub(crate) use heldbefore::workspace_renamed;
 

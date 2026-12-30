@@ -10114,12 +10114,13 @@ rewritten.
   - `detail`: git's or the forge's own words. `every changed file is held back` where a plane's
     save was `held`: it had nothing else to commit, and nothing failed
   - `held`: for the plane, the files the save held back (ADR 0141), one object each: `path`,
-    `reason` (`value`, `allowlist`, `link`, `outside` or `unreadable`), `was` (the name it is still
-    committed under, where it was moved, or null) and `found`, every value in it that looks like a
-    secret, each with its `line` (a number, or null), `kind` (the scan's words) and `certainty`
-    (`definite` or `guess`). Never the value. A save of named files
-    alone carries on the entries of the files it did not look at. Null on a line whose save stopped
-    before it looked. An empty list when none; absent on a line an older build wrote
+    `reason` (`value`, `allowlist`, `link`, `outside`, `unreadable` or `large`), `was` (the name it
+    is still committed under, where it was moved, or null) and `found`, every value in it that looks
+    like a secret, each with its `line` (a number, or null), `kind` (the scan's words) and
+    `certainty` (`definite` or `guess`). Never the value. A `large` one, a new file over 10 MiB, has
+    its `size` in bytes too. A save of named files alone carries on the entries of the files it did
+    not look at. Null on a line whose save stopped before it looked. An empty list when none; absent
+    on a line an older build wrote
 
 ### `held-files.json`
 
