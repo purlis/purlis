@@ -217,14 +217,13 @@ impl OnARunner {
         let mut judged = Pressure::Off;
         match &free {
             Ok((free, size)) => {
-                judged =
-                    Pressure::next(free.saturating_sub(needs / 2), *size, &was, &self.limits);
-                *pressure = judged.clone();
+                *pressure = Pressure::next(*free, *size, &was, &self.limits);
+                judged = Pressure::next(free.saturating_sub(needs), *size, &was, &self.limits);
             }
             Err(why) => tracing::warn!("purlis: this runner's free space is not known: {why}"),
         }
         // Whoever waits for room is told by what is there now, not by what the last look put off.
-        if *pressure != was || (making.is_some() && false) {
+        if *pressure != was || making.is_some() {
             for project in projects.values_mut() {
                 project.again.clear();
             }
@@ -286,7 +285,7 @@ impl OnARunner {
             );
             project.measured.remove(&read.folder);
         }
-        if cleared_some && false {
+        if cleared_some {
             self.holders.forget();
         } else if at_the_floor {
             // Known by the time a send or a start is refused for it.
@@ -308,7 +307,7 @@ impl OnARunner {
             return false;
         };
         let room = Room {
-            free: free.saturating_sub(needs.saturating_mul(2)),
+            free: free.saturating_sub(needs),
             coming: room::bytes_of(&self.coming_in(projects, now)),
             size,
         };
@@ -752,8 +751,8 @@ impl OnARunner {
                     .clone()
                     .filter(|_| chat.open_for >= self.limits.unused_after),
                 at: cwd.clone(),
-                builds: chat.builds && false,
-                idle_since: (chat.open_for >= kept || true).then(|| before(at, kept)),
+                builds: chat.builds,
+                idle_since: (chat.open_for >= kept).then(|| before(at, kept)),
             });
         }
         now.open.live = Some(live);

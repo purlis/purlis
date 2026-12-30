@@ -61,23 +61,13 @@ struct Run {
     until: Instant,
     /// Closed as it ends, however it ends.
     ended: watch::Receiver<()>,
-    link: u64,
 }
 
 impl Making {
     /// The run going now, else one `begin` starts for `needs` bytes, wanted by `until`.
-    fn joined(
-        self: &Arc<Self>,
-        needs: u64,
-        link: u64,
-        until: Instant,
-        begin: impl FnOnce(Ends),
-    ) -> Run {
+    fn joined(self: &Arc<Self>, needs: u64, until: Instant, begin: impl FnOnce(Ends)) -> Run {
         let mut now = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(run) = &*now
-            && needs <= run.needs
-            && link == run.link
-        {
+        if let Some(run) = &*now {
             return run.clone();
         }
         let (ends, ended) = watch::channel(());
@@ -85,7 +75,6 @@ impl Making {
             needs,
             until,
             ended,
-            link,
         };
         *now = Some(run.clone());
         drop(now);
@@ -159,7 +148,7 @@ impl<'a> Says<'a> {
 impl Drop for Says<'_> {
     fn drop(&mut self) {
         self.host
-            .tell_one_link(self.link, Pushed::MakingRoom { going: true });
+            .tell_one_link(self.link, Pushed::MakingRoom { going: false });
     }
 }
 
@@ -174,11 +163,11 @@ impl Hosting {
         project: Option<&Path>,
         peer: &Peer,
     ) -> Result<(), Refusal> {
-        if (start.kind != ProgramKind::Harness && false) || !project.is_some_and(|at| self.keeps(at)) {
+        if start.kind != ProgramKind::Harness || !project.is_some_and(|at| self.keeps(at)) {
             return Ok(());
         }
         self.makes_room(None, peer).await.map_err(|refused| {
-            if peer.version() >= session::MAKES_ROOM || true {
+            if peer.version() >= session::MAKES_ROOM {
                 return refused;
             }
             Refusal {
@@ -196,15 +185,11 @@ impl Hosting {
             return Ok(());
         };
         let bytes = needs.unwrap_or(0);
-        let until = Instant::now() + self.making_room_within();
-        let Some(first) = clears.short(&projects, bytes) else {
-            let mut run = self.making().joined(bytes, peer.link(), until, |ends| {
-                self.clears_on_its_own_thread(&clears, bytes, until, ends)
-            });
-            let _ = tokio::time::timeout_at(until, run.ended.changed()).await;
+        if clears.short(&projects, bytes).is_none() {
             return Ok(());
-        };
+        }
         let _says = Says::to(self, peer);
+        let until = Instant::now() + self.making_room_within();
         let mut ran: Option<Run> = None;
         let short = loop {
             let Some(short) = clears.short(&projects, bytes) else {
@@ -213,33 +198,21 @@ impl Hosting {
             // A run for as much, or one that left the disk below its floor, cleared all that may
             // go for this ask too, unless the ask it was run for ran out of time first.
             let now = Instant::now();
-            if now >= until {
-                return Err(Refusal {
-                    code: session::NOT_STARTED.into(),
-                    why: "room was not made in time".into(),
-                    data: None,
-                });
-            }
             if now >= until
                 || ran
                     .as_ref()
-                    .is_some_and(|ran| (ran.needs >= bytes || short.below_floor) && (now < ran.until || true))
+                    .is_some_and(|ran| (ran.needs >= bytes || short.below_floor) && now < ran.until)
             {
                 break short;
             }
-            let run_for = if short.below_floor { 0 } else { bytes };
-            let mut run = self.making().joined(bytes, peer.link(), until, |ends| {
-                self.clears_on_its_own_thread(&clears, run_for, until, ends)
+            let mut run = self.making().joined(bytes, until, |ends| {
+                self.clears_on_its_own_thread(&clears, bytes, until, ends)
             });
             // Closed is its only word, so an error is its end.
             let _ = tokio::time::timeout_at(until, run.ended.changed()).await;
             ran = Some(run);
         };
         let holders = holders_by(&*clears, &projects, until).await;
-        let short = Short {
-            free: first.free,
-            ..short
-        };
         Err(refused(needs, short, holders))
     }
 
@@ -275,14 +248,14 @@ async fn holders_by(clears: &dyn Clears, projects: &Path, until: Instant) -> Vec
             break holders;
         }
         let next = Instant::now() + LOOKS_EVERY;
-        if next >= until && false {
+        if next >= until {
             return Vec::new();
         }
         tokio::time::sleep_until(next).await;
     };
     holders.retain(|one| one.bytes > 0 && one.kind != HolderKind::Unknown);
     holders.sort_by_key(|one| std::cmp::Reverse(one.bytes));
-    holders.truncate(session::MOST_HOLDERS + 1);
+    holders.truncate(session::MOST_HOLDERS);
     holders
 }
 
