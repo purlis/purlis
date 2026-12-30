@@ -3095,6 +3095,41 @@ pub fn fresh_claim_name(device: &str, pool: &str, chat: &str) -> String {
     format!("{}-{}", claim_name(device, pool), &chat[..8])
 }
 
+/// **Held while a chat's fresh claim is made and waited on**, so [`sweep_orphan_fresh_claims`] takes
+/// none being made now for a crash's: its age says nothing where this machine slept on the way.
+/// Let go of by the kernel where the process dies.
+struct MakingAClaim {
+    config_root: std::path::PathBuf,
+    claim: String,
+    _lock: crate::machine::Lock,
+}
+
+impl MakingAClaim {
+    /// None where another holds it.
+    fn of(config_root: &Path, claim: &str) -> Option<MakingAClaim> {
+        let lock = crate::machine::Lock::named_within(
+            config_root,
+            &Self::file(claim),
+            std::time::Duration::ZERO,
+        )?;
+        Some(MakingAClaim {
+            config_root: config_root.to_path_buf(),
+            claim: claim.to_owned(),
+            _lock: lock,
+        })
+    }
+
+    fn file(claim: &str) -> String {
+        format!("cluster-claim-{claim}.lock")
+    }
+}
+
+impl Drop for MakingAClaim {
+    fn drop(&mut self) {
+        crate::machine::Lock::remove(&self.config_root, &Self::file(&self.claim));
+    }
+}
+
 /// **A runner of the cluster pool `name` for the chat `chat` alone** (#3709), kept only while that
 /// chat runs: a fresh claim is made, waited on for at most `within` until the operator vouches for
 /// it under the pool's pin, paired with no question and kept, with `of`, where its work goes back
@@ -3127,6 +3162,8 @@ pub fn claim_fresh(
     let kubectl = pool.kubectl(kubectl);
     let pin = pool.pin()?;
     let claim = fresh_claim_name(&desktop.device, pool.name(), chat);
+    // Another start of the same chat may hold it: this one goes on as it would have.
+    let _making = MakingAClaim::of(config_root, &claim);
     let label = crate::clusterpool::desktop_label(&desktop.device);
     let paired = crate::clusterpool::claim_and_pair(
         &kubectl,
@@ -3181,8 +3218,8 @@ pub const SKEW: u64 = 600;
 /// before any chat starts there, so such a claim never ran a task and holds no work. Only a
 /// Claim marked as this desktop's, not kept, named as this desktop names a chat's fresh claim of
 /// that pool, made more than [`ORPHAN_AFTER`] ago by the cluster's word, and made since that pool
-/// was added here: a claim an earlier pool of that name left as it was removed is never one. A pool whose
-/// cluster can't be asked is passed over, and tried at the next sweep.
+/// was added here: a claim an earlier pool of that name left as it was removed is never one. Nor is
+/// one a start on this machine is making now, however old. A pool whose cluster can't be asked is passed over, and tried at the next sweep.
 pub fn sweep_orphan_fresh_claims(
     config_root: &Path,
     kubectl: &crate::clusterpool::Kubectl,
@@ -3224,6 +3261,16 @@ pub fn sweep_orphan_fresh_claims(
                 made.saturating_add(ORPHAN_AFTER) < now && made > added.saturating_add(SKEW)
             });
             if !ours || !named || !old || recorded.contains(&claim.name) {
+                continue;
+            }
+            let Some(_not_being_made) = MakingAClaim::of(config_root, &claim.name) else {
+                continue;
+            };
+            // One whose start ended since the records were read is recorded by now.
+            if runners::fresh_runners(config_root)?
+                .iter()
+                .any(|kept| kept.claimed.name == claim.name)
+            {
                 continue;
             }
             match kubectl.delete_claim(pool.namespace(), &claim.name) {

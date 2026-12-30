@@ -3034,10 +3034,15 @@ mod cluster {
             .to_string(),
         );
 
-        let deleted =
-            sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
+        let swept =
+            || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
 
-        assert_eq!(deleted, vec![named("0123abcd")]);
+        // One a start still makes, on a machine that slept on the way, is left however old.
+        let making = MakingAClaim::of(config.path(), &named("0123abcd")).unwrap();
+        assert_eq!(swept(), Vec::<String>::new());
+        drop(making);
+
+        assert_eq!(swept(), vec![named("0123abcd")]);
     }
 
     /// Where a fresh runner's work goes back to.
