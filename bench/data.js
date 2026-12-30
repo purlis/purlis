@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798641067143,
+  "lastUpdate": 1798641976345,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93702,6 +93702,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6133535,
             "unit": "ms",
             "extra": "median of 5 runs: 101.306, 102.036, 102.613, 102.674, 102.701 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b680ea4ee0a2b1f18ac2de474cf031a25267bb5d",
+          "message": "A question about what purlis may send keeps its own drawing error (#11035) (#11076)\n\n* A question about what purlis may send keeps its own drawing error (#11035)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB31DK3T95D4MY0ZFK308J7P\nPurlis-Persona: steward\n\n* The questions' boundaries outlast them, and the guard names every bare place (#11035)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB31DK3T95D4MY0ZFK308J7P\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T13:33:11Z",
+          "tree_id": "144b647df0286f3d99e0d2fff8fa608f4da968c0",
+          "url": "https://github.com/purlis/purlis/commit/b680ea4ee0a2b1f18ac2de474cf031a25267bb5d"
+        },
+        "date": 1798641959385,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.570792,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.560, 0.563, 0.571, 0.571, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.20117,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.158, 16.166, 16.201, 16.250, 16.385 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.611717,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.520, 100.379, 100.612, 101.925, 102.758 ms"
           }
         ]
       }
