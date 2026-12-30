@@ -46,6 +46,7 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 #[cfg(target_os = "macos")]
 mod a_locked_read_here_spool;
+mod its_tools_and_a_deny_rule;
 #[cfg(unix)]
 mod the_event_logs_folder;
 #[cfg(unix)]
