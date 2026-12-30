@@ -1484,3 +1484,111 @@ fn a_stop_taken_over_after_its_report_takes_no_second_one() {
     assert_eq!(stops.how_far(7), Some(HowFar::Asked));
     assert!(stops.take_last_report(7));
 }
+
+/// What this window does of the stop of chat 4 and of 5 below it, which it left to the home.
+fn left_to_the_home() -> Stops {
+    let mut stops = Stops::default();
+    stops.leaves_to_the_home(&[5, 4], started, |_| a_task(State::Waiting));
+    stops
+}
+
+#[test]
+fn a_chat_left_to_the_home_is_stopping_and_nothing_here_moves_it() {
+    let mut stops = left_to_the_home();
+    assert_eq!(stops.now(), vec![4, 5]);
+    assert!(stops.holds(5, started));
+    assert_eq!(stops.moved(5, |_| a_task(State::Waiting)), vec![]);
+    assert_eq!(stops.give_up(5, |_| a_task(State::Done)), vec![]);
+    let number = stops.number(5).expect("in its stop");
+    assert_eq!(
+        stops.timed_out(5, number, |_| a_task(State::Waiting)),
+        vec![]
+    );
+    // Nor does a press that takes in another: the home ends it.
+    assert_eq!(
+        stops.press(&[5, 4], Way::Now, started, |_| a_task(State::Waiting)),
+        vec![]
+    );
+    assert!(stops.is_at_home(5));
+}
+
+#[test]
+fn a_chat_the_home_says_is_over_is_ended_here_and_frees_the_one_above_it() {
+    let mut stops = Stops::default();
+    stops.leaves_to_the_home(&[5], started, |_| a_task(State::Waiting));
+    // 4 is this window's, and waits for the one below it that the home is stopping.
+    assert_eq!(
+        stops.press(&[5, 4], Way::Report, started, |_| a_task(State::Waiting)),
+        vec![]
+    );
+    let acts = stops.over_at_home(5, |_| a_task(State::Waiting));
+    assert_eq!(
+        acts[0],
+        Act::End {
+            session: 5,
+            wrote: false,
+            tell: false
+        }
+    );
+    assert!(matches!(acts[1], Act::Begun { session: 4, .. }));
+    assert_eq!(stops.over_at_home(5, |_| waiting()), vec![]);
+}
+
+#[test]
+fn what_the_home_leaves_begins_here_as_a_press_would_have_begun_it() {
+    let facts = |_| a_task(State::Waiting);
+    let mut left = left_to_the_home();
+    let begun = left.takes_back(&[5, 4], Way::Report, started, facts);
+    // Deepest first, and 4 once 5 has ended.
+    assert!(
+        matches!(
+            begun[..],
+            [Act::Begun {
+                session: 5,
+                send: true,
+                ..
+            }]
+        ),
+        "{begun:?}"
+    );
+    assert!(matches!(
+        left.give_up(5, facts)[..],
+        [Act::End { session: 5, .. }, Act::Begun { session: 4, .. }]
+    ));
+
+    let ended = left_to_the_home().takes_back(&[5, 4], Way::Now, started, facts);
+    assert!(
+        matches!(
+            ended[..],
+            [
+                Act::End {
+                    session: 5,
+                    tell: false,
+                    ..
+                },
+                Act::End {
+                    session: 4,
+                    tell: true,
+                    ..
+                }
+            ]
+        ),
+        "{ended:?}"
+    );
+    // One that is not the home's is left as it is.
+    assert_eq!(left.takes_back(&[4], Way::Now, started, facts), vec![]);
+}
+
+#[test]
+fn a_chat_that_may_have_been_typed_its_line_is_typed_none_here() {
+    let mut stops = left_to_the_home();
+    let number = stops.goes_on_here(5).expect("it was the home's");
+    assert_eq!(stops.number(5), Some(number));
+    assert_eq!(stops.moved(5, |_| a_task(State::Running)), vec![]);
+    let ended = stops.moved(5, |_| a_task(State::Waiting));
+    assert!(
+        matches!(ended[..], [Act::End { session: 5, .. }]),
+        "{ended:?}"
+    );
+    assert_eq!(stops.goes_on_here(5), None);
+}

@@ -10,6 +10,7 @@ import {
   stopAnswer,
   stopSays,
   stopTitle,
+  stopUnanswered,
   type StopAsked,
 } from "./stopping";
 
@@ -25,6 +26,20 @@ describe("the chats being stopped (#1448)", () => {
 
   it("takes a chat that ended at once, with no step before it", () => {
     expect([...stepped(new Set([3]), { plane: PLANE, session: 2, phase: "stopped" })]).toEqual([3]);
+  });
+});
+
+describe("a stop the session host has not answered for (#2226)", () => {
+  it("is not said to be stopping", () => {
+    const step = { plane: PLANE, session: 2, phase: "unanswered" } as const;
+
+    expect([...stepped(new Set([2, 3]), step)]).toEqual([3]);
+  });
+
+  it("is said to be running perhaps, with what ends it", () => {
+    expect(stopUnanswered("drop commons")).toBe(
+      "purlis's session host has not answered for the stop of drop commons, so it may be running still. Stop it again to end it now.",
+    );
   });
 });
 

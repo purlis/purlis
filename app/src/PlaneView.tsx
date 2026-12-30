@@ -662,6 +662,7 @@ import {
   stopAnswer,
   stopSays,
   stopTitle,
+  stopUnanswered,
   useStopping,
   type StopAllAsked,
   type StopAsked,
@@ -3082,11 +3083,20 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, isPinned, stoppedFor],
   );
-  /** The chats being stopped, as the core tells it. */
-  const stopping = useStopping(plane, chatStopped);
   /** Every chat the Chats section lists, as of the last render: what a stop is asked about. A
    *  ref, so a read of the list does not make a new catalogue of the rows holding the ask. */
   const chatsListed = useRef<readonly ListedChat[]>([]);
+  /** The chats whose stop the session host did not answer for: a stop of one ends it now. */
+  const stopsNotAnswered = useRef(new Set<number>());
+  /** **The session host has not answered for a stop** (#2226): said, as the next press ends it. */
+  const stopNotAnswered = useCallback((session: number) => {
+    stopsNotAnswered.current.add(session);
+    const name = chatsListed.current.find((one) => one.session === session)?.name;
+    const words = stopUnanswered(name ?? `chat ${session}`);
+    setReport({ from: `stop-unanswered:${session}`, refused: true, words });
+  }, []);
+  /** The chats being stopped, as the core tells it. */
+  const stopping = useStopping(plane, chatStopped, stopNotAnswered);
   /** Each chat's finished rows as last read, for a press that asks for one (#1491). */
   const finishedNow = useRef<ReadonlyMap<number, readonly FinishedTask[]>>(new Map());
   /**
@@ -3105,7 +3115,7 @@ export const PlaneView = memo(function PlaneView({
         below: below && under.length > 0,
         under: under.length,
         dispatched: chat.parent !== null,
-        already: stopping.has(session),
+        already: stopping.has(session) || stopsNotAnswered.current.has(session),
         waitingOn: under.filter((one) => stopping.has(one)).length,
         busy: false,
       });

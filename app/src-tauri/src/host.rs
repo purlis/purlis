@@ -514,6 +514,13 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **Has the host end the program it knows by `program`** ([`Self::program_of`], #2226), and
+    /// does not wait for it to. The chat stays open here: its end is heard as any program's is.
+    /// Nothing where the host runs it no more.
+    fn ends_program(&self, program: &str) {
+        let _ = program;
+    }
+
     /// **Whether the runner chat `id` runs on records its turns** (session protocol 1.78,
     /// #5427): they come back with its code, and one is undone there. False for a chat here,
     /// whose turns the window records itself, and for a runner too old to.
@@ -1543,6 +1550,10 @@ pub(crate) mod pretend {
         /// every other, and a close of it answers `Ok` (#8256).
         listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
+        /// Whether it names each program ([`Pretend::names_its_programs`]).
+        names_programs: std::sync::atomic::AtomicBool,
+        /// The programs it was asked to end by that name.
+        programs_ended: Mutex<Vec<String>>,
         /// Whose each was said to be ([`SessionHost::input_of`]).
         typed_by: Mutex<Vec<(u32, purlis_session_protocol::session::Whose)>>,
         dealt: AtomicU32,
@@ -2313,7 +2324,26 @@ pub(crate) mod pretend {
         }
     }
 
+    impl Pretend {
+        /// From now on it knows chat `id`'s program as `run-<id>`, as a session host knows one.
+        pub fn names_its_programs(&self) {
+            self.seen.names_programs.store(true, Ordering::SeqCst);
+        }
+
+        /// The programs it was asked to end by name ([`SessionHost::ends_program`]).
+        pub fn programs_ended(&self) -> Vec<String> {
+            lock(&self.seen.programs_ended).clone()
+        }
+    }
+
     impl SessionHost for Pretend {
+        fn program_of(&self, id: u32) -> Option<String> {
+            let names = self.seen.names_programs.load(Ordering::SeqCst);
+            (names && lock(&self.seen.listed).contains(&id)).then(|| format!("run-{id}"))
+        }
+        fn ends_program(&self, program: &str) {
+            lock(&self.seen.programs_ended).push(program.to_owned());
+        }
         fn confine(
             &self,
             plan: &purlis_core::sandbox::plan::Plan,

@@ -25,7 +25,8 @@ export function stepped(was: ReadonlySet<number>, step: ChatStop): ReadonlySet<n
 const NOTHING_STOPPING: ReadonlySet<number> = new Set();
 
 /**
- * The chats of `plane` being stopped, and every chat that has ended handed to `onStopped`.
+ * The chats of `plane` being stopped, every chat that has ended handed to `onStopped`, and every
+ * chat whose stop the session host has not answered for to `onUnanswered`.
  *
  * Listening starts at the mount and the snapshot (`stopping_chats`) is asked after it, so a step
  * that lands in between is not lost: `chatState.ts`'s order, for its reason.
@@ -33,6 +34,7 @@ const NOTHING_STOPPING: ReadonlySet<number> = new Set();
 export function useStopping(
   plane: PlaneId,
   onStopped: (session: number) => void,
+  onUnanswered: (session: number) => void,
 ): ReadonlySet<number> {
   // Keyed by the project it is about: every project numbers its chats from one.
   const [known, setKnown] = useState<{ plane?: PlaneId; stopping: ReadonlySet<number> }>(() => ({
@@ -40,9 +42,11 @@ export function useStopping(
   }));
 
   const told = useRef(onStopped);
+  const unanswered = useRef(onUnanswered);
   useEffect(() => {
     told.current = onStopped;
-  }, [onStopped]);
+    unanswered.current = onUnanswered;
+  }, [onStopped, onUnanswered]);
 
   useEffect(() => {
     let gone = false;
@@ -62,6 +66,7 @@ export function useStopping(
           fold((was) => stepped(was, step));
           if (step.phase !== "stopping") over.add(step.session);
           if (step.phase === "stopped") told.current(step.session);
+          if (step.phase === "unanswered") unanswered.current(step.session);
         });
         if (gone) unlisten();
         else stop = unlisten;
@@ -125,6 +130,11 @@ export function stopSays(asked: StopAsked): string {
   return asked.dispatched
     ? `${name} gets one short turn to write what it did, then it ends. The chat that asked is told you stopped it. There is no undo.`
     : `${name} ends. There is no undo.`;
+}
+
+/** What the person is told of chat `name` when the session host has not answered for its stop. */
+export function stopUnanswered(name: string): string {
+  return `purlis's session host has not answered for the stop of ${name}, so it may be running still. Stop it again to end it now.`;
 }
 
 /** The button that does it. */

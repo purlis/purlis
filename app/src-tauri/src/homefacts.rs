@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use purlis_core::decider::gives::{Gives, Here, Known, SAID_AGAIN_EVERY};
 use purlis_core::decider::{
-    self, ChatFacts, HomeHolds, ProjectFacts, Record, Settled, Stands, Telling, WroteRecord,
+    self, ChatFacts, HomeHolds, ProjectFacts, Record, Settled, Stands, StopUnderWay, StopsHere,
+    Telling, WroteRecord,
 };
 use purlis_core::dispatchrecord::{ChatRef, Record as Dispatched};
 use purlis_core::hookwire::{Answer, Ask};
@@ -281,8 +282,20 @@ struct Tells {
     accepted: bool,
     /// What this window took over of what the home settled, and the home was not told so yet.
     knows: std::collections::BTreeSet<String>,
+    /// What the home of a teller last said of the stops it carries out (#2226), and that teller's
+    /// number; none of one that carries out none.
+    stops: Option<(u64, StopsHere)>,
     /// Wakes the thread that tells it.
     wake: Option<mpsc::SyncSender<()>>,
+}
+
+impl Tells {
+    /// What the home of now last said of its stops, where it stops chats itself.
+    fn stops_there(&self) -> Option<&StopsHere> {
+        let (of, _) = self.teller.as_ref()?;
+        let (by, stops) = self.stops.as_ref()?;
+        (of == by).then_some(stops)
+    }
 }
 
 /// What the home of teller `of` was last told.
@@ -396,6 +409,20 @@ impl HomeTold {
         }
     }
 
+    /// **Whether the home of now carries a stop out itself** (#2226), as it last said.
+    pub(crate) fn stops_chats(&self) -> bool {
+        self.state().stops_there().is_some()
+    }
+
+    /// Every chat the home of now said it is stopping, as it last said.
+    pub(crate) fn stopping_there(&self) -> Vec<StopUnderWay> {
+        let state = self.state();
+        let stops = state.stops_there();
+        stops
+            .map(|stops| stops.under_way.clone())
+            .unwrap_or_default()
+    }
+
     /// The person pressed Accept in this window: the key an acceptance is sealed with may be new.
     pub(crate) fn accepted(&self) {
         self.state().accepted = true;
@@ -433,17 +460,25 @@ impl HomeTold {
                 loop {
                     // A home that takes masks relies on them only while this window says so.
                     let again = said.gives.ended().map(|_| SAID_AGAIN_EVERY);
-                    let woke = match told_again_after(failed).or(again) {
+                    // And while it stops a chat this window asked it to, it is asked how that stands.
+                    let asks = held
+                        .upgrade()
+                        .and_then(|held| held.stopping().asks_the_home_in());
+                    let next = told_again_after(failed).or(again).into_iter().chain(asks);
+                    let woke = match next.min() {
                         Some(wait) => woken.recv_timeout(wait),
                         None => woken.recv().map_err(Into::into),
                     };
                     if woke == Err(mpsc::RecvTimeoutError::Disconnected) {
                         return;
                     }
-                    std::thread::sleep(TOLD_AFTER);
                     let (Some(told), Some(held)) = (told.upgrade(), held.upgrade()) else {
                         return;
                     };
+                    // A press is told at once: the person waits on it.
+                    if held.stopping().asks_the_home_in() != Some(Duration::ZERO) {
+                        std::thread::sleep(TOLD_AFTER);
+                    }
                     failed = if told.tell(&held, &mut said, &mut unknown) {
                         0
                     } else {
@@ -495,13 +530,14 @@ impl HomeTold {
 
     /// Tells it once: whether it is to be told again at once, or none where it was not told.
     fn tell_once(&self, held: &Held, said: &mut Said, unknown: &mut Unknown) -> Option<bool> {
-        let (teller, accepted, knows) = {
+        let (teller, accepted, knows, home) = {
             let mut state = self.state();
             let Some(teller) = state.teller.clone() else {
                 return Some(false);
             };
             let knows: Vec<String> = state.knows.iter().cloned().collect();
-            (teller, std::mem::take(&mut state.accepted), knows)
+            let home = state.stops_there().map(|stops| stops.home.clone());
+            (teller, std::mem::take(&mut state.accepted), knows, home)
         };
         let (of, tell) = teller;
         if said.of != Some(of) {
@@ -517,12 +553,19 @@ impl HomeTold {
         for one in &mut chats {
             one.masks_know = masks_know(held, since, unknown, one.chat, one.id.as_deref());
         }
-        let facts = Telling {
+        let asks = held.stopping().asks_the_home_in().is_some();
+        let presses = held.stopping().tells_the_home(home.as_deref());
+        let mut facts = Telling {
             knows: knows.clone(),
+            presses: presses.clone(),
             ..said
                 .unsaid(of, &chats, &project, accepted)
                 .unwrap_or_default()
         };
+        if asks && facts == Telling::default() {
+            // A home told nothing answers nothing, and this window waits to hear of a stop.
+            facts.project = Some(project.clone());
+        }
         let is_whole = facts.whole;
         if let Some(since) = since {
             held.values_told().home_is(since);
@@ -535,7 +578,12 @@ impl HomeTold {
             Ok((holds, mut again)) => {
                 said.told(of, chats, project);
                 self.state().knows.retain(|one| !knows.contains(one));
+                let answered = holds.is_some();
                 let holds = holds.unwrap_or_default();
+                if answered {
+                    let stops = holds.stops.as_ref();
+                    self.state().stops = stops.map(|stops| (of, stops.clone()));
+                }
                 for (chat, id) in holds.unattended {
                     held.chats().unattended_at_home(chat, id.as_deref());
                 }
@@ -548,6 +596,10 @@ impl HomeTold {
                     self.ends_the_wait(held, of, crate::handoff::handed_over_at_home);
                 }
                 self.takes_over(held, holds.wrote, holds.settled);
+                if answered {
+                    // After what it settled: a stop that is over was told of by the home.
+                    crate::stopping::the_home_said(held, &presses, holds.stops.as_ref());
+                }
                 if holds.writing {
                     // Told every chat again in a moment, it says which record that was. What it
                     // was given to mask, it has.
