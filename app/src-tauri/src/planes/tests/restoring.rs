@@ -751,13 +751,17 @@ fn a_project_whose_record_is_refused_does_not_know_its_chats_without_a_program()
     planes.let_go_of_all();
 }
 
-/// The home's file in the project at `root`: chat 7, in the run `its-run`.
+/// The run of the chat a home started: a ULID, or the window's record reads as naming none.
+#[cfg(unix)]
+const HOMES_RUN: &str = "01K6W0RKER00000000000000RN";
+
+/// The home's file in the project at `root`: chat 7, in the run [`HOMES_RUN`].
 #[cfg(unix)]
 fn a_home_started_chat_seven(root: &Path, version: u32) {
     let file = purlis_core::homechats::path(root);
     std::fs::create_dir_all(file.parent().expect("its folder")).expect("the folder");
     let kept = serde_json::json!({"v": version, "chats": [{
-        "id": "01K6W0RKER000000000000000A", "number": 7, "run": "its-run", "began": true,
+        "id": "01K6W0RKER000000000000000A", "number": 7, "run": HOMES_RUN, "began": true,
         "harness": "/bin/sh", "sandbox": "on",
     }]});
     std::fs::write(file, kept.to_string()).expect("the home's file");
@@ -768,7 +772,7 @@ fn a_home_started_chat_seven(root: &Path, version: u32) {
 #[cfg(unix)]
 #[test]
 fn a_chat_the_projects_home_started_is_taken_back_as_it_runs_and_never_started() {
-    for (run, back) in [(Some("its-run"), 2), (Some("another-run"), 1), (None, 1)] {
+    for (run, back) in [(Some(HOMES_RUN), 2), (Some("another-run"), 1), (None, 1)] {
         let dir = tempfile::tempdir().expect("a directory");
         let root = a_plane_with_chats(&dir.path().join("plane"), 1);
         a_home_started_chat_seven(&root, 1);
@@ -805,7 +809,7 @@ fn a_plane_that_took_back_chat_seven(at: &Path) -> PathBuf {
         number: Some(7),
         identity: reopen::Identity {
             id: Some("01K6W0RKER000000000000000A".to_owned()),
-            run: Some("its-run".to_owned()),
+            run: Some(HOMES_RUN.to_owned()),
             ..reopen::Identity::default()
         },
         ..reopen::Chat::default()
@@ -824,7 +828,7 @@ fn a_homes_chat_dropped_at_a_fresh_start_is_not_taken_back_and_ends() {
     let root = a_plane_that_took_back_chat_seven(&dir.path().join("plane"));
     let host = Pretend::default();
     host.leaves_running(7, None);
-    host.left_in_run(7, "its-run");
+    host.left_in_run(7, HOMES_RUN);
     let planes = planes_on(&[&host], &dir.path().join("config"));
     let plane = planes.open(&root);
     let held = planes.held(&plane).expect("it is held");
@@ -853,7 +857,7 @@ fn a_homes_chat_dropped_at_a_fresh_start_ends_where_the_closed_chats_cannot_be_r
     // 7 before it is chat 7 ended by itself.
     host.leaves_running(9, None);
     host.leaves_running(7, None);
-    host.left_in_run(7, "its-run");
+    host.left_in_run(7, HOMES_RUN);
     let planes = planes_on(&[&host], &dir.path().join("config"));
     let plane = planes.open(&root);
     let held = planes.held(&plane).expect("it is held");
