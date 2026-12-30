@@ -8821,7 +8821,7 @@ pub(crate) fn applied_of(
     // and not for any other harness's. A wrap holds a `.git` by its own rules ([`PLANTED`]), so
     // a Claude Code chat purlis wraps finds none (#4083).
     let pinned;
-    let compiled = if harness == Harness::ClaudeCode && !wrapped {
+    let compiled = if harness == Harness::ClaudeCode && !wrapped && !planted::compiles_unpinned() {
         let pins = git_folder_pins_whole_of(root).map_err(NotStarted::RepositoriesUnfound)?;
         // Claude Code reads a path holding a pattern's character as a pattern: such a git folder
         // would not be held as written, so the chat is not started (fail closed).
@@ -9682,6 +9682,33 @@ pub fn decide_granted(
             "purlis could not apply the sandbox here.".to_owned(),
         )),
     }
+}
+
+/// **What a start would confine a chat to now, for comparing with what a running one was started
+/// with** (#11020): [`decide_granted`]'s answer without its search of the project's folders for
+/// repositories, which reads up to a million folder entries. `None` where it would start
+/// unconfined.
+///
+/// That search decides nothing of what a chat may reach, write or hold: it pins git folders, or
+/// refuses the start. So these are the start's own [`Confines`] in all but the paths they deny,
+/// which **lack those pins and are not to be compared**, and a start only the search would refuse
+/// is not refused here: ask [`decide_granted`] before saying that one could be made. **Never a
+/// sandbox to start a chat with**: only the [`Confines`] leave here.
+pub fn compared_start(
+    harness: Harness,
+    root: &Path,
+    machine: &Machine,
+    has: &dyn Fn(&str) -> bool,
+    person: &Person<'_>,
+    persona: Option<&str>,
+    chat: &grant::Grants,
+) -> Result<Option<Confines>, NotStarted> {
+    let decided =
+        planted::unpinned(|| decide_granted(harness, root, machine, has, person, persona, chat))?;
+    Ok(match decided {
+        Some(Decided::Sandboxed(applied)) => Some(applied.confines().clone()),
+        Some(Decided::Unsandboxed(_) | Decided::Floorless(_)) | None => None,
+    })
 }
 
 /// [`decide_granted`], before a chat that came from a phone is held to the sandbox.
