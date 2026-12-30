@@ -130,7 +130,7 @@ fn making_the_signing_key_keeps_its_public_half_for_this_setup() {
         &a_pin(&key, "another-cluster-uid")
     ));
     // Only the public half: nothing in the file is a private key.
-    let text =
-        std::fs::read_to_string(crate::machine::dir(config.path()).join(CHOICES_FILE)).unwrap();
+    let text = super::tests::the_draft_on_file(config.path()).to_string();
+    assert!(text.contains(&made.key), "{text}");
     assert!(!text.contains("PRIVATE"), "{text}");
 }

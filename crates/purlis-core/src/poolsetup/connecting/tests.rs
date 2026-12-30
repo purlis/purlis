@@ -464,13 +464,9 @@ fn the_machine_connect_reads_is_kept_and_a_pin_only_once_trusted() {
     trusted(config.path(), &remote).unwrap();
     let kept = read_choices(config.path()).unwrap();
     assert_eq!(kept.connect.unwrap().trusted, Some(remote.pin));
-    let file = std::fs::read_to_string(
-        crate::machine::dir(config.path()).join(super::super::CHOICES_FILE),
-    )
-    .unwrap();
-    let file: serde_json::Value = serde_json::from_str(&file).unwrap();
+    let file = crate::poolsetup::tests::the_draft_on_file(config.path());
     assert_eq!(
-        file["connect"],
+        file["machine"],
         serde_json::json!({
             "route": "ssh://me@build-box/var/run/docker.sock",
             "trusted": { "hostKey": KEY, "engine": "ABCD" },
@@ -796,13 +792,9 @@ fn the_tls_files_are_kept_with_a_tcp_machine_and_its_ca_pin_only_once_trusted() 
         },
     };
     trusted_tls(config.path(), &remote).unwrap();
-    let file = std::fs::read_to_string(
-        crate::machine::dir(config.path()).join(super::super::CHOICES_FILE),
-    )
-    .unwrap();
-    let file: serde_json::Value = serde_json::from_str(&file).unwrap();
+    let file = crate::poolsetup::tests::the_draft_on_file(config.path());
     assert_eq!(
-        file["connect"],
+        file["machine"],
         serde_json::json!({
             "route": "tcp://build-box:2376",
             "tls": {
@@ -927,12 +919,8 @@ fn an_ssh_context_picked_keeps_its_route_and_its_name_through_the_trust() {
         },
     };
     trusted(config.path(), &remote).unwrap();
-    let file = std::fs::read_to_string(
-        crate::machine::dir(config.path()).join(super::super::CHOICES_FILE),
-    )
-    .unwrap();
-    let file: serde_json::Value = serde_json::from_str(&file).unwrap();
-    assert_eq!(file["connect"]["dockerContext"], "build-box");
+    let file = crate::poolsetup::tests::the_draft_on_file(config.path());
+    assert_eq!(file["machine"]["dockerContext"], "build-box");
     assert_eq!(
         read_choices(config.path())
             .unwrap()
@@ -1255,18 +1243,10 @@ fn who_can_sign_in_is_kept_only_beside_a_trusted_pin_and_trusting_again_forgets_
     assert!(!read_choices(config.path()).unwrap().connect.unwrap().owned);
     choose_owned(config.path(), true, &remote.pin.to_json()).unwrap();
     assert!(read_choices(config.path()).unwrap().connect.unwrap().owned);
-    let file = || -> serde_json::Value {
-        serde_json::from_str(
-            &std::fs::read_to_string(
-                crate::machine::dir(config.path()).join(super::super::CHOICES_FILE),
-            )
-            .unwrap(),
-        )
-        .unwrap()
-    };
-    assert_eq!(file()["connect"]["owned"], serde_json::json!(true));
+    let file = || crate::poolsetup::tests::the_draft_on_file(config.path());
+    assert_eq!(file()["machine"]["owned"], serde_json::json!(true));
     choose_owned(config.path(), false, &remote.pin.to_json()).unwrap();
-    assert!(file()["connect"].get("owned").is_none());
+    assert!(file()["machine"].get("owned").is_none());
     choose_owned(config.path(), true, &remote.pin.to_json()).unwrap();
     trusted(config.path(), &remote).unwrap();
     assert!(!read_choices(config.path()).unwrap().connect.unwrap().owned);

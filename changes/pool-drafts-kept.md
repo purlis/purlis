@@ -4,3 +4,5 @@
   file that can't be read costs that setup alone. The setup you have under way is moved the first
   time this version reads it. Go back to an older purlis and it shows no setup under way; your pools
   stay as they are.
+- **An address with a password in it is refused when you type it in pool setup.** Purlis never saves
+  a password there, and now it says so at once.

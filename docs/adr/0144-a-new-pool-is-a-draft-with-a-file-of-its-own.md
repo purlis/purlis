@@ -25,7 +25,9 @@ and every write waited on the pools' lock, which an add on Docker holds for as l
 5. **Work is written into the draft before it starts**, with a start id, and cleared when it ends, by
    that start alone. Work found with nothing running means purlis closed in the middle.
 6. **Discarding a draft removes its file**, and so all it owns: the machine and its trust, the wait
-   for an admin, the operator's image.
+   for an admin, the operator's image. purlis's own copies of the machine's TLS files go with it,
+   unless a pool or another draft uses them. *Add a pool…* carries the machine, the wait and the
+   image over to the new draft.
 7. **No credential is kept.** An address that carries one is refused, and a refusal's words are kept
    without it.
 
