@@ -1,8 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, test, vi } from "vitest";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { TaskChangesTab } from "./TaskChangesTab";
 import type { TaskChanges } from "./bindings";
@@ -119,4 +119,26 @@ describe("a path the engine named and does not read (#704)", () => {
     await screen.findByTestId("task-changes-refused-row");
     expect(screen.queryByTestId("task-changes-empty")).toBeNull();
   });
+});
+
+test("the tab tells the branches it shows as looked at, once (#10711)", async () => {
+  const pressed = { configurable: true, value: { hasBeenActive: true } };
+  Object.defineProperty(navigator, "userActivation", pressed);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const looked = vi.fn();
+  const at = { workspace: "alpha", repo: "api", base: "main", files: [], refused: [], more: 0 };
+  mockIPC((cmd, args) => {
+    if (cmd === "changes_looked_at") looked(args);
+    if (cmd !== "task_changes") return null;
+    return changes({ places: [{ ...at, piece: "fix-the-queue", unread: null }] });
+  });
+  const tab = (changed: number) => (
+    <TaskChangesTab plane={PLANE} id="01K6TASK" changed={changed} onOpenView={vi.fn()} />
+  );
+  const { rerender } = render(tab(0));
+  await waitFor(() => expect(looked).toHaveBeenCalled());
+  rerender(tab(1));
+  expect(looked.mock.calls).toEqual([[{ plane: PLANE, what: "alpha/api/fix-the-queue" }]]);
+  Reflect.deleteProperty(navigator, "userActivation");
+  vi.restoreAllMocks();
 });

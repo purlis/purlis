@@ -54,6 +54,9 @@ use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
 use crate::forgewiring::over_a_fake::{Folders, OverAFake};
 use crate::mergeholds::journey::OverTheFake;
 
+/// A merge carried without the person always gets its ending (#10664).
+mod completion;
+
 /// The Updates the app kept, oldest first.
 type Updates = Arc<Mutex<Vec<Update>>>;
 
@@ -461,23 +464,39 @@ impl Lineage {
 
     /// [`Self::restarts`], from the record of open chats as `left` changes what the quit wrote.
     fn restarts_from(self, left: impl FnOnce(&mut purlis_core::reopen::Record)) -> Self {
+        let over = Arc::clone(&self.over) as Arc<_>;
+        self.restarts_with(over, left, |_| ())
+    }
+
+    /// [`Self::restarts`], the next launch asking the forge through `over`.
+    fn restarts_asking(self, over: Arc<dyn purlis_core::forge::transport::Transport>) -> Self {
+        self.restarts_with(over, |_| (), |_| ())
+    }
+
+    /// [`Self::restarts_from`] and [`Self::restarts_asking`] at once, `before` done to the project
+    /// before its chats are put back.
+    fn restarts_with(
+        self,
+        over: Arc<dyn purlis_core::forge::transport::Transport>,
+        left: impl FnOnce(&mut purlis_core::reopen::Record),
+        before: impl FnOnce(&Held),
+    ) -> Self {
         let mut at_quit = across_restart::quits(&self.held);
         left(&mut at_quit);
         self.held.chats().end_all();
         let host = Pretend::default();
         let planes = a_window(&host, &self.updates, &self.dir.path().join("queued"));
         self.sinks.window_is(&planes);
-        let (id, held, _) = across_restart::reopens(
-            &self.plane,
-            (self.host, self.planes, self.held),
-            &planes,
-            Ok(at_quit),
-            Choice::ReopenAll,
-        );
-        held.merge_holds()
-            .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        let quit = (self.host, self.planes, self.held);
+        bounded("the app that quit, closing its project", move || drop(quit));
+        let id = planes.open(&self.plane.root);
+        let held = planes.held(&id).expect("held");
+        // Before its chats are put back, since the launch reads the forge once they are.
+        held.merge_holds().forge_over_for_a_test(over);
         held.merge_holds()
             .records_in_for_a_test(&self.dir.path().join("config"));
+        before(&held);
+        held.reopen(across_restart::A_SIZE, Ok(at_quit), Choice::ReopenAll);
         Self {
             host,
             held,
@@ -1161,6 +1180,22 @@ fn the_person_is_asked_of_a_chat_they_started_whose_own_head_nobody_vouched_for(
         .expect("a chat of another lineage may vouch");
     assert_eq!(world.asked(), [world.steward], "the ask still waits");
     assert!(!world.is_merged(&request));
+}
+
+/// R-179: three merges of a chat's own heads wait for the person, and a fourth is told so and does
+/// not wait.
+#[test]
+fn a_fourth_merge_held_for_want_of_a_chat_above_is_told_that_three_already_wait() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let says = "Three of this chat's merges already wait for the person.";
+    for nth in 1..=4 {
+        let request = world.requests_its_own(world.steward, &format!("steward/own-{nth}"));
+        let (status, said) = told(world.merges(world.steward, &request));
+        assert_eq!(status, 403, "{said}");
+        assert_eq!(said.contains(says), nth == 4, "merge {nth}: {said}");
+        assert!(!world.is_merged(&request));
+    }
+    assert_eq!(world.asked(), [world.steward; 3]);
 }
 
 /// R-027, by the start the person presses: **Resume** on a chat the person started is no chat the

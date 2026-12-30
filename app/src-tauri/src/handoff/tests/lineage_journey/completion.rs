@@ -1,0 +1,453 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A merge carried without the person always gets its ending** (#10664): at launch, where purlis
+//! was killed before the forge's answer, and on the watch, where the forge queued it. Each journey
+//! is on the harness above, and reads the chat's log, the Inbox and what the chats are told.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
+use purlis_core::forge::{Forge, ForgeError};
+
+use super::*;
+
+/// The fake, asked as [`OverTheFake`] asks it, which keeps what it was asked and can be down.
+struct Listed {
+    over: Arc<OverTheFake>,
+    down: AtomicBool,
+    asked: Mutex<Vec<String>>,
+}
+
+impl Listed {
+    fn of(world: &Lineage, down: bool) -> Arc<Self> {
+        Arc::new(Self {
+            over: Arc::clone(&world.over),
+            down: AtomicBool::new(down),
+            asked: Mutex::default(),
+        })
+    }
+
+    /// Whether the forge was asked about request `number`.
+    fn asked_of(&self, number: u64) -> bool {
+        let named = [format!("pulls/{number}\""), format!("\"{number}\"")];
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .any(|call| named.iter().any(|named| call.contains(named)))
+    }
+}
+
+impl Transport for Listed {
+    fn send(&self, forge: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        self.asked.lock().unwrap().push(format!("{call:?}"));
+        if self.down.load(Ordering::SeqCst) {
+            return Err(NoAnswer::Timeout("the forge is down".to_owned()));
+        }
+        self.over.send(forge, call)
+    }
+
+    fn check_auth(&self, forge: &Forge) -> Result<(), ForgeError> {
+        self.over.check_auth(forge)
+    }
+}
+
+type Told = Arc<Mutex<Vec<(u32, String)>>>;
+
+impl Lineage {
+    /// A line of chat `chat`'s log for the merge of request `number` at `head`, sent `ago` seconds
+    /// ago, and nothing after it: purlis was killed before the forge's answer was read.
+    fn killed_after_sending(&self, chat: u32, (number, head): (u64, &str), ago: i64) {
+        let id = self.lasting(chat);
+        let log = enforcement::log_file(self.held.root(), &id).expect("a log");
+        std::fs::create_dir_all(log.parent().expect("its folder")).expect("its folder");
+        let at = jiff::Timestamp::now()
+            .checked_sub(jiff::SignedDuration::from_secs(ago))
+            .expect("a time")
+            .strftime("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        let line = json!({
+            "at": at, "rule": RULE_MERGE_HOLD, "family": "guards.merge", "chat": id,
+            "host": "github.com/acme/app", "request": number, "head": head,
+        });
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .expect("the log");
+        writeln!(file, "{line}").expect("its line");
+    }
+
+    /// The endings of chat `chat`'s log, waited for until there are `many`.
+    fn endings_once(&self, chat: u32, many: usize) -> Vec<String> {
+        eventually(|| Some(self.endings(chat)).filter(|all| all.len() >= many))
+            .unwrap_or_else(|| self.endings(chat))
+    }
+
+    /// The person's own merge or close of `request` on the forge.
+    fn on_the_forge(&self, method: &str, path: &str, body: &Value) {
+        let url = format!("https://api.github.com/repos/acme/app/pulls/{path}");
+        let (status, said) = self.over.ask(method, &url, Some(body));
+        assert_eq!(status, 200, "{said}");
+    }
+
+    /// Everything each chat is told of its asks and merges from now on.
+    fn chats_are_told(&self) -> Told {
+        let told = Told::default();
+        let keep = Arc::clone(&told);
+        self.held
+            .chats()
+            .tell_network_words_to(Arc::new(move |chat, outcome| {
+                keep.lock().unwrap().push((chat, outcome.line()));
+            }));
+        told
+    }
+
+    /// The watch looks `rounds` times.
+    fn watches(&self, rounds: usize) {
+        for _ in 0..rounds {
+            crate::mergeholds::MergeHolds::watch_round_in_a_test(&self.held);
+        }
+    }
+
+    /// The fake's merge queue merges what waits in it.
+    fn the_queue_merges(&self) {
+        for _ in 0..3 {
+            let minute = std::time::Duration::from_secs(60);
+            self.fake.clock().advance(minute);
+            let _ = self.fake.merge_queue().entries("main");
+        }
+        assert!(self.fake.merge_queue().entries("main").is_empty());
+    }
+}
+
+/// A steward's enqueue of its task's request, carried: the world, the task and the request.
+fn an_enqueue_is_carried() -> (Lineage, u32, Opened) {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(world.endings(world.steward), ["queued"]);
+    (world, task, request)
+}
+
+/// R-151, R-269: purlis was killed between the send and the answer, and the forge had merged it.
+#[test]
+fn a_merge_purlis_was_killed_after_sending_is_completed_as_merged_at_the_next_launch() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let of = (request.number, request.head.as_str());
+    world.killed_after_sending(world.steward, of, 60 * 60);
+    let merge = json!({ "sha": request.head, "merge_method": "merge" });
+    world.on_the_forge("PUT", &format!("{}/merge", request.number), &merge);
+    assert!(world.updates().is_empty());
+
+    let world = world.restarts();
+
+    assert_eq!(world.endings_once(world.steward, 1), ["merged"]);
+    let kept = world.updates();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let steward = world.held.chats().shown_name(world.steward).expect("named");
+    let said = format!("`{steward}` merged request {}", request.number);
+    assert!(kept[0].says.starts_with(&said), "{kept:?}");
+    assert_eq!(kept[0].session, Some(world.steward));
+
+    // Its ending is in the log, so the next launch asks the forge nothing and says nothing.
+    let listed = Listed::of(&world, false);
+    let world = world.restarts_asking(Arc::clone(&listed) as Arc<_>);
+    let after = Listed::of(&world, false);
+    let world = world.restarts_asking(after as Arc<_>);
+    assert!(!listed.asked_of(request.number), "{:?}", listed.asked);
+    assert_eq!(world.endings(world.steward), ["merged"]);
+    assert_eq!(world.updates().len(), 1);
+}
+
+/// R-151: killed between the send and the answer, and the forge had merged nothing.
+#[test]
+fn a_merge_purlis_was_killed_after_sending_that_did_not_merge_ends_as_the_request_stands() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let open = world.opens_a_request(task, "parser.rs");
+    let other = world.dispatches("add the lexer");
+    let closed = world.opens_a_request(other, "lexer.rs");
+    for request in [&open, &closed] {
+        let of = (request.number, request.head.as_str());
+        world.killed_after_sending(world.steward, of, 60);
+    }
+    let close = json!({ "state": "closed" });
+    world.on_the_forge("PATCH", &closed.number.to_string(), &close);
+
+    let world = world.restarts();
+
+    let mut endings = world.endings_once(world.steward, 2);
+    endings.sort();
+    assert_eq!(endings, ["no answer", "refused the request is closed"]);
+    assert_eq!(world.updates().len(), 2);
+    assert!(!world.is_merged(&open));
+}
+
+/// R-032: killed before the forge's answer that it queued the request, which the launch enters in
+/// the watch of the queue, so its last ending still comes.
+#[test]
+fn a_merge_purlis_was_killed_after_queueing_is_watched_again_to_its_last_ending() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let of = (request.number, request.head.as_str());
+    world.killed_after_sending(world.steward, of, 60);
+    let queue = world.fake.merge_queue();
+    queue.enqueue(request.number).expect("queued");
+
+    let world = world.restarts();
+
+    assert_eq!(world.endings_once(world.steward, 1), ["queued"]);
+    let waits =
+        crate::mergeholds::waits_in(&*world.held, "github.com", 443, "acme/app", request.number);
+    assert_eq!(
+        waits,
+        Some(purlis_core::forge::proxy::MergeWaits::Queued),
+        "a retarget of it is refused"
+    );
+    world.the_queue_merges();
+    world.watches(1);
+    assert_eq!(world.endings(world.steward), ["queued", "merged"]);
+    assert_eq!(world.updates().len(), 2);
+}
+
+/// R-269: only a line younger than an Update is kept is read of the forge, and a read that fails
+/// writes nothing and is made again at the next launch.
+#[test]
+fn a_launch_reads_only_the_young_lines_and_tries_a_failed_read_at_the_next() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let day = 24 * 60 * 60;
+    for _ in 0..500 {
+        world.killed_after_sending(world.steward, (4242, &"4".repeat(40)), day + 60);
+    }
+    let of = (request.number, request.head.as_str());
+    world.killed_after_sending(world.steward, of, 60 * 60);
+
+    let down = Listed::of(&world, true);
+    let world = world.restarts_asking(Arc::clone(&down) as Arc<_>);
+    eventually(|| down.asked_of(request.number).then_some(())).expect("it is read");
+    assert_eq!(world.endings(world.steward), Vec::<String>::new());
+    assert!(world.updates().is_empty());
+
+    let up = Listed::of(&world, false);
+    let world = world.restarts_asking(Arc::clone(&up) as Arc<_>);
+    assert_eq!(world.endings_once(world.steward, 1), ["no answer"]);
+    assert!(up.asked_of(request.number));
+    for listed in [&down, &up] {
+        assert!(!listed.asked_of(4242), "an old line is not read");
+    }
+}
+
+/// R-032: the merge queue merges what a chat queued without the person: the log's last ending and a
+/// second Update say so, and the first is left as it is.
+#[test]
+fn a_queued_merge_that_merges_gets_its_last_ending_and_a_second_update() {
+    let (world, _, request) = an_enqueue_is_carried();
+    let first = world.updates();
+    world.the_queue_merges();
+
+    world.watches(2);
+
+    assert_eq!(world.endings(world.steward), ["queued", "merged"]);
+    let kept = world.updates();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0], first[0]);
+    let steward = world.held.chats().shown_name(world.steward).expect("named");
+    assert_eq!(
+        kept[1].says,
+        format!(
+            "Request {} of `acme/app`, queued at `{}` by `{steward}`, merged.",
+            request.number,
+            &request.head[..12]
+        )
+    );
+    assert_eq!(kept[1].key, format!("{}:ended", first[0].key));
+
+    let world = world.restarts();
+    world.watches(1);
+    assert_eq!(world.endings(world.steward), ["queued", "merged"]);
+    assert_eq!(world.updates().len(), 2, "said once");
+}
+
+/// R-032: a request the queue lets go is told to the chat that queued it and the chat that pushed
+/// it, once each. Its vouch stands, and a second pinned enqueue is carried and has its own Update.
+#[test]
+fn a_bounce_is_told_to_both_chats_once_and_the_same_head_is_queued_again() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
+    assert_eq!(status, 200, "{said}");
+    let told = world.chats_are_told();
+    let queue = world.fake.merge_queue();
+    queue.dequeue(request.number).expect("it was queued");
+
+    // One read of it out of the queue may be stale; the second is taken.
+    world.watches(1);
+    assert_eq!(world.endings(world.steward), ["queued"]);
+    world.watches(3);
+
+    assert_eq!(world.endings(world.steward), ["queued", "left the queue"]);
+    let sentence = format!(
+        "Request {} of `acme/app` left the merge queue at `{}` without merging. Its ready vouch \
+         still stands; enqueue it again, pinned.",
+        request.number,
+        &request.head[..12]
+    );
+    let mut said = told.lock().unwrap().clone();
+    said.sort();
+    let mut chats = [world.steward, task];
+    chats.sort_unstable();
+    assert_eq!(said.len(), 2, "{said:?}");
+    for ((chat, line), expected) in said.iter().zip(chats) {
+        assert_eq!(*chat, expected, "{said:?}");
+        assert!(line.contains(&sentence), "{line}");
+    }
+    let steward = world.held.chats().shown_name(world.steward).expect("named");
+    assert_eq!(
+        world.updates()[1].says,
+        format!(
+            "Request {} of `acme/app`, queued at `{}` by `{steward}`, left the merge queue without \
+             merging.",
+            request.number,
+            &request.head[..12]
+        )
+    );
+    assert_eq!(
+        world.vouched_by(&request),
+        [world.lasting_id(world.steward)]
+    );
+
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said.get("errors"), None, "{said}");
+    assert_eq!(
+        world.endings(world.steward),
+        ["queued", "left the queue", "queued"]
+    );
+    assert_eq!(world.updates().len(), 3);
+}
+
+/// R-208: a push takes the request out of the queue and it is merged at that head: the second
+/// Update says so, and the first is left as it is.
+#[test]
+fn a_queued_request_merged_at_another_head_is_said_so() {
+    let (world, _, request) = an_enqueue_is_carried();
+    let first = world.updates();
+    let moved = world
+        .fake
+        .push_from_elsewhere(&request.branch, "more.rs", "more\n");
+    world.fake.merge_queue().lift("main");
+    let merge = json!({ "sha": moved, "merge_method": "merge" });
+    world.on_the_forge("PUT", &format!("{}/merge", request.number), &merge);
+
+    world.watches(2);
+
+    let kept = world.updates();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0], first[0]);
+    assert_eq!(
+        kept[1].says,
+        format!(
+            "Request {} of `acme/app` merged at `{}`, not at the carried `{}`.",
+            request.number,
+            &moved[..12],
+            &request.head[..12]
+        )
+    );
+    assert_eq!(world.endings(world.steward), ["queued", "left the queue"]);
+}
+
+/// R-032: a push takes the request out of the queue and the chat queues the new head before the watch
+/// looks: each of the two merges has its own ending.
+#[test]
+fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
+    let (world, task, request) = an_enqueue_is_carried();
+    let (_, head) = world.pushes(task, "more.rs");
+    let moved = Opened { head, ..request };
+    world
+        .vouches(world.steward, &moved, &moved.head)
+        .expect("the steward may vouch");
+    let (status, said) = world.enqueues(world.steward, &moved, &moved.head);
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said.get("errors"), None, "{said}");
+
+    world.watches(2);
+    assert_eq!(
+        world.endings(world.steward),
+        ["queued", "queued", "left the queue"]
+    );
+    world.the_queue_merges();
+    world.watches(1);
+    assert_eq!(world.endings(world.steward).last().unwrap(), "merged");
+    assert_eq!(world.updates().len(), 4);
+}
+
+/// R-125: a merge ask that waited as purlis stopped is told to its chat as lost, once, as the project
+/// opens again.
+#[test]
+fn a_chat_put_back_is_told_its_merge_ask_was_lost_once() {
+    use purlis_core::askoutcome::{About, Answer};
+    let world = Lineage::new(merges_in(Mode::Off));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    // What waits is recorded from the first launch on, once it has told what the last run left.
+    let world = world.restarts();
+    let holds = world.held.merge_holds();
+    holds.raised_for_a_test(
+        world.steward,
+        purlis_core::mergehold::MergeKey {
+            repo: "acme/app".try_into().expect("a repo"),
+            number: request.number,
+            head: request.head.as_str().try_into().expect("a commit"),
+            base: "main".try_into().expect("a branch"),
+        },
+        crate::mergeholds::tests::facts(),
+        purlis_core::forge::pr::Repo {
+            forge: Forge::default_of(purlis_core::forge::Kind::GitHub),
+            path: "acme/app".to_owned(),
+        },
+    );
+    holds.keep_record();
+
+    let mut world = world;
+    for (launch, times) in [(1, 1), (2, 0)] {
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let keep = Arc::clone(&told);
+        let over = Arc::clone(&world.over) as Arc<_>;
+        world = world.restarts_with(
+            over,
+            |_| (),
+            move |held| {
+                held.chats()
+                    .tell_network_words_to(Arc::new(move |chat, outcome| {
+                        if matches!(outcome.about, About::Merge { .. }) {
+                            keep.lock().unwrap().push((chat, outcome.answer));
+                        }
+                    }));
+            },
+        );
+        let told = told.lock().unwrap().clone();
+        assert_eq!(
+            told,
+            vec![(world.steward, Answer::LostInRestart); times],
+            "launch {launch}"
+        );
+    }
+}

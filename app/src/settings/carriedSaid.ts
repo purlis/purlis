@@ -18,6 +18,8 @@ function endingSaid(ending: CarriedEnding | null): string {
       return ` The forge refused it: \`${ending.reason}\`.`;
     case "no-answer":
       return " The forge gave no answer.";
+    case "left-queue":
+      return " It left the merge queue.";
     default:
       return "";
   }

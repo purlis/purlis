@@ -491,3 +491,7 @@
 {"call":{"id":312,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"presses":[{"id":"01MB1GZEQ4CXGHDTYHMTBXFYGE","chats":[{"chat":7,"id":"20261229-100007-abcd","program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}],"way":"report","whose":{"whose":"person"}}]}}}
 {"reply":{"re":312,"ok":{"home_holds":{"unattended":[],"stops":{"home":"01MB1GZF2RHQZEVMK7Q23G4PTY","answers":[["01MB1GZEQ4CXGHDTYHMTBXFYGE",[[7,"here"]]]],"under_way":[{"chat":7,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z"}]}}}}}
 {"pushed":{"home_moved":{"project":"01J9PRJCT00000000000000000"}}}
+{"call":{"id":313,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":313,"ok":"done"}}
+{"call":{"id":314,"command":"phone_read","question":14,"read":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":314,"ok":"done"}}

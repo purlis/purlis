@@ -112,11 +112,11 @@ pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
         .chats()
         .recorded_chat(started)
         .is_some_and(|chat| chat.from_a_phone);
-    // A task was dispatched, for Usage data (#10710): a handoff moves work, and gives none.
-    if opening.mode == dispatchrecord::Mode::Task {
-        held.tell_usage_data(purlis_core::usagedata::Milestone::FirstTaskDispatched);
-    }
     let id = id.unwrap_or_else(dispatchrecord::mint);
+    // A task was given, for Usage data (#10710): a handoff moves work, and gives none.
+    if opening.mode == dispatchrecord::Mode::Task {
+        held.a_task_was_given(&id);
+    }
     let written = dispatchrecord::open_on(held.root(), id, opening, Some(&on), from_a_phone, now);
     match written {
         // An open Activity tab hears of the dispatch as it starts (#1495). And the brief the

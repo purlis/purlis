@@ -7,9 +7,10 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use jiff::Timestamp;
 use purlis_usage_data::{
-    AgentReason, Blocked, CreateProjectReason, Fact, GetProjectReason, GitReason,
-    LocalProjectReason, Milestone, SignInReason, StartChatReason, UsageData, Version,
+    Agent, AgentReason, Blocked, CreateProjectReason, Fact, Feature, GetProjectReason, GitReason,
+    LocalProjectReason, Milestone, SignInReason, StartChatReason, Thing, UsageData, Used, Version,
 };
 use serde_json::Value;
 
@@ -23,6 +24,17 @@ const APPROVED: &[&str] = &[
     "milestone",
     "step",
     "reason",
+    "claude_code",
+    "codex",
+    "opencode",
+    "other_agent",
+    "chats",
+    "tasks",
+    "browser",
+    "skills",
+    "change_review",
+    "remote_runners",
+    "phone",
     // What every event says.
     "event_id",
     "day",
@@ -39,8 +51,51 @@ const RECORDED: &str = include_str!("../fixtures/bodies.jsonl");
 
 const NOW: &str = "2026-12-27T10:15:00Z";
 
-/// The body each fact makes, on a device of its own.
+/// The body each fact makes, on a device of its own, and then two of a day's summary: one of a day
+/// on which nothing but the person's own act was seen, and one with every range and agent.
 fn bodies() -> Vec<String> {
+    let used: Vec<Fact> = [
+        (Feature::Chats, 1),
+        (Feature::Tasks, 2),
+        (Feature::Browser, 5),
+        (Feature::Skills, 6),
+        (Feature::ChangeReview, 1),
+        (Feature::RemoteRunners, 3),
+        (Feature::Phone, 40),
+    ]
+    .into_iter()
+    .flat_map(|(feature, times)| {
+        (0..times).map(move |n| Fact::Used(Used::Feature(feature, Thing(n))))
+    })
+    .chain(
+        [
+            Agent::ClaudeCode,
+            Agent::Codex,
+            Agent::Opencode,
+            Agent::Other,
+        ]
+        .map(|agent| Fact::Used(Used::Agent(agent))),
+    )
+    .collect();
+    let mut all = facts();
+    all.extend([summary(&[]), summary(&used)]);
+    all
+}
+
+/// The body of the summary of the day of [`NOW`], on which the person acted and `used` was used.
+fn summary(used: &[Fact]) -> String {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(NOW)).unwrap();
+    for fact in [Fact::PersonActed].iter().chain(used) {
+        assert!(device.record(*fact, at(NOW)).unwrap());
+    }
+    let over: Timestamp = at("2026-12-28T00:00:00Z");
+    device.send_due(&*rig.recording, over).unwrap();
+    device.standing(over).unwrap().waiting.unwrap()
+}
+
+fn facts() -> Vec<String> {
     Fact::ALL
         .iter()
         .map(|fact| {
@@ -86,6 +141,8 @@ const fn place(fact: Fact) -> usize {
             Blocked::StartChat(StartChatReason::AgentNotSignedIn) => 23,
             Blocked::StartChat(StartChatReason::Other) => LAST,
         },
+        // Counted, and no event of their own.
+        Fact::PersonActed | Fact::Used(_) => usize::MAX,
     }
 }
 
@@ -158,13 +215,30 @@ fn each_event_holds_the_fields_of_its_own_and_no_others() {
     for body in bodies() {
         let body: Value = serde_json::from_str(&body).unwrap();
         let event = &body["events"][0];
-        let own: Vec<&str> = ["milestone", "step", "reason"]
-            .into_iter()
+        let own: Vec<&str> = APPROVED[1..APPROVED.len() - 9]
+            .iter()
+            .copied()
             .filter(|field| event.get(*field).is_some())
             .collect();
         match event["event"].as_str().unwrap() {
             "milestone" => assert_eq!(own, ["milestone"]),
             "setup_blocked" => assert_eq!(own, ["step", "reason"]),
+            "daily_summary" => assert_eq!(
+                own,
+                [
+                    "claude_code",
+                    "codex",
+                    "opencode",
+                    "other_agent",
+                    "chats",
+                    "tasks",
+                    "browser",
+                    "skills",
+                    "change_review",
+                    "remote_runners",
+                    "phone"
+                ]
+            ),
             other => panic!("{other} is not an event ADR 0083 lets leave"),
         }
     }

@@ -359,6 +359,9 @@ pub struct MergeShown {
     /// **The chat whose push put the head where it is** (#10656), by purlis's own record, as a
     /// sentence names it.
     pub owner: Option<String>,
+    /// The file of purlis's record of what the chats pushed, where it can't be read (#10664): who
+    /// pushed the head is not known then.
+    pub pushes_unread: Option<String>,
     /// **What the chats said of the head** (#10656). None until purlis's record of it was read.
     pub vouch: Option<VouchShown>,
 }
@@ -495,6 +498,7 @@ impl MergeShown {
             unaccepted: false,
             reason: None,
             owner: None,
+            pushes_unread: None,
             vouch: None,
         }
     }
@@ -508,6 +512,11 @@ impl MergeShown {
             unaccepted: waits.unaccepted,
             reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
+            pushes_unread: waits
+                .recorded
+                .pushes_unread
+                .as_ref()
+                .map(|path| path.display().to_string()),
             vouch: waits
                 .recorded
                 .vouch

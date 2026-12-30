@@ -285,3 +285,47 @@ fn a_wait_of_a_fraction_of_a_second_names_it_to_the_tenth() {
     let wait = waiting_on(&Step::Keyring("kc".into()), &["ls".to_owned()], codex);
     assert!(wait.ends_with("for up to 8.5 seconds"), "{wait}");
 }
+
+#[test]
+fn the_asker_answers_an_app_that_asks_whether_it_still_waits() {
+    // #11003: the app takes the person's Allow once only on this answer. The ask says the asker
+    // gives it, so an app asks no older one, and nothing is printed for it.
+    let project = keyring_project();
+    let ctx = Ctx::new(project.path(), Env::of(&[]));
+    let req = Request {
+        vault: "kc".into(),
+        env: vec!["X=TOKEN".into()],
+        ..Request::default()
+    };
+    let (ours, mut theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let app = std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(theirs.try_clone().unwrap());
+        let (mut ask, mut answer) = (String::new(), String::new());
+        reader.read_line(&mut ask).unwrap();
+        theirs.write_all(b"\"still_there\"\n").unwrap();
+        reader.read_line(&mut answer).unwrap();
+        let _ = send(&mut theirs, &Frame::Exit(0));
+        (ask, answer)
+    });
+    let mut rec = Rec::default();
+    let code = converse_within(
+        &ctx,
+        &req,
+        &["gh".to_owned()],
+        7,
+        None,
+        ours,
+        &mut rec,
+        // Longer than a loaded machine takes to answer.
+        Patience {
+            slow_after: Duration::from_secs(30),
+            deadline: Duration::from_secs(60),
+        },
+    );
+    let (ask, answer) = app.join().unwrap();
+    let ask: serde_json::Value = serde_json::from_str(&ask).unwrap();
+    assert_eq!(ask["secret_exec"]["acks"], true, "{ask}");
+    assert_eq!(answer, "\"still_there\"\n");
+    assert_eq!(code, Some(0));
+    assert!(rec.said.is_empty(), "{:?}", rec.said);
+}
