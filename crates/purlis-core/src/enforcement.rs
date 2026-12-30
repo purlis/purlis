@@ -2561,6 +2561,25 @@ pub fn lineage_in_force(root: &Path) -> bool {
     }
 }
 
+/// **Whether a chat may merge a request from any step below it, for the project at `root`**
+/// (`[merge_lineage] reach = "any"`, [`MERGE_LINEAGE_TABLE`], #10666): an allowance, `false` for
+/// anything not shown plainly.
+///
+/// - **In the app**: [`in_force`]'s, so from the committed file at the plane root's `HEAD`, never
+///   the working tree's, the local file's or a branch folder's, and only where this person accepted
+///   it: one a commit adds waits for the press ([`press`]), one it drops is gone at once.
+/// - **Anywhere else**: `false`, whatever the app's answer carried. Only the app's route asks.
+///
+/// **It is the project's, for every chat of it**: no chat's start or chain floors it, and it lifts
+/// neither from `guards.merge`. So a caller asks this, and never a chat's joined policy
+/// ([`Resolved::for_chat`]), which always reads it as off.
+///
+/// **Asked on each merge or give, never kept past it.** One that reads the policy for more than
+/// this asks within one [`resolved_once`], so the key costs it no resolution of its own.
+pub fn merge_lineage_in_force(root: &Path) -> bool {
+    in_the_app() && resolved_in_the_app(root).merge_lineage()
+}
+
 /// **The protected branches in force for the project at `root`** (`[risk] protected_branches`,
 /// names or patterns with `*`), read as `[policy]` is:
 ///
