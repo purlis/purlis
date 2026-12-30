@@ -327,8 +327,14 @@ fn allowed_once_over_a_connection(
         for line in std::io::BufReader::new(asker.try_clone().unwrap()).lines() {
             let line = line.unwrap();
             let goes_on = hears(&line, &mut asker);
+            // The last frame ends it, as it does for the command: the app reads its input until
+            // it hangs up.
+            let ended = matches!(
+                serde_json::from_str(&line),
+                Ok(Frame::Exit(_) | Frame::Refused { .. })
+            );
             heard.push(line);
-            if !goes_on {
+            if ended || !goes_on {
                 break;
             }
         }
