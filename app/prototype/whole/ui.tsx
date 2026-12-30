@@ -86,6 +86,14 @@ export function Handle({ label, dir, at, onMove, onReset, now }: {
 /** The hand's own number: true, up to three figures' worth. */
 export const upTo99 = (n: number) => (n > 99 ? "99+" : String(n));
 export const nine = (n: number) => (n > 9 ? "9+" : String(n));
+/** One of a few that fill the line: equal parts, over the full width of what holds them. */
+export function Parts<T extends string>({ label, parts, now, choose, className = "" }: { label: string; parts: readonly (readonly [T, string])[]; now: T; choose: (to: T) => void; className?: string }) {
+  return (
+    <div className={`w-parts ${className}`} role="group" aria-label={label}>
+      {parts.map(([id, says]) => <button key={id} type="button" className="w-seg" aria-pressed={now === id} onClick={() => choose(id)}><span>{says}</span></button>)}
+    </div>
+  );
+}
 export const Pick = ({ on, says, act }: { on: boolean; says: string; act: () => void }) => (
   <button type="button" className="w-pick" aria-pressed={on} onClick={act}>{says}</button>
 );

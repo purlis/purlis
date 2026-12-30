@@ -8,7 +8,7 @@ import { Button } from "../../src/ui/button/Button";
 import { Mark } from "../calm/parts";
 import { noticesIn, updatesIn } from "../whole/data";
 import { openChat, set, wsOf, type Scope } from "../whole/store";
-import { More, Pick, useAll, useLook, type Group } from "../whole/ui";
+import { More, Parts, useAll, useLook, type Group } from "../whole/ui";
 import { AskList } from "./AskList";
 import { keyTo } from "./place";
 import { belongs, inScope, put, q, urgent, useQ } from "./queue";
@@ -27,8 +27,8 @@ export function Asks({ groups = [] }: { groups?: Group[] }) {
         <Came />
         <More label="More for Asks" groups={[{ rows: [{ id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) }] }, ...groups]} />
       </header>
-      <div className="w-line w-scopes" role="group" aria-label="Whose asks">
-        {SCOPES.map(([scope, says]) => <Pick key={scope} on={all.scope === scope} says={says} act={() => put({ scope })} />)}
+      <div className="w-line w-scopes">
+        <Parts label="Whose asks" parts={SCOPES} now={all.scope} choose={(scope) => put({ scope })} />
         <More className="w-scope-menu" label={`Whose asks: ${SCOPES.find(([scope]) => scope === all.scope)![1]}`} icon={<><span>{SCOPES.find(([scope]) => scope === all.scope)![1]}</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: SCOPES.map(([scope, says]) => ({ id: scope, says, act: () => put({ scope }) })) }]} />
       </div>
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}

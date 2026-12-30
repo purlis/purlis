@@ -136,6 +136,8 @@ function Fact({ chat, on }: { chat: Chat; on: boolean }) {
     </span>
   );
 }
+/** One easing for the window, and how long a shape goes. */
+export const EASE = "cubic-bezier(0.2, 0, 0, 1)", MOVES = 160;
 export function Joined({ actions }: { actions?: ReactNode }) {
   const s = useAll();
   const { choices } = useLook();
@@ -159,6 +161,21 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   const holds = (more: number) => Math.max(1, 1 + Math.floor((free - more - first) / 154));
   const fits = holds(0) >= all.length ? all.length : holds(100);
   useJoin();
+  // The open shape goes from the tab it was on to this one. Only what is painted moves: the tab is open from the press on.
+  const stood = useRef<{ id?: string; box?: DOMRect }>({});
+  useLayoutEffect(() => {
+    const on = box.current?.querySelector<HTMLElement>(".w-tab[data-on]");
+    const to = on?.getBoundingClientRect(), { id, box: from } = stood.current;
+    stood.current = { id: front?.id, box: to };
+    if (!on || !to || !from || id === undefined || id === front?.id || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const left = from.left - to.left, right = to.right - from.right, how = { duration: MOVES, easing: EASE };
+    on.dataset.glides = "";
+    const shape = on.animate([{ inset: `0px ${right}px 0px ${left}px` }, { inset: "0px" }], { ...how, pseudoElement: "::before" });
+    on.animate([{ transform: `translateX(${left}px)` }, { transform: "none" }], { ...how, pseudoElement: "::after" });
+    on.querySelector('[role="tab"]')?.animate([{ transform: `translateX(${-right}px)` }, { transform: "none" }], { ...how, pseudoElement: "::before" });
+    const done = () => { delete on.dataset.glides; };
+    shape.onfinish = done; shape.oncancel = done;
+  }, [front?.id]);
   // The one in front and those with a hand stay out while they fit, then those that were out: a choice moves none.
   const at = all.findIndex((one) => one.id === front?.id);
   const hand = (one: Tab) => panesOf(one.tree).some((id) => s.chats[id].state === "needs");

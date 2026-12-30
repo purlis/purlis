@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. The project you are in, as the rail's first icon: its letters on a square
-// filled with its colour. Rested on it opens every project over the list; pressed it stays open. Nothing moves for it.
+// filled with its colour. A press opens the others under it, in the rail, as one group: six at most, those that wait first,
+// then "+3" with every name and a field. A pointer that rests on it opens nothing.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Check, Plus, Search } from "lucide-react";
@@ -7,10 +8,11 @@ import type { Theme } from "../../src/theme/theme";
 import { TextField } from "../../src/ui/field/Field";
 import { Shape } from "../calm/Shape";
 import { tinted } from "../calm/themes";
-import { projectsOf, say, set, toTerminal, type S } from "./store";
+import { projectsOf, set, toTerminal, type S } from "./store";
+import { wayTo } from "./first";
 import { useAll, useLook } from "./ui";
 
-const OPENS = 150, CLOSES = 300, MANY = 12;
+const MANY = 12, SHOWN = 6;
 /** The theme draws two of its hues almost grey, to keep them apart from a state's: a whole square of one is given back some colour. */
 const OWN: [string, number?][] = [["blue"], ["green"], ["orange", 62], ["purple"], ["pink", 345], ["teal"], ["yellow"]];
 const initials = (name: string) => (name.includes("-") ? name.split("-").filter((one) => one !== "the").slice(0, 2).map((one) => one[0]).join("") : name[0]).toUpperCase();
@@ -36,30 +38,34 @@ export function ProjectIcon() {
   const { theme } = useLook();
   const names = projectsOf(s);
   const fills = useMemo(() => names.map((_, at) => fillOf(theme, at)), [theme, names.length]);
-  const [open, setOpen] = useState<false | "rested" | "pressed">(false);
+  const [group, setGroup] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [says, setSays] = useState<{ name: string; x: number; y: number } | null>(null);
   const [asked, setAsked] = useState("");
   const [at, setAt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const icon = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const timer = useRef(0);
-  const soon = (to: boolean, ms: number) => {
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setOpen((was) => (to ? was || "rested" : was === "rested" ? false : was)), ms);
-  };
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const rail = useRef<HTMLDivElement>(null);
   const inside = () => panel.current?.contains(document.activeElement) === true;
-  const close = (back = false) => { clearTimeout(timer.current); if (back && inside()) icon.current?.focus(); setOpen(false); setAsked(""); };
+  const close = (back = false) => { if (back && (inside() || rail.current?.contains(document.activeElement))) icon.current?.focus(); setOpen(false); setGroup(false); setSays(null); setAsked(""); };
   useLayoutEffect(() => {
-    if (!open) return undefined;
-    const box = icon.current!.getBoundingClientRect();
-    setAt({ x: box.right + 8, y: box.top });
+    if (!group) return undefined;
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); } };
-    const press = (event: PointerEvent) => { const on = event.target as Node; if (!panel.current?.contains(on) && !icon.current?.contains(on)) close(); };
+    const press = (event: PointerEvent) => { const on = event.target as Node; if (!panel.current?.contains(on) && !rail.current?.contains(on)) close(); };
     addEventListener("keydown", key, true); addEventListener("pointerdown", press, true);
     return () => { removeEventListener("keydown", key, true); removeEventListener("pointerdown", press, true); };
-  }, [open]);
+  }, [group]);
+  // What stands below goes down with it: the group grows, 180 ms, and gives its height back the same way.
+  const tall = useRef(0);
+  useLayoutEffect(() => {
+    const on = rail.current, from = tall.current;
+    if (!on) return;
+    tall.current = on.offsetHeight;
+    if (from === 0 || from === tall.current || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    on.animate([{ blockSize: `${from}px`, flexShrink: 0 }, { blockSize: `${tall.current}px`, flexShrink: 0 }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+  }, [group]);
   // Pressed, it has the keyboard: the field where there is one, else the project you are in.
-  useEffect(() => { if (open === "pressed") panel.current?.querySelector<HTMLElement>('input, [aria-selected="true"], [role="option"]')?.focus(); }, [open]);
+  useEffect(() => { if (open) panel.current?.querySelector<HTMLElement>('input, [aria-selected="true"], [role="option"]')?.focus(); }, [open]);
   if (names.length === 0) return null;
   const away = names.map((name, one) => [name, one === s.project ? 0 : waitsIn(s, one)] as const).filter(([, n]) => n > 0);
   const total = away.reduce((sum, [, n]) => sum + n, 0);
@@ -78,15 +84,42 @@ export function ProjectIcon() {
     event.preventDefault();
     to.focus();
   };
+  const others = names.map((_, one) => one).filter((one) => one !== s.project).sort((one, two) => Number(waitsIn(s, two) > 0) - Number(waitsIn(s, one) > 0) || one - two);
+  const here = others.slice(0, SHOWN - 1), rest = others.length - here.length;
+  const tell = (name: string) => ({
+    onPointerEnter: (event: React.PointerEvent<HTMLElement>) => { const box = event.currentTarget.getBoundingClientRect(); setSays({ name, x: box.right + 8, y: box.top + box.height / 2 }); }, onPointerLeave: () => setSays(null),
+    onFocus: (event: React.FocusEvent<HTMLElement>) => { if (!event.currentTarget.matches(":focus-visible")) return; const box = event.currentTarget.getBoundingClientRect(); setSays({ name, x: box.right + 8, y: box.top + box.height / 2 }); }, onBlur: () => setSays(null),
+  });
+  const walk = (event: React.KeyboardEvent) => {
+    const to = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (to === undefined || !group) return;
+    event.preventDefault();
+    const all = [...rail.current!.querySelectorAll<HTMLElement>("button")];
+    all[(all.indexOf(document.activeElement as HTMLElement) + to + all.length) % all.length].focus();
+  };
+  const hand = (n: number) => n > 0 && <b><Shape state="needs" alone />{n > 9 ? "9+" : n}</b>;
+  const waits = (name: string, n: number) => (n > 0 ? `${name}, ${n} ${n === 1 ? "ask waits" : "asks wait"}` : name);
+  const mine = waitsIn(s, s.project);
   return (
-    <span className="w-project-icon" onPointerEnter={(event) => event.pointerType !== "touch" && soon(true, OPENS)} onPointerLeave={() => soon(false, CLOSES)}>
-      <button ref={icon} type="button" className="w-project-now" aria-label={label} aria-haspopup="dialog" aria-expanded={open !== false} onClick={() => { clearTimeout(timer.current); setOpen("pressed"); }}>
-        <span className="w-own" aria-hidden="true" data-hand={total > 0 || undefined} data-initials={initials(names[s.project])} style={fills[s.project]} />
-        {total > 0 && <b><Shape state="needs" alone />{total > 9 ? "9+" : total}</b>}
-      </button>
+    <div className="w-project-icon">
+      <div ref={rail} className="w-project-group" data-open={group || undefined} role="group" aria-label="Projects" onKeyDown={walk}>
+        <button ref={icon} type="button" className="w-project-now" aria-label={group ? waits(names[s.project], mine) : label} aria-expanded={group} aria-current="true" {...tell(names[s.project])} onClick={() => { if (group) return close(); setSays(null); setGroup(true); }}>
+          <span className="w-own" aria-hidden="true" data-hand={(group ? mine : total) > 0 || undefined} data-initials={initials(names[s.project])} style={fills[s.project]} />
+          {hand(group ? mine : total)}
+        </button>
+        {group && here.map((one) => (
+          <button key={names[one]} type="button" className="w-project-now" aria-label={waits(names[one], waitsIn(s, one))} {...tell(names[one])} onClick={() => go(one)}>
+            <span className="w-own" aria-hidden="true" data-hand={waitsIn(s, one) > 0 || undefined} data-initials={initials(names[one])} style={fills[one]} />
+            {hand(waitsIn(s, one))}
+          </button>
+        ))}
+        {group && rest > 0 && <button type="button" className="w-project-now w-project-more" aria-label={rest === 1 ? "1 more project" : `${rest} more projects`} aria-haspopup="dialog" aria-expanded={open} {...tell("Every project")} onClick={() => { const box = rail.current!.getBoundingClientRect(); setAt({ x: box.right + 8, y: box.top }); setSays(null); setOpen(!open); }}>+{rest}</button>}
+        {group && <button type="button" className="w-project-now w-project-more" aria-label="Open a project" {...tell("Open a project")} onClick={() => { close(true); wayTo("welcome"); }}><Plus aria-hidden="true" /></button>}
+      </div>
+      {says && !open && createPortal(<span className="w-project-says" aria-hidden="true" style={{ left: says.x, top: says.y }}>{says.name}</span>, document.querySelector(".w-window") ?? document.body)}
       {open && createPortal(
         <div ref={panel} className="w-project-panel" role="dialog" aria-label="Projects" style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${at.y + 16}px)` }} onKeyDown={keys}
-          onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node) && event.relatedTarget !== icon.current) close(); }}>
+          onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node) && !rail.current?.contains(event.relatedTarget as Node)) close(); }}>
           {names.length > MANY && <TextField aria-label="Find a project" placeholder="Find a project" size="sm" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} />}
           <div role="listbox" aria-label="Projects">
             {shown.map(([name, one]) => {
@@ -100,8 +133,8 @@ export function ProjectIcon() {
             })}
           </div>
           {shown.length === 0 && <p>No project is called that.</p>}
-          <button type="button" className="w-project-add" onClick={() => { close(true); say("Opening a project is not drawn here"); }}><Plus aria-hidden="true" /><span>Open a project</span></button>
+          <button type="button" className="w-project-add" onClick={() => { close(true); wayTo("welcome"); }}><Plus aria-hidden="true" /><span>Open a project</span></button>
         </div>, document.querySelector(".w-window") ?? document.body)}
-    </span>
+    </div>
   );
 }

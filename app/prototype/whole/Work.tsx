@@ -47,6 +47,14 @@ export function Work() {
   const single = tab?.tree.kind === "chat";
   const inHead = choices.buttons === "head";
   const { way, head } = useTabs(tab);
+  // Another tab, workspace or project comes in over what stood there; it is all there from the first frame, and has the keyboard.
+  const place = `${s.project}/${wsOf(s)}/${tab?.id ?? ""}`, came = useRef(place);
+  useLayoutEffect(() => {
+    if (came.current === place) return;
+    came.current = place;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const one of box.current!.children) one.animate([{ opacity: 0.25 }, { opacity: 1 }], { duration: 120, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+  }, [place]);
   const inBar = !inHead && (choices.buttons === "bar" || (choices.says === "tab" && single));
   return (
     <main className="w-work" aria-label="Editor">

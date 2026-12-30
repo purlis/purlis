@@ -78,6 +78,7 @@ if (asked.has("settings")) openSettings(asked.get("settings")!);
 
 function lay(look: Drawn) {
   delete document.documentElement.dataset.contrast;
+  document.documentElement.dataset.look = look;
   reduceMotionInPurlis(switches.motion === "reduced");
   drawIn(themeOf(look));
   setCalm(true, look);

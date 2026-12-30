@@ -14,7 +14,7 @@ import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
 import { pickOf, useAway } from "./pick";
 import { Details, useNames } from "./quiet";
-import { End, Parts, LowEdge } from "./ends";
+import { End, Parts } from "./ends";
 import { ProjectIcon } from "./projects";
 import { useStops, useWindowKeys } from "../one/keys";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
@@ -257,7 +257,6 @@ function Workspaces() {
 function ViewIcons({ side, tall }: { side: Side; tall: boolean }) {
   return (
     <>
-      <LowEdge side={side} tall={tall} />
       {side === "left" && <ProjectIcon />}
       <End side={side} part="up" tall={tall} />
       <span className="w-space" />

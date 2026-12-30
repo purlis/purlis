@@ -97,13 +97,6 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
   );
 }
 
-/** The line over the lower part, as it runs on through the rail. */
-export function LowEdge({ side, tall }: { side: Side; tall: boolean }) {
-  const s = useAll();
-  if (s.covered || s.shut[side] || s[side].low === null) return null;
-  return <i className="w-low-edge" aria-hidden="true" data-open={lowOpen(s, side, tall) || undefined} style={{ "--low": lowShare(s, side) } as CSSProperties} />;
-}
-
 /** The other way: the lower part switches in its own title line, and the rail has the upper's only. */
 export function LowTitle({ side, open }: { side: Side; open: boolean }) {
   const s = useAll();

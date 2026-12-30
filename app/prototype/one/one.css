@@ -453,7 +453,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* ---- The rail: the project you are in, the upper views, an empty stretch, the lower views (112, 115) ---------------- */
 /* The line passes behind an icon, never through it. */
 .w-bar > .w-end .w-view-icon { background-color: var(--desk, var(--window-background)); border-radius: var(--radius-control); }
-.w-project-icon { position: relative; flex: none; margin-block-end: var(--d4); }
+.w-project-icon { position: relative; flex: 0 1 auto; min-block-size: 40px; display: flex; flex-direction: column; margin-block-end: 0; }
 .w-window .w-project-now { position: relative; display: grid; place-items: center; inline-size: 36px; block-size: 36px; border-radius: var(--radius-control); }
 .w-own { flex: none; display: grid; place-items: center; inline-size: 32px; block-size: 32px; border-radius: min(var(--r8), var(--radius-control)); background: var(--own); color: var(--own-letters); font-size: var(--t13); font-weight: var(--w6); }
 .w-own::before { content: attr(data-initials); }
@@ -505,3 +505,42 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-panes[data-single] .n-term-box:not(:has(> .pg)) { margin-block-start: var(--d8); }
 .n-term-box:has(> .w-at-prompt) .xterm { overflow: clip; }
 .n-term-box:has(> .w-at-prompt) .xterm-screen { translate: 0 var(--lift, 0px); }
+/* ---- The maintainer's nine (126) ------------------------------------------------------------------------------------------------- */
+/* 3. What stands in the strip beside the tabs: 28 high, its middle on the middle of the tab. */
+.w-window[data-tabs="head"] .w-strip { gap: var(--d8); }
+.w-window[data-tabs="head"] .w-strip > :not([role="tablist"]) { margin-block-end: calc((var(--tab) - 28px) / 2); }
+.w-window[data-tabs="head"] .w-strip :is(.w-rest-tabs, .w-tab-acts, .w-pane-buttons, .w-one-act) { align-items: center; block-size: 28px; }
+.w-window[data-tabs="head"] .w-strip > .w-space { flex: 1 1 0; margin-inline-end: calc(-1 * var(--d8)); }
+.w-window[data-tabs="head"] .w-strip .w-rest-tabs > [data-scope="button"]:not([data-hovered], [data-pressed], [aria-expanded="true"]), .w-window[data-tabs="head"] .w-strip > [data-scope="button"]:not([data-hovered], [data-pressed]) { background: none !important; box-shadow: none !important; }
+.w-window[data-tabs="head"] .w-strip .w-rest-tabs > [data-scope="button"] { block-size: 28px !important; min-block-size: 0 !important; }
+/* 2. While the shape goes it lies under every name. */
+.w-window[data-tabs] .w-tab[data-on][data-glides] { z-index: 0 !important; }
+/* 4. Equal parts over the whole line. */
+.w-parts { flex: 1 1 0; min-inline-size: 0; display: flex; box-sizing: border-box; padding: 2px; border-radius: var(--radius-control); background: var(--step-1); }
+.w-window .w-seg { display: grid; place-items: center; flex: 1 1 0; min-inline-size: 0; block-size: 24px; padding-inline: var(--d4) !important; border-radius: calc(var(--radius-control) - 2px); color: var(--text-secondary); font-size: var(--t12); text-align: center; }
+.w-seg > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-window .w-seg:hover { color: var(--text-primary); }
+.w-window .w-seg:active { background: var(--step-3) !important; }
+.w-window .w-seg[aria-pressed="true"] { background: var(--front) !important; box-shadow: inset 0 0 0 var(--pick-wide) var(--pick-line); color: var(--text-primary); }
+.w-seg:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+@container (width < 220px) { .w-scopes > .w-parts { display: none; } }
+/* 6. Two lines have 6 px and more above and below them. A second line comes with the choice, never under a passing pointer. */
+.w-window[data-new] { --pitch-two: 54px; --plate-two: 48px; }
+.w-window[data-new] [data-deep]:is([data-hovered], [data-focus-visible]):not([aria-current="true"]) .calm-under { display: none; }
+.w-window[data-new] [data-scope="tree"][data-part="root"][data-deep][aria-current="true"]:not([data-variant="card"], [data-size="touch"]) { --row: var(--pitch-two); --high: var(--plate-two); }
+.w-window[data-new] [data-part="root"] .calm-line-2 { -webkit-text-stroke: 0; }
+/* 7. The tree's lines: a grey of their own, quieter than every name. */
+[data-calm] { --calm-line: color-mix(in srgb, var(--text-muted) 34%, var(--window-background)); }
+[data-calm][data-look$="high-contrast"] { --calm-line: var(--tree-guide); }
+/* 5. The projects, in place in the rail. */
+.w-project-group { position: relative; flex: 0 1 auto; min-block-size: 40px; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; inline-size: 44px; margin-block: -4px 0; padding-block: 4px; border-radius: calc(var(--radius-control) + 4px); overflow: hidden; }
+.w-project-group[data-open] { background: var(--step-2); overflow: hidden auto; scrollbar-width: none; margin-block-end: var(--d4); }
+.w-project-group > .w-project-now { flex: none; }
+.w-project-group > .w-project-now + .w-project-now { margin-block-start: var(--d4); }
+.w-project-group .w-project-more { font-size: var(--t12); font-weight: var(--w6); color: var(--text-secondary); }
+.w-project-group .w-project-more:hover { background: var(--step-2) !important; color: var(--text-primary); }
+.w-project-group .w-project-more > svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
+.w-window .w-project-group > .w-project-now:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.w-project-group > .w-project-now > b { inset: auto 0 0 auto; }
+.w-project-says { position: fixed; z-index: 41; padding: var(--d4) var(--d8); border-radius: min(var(--r6), var(--radius-md)); background: var(--surface-overlay); box-shadow: 0 0 0 1px var(--edge, var(--border-subtle)), var(--shadow-overlay, 0 0 transparent); color: var(--text-primary); font-size: var(--t12); line-height: var(--l16); translate: 0 -50%; pointer-events: none; white-space: nowrap; }
+@media (forced-colors: active) { .w-project-group[data-open], .w-seg[aria-pressed="true"] { outline: 1px solid CanvasText; } }

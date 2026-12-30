@@ -18,7 +18,7 @@ import { answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openCha
 import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
-import { Icon, More, Pick, useAll, useLook, useSlot, type Group } from "./ui";
+import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
 import { changedIn, openPage } from "./pages";
 import { Nothing } from "./rests";
 
@@ -114,8 +114,8 @@ function Asks({ groups }: Props) {
           ...groups,
         ]}
       />
-      <div className="w-line w-scopes" role="group" aria-label="Whose asks">
-        {SCOPES.map(([scope, says]) => <Pick key={scope} on={s.scope === scope} says={says} act={() => set({ scope, openAsk: null })} />)}
+      <div className="w-line w-scopes">
+        <Parts label="Whose asks" parts={SCOPES} now={s.scope} choose={(scope) => set({ scope, openAsk: null })} />
       </div>
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
       <div className="w-scroll w-cards">
