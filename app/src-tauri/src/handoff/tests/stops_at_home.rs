@@ -7,6 +7,7 @@
 //! On the pretend session host, with a home that says what the test has it say.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use purlis_core::decider::{HomeHolds, StopUnderWay, StopsHere, Telling};
@@ -88,6 +89,28 @@ fn a_home_that(held: &Held, host: &Pretend, takes: Option<Taken>) -> Arc<AtHome>
     home
 }
 
+/// `held`'s home is there and answers nothing until it is let to, as `answers` then does.
+fn a_home_not_heard_from(
+    held: &Held,
+    host: &Pretend,
+    answers: impl Fn(&Telling) -> Result<HomeHolds, String> + Send + Sync + 'static,
+) -> Arc<AtomicBool> {
+    host.names_its_programs();
+    let may = Arc::new(AtomicBool::new(false));
+    held.hooks().home().tell_through(Arc::new({
+        let may = Arc::clone(&may);
+        move |telling, _| {
+            let by = Instant::now() + Duration::from_secs(20);
+            while !may.load(Ordering::SeqCst) && Instant::now() < by {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            answers(&telling)
+        }
+    }));
+    assert!(held.hooks().home().is_not_heard_from());
+    may
+}
+
 fn ends(held: &Held, task: u32, way: Way) {
     let held = kept(held);
     bounded("the person's end of a task", move || {
@@ -155,6 +178,9 @@ fn a_home_that_carries_out_no_stop_is_told_of_none() {
         assert_eq!(telling.presses, vec![]);
         Ok(HomeHolds::default())
     }));
+    until("the window hears from the home", || {
+        !held.hooks().home().is_not_heard_from()
+    });
 
     ends(&held, task, Way::Report);
 
@@ -249,4 +275,113 @@ fn a_chat_below_one_the_home_is_stopping_starts_none_though_that_one_is_not_open
     until("it is over", || {
         !crate::stopping::refuses_a_start(&held, task)
     });
+}
+
+#[test]
+fn a_stop_pressed_before_the_home_is_first_heard_is_the_home_s_and_drawn_at_once() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let home = Arc::new(AtHome::default());
+    *home.takes.lock().unwrap() = Some(Taken::Here);
+    // The home is stopping it already, by a press of the window before this one.
+    home.under_way.lock().unwrap().push(StopUnderWay {
+        chat: task,
+        program: format!("run-{task}"),
+        limit: None,
+    });
+    let may = a_home_not_heard_from(&held, &host, {
+        let home = Arc::clone(&home);
+        move |telling| home.answers(telling)
+    });
+
+    ends(&held, task, Way::Report);
+
+    assert_eq!(held.stopping().now(), vec![task], "it is drawn at once");
+    may.store(true, Ordering::SeqCst);
+    until("the home is told", || home.presses().len() == 1);
+    // The home has typed its line. This window types none, and ends nothing.
+    assert!(host.typed(task).is_empty());
+    assert!(host.programs_ended().is_empty());
+    assert!(is_open(&held, task));
+    home.has_ended_them(&held);
+    until("the task is closed here", || !is_open(&held, task));
+    assert!(host.typed(task).is_empty());
+}
+
+#[test]
+fn a_stop_pressed_before_an_older_home_is_first_heard_comes_back_to_this_window() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let may = a_home_not_heard_from(&held, &host, |_| Ok(HomeHolds::default()));
+
+    ends(&held, task, Way::Report);
+
+    assert!(host.typed(task).is_empty());
+    may.store(true, Ordering::SeqCst);
+    let line = crate::stopping::sent_as(true).into_bytes();
+    until("the task is asked for its report", || {
+        host.typed(task) == vec![line.clone()]
+    });
+    assert!(held.stopping().is_stopping(task));
+}
+
+#[test]
+fn a_stop_begun_here_gives_way_to_the_home_that_says_it_is_stopping_the_chat() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    host.names_its_programs();
+    let home = Arc::new(AtHome::default());
+    let says_so = Arc::new(AtomicBool::new(false));
+    held.hooks().home().tell_through(Arc::new({
+        let (home, says_so) = (Arc::clone(&home), Arc::clone(&says_so));
+        move |telling, _| {
+            let holds = home.answers(&telling)?;
+            let stops = holds.stops.filter(|_| says_so.load(Ordering::SeqCst));
+            Ok(HomeHolds { stops, ..holds })
+        }
+    }));
+    until("the window hears from the home", || {
+        !held.hooks().home().is_not_heard_from()
+    });
+    ends(&held, task, Way::Report);
+    let line = crate::stopping::sent_as(true).into_bytes();
+    assert_eq!(host.typed(task), vec![line.clone()]);
+    assert!(!crate::stopping::is_at_home_in_a_test(&held, task));
+
+    home.under_way.lock().unwrap().push(StopUnderWay {
+        chat: task,
+        program: format!("run-{task}"),
+        limit: None,
+    });
+    says_so.store(true, Ordering::SeqCst);
+    held.hooks().home().changed();
+
+    until("its stop is the home's", || {
+        crate::stopping::is_at_home_in_a_test(&held, task)
+    });
+    // The clock of the stop that began here ends nothing.
+    crate::stopping::clock_ran_out_in_a_test(&kept(&held), task, false);
+    assert!(is_open(&held, task));
+    assert!(host.programs_ended().is_empty());
+    assert_eq!(host.typed(task), vec![line]);
+    home.has_ended_them(&held);
+    until("the task is closed here", || !is_open(&held, task));
+}
+
+#[test]
+fn an_end_now_of_a_stop_the_home_took_ends_that_run_where_the_home_does_not() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let home = a_home_that(&held, &host, Some(Taken::Here));
+    ends(&held, task, Way::Report);
+    until("the home is told", || home.presses().len() == 1);
+
+    ends(&held, task, Way::Now);
+
+    until("the run is ended by its id", || {
+        host.programs_ended() == [format!("run-{task}")]
+    });
+    let ways: Vec<Way> = home.presses().iter().map(|press| press.way).collect();
+    assert_eq!(ways, [Way::Report, Way::Now]);
+    assert!(host.typed(task).is_empty());
 }

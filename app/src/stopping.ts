@@ -22,11 +22,20 @@ export function stepped(was: ReadonlySet<number>, step: ChatStop): ReadonlySet<n
   return now;
 }
 
+/** Folds one step into the chats whose stop the session host has not answered for (#2226): the
+ *  next step of one, whatever it says, is an answer. */
+export function notAnswered(was: ReadonlySet<number>, step: ChatStop): ReadonlySet<number> {
+  const now = new Set(was);
+  if (step.phase === "unanswered") now.add(step.session);
+  else now.delete(step.session);
+  return now;
+}
+
 const NOTHING_STOPPING: ReadonlySet<number> = new Set();
 
 /**
  * The chats of `plane` being stopped, every chat that has ended handed to `onStopped`, and every
- * chat whose stop the session host has not answered for to `onUnanswered`.
+ * step to `onStep`.
  *
  * Listening starts at the mount and the snapshot (`stopping_chats`) is asked after it, so a step
  * that lands in between is not lost: `chatState.ts`'s order, for its reason.
@@ -34,7 +43,7 @@ const NOTHING_STOPPING: ReadonlySet<number> = new Set();
 export function useStopping(
   plane: PlaneId,
   onStopped: (session: number) => void,
-  onUnanswered: (session: number) => void,
+  onStep: (step: ChatStop) => void,
 ): ReadonlySet<number> {
   // Keyed by the project it is about: every project numbers its chats from one.
   const [known, setKnown] = useState<{ plane?: PlaneId; stopping: ReadonlySet<number> }>(() => ({
@@ -42,11 +51,11 @@ export function useStopping(
   }));
 
   const told = useRef(onStopped);
-  const unanswered = useRef(onUnanswered);
+  const heard = useRef(onStep);
   useEffect(() => {
     told.current = onStopped;
-    unanswered.current = onUnanswered;
-  }, [onStopped, onUnanswered]);
+    heard.current = onStep;
+  }, [onStopped, onStep]);
 
   useEffect(() => {
     let gone = false;
@@ -66,7 +75,7 @@ export function useStopping(
           fold((was) => stepped(was, step));
           if (step.phase !== "stopping") over.add(step.session);
           if (step.phase === "stopped") told.current(step.session);
-          if (step.phase === "unanswered") unanswered.current(step.session);
+          heard.current(step);
         });
         if (gone) unlisten();
         else stop = unlisten;
@@ -103,6 +112,8 @@ export type StopAsked = {
   dispatched: boolean;
   /** It is already being stopped: the answer ends it without waiting. */
   already: boolean;
+  /** The session host has not answered for its stop, so nobody can say how far that is. */
+  unanswered?: boolean;
   /** How many of the chats below it are being stopped too. While any are, a chat that is
    *  already being stopped is held waiting for them, and has not been asked to write yet. */
   waitingOn: number;
@@ -119,6 +130,8 @@ export function stopTitle(asked: StopAsked): string {
 /** What the answer does, said plainly, with its cost last. */
 export function stopSays(asked: StopAsked): string {
   const { name, under } = asked;
+  if (asked.already && asked.unanswered && !asked.below)
+    return `${name} was asked to stop, and purlis's session host has not answered. This ends it now. There is no undo.`;
   if (asked.already && !asked.below)
     return asked.waitingOn > 0
       ? `${name} is being stopped, and is waiting for the ${asked.waitingOn === 1 ? "1 chat" : `${asked.waitingOn} chats`} below it to end. This ends it now, without waiting for them. There is no undo.`

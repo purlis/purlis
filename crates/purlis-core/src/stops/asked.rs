@@ -33,6 +33,9 @@ pub const SAID_UNANSWERED_AFTER: Duration = Duration::from_secs(10);
 /// says it itself: with no program left, nothing of it can be done twice.
 pub const ENDED_AND_NOT_SAID: Duration = Duration::from_secs(2);
 
+/// What a press says it was told to, where no home had said what it goes by.
+const NOT_HEARD_FROM: &str = "not-heard-from";
+
 /// What an answer, or none, leaves the window to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
@@ -131,11 +134,6 @@ impl Asked {
         self.chats.get(&chat).map(|one| &one.named)
     }
 
-    /// Whether the home was asked to stop chat `chat` and has not said that it does.
-    pub fn unanswered(&self, chat: u32) -> bool {
-        self.chats.get(&chat).is_some_and(|one| one.home.is_none())
-    }
-
     /// Whether press `id` has still to be answered, for a chat of it at least.
     pub fn waits_for(&self, id: &str) -> bool {
         self.presses.iter().any(|sent| sent.press.id == id)
@@ -165,7 +163,7 @@ impl Asked {
             tells.push(sent.press.clone());
             sent.told = Some(now);
             // A home not heard from yet is one all the same: another is told that it was told.
-            let home = || home.unwrap_or("not-heard-from").to_owned();
+            let home = || home.unwrap_or(NOT_HEARD_FROM).to_owned();
             sent.press.home.get_or_insert_with(home);
         }
         tells
@@ -212,6 +210,11 @@ impl Asked {
                 if !decided.insert(*chat) {
                     continue;
                 }
+                // Pressed again since: what becomes of that press is what holds, and it is this
+                // window's to wait for or known already.
+                if one.press != press.id && !matches!(taken, Taken::Here | Taken::Gone) {
+                    continue;
+                }
                 match taken {
                     Taken::Here => {
                         if one.home.is_none() {
@@ -221,6 +224,8 @@ impl Asked {
                         continue;
                     }
                     Taken::NotHere => to_the_window.push(*chat),
+                    // An end now types nothing, so it is safe whatever another home did.
+                    Taken::NotKnown if one.way == Way::Now => to_the_window.push(*chat),
                     Taken::Refused => next.push(Next::Refused { chat: *chat }),
                     Taken::Gone => next.push(Next::Over { chat: *chat }),
                     Taken::NotKnown => next.push(Next::GoesOn {
@@ -319,7 +324,8 @@ impl Asked {
         for press in told.iter().rev() {
             let mut to_the_window = Vec::new();
             for named in &press.chats {
-                let Some(one) = self.chats.get(&named.chat) else {
+                let last = |one: &&One| one.press == press.id;
+                let Some(one) = self.chats.get(&named.chat).filter(last) else {
                     continue;
                 };
                 // An end now types nothing, so it is safe whatever another home did.
@@ -343,15 +349,64 @@ impl Asked {
             .filter(|sent| sent.told.is_none())
             .flat_map(|sent| sent.press.chats.iter().map(|one| one.chat))
             .collect();
-        let goes_on: Vec<(u32, Duration)> = self
+        let told = |(chat, _): &(&u32, &One)| !untold.contains(chat);
+        let (ends_now, goes_on): (Vec<_>, Vec<_>) = self
             .chats
             .iter()
-            .filter(|(chat, _)| !untold.contains(chat))
-            .map(|(chat, one)| (*chat, one.left(now)))
-            .collect();
-        for (chat, left) in goes_on {
+            .filter(told)
+            .map(|(chat, one)| (one.way, one.place, *chat, one.left(now)))
+            .partition(|(way, ..)| *way == Way::Now);
+        for (_, _, chat, left) in goes_on {
             self.leaves(chat);
             next.push(Next::GoesOn { chat, left });
+        }
+        let mut ends_now: Vec<(usize, u32)> = ends_now
+            .into_iter()
+            .map(|(_, place, chat, _)| (place, chat))
+            .collect();
+        ends_now.sort_unstable();
+        self.is_the_window_s(
+            ends_now.into_iter().map(|(_, chat)| chat).collect(),
+            Way::Now,
+            &mut next,
+        );
+        next
+    }
+
+    /// The window stops `chats` itself, together, deepest first. Nothing for none.
+    fn is_the_window_s(&mut self, chats: Vec<u32>, way: Way, next: &mut Vec<Next>) {
+        if chats.is_empty() {
+            return;
+        }
+        chats.iter().for_each(|chat| self.leaves(*chat));
+        next.push(Next::ToTheWindow { chats, way });
+    }
+
+    /// The home there has never answered this window: a press it has left unanswered for
+    /// [`SAID_UNANSWERED_AFTER`] is the window's, unless a home that was heard was told it.
+    fn no_home_was_heard(&mut self, now: Instant) -> Vec<Next> {
+        let due = |sent: &&Sent| {
+            let home = sent.press.home.as_deref();
+            home.is_none_or(|home| home == NOT_HEARD_FROM)
+                && now.saturating_duration_since(sent.asked) >= SAID_UNANSWERED_AFTER
+        };
+        let given_back: Vec<(Vec<u32>, Way)> = self
+            .presses
+            .iter()
+            .filter(due)
+            .map(|sent| {
+                // The last press of a chat is what holds for it.
+                let of = |chat: &u32| {
+                    let one = self.chats.get(chat);
+                    one.is_some_and(|one| one.press == sent.press.id && one.home.is_none())
+                };
+                let chats = sent.press.chats.iter().map(|one| one.chat);
+                (chats.filter(of).collect(), sent.press.way)
+            })
+            .collect();
+        let mut next = Vec::new();
+        for (chats, way) in given_back {
+            self.is_the_window_s(chats, way, &mut next);
         }
         next
     }
@@ -388,9 +443,14 @@ impl Asked {
         self.presses.retain(|sent| !sent.press.chats.is_empty());
     }
 
-    /// **What has gone on for longer than it may**, to be asked every second or so.
-    pub fn looks(&mut self, now: Instant) -> Vec<Next> {
-        let mut next = Vec::new();
+    /// **What has gone on for longer than it may**, to be asked every second or so. `heard` says
+    /// whether the home there has answered this window at all.
+    pub fn looks(&mut self, now: Instant, heard: bool) -> Vec<Next> {
+        let mut next = if heard {
+            Vec::new()
+        } else {
+            self.no_home_was_heard(now)
+        };
         for sent in &mut self.presses {
             let waited = now.saturating_duration_since(sent.asked);
             if !sent.said && waited >= SAID_UNANSWERED_AFTER {
@@ -409,14 +469,8 @@ impl Asked {
             .map(|(chat, one)| (one.place, *chat))
             .collect();
         ended.sort_unstable();
-        let chats: Vec<u32> = ended.into_iter().map(|(_, chat)| chat).collect();
-        if !chats.is_empty() {
-            chats.iter().for_each(|chat| self.leaves(*chat));
-            next.push(Next::ToTheWindow {
-                chats,
-                way: Way::Now,
-            });
-        }
+        let chats = ended.into_iter().map(|(_, chat)| chat).collect();
+        self.is_the_window_s(chats, Way::Now, &mut next);
         next
     }
 }

@@ -73,6 +73,8 @@ pub(super) struct HomeStops {
     noted: Mutex<Vec<(u64, String, Programs)>>,
     /// The home itself, for what goes on after a call has returned.
     me: OnceLock<Weak<Home>>,
+    /// Each chat closed since its end was decided and before that was carried out, by number.
+    pub(super) leaving: Mutex<HashMap<u32, Leaving>>,
     /// No thread can be started.
     #[cfg(test)]
     pub(super) no_threads: std::sync::atomic::AtomicBool,
@@ -97,6 +99,13 @@ struct Under {
     /// The chat that started it, and whether as a task.
     asker: Option<u32>,
     task: bool,
+}
+
+/// What the word of a stop needs of a chat that was closed before it was said.
+#[derive(Debug, Clone)]
+pub(super) struct Leaving {
+    chat: ChatFacts,
+    under: Under,
 }
 
 /// **What a home keeps of a stop for the next host's**, with what else that keeps of the program:
@@ -630,8 +639,36 @@ impl Home {
     /// Chat `chat` was closed by another road: its stop is let go of.
     pub(super) fn a_stopped_chat_closed(&self, chat: u32) {
         lock(&self.stops.unkeyed).ended(chat);
+        self.keeps_as_it_leaves(chat);
         let acts = self.lets_go_of(chat);
         self.carries_on(acts);
+    }
+
+    /// Keeps what the word of chat `chat`'s stop needs, where its end is decided and that is not
+    /// carried out yet: the chat is closed, and its number may be another's by then.
+    fn keeps_as_it_leaves(&self, chat: u32) {
+        // Held throughout, as [`Self::as_it_ends`] reads both under it.
+        let mut leaving = lock(&self.stops.leaving);
+        if self.stops.machine().how_far(chat) != Some(HowFar::Ending) {
+            return;
+        }
+        let known = lock(&self.holds).chats.get(&chat).cloned();
+        let under = lock(&self.stops.under).get(&chat).cloned();
+        if let (Some(chat), Some(under)) = (known, under) {
+            leaving.insert(chat.chat, Leaving { chat, under });
+        }
+    }
+
+    /// Chat `chat`, whose stop is ending it, and what is known of that stop: as they were when it was
+    /// closed, where it was.
+    fn as_it_ends(&self, chat: u32) -> (Option<ChatFacts>, Under) {
+        let leaving = lock(&self.stops.leaving);
+        if let Some(one) = leaving.get(&chat) {
+            return (Some(one.chat.clone()), one.under.clone());
+        }
+        let known = lock(&self.holds).chats.get(&chat).cloned();
+        let under = lock(&self.stops.under).get(&chat).cloned();
+        (known, under.unwrap_or_default())
     }
 
     /// The stop of chat `chat` is over, and what waited for it may begin.
@@ -764,9 +801,8 @@ impl Home {
     /// owed. Nothing where it had reported.
     fn says_it_was_stopped(&self, chat: u32, wrote: bool, tell: bool) -> Result<(), String> {
         let _settling = lock(&self.settling);
-        let Some(me) = lock(&self.holds).chats.get(&chat).cloned() else {
-            return Err("no window told this home whose task it is".to_owned());
-        };
+        let (me, under) = self.as_it_ends(chat);
+        let me = me.ok_or("no window told this home whose task it is")?;
         let Some(from) = &me.from else { return Ok(()) };
         let Some(record) = dispatchrecord::latest_for(&self.root, &me.as_recorded())
             // Ended already: the chat that asked knows how, whatever the window still says is owed.
@@ -774,7 +810,7 @@ impl Home {
         else {
             return Ok(());
         };
-        let (limit, below) = self.stops.known_of(chat);
+        let (limit, below) = (under.limit, under.below);
         let board = || self.stops.board().unwrap_or_default();
         let asker = self.asker_that_reads(from, &board);
         let standing = Standing {
@@ -857,6 +893,11 @@ impl Carries for Home {
             // Its record still runs, so its program's end is told of as any end nobody saw.
             tracing::warn!("purlis: chat {session} was stopped, and that is not said yet ({why})");
         }
+        if lock(&self.stops.leaving).remove(&session).is_some() {
+            // Closed meanwhile: its program is ended and its stop let go of, and its number may be
+            // another chat's.
+            return;
+        }
         let program = lock(&self.stops.under)
             .get(&session)
             .map(|under| under.program.clone());
@@ -866,6 +907,8 @@ impl Carries for Home {
             tracing::warn!("purlis: chat {session}, stopped, did not end cleanly ({why})");
         }
         let acts = self.lets_go_of(session);
+        // One closed as its program was ended here has had its word.
+        lock(&self.stops.leaving).remove(&session);
         self.carries_on(acts);
     }
 }

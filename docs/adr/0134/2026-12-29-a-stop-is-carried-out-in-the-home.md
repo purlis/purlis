@@ -50,8 +50,17 @@ on either side.
 - **The window asks again by the same id** after 2 seconds, and as soon as it holds the project
   again where its link ended. It does not carry the press out itself meanwhile: the home may have.
 - **It is the window's only once a home says that it did not take it, or no home is left.**
-- **After 10 seconds with no answer the person is told** that the stop has not been taken yet, and
-  that pressing again ends the chat now. The window draws "stopping" only for a stop that was taken.
+- **A home that a window has not heard from yet may be stopping the chat already**, so a press goes to
+  it too. One that carries out no stop gives it back as it first answers. Where it has not answered at
+  all in 10 seconds the window begins the stop, and gives way once a home says that it is stopping
+  that run: it types nothing more, and closes the chat as the home says that it is over.
+- **The last press of a chat is what holds for it.** An answer to an earlier one that leaves the chat to
+  the window waits for the answer to the last. An end now that no home can speak for is the window's.
+- **The window draws "stopping" from the press on**, as it did. After 10 seconds with no answer the
+  person is told that the stop has not been taken yet, and that pressing again ends the chat now, and
+  the chat is drawn as stopping no more until a home says that it is.
+- **A home that cannot be told is tried again after a growing time**, a minute at most, as each try tells
+  it every chat. A new press is told at once.
 - **"Now" waits 2 seconds at most for an answer.** The home ends each chat, so that its word is said
   first. The window sends the end of each program itself a tenth of a second after the answer, where the
   home has not ended it by then, or after 2 seconds with no answer. Where an earlier press on the chat was
@@ -92,6 +101,9 @@ on either side.
   command waits with it.
 - **The word to the chat that asked is left before the program is ended**, and the chat counts as
   stopping until it has ended. So it starts no chat in between, and is told of once.
+- **A chat closed while its end is under way keeps what the word needs until the word is said**: whose
+  task it was, the limit and the tasks stopped with it. So the window's own end of the program takes
+  nothing from it.
 - **A stop that could not leave that word says so as it ends the program**: its end is then told as one
   nobody saw, by the window that is there, or by the host where none is.
 

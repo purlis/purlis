@@ -1592,3 +1592,22 @@ fn a_chat_that_may_have_been_typed_its_line_is_typed_none_here() {
     );
     assert_eq!(stops.goes_on_here(5), None);
 }
+
+#[test]
+fn a_stop_begun_here_gives_way_to_the_home_that_is_stopping_the_chat_too() {
+    let mut stops = Stops::default();
+    assert!(!stops.gives_way_to_the_home(7), "it is not being stopped");
+    let _ = stops.press(&[7], Way::Report, |_| None, |_| waiting());
+    let number = stops.number(7).expect("its stop");
+
+    assert!(stops.gives_way_to_the_home(7));
+
+    assert!(stops.is_at_home(7));
+    assert!(stops.stopping(7));
+    // Neither its board nor the clock of the stop that began here ends it.
+    assert_eq!(stops.moved(7, |_| waiting()), vec![]);
+    assert_eq!(stops.timed_out(7, number, |_| waiting()), vec![]);
+    assert_eq!(stops.over_at_home(7, |_| waiting()).len(), 1);
+    // Its end is decided: that is the window's to carry out.
+    assert!(!stops.gives_way_to_the_home(7));
+}

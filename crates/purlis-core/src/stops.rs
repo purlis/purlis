@@ -558,6 +558,22 @@ impl Stops {
         }
     }
 
+    /// **The home is stopping chat `session` too**, so the stop of it that began here gives way: it is
+    /// left to the home, and no clock of it runs out here. Answers whether one did: not one whose end is
+    /// decided, which is carried out here.
+    pub fn gives_way_to_the_home(&mut self, session: u32) -> bool {
+        if self.is_at_home(session) {
+            return false;
+        }
+        let Some(entry) = self.chats.get_mut(&session) else {
+            return false;
+        };
+        self.dealt += 1;
+        entry.step = Step::AtHome;
+        entry.number = self.dealt;
+        true
+    }
+
     /// Whether the home carries out the stop of chat `session`.
     pub fn is_at_home(&self, session: u32) -> bool {
         self.chats

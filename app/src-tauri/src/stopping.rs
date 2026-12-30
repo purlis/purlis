@@ -161,8 +161,8 @@ pub enum StopPhase {
     Stopped,
     /// Its program ended and it waits on its request: it is stopping no more, and its tab stays.
     StillWaiting,
-    /// The session host has not answered for its stop, so it may be running still: it is drawn as
-    /// stopping only once the host says so. Stopped again, it ends now.
+    /// The session host has not answered for its stop for some time, so it may be running still: it
+    /// is drawn as stopping no more, until the host says so. Stopped again, it ends now.
     Unanswered,
 }
 
@@ -301,12 +301,12 @@ impl Stopping {
     }
 
     /// Every chat drawn as being stopped, by the person or at a limit: not one being cancelled, nor
-    /// one whose stop the home has not answered for.
+    /// one the person was told the home has not answered for.
     pub fn now(&self) -> Vec<u32> {
         let now = self.stops().now();
         now.into_iter()
             .filter(|session| !self.is_cancelling(*session))
-            .filter(|session| !self.asked().unanswered(*session))
+            .filter(|session| !self.asked().said_unanswered(*session))
             .collect()
     }
 
@@ -730,11 +730,12 @@ fn begin(
     )
 }
 
-/// Whether the project's home can carry the stop of each of `chats` to its end: it stops chats, runs
-/// their programs, and each is one it finishes ([`purlis_core::decider::home_can_stop`]). The home
-/// says again of each, and may still leave it to this window.
+/// Whether the project's home may carry the stop of each of `chats` to its end: it stops chats, or has
+/// not said yet whether it does, it runs their programs, and each is one it finishes
+/// ([`purlis_core::decider::home_can_stop`]). The home says again of each, and may still leave it to
+/// this window.
 fn the_home_can_stop(held: &Held, chats: &[u32]) -> bool {
-    if !held.hooks().home().stops_chats() {
+    if !held.hooks().home().may_stop_chats() {
         return false;
     }
     let known = crate::homefacts::every(held);
@@ -769,8 +770,12 @@ fn press_of(held: &Held, chats: &[u32], way: Way, whose: &Whose) -> Option<Press
     })
 }
 
-/// Has the project's home told `press`, now, and again until it answers.
+/// Has the project's home told `press`, now, and again until it answers. The page draws each chat as
+/// stopping from now, so what the person presses next is asked of a chat that is being stopped.
 fn asks_the_home(held: &Held, press: Press) {
+    for one in &press.chats {
+        held.tell_stop(one.chat, StopPhase::Stopping);
+    }
     let ends = (press.way == Way::Now).then(|| {
         // A home that left the last press unanswered is not waited for again.
         let silent = {
@@ -806,8 +811,7 @@ fn ends_behind(held: &Held, press: String, chats: Vec<Pressed>, waits: Duration)
                 let Some(held) = weak.upgrade() else {
                     return false;
                 };
-                let waits = held.stopping().asked().waits_for(&press);
-                waits
+                held.stopping().asked().waits_for(&press)
             };
             while Instant::now() < by && unanswered() {
                 std::thread::sleep(ENDED_BEHIND / 4);
@@ -837,7 +841,8 @@ fn watches(held: &Held) {
             loop {
                 std::thread::sleep(LOOKED_AT);
                 let Some(held) = weak.upgrade() else { return };
-                let next = held.stopping().asked().looks(Instant::now());
+                let heard = !held.hooks().home().is_not_heard_from();
+                let next = held.stopping().asked().looks(Instant::now(), heard);
                 carries_on(&held, next, None);
                 let mut watched = held.stopping().watched();
                 if held.stopping().asked().is_empty() {
@@ -924,24 +929,33 @@ fn carries_on(held: &Held, next: Vec<Next>, home: Option<&str>) {
 }
 
 /// `home` is stopping `found`, which this window did not ask it to: a stop from before this window
-/// held the project. It is drawn, and is over when the home says so. Nothing for a chat this window
-/// is stopping, or that runs another program here.
+/// held the project. It is drawn, and is over when the home says so. Nothing for a chat that runs
+/// another program here, or whose end this window has decided.
+///
+/// **A stop or a cancel of it that began here gives way**: the home has typed its line, or will, and
+/// ends it, so this window does neither.
 fn goes_on_with(held: &Held, found: purlis_core::decider::StopUnderWay, home: &str) {
     let chat = found.chat;
     if held.chats().sessions().program_of(chat).as_deref() != Some(found.program.as_str()) {
         return;
     }
+    // Under the lock a stop is recorded under, so no press of it begins meanwhile.
+    let _deciding = held.chats().deciding();
+    cancels_give_way(held, &[chat]);
+    cancels_stand_down(held, &[chat]);
     let started = started_of(held);
     {
         let mut stops = held.stopping().stops();
-        if stops.stopping(chat) {
-            return;
+        if !stops.gives_way_to_the_home(chat) {
+            if stops.stopping(chat) {
+                return;
+            }
+            stops.leaves_to_the_home(
+                &[chat],
+                |chat| started_in(&started, chat),
+                |chat| facts_of(held, chat),
+            );
         }
-        stops.leaves_to_the_home(
-            &[chat],
-            |chat| started_in(&started, chat),
-            |chat| facts_of(held, chat),
-        );
     }
     let named = Pressed {
         chat,
@@ -1012,6 +1026,12 @@ pub(crate) fn clock_ran_out_in_a_test(held: &Arc<Held>, session: u32, unheard: b
             .timed_out(session, number, |chat| facts_of(held, chat))
     };
     carry_out(held, acts);
+}
+
+/// Whether chat `session`'s stop is left to the project's home, for a test.
+#[cfg(test)]
+pub(crate) fn is_at_home_in_a_test(held: &Held, session: u32) -> bool {
+    held.stopping().stops().is_at_home(session)
 }
 
 /// The moment an interrupted turn is given has passed for chat `session`, in a test that does

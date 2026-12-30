@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  notAnswered,
   stepped,
   stopAllAnswer,
   stopAllSays,
@@ -34,6 +35,15 @@ describe("a stop the session host has not answered for (#2226)", () => {
     const step = { plane: PLANE, session: 2, phase: "unanswered" } as const;
 
     expect([...stepped(new Set([2, 3]), step)]).toEqual([3]);
+  });
+
+  it("is held as not answered until the next step of that chat", () => {
+    const step = { plane: PLANE, session: 2, phase: "unanswered" } as const;
+    const held = notAnswered(new Set([3]), step);
+
+    expect([...held].sort()).toEqual([2, 3]);
+    for (const phase of ["stopping", "stopped", "still_waiting"] as const)
+      expect([...notAnswered(held, { ...step, phase })]).toEqual([3]);
   });
 
   it("is said to be running perhaps, with what ends it", () => {
@@ -89,6 +99,15 @@ describe("what a stop asks first (#1448)", () => {
     expect(stopTitle(again)).toBe("End chat drop commons now?");
     expect(stopSays(again)).toBe(
       "drop commons is being stopped, and has one short turn to write what it did. This ends it without waiting for that turn. There is no undo.",
+    );
+    expect(stopAnswer(again)).toBe("End chat");
+  });
+
+  it("says of a stop nobody answered for that a second press ends the chat now", () => {
+    const again = asked({ already: true, unanswered: true });
+    expect(stopTitle(again)).toBe("End chat drop commons now?");
+    expect(stopSays(again)).toBe(
+      "drop commons was asked to stop, and purlis's session host has not answered. This ends it now. There is no undo.",
     );
     expect(stopAnswer(again)).toBe("End chat");
   });

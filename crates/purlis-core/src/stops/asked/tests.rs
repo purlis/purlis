@@ -55,13 +55,11 @@ fn taken(at: Instant) -> Asked {
         &[("one", &[(TASK, Taken::Here), (PARENT, Taken::Here)])],
         &[TASK, PARENT],
     );
-    assert!(asked.unanswered(TASK));
     let next = asked.answered(&told, Some(&here), at);
     assert_eq!(
         next,
         vec![Next::Taken { chat: TASK }, Next::Taken { chat: PARENT }]
     );
-    assert!(!asked.unanswered(TASK));
     asked
 }
 
@@ -267,15 +265,15 @@ fn the_person_is_told_once_of_a_press_that_goes_unanswered() {
     let mut asked = Asked::default();
     asked.asks(press("one", Way::Report, &[TASK]), at);
     let _ = asked.tells(Some(HOME), at);
-    assert_eq!(asked.looks(after(at, 9)), vec![]);
+    assert_eq!(asked.looks(after(at, 9), true), vec![]);
     assert_eq!(
-        asked.looks(after(at, 10)),
+        asked.looks(after(at, 10), true),
         vec![Next::Unanswered { chat: TASK }]
     );
-    assert_eq!(asked.looks(after(at, 11)), vec![]);
+    assert_eq!(asked.looks(after(at, 11), true), vec![]);
     // It is still the home's, which may have it: only an answer, or its end, changes that.
     assert!(asked.holds(TASK));
-    assert_eq!(taken(at).looks(after(at, 60)), vec![]);
+    assert_eq!(taken(at).looks(after(at, 60), true), vec![]);
 }
 
 #[test]
@@ -284,10 +282,10 @@ fn a_chat_whose_program_ended_is_the_window_s_once_the_home_says_nothing_of_it()
     let mut asked = taken(at);
     asked.ended(PARENT, at);
     asked.ended(TASK, at);
-    assert_eq!(asked.looks(after(at, 1)), vec![]);
+    assert_eq!(asked.looks(after(at, 1), true), vec![]);
     // Deepest first, as they were pressed.
     assert_eq!(
-        asked.looks(after(at, 2)),
+        asked.looks(after(at, 2), true),
         vec![Next::ToTheWindow {
             chats: vec![TASK, PARENT],
             way: Way::Now
@@ -353,7 +351,7 @@ fn an_end_waits_for_its_press_until_that_is_answered_and_not_after_one_that_was_
     assert!(asked.waits_for("one"));
     assert!(!asked.said_unanswered(TASK));
 
-    asked.looks(after(at, 10));
+    asked.looks(after(at, 10), true);
     assert!(asked.said_unanswered(TASK));
     assert!(!asked.said_unanswered(PARENT));
 
@@ -361,4 +359,94 @@ fn an_end_waits_for_its_press_until_that_is_answered_and_not_after_one_that_was_
     asked.answered(&told, Some(&here), after(at, 11));
     assert!(!asked.waits_for("one"));
     assert!(!asked.said_unanswered(TASK));
+}
+
+/// A window that asked for a report, told the home, and then ends the task now before it answers.
+fn ended_now_before_the_first_answer(at: Instant) -> (Asked, Vec<Press>) {
+    let mut asked = Asked::default();
+    asked.asks(press("one", Way::Report, &[TASK]), at);
+    let told = asked.tells(Some(HOME), at);
+    asked.asks(press("two", Way::Now, &[TASK]), at);
+    (asked, told)
+}
+
+#[test]
+fn an_end_now_stands_though_the_press_before_it_is_answered_first() {
+    let at = Instant::now();
+    let the_window_ends_it = vec![Next::ToTheWindow {
+        chats: vec![TASK],
+        way: Way::Now,
+    }];
+    for first in [Taken::NotHere, Taken::NotKnown, Taken::Refused] {
+        let (mut asked, told) = ended_now_before_the_first_answer(at);
+        let said = says(HOME, &[("one", &[(TASK, first)])], &[]);
+        assert_eq!(asked.answered(&told, Some(&said), at), vec![], "{first:?}");
+        assert!(asked.waits_for("two"), "{first:?}");
+        assert!(!asked.waits_for("one"), "{first:?}");
+
+        // Nobody but the window can end it, or nobody knows: an end now types nothing.
+        for last in [Taken::NotHere, Taken::NotKnown] {
+            let (mut asked, told) = ended_now_before_the_first_answer(at);
+            let _ = asked.answered(&told, Some(&said), at);
+            let told = asked.tells(Some(HOME), at);
+            let said = says(HOME, &[("two", &[(TASK, last)])], &[]);
+            assert_eq!(
+                asked.answered(&told, Some(&said), at),
+                the_window_ends_it,
+                "{first:?}, {last:?}"
+            );
+        }
+    }
+    // A run that is gone is over, whatever was pressed since.
+    let (mut asked, told) = ended_now_before_the_first_answer(at);
+    let gone = says(HOME, &[("one", &[(TASK, Taken::Gone)])], &[]);
+    assert_eq!(
+        asked.answered(&told, Some(&gone), at),
+        vec![Next::Over { chat: TASK }]
+    );
+}
+
+#[test]
+fn an_end_now_stands_where_the_home_turns_out_to_carry_out_no_stop() {
+    let at = Instant::now();
+    let the_window_ends_it = vec![Next::ToTheWindow {
+        chats: vec![TASK],
+        way: Way::Now,
+    }];
+    // Not told of it yet: it is told next.
+    let (mut asked, told) = ended_now_before_the_first_answer(at);
+    assert_eq!(asked.answered(&told, None, at), vec![]);
+    let told = asked.tells(None, at);
+    assert_eq!(asked.answered(&told, None, at), the_window_ends_it);
+
+    // Told of it by a telling that was lost.
+    let (mut asked, _) = ended_now_before_the_first_answer(at);
+    let _ = asked.tells(Some(HOME), at);
+    assert_eq!(asked.answered(&[], None, at), the_window_ends_it);
+}
+
+#[test]
+fn a_press_no_home_was_ever_heard_to_answer_is_the_window_s_after_ten_seconds() {
+    let at = Instant::now();
+    let mut asked = Asked::default();
+    asked.asks(press("one", Way::Report, &[TASK, PARENT]), at);
+    let _ = asked.tells(None, at);
+    assert_eq!(asked.looks(after(at, 9), false), vec![]);
+
+    assert_eq!(
+        asked.looks(after(at, 10), false),
+        vec![Next::ToTheWindow {
+            chats: vec![TASK, PARENT],
+            way: Way::Report,
+        }]
+    );
+    assert!(asked.is_empty());
+
+    // Of a home that was heard, the person is told.
+    asked.asks(press("two", Way::Report, &[TASK]), at);
+    assert_eq!(
+        asked.looks(after(at, 10), true),
+        vec![Next::Unanswered { chat: TASK }]
+    );
+    assert!(asked.said_unanswered(TASK));
 }

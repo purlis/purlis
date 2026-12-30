@@ -261,6 +261,24 @@ fn told_again_after(failed: u32) -> Option<Duration> {
         .then(|| Duration::from_secs(1 << (failed - 1)))
 }
 
+/// How long the telling thread waits, with nothing changed, after its `failed`-th failure in a row:
+/// `again` where its masks are said again, `asks` where its stops are asked of.
+///
+/// A telling after a failure is of every chat and mask, so while tellings fail a press waits a
+/// growing time for the next, [`TOLD_AT_LEAST_EVERY`] at most. A new press is told at once.
+fn told_next_in(failed: u32, again: Option<Duration>, asks: Option<Duration>) -> Option<Duration> {
+    if failed == 0 {
+        return again.into_iter().chain(asks).min();
+    }
+    let grows = Duration::from_secs(1 << (failed - 1).min(6)).min(TOLD_AT_LEAST_EVERY);
+    asks.map(|_| grows)
+        .or_else(|| told_again_after(failed))
+        .or(again)
+}
+
+/// How long at most a stop waits for the next telling, however many have failed.
+const TOLD_AT_LEAST_EVERY: Duration = Duration::from_secs(60);
+
 /// **What this window has told the project's home**, and what tells it (#10617).
 #[derive(Default)]
 pub struct HomeTold {
@@ -285,6 +303,8 @@ struct Tells {
     /// What the home of a teller last said of the stops it carries out (#2226), and that teller's
     /// number; none of one that carries out none.
     stops: Option<(u64, StopsHere)>,
+    /// The last teller whose home answered.
+    heard: Option<u64>,
     /// Wakes the thread that tells it.
     wake: Option<mpsc::SyncSender<()>>,
 }
@@ -295,6 +315,12 @@ impl Tells {
         let (of, _) = self.teller.as_ref()?;
         let (by, stops) = self.stops.as_ref()?;
         (of == by).then_some(stops)
+    }
+
+    /// Whether there is a home that has not answered yet.
+    fn is_not_heard_from(&self) -> bool {
+        let of = self.teller.as_ref().map(|(of, _)| *of);
+        of.is_some() && of != self.heard
     }
 }
 
@@ -414,6 +440,19 @@ impl HomeTold {
         self.state().stops_there().is_some()
     }
 
+    /// **Whether a stop may be left to the home of now** (#2226): it carries stops out, or it has not
+    /// answered this window yet. That one may be stopping the chat already, and one that carries out
+    /// none gives the stop back as it answers.
+    pub(crate) fn may_stop_chats(&self) -> bool {
+        let state = self.state();
+        state.stops_there().is_some() || state.is_not_heard_from()
+    }
+
+    /// Whether there is a home that this window has not heard from yet.
+    pub(crate) fn is_not_heard_from(&self) -> bool {
+        self.state().is_not_heard_from()
+    }
+
     /// Every chat the home of now said it is stopping, as it last said.
     pub(crate) fn stopping_there(&self) -> Vec<StopUnderWay> {
         let state = self.state();
@@ -464,8 +503,7 @@ impl HomeTold {
                     let asks = held
                         .upgrade()
                         .and_then(|held| held.stopping().asks_the_home_in());
-                    let next = told_again_after(failed).or(again).into_iter().chain(asks);
-                    let woke = match next.min() {
+                    let woke = match told_next_in(failed, again, asks) {
                         Some(wait) => woken.recv_timeout(wait),
                         None => woken.recv().map_err(Into::into),
                     };
@@ -582,7 +620,9 @@ impl HomeTold {
                 let holds = holds.unwrap_or_default();
                 if answered {
                     let stops = holds.stops.as_ref();
-                    self.state().stops = stops.map(|stops| (of, stops.clone()));
+                    let mut state = self.state();
+                    state.stops = stops.map(|stops| (of, stops.clone()));
+                    state.heard = Some(of);
                 }
                 for (chat, id) in holds.unattended {
                     held.chats().unattended_at_home(chat, id.as_deref());
@@ -616,6 +656,16 @@ impl HomeTold {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl HomeTold {
+    /// Each time the home is to be told, for a test with no project that follows.
+    pub(crate) fn wakes_for_tests(&self) -> mpsc::Receiver<()> {
+        let (wake, woken) = mpsc::sync_channel(1);
+        self.state().wake = Some(wake);
+        woken
     }
 }
 

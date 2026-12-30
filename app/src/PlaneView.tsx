@@ -56,6 +56,7 @@ import {
   type AwayRefusal,
   type ByHand,
   type ChatSkills,
+  type ChatStop,
   type HarnessKind,
   type ChatWorktree,
   type HarnessGlance,
@@ -656,6 +657,7 @@ import {
   type ListedChat,
 } from "./chatsTree";
 import {
+  notAnswered,
   stopAllAnswer,
   stopAllSays,
   stopAllTitle,
@@ -3087,16 +3089,18 @@ export const PlaneView = memo(function PlaneView({
    *  ref, so a read of the list does not make a new catalogue of the rows holding the ask. */
   const chatsListed = useRef<readonly ListedChat[]>([]);
   /** The chats whose stop the session host did not answer for: a stop of one ends it now. */
-  const stopsNotAnswered = useRef(new Set<number>());
+  const stopsNotAnswered = useRef<ReadonlySet<number>>(new Set());
   /** **The session host has not answered for a stop** (#2226): said, as the next press ends it. */
-  const stopNotAnswered = useCallback((session: number) => {
-    stopsNotAnswered.current.add(session);
+  const stopMoved = useCallback((step: ChatStop) => {
+    stopsNotAnswered.current = notAnswered(stopsNotAnswered.current, step);
+    if (step.phase !== "unanswered") return;
+    const { session } = step;
     const name = chatsListed.current.find((one) => one.session === session)?.name;
     const words = stopUnanswered(name ?? `chat ${session}`);
     setReport({ from: `stop-unanswered:${session}`, refused: true, words });
   }, []);
   /** The chats being stopped, as the core tells it. */
-  const stopping = useStopping(plane, chatStopped, stopNotAnswered);
+  const stopping = useStopping(plane, chatStopped, stopMoved);
   /** Each chat's finished rows as last read, for a press that asks for one (#1491). */
   const finishedNow = useRef<ReadonlyMap<number, readonly FinishedTask[]>>(new Map());
   /**
@@ -3116,6 +3120,7 @@ export const PlaneView = memo(function PlaneView({
         under: under.length,
         dispatched: chat.parent !== null,
         already: stopping.has(session) || stopsNotAnswered.current.has(session),
+        unanswered: stopsNotAnswered.current.has(session),
         waitingOn: under.filter((one) => stopping.has(one)).length,
         busy: false,
       });

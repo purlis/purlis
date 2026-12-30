@@ -32,6 +32,8 @@ struct Programs {
     said: Mutex<Vec<Value>>,
     home: std::sync::OnceLock<std::sync::Weak<Home>>,
     moved: Mutex<usize>,
+    /// What happens once, as the home has a stop kept: before anything it decided is carried out.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl purlis_host::Hands for Programs {
@@ -61,6 +63,10 @@ impl purlis_host::Hands for Programs {
         let home = self.home.get().and_then(std::sync::Weak::upgrade);
         let said = home.and_then(|home| home.stop_to_keep(TASK));
         lock(&self.said).extend(said);
+        let meanwhile = lock(&self.meanwhile).take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
     }
 
     fn home_moved(&self) {
@@ -1092,4 +1098,29 @@ fn an_end_now_is_kept_for_the_next_host_which_ends_it_at_once() {
     let next = after_a_restart(root, &kept);
     until("its end", || !next.ended().is_empty());
     assert_eq!(next.typed(), vec![]);
+}
+
+/// Its window ends the program too, a moment after the home answered, so the host lets go of the chat.
+#[test]
+fn a_task_closed_before_its_end_now_is_carried_out_is_said_to_have_been_stopped() {
+    let plane = plane(OPEN);
+    let root = plane.path();
+    let id = its_record(root);
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.says(TASK, Event::UserPromptSubmit);
+    let home = Arc::clone(&stage.home);
+    *lock(&stage.programs.meanwhile) = Some(Box::new(move || {
+        // As the host says it, and not only what the home forgets of a chat.
+        purlis_host::Decider::closed(&*home, TASK);
+    }));
+
+    stage.presses(&press_of("one", Way::Now, &[TASK]));
+
+    let record = || dispatchrecord::read(root, &id).expect("its record");
+    until("its end is said", || !record().running());
+    assert_eq!(record().ended_by, Some(dispatchrecord::EndedBy::Person));
+    until("nothing is kept of it", || {
+        !stage.home.stops.holds(TASK) && lock(&stage.home.stops.leaving).is_empty()
+    });
+    assert_eq!(*lock(&stage.programs.untold), Vec::<String>::new());
 }
