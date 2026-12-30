@@ -135,16 +135,19 @@ export function fill(n: number) {
 // ---- A press -----------------------------------------------------------------------------------
 const without = <T,>(all: Record<string, T>, id: string) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
 
+/** When the mark of a work was drawn: its second starts then, also where a frame came late. */
+export const drawnAt: Record<string, number> = {};
 /** One press of one ask. `job` resolves with why it was refused, or nothing. */
 export async function act(ask: Ask, name: string, working: string, done: string | null, job: () => Promise<string | void>, more: Pick<Work, "steps" | "stop"> = {}) {
   const at = here();
   if (state.works[ask.id] || !state.asks.some((one) => one.id === ask.id)) return;
   const since = performance.now();
+  delete drawnAt[ask.id];
   put((was) => ({ presses: was.presses + 1, works: { ...was.works, [ask.id]: { act: name, working, since, ends: done !== null, ...more } }, troubles: without(was.troubles, ask.id), stops: without(was.stops, ask.id) }));
   let why: string | void;
   try { why = await job(); } catch (error) { why = String(error); }
   // A mark that came ends its second by itself; what came back is said now.
-  const from = since + Number(switches.after);
+  const from = drawnAt[ask.id] ?? since + Number(switches.after);
   if (performance.now() > from && performance.now() < from + 1000) put((was) => ({ signs: { ...was.signs, [ask.id]: { act: name, until: from + 1000 } } }));
   // Under a press that was refused or stopped stands the same act again: it takes no second press.
   if (state.stops[ask.id]) { hold(at, "Not counted. Read what the branch has first"); return put((was) => ({ works: without(was.works, ask.id) })); }

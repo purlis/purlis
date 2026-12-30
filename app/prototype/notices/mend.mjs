@@ -59,7 +59,8 @@ const running = async (s, where) => {
   if (where === "changes") { await view(id); await wait(1300); }
   const box = where === "changes" ? page.locator(".n-view > footer") : card(id);
   await box.getByRole("button", { name: "Push", exact: true }).click();
-  await wait(80);
+  // The keyboard goes back to the terminal over 160 ms; a person meets Stop ten seconds later.
+  await wait(300);
   await run(([which, by]) => notices.put((all) => ({ works: { [which]: { ...all.works[which], since: all.works[which].since - by * 1000 } } })), [id, s]);
   const stop = box.getByRole("button", { name: "Stop", exact: true });
   await stop.waitFor({ timeout: 4000 });
@@ -70,11 +71,12 @@ const stopTwice = async (where, by) => {
   const wrong = [];
   for (const gap of [100, 300, 500, 900, 1300, 1700]) {
     const { stop } = await running(10, where);
+    const first = await run(() => Object.values(notices.q().works)[0].since);
     const at = await middle(stop);
     if (by === "click") { await page.mouse.move(...at, { steps: 3 }); await page.mouse.click(...at); await wait(gap); await page.mouse.click(...at); }
     else { await stop.focus(); await page.keyboard.press("Enter"); await wait(gap); await page.keyboard.press("Enter"); }
     await wait(350);
-    const now = await run(() => { const all = notices.q(); return all.asks.length === 0 ? "the ask is gone" : Object.values(all.works).some((one) => one.act === "yes") ? "the push runs again" : ""; });
+    const now = await run((was) => { const all = notices.q(); return all.asks.length === 0 ? "the ask is gone" : Object.values(all.works).some((one) => one.act === "yes") ? (Object.values(all.works)[0].since === was ? "Stop did not stop it" : "the push runs again") : ""; }, first);
     if (now) wrong.push(`${gap} ms: ${now}`);
     await run(() => notices.put({ shows: null, asks: [], ended: [] }));
   }
@@ -266,7 +268,7 @@ const parts = {
       const once = await inSight();
       await page.mouse.click(...at);
       await wait(300);
-      const plain = (text) => text.replace(/\d+:\d\d/, "").trim();
+      const plain = (text) => text.replace(/\d+ (s|min) left/, "").trim();
       said(`6 the foot said "${plain(says)}", and ${gap} ms later a press does that`, /Reach/.test(says) && plain(later) === plain(says) && once, `then "${plain(later)}", in sight: ${once}`);
       said("6 and a second press does not take it away", once && (await inSight()));
     }
@@ -385,18 +387,22 @@ const parts = {
     await only_([["reach", 0]]);
     await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
     await wait(400);
-    await run(() => { window.typed = ""; });
+    await run(() => { window.typed = ""; window.times = []; for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, (event) => window.times.push(event.timeStamp), { capture: true, once: true }); });
     await page.locator(".n-over [data-no]").click();
     await wait(300);
     await page.keyboard.press("Enter");
     await wait(150);
-    said("more: a pane's last ask answered by a click, an Enter 300 ms later is dropped", (await typed()) === "" && (await inTerm()), `${JSON.stringify(await typed())} ${await on()}`);
+    said("more: a pane's last ask answered by a click, an Enter 300 ms later is dropped", (await typed()) === "" && (await inTerm()), `${JSON.stringify(await typed())} ${await on()}, really ${await run(() => Math.round(window.times[1] - window.times[0]))} ms later`);
     await page.keyboard.type("ok");
     await page.keyboard.press("Enter");
     await wait(100);
     said("more: and what is typed next arrives whole", (await typed()) === "ok\r", JSON.stringify(await typed()));
     // Stop in a pane's card, pressed twice.
     for (const gap of [150, 1200]) {
+      // The card closes a moment after the pointer left it. An ask that comes before is shown in it.
+      await run(() => notices.put({ asks: [], ended: [] }));
+      await page.mouse.move(1, 1);
+      await page.locator(".n-over").waitFor({ state: "detached", timeout: 5000 });
       await only_([["slow", 0]]);
       const [id] = await ids();
       await read(id);
@@ -442,6 +448,14 @@ const parts = {
       await wait(400);
       said(`more: a menu's answer clicked twice, ${gap} ms apart, answers what it named and no more`, /and 1 waiting now/.test(says) && (await ids()).length === 1 && (await ids())[0].startsWith("question"), `"${says}", left: ${await ids()}`);
     }
+    // From its first frame the menu stands still: its rows do not move under a quick press.
+    await only_([["permission", "hidden"], ["permission", "hidden"], ["question", "hidden"]]);
+    await run(() => { window.stood = new Set(); const until = performance.now() + 1500; const look = () => { const rows = [...document.querySelectorAll('[aria-label="Other answers"] [role=menuitem]')].map((one) => { const at = one.getBoundingClientRect(); return `${Math.round(at.top / 4)} ${Math.round(at.height)} ${Math.round(at.width)}`; }).join(" | "); if (rows) window.stood.add(rows); if (performance.now() < until) requestAnimationFrame(look); }; look(); });
+    await card((await ids())[0]).getByRole("button", { name: /^(Other|Always)…$/ }).click();
+    await wait(1500);
+    const stood = await run(() => [...window.stood]);
+    said("more: the menu keeps its width and the height of its rows from its first frame on", stood.length > 0 && new Set(stood.map((one) => one.replace(/(^|\| )\d+ /g, "$1"))).size === 1, stood.join("  /  "));
+    await page.keyboard.press("Escape");
     // The question asked once more, its own yes pressed twice.
     await only_([["risky", "hidden"], ["risky", "hidden"]]);
     const [id] = await ids();

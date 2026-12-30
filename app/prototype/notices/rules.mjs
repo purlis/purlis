@@ -101,7 +101,7 @@ const parts = {
     await only_([...Array(9).fill(["question", 0]), ["reach", 0]]);
     await wait(400);
     const line = await page.locator(".n-line").first().innerText();
-    said("2 behind nine questions the line says the one that runs out, and its time", /Reach/.test(line) && /[01]:\d\d/.test(line), line.replaceAll("\n", " "));
+    said("2 behind nine questions the line says the one that runs out, and its time", /Reach/.test(line) && /\d+ s left/.test(line), line.replaceAll("\n", " "));
     await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
     await wait(300);
     const card = await run(() => document.querySelector(".n-over [data-ask]").textContent.slice(0, 40));
@@ -311,7 +311,7 @@ const parts = {
     said("8 at 36 columns the line names the whole host", await whole(".w-pane:nth-of-type(2) .n-line span", "Reach api.example.com"), (await page.locator(".n-line").nth(1).innerText().catch(() => "no line")).replaceAll("\n", " "));
     const low = page.locator(".w-pane").nth(2);
     const says = (await low.innerText()).replaceAll("\n", " ").slice(0, 60);
-    said("8 a pane 140 px high says the question and the time", /Reach api\.example\.com/.test(says) && /[01]:\d\d/.test(says), says);
+    said("8 a pane 140 px high says the question and the time", /Reach api\.example\.com/.test(says) && /\d+ s left/.test(says), says);
     await open("stop=line&program=shell", { width: 1024, height: 768 });
     await only_([["question", 0], ["reach", 1], ["login", 2]]);
     await wait(500);

@@ -143,11 +143,11 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
       {face.what && (!four || ["question", "save", "stopped", "runner"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
-      {face.grave && <p className="n-grave"><Warn /><span>{face.grave}</span></p>}
+      {face.grave && <p className="n-grave"><Warn /><span>{four && face.more ? (face.short ?? face.grave) : face.grave}</span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
       {look !== "c" && who}
-      {four && ask.quote && <p className="n-why">“{ask.quote}”</p>}
+      {four && face.why && <p className="n-why">“{face.why}”</p>}
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>

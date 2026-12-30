@@ -41,3 +41,7 @@
 .n-one[data-four] > .n-folded > .n-details { padding: 0; margin: 0 !important; border: 0; }
 /* A narrow column: Details has a row of its own under the answers. */
 @container (width < 220px) { .n-one[data-four] > .n-foot { display: grid; justify-items: start; } }
+/* The count of what else is grave is whole; the sentence before it gives way. */
+.n-one[data-four] .n-grave > span:not(.n-warn) { flex: 0 1 auto; min-inline-size: 0; }
+.n-one[data-four] .n-grave:has(> b) > span:not(.n-warn) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-one .n-grave > b { flex: none; margin-inline-start: -6px; font-weight: 400; }

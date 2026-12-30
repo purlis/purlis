@@ -82,7 +82,8 @@ let fresh = 0;
 const FRONT = ".w-pane[data-front] .n-term textarea";
 /** `answered`: a press ended an ask, and the keyboard goes back by itself. */
 export function goBack(answered = false) {
-  fresh = answered ? performance.now() + 1000 : 0;
+  // A second hand-back, such as a card that closes after its last answer, does not end it early.
+  if (answered) fresh = performance.now() + 1000;
   if (last?.isConnected && last.closest("[inert]") === null) return keyTo(() => (last?.isConnected ? last : null));
   if (last?.isConnected) { const to = last; return keyTo(() => (to.closest("[inert]") ? null : to)); }
   // At once where it can be: what is typed right after an answer is the terminal's.

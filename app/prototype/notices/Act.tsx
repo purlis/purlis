@@ -3,7 +3,7 @@
 // one cell, and the mark stands in the room before them.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, type ButtonProps } from "../../src/ui/button/Button";
-import { act, put, useQ, wait, type Ask } from "./queue";
+import { drawnAt, act, put, useQ, wait, type Ask } from "./queue";
 export { wait };
 import { switches } from "./switches";
 
@@ -138,6 +138,7 @@ export function AskAct({ ask, name, says, working = says, done, job, press, unav
 }) {
   const work = useQ().works[ask.id];
   const now = usePhase(work?.act === name ? work.since : undefined);
+  useEffect(() => { if (now === "marked") requestAnimationFrame(() => { drawnAt[ask.id] ??= performance.now(); }); }, [now, ask.id]);
   const sign = useSign(ask.id);
   const phase = now === "rest" && work === undefined && sign === name ? "tail" : now;
   return (

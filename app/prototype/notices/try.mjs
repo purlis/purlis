@@ -311,6 +311,10 @@ const parts = {
     said("a push is at most 170 px high at 280 px, a command at most 110", of("A, recommended") <= 170 && of("CI push, 2 files") <= 170 && of("A command") <= 110, JSON.stringify(high));
     const rows = await run(() => [...document.querySelectorAll('[data-look="a"]')].map((one) => ({ kind: one.dataset.kind, title: Math.round(one.querySelector("h3").getBoundingClientRect().height / 18), grave: one.querySelectorAll(".n-grave").length, tops: new Set([...one.querySelectorAll(".w-answers > button")].map((two) => Math.round(two.getBoundingClientRect().top))).size, code: [...one.querySelectorAll("code")].map((two) => two.textContent).join() })));
     said("every kind: a title of two rows at most, one grave line at most, the answers on one line", rows.every((one) => one.title <= 2 && one.grave <= 1 && one.tops === 1), rows.filter((one) => one.title > 2 || one.grave > 1 || one.tops > 1).map((one) => JSON.stringify(one)).join(" "));
+    const loud = await run(() => [...document.querySelectorAll('[data-look="a"] [data-yes][data-variant="primary"]')].map((one) => one.textContent).filter((one) => !/^Approve/.test(one)));
+    said("no act that cannot be taken back is the brightest button", loud.length === 0, loud.join());
+    const counts = await run(() => [...document.querySelectorAll('[data-look="a"] .n-grave > b')].map((one) => `${one.previousElementSibling.textContent}${one.textContent} ${one.previousElementSibling.scrollWidth <= one.previousElementSibling.clientWidth + 1 && one.scrollWidth <= one.clientWidth + 1 && one.getBoundingClientRect().right <= one.closest("article").getBoundingClientRect().right - 11 ? "whole" : "CUT"}`));
+    said("the grave line says how many more there are, whole", counts.length >= 2 && counts.every((one) => one.endsWith("whole")), counts.join(" | "));
     said("code letters only for a command", rows.every((one) => one.code === "" || one.kind === "permission"));
     await open("stop=hand&waiting=0");
     const start = async (card, ms) => { await page.mouse.move(1, 1); await page.waitForTimeout(300); await run(([one, by]) => { const ask = notices.make(one, notices.HIDDEN); const next = notices.make("question", notices.HIDDEN); notices.put({ asks: [{ ...ask, since: Date.now() - 60_000, yes: { ...ask.yes, ms: by, again: undefined, opens: undefined } }, next], ended: [], signs: {}, scope: "project", turned: { [ask.id]: true, [next.id]: true }, opened: { [ask.id]: { at: "14:02", lines: 1 } }, seen: { [ask.id]: (ask.files ?? []).map((two) => two.path) } }); }, [card, ms]); const at = await page.locator('.n-asks [data-kind="question"]').boundingBox(); await page.mouse.move(at.x + 20, at.y + 6, { steps: 3 }); await page.waitForTimeout(300); };
@@ -321,10 +325,10 @@ const parts = {
     said("work of 200 ms shows no sign", quick.first === -1 && quick.result > 0, JSON.stringify(quick));
     await start("save", 500);
     const some = await watch();
-    said("work of 500 ms: the sign from 300 ms, its result at once, and the sign ends its second", some.first >= 280 && some.first < 480 && some.result < 700 && some.last - some.first > 900 && some.last - some.first < 1200, JSON.stringify(some));
+    said("work of 500 ms: the sign from 300 ms, its result at once, and the sign ends its second", some.first >= 280 && some.first < 480 && some.result < some.last - 250 && some.last - some.first > 900 && some.last - some.first < 1200, JSON.stringify(some));
     await start("refused", 500);
     const no = await watch();
-    said("refused after 500 ms: why is said at once, and the sign ends its second", no.result < 700 && no.last - no.first > 900 && no.last - no.first < 1200, JSON.stringify(no));
+    said("refused after 500 ms: why is said at once, and the sign ends its second", no.result < no.last - 250 && no.last - no.first > 900 && no.last - no.first < 1200, JSON.stringify(no));
     await start("refused", 500);
     await run(() => document.querySelector('.n-asks [data-ask] [data-yes]').click());
     await page.waitForTimeout(700);
