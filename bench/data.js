@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798613585287,
+  "lastUpdate": 1798621375593,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93240,6 +93240,48 @@ window.BENCHMARK_DATA = {
             "value": 100.8128145,
             "unit": "ms",
             "extra": "median of 5 runs: 99.914, 100.781, 100.813, 101.205, 101.687 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e6a81688fd7c75fb2f7636cb0d2311657527233d",
+          "message": "Side views, dialogs, Settings and projects each hold their own drawing errors (#11011) (#11007)\n\n* An error in one pane stays in that pane, and the window keeps the rest (#10944)\n\nA pane, a tab's layout, a side view, a dialog, a Settings page, Settings and a project are each\nheld at an edge that says what happened and offers Try again. Above them all, a last page reloads\nthe window. Each error an edge holds is still handed to the core once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* Side views, dialogs, Settings and projects each hold their own drawing errors (#10944)\n\nBuilt on the boundary #10986 added for panes, splits and the window; this branch's own one is gone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* A project, a dialog, Settings and a Settings page are each seen holding their own error (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* The stand-in for a broken dialog is drawn in the chrome test, as every dialog is (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* The pictures of a side view and a dialog that hit an error, from the stories run (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n* Each project waiting to be approved has a boundary of its own, and a question that broke while it saved leaves nothing (#11011)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB0PDVAWW8M0C9G3K7888MR9\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T05:40:08Z",
+          "tree_id": "22a883cc1e2a19548301c630b3ff45bda901182b",
+          "url": "https://github.com/purlis/purlis/commit/e6a81688fd7c75fb2f7636cb0d2311657527233d"
+        },
+        "date": 1798621358252,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.397667,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.359, 0.386, 0.398, 0.402, 0.411 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.490003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.321, 16.422, 16.490, 16.535, 16.546 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4519055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.981, 101.376, 101.452, 101.912, 102.001 ms"
           }
         ]
       }
