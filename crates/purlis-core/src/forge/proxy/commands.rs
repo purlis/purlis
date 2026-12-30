@@ -16,6 +16,9 @@
 //! comment is read; a label (`automerge`) is a bot's trigger. A command is found by a line that
 //! **starts** with it, which is how each reads it, so a sentence about merging is not one.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::Value as Json;
 
@@ -50,6 +53,13 @@ const COMMANDS: &[&str] = &[
     "@kodiak merge",
     "@kodiakhq",
 ];
+
+/// The names of the bots in [`COMMANDS`] and [`MERGE_LABELS`], with or without their `@`. `bors` is
+/// not read inside a longer word (`neighbors`), unless its command follows. Read of folded text.
+static BOT_NAMES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|\P{L})bors|bors\s+r[+=]|mergify|dependabot|kodiak")
+        .expect("a pattern this module wrote")
+});
 
 /// Labels a bot merges on, compared with `_` and spaces taken as `-`, in lower case.
 const MERGE_LABELS: &[&str] = &[
@@ -315,7 +325,9 @@ pub(super) fn refused_on(kind: Kind, texts: &[&str]) -> Option<Refusal> {
 ///
 /// The summary and the titles are screened alone, as a bot that reads one word would, and then the
 /// whole comment. The summary is screened as it was given and as it is posted. A title that can't
-/// be posted is left out for its chat's lasting id: no chat can mend a title, its own included.
+/// be posted, alone or in the whole, is left out for its chat's lasting id: no chat can mend a
+/// title, its own included. So a fault of the whole that is refused is there with no title at all,
+/// and other words in the summary mend it.
 pub fn vouch_comment(comment: &Comment<'_>) -> Result<String, NotPostable> {
     if let Some(field) = comment.misshapen() {
         return Err(NotPostable::Unusable(field));
@@ -325,16 +337,24 @@ pub fn vouch_comment(comment: &Comment<'_>) -> Result<String, NotPostable> {
         return Err(NotPostable::Summary(fault));
     }
     let postable = |title: &&str| of(title).is_none();
-    let whole = Comment {
-        title: comment.title.filter(postable),
-        owner: comment.owner.filter(postable),
-        ..*comment
-    }
-    .drafted();
-    match unpostable(&whole, comment.project) {
-        Some(fault) => Err(NotPostable::Whole(fault)),
-        None => Ok(whole),
-    }
+    let title = comment.title.filter(postable);
+    let owner = comment.owner.filter(postable);
+    let drafted = |title, owner| {
+        let whole = Comment {
+            title,
+            owner,
+            ..*comment
+        }
+        .drafted();
+        match unpostable(&whole, comment.project) {
+            Some(fault) => Err(NotPostable::Whole(fault)),
+            None => Ok(whole),
+        }
+    };
+    drafted(title, owner)
+        .or_else(|_| drafted(None, owner))
+        .or_else(|_| drafted(title, None))
+        .or_else(|_| drafted(None, None))
 }
 
 /// What keeps `text`, a part of a comment a chat wrote, out of it.
@@ -384,6 +404,10 @@ fn unpostable(text: &str, project: &std::path::Path) -> Option<Fault> {
         .any(|kind| refused_on(kind, &[text]).is_some())
     {
         Some(Fault::Command)
+    } else if BOT_NAMES.is_match(&crate::casefold::folded(text)) {
+        // Only here, never on the chat's own route: that one carries whole descriptions, where a
+        // bot's name is a word like any other.
+        Some(Fault::BotName)
     } else if crate::dispatchrecord::holds_a_secret(text) {
         Some(Fault::Secret)
     } else if names_a_private_path(text, project) {

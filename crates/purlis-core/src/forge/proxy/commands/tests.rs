@@ -240,6 +240,51 @@ fn a_bots_word_is_refused_with_any_punctuation_round_it() {
     assert!(of_summary("The queue is approved to run again.").is_ok());
 }
 
+/// A bot may look for its own name anywhere in a comment, a code span included.
+#[test]
+fn a_merge_bots_name_is_refused_wherever_it_stands() {
+    for name in [
+        "@bors r+",
+        "bors",
+        "bors r+",
+        "BORS",
+        "@mergify",
+        "@Mergifyio queue",
+        "mergify",
+        "@dependabot merge",
+        "dependabot",
+        "@kodiak merge",
+        "@kodiakhq",
+    ] {
+        for text in [
+            format!("Looks right, {name} when it is green"),
+            format!("Looks right ({name})"),
+            format!("Looks right:{name}"),
+            format!("Looks right_{name}"),
+        ] {
+            never_posted(&text, Fault::BotName);
+        }
+    }
+    never_posted("The neighbors r+ it", Fault::BotName);
+    assert_eq!(
+        why_not("Looks right, says bors today"),
+        "Nothing was recorded: the summary names a bot that merges. purlis posts it on the \
+         request. Vouch again with one line that can be posted."
+    );
+    // The letters inside another word are not its name.
+    assert!(of_summary("It reads its neighbors and merges them").is_ok());
+}
+
+/// The route also carries descriptions, so there a bot's name in a sentence stays a word.
+#[test]
+fn the_chats_own_route_carries_a_bots_name_in_a_sentence() {
+    let text = "Bumps the dependabot config";
+    for kind in [Kind::GitHub, Kind::GitLab] {
+        assert_eq!(refused_on(kind, &[text]), None);
+    }
+    never_posted(text, Fault::BotName);
+}
+
 /// The proxy and the composer read a text by one function, so neither can drift from the other.
 #[test]
 fn a_text_is_refused_on_each_forge_as_the_route_refuses_it() {
@@ -374,14 +419,95 @@ fn an_absolute_path_is_refused_wherever_it_stands() {
         let text = format!("See {path} for it");
         assert_eq!(
             why_not(&text),
-            "Nothing was recorded: the summary has what may be an absolute path. purlis posts it \
-             on the request. Vouch again with one line that can be posted.",
+            "Nothing was recorded: the summary has what may be an absolute path (a system folder's \
+             name, such as /tmp/ or /usr/, reads as one inside a longer path or a web address \
+             too). purlis posts it on the request. Vouch again with one line that can be posted.",
             "{path}"
         );
         named_by_its_id(&text);
     }
     for home in ["~someone/x", "$HOME/x", "~\\x"] {
         never_posted(&format!("See {home} for it"), Fault::PrivatePath);
+    }
+}
+
+/// What is written straight before a path does not make it a path in the repo.
+#[test]
+fn an_absolute_path_is_refused_with_anything_written_straight_before_it() {
+    for root in [
+        "/private/tmp/x",
+        "/var/folders/ab/x",
+        "/tmp/x",
+        "/Volumes/Work/x",
+        "/usr/include/x",
+        "/opt/x",
+        "/etc/x",
+        "/root/x",
+        "/Library/x",
+        "/run/user/501/x",
+    ] {
+        for before in [
+            "-I", "-isystem", "--out-", "L", "9", "é", ".", "..", "_", "*", "**", "-",
+        ] {
+            never_posted(
+                &format!("Built with {before}{root} set"),
+                Fault::AbsolutePath,
+            );
+        }
+    }
+    // The first slash of a flag opens a path, whatever the folder.
+    for flag in ["-I/data/x", "(-L/lib/x)", "CFLAGS=-I/data/x", "-/data/x"] {
+        never_posted(&format!("Built with {flag} set"), Fault::AbsolutePath);
+    }
+}
+
+#[test]
+fn an_absolute_path_is_refused_as_the_path_of_a_web_address() {
+    for path in [
+        "/private/tmp/x",
+        "/var/folders/ab/x",
+        "/tmp/x",
+        "/Volumes/Work/x",
+    ] {
+        for before in [
+            "https://example.com",
+            "http://localhost:8080",
+            "HTTPS://example.com/files",
+            "https://example.com/?file=",
+        ] {
+            never_posted(&format!("See {before}{path} for it"), Fault::AbsolutePath);
+        }
+    }
+    never_posted(
+        "See https://example.com/Users/x/y for it",
+        Fault::PrivatePath,
+    );
+}
+
+/// Refused on purpose: a private path can be written each of these ways. The sentence says what
+/// looks like one.
+#[test]
+fn a_word_that_only_looks_like_a_private_path_is_refused_as_what_may_be_one() {
+    for text in [
+        "Fixes the work-from-home-office case",
+        "Adds the list-users-page test",
+        "It is ~3/4 done",
+    ] {
+        never_posted(text, Fault::PrivatePath);
+        assert_eq!(
+            why_not(text),
+            "Nothing was recorded: the summary has what may be a private path (a ~ before a \
+             slash, or a word with -home- or -users- in it, reads as one). purlis posts it on \
+             the request. Vouch again with one line that can be posted."
+        );
+    }
+}
+
+/// Refused on purpose: which of the two a folder of a system's name is can't be told.
+#[test]
+fn a_repos_folder_named_as_a_systems_is_refused_as_what_may_be_an_absolute_path() {
+    for text in ["src/tmp/x.rs reads well", "docs/private/x.md reads well"] {
+        never_posted(text, Fault::AbsolutePath);
     }
 }
 
@@ -393,6 +519,9 @@ fn a_path_in_the_repo_a_link_and_a_slash_between_words_are_posted() {
         "Read https://github.com/acme/widgets/pull/7 and HTTP://example.com",
         "One / two",
         "It costs $5 and ~3 minutes",
+        "src/bin/x.rs, src/lib/y.rs and ask/run/z.rs read well",
+        "The well-known/x-y/z path, and var/x, are relative",
+        "Clears src/tmp and reads https://example.com/tmp",
     ] {
         assert!(of_summary(fine).is_ok(), "{fine}");
     }
@@ -450,13 +579,40 @@ fn an_id_or_a_commit_of_another_shape_is_in_no_comment() {
 /// No part holds it, so no part is blamed for it.
 #[test]
 fn a_fault_only_the_whole_comment_has_is_said_of_the_comment() {
-    crate::secrets::seen::remember("Quayside lantern 4417` (`01J9");
-    let why = of_title("Quayside lantern 4417").expect_err("refused");
+    crate::secrets::seen::remember("Quayside lantern 4417`. The account's owner");
+    let why = of_summary("Quayside lantern 4417").expect_err("refused");
     assert_eq!(
         why.to_string(),
         "Nothing was recorded: the comment as a whole reads as if it holds a secret. purlis posts \
          it on the request. Vouch again with other words."
     );
+}
+
+/// No words of the chat's mend a title, so the comment is drafted without it before it is refused.
+#[test]
+fn a_title_that_only_the_whole_comment_can_not_hold_gives_way_to_its_chats_id() {
+    crate::secrets::seen::remember("Harbour bell 5520` (`01J9");
+    crate::secrets::seen::remember("pushed it: `Tidal gate 6631`");
+    let (title, owner) = ("Harbour bell 5520", "Tidal gate 6631");
+    let of = |title, owner| {
+        vouch_comment(&Comment {
+            title,
+            owner,
+            ..comment()
+        })
+    };
+    assert_eq!(of(Some(title), None), of(None, None));
+    assert_eq!(of(None, Some(owner)), of(None, None));
+    // Only the title at fault goes, and both where both are.
+    assert!(
+        of(Some(title), Some("add the parser")).is_ok_and(|said| said.contains("add the parser"))
+    );
+    assert!(
+        of(Some("Parser steward"), Some(owner)).is_ok_and(|said| said.contains("Parser steward"))
+    );
+    let bare = of(None, None);
+    assert!(bare.is_ok());
+    assert_eq!(of(Some(title), Some(owner)), bare);
 }
 
 /// The project may be opened through a link: its folder as the disk spells it is as private.
@@ -500,7 +656,12 @@ fn each_refusal_says_what_is_wrong_and_who_can_mend_it() {
         (Fault::Unseen, "has a character that can't be seen"),
         (Fault::Command, "has a command or a label a bot may act on"),
         (Fault::Secret, "reads as if it holds a secret"),
-        (Fault::PrivatePath, "names a private path on this computer"),
+        (Fault::BotName, "names a bot that merges"),
+        (
+            Fault::PrivatePath,
+            "has what may be a private path (a ~ before a slash, or a word with -home- or \
+             -users- in it, reads as one)",
+        ),
     ] {
         assert_eq!(NotPostable::Summary(fault).to_string(), summary(what));
     }

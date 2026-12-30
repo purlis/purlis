@@ -443,6 +443,83 @@ async fn the_desktops_own_host_is_given_the_decider() {
     assert_eq!(holds, expected);
 }
 
+/// A report that was kept is judged by what the home says of its chat, so not before the home it is
+/// held at now has answered; and at once where there is no home to answer.
+#[cfg(unix)]
+#[test]
+fn a_kept_report_is_one_of_a_chat_not_known_until_the_home_it_is_held_at_has_answered() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let whose = purlis_core::handback::Whose::Chat(id);
+    let reader = std::cell::Cell::new(900);
+    // Whether a new chat that is handed that one's report counts as one that may repeat a value.
+    let is_marked = || {
+        reader.set(reader.get() + 1);
+        held.chats()
+            .is_handed_a_kept_report(&whose, reader.get(), None)
+    };
+    let home = Arc::new(HomeTold::default());
+    home.state().held = Arc::downgrade(&held);
+    assert!(!is_marked(), "no home was asked for");
+
+    home.is_awaited();
+    assert!(is_marked());
+    // The one it was held at before answers late: not the one waited for.
+    let answers = || -> Teller { Arc::new(|_, _| Ok(HomeHolds::default())) };
+    let (mut said, mut unknown) = (Said::default(), Unknown::new());
+    home.tell_through(answers());
+    home.is_awaited();
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    assert!(is_marked(), "another is waited for");
+    home.tell_through(answers());
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    // Judged by what is known of its chat again: an ordinary one, though others are marked.
+    assert!(!is_marked());
+
+    home.is_awaited();
+    assert!(is_marked());
+    home.is_none();
+    assert!(!is_marked());
+    held.chats().end_all();
+}
+
+/// Those that had a report from the home are judged while it is still waited for, so what they left for
+/// others is one of a chat not known until each of them is marked. A home from before judges none.
+#[cfg(unix)]
+#[test]
+fn the_wait_for_a_home_ends_only_once_the_chats_that_had_its_reports_are_judged() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let whose = purlis_core::handback::Whose::Chat(held.chats().id_of(session).expect("an id"));
+    let reader = std::cell::Cell::new(900);
+    let is_marked = || {
+        reader.set(reader.get() + 1);
+        held.chats()
+            .is_handed_a_kept_report(&whose, reader.get(), None)
+    };
+    let home = HomeTold::default();
+    home.state().held = Arc::downgrade(&held);
+    home.is_awaited();
+
+    home.ends_the_wait(&held, 0, |_| panic!("not the one waited for"));
+    assert!(is_marked());
+
+    let was_judged = std::cell::Cell::new(false);
+    home.ends_the_wait(&held, 1, |_| {
+        assert!(is_marked(), "waited for still");
+        was_judged.set(true);
+    });
+    assert!(was_judged.get());
+    assert!(!is_marked());
+
+    // Another is waited for as they are judged: the wait for that one goes on.
+    home.ends_the_wait(&held, 1, |_| {
+        home.state().next = 1;
+        home.is_awaited();
+    });
+    assert!(is_marked());
+    held.chats().end_all();
+}
+
 /// What the home settled is the window's once it was taken over here, and the home is told so by
 /// its id: never of a chat that has the number alone.
 #[cfg(unix)]

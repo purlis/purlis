@@ -95,9 +95,21 @@ impl HumanEdit {
 /// Read from the newest event back, so a prompt costs what happened since the last one. Nothing
 /// older than the chat's own id, a ULID, can name it, which bounds a chat's first turn.
 pub fn since_last_turn(logs: &Path, chat: &str) -> io::Result<Vec<HumanEdit>> {
+    naming_since_last_turn(logs, chat, |event| {
+        HumanEdit::of(event).filter(|edit| edit.chat_ids.iter().any(|id| id == chat))
+    })
+}
+
+/// **What `of` reads of the events since chat `chat`'s last prompt**, oldest first, as
+/// [`since_last_turn`] bounds them.
+pub(crate) fn naming_since_last_turn<T>(
+    logs: &Path,
+    chat: &str,
+    of: impl Fn(&Event) -> Option<T>,
+) -> io::Result<Vec<T>> {
     let born = written_at_ms(chat);
     let prompted = format!("hook.{}", crate::state::Event::UserPromptSubmit.word());
-    let mut edits = Vec::new();
+    let mut found = Vec::new();
     read_back(logs, |event| {
         let before_it = born
             .zip(written_at_ms(&event.ulid))
@@ -108,15 +120,11 @@ pub fn since_last_turn(logs: &Path, chat: &str) -> io::Result<Vec<HumanEdit>> {
         if before_it || its_prompt {
             return ControlFlow::Break(());
         }
-        if let Some(edit) = HumanEdit::of(&event)
-            && edit.chat_ids.iter().any(|id| id == chat)
-        {
-            edits.push(edit);
-        }
+        found.extend(of(&event));
         ControlFlow::Continue(())
     })?;
-    edits.reverse();
-    Ok(edits)
+    found.reverse();
+    Ok(found)
 }
 
 /// **The one line a turn is told** (R8, V34a; ADR 0084 §8), of every edit given: each path once,
