@@ -4046,9 +4046,12 @@ function App() {
                 {/* A browser sign-in a forge ended, with Sign in again (#729). */}
                 <ForgeSignInEnded />
                 {/* What purlis may send, asked once on this machine (#5688, #10707), once the
-                launch has settled and while no other question has the window. */}
+                launch has settled and while no other question has the window. Where it cannot be
+                drawn, Close answers nothing for the person (#11035). */}
                 {launch !== undefined && !restoring && !settings.shows && (
-                  <AskWhatPurlisMaySend quiet={approving.length > 0 || asking} />
+                  <DialogEdge>
+                    <AskWhatPurlisMaySend quiet={approving.length > 0 || asking} />
+                  </DialogEdge>
                 )}
                 {/* Usage data, asked once of someone who already answered about reports (#10707). */}
                 <UsageDataNotice />

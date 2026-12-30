@@ -365,6 +365,9 @@ again.
   out is not its `onCancel` or `onClose` gets a `DialogEdge` that names it, so an answer something
   waits on is still given. Its Close mounts the part anew, so one that is always there and opens
   itself (the palette) goes on listening.
+- **A dialog a window's notice opens gets a `DialogEdge` around it alone**, so the notice stays.
+  `app/src/edges.guard.test.tsx` reads what `NoticeList` holds, down to each dialog, and fails on
+  one without.
 - **Add none for a smaller part.** A part gets one only where the rest can be used without it.
 
 ## Tables, list rows and tree rows share one style each (DS-3)

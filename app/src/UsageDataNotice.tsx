@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 import type { UsageDataQuestion } from "./bindings";
+import { DialogEdge } from "./DialogEdges";
 import { Notice } from "./Notice";
 import { useReportConsent } from "./reportAnswers";
 import { answerUsageData, useReadAgainInFront, useUsageData } from "./usageDataAnswers";
@@ -49,9 +50,12 @@ export function UsageDataNotice() {
             ? "Who receives usage data, or what its privacy notice says, has changed since you said yes. Nothing is sent until you choose again."
             : "purlis can send usage data, if you say so. Nothing is sent now, and your answers about reports stay as they are."}
       </Notice>
-      {choosing && (
-        <UsageDataDialog question={question} onSave={answer} onNotNow={() => answer(false)} />
-      )}
+      {/* Where it cannot be drawn, Close answers nothing, and Choose… opens it again (#11035). */}
+      <DialogEdge onClose={() => setChoosing(false)}>
+        {choosing && (
+          <UsageDataDialog question={question} onSave={answer} onNotNow={() => answer(false)} />
+        )}
+      </DialogEdge>
     </>
   );
 }

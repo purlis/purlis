@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync, readdirSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { useEffect } from "react";
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { LayoutPanes } from "./LayoutPanes";
@@ -174,6 +175,70 @@ const written = (what: RegExp) =>
     ),
   );
 
+const PARSED = new Map(
+  SOURCE.map(({ file, text }) => [
+    file,
+    ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX),
+  ]),
+);
+
+/** Where the component `name` is written, as `file` names it: there, or where it imports it from.
+ *  Nothing for one of a package's. */
+function writtenAt(file: string, name: string): { file: string; node: ts.Node } | undefined {
+  for (const one of PARSED.get(file)?.statements ?? []) {
+    if (ts.isFunctionDeclaration(one) && one.name?.text === name) return { file, node: one };
+    if (ts.isVariableStatement(one)) {
+      const node = one.declarationList.declarations.find((each) => each.name.getText() === name);
+      if (node) return { file, node };
+    }
+    if (!ts.isImportDeclaration(one) && !ts.isExportDeclaration(one)) continue;
+    const names = ts.isImportDeclaration(one) ? one.importClause?.namedBindings : one.exportClause;
+    if (!names || !(ts.isNamedImports(names) || ts.isNamedExports(names))) continue;
+    const from = one.moduleSpecifier;
+    const as = [...names.elements].find((each) => each.name.text === name);
+    if (!as || !from || !ts.isStringLiteral(from) || !from.text.startsWith(".")) continue;
+    const at = resolve("/", dirname(file), from.text).slice(1);
+    const next = [`${at}.tsx`, `${at}/index.tsx`].find((each) => PARSED.has(each));
+    return next === undefined ? undefined : writtenAt(next, (as.propertyName ?? as.name).text);
+  }
+  return undefined;
+}
+
+/** Each dialog drawn in `node` outside every `DialogEdge`, as the components it is drawn through. */
+function bareDialogs(
+  file: string,
+  node: ts.Node,
+  through: readonly string[] = [],
+  seen = new Set<ts.Node>(),
+): string[] {
+  const found: string[] = [];
+  const read = (one: ts.Node): void => {
+    if (ts.isJsxElement(one) && one.openingElement.tagName.getText() === "DialogEdge") return;
+    if (ts.isJsxOpeningElement(one) || ts.isJsxSelfClosingElement(one)) {
+      const name = one.tagName.getText();
+      const at = writtenAt(file, name);
+      if (at?.file === "ui/dialog/Dialog.tsx") found.push(through.join(" > "));
+      else if (at && !seen.has(at.node)) {
+        seen.add(at.node);
+        found.push(...bareDialogs(at.file, at.node, [...through, name], seen));
+      }
+    }
+    ts.forEachChild(one, read);
+  };
+  read(node);
+  return [...new Set(found)];
+}
+
+/** Dialogs among the window's notices that had no boundary when this was first read (#11035): an
+ *  error in one still takes the window. One given a `DialogEdge` leaves this list; none is added. */
+const STILL_BARE = [
+  "SessionBusNotice > MidTurn",
+  "PoolPinChangedNotice > RemovePool",
+  "ForgeSignInEnded > ForgeGitLabSignIn",
+  "ForgeSignInEnded > ForgeDeviceSignIn",
+  "Onboarding > Welcome > GetProject > YourRepos > ForgeTokenSignIn",
+];
+
 describe("the source", () => {
   it("draws what a pane holds only from the function its edge is around", () => {
     expect(written(/<(ViewPane|SessionPane|EmptyPane)\b/g)).toEqual({ "LayoutPanes.tsx": 3 });
@@ -189,10 +254,18 @@ describe("the source", () => {
     expect(written(/<OnlyInFront\b/g)).toEqual({ "DialogEdges.tsx": 1 });
   });
 
-  it("draws the one dialog among the window's notices inside a boundary of its own", () => {
-    const app = SOURCE.find(({ file }) => file === "App.tsx")?.text;
-    expect(written(/<AddDockerPoolHost\b/g)).toEqual({ "App.tsx": 1 });
-    expect(app).toMatch(/<DialogEdge\b[^<]*>\s*<AddDockerPoolHost\b/);
+  it("draws no other dialog among the window's notices outside a boundary of its own", () => {
+    const app = PARSED.get("App.tsx") as ts.SourceFile;
+    const lists: ts.Node[] = [];
+    const look = (one: ts.Node): void => {
+      if (ts.isJsxElement(one) && one.openingElement.tagName.getText() === "NoticeList")
+        lists.push(one);
+      ts.forEachChild(one, look);
+    };
+    look(app);
+
+    expect(lists).toHaveLength(1);
+    expect(bareDialogs("App.tsx", lists[0])).toEqual(STILL_BARE);
   });
 
   it("starts the window under its last boundary, and nothing else starts one", () => {
