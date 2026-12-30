@@ -4048,11 +4048,11 @@ function App() {
                 {/* What purlis may send, asked once on this machine (#5688, #10707), once the
                 launch has settled and while no other question has the window. Where it cannot be
                 drawn, Close answers nothing for the person (#11035). */}
-                {launch !== undefined && !restoring && !settings.shows && (
-                  <DialogEdge>
+                <DialogEdges>
+                  {launch !== undefined && !restoring && !settings.shows && (
                     <AskWhatPurlisMaySend quiet={approving.length > 0 || asking} />
-                  </DialogEdge>
-                )}
+                  )}
+                </DialogEdges>
                 {/* Usage data, asked once of someone who already answered about reports (#10707). */}
                 <UsageDataNotice />
                 {/* Asked again once, after the next crash, for someone who chose Not now (#5700). */}

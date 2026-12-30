@@ -204,40 +204,48 @@ function writtenAt(file: string, name: string): { file: string; node: ts.Node } 
   return undefined;
 }
 
-/** Each dialog drawn in `node` outside every `DialogEdge`, as the components it is drawn through. */
-function bareDialogs(
-  file: string,
-  node: ts.Node,
-  through: readonly string[] = [],
-  seen = new Set<ts.Node>(),
-): string[] {
+/** What gives each dialog it holds a boundary. */
+const EDGES = ["DialogEdge", "DialogEdges"];
+
+/** Every place in `node` that draws a dialog outside all of {@link EDGES}, as the components it is
+ *  drawn through: a dialog reached two ways is two places, and one drawn twice is there twice. */
+function bareDialogs(file: string, node: ts.Node, through: readonly string[] = []): string[] {
   const found: string[] = [];
   const read = (one: ts.Node): void => {
-    if (ts.isJsxElement(one) && one.openingElement.tagName.getText() === "DialogEdge") return;
+    if (ts.isJsxElement(one) && EDGES.includes(one.openingElement.tagName.getText())) return;
     if (ts.isJsxOpeningElement(one) || ts.isJsxSelfClosingElement(one)) {
       const name = one.tagName.getText();
       const at = writtenAt(file, name);
       if (at?.file === "ui/dialog/Dialog.tsx") found.push(through.join(" > "));
-      else if (at && !seen.has(at.node)) {
-        seen.add(at.node);
-        found.push(...bareDialogs(at.file, at.node, [...through, name], seen));
-      }
+      // One that draws itself has been read already.
+      else if (at && !through.includes(name))
+        found.push(...bareDialogs(at.file, at.node, [...through, name]));
     }
     ts.forEachChild(one, read);
   };
   read(node);
-  return [...new Set(found)];
+  return found;
 }
 
-/** Dialogs among the window's notices that had no boundary when this was first read (#11035): an
+/** Every dialog among the window's notices with no boundary, and how often it is drawn (#11035): an
  *  error in one still takes the window. One given a `DialogEdge` leaves this list; none is added. */
-const STILL_BARE = [
-  "SessionBusNotice > MidTurn",
-  "PoolPinChangedNotice > RemovePool",
-  "ForgeSignInEnded > ForgeGitLabSignIn",
-  "ForgeSignInEnded > ForgeDeviceSignIn",
-  "Onboarding > Welcome > GetProject > YourRepos > ForgeTokenSignIn",
-];
+const STILL_BARE = {
+  "SessionBusNotice > MidTurn": 1,
+  "PoolPinChangedNotice > RemovePool": 2,
+  "ForgeSignInEnded > ForgeGitLabSignIn": 1,
+  "ForgeSignInEnded > ForgeDeviceSignIn": 1,
+  "Onboarding > Welcome > GetProject > YourRepos > ForgeTokenSignIn": 2,
+  "Onboarding > Welcome > ForgeSignIn > ForgeBrowserSignIn > ForgeDeviceSignIn": 2,
+  "Onboarding > Welcome > ForgeSignIn > ForgeBrowserSignIn > ForgeGitLabSignIn": 2,
+  "Onboarding > Welcome > ForgeSignIn > ForgeTokenSignIn": 2,
+};
+
+/** How often each of `places` is there. */
+const counted = (places: readonly string[]) => {
+  const count: Record<string, number> = {};
+  for (const place of places) count[place] = (count[place] ?? 0) + 1;
+  return count;
+};
 
 describe("the source", () => {
   it("draws what a pane holds only from the function its edge is around", () => {
@@ -265,7 +273,24 @@ describe("the source", () => {
     look(app);
 
     expect(lists).toHaveLength(1);
-    expect(bareDialogs("App.tsx", lists[0])).toEqual(STILL_BARE);
+    expect(counted(bareDialogs("App.tsx", lists[0]))).toEqual(STILL_BARE);
+  });
+
+  it("names each place a dialog is drawn bare, one already found elsewhere too", () => {
+    const file = "made-up.tsx";
+    const text = `
+      import { Dialog } from "./ui/dialog/Dialog";
+      function Asks() { return <Dialog title="Sure?" />; }
+      function One() { return <Asks />; }
+      function Two() { return <>{open && <Asks />}</>; }
+      function Held() { return <DialogEdge><Asks /></DialogEdge>; }
+      const list = <><One /><Two /><Held /><One /></>;`;
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    PARSED.set(file, source);
+    const list = source.statements[source.statements.length - 1];
+
+    expect(counted(bareDialogs(file, list))).toEqual({ "One > Asks": 2, "Two > Asks": 1 });
+    PARSED.delete(file);
   });
 
   it("starts the window under its last boundary, and nothing else starts one", () => {
