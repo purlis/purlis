@@ -26,6 +26,7 @@ use super::Kind;
 use super::policy::Refusal;
 use crate::forge::requestvouch::comment::{
     Comment, Fault, MOST_SUMMARY, NotPostable, may_hold_an_absolute_path, names_a_private_path,
+    undisguised,
 };
 
 /// The largest body read. A write over it is refused, never scanned in part.
@@ -54,12 +55,28 @@ const COMMANDS: &[&str] = &[
     "@kodiakhq",
 ];
 
-/// The names of the bots in [`COMMANDS`] and [`MERGE_LABELS`], with or without their `@`. `bors` is
-/// not read inside a longer word (`neighbors`), unless its command follows. Read of folded text.
+/// The names of the bots in [`COMMANDS`] and [`MERGE_LABELS`], with or without their `@`, whatever
+/// is written straight before them. Read of folded text without its [`ENDS_AS_A_BOT`] words.
 static BOT_NAMES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|\P{L})bors|bors\s+r[+=]|mergify|dependabot|kodiak")
+    Regex::new(r"bors|mergify|dependabot|kodiak").expect("a pattern this module wrote")
+});
+
+/// The ordinary words that end as a bot's name does. Read of folded text.
+static ENDS_AS_A_BOT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:neigh|ar|la)bors").expect("a pattern this module wrote"));
+
+/// A bot's name with a command that may merge after it, which no longer word excuses. Read of
+/// folded text.
+static BOT_COMMAND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"bors[\s:,]+(?:[rd][+=]|p=|(?:merge|delegate)\b)")
         .expect("a pattern this module wrote")
 });
+
+/// Whether `text` names a bot that merges, anywhere in it.
+fn names_a_bot(text: &str) -> bool {
+    let read = crate::casefold::folded(text);
+    BOT_COMMAND.is_match(&read) || BOT_NAMES.is_match(&ENDS_AS_A_BOT.replace_all(&read, " "))
+}
 
 /// Labels a bot merges on, compared with `_` and spaces taken as `-`, in lower case.
 const MERGE_LABELS: &[&str] = &[
@@ -397,14 +414,35 @@ fn is_a_bots_words(text: &str) -> bool {
     has_merge_command(text.trim_matches(|c: char| !c.is_alphanumeric()))
 }
 
-/// What keeps `text` out of a comment on either forge, whoever wrote it.
+/// How many turns of [`undisguised`] a text is read for.
+const MOST_TURNS: usize = 8;
+
+/// What keeps `text` out of a comment on either forge, whoever wrote it: as it is written, then as
+/// a reader or a web address's opener may take it ([`undisguised`]). One that still changes after
+/// [`MOST_TURNS`] is refused, since what it hides can't be read.
 fn unpostable(text: &str, project: &std::path::Path) -> Option<Fault> {
+    let mut read = text.to_owned();
+    for _ in 0..MOST_TURNS {
+        if let Some(fault) = fault_as_read(&read, project) {
+            return Some(fault);
+        }
+        let next = undisguised(&read);
+        if next == read {
+            return None;
+        }
+        read = next;
+    }
+    Some(Fault::AbsolutePath)
+}
+
+/// What keeps `text`, exactly as it is, out of a comment on either forge.
+fn fault_as_read(text: &str, project: &std::path::Path) -> Option<Fault> {
     if [Kind::GitHub, Kind::GitLab]
         .into_iter()
         .any(|kind| refused_on(kind, &[text]).is_some())
     {
         Some(Fault::Command)
-    } else if BOT_NAMES.is_match(&crate::casefold::folded(text)) {
+    } else if names_a_bot(text) {
         // Only here, never on the chat's own route: that one carries whole descriptions, where a
         // bot's name is a word like any other.
         Some(Fault::BotName)
