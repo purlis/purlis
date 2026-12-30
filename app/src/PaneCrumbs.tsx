@@ -3,6 +3,7 @@
 
 import {
   Fragment,
+  useCallback,
   useLayoutEffect,
   useState,
   type ComponentProps,
@@ -16,13 +17,15 @@ import { Button } from "./ui/button/Button";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 
 /**
- * **The way in the path the keyboard is on** (#10941), and what the path's element is handed to know
- * it. A name the path had cut away is scrolled into it once `App.css` has made the room.
+ * **The way in the path the keyboard is on** (#10941), and what the path's element (`path`) and
+ * each way's button (`way`) are handed to know it. A name the path had cut away is scrolled into it
+ * once `App.css` has made the room.
  *
  * The button says whether the focus is the keyboard's, a frame after it takes it, or after a key: a
  * press alone opens nothing. **Once open it stays open until the focus leaves the path**: the button
  * takes its word back as a pointer goes down on it, and a name that went back then would go from
- * under the press.
+ * under the press. **A press that makes the name the one shown takes its button away**, focus and
+ * all, and React says no blur for that, so the button's own going closes the path (`way`).
  */
 function useWayInSight() {
   const [at, setAt] = useState<HTMLElement | null>(null);
@@ -30,11 +33,21 @@ function useWayInSight() {
     // Returns nothing: a newer engine's call answers a promise, which is no effect's clean-up.
     at?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [at]);
+  const way = useCallback(
+    (button: HTMLElement | null) => () => setAt((now) => (now === button ? null : now)),
+    [],
+  );
   const look = ({ target }: { target: EventTarget }) =>
     requestAnimationFrame(() => {
-      if (target instanceof HTMLElement && target.matches("[data-focus-visible]")) setAt(target);
+      // Still there, too: the press may have taken it away within the frame.
+      if (
+        target instanceof HTMLElement &&
+        target.isConnected &&
+        target.matches("[data-focus-visible]")
+      )
+        setAt(target);
     });
-  return {
+  const path = {
     "data-keyboard": at === null ? undefined : "",
     onFocus: look,
     onKeyDown: look,
@@ -42,6 +55,7 @@ function useWayInSight() {
       if (!currentTarget.contains(relatedTarget)) setAt(null);
     },
   };
+  return { path, way };
 }
 
 /**
@@ -102,7 +116,7 @@ export function PaneCrumbs({
   return (
     <Tooltip tip={crumbs.elsewhere === null ? said : `${said} in ${crumbs.elsewhere}`}>
       <nav {...rest} className="pane-crumbs ui-text-meta" aria-label="Chat path">
-        <span className="crumb-path" {...inSight}>
+        <span className="crumb-path" {...inSight.path}>
           {crumbs.path.map((chat, at) => (
             <Fragment key={chat.session}>
               {at === last ? (
@@ -115,6 +129,7 @@ export function PaneCrumbs({
                 // The quiet ghost as words in the line (#3264): in the tab sequence, said out
                 // loud, cut to an ellipsis where the line squeezes it.
                 <Button
+                  ref={inSight.way}
                   variant="quiet"
                   size="sm"
                   inline

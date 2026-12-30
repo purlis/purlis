@@ -7,6 +7,7 @@
  * has the keyboard. What the path says is `PaneCrumbs.test.tsx`'s, and how it gives way in the
  * window `pane-crumbs.e2e.ts`'s. No picture: what is held is where each stop is, measured here.
  */
+import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, waitFor } from "storybook/test";
 import type { ListedChat } from "./chatsTree";
@@ -39,22 +40,30 @@ const PATH = [
 ];
 
 /** The line of a pane `width` px wide, with the longest state a task has; `byYou` where the person
- *  asked for the task on screen. */
+ *  asked for the task on screen. As in the window, a press on a name makes it the one shown where
+ *  the line `follows`. */
 function Line({
   width,
   byYou = false,
+  follows = false,
   onShow = () => undefined,
 }: {
   width: number;
   byYou?: boolean;
+  follows?: boolean;
   onShow?: (session: number) => void;
 }) {
-  const path = byYou ? [...PATH.slice(0, -1), { ...PATH[2], byYou }] : PATH;
+  const [shown, setShown] = useState(PATH[2].session);
+  const whole = byYou ? [...PATH.slice(0, -1), { ...PATH[2], byYou }] : PATH;
+  const path = whole.slice(0, whole.findIndex((on) => on.session === shown) + 1);
   return (
     <div className="pane-chips" style={{ inlineSize: width }}>
       <PaneCrumbs
         crumbs={{ path, elsewhere: null }}
-        onShow={onShow}
+        onShow={(session) => {
+          onShow(session);
+          if (follows) setShown(session);
+        }}
         state={
           <span className="shown-state">
             <span className="word">ended without a report</span>
@@ -234,4 +243,38 @@ export const TabbedThenPressed: Story = {
     await expect(args.onShow).toHaveBeenCalledTimes(1);
     await expect(args.onShow).toHaveBeenCalledWith(4);
   },
+};
+
+/** **A name the keyboard reached and a press made the one shown is no way any more**, so the path is
+ *  at rest again: its end is on screen, and what gives way is its start. */
+const shownBy =
+  (press: "Enter" | "pointer"): Story["play"] =>
+  async ({ canvas, userEvent }) => {
+    const own = canvas.getByRole("button", { name: "release steward" });
+    const between = canvas.getByRole("button", { name: "fix the login page" });
+    await userEvent.tab();
+    await untilFocused(() => own, "Tab reaches the session's own chat");
+    await userEvent.tab();
+    await untilFocused(() => between, "Tab reaches the chat between");
+    await waitFor(() => expectRingShown(between));
+
+    if (press === "Enter") await userEvent.keyboard("{Enter}");
+    else if (!(await pressWithTheEnginesPointer(between))) return;
+
+    const shown = await canvas.findByText("fix the login page", { selector: ".crumb.shown" });
+    await expect(between.isConnected, "the pressed name's button is gone").toBe(false);
+    await waitFor(() =>
+      expect(shown.getBoundingClientRect().right).toBeLessThanOrEqual(clipOf(shown).right + 0.5),
+    );
+    // The premise: the path is still too long for the line, so its start is what is cut.
+    await expect(own.getBoundingClientRect().left).toBeLessThan(clipOf(own).left - 1);
+  };
+
+export const TabbedThenShownByEnter: Story = {
+  args: { width: 170, follows: true },
+  play: shownBy("Enter"),
+};
+export const TabbedThenShownByPointer: Story = {
+  args: { width: 170, follows: true },
+  play: shownBy("pointer"),
 };
