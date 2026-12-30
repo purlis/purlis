@@ -560,7 +560,9 @@ export function RepoRows({
         <TableColumn>Stage</TableColumn>
         <TableColumn>{capitalised(requestOf(repos))}</TableColumn>
         <TableColumn>Mode</TableColumn>
-        <TableColumn>Save goes to</TableColumn>
+        <TableColumn size="fill" minWidth="12rem">
+          Save goes to
+        </TableColumn>
         <TableColumn hideName>Save</TableColumn>
       </TableHeader>
       <TableBody>
@@ -585,7 +587,9 @@ export function RepoRows({
               )}
             </TableCell>
             <TableCell>{`${repo.mode} (${repo.modeFrom})${repo.autosave ? " · auto-save" : ""}`}</TableCell>
-            <TableCell data-testid="save-goes-to">{repoSaveGoesTo(repo, workspace)}</TableCell>
+            <TableCell data-testid="save-goes-to" className="saving-goes-to">
+              {repoSaveGoesTo(repo, workspace)}
+            </TableCell>
             <TableCell>
               <IconButton
                 size="sm"

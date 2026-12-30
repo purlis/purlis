@@ -14,7 +14,7 @@ import { RepoRows } from "./SavingView";
 const repo = (name: string, over: Partial<RepoSaving>): RepoSaving => ({
   name,
   mode: "push",
-  modeFrom: "charter.toml",
+  modeFrom: "purlis.toml",
   autosave: false,
   stage: "changed",
   branch: "main",
@@ -52,5 +52,9 @@ export const AllowlistEditHeld: Story = {
     await expect(canvas.getByRole("button", { name: "Save web" })).not.toHaveAttribute(
       "aria-disabled",
     );
+    // The sentence wraps in its column, so each row's Save is in sight with nothing to scroll.
+    const frame = canvasElement.querySelector(".saving-repos");
+    if (frame === null) throw new Error("no frame around the repos");
+    await expect(frame.scrollWidth).toBeLessThanOrEqual(frame.clientWidth);
   },
 };

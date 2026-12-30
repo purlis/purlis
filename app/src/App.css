@@ -6939,6 +6939,10 @@ nav.piece-files-head {
   white-space: nowrap;
   color: var(--text-secondary);
 }
+/* Where a save goes is a sentence: it wraps, so the row's Save stays in sight. */
+.saving-repos td.saving-goes-to {
+  white-space: normal;
+}
 .saving-repos tr[data-stage="blocked"] td {
   color: var(--state-failed);
 }
