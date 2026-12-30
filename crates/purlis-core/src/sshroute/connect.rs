@@ -40,6 +40,9 @@ pub enum Finding {
     /// a machine whose SSH is down, or from a key it couldn't save here: what ssh said, to be
     /// shown.
     NotMetThrough { host: String, said: String },
+    /// The sign-in failed and the machine then showed no key, so whether it is still the machine
+    /// trusted couldn't be checked: what ssh said of the sign-in, to be shown.
+    KeyNotChecked { host: String, said: String },
     /// The machine presents a key other than the one pinned or confirmed.
     KeyChanged {
         host: String,
@@ -182,6 +185,7 @@ impl Finding {
             | Finding::NotSsh { .. }
             | Finding::NotMet { .. }
             | Finding::NotMetThrough { .. }
+            | Finding::KeyNotChecked { .. }
             | Finding::ImageUnreachable { .. }
             | Finding::ImageLate { .. }
             | Finding::EngineSilent { .. }
@@ -616,16 +620,21 @@ pub fn probe(
     settings_in: &Path,
     resolved: &Resolved,
 ) -> Result<Route, Finding> {
-    // Nothing met where it was met before: the machine went away, or what reaches it did.
+    // Nothing met where it was met before: the machine went away, or what reaches it did, or it
+    // answers and shows no key. The sign-in's own words say the most of why.
     let gone = |said| {
         reachable(route, resolved)
             .err()
-            .unwrap_or_else(|| unmet(route, resolved, said))
+            .unwrap_or_else(|| Finding::KeyNotChecked {
+                host: route.host().to_owned(),
+                said,
+            })
     };
     socket_found(ssh, route, pool, key, settings_in, &resolved.user, gone)
 }
 
-/// [`probe`], with `gone` saying what a machine is that let nobody in and then showed no key.
+/// [`probe`], with `gone` saying what a machine is that let nobody in and then showed no key,
+/// from what ssh said of the sign-in.
 fn socket_found(
     ssh: &Path,
     route: &Route,
@@ -657,7 +666,7 @@ fn socket_found(
                 now,
             },
             Ok(_) => Finding::SignInRefused { host: host() },
-            Err(said) => gone(said),
+            Err(_) => gone(signed_in.said),
         });
     }
     let probed = super::run(

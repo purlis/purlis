@@ -100,6 +100,19 @@ fn every() -> Vec<Row> {
             ActionId::CheckAgain,
         ),
         row(
+            Finding::KeyNotChecked {
+                host: "build-box".into(),
+                said: "me@build-box: Permission denied (publickey).".into(),
+            },
+            ssh,
+            "not-met-through",
+            "purlis couldn't sign in to build-box (it said: me@build-box: Permission denied \
+             (publickey)). It then couldn't read build-box's key, so it couldn't check that this \
+             is still the machine you trusted. Check that build-box is on, and that your jump \
+             host or VPN is up if you use one, then check again.",
+            ActionId::CheckAgain,
+        ),
+        row(
             Finding::KeyChanged {
                 host: "build-box".into(),
                 pinned: key(KEY),
@@ -406,11 +419,12 @@ fn variant(finding: &Finding) -> usize {
         Finding::NotSsh { .. } => 24,
         Finding::NotMetThrough { .. } => 25,
         Finding::KernelShort { .. } => 26,
-        Finding::ImageLate { .. } => 27,
+        Finding::KeyNotChecked { .. } => 27,
+        Finding::ImageLate { .. } => 28,
     }
 }
 
-const VARIANTS: usize = 27;
+const VARIANTS: usize = 28;
 
 fn facts(route: &str, finding: &Finding) -> Facts {
     let tls = crate::tlsroute::is_tcp(route).then(|| crate::tlsroute::Files {

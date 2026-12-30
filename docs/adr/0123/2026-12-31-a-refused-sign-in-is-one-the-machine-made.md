@@ -6,8 +6,9 @@ Corrects two rows of §7's table and how §2's probe is run. The rest of this re
 
 - **SSH accepts the sign-in.** ssh ends the same way for a key the machine doesn't take and for a
   jump host or VPN that is down. purlis says the sign-in was refused only where the machine,
-  contacted again right after, shows its trusted key. Where it shows none, the finding is the one
-  for a machine that didn't answer, and a made pool keeps trying. The words also name the way out
+  contacted again right after, shows its trusted key. Where it shows none, purlis says the machine
+  didn't answer, or, where it does, that its key couldn't be checked, with what ssh said of the
+  sign-in. A made pool keeps trying then. The words also name the way out
   for an SSH agent only the person's shell sets: `IdentityAgent` in `~/.ssh/config`. purlis doesn't
   read the login shell's environment.
 - **The image can be pulled there.** The finding carries what Docker said, cleaned and cut as other

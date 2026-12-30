@@ -666,7 +666,8 @@ pub fn cause(finding: &Finding) -> &'static str {
         Finding::NoAnswer { .. } => "no-answer",
         Finding::NotSsh { .. } => "not-ssh",
         Finding::NotMet { .. } => "not-met",
-        Finding::NotMetThrough { .. } => "not-met-through",
+        // The same check: purlis couldn't meet the machine, and can't tell what stopped it.
+        Finding::NotMetThrough { .. } | Finding::KeyNotChecked { .. } => "not-met-through",
         Finding::KeyChanged { .. } => "pool-pin-changed",
         Finding::SignInRefused { .. } => "sign-in-refused",
         Finding::NoEngine { .. } => "no-engine",
@@ -772,6 +773,15 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
                  it{}. Run the command under See what this does to watch purlis's first contact, \
                  or use Get help.",
                 shown(&beyond_the_refused_sign_in(said))
+            ),
+            check_again(),
+        ),
+        Finding::KeyNotChecked { host, said } => (
+            format!(
+                "purlis couldn't sign in to {host}{}. It then couldn't read {host}'s key, so it \
+                 couldn't check that this is still the machine you trusted. Check that {host} is \
+                 on, and that your jump host or VPN is up if you use one, then check again.",
+                shown(said)
             ),
             check_again(),
         ),
@@ -1474,6 +1484,13 @@ fn see_of(finding: &Finding, connect: &Connecting) -> Option<super::See> {
                  to it. The third signs in to {host} as purlis does, never asking for a password."
             ),
             format!("ssh-add -l\nssh-add\n{to} -o BatchMode=yes true"),
+        ),
+        Finding::KeyNotChecked { host, .. } => see(
+            format!(
+                "This signs in to {host} as purlis does, never asking for a password, and prints \
+                 what SSH says as it goes, so you can see where it stops. It changes nothing there."
+            ),
+            format!("{to} -v -o BatchMode=yes true"),
         ),
         Finding::NoEngine { host, .. } => see(
             format!(

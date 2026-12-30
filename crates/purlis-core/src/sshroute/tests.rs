@@ -1026,9 +1026,9 @@ fn an_ssh_that_meets(folder: &Path, signed_in: i32, met: Option<&HostKey>) -> st
         &ssh,
         format!(
             "#!/bin/sh\nf=\nfor a in \"$@\"; do case $a in\n\
-             StrictHostKeyChecking=yes) exit {signed_in} ;;\n\
+             StrictHostKeyChecking=yes) echo 'not let in' >&2; exit {signed_in} ;;\n\
              UserKnownHostsFile=*) f=$(printf %s \"$a\" | sed 's/^UserKnownHostsFile=\"//; s/\"$//') ;;\n\
-             esac; done\n{saves}\nexit 0\n"
+             esac; done\n{saves}\necho 'not met' >&2\nexit 0\n"
         ),
     )
     .unwrap();
@@ -1105,8 +1105,10 @@ fn a_sign_in_is_refused_only_where_the_machine_then_shows_the_trusted_key() {
     assert!(!refused.remote_state().retries());
 
     let past_a_jump = found(None, &resolved_at(silent, true));
+    // What ssh said of the sign-in is told, never what it said of the second contact.
     assert!(
-        matches!(past_a_jump, connect::Finding::NotMetThrough { .. }),
+        matches!(&past_a_jump, connect::Finding::KeyNotChecked { said, .. }
+            if said.contains("not let in") && !said.contains("not met")),
         "{past_a_jump:?}"
     );
     assert!(past_a_jump.remote_state().retries());
