@@ -298,7 +298,7 @@ fn every_command() -> Vec<Command> {
             project: "01J9PRJCT00000000000000000".into(),
         },
         // Whether a chat's prompt is empty, and a line typed only there: the window's alone
-        // (1.139).
+        // (1.138).
         Command::PromptOf {
             project: "01J9PRJCT00000000000000000".into(),
             chat: CHAT.into(),

@@ -29,7 +29,7 @@ person sent a line at that chat. The session host had seen them, and nothing ask
 - **The host looks and types in one step**, under the lock it types every key with, so no key can come
   in between.
 - **Where the host can't be asked, the window's rule stands alone**, as before: a chat on a runner, or
-  a host older than session protocol 1.139.
+  a host older than session protocol 1.138.
 - **The window waits three seconds for the host's word**, and no answer is *not known*: the phone is
   answered within 30 seconds, and the host is asked more than once in them. An answer lost once the
   line was sent is different: the line may have been typed, and is never said not to have been.
