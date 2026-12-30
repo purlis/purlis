@@ -416,14 +416,23 @@ mod stages {
             vec![waiting(upstream::RUNNER_CONTAINER, "PodInitializing", "")],
         );
         assert_eq!(stage::stage_of(Some(&pulling)).0, stage::PULLING);
-        let failing = pod(
-            Some("True"),
-            vec![waiting(upstream::KEY_STEP, "ImagePullBackOff", "")],
-            Vec::new(),
-        );
-        let (reason, message) = stage::stage_of(Some(&failing));
-        assert_eq!(reason, stage::PULLING);
-        assert!(message.contains("ImagePullBackOff"), "{message}");
+        for why in [
+            "ImagePullBackOff",
+            "InvalidImageName",
+            "ImageInspectError",
+            "RegistryUnavailable",
+        ] {
+            let failing = pod(
+                Some("True"),
+                vec![waiting(upstream::KEY_STEP, why, "")],
+                Vec::new(),
+            );
+            let (reason, message) = stage::stage_of(Some(&failing));
+            assert_eq!(reason, stage::PULLING);
+            // The words a desktop tells a failed pull by.
+            let said = format!("is not pulled yet: {why}");
+            assert!(message.contains(&said), "{message}");
+        }
         let mut started = waiting(upstream::KEY_STEP, "", "sha256:abc");
         started.state = Some(ContainerState {
             terminated: Some(ContainerStateTerminated::default()),
