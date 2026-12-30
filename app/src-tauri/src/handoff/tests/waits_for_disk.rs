@@ -939,6 +939,10 @@ impl AtTheFloor {
         std::fs::write(clone.join(".git/info/exclude"), "target/\n").expect("what git ignores");
         let at = this.mine.to_str().expect("a path");
         git(clone, &["worktree", "add", "-q", "-b", "mine", at]);
+        // As purlis's own cut leaves it: its base is recorded.
+        git(clone, &["config", "branch.mine.charterBase", "main"]);
+        // A `target/` is a build output only beside one.
+        std::fs::write(this.mine.join("Cargo.toml"), "[workspace]\n").expect("a manifest");
         this.world.held.hand_to_sweeper(
             purlis_core::sweep::Trigger::ProjectOpened,
             purlis_core::sweep::sweeper::every_folder(this.world.held.root()),
@@ -1015,6 +1019,11 @@ fn a_waiting_task_s_sweep_clears_nothing_above_the_floor_without_the_person_s_ye
 
     assert!(target.exists(), "only the floor clears before the yes");
     assert_eq!(waiting_in(&at.world.held), [first, second]);
+
+    // The control: it is one that goes, once its disk is at the floor again.
+    at.world.disk.has(12 * GB);
+    at.world.disk.is_read();
+    until("the floor clears it", || !target.exists());
 }
 
 #[test]
