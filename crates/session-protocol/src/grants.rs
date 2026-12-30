@@ -37,7 +37,7 @@
 //! | `start_saving`, `stop_saving`, `fetch_project`, `mid_turn`, and the pushed `saving` and `who_is_mid_turn` (1.7) | yes | | | | | |
 //! | `record`, a write in the event log the host holds (1.8) | yes | | | | | |
 //! | `board_moved`, `board` (1.10), and the pushed `home_moved` (1.136) | yes | | | | | |
-//! | `prompt_of`, `type_if_empty` (1.138), whether a chat's prompt is empty, and a line typed only there | yes | | | | | |
+//! | `prompt_of`, `type_if_empty` (1.139), whether a chat's prompt is empty, and a line typed only there | yes | | | | | |
 //! | `browse`, an act of a chat's browser, and a browser's `reach` (1.11) | yes | | | | | relayed (1.38) |
 //! | `programs_of` (1.13), a project's browsers among them | yes | | | | | relayed (1.67), its own window's alone; refused `programs_not_known` for a runner before 1.67 (1.68) |
 //! | `which_host` and `start_came_to` (1.135), what a start whose answer was lost came to | yes | | | | | relayed, its own window's starts alone |

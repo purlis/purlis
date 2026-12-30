@@ -2999,7 +2999,7 @@ impl Hosting {
         })
     }
 
-    /// What the prompt of chat `program` of `project` holds (1.138, #10601), for a link that holds
+    /// What the prompt of chat `program` of `project` holds (1.139, #10601), for a link that holds
     /// the project.
     fn prompt_of(&self, project: &str, program: &str, peer: &Peer) -> Result<Answer, Refusal> {
         let (channel, number) = {
@@ -3023,7 +3023,7 @@ impl Hosting {
     }
 
     /// Types purlis's line `bytes` into chat `program` of `project` only where its prompt is empty
-    /// (1.138, #10601), for a link that holds the project. `known_empty` is what the window knows.
+    /// (1.139, #10601), for a link that holds the project. `known_empty` is what the window knows.
     fn type_if_empty(
         &self,
         project: &str,

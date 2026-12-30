@@ -112,7 +112,7 @@
 //! 1.135's word of which host this is and of what a start came to (#10845, ids 307 to 311).
 //! 1.136's stop pressed in a window and what its home makes of it, and the word that the home moved
 //! (#2226, id 312).
-//! 1.138's word of whether a chat's prompt is empty, and a line typed only there (#10601, ids 313
+//! 1.139's word of whether a chat's prompt is empty, and a line typed only there (#10601, ids 313
 //! to 317).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
@@ -322,7 +322,7 @@ fn the_version_negotiated_is_the_session_protocols() {
 }
 
 /// A word this build does not know says nothing of the prompt, so no line is typed or kept out by
-/// it (1.138).
+/// it (1.139).
 #[test]
 fn what_a_prompt_holds_in_a_word_of_a_later_minor_reads_as_not_known() {
     let later = json!({"reply": {"re": 1, "ok": {"prompt": {"holds": "a_later_word"}}}});

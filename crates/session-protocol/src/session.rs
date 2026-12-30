@@ -930,19 +930,19 @@ use crate::view::{Limits, Views};
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
 ///
-/// 1.138 has a host say whether a chat's prompt is empty, and type a line only where it is
+/// 1.139 has a host say whether a chat's prompt is empty, and type a line only where it is
 /// (#10601, [`Command::PromptOf`], [`Command::TypeIfEmpty`], [`KNOWS_PROMPTS`]). The question and
-/// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`
+/// the line are two commands of their own, so a host before 1.139 refuses both `unknown_command`
 /// and types nothing.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 138,
+    minor: 139,
 };
 
 /// The version that first says whether a chat's prompt is empty (#10601).
 pub const KNOWS_PROMPTS: Version = Version {
     major: 1,
-    minor: 138,
+    minor: 139,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
@@ -1701,7 +1701,7 @@ pub enum Whose {
     Unknown,
 }
 
-/// **What a chat's prompt holds, as the host that types into it knows** (1.138, #10601): never the
+/// **What a chat's prompt holds, as the host that types into it knows** (1.139, #10601): never the
 /// words, nor who typed them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1737,12 +1737,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         whose: Option<Whose>,
     },
-    /// **Whether chat `chat`'s prompt is empty** (1.138, #10601), as the host followed the keys
+    /// **Whether chat `chat`'s prompt is empty** (1.139, #10601), as the host followed the keys
     /// typed into it. Answered [`Answer::Prompt`]. The window's alone, of a chat in a project its
     /// link holds ([`crate::grants::Power::Board`]), and never relayed.
     PromptOf { project: String, chat: String },
     /// **`bytes`, a line of purlis's, typed into chat `chat` only where its prompt is empty**
-    /// (1.138, #10601): asked and typed in one step, so no other link's key comes between.
+    /// (1.139, #10601): asked and typed in one step, so no other link's key comes between.
     /// `known_empty` says the window followed the chat's keys from its start and knows of nothing
     /// there: the line is then kept out only where the host knows that something is
     /// ([`PromptHolds::Something`]). Without it, it is typed only where the host knows that nothing
@@ -3890,9 +3890,9 @@ pub enum Answer {
     HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
-    /// What a chat's prompt holds: [`Command::PromptOf`] (1.138).
+    /// What a chat's prompt holds: [`Command::PromptOf`] (1.139).
     Prompt { holds: PromptHolds },
-    /// Whether the line was typed, the prompt being empty: [`Command::TypeIfEmpty`] (1.138).
+    /// Whether the line was typed, the prompt being empty: [`Command::TypeIfEmpty`] (1.139).
     TypedIfEmpty { typed: bool },
     /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
     ThisHost { host: String },
