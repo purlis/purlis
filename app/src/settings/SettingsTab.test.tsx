@@ -68,6 +68,7 @@ describe("Settings, at the You level", () => {
       "Chats list",
       "Attention",
       "Reports",
+      "Usage data",
       "Diagnostics",
       "This machine",
       "Browsers",

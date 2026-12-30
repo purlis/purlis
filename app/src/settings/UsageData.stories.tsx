@@ -1,0 +1,208 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **You › Usage data** (#10708, spec #10702): each state Settings can show it in, over a core with
+ * a test recipient (`usageDataHere.testkit.ts`), since no build has a real one yet. Drawn, held to
+ * axe, walked by the keyboard and pictured in every pictured theme cell
+ * (`docs/component-stories.md`).
+ */
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { expectFocusInSight, untilFocused } from "../stories.testkit";
+import { SettingGroup } from "./components";
+import { LiveRow } from "./SettingsTab";
+import type { LiveSetting } from "./groups";
+import { usageDataGroup } from "./usageData";
+import { ID, OLD_ID, SENT, standIn, usage, WAITING, type Core } from "./usageDataHere.testkit";
+
+let core: Core;
+
+function UsageData() {
+  const group = usageDataGroup();
+  return (
+    <SettingGroup label={group.label} help={group.help}>
+      {group.settings.map((one) => (
+        <LiveRow key={one.id} setting={one as LiveSetting} />
+      ))}
+    </SettingGroup>
+  );
+}
+
+const meta = {
+  component: UsageData,
+  // What this machine holds: a story's `parameters.core`, nothing answered by default.
+  beforeEach: ({ parameters }) => {
+    core = standIn(parameters.core as Partial<Core> | undefined);
+    return () => clearMocks();
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ inlineSize: 720 }}>
+        <Story />
+      </div>
+    ),
+  ],
+} satisfies Meta<typeof UsageData>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** A machine that said yes a while ago: an ID it had before, one send waiting, three made. */
+const ON = usage("yes", { id: ID, previous_ids: [OLD_ID], waiting: WAITING, sent: SENT });
+
+const dialogs = () => within(document.body);
+
+async function takesTheKeyboard(control: HTMLElement, what: string) {
+  control.focus();
+  await untilFocused(() => control, `${what} takes the keyboard`);
+  expectFocusInSight();
+}
+
+async function closedByEsc(press: (keys: string) => Promise<void>) {
+  await press("{Escape}");
+  await waitFor(() => expect(dialogs().queryByRole("dialog")).toBeNull());
+}
+
+/** **Unanswered**: nothing chosen for the person; Tab reaches Send, and Space keeps a yes. */
+export const Unanswered: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByRole("button", { name: "See exactly what's sent…" });
+    for (const radio of canvas.getAllByRole("radio")) await expect(radio).not.toBeChecked();
+    await userEvent.tab();
+    await untilFocused(() => canvas.getByRole("radio", { name: "Send" }), "Tab reaches Send");
+    expectFocusInSight();
+    await userEvent.keyboard(" ");
+    await waitFor(() => expect(core.answers).toEqual([true]));
+    await waitFor(() => expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked());
+  },
+};
+
+/** **On**: what waits and every send are listed; Enter opens the exact bytes of each, Esc closes. */
+export const On: Story = {
+  parameters: { core: { usage: ON } },
+  play: async ({ canvas, userEvent }) => {
+    const next = await canvas.findByRole("grid", { name: "Waiting to be sent" });
+    await takesTheKeyboard(within(next).getByRole("row"), "the next send");
+    await userEvent.keyboard("{Enter}");
+    await dialogs().findByRole("dialog", { name: "Waiting to be sent" });
+    await closedByEsc(userEvent.keyboard);
+    const list = await canvas.findByRole("grid", { name: "Sent from this computer" });
+    await takesTheKeyboard(within(list).getAllByRole("row")[1], "a send");
+    await userEvent.keyboard("{Enter}");
+    const dialog = await dialogs().findByRole("dialog");
+    // The dialog fades in: its bytes are read once it has.
+    await waitFor(() => expect(within(dialog).getByText(SENT[1].bytes)).toBeVisible());
+    await closedByEsc(userEvent.keyboard);
+  },
+};
+
+/** **On, with nothing recorded yet**: both lists say so, and Enter opens a sample's bytes. */
+export const NothingYet: Story = {
+  parameters: { core: { usage: usage("yes", { id: ID }) } },
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByText("Nothing is waiting to be sent.")).toBeVisible();
+    await expect(canvas.getByText("Nothing has been sent from this computer.")).toBeVisible();
+    await takesTheKeyboard(
+      canvas.getByRole("button", { name: "See exactly what's sent…" }),
+      "See exactly what's sent…",
+    );
+    await userEvent.keyboard("{Enter}");
+    await dialogs().findByRole("dialog", { name: "What usage data sends" });
+    await closedByEsc(userEvent.keyboard);
+  },
+};
+
+/** **Off**: a no holds nothing, so there is nothing to ask to have deleted. */
+export const Off: Story = {
+  parameters: { core: { usage: usage("said_no") } },
+  play: async ({ canvas }) => {
+    await waitFor(() => expect(canvas.getByRole("radio", { name: "Don't send" })).toBeChecked());
+    await expect(canvas.getByRole("button", { name: "Delete my data…" })).toBeDisabled();
+  },
+};
+
+/** **Turned off**: one key stops it, and only then are the deleted IDs offered, once. */
+export const TurnedOff: Story = {
+  parameters: { core: { usage: ON }, screenshot: "page" },
+  play: async ({ canvas, userEvent }) => {
+    await waitFor(() => expect(canvas.getByRole("radio", { name: "Send" })).toBeChecked());
+    await takesTheKeyboard(canvas.getByRole("radio", { name: "Send" }), "Send");
+    await userEvent.keyboard("{ArrowDown}");
+    const offer = await dialogs().findByRole("dialog", { name: "Usage data is off" });
+    await expect(core.answers).toEqual([false]);
+    await waitFor(() => expect(within(offer).getByText(/7c1e9b52/)).toBeVisible());
+    await userEvent.tab();
+    expectFocusInSight();
+  },
+};
+
+/** **Delete my data**: every ID with its Copy and where to write; Esc closes, nothing changed. */
+export const DeleteMyData: Story = {
+  parameters: { core: { usage: ON }, screenshot: "page" },
+  play: async ({ canvas, userEvent }) => {
+    const button = canvas.getByRole("button", { name: "Delete my data…" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await takesTheKeyboard(button, "Delete my data…");
+    await userEvent.keyboard("{Enter}");
+    await dialogs().findByRole("dialog", { name: "Delete my data" });
+    await closedByEsc(userEvent.keyboard);
+    await expect(core.answers).toEqual([]);
+    await userEvent.keyboard("{Enter}");
+    const again = await dialogs().findByRole("dialog", { name: "Delete my data" });
+    await waitFor(() => expect(within(again).getByText(/7c1e9b52/)).toBeVisible());
+    await userEvent.tab();
+    expectFocusInSight();
+  },
+};
+
+/** **`DO_NOT_TRACK` over a yes**: said on the page, and Don't send can still be reached. */
+export const HeldByDoNotTrack: Story = {
+  parameters: {
+    core: { usage: usage("do_not_track", { id: ID, waiting: WAITING, sent: SENT }) },
+  },
+  play: async ({ canvas, userEvent }) => {
+    await expect(await canvas.findByText("Usage data is off")).toBeVisible();
+    await takesTheKeyboard(canvas.getByRole("radio", { name: "Send" }), "Send");
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(core.answers).toEqual([false]));
+    await closedByEsc(userEvent.keyboard);
+  },
+};
+
+/** **`DO_NOT_TRACK` before any answer**: a yes is out of reach while it is set. */
+export const DoNotTrackUnanswered: Story = {
+  parameters: { core: { usage: usage("not_answered", {}, true) } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("Usage data is off")).toBeVisible();
+    await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
+  },
+};
+
+/** **A build with no recipient**, as every build is today: it says that it cannot send. */
+export const CannotSend: Story = {
+  parameters: { core: { usage: usage("no_recipient") } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText("This build cannot send usage data")).toBeVisible();
+    await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
+  },
+};
+
+/** **A yes to other terms**: paused, with nothing chosen until the person chooses again. */
+export const OtherTerms: Story = {
+  parameters: { core: { usage: usage("other_terms", { id: ID, sent: SENT }) } },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByText(/has changed since you said yes/)).toBeVisible();
+    for (const radio of canvas.getAllByRole("radio")) await expect(radio).not.toBeChecked();
+  },
+};
+
+/** **Not read**: why, and no claim about what waits or was sent. */
+export const Unread: Story = {
+  parameters: { core: { unread: "purlis could not read Usage data on this machine: denied" } },
+  play: async ({ canvas }) => {
+    await expect((await canvas.findAllByText(/could not be read/))[0]).toBeVisible();
+    await expect(canvas.queryByText(/Nothing has been sent/)).toBeNull();
+  },
+};

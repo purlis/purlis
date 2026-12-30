@@ -85,6 +85,7 @@ describe("what a search finds", () => {
   it("finds a group by the other words it is called (#5688)", () => {
     expect(found(levels, "telemetry").flatMap((one) => one.groups.map((g) => g.id))).toEqual([
       "you.reports",
+      "you.usage",
     ]);
   });
 
