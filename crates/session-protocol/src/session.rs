@@ -929,9 +929,15 @@ use crate::view::{Limits, Views};
 /// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
+///
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 136,
+    minor: 137,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).

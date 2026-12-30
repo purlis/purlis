@@ -222,6 +222,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Each chat's Chat state as the window's page worked it out, for a paired phone (#10130):
     // what this window's own page tells of a project it holds, which no link tells for it.
     "phone_chat_states",
+    // The open chats a phone is shown the conversation of only, and the person's press that lets phones
+    // be shown one whole (#10585): theirs at this machine alone, as what it showed may hold a secret.
+    "chats_from_before",
+    "show_chat_on_phones",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.

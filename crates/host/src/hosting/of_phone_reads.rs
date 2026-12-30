@@ -620,7 +620,7 @@ impl Hosting {
                     windows.retain(|(_, knows, _)| *knows);
                     // The window is there and too old to be asked: it is read in it.
                     if windows.is_empty() {
-                        return Err(Reading::OpenOnYourComputer {});
+                        return Err(Reading::OpenOnYourComputer { from_before: false });
                     }
                 }
                 for (link, _, told) in windows {
@@ -688,12 +688,12 @@ impl Hosting {
                 return Reading::TooLarge {};
             }
             if super::of_phone_screens::holds_a_control(rows) {
-                return Reading::OpenOnYourComputer {};
+                return Reading::OpenOnYourComputer { from_before: false };
             }
         }
         // An answer of another kind than was asked shows nothing.
         if read_what(&read).is_some_and(|answered| answered != what) {
-            return Reading::OpenOnYourComputer {};
+            return Reading::OpenOnYourComputer { from_before: false };
         }
         // Still paired as it is sent: a phone removed while the window read has nothing.
         self.while_paired(device, || for_a_phone(read))
@@ -710,7 +710,7 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
         PhoneRead::Changes { .. } => Some(PhoneReads::Changes),
         PhoneRead::Conversation { .. } => Some(PhoneReads::Conversation),
         PhoneRead::History { .. } => Some(PhoneReads::History),
-        PhoneRead::OpenOnYourComputer {} | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
+        PhoneRead::OpenOnYourComputer { .. } | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
     }
 }
 
@@ -819,7 +819,9 @@ fn for_a_phone(read: PhoneRead) -> Reading {
         PhoneRead::History { rows, earlier } => {
             Reading::Shown(ReadShown::History { rows, earlier })
         }
-        PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
+        PhoneRead::OpenOnYourComputer { from_before } => {
+            Reading::OpenOnYourComputer { from_before }
+        }
         PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},
     }

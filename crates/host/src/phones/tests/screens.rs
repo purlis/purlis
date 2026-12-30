@@ -159,16 +159,36 @@ async fn a_withheld_screen_clears_the_one_before() {
     home.shows(watch.watch, a_screen("one")).await;
     assert_eq!(on.screen().await, (1, 1, shown("one")));
 
-    home.shows(watch.watch, PhoneScreen::OpenOnYourComputer {})
-        .await;
+    home.shows(
+        watch.watch,
+        PhoneScreen::OpenOnYourComputer { from_before: false },
+    )
+    .await;
 
     assert_eq!(
         on.screen().await,
-        (1, 2, ScreenShown::OpenOnYourComputer {})
+        (1, 2, ScreenShown::OpenOnYourComputer { from_before: false })
     );
     // And the watch goes on: the next that can be shown is.
     assert!(home.shows(watch.watch, a_screen("two")).await);
     assert_eq!(on.screen().await, (1, 3, shown("two")));
+}
+
+#[tokio::test]
+async fn a_phone_is_told_that_a_screen_is_withheld_as_its_chat_is_from_before() {
+    let (home, mut on, _, watch) = a_watched_chat().await;
+
+    home.shows(
+        watch.watch,
+        PhoneScreen::OpenOnYourComputer { from_before: true },
+    )
+    .await;
+
+    let withheld = ScreenShown::OpenOnYourComputer { from_before: true };
+    assert_eq!(on.screen().await, (1, 1, withheld));
+    // The person let phones be shown it meanwhile.
+    assert!(home.shows(watch.watch, a_screen("one")).await);
+    assert_eq!(on.screen().await, (1, 2, shown("one")));
 }
 
 #[tokio::test]
@@ -187,7 +207,7 @@ async fn a_shell_tab_cannot_be_watched() {
 
     assert_eq!(
         on.screen().await,
-        (1, 1, ScreenShown::OpenOnYourComputer {})
+        (1, 1, ScreenShown::OpenOnYourComputer { from_before: false })
     );
     assert!(!home.was_asked_to_show().await);
     assert_eq!(home.log.said(), [format!("linked {PHONE}")]);
@@ -281,7 +301,11 @@ async fn a_phone_looks_at_no_more_than_so_many_screens_a_minute_over_all_its_lin
         on.watches(most, chat, RUN).await;
         assert_eq!(
             on.screen().await,
-            (most, 1, ScreenShown::OpenOnYourComputer {})
+            (
+                most,
+                1,
+                ScreenShown::OpenOnYourComputer { from_before: false }
+            )
         );
         let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
         let Reading::Refused { why } = on.reading(id).await else {
@@ -327,7 +351,7 @@ async fn a_window_that_goes_silent_leaves_its_screen_to_be_opened_on_the_compute
 
     assert_eq!(
         on.screen().await,
-        (1, 2, ScreenShown::OpenOnYourComputer {})
+        (1, 2, ScreenShown::OpenOnYourComputer { from_before: false })
     );
     assert_eq!(home.is_unwatched().await, watch.watch);
     assert!(!home.shows(watch.watch, a_screen("late")).await);
@@ -380,7 +404,7 @@ async fn a_window_that_goes_leaves_its_screen_to_be_opened_on_the_computer() {
     // Its link ended: nothing masks the screen now.
     assert_eq!(
         on.screen().await,
-        (1, 2, ScreenShown::OpenOnYourComputer {})
+        (1, 2, ScreenShown::OpenOnYourComputer { from_before: false })
     );
 }
 
@@ -411,12 +435,15 @@ async fn a_window_before_1_124_is_never_asked_to_show_a_screen_or_its_history() 
     on.watches(1, &snapshot.chats[0].chat, RUN).await;
     assert_eq!(
         on.screen().await,
-        (1, 1, ScreenShown::OpenOnYourComputer {})
+        (1, 1, ScreenShown::OpenOnYourComputer { from_before: false })
     );
     assert!(!home.was_asked_to_show().await);
 
     let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
-    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+    assert_eq!(
+        on.reading(id).await,
+        Reading::OpenOnYourComputer { from_before: false }
+    );
     assert!(!home.was_handed_a_read().await);
 }
 
@@ -479,7 +506,7 @@ async fn a_page_of_history_past_its_rows_or_with_a_control_character_is_not_hand
         (vec!["x".to_owned(); 51], Reading::TooLarge {}),
         (
             vec!["a\u{1b}[31mb".to_owned()],
-            Reading::OpenOnYourComputer {},
+            Reading::OpenOnYourComputer { from_before: false },
         ),
     ] {
         let id = on.asks_to_read(&snapshot, RUN, Reads::History).await;
