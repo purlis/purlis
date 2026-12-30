@@ -2,6 +2,7 @@
 // what happens, to what, the gravest thing, one folded row, who asks, and the answers on one line:
 // yes, no, then what else. What has to be read first is the first answer until it was read, so every
 // grave yes is two presses. It needs `queue`, `place` and `ask.css`, and nothing of a page.
+import { askerOf, Dot } from "../whole/place";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, GitMerge, Globe, KeyRound, LogIn, MessageCircle, Package, Pause, Save, Send, Server, Shield, Tag, Terminal, Upload, X, type LucideIcon } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
@@ -44,11 +45,15 @@ function Asker({ ask }: { ask: Ask }) {
     return () => seen.disconnect();
   }, [chat?.name]);
   const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}. Open the chat`} onClick={() => openChat(chat.id)} dir="auto">{plain(chat.name) || "No name"}</button>;
+  const by = chat && askerOf(s, chat);
   return (
+    <>
     <p className="n-asker">
       {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
       {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{[holds(ask) > 0 && holdsSays(holds(ask)), waited(ask.since)].filter(Boolean).join(", ")}</span>}
     </p>
+    {by && <p className="n-asker-place"><Dot ws={chat.ws} /><span>in {chat.ws}, for {plain(by.name)}</span></p>}
+    </>
   );
 }
 /** What is behind the one row: everything the closed card leaves out. */
@@ -177,7 +182,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
-      {face.what && (!four || ["question", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
+      {face.what && (!four || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
       {face.grave && <p className="n-grave"><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}

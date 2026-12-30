@@ -16,9 +16,10 @@ import { addRepo } from "./AtPrompt";
 import { folderOf, folderSays, useDraft } from "./drafts";
 import { closePane, get, panesOf, say, set, startChat, stopTree, tabOf, toTerminal, under, workspacesOf, wrote, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
+import { Dot } from "./place";
 import { useAll, useLook } from "./ui";
 
-export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | { is: "repo" };
+export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 export const askFor = (dialog: Asked) => { came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
@@ -82,14 +83,47 @@ function Start() {
   );
 }
 
+const LIVE = ["working", "needs", "stuck", "waiting"];
+const reach = (id: string) => [id, ...under(get(), id)].filter((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));
+/** A stop that reaches another workspace shows every chat it stops, by workspace, and stops those and no other. */
+export const stopAsks = (id: string) => { const ids = reach(id); if (new Set(ids.map((one) => get().chats[one].ws)).size > 1) askFor({ is: "stop", id, ids }); else stopTree(id); };
+function byPlace(ids: string[]): [string, string[]][] {
+  const s = get(), out = new Map<string, string[]>([[wsOf(s), []]]);
+  for (const id of ids) out.set(s.chats[id].ws, [...(out.get(s.chats[id].ws) ?? []), id]);
+  return [...out].filter(([, all]) => all.length > 0);
+}
+function StopThese({ id, ids, more }: { id: string; ids: string[]; more?: boolean }) {
+  const s = useAll();
+  const { theme } = useLook();
+  const chats = (n: number) => (n === 1 ? "1 chat" : `${n} chats`);
+  const stop = () => {
+    close();
+    stopTree(id, ids);
+    // One that started since was not shown, so it is asked about.
+    const since = reach(id).filter((one) => !ids.includes(one));
+    if (since.length > 0) setTimeout(() => askFor({ is: "stop", id, ids: since, more: true }), 120);
+  };
+  return (
+    <AlertDialog title={more ? `Stop ${chats(ids.length)} more?` : `Stop ${chats(ids.length)}?`} onClose={close} description={<p>{more ? "Started while you read the list." : "What they wrote to files stays."}</p>} main={{ children: `Stop ${chats(ids.length)}`, variant: "danger", onPress: stop }}>
+      {byPlace(ids).map(([ws, all]) => (
+        <section key={ws} className="dg-place-group"><h3>{ws === wsOf(s) ? "Here" : <><Dot ws={ws} /><span>In {ws}</span></>}</h3>
+          <ul className="dg-list" aria-label={ws === wsOf(s) ? "Here" : `In ${ws}`}>{all.map((one) => <li key={one}><Mark who={s.chats[one].who} state={s.chats[one].state} theme={theme} /><span>{s.chats[one].name}</span><small>{SAID[s.chats[one].state]}</small></li>)}</ul>
+        </section>
+      ))}
+    </AlertDialog>
+  );
+}
+
 function End({ id }: { id: string }) {
   const s = useAll();
   const { theme, choices } = useLook();
   const chat = s.chats[id];
-  const live = [id, ...under(s, id)].map((one) => s.chats[one]).filter((one) => ["working", "needs", "stuck", "waiting"].includes(one.state));
+  // Its chats of this workspace stop with it; those in another one work on, and stand there under its name.
+  const all = [id, ...under(s, id)].map((one) => s.chats[one]).filter((one) => LIVE.includes(one.state));
+  const live = all.filter((one) => one.ws === chat.ws), on = byPlace(all.filter((one) => one.ws !== chat.ws).map((one) => one.id));
   const end = () => {
     close();
-    stopTree(id);
+    stopTree(id, live.map((one) => one.id));
     const before = { chats: get().chats, order: get().order, tabs: get().tabs };
     if (tabOf(get()) && panesOf(tabOf(get())!.tree).includes(id)) closePane(id);
     set((now) => ({ order: now.order.filter((one) => one !== id), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
@@ -98,7 +132,7 @@ function End({ id }: { id: string }) {
   };
   return (
     <AlertDialog title={`End ${chat.name}?`} onClose={close}
-      description={<p>{live.length > 1 ? `${live.length} chats stop. What they wrote to files stays.` : "It stops. What it wrote to files stays."}</p>}
+      description={<p>{live.length > 1 ? `${live.length} chats stop. What they wrote to files stays.` : "It stops. What it wrote to files stays."}{on.map(([ws, ids]) => <span key={ws} className="dg-works-on">{ids.length === 1 ? "1 chat works" : `${ids.length} chats work`} on in {ws}.</span>)}</p>}
       main={{ children: live.length > 1 ? `End ${live.length} chats` : "End chat", variant: "danger", onPress: end }}>
       <ul className="dg-list" data-work={choices.work} aria-label="Chats that stop" tabIndex={live.length > 6 ? 0 : undefined}>
         {live.map((one) => <li key={one.id}><Mark who={one.who} state={one.state} theme={theme} /><span>{one.name}</span><small>{SAID[one.state]}</small></li>)}
@@ -155,7 +189,7 @@ export function Dialogs() {
     return <LeaveQuestion names={ids.map((id) => chats[id].name)} moved={ids.includes(KEEP) && it.changed} busy={false} onKeep={() => set({ leaving: null })} onDiscard={() => { set({ leaving: null }); discard(ids); go(); }} onSave={() => { set({ leaving: null }); ids.forEach(save); go(); }} />;
   }
   if (dialog === null) return null;
-  return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

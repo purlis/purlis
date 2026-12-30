@@ -19,8 +19,6 @@ const Colour = ({ of }: { of: string }) => {
   return <i aria-hidden="true" style={tinted(theme, COLOURS[at] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[at] === null || undefined} />;
 };
 const atWork = (s: S, ws: string) => Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && one.state === "working").length;
-/** One quiet mark: a hand where something waits, else a ring where something works. */
-const Marks = ({ waits, works }: { waits: number; works: number }) => (waits > 0 ? <Shape state="needs" alone /> : works > 0 ? <span className="w-ws-works" aria-hidden="true" /> : null);
 const saidOf = (one: string, waits: number, works: number) => [one, waits > 0 && `${waits} ${waits === 1 ? "ask waits" : "asks wait"}`, works > 0 && `${works} ${works === 1 ? "chat works" : "chats work"}`].filter(Boolean).join(", ");
 const nothing = () => undefined;
 
@@ -39,7 +37,7 @@ export function Workspaces() {
     return () => seen.disconnect();
   }, []);
   // As many as fit whole, in their order; the one in front always stands.
-  const wide = (one: string) => Math.min(196, 54 + one.length * 7.1 + (one === front && loose ? 20 : 0));
+  const wide = (one: string) => Math.min(196, 36 + (waits.has(one) ? 19 : 0) + one.length * 7.1 + (one === front && loose ? 20 : 0));
   let used = wide(front) + 84;
   const out = new Set([front]);
   for (const one of chips) {
@@ -57,7 +55,7 @@ export function Workspaces() {
           <span key={one} className="w-ws-slot">
             <Tooltip tip={dashed ? `Pin ${one}` : `${saidOf(one, n, works)}${at < 9 ? `, ⌘${at + 1}` : ""}`}>
               <button type="button" className="w-ws" data-dashed={dashed || undefined} aria-current={one === front || undefined} aria-label={dashed ? `${saidOf(one, n, works)}, not pinned. Pin it` : saidOf(one, n, works)} onClick={() => (dashed ? pinWs(one) : goWs(one))}>
-                <Colour of={one} /><span>{one}</span><Marks waits={n} works={works} />{dashed && <Plus aria-hidden="true" />}
+                <Colour of={one} /><span>{one}</span>{n > 0 && <Shape state="needs" alone />}{dashed && <Plus aria-hidden="true" />}
               </button>
             </Tooltip>
             <More

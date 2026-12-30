@@ -552,7 +552,6 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-ws-slot > .w-ws { max-inline-size: 196px; }
 .w-ws-menu { position: absolute; inset: auto auto 0 8px; inline-size: 1px; block-size: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .w-ws > .calm-shape { flex: none; inline-size: 11px !important; block-size: 11px !important; }
-.w-ws-works { flex: none; box-sizing: border-box; inline-size: 8px; block-size: 8px; border: 1.5px solid var(--text-muted); border-block-start-color: transparent; border-radius: 50%; rotate: 45deg; }
 .w-ws > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }
 .w-window .w-ws[data-dashed] { background: none !important; box-shadow: none !important; outline: 1px dashed var(--pick-line); outline-offset: -1px; }
 .w-window .w-ws[data-dashed]:hover { background: var(--step-1) !important; }
@@ -579,10 +578,11 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window :is(.w-all-go, .w-all-pin):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 /* 9. How full a chat's context is. */
 .w-window .w-ring { flex: none; margin-inline-end: var(--d4); display: flex; align-items: center; gap: 6px; block-size: 28px; padding-inline: var(--d8) !important; border-radius: var(--radius-control); color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.w-ring > svg { flex: none; inline-size: 14px; block-size: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
-.w-ring > svg > circle:first-child { opacity: 0.3; }
-.w-ring[data-tone="warn"] > svg > [data-full] { stroke: var(--state-waiting); }
-.w-ring[data-tone="bad"] > svg > [data-full] { stroke: var(--state-failed); }
+.w-level { flex: none; display: block; inline-size: 20px; block-size: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--text-muted) 30%, transparent); }
+.w-level > i { display: block; block-size: 100%; border-radius: 2px; background: var(--text-muted); }
+.w-ring[data-tone="warn"] > .w-level > i { background: var(--state-waiting); }
+.w-ring[data-tone="bad"] > .w-level > i { background: var(--state-failed); }
+@media (forced-colors: active) { .w-level { border: 1px solid CanvasText; } .w-level > i { background: CanvasText; } }
 .w-ring > em { font-style: normal; color: var(--text-secondary); }
 .w-window .w-ring:hover { background: var(--step-1) !important; color: var(--text-primary); }
 .w-window .w-ring:active { background: var(--step-3) !important; }
@@ -598,3 +598,30 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-window .w-strip > .w-tab-acts { inline-size: auto; }
 .w-strip[data-mid] .w-ring:has(> em) > span { display: none; }
 .w-window[data-tabs="head"] .w-strip[data-mid]:has(.w-ring > em) .w-tab:not([data-on]) { min-inline-size: 128px; }
+
+/* ---- A chat that works in another workspace (#11069) ---------------------------------------------------------------- */
+.w-place-dot { flex: none; display: block; box-sizing: border-box; inline-size: 7px; block-size: 7px; border-radius: min(2px, var(--radius-md)); background: var(--accent-base); }
+.w-place-dot[data-none], .w-ws > i[data-none], .w-all-go > i[data-none] { box-sizing: border-box; border: 1.5px solid var(--text-muted); background: none; }
+.calm-place { flex: 0 1 auto; min-inline-size: 7px; display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--t12); font-weight: var(--w4); }
+.w-window .w-view[data-view="chats"] [data-row][data-place] [data-part="label"] { flex: 1 1000 auto; min-inline-size: 96px; }
+.w-window .w-view[data-view="chats"] [data-row][data-place] [data-part="trail"] { flex: 0 1 auto; min-inline-size: 0; }
+.calm-place > span { min-inline-size: 0; max-inline-size: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (width < 236px) { .calm-place > span { display: none; } }
+[data-row][data-heading] { font-size: var(--t12) !important; color: var(--text-muted) !important; }
+.w-pane-title { display: flex; min-inline-size: 0; }
+.w-pane-title > .w-pane-name { flex: 0 1 auto; min-inline-size: 0; }
+.w-window .w-asked-by { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 40%; display: flex; gap: var(--d4); margin-inline-end: var(--d4); color: var(--text-muted); font-size: inherit; line-height: inherit; }
+.w-asked-by > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-window .w-in-place { flex: none; max-inline-size: 180px; min-inline-size: 0; display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
+.w-in-place > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-window :is(.w-in-place, .w-asked-by):hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
+.w-window :is(button.w-in-place, .w-asked-by):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+@container (width < 560px) { .w-pane-head .w-asked-by { display: none; } }
+@container (width < 340px) { .w-pane-head .w-in-place > span { display: none; } }
+.n-asker-place { display: flex; align-items: center; gap: var(--d8); margin: 0; color: var(--text-muted); font-size: var(--t12); line-height: var(--l16); }
+.n-asker-place > .w-place-dot { margin-inline: 4.5px; }
+.n-asker-place > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-place-group > h3 { display: flex; align-items: center; gap: 6px; margin: var(--d12) 0 var(--d4); color: var(--text-muted); font-size: var(--t12); font-weight: var(--w6); }
+.dg-works-on { display: block; margin-block-start: var(--d4); }
+.one-asks { display: flex; align-items: center; gap: 4px; }
+.one-asks > button[aria-pressed="true"] { background: #111; color: #fff; }

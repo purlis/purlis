@@ -1,5 +1,5 @@
 // PROTOTYPE (#10909), throwaway: never merged. The page's one bar: what is decided with the
-// way to each, things to try, and which build this is. No question is open: the maintainer answered all five.
+// way to each, things to try, and which build this is. One question is open (#11069).
 import { useEffect, useRef, useState } from "react";
 import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
@@ -17,6 +17,8 @@ import { harness, wayTo } from "../whole/first";
 import { findInPane } from "../notices/Term";
 import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
+import { SCENES_ELSEWHERE } from "./elsewhere";
+import { useAll } from "../whole/ui";
 
 declare const __ONE_BUILD__: { n: number; at: string };
 
@@ -24,6 +26,7 @@ type Props = {
   look: Look; onLook: (to: Look) => void; onScene: (size: Size) => void;
 };
 export function Bar(props: Props) {
+  const { takes } = useAll();
   const [open, setOpen] = useState<"decided" | "try" | null>(null);
   const [small, setSmall] = useState<[number, number] | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -37,6 +40,8 @@ export function Bar(props: Props) {
   return (
     <aside ref={box} className="one-bar" aria-label="Prototype: not part of purlis" onKeyDown={(event) => { if (event.key === "Escape" && open) { event.stopPropagation(); box.current?.querySelector<HTMLElement>("[aria-expanded=true]")?.focus(); setOpen(null); } }}>
       <span className="one-gap" />
+      <span className="one-asks" role="group" aria-label="A press on a chat of another workspace"><span>A press on a chat of another workspace:</span>
+        <button type="button" aria-pressed={takes === "here"} onClick={() => set({ takes: "here" })}>A shows it here</button><button type="button" aria-pressed={takes === "there"} onClick={() => set({ takes: "there" })}>B takes you there</button></span>
       <button type="button" aria-expanded={open === "decided"} onClick={() => turn("decided")}>What is decided</button>
       <button type="button" aria-expanded={open === "try"} onClick={() => turn("try")}>Try</button>
       <span className="one-build">Build {__ONE_BUILD__.n}, {__ONE_BUILD__.at}</span>
@@ -79,6 +84,8 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
   });
   return (
     <div className="one-panel one-try" role="group" aria-label="Try">
+      <h2>A chat that works in another workspace</h2>
+      <div>{SCENES_ELSEWHERE.map(([says, go]) => <button key={says} type="button" onClick={after(go)}>{says}</button>)}</div>
       <h2>A pane that is no chat</h2>
       <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"], ["vault", "A vault", "Lantern staging"], ["browser", "A browser", "Your basket"], ["shell", "A shell", "web-shop"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}<button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file, not saved</button><button type="button" onClick={after(() => { openPage("file", "src/basket/keep.ts"); set((s) => ({ it: { ...s.it, changed: true, text: s.it.saved.replace("VERSION = 3", "VERSION = 4") }, result: null, unsaved: [...new Set([...s.unsaved, KEEP])] })); })}>A file that changed on disk</button><button type="button" onClick={after(() => { openPage("shell", "web-shop"); putIt({ byHand: true }); })}>An agent started by hand in a shell</button></div>
       <h2>The way in</h2>

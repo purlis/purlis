@@ -6,8 +6,9 @@ import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
-import { askFor, endAsks } from "./dialogs";
-import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
+import { askFor, endAsks, stopAsks } from "./dialogs";
+import { colourOfWs } from "./place";
+import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import { called, type Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
@@ -40,15 +41,21 @@ export function Chats({ groups }: { groups: Group[] }) {
   const asking = two && choices.card === "ask";
   const beside = useMemo(() => (choices.pick === "was" || !tab ? {} : besideIn(tab)), [choices.pick, tab]);
   const nodes = useMemo(() => {
-    const mine = order.map((id) => chats[id]).filter((one) => one !== undefined && one.project === project && (all || one.ws === ws));
+    const mine = order.map((id) => chats[id]).filter((one) => one !== undefined && one.project === project && (all || listedIn(s, ws, one.id)));
+    // Another workspace's chat says which, at the row's end; one on screen in another workspace says that, for a press goes there.
+    const placed = (one: Chat, home = ws): Node["place"] => {
+      const shown = openIn(s, one.id), away = one.ws !== home;
+      if (shown !== undefined && shown !== ws && !all) return { says: "open there", aloud: `${away ? `in ${one.ws}, ` : ""}open in ${shown}`, colour: colourOfWs(shown) };
+      return away ? { says: one.ws, aloud: `in ${one.ws}`, colour: colourOfWs(one.ws) } : undefined;
+    };
     const words = asked.trim().toLowerCase();
     if (these && words === "" && only === null) return these.ids.map((id) => chats[id]).filter((one) => one !== undefined)
-      .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
+      .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], place: placed(one) }));
     if (words !== "" || only !== null) {
       // Found rows stand flat, in the tree's order.
       return mine
         .filter((one) => (words === "" || `${one.name} ${one.who}`.toLowerCase().includes(words)) && (only === null || (only === "news" ? one.news : only === "wrong" ? one.state === "failed" || one.state === "stuck" : one.state === only)))
-        .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
+        .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], place: placed(one) }));
     }
     const here = new Set(mine.map((one) => one.id));
     const under = new Map<string | undefined, Chat[]>();
@@ -66,20 +73,30 @@ export function Chats({ groups }: { groups: Group[] }) {
       if (!two || done.length < 2) return all.map(made);
       return [...all.filter((two) => !done.includes(two)).map(made), { id: `finished:${one.id}`, name: "Finished", over: true, under: done.map(made) }];
     };
+    const home = (one: Chat): string => (one.from !== undefined && here.has(one.from) ? home(chats[one.from]) : one.ws);
     const made = (one: Chat): Node => ({
-      id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75,
+      id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id],
       fact: one.open ? "No sandbox" : undefined, under: below(one),
+      place: placed(one, all ? home(one) : ws),
       second: s.second[one.id] && { ...s.second[one.id], go: () => say("Settings, Project, Dispatch opens there") },
     });
-    const roots = under.get(undefined) ?? [];
+    const loose = under.get(undefined) ?? [];
+    // What was asked for from outside stands below the list's own, under one heading for each chat that asked.
+    const askers = [...new Set(loose.map((one) => one.from).filter((id): id is string => id !== undefined && chats[id] !== undefined))];
+    const roots = loose.filter((one) => one.from === undefined || !askers.includes(one.from));
+    const headed = askers.map((id): Node => {
+      const by = chats[id], closed = !order.includes(id);
+      return { id: `for:${id}`, head: true, name: closed ? `asked by ${called(by, s.wrote)} (closed)` : `for ${called(by, s.wrote)}`, place: closed || by.ws === ws ? undefined : { says: by.ws, aloud: `in ${by.ws}`, colour: colourOfWs(by.ws) }, under: loose.filter((one) => one.from === id).map(made) };
+    });
     const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
     if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
-    if (finished.length === 0) return roots.map(made);
-    return [...roots.map(made), {
+    if (finished.length === 0) return [...roots.map(made), ...headed];
+    return [...roots.map(made), ...headed, {
       id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, these, all, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside, asking]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chats, order, project, size, ws, asked, only, these, all, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -97,12 +114,24 @@ export function Chats({ groups }: { groups: Group[] }) {
   const place = `${project}/${all ? "" : ws}/${size.workspaces}`;
   const [kept, setKept] = useState<Record<string, Set<string> | null>>(() => ({ [place]: places.get(place)?.folds ?? null }));
   const folds = place in kept ? kept[place] : places.get(place)?.folds ?? null;
-  const setFolds = (to: Set<string>) => { places.set(place, { folds: to, top: places.get(place)?.top ?? 0 }); setKept((was) => ({ ...was, [place]: to })); };
-  const open = useMemo(() => folds ?? new Set([...family, `ws/${ws}`]), [folds, family, ws]);
+  // A heading over more than three is folded at first; what was turned by hand stays so.
+  const heads = nodes.filter((one) => one.head);
+  const [turned, setTurned] = useState<Record<string, boolean>>({});
+  const headOpen = (one: Node) => turned[`${ws}/${one.id}`] ?? (one.under?.length ?? 0) <= 3;
+  const setFolds = (to: Set<string>) => {
+    const other = heads.filter((one) => to.has(one.id) !== headOpen(one));
+    if (other.length) setTurned((was) => ({ ...was, ...Object.fromEntries(other.map((one) => [`${ws}/${one.id}`, to.has(one.id)])) }));
+    places.set(place, { folds: to, top: places.get(place)?.top ?? 0 }); setKept((was) => ({ ...was, [place]: to }));
+  };
+  const headsOpen = heads.filter(headOpen).map((one) => one.id).join();
+  const open = useMemo(() => new Set([...(folds ? [...folds].filter((id) => !id.startsWith("for:")) : [...family, `ws/${ws}`]), ...headsOpen.split(",").filter(Boolean)]), [folds, family, ws, headsOpen]);
+  useEffect(() => { if (s.unfold) { setFolds(new Set([...open, ...s.unfold])); set({ unfold: null }); } });
   const turn = (id: string) => setFolds(new Set(open.has(id) ? [...open].filter((one) => one !== id) : [...open, id]));
 
   const act = (what: string, id: string) => {
     if (id.startsWith("finished:")) return turn(id);
+    if (id.startsWith("for:")) return what.startsWith("Go to") ? openChat(id.slice(4)) : turn(id);
+    if (what.startsWith("Open in ")) return takeHome(id);
     if (two && id === "finished") return clearFinished();
     if (two && id.startsWith("finished/")) return say("A finished chat would open again");
     if (id === "finished") return say("Finished chats cleared from the list");
@@ -111,7 +140,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (what === "Details") return detailsOfRow(id);
     if (what === "Open beside") return front !== undefined && split(front, "row", id);
     if (what === "Stop") return stopChat(id);
-    if (what === "Stop with everything under it") return stopTree(id);
+    if (what === "Stop with everything under it") return stopAsks(id);
     if (what === "Hibernate") return hibernate(id);
     if (endAsks(id)) return askFor({ is: "end", id });
     const before = { order: s.order, tabs: s.tabs };
@@ -121,6 +150,8 @@ export function Chats({ groups }: { groups: Group[] }) {
     return two ? toTerminal() : undefined;
   };
 
+  const withPlace = (id: string, list: string[] | undefined) => id.startsWith("for:") ? [...(order.includes(id.slice(4)) ? ["Go to the chat that asked"] : []), open.has(id) ? "Fold" : "Unfold"]
+    : chats[id] !== undefined && chats[id].ws !== ws ? [`Open in ${chats[id].ws}`, ...(list ?? [...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"])] : list;
   // Every row that is unfolded, drawn or not, and how many wait at it.
   const flat = useMemo(() => {
     const out: { id: string; waits: number }[] = [];
@@ -290,6 +321,7 @@ export function Chats({ groups }: { groups: Group[] }) {
             label="Chats" nodes={nodes} theme={theme} open={open} onFold={setFolds} chosen={front}
             onOpen={(id) => {
               if (chats[id] !== undefined) return openChat(id);
+              if (id.startsWith("for:") && order.includes(id.slice(4))) return openChat(id.slice(4));
               return id.startsWith("finished/") ? say("A finished chat would open again") : turn(id);
             }}
             hand={two} inPart={inPart} key={place}
@@ -298,7 +330,7 @@ export function Chats({ groups }: { groups: Group[] }) {
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
             }}
             acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined : undefined}
+            actsFor={two ? (id) => withPlace(id, id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined) : undefined}
           />
         )}
       </div>

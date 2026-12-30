@@ -100,6 +100,7 @@ function face(ask: Ask): Face {
     case "login": return { line: `${raw(ask.short)} as bot`, title: raw(ask.short), what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };
     case "policy": return { line: "Loosen 9 rules for every chat on this machine", title: "Loosen 9 rules", what: "On this machine, for every chat", grave: "Secrets go out without asking you", fold: "8 more to look at", first: "Read them" };
     case "dispatch": return { line: `${ask.short} on this Mac`, title: ask.short, what: "On this Mac, with reviewer's tools and access", fold: `Its brief, ${ask.brief!.length} lines` };
+    case "elsewhere": return { line: ask.q, title: ask.q, what: ask.facts?.[0]?.says };
     case "secret": return { line: ask.q, title: ask.q, what: ask.facts?.[0]?.says };
     case "question": return { line: raw(ask.q), title: raw(ask.q), what: ask.words };
     // Two things under one yes: they are read before it.

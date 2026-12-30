@@ -48,6 +48,10 @@ export type Node = {
   second?: { says: string; act?: string; grave?: boolean; go?: () => void };
   /** It is open in another pane: a small picture of where. Only the last round draws it. */
   beside?: ReactNode;
+  /** It works in another workspace than the list's: that one's colour (null: none) and words. `says` alone is drawn. */
+  place?: { says: string; aloud: string; colour: string | null };
+  /** A heading: whose the rows under it are. */
+  head?: boolean;
   /** Its context is nearly used up. Only the last round draws it. */
   full?: boolean;
   /** Stands in the mark's place: a file's icon. */
@@ -139,10 +143,10 @@ export function CalmTree({
     const wrong = hand && folded && waiting === 0 ? failed(node) : 0;
     const asked = waiting > 0 ? waitsFor?.(asking(node)) : undefined;
     const below = hand ? (waiting > 0 ? "needs" as const : wrong > 0 ? loudest(node) : undefined) : folded && !files ? loudest(node) : undefined;
-    const said = [node.who, node.state && SAID[node.state], node.news && "to read", below && (hand ? (waiting > 0 ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${wrong} under it went wrong`) : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
+    const said = [node.place?.aloud, node.who, node.state && SAID[node.state], node.news && "to read", below && (hand ? (waiting > 0 ? `${waiting} under it ${waiting === 1 ? "waits" : "wait"} for you` : `${wrong} under it went wrong`) : `${SAID[below]} below`), node.beside !== undefined && "open in another pane", node.full && "context nearly used up", node.fact].filter(Boolean).join(", ");
     const listed = acts === undefined ? undefined : actsFor?.(node.id) ?? acts;
     const deep = line !== undefined && line.level >= MOST && !files;
-    const key = JSON.stringify([line, open.has(node.id), chosen === node.id, node.name, node.who, node.state, node.news, node.fact, node.full, node.second, waiting, wrong, asked?.says, below, said, listed, parent, folded, count(node)]);
+    const key = JSON.stringify([line, open.has(node.id), chosen === node.id, node.name, node.who, node.state, node.news, node.fact, node.full, node.place, node.head, node.second, waiting, wrong, asked?.says, below, said, listed, parent, folded, count(node)]);
     const was = drawnRows.current.get(node.id);
     if (was && was.key === key && was.theme === theme && was.beside === node.beside && was.icon === node.icon && was.iconOpen === node.iconOpen && was.under.length === under.length && was.under.every((one, at) => one === under[at])) return was.el;
     const el = (
@@ -157,6 +161,8 @@ export function CalmTree({
         data-row={node.id}
         data-two={node.second ? "" : undefined}
         data-deep={deep || undefined}
+        data-place={node.place ? "" : undefined}
+        data-heading={node.head || undefined}
         data-turn={line && line.drawn > 0 ? "" : undefined}
         data-quiet={(isQuiet(node.state) && !node.news) || undefined}
         data-news={node.news || undefined}
@@ -184,8 +190,9 @@ export function CalmTree({
               </>
             ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
-            {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined)) && (
+            {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.place || node.full || (stateAt === "end" && node.state !== undefined)) && (
             <RowTrail>
+              {node.place && <span className="calm-place" aria-hidden="true"><i className="w-place-dot" data-none={node.place.colour === null || undefined} style={node.place.colour === null ? undefined : tinted(theme, node.place.colour, ["accent.base"]) as CSSProperties} /><span>{node.place.says}</span></span>}
               {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
               {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {folded && !files ? asked ? (

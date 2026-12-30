@@ -28,6 +28,8 @@ export type S = {
   chats: Record<string, Chat>; order: string[]; tabs: Tab[]; front: Record<string, string>;
   /** The workspaces in the title bar, by project, in their order; and whether the list of all is open. */
   pins: Record<number, string[]>; allWs: boolean;
+  /** A press on a chat of another workspace: it is shown here, or the person goes there. Rows a scene unfolds. */
+  takes: "here" | "there"; unfold: string[] | null;
   asks: Ask[]; scope: Scope; openAsk: string | null; peeked: string[];
   left: SideHas; right: SideHas; lastTop: Record<Side, string>; lastLow: Record<Side, string>;
   wide: Record<Side, number>; low: Record<Side, number>;
@@ -62,7 +64,7 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | { is: "repo" } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "start" } | { is: "end"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "workspace" } | { is: "repo" } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
@@ -102,7 +104,7 @@ export function begin(size: Size) {
     }
   }
   state = {
-    pins: {}, allWs: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
+    takes: "here", unfold: null, pins: {}, allWs: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
     saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
@@ -127,8 +129,19 @@ export const tabOf = (s: S) => { const all = tabsOf(s); return all.find((one) =>
 export const frontOf = (s: S): string | undefined => tabOf(s)?.focus;
 export const workspacesOf = (s: S) => WORKSPACES.slice(0, s.project === 0 ? s.size.workspaces : Math.min(3, s.size.workspaces));
 export const projectsOf = (s: S) => PROJECTS.slice(0, s.size.projects);
+/** A workspace's list holds what works there, and everything below that, wherever it works. */
+export function listedIn(s: S, ws: string, id: string): boolean {
+  let one: Chat | undefined = s.chats[id];
+  for (let up = 0; one !== undefined && up < 40; up++) {
+    if (one.ws === ws) return true;
+    one = one.from !== undefined && s.order.includes(one.from) ? s.chats[one.from] : undefined;
+  }
+  return false;
+}
+/** The workspace a chat is on screen in, if it is. */
+export const openIn = (s: S, id: string) => s.tabs.find((one) => one.project === s.chats[id]?.project && panesOf(one.tree).includes(id))?.ws;
 export const asksOf = (s: S, scope: Scope): Ask[] => s.asks.filter((one) => one.project === s.project && (
-  scope === "project" || one.draw !== undefined || (scope === "workspace" ? s.chats[one.chat]?.ws === wsOf(s) : one.chat === frontOf(s) || (tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.chat)))));
+  scope === "project" || one.draw !== undefined || (scope === "workspace" ? listedIn(s, wsOf(s), one.chat) : one.chat === frontOf(s) || (tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.chat)))));
 export const narrowest = (s: S): Scope => (["chat", "workspace"] as const).find((one) => asksOf(s, one).length > 0) ?? "project";
 
 /** One line, where the person acted or on the foot of the pane in front, for 8 s. */
@@ -183,12 +196,25 @@ export function openChat(id: string) {
   if (chat === undefined) return;
   // Opening is not handling: a finished chat stays to read until Done, or until it is written to.
   const read = lookedAt(id);
-  const at = `${chat.project}/${chat.ws}`;
-  const had = state.tabs.find((one) => one.project === chat.project && one.ws === chat.ws && panesOf(one.tree).includes(id));
-  const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: `tab-${id}`, project: chat.project, ws: chat.ws, tree: { kind: "chat", id }, focus: id } as Tab];
-  set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: chat.ws }, tabs, front: { ...state.front, [at]: had?.id ?? `tab-${id}` } });
+  // On screen somewhere: there, for a chat is never shown twice. Else in the workspace in front, if its list holds it; else at home.
+  const page = id.startsWith("page:"), front = state.ws[chat.project] ?? WORKSPACES[0];
+  const had = state.tabs.find((one) => one.project === chat.project && (!page || one.ws === chat.ws) && panesOf(one.tree).includes(id));
+  const ws = had?.ws ?? (!page && state.takes === "here" && state.project === chat.project && listedIn(state, front, id) ? front : chat.ws);
+  const at = `${chat.project}/${ws}`;
+  const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: `tab-${id}`, project: chat.project, ws, tree: { kind: "chat", id }, focus: id } as Tab];
+  set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: ws }, tabs, front: { ...state.front, [at]: had?.id ?? `tab-${id}` } });
   // Whatever brings a chat to the front brings the keyboard into its terminal.
   if (isTwo) toTerminal();
+}
+/** To the workspace it works in: its pane goes along, for it is never shown twice. */
+export function takeHome(id: string) {
+  const chat = state.chats[id], tab = state.tabs.find((one) => one.project === chat.project && panesOf(one.tree).includes(id));
+  if (tab && tab.ws !== chat.ws) {
+    const left = swap(tab.tree, id, () => null);
+    set({ tabs: left === null ? state.tabs.filter((one) => one.id !== tab.id) : putTab(tab.id, { tree: left, focus: panesOf(left).includes(tab.focus) ? tab.focus : panesOf(left)[0] }) });
+  }
+  goWs(chat.ws);
+  openChat(id);
 }
 export const focusPane = (id: string) => { const tab = tabOf(state); if (tab && tab.focus !== id) set({ tabs: putTab(tab.id, { focus: id }), ...lookedAt(id) }); };
 /** `stay`: the arrows on the strip, which keep the keyboard there. */
@@ -319,9 +345,10 @@ export function stopChat(id: string) {
 /** Every chat under this one, however deep. */
 export const under = (s: S, id: string): string[] => Object.values(s.chats).filter((one) => one.from === id).flatMap((one) => [one.id, ...under(s, one.id)]);
 /** A chat and everything under it: those that work, and those that wait for an answer. */
-export function stopTree(id: string) {
+/** `only`: those that were shown, when they were asked about. */
+export function stopTree(id: string, only?: string[]) {
   const before = { chats: state.chats, asks: state.asks };
-  const ids = [id, ...under(state, id)].filter((one) => ["working", "needs", "stuck"].includes(state.chats[one].state));
+  const ids = (only ?? [id, ...under(state, id)]).filter((one) => ["working", "needs", "stuck"].includes(state.chats[one].state));
   const chats = { ...state.chats };
   for (const one of ids) chats[one] = { ...chats[one], state: "idle", doing: "Stopped by you" };
   set({ chats, asks: state.asks.filter((one) => !ids.includes(one.chat)) });

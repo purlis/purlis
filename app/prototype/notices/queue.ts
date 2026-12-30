@@ -3,7 +3,7 @@
 // here and not in a card, so every place that shows an ask shows the same.
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
-import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, wsOf, type S, type Scope } from "../whole/store";
+import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { here, hold, STEP } from "./place";
@@ -131,7 +131,7 @@ export const belongs = (ask: Ask, s: S, scope: Scope) => {
   if (ask.project !== s.project) return false;
   if (scope === "project") return true;
   const tab = tabOf(s);
-  return ask.chat !== null && (scope === "chat" ? tab !== undefined && panesOf(tab.tree).includes(ask.chat) : s.chats[ask.chat]?.ws === wsOf(s));
+  return ask.chat !== null && (scope === "chat" ? tab !== undefined && panesOf(tab.tree).includes(ask.chat) : listedIn(s, wsOf(s), ask.chat));
 };
 /** What a scope shows: its own, and above them whatever in the project is about to run out. */
 export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && urgent(one))));

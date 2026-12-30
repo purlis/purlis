@@ -1,9 +1,9 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
-import { askFor } from "./dialogs";
+import { askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
+import { showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
@@ -40,7 +40,7 @@ export function Palette() {
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
     ...(front ? ([
       ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ...(front.startsWith("page:") ? [] : [["Stop this chat", "", () => stopChat(front)] as [string, string, () => void]]),
-      ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopTree(front)]] : []),
+      ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopAsks(front)]] : []),
       ...(two ? [["Close this pane", "", () => closePane(front)]] : []),
     ] as [string, string, () => void][]) : []),
     ...(two ? ([
@@ -102,7 +102,7 @@ export function Palette() {
         </label>
         <div role="listbox" id="w-found" aria-label="Found" ref={list}>
           {shown.map((one, n) => (
-            <div key={n} id={`w-found-${n}`} role="option" aria-selected={n === at} onPointerMove={() => n !== at && setAt(n)} onClick={() => run(one)}>{one[3] && <Lead chat={one[3]} />}<span dir="auto">{one[0]}</span>{one[3]?.from && s.chats[one[3].from] && <small dir="auto">under {called(s.chats[one[3].from], s.wrote)}</small>}<span>{one[3] ? [SAID[one[3].state], one[1]].filter(Boolean).join(", ") : one[1]}</span></div>
+            <div key={n} id={`w-found-${n}`} role="option" aria-selected={n === at} onPointerMove={() => n !== at && setAt(n)} onClick={() => run(one)}>{one[3] && <Lead chat={one[3]} />}<span dir="auto">{one[0]}</span>{one[3]?.from && s.chats[one[3].from] && <small dir="auto">{s.chats[one[3].from].ws === one[3].ws ? "under" : "for"} {called(s.chats[one[3].from], s.wrote)}</small>}<span>{one[3] ? [SAID[one[3].state], one[1]].filter(Boolean).join(", ") : one[1]}</span></div>
           ))}
           {found.length > shown.length && <p className="w-found-more" role="status">{found.length - shown.length} more. Another word shows fewer.</p>}
           {shown.length === 0 && <p className="w-empty">Nothing is called that.</p>}

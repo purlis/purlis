@@ -7,7 +7,7 @@ import { Clock, Hand, ShieldOff, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { saidIn, focusPane, frontOf, say, set, tabOf, toTerminal, wsOf } from "../whole/store";
+import { saidIn, focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
 import { PaneButtons, RefusedSplit } from "../whole/Work";
 import { Held, HeldLines, NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
@@ -15,6 +15,7 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
 import { Ring } from "../whole/gauge";
+import { AskedBy, InPlace } from "../whole/place";
 import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
 import { NewFiles, factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
@@ -154,9 +155,9 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   // fact while it is said; "No sandbox" never gives way.
   const second = (
     <span className="w-second">
+      {!page && <InPlace id={id} />}
       {result ? <Result /> : page ? <span className="w-doing">{factOf(id, s)}</span> : doing}
       {chat.open && !page && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
-      {!page && !result && chat.ws !== wsOf(s) && <span className="w-more-fact">{chat.ws}</span>}
     </span>
   );
   return (
@@ -174,7 +175,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
-        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id} dir="auto">{called(chat, s.wrote)}</span>{choices.says === "doing" && second}</span>}
+        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-title">{!page && <AskedBy id={id} />}<span className="w-pane-name" data-card={id} dir="auto">{called(chat, s.wrote)}</span></span>{choices.says === "doing" && second}</span>}
         {!head && front && !page && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && !page && <NewFiles id={id} front={front} />}
         {!head && <span className="w-space" />}
