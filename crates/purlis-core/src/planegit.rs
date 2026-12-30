@@ -1769,7 +1769,7 @@ pub(crate) fn changed_paths(root: &Path) -> Result<Vec<String>, String> {
     status_of(root).map(|unsaved| unsaved.paths)
 }
 
-/// What a sentence says where [`changed_paths`] could not be asked.
+/// What a sentence says where [`changed_paths`], or [`update::in_the_way`], could not be asked.
 fn said_unread(why: &str) -> String {
     format!("git could not say what is unsaved here ({why})")
 }
@@ -2379,10 +2379,10 @@ fn left_waiting(root: &Path, branch: &str, head: &str, files: &[String], say: Si
 const IN_THE_WAY_NEXT: &str = "  They wait, and nothing was pushed. Save those changes, or move \
      what is in the way, then save again.";
 
-/// The commits of the project's own replayed onto `onto_id`, the remote's `branch` as fetched, or
-/// how it stopped: said, recorded as a push that did not land, and nothing here changed. `head`
-/// is the commit they end at. What a push that met a moved remote does, and what a save that
-/// brings the remote in does before it pushes.
+/// Replays the project's own commits onto `onto_id`, the remote's `branch` as fetched. `None`
+/// once they are; otherwise how it stopped: said, recorded as a push that did not land, and
+/// nothing here changed. `head` is the commit they end at. What a push that met a moved remote
+/// does, and what a save that brings the remote in does before it pushes.
 fn replayed_onto(
     root: &Path,
     branch: &str,
@@ -2391,17 +2391,17 @@ fn replayed_onto(
     sign: bool,
     deadline: Duration,
     say: Sink,
-) -> Result<(), PushResult> {
+) -> Option<PushResult> {
     // Known before anything starts: what is unsaved is never written over, so where git
     // cannot say what it is, nothing is replayed.
     let unsaved = match changed_paths(root) {
         Ok(unsaved) => unsaved,
         Err(why) => {
-            return Err(unread_so_not_brought_in(root, branch, head, &why, say));
+            return Some(unread_so_not_brought_in(root, branch, head, &why, say));
         }
     };
     match rebase_onto_fetched(root, onto_id, sign, deadline) {
-        Rebased::Replayed => Ok(()),
+        Rebased::Replayed => None,
         Rebased::Conflict(conflicts) => {
             // Nothing was started at the root: the replay was made off to the side.
             say(Say::Warn(
@@ -2418,7 +2418,7 @@ fn replayed_onto(
                     conflicts.join(", ")
                 )
             };
-            Err(record_push(
+            Some(record_push(
                 root,
                 PushResult {
                     detail,
@@ -2433,7 +2433,7 @@ fn replayed_onto(
             // laptop, where re-signing it is the operator's to do, while a push is
             // public and final. The remote never gets an unsigned copy of a commit the
             // operator asked to sign.
-            Err(rebase_undone(
+            Some(rebase_undone(
                 root,
                 branch,
                 head,
@@ -2448,7 +2448,7 @@ fn replayed_onto(
         Rebased::Refused(said) => {
             // git wrote nothing, so nothing is put back: the file it named holds the
             // only copy of what is in it.
-            Err(not_brought_in(
+            Some(not_brought_in(
                 root,
                 branch,
                 head,
@@ -2463,7 +2463,7 @@ fn replayed_onto(
             // git refusing purlis's own call is purlis's fault, not a rebase that
             // failed (#7627).
             let refused = said.starts_with(bringin::REFUSED_BY_GIT);
-            Err(rebase_undone(
+            Some(rebase_undone(
                 root,
                 branch,
                 head,
@@ -2496,7 +2496,7 @@ fn replayed_onto(
                  their own terminal."
                     .into(),
             ));
-            Err(record_push(
+            Some(record_push(
                 root,
                 PushResult {
                     detail,
@@ -2512,7 +2512,7 @@ fn replayed_onto(
                 format!("Committed locally, but {detail}.").into(),
             ));
             say(Say::Info(IN_THE_WAY_NEXT.into()));
-            Err(record_push(
+            Some(record_push(
                 root,
                 PushResult {
                     detail,
@@ -2525,7 +2525,7 @@ fn replayed_onto(
             // Not a conflict, and not called one: nothing says the trees disagree,
             // only that git did not finish. The push that started this is what failed
             // to land.
-            Err(rebase_undone(
+            Some(rebase_undone(
                 root,
                 branch,
                 head,
@@ -2929,7 +2929,7 @@ fn push_head_within(
                     Err(why) => return unread_so_not_brought_in(root, &branch, &head, &why, say),
                 };
                 if let Some(to) = &reach.to
-                    && let Err(stopped) =
+                    && let Some(stopped) =
                         replayed_onto(root, &branch, &head, to, sign, deadline, say)
                 {
                     return stopped;
@@ -3314,7 +3314,7 @@ fn in_an_artifact(path: &str) -> bool {
         && parts.next().is_some()
 }
 
-/// What the file at `path` holds that looks like a credential, or why it is not read: `over 10 MiB`,
+/// What the file at `path` holds that looks like a credential, or why it is not read: `over 10 MB`,
 /// or `binary` as git judges it. Memory, refs and artifacts are read whatever they are.
 ///
 /// Text in UTF-16 is read as the text it is, **and as written too**: a byte-order mark in front of
@@ -3324,7 +3324,7 @@ fn in_an_artifact(path: &str) -> bool {
 fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
     let whole = memory_or_ref(path) || in_an_artifact(path);
     if !whole && bytes.len() > SCAN_LIMIT {
-        return Err("over 10 MiB");
+        return Err("over 10 MB");
     }
     let wide = utf16(bytes);
     if !whole && wide.is_none() && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
@@ -3784,12 +3784,17 @@ pub(crate) fn say_unstaged(root: &Path, unstaged: &ondisk::Unstaged, say: Sink) 
 /// save that stages thousands of files spends its time starting them, not scanning.
 const READERS: usize = 8;
 
-/// What the index holds for each of `paths`, in their order: `None` for one git could not
-/// show. `:<path>` is the index's own blob for that path, resolved from the top of the tree,
-/// which is what `--name-only` printed and what `-C root` puts git in. Read-only, so the reads
-/// run side by side.
+/// What the index holds for each of `paths`, in their order ([`blobs_of`]). `:<path>` is the
+/// index's own blob for that path, resolved from the top of the tree, which is what `--name-only`
+/// printed and what `-C root` puts git in.
 fn staged_blobs(root: &Path, paths: &[&String]) -> Vec<Option<Vec<u8>>> {
-    let show = |path: &String| raw(root, &["show", &format!(":{path}")]);
+    blobs_of(root, "", paths)
+}
+
+/// What the tree `of` holds for each of `paths`, in their order, or the index where `of` is empty:
+/// `None` for one git could not show. Read-only, so the reads run side by side.
+fn blobs_of(root: &Path, of: &str, paths: &[&String]) -> Vec<Option<Vec<u8>>> {
+    let show = |path: &String| raw(root, &["show", &format!("{of}:{path}")]);
     let readers = std::thread::available_parallelism().map_or(1, |n| n.get().min(READERS));
     let chunk = paths.len().div_ceil(readers).max(1);
     // What each reader starts counts where this thread's does (#7892).
@@ -4003,6 +4008,9 @@ enum Staging<'a> {
     /// These literal pathspecs of the one file at this path, which the person chose to include
     /// though it is too large to read ([`heldacts::include`]).
     Including(&'a [&'a str], &'a str),
+    /// Nothing: what is committed already is carried as far as the project's mode goes
+    /// ([`heldacts::ignore`], which makes its commit off to the side).
+    Nothing,
 }
 
 impl<'a> Staging<'a> {
@@ -4012,6 +4020,8 @@ impl<'a> Staging<'a> {
         match self {
             Staging::Add(add) => ondisk::pathspec_of(add),
             Staging::Named(specs) | Staging::Including(specs, _) => specs.to_vec(),
+            // git lists nothing of its own folder; an empty pathspec would be the whole tree.
+            Staging::Nothing => vec![":(literal).git"],
         }
     }
 
@@ -4019,7 +4029,7 @@ impl<'a> Staging<'a> {
     fn including(self) -> Option<&'a str> {
         match self {
             Staging::Including(_, path) => Some(path),
-            Staging::Add(_) | Staging::Named(_) => None,
+            Staging::Add(_) | Staging::Named(_) | Staging::Nothing => None,
         }
     }
 }
@@ -4118,8 +4128,8 @@ pub fn paths_unsaved(root: &Path, paths: &[String]) -> Option<String> {
 /// Why a commit made now would carry more than `paths`: something else is staged, or git cannot
 /// say that nothing is.
 fn others_staged(root: &Path, paths: &[String]) -> Option<String> {
-    let staged = git::run(root, &["diff", "--cached", "--name-only", "-z"], git::READ);
-    let Some(staged) = staged.ok().filter(git::Run::ok) else {
+    // A file somebody moved is both of its names: the old one's removal would be committed too.
+    let Ok(staged) = staged_names(root) else {
         return Some(
             "Not saved: purlis could not ask git what is staged in this project.".to_owned(),
         );
@@ -4133,9 +4143,7 @@ fn others_staged(root: &Path, paths: &[String]) -> Option<String> {
         })
     };
     staged
-        .out
-        .split('\0')
-        .filter(|one| !one.is_empty())
+        .iter()
         .any(|one| !ours(one))
         .then(|| OTHERS_STAGED.to_owned())
 }
@@ -4718,6 +4726,12 @@ fn commit_push(
         return 1;
     }
 
+    if matches!(staging, Staging::Nothing) {
+        attempt.outcome = "committed";
+        attempt.commit = line_of(root, &["rev-parse", "HEAD"]);
+        return carry(request, plane, sign, caller, attempt, say);
+    }
+
     // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
     // no ending of this save leaves a held file staged, or its text in the object store.
     let remembered = heldbefore::Before::of(root);
@@ -4911,7 +4925,7 @@ fn commit_push(
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
-            "Not scanned for secrets — git calls it binary, or it is over 10 MiB:".into(),
+            "Not scanned for secrets — git calls it binary, or it is over 10 MB:".into(),
         ));
         for (path, why) in &skipped {
             say(Say::Info(
@@ -5131,9 +5145,12 @@ fn bring_in_first(
             Ok(())
         };
     }
-    let settled = by_request
-        && prsave::settle(root, plane, &branch, sign, None, caller, &mut |_| {})
-            == prsave::Settled::Moved;
+    let request_is = if by_request {
+        prsave::settle(root, plane, &branch, sign, None, caller, &mut |_| {})
+    } else {
+        prsave::Settled::Nothing
+    };
+    let settled = request_is == prsave::Settled::Moved;
     let mine = count(root, &format!("{theirs}..HEAD")).unwrap_or(0);
     let reach = if settled {
         // The merged request moved it.
@@ -5161,19 +5178,28 @@ fn bring_in_first(
             return waits(Held::Refused(refused).why(), say);
         }
     } else if by_request && !settled && mine > 0 {
-        return waits(
-            format!(
+        let why = match request_is {
+            // What stopped the request is why they wait, and a save that pushes nothing has no
+            // later step that says it.
+            prsave::Settled::Blocked(PushResult { detail: why, .. })
+            | prsave::Settled::Waiting(why)
+            | prsave::Settled::Unknown(why)
+                if !why.is_empty() =>
+            {
+                why
+            }
+            _ => format!(
                 "this project's own commits go through its {}, which brings them in",
                 forge::request_words_of(root, root).request_noun()
             ),
-            say,
-        );
+        };
+        return waits(why, say);
     } else if let Some(to) = &reach.to {
         let head_now = || line_of(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"]);
         let Some(head) = head_now() else {
             return waits("git could not read the commits".into(), say);
         };
-        if let Err(stopped) = replayed_onto(root, &branch, &head, to, sign, WRITE, say) {
+        if let Some(stopped) = replayed_onto(root, &branch, &head, to, sign, WRITE, say) {
             attempt.ended(&stopped);
             return Err(0);
         }
@@ -5351,10 +5377,24 @@ fn guarded(
         }
         to_read.push(path);
     }
+    let blobs = staged_blobs(root, &to_read);
+    let (held, unread) = guarded_blobs(root, to_read.iter().copied().zip(blobs), chose);
+    flagged.extend(held);
+    skipped.extend(unread);
+    (flagged, skipped)
+}
+
+/// [`guarded`] of `blobs`, each the text git has for a path: `None` for one it could not show.
+fn guarded_blobs<'p>(
+    root: &Path,
+    blobs: impl Iterator<Item = (&'p String, Option<Vec<u8>>)>,
+    chose: Chosen<'_>,
+) -> (Vec<HeldFile>, Vec<(String, &'static str)>) {
+    let (mut flagged, mut skipped) = (Vec::new(), Vec::new());
     // Read once, and only for a save that found something.
     let allowlist = std::cell::OnceCell::new();
     let held_before = std::cell::OnceCell::new();
-    for (path, blob) in to_read.iter().zip(staged_blobs(root, &to_read)) {
+    for (path, blob) in blobs {
         // A row purlis could not read what is staged for is not one it commits unexamined.
         //
         // **No test reaches this, and that is measured rather than assumed**: a sha that is not
@@ -5365,6 +5405,12 @@ fn guarded(
             flagged.push(HeldFile::whole(path, HeldFor::Unreadable));
             continue;
         };
+        let size = u64::try_from(blob.len()).unwrap_or(u64::MAX);
+        // Asked again of what is staged: a file the person includes may have grown since.
+        if !chose.holds_for_size(path) && heldacts::include_refused(root, size).is_some() {
+            flagged.push(HeldFile::whole(path, HeldFor::Large(size)));
+            continue;
+        }
         let found = match found_in(path, &blob) {
             Ok(found) => found,
             // Held for a value before, and still held: see [`blockedby::holding`].
@@ -5378,10 +5424,9 @@ fn guarded(
             }
             Err(why) => {
                 if blob.len() > SCAN_LIMIT && chose.holds_for_size(path) && !in_head(root, path) {
-                    let size = u64::try_from(blob.len()).unwrap_or(u64::MAX);
                     flagged.push(HeldFile::whole(path, HeldFor::Large(size)));
                 } else {
-                    skipped.push(((*path).clone(), why));
+                    skipped.push((path.clone(), why));
                 }
                 continue;
             }

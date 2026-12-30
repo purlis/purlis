@@ -175,8 +175,18 @@ fn what_the_home_withholds_is_opened_on_the_computer_and_what_it_cannot_read_is_
     };
     let open: serde_json::Value = serde_json::json!({ "masked": false });
     assert_eq!(
-        page(Reads::Report, Reading::OpenOnYourComputer {}),
+        page(
+            Reads::Report,
+            Reading::OpenOnYourComputer { from_before: false }
+        ),
         Some(open)
+    );
+    assert_eq!(
+        page(
+            Reads::Changes,
+            Reading::OpenOnYourComputer { from_before: true }
+        ),
+        Some(serde_json::json!({ "masked": false, "fromBefore": true }))
     );
     assert_eq!(
         page(Reads::Changes, Reading::TooLarge {}),
@@ -463,10 +473,23 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
         write_frame(&mut io, &screen(*new, 1, shown("new"))).await;
         write_frame(
             &mut io,
-            &screen(*new, 2, ScreenShown::OpenOnYourComputer {}),
+            &screen(
+                *new,
+                2,
+                ScreenShown::OpenOnYourComputer { from_before: false },
+            ),
         )
         .await;
-        write_frame(&mut io, &screen(*new, 3, ScreenShown::Gone {})).await;
+        write_frame(
+            &mut io,
+            &screen(
+                *new,
+                3,
+                ScreenShown::OpenOnYourComputer { from_before: true },
+            ),
+        )
+        .await;
+        write_frame(&mut io, &screen(*new, 4, ScreenShown::Gone {})).await;
         let _ = io.read_u8().await;
         (first, ended, second)
     });
@@ -474,7 +497,7 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
     let mut step = client.watch("c1".into());
     step.send.extend(client.watch("c1".into()).send);
     let seen = carry(&client, &mut phone_end, step, |seen| {
-        screens(seen).len() == 3
+        screens(seen).len() == 4
     })
     .await;
     // It is gone, so there is nothing to unwatch.
@@ -487,6 +510,7 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
             serde_json::json!({ "is": "shown", "rows": ["new"], "columns": 80,
                                 "cursor": { "row": 0, "column": 1 }, "learned": 2 }),
             serde_json::json!({ "is": "withheld" }),
+            serde_json::json!({ "is": "withheld", "fromBefore": true }),
             serde_json::json!({ "is": "gone" }),
         ]
     );

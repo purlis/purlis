@@ -2264,6 +2264,44 @@ mod pr_saves {
         );
     }
 
+    /// A save that pulls and pushes nothing has no later step that says what stopped the request.
+    #[test]
+    fn a_pull_with_no_push_says_why_the_request_brings_nothing_in() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let plane = plane("closed-pull.test", "pr");
+        plane.opened("work.md", 12);
+        let theirs = plane.theirs();
+        std::fs::write(theirs.join("incoming.md"), "incoming").unwrap();
+        git(&theirs, &["add", "-A"]);
+        git(&theirs, &["commit", "-q", "-m", "incoming"]);
+        git(&theirs, &["push", "-q", "origin", "release"]);
+        plane.state(12, false);
+
+        let mut said = String::new();
+        let code = planegit::save_and_pull(
+            &Request {
+                root: &plane.root,
+                message: None,
+                sign: false,
+                no_push: true,
+                cwd: &plane.root,
+                provenance: None,
+                for_a_chat: false,
+            },
+            &mut |line: Say| said.push_str(&format!("{line}\n")),
+        );
+
+        assert_eq!(code, 0, "{said}");
+        let line = said
+            .lines()
+            .find(|line| line.contains("1 incoming commit not brought in"))
+            .unwrap_or_else(|| panic!("nothing says it: {said}"));
+        assert!(line.contains("closed without merging"), "{line}");
+    }
+
     #[test]
     fn a_block_clears_once_the_plane_is_moved_off_the_commit_it_is_about() {
         purlis_core::unsteered!();

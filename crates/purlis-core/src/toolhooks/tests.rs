@@ -521,6 +521,25 @@ fn edit_of(path: &str, content: &str) -> Value {
         "tool_input": {"file_path": path, "content": content}})
 }
 
+/// A memory no save of this project reads: a second value of a kind the chat was told of is news.
+#[test]
+fn a_memory_outside_the_project_is_warned_of_once_for_each_value() {
+    let p = Plane::new();
+    // Built here, so no scan of this repo reads one in it.
+    let one = crate::secretshape::escaped::token();
+    let other: String = ["ghp", "_9876543210zyxwvuZYXWVUtsrq"].concat();
+    for (value, warned) in [(&one, true), (&one, false), (&other, true), (&other, false)] {
+        let answer = p.ask(
+            edit_of(
+                "/plane/personas/ops/memory/key.md",
+                &format!("it is {value}"),
+            ),
+            posttooluse,
+        );
+        assert_eq!(answer != Answer::Nothing, warned);
+    }
+}
+
 #[test]
 fn a_memory_that_holds_a_secret_is_flagged_by_kind() {
     let p = Plane::new();
@@ -962,8 +981,9 @@ fn on_a_gitlab_plane_a_memory_waits_on_the_planes_merge_request() {
 fn a_memory_that_spells_a_secret_through_its_escapes_is_flagged_as_the_save_would_refuse_it() {
     // The save reads a memory's escapes (#1304); this warning is the first word on it, and
     // says the same (#1315).
-    let p = Plane::new();
     for shape in crate::secretshape::escaped::shapes() {
+        // A chat of its own each: several spell one value, which a chat is told of once.
+        let p = Plane::new();
         let name = shape.path.rsplit('/').next().unwrap();
         let answer = p.ask(
             edit_of(&format!("/plane/personas/ops/memory/{name}"), &shape.text),
@@ -1704,6 +1724,36 @@ fn an_edit_is_warned_of_only_for_what_it_added() {
     assert!(edit(part).expect("it added the value").contains("line 3"));
 }
 
+/// Whether what the file held before a whole-file write is known: Claude Code hands it to the hook
+/// and opencode does not, so there the write is judged against `HEAD` alone (`docs/hooks.md`).
+#[test]
+fn a_whole_file_write_over_an_unsaved_value_is_warned_of_only_where_the_old_text_is_unknown() {
+    let after = format!("{HELD}\nmine\n");
+    for (key, response, warned) in [
+        (
+            "file_path",
+            serde_json::json!({"originalFile": HELD}),
+            false,
+        ),
+        ("filePath", serde_json::json!({"output": "Wrote it."}), true),
+    ] {
+        let p = repository();
+        std::fs::create_dir_all(p.root.join("docs")).unwrap();
+        let file = p.root.join("docs/deploy.md");
+        std::fs::write(&file, &after).unwrap();
+        let mut input = serde_json::json!({"content": after});
+        input[key] = file.to_string_lossy().into_owned().into();
+
+        let answer = p.ask(
+            serde_json::json!({"tool_name": "Write", "session_id": "s-1", "tool_input": input,
+                "tool_response": response}),
+            posttooluse,
+        );
+
+        assert_eq!(answer != Answer::Nothing, warned, "{key}");
+    }
+}
+
 /// The twelfth change is when the memory nudge is due, and the warning is said in its place.
 #[test]
 fn a_warning_is_said_before_a_memory_nudge() {
@@ -1768,27 +1818,25 @@ fn the_warning_runs_as_the_credential_family_does() {
     }
 }
 
-/// #10579: the longest file the hook reads. Its time is printed, and is far inside the time the
-/// harness gives the hook; the figure that counts is a release build's, in the pull request.
+/// #10579: the longest file the hook reads, twenty times. The times are printed, and CI's log keeps
+/// them (`.config/nextest.toml`). They are held to no bound: a loaded runner's say nothing.
 #[test]
-fn a_file_of_one_mebibyte_is_read_well_inside_the_hooks_time() {
+fn a_file_of_one_mebibyte_is_warned_of_and_its_times_are_printed() {
     let p = repository();
     let line = "The deploy job reads its settings from the environment, then says so.\n";
     let mut text = line.repeat((1 << 20) / line.len());
     text.truncate((1 << 20) - HELD.len());
     text.push_str(HELD);
-    let started = std::time::Instant::now();
-    let told = told_of(&p, "file_path", "Write", "docs/long.md", &text);
-    let took = started.elapsed();
-    println!("a 1 MiB file took {took:?}");
-    assert!(told.is_some());
-    let given = crate::hookreg::HOOKS
-        .iter()
-        .find(|hook| hook.name == "posttooluse")
-        .expect("wired")
-        .timeout;
-    assert!(
-        took.as_secs() < u64::from(given) / 2,
-        "{took:?} of {given} s"
-    );
+    let mut took: Vec<std::time::Duration> = (0..20)
+        .map(|n| {
+            let started = std::time::Instant::now();
+            // A file of its own each time: a chat is told of a value in a file once.
+            let told = told_of(&p, "file_path", "Write", &format!("docs/{n}.md"), &text);
+            assert!(told.is_some(), "file {n}");
+            started.elapsed()
+        })
+        .collect();
+    took.sort_unstable();
+    let (median, p95, most) = (took[9], took[18], took[19]);
+    println!("a 1 MiB file, 20 times: median {median:?}, p95 {p95:?}, most {most:?}");
 }

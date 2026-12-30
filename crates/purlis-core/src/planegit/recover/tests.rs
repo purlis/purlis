@@ -273,6 +273,35 @@ fn a_held_file_the_recovery_would_write_over_stops_it_named_and_nothing_moves() 
     assert!(blocked.contains("mine-4.md"), "{blocked}");
 }
 
+/// The file holds the value only while git reads it: what a recovery commits is what git read.
+#[test]
+fn a_value_written_as_a_recovery_stages_and_taken_out_again_is_not_committed() {
+    use crate::planegit::tests::{AFTER_THE_ADD, BEFORE_THE_ADD, doing_at};
+    let (two, base) = ahead_and_behind();
+    let root = &two.mine;
+    marked_and_cut_off(&two, &base);
+    write(root, "notes/new.md", "clean\n");
+    let head = run(root, &["rev-parse", "HEAD"]);
+
+    let got = doing_at(
+        &BEFORE_THE_ADD,
+        |root| write(root, "notes/new.md", &secret()),
+        || {
+            doing_at(
+                &AFTER_THE_ADD,
+                |root| write(root, "notes/new.md", "clean\n"),
+                || recover(root, false),
+            )
+        },
+    );
+
+    assert!(!matches!(got, Recovered::Recovered { .. }), "{got:?}");
+    assert_eq!(run(root, &["rev-parse", "HEAD"]), head, "nothing moved");
+    assert_eq!(read(root, "notes/new.md"), "clean\n");
+    write(root, "notes/new.md", &secret());
+    assert!(!is_stored(root, "notes/new.md"), "it is in git");
+}
+
 /// The recovery writes the index twice beside a file git's untracked cache does not know of.
 #[test]
 fn a_held_file_made_in_the_indexs_second_is_still_named_after_a_recovery() {

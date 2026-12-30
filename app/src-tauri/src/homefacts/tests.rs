@@ -239,6 +239,22 @@ fn a_chat_from_before_its_home_began_or_that_the_home_names_is_never_said_to_be_
     held.chats().end_all();
 }
 
+/// #10585: the person's word lets phones be shown a chat, and says nothing of what the masks know.
+#[cfg(unix)]
+#[test]
+fn a_chat_the_person_lets_phones_be_shown_is_not_said_to_be_known_for_that() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session).expect("it has an id");
+    let began = purlis_core::eventlog::written_at_ms(&id).expect("its id says when it began");
+    assert_eq!(last_told_of(&held, began, Vec::new()), Some(false));
+
+    assert!(held.chats().show_on_phones_whole(session, &id));
+
+    assert_eq!(held.chats().shown_whole_by(session), Some(id));
+    assert_eq!(last_told_of(&held, began, Vec::new()), Some(false));
+    held.chats().end_all();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_window_that_refused_a_value_never_says_its_home_has_them_all() {

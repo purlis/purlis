@@ -636,6 +636,104 @@ fn an_ignored_file_where_the_incoming_commits_add_one_is_in_the_way() {
     );
 }
 
+/// The two ways an ignored file is in a move's way under another name: a folder of them where a
+/// file arrives, and one where a folder has to go. Each is what the remote adds, what is here, and
+/// the name the two share.
+const UNDER_ANOTHER_NAME: [(&str, &str, &str); 2] = [
+    ("cache.log", "cache.log/kept", "cache.log"),
+    ("cache.log/theirs", "cache.log", "cache.log"),
+];
+
+fn write_at(root: &Path, path: &str, text: &str) {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+/// What git's own move does with them, which is why the project is looked at first.
+#[test]
+fn a_keeping_reset_writes_over_a_file_git_ignores() {
+    for (theirs, mine, _) in UNDER_ANOTHER_NAME {
+        let project = Project::new();
+        project.remote_commits(|root| write_at(root, theirs, "theirs\n"));
+        write_at(&project.root, mine, "mine, ignored\n");
+
+        git(
+            &project.root,
+            &["reset", "-q", "--keep", "refs/remotes/origin/main"],
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(project.root.join(theirs)).unwrap(),
+            "theirs\n"
+        );
+        assert!(!project.root.join(mine).is_file(), "{mine} is gone");
+    }
+}
+
+#[test]
+fn an_ignored_file_is_in_the_way_of_a_replay_under_another_name_too() {
+    for (theirs, mine, named) in UNDER_ANOTHER_NAME {
+        let project = Project::new();
+        project.remote_commits(|root| write_at(root, theirs, "theirs\n"));
+        // A commit of the project's own, so the remote's come in by a replay.
+        project.commits("mine.md", "mine\n");
+        write_at(&project.root, mine, "mine, ignored\n");
+        let before = project.as_it_is();
+        assert!(project.is_clean(), "the premise: git ignores {mine}");
+
+        let reached = reach(&project.root, "refs/remotes/origin/main");
+        let (got, said) = project.brings_in(false);
+
+        assert_eq!(
+            reached,
+            Ok(Reach {
+                to: None,
+                waits_for: vec![named.into()],
+            }),
+            "{theirs}"
+        );
+        let Updated::Left(left) = got else {
+            panic!("{theirs}: {got:?} {said:?}");
+        };
+        let why = left.said("pull request");
+        assert!(why.contains(&format!("`{named}`")), "{why}");
+        assert_eq!(project.as_it_is(), before, "{theirs}");
+    }
+}
+
+#[test]
+fn an_ignored_folder_that_holds_nothing_is_in_no_moves_way() {
+    let project = Project::new();
+    project.remote_commits(|root| write_at(root, "cache.log", "theirs\n"));
+    project.commits("mine.md", "mine\n");
+    std::fs::create_dir(project.root.join("cache.log")).unwrap();
+
+    assert_eq!(
+        in_the_way(&project.root, "HEAD", "refs/remotes/origin/main"),
+        Ok(Vec::new())
+    );
+}
+
+/// The remote's newest commit names a tree that is not here, so no difference to it can be listed.
+#[test]
+fn nothing_comes_in_while_git_cannot_list_what_the_remotes_commits_change() {
+    let project = Project::new();
+    project.remote_commits(|root| write_at(root, "build.log", "theirs\n"));
+    project.commits("mine.md", "mine\n");
+    let theirs = "refs/remotes/origin/main";
+    let tree = ask(&project.root, &["rev-parse", &format!("{theirs}^{{tree}}")]);
+    let object = format!("objects/{}/{}", &tree[..2], &tree[2..]);
+    let object = ask(&project.root, &["rev-parse", "--git-path", &object]);
+    std::fs::remove_file(project.root.join(object)).unwrap();
+
+    assert_eq!(
+        in_the_way(&project.root, "HEAD", theirs),
+        Err(NOT_SAID.to_owned())
+    );
+    assert_eq!(reach(&project.root, theirs), Err(NOT_SAID.to_owned()));
+}
+
 #[test]
 fn commits_wait_on_their_request_only_in_a_request_mode_that_has_one_open() {
     use Mode::{Commit, Pr, PrMerge, Push};

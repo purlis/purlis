@@ -315,7 +315,7 @@ const IGNORED: &str = ".gitignore";
 /// What [`ignore`] came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IgnoreAnswer {
-    /// The file is not ignored, and what was said is why.
+    /// The file is not ignored and `.gitignore` is as it was, and what was said is why.
     Refused,
     /// The line is in `.gitignore`, and that is saved.
     Saved,
@@ -326,9 +326,13 @@ pub enum IgnoreAnswer {
 /// **Ignore**: leaves the new file at `path`, held back because it is too large to read, out of
 /// every save, by a line for that one file in the project's `.gitignore`. The file stays on disk.
 ///
-/// The change to `.gitignore` is committed at once and alone, as [`include`] commits its file.
-/// Where `.gitignore` has other changes nobody saved, or a commit of it alone cannot be made, the
-/// line is written and left for the next save: a press takes no change along that it did not name.
+/// The line is committed at once and alone. **The commit is the committed `.gitignore` and that
+/// line**, made off to the side as the allowlist's is ([`not_a_secret`]), so an edit somebody makes
+/// to the file meanwhile is in no commit of this press. Where `.gitignore` has other changes nobody
+/// saved, or a commit of it alone cannot be made, the line is written and left for the next save.
+///
+/// Everything that refuses is asked before anything is written: [`IgnoreAnswer::Refused`] means
+/// that `.gitignore` is as it was.
 pub fn ignore(root: &Path, path: &str, say: Sink) -> IgnoreAnswer {
     match ignored(root, path, say) {
         Ok(answer) => answer,
@@ -350,51 +354,48 @@ fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
     })?;
     // Under the claim, so no save stages the list half-way.
     let claim = Claim::of(root).ok_or(super::ALREADY_SAVING)?;
+    if let Some(why) = crate::compat::read_only(root) {
+        return Err(format!("nothing was written: {why}"));
+    }
+    if let Some(list) = taken_back_by(root, path)? {
+        return Err(format!(
+            "{} takes {named} back from every other list. Take its line out, then choose again.",
+            shown::readable(&list, shown::DISPLAY_LIMIT)
+        ));
+    }
     let staged = super::staged_names(root)
         .map_err(|why| format!("git could not say what is staged: {why}"))?;
-    let was_saved = is_saved(root, IGNORED);
-    let file = root.join(IGNORED);
-    let mut text = match std::fs::read(&file) {
-        Ok(text) => text,
-        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(why) => return Err(format!("{IGNORED} can't be read: {why}")),
-    };
-    if !text.is_empty() && !text.ends_with(b"\n") {
-        text.push(b'\n');
-    }
-    text.extend_from_slice(line.as_bytes());
-    text.push(b'\n');
-    rewrite::replace(root, &file, &text, Mode::Kept)
-        .map_err(|why| format!("{IGNORED} can't be written: {why}"))?;
     // git ignores no file that is staged, so one somebody staged by hand leaves the index.
-    if staged.iter().any(|one| one == path)
-        && let Err(why) = ondisk::hold_back(root, &[path])
-    {
-        return Err(format!(
-            "{IGNORED} names {named} now, but git could not unstage the file: {why}"
-        ));
+    if staged.iter().any(|one| one == path) {
+        ondisk::hold_back(root, &[path])
+            .map_err(|why| format!("git could not unstage {named}: {why}"))?;
     }
-    // Asked of git: a folder's own list may take the file back.
-    let ignored = git::run(root, &["check-ignore", "-q", "--", path], git::READ)
-        .is_ok_and(|run| run.code == Some(0));
-    if !ignored {
-        return Err(format!(
-            "{IGNORED} names {named} now, but another {IGNORED} in the project takes it back."
-        ));
-    }
-    let waits = if was_saved {
+    let waits = if is_saved(root, IGNORED) {
         not_alone(root, IGNORED)
     } else {
         Some(format!(
             "Not saved: {IGNORED} has other changes that are not saved."
         ))
     };
-    if waits.is_none() {
-        let message = format!("Ignore {}", blockedby::short_path(path));
-        save_one(root, IGNORED, &message, &claim, say);
-    }
-    // Asked of git, not of the save's exit: a push that did not land leaves the commit made.
-    let answer = if waits.is_none() && is_saved(root, IGNORED) {
+    #[cfg(test)]
+    super::tests::before_the_add(root);
+    let file = root.join(IGNORED);
+    let text = match std::fs::read(&file) {
+        Ok(text) => text,
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(why) => return Err(format!("{IGNORED} can't be read: {why}")),
+    };
+    rewrite::replace(root, &file, &with_line(text, &line), Mode::Kept)
+        .map_err(|why| format!("{IGNORED} can't be written: {why}"))?;
+    let message = format!("Ignore {}", blockedby::short_path(path));
+    let waits = if waits.is_none() {
+        line_committed(root, &line, &message, say).err()
+    } else {
+        waits
+    };
+    let answer = if waits.is_none() {
+        // Pushed as a save's commit is, with nothing of the tree staged for it.
+        save_as_pressed(root, &message, &claim, Staging::Nothing, say);
         IgnoreAnswer::Saved
     } else {
         IgnoreAnswer::Unsaved
@@ -414,6 +415,66 @@ fn ignored(root: &Path, path: &str, say: Sink) -> Result<IgnoreAnswer, String> {
         say(Say::Info(why.into()));
     }
     Ok(answer)
+}
+
+/// `text` with `line` as its last one.
+fn with_line(mut text: Vec<u8>, line: &str) -> Vec<u8> {
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
+    }
+    text.extend_from_slice(line.as_bytes());
+    text.push(b'\n');
+    text
+}
+
+/// Commits the project's `.gitignore` as the last commit has it and `line`, or says why the line
+/// is on disk alone.
+fn line_committed(root: &Path, line: &str, message: &str, say: Sink) -> Result<(), String> {
+    super::git_files_refused(root).map_err(|why| format!("Not saved: {why}."))?;
+    let head = head_of(root).map_err(|why| format!("Not saved: {why}"))?;
+    let before = committed(root, &head, IGNORED).map_err(|why| format!("Not saved: {why}"))?;
+    let after = String::from_utf8(with_line(before, line))
+        .map_err(|_| format!("Not saved: {IGNORED} is not plain text as it is committed."))?;
+    commit_file(root, &head, IGNORED, &after, message)
+        .map_err(|why| format!("Not saved: {why}"))?;
+    if let Err(why) = index_follows(root, IGNORED) {
+        say(Say::Warn(why.into()));
+    }
+    Ok(())
+}
+
+/// The file `name` at the top of the project as the commit `head` has it, or nothing where it has
+/// none. `Err` where git cannot say, so that nobody takes it for an empty one.
+fn committed(root: &Path, head: &str, name: &str) -> Result<Vec<u8>, String> {
+    let here = ["ls-tree", "-z", "--name-only", head, "--", name];
+    if ondisk::listed(root, &here)?.is_empty() {
+        return Ok(Vec::new());
+    }
+    super::raw(root, &["cat-file", "blob", &format!("{head}:{name}")])
+        .ok_or_else(|| format!("git could not read {name} as it is committed."))
+}
+
+/// The list in a folder of the project that takes the file at `path` back from the one at the top,
+/// where one does: the last list to name a file decides, and a folder's own is read after the top's.
+fn taken_back_by(root: &Path, path: &str) -> Result<Option<String>, String> {
+    // `<list>`, `<line>`, `<pattern>` and `<path>`, for the pattern that decides, and nothing
+    // where none does, which git exits with 1 for.
+    let args = ["check-ignore", "-v", "-z", "--no-index", "--stdin"];
+    let input = [path.as_bytes(), b"\0"].concat();
+    let run = git::run_with_input(root, &args, input, git::READ)
+        .map_err(|gone| format!("git could not say what is ignored: {gone}"))?;
+    if !matches!(run.code, Some(0 | 1)) {
+        return Err(format!(
+            "git could not say what is ignored: {}",
+            String::from_utf8_lossy(&run.err).trim()
+        ));
+    }
+    let said = String::from_utf8_lossy(&run.out);
+    let mut fields = said.split('\0');
+    let (Some(list), Some(_), Some(pattern)) = (fields.next(), fields.next(), fields.next()) else {
+        return Ok(None);
+    };
+    Ok((pattern.starts_with('!') && list.ends_with("/.gitignore")).then(|| list.to_owned()))
 }
 
 /// Whether the file at `path` is as the last commit has it, on disk and staged, or in neither.
@@ -467,8 +528,7 @@ fn committed_as(
     if let Some(stopped) = gitstate::stopped(root) {
         return Err(format!("Not saved: {}.", stopped.why()));
     }
-    let head = line_of(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])
-        .ok_or("this project has no commit yet. Save it first.")?;
+    let head = head_of(root)?;
     let (name, before) = crate::diffscan::allowlist_file_at(root, &head)
         .map_or((scanallow::NEW_FILE, None), |(name, text)| {
             (name, Some(text))
@@ -483,26 +543,8 @@ fn committed_as(
         (Err(gone), None) => gone.kind() == std::io::ErrorKind::NotFound,
         _ => false,
     };
-    let sign = crate::planesave::Settings::read(root).plane.sign.value;
-    let tree = bringin::tree_with(root, &head, name, &after)?;
-    let commit = bringin::commit_tree(root, &tree, &[&head], message, sign)?;
-    let moved = git::run(
-        root,
-        &["update-ref", "-m", message, "HEAD", &commit, &head],
-        super::WRITE,
-    )
-    .map_err(|gone| gone.to_string())?;
-    if !moved.ok() {
-        return Err(super::tail(&moved));
-    }
-    // The index follows `HEAD` for this one file, or a later commit would take the entry back.
-    let unstaged = git::run(root, &["reset", "-q", "--", &literally(name)], super::WRITE);
-    if !unstaged.as_ref().is_ok_and(git::Run::ok) {
-        return Err(format!(
-            "The change to {name} was committed, and git could not read it back into its index. \
-             Save again."
-        ));
-    }
+    commit_file(root, &head, name, &after, message)?;
+    index_follows(root, name)?;
     if !as_committed {
         say(Say::Warn(
             format!(
@@ -517,4 +559,48 @@ fn committed_as(
         ));
     }
     Ok(())
+}
+
+/// The commit the project is on, or what is said where it has none.
+fn head_of(root: &Path) -> Result<String, &'static str> {
+    line_of(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])
+        .ok_or("this project has no commit yet. Save it first.")
+}
+
+/// Commits `head` with `text` as the file `name` and nothing else changed, made off to the side,
+/// and moves `HEAD` onto it only from `head`. `Err` where nothing was moved.
+fn commit_file(
+    root: &Path,
+    head: &str,
+    name: &str,
+    text: &str,
+    message: &str,
+) -> Result<(), String> {
+    let sign = crate::planesave::Settings::read(root).plane.sign.value;
+    let tree = bringin::tree_with(root, head, name, text)?;
+    let commit = bringin::commit_tree(root, &tree, &[head], message, sign)?;
+    let moved = git::run(
+        root,
+        &["update-ref", "-m", message, "HEAD", &commit, head],
+        super::WRITE,
+    )
+    .map_err(|gone| gone.to_string())?;
+    if moved.ok() {
+        Ok(())
+    } else {
+        Err(super::tail(&moved))
+    }
+}
+
+/// The index follows `HEAD` for the one file `name`, or a later commit would take back what
+/// [`commit_file`] committed. `Err` with what the person is told where it could not.
+fn index_follows(root: &Path, name: &str) -> Result<(), String> {
+    let unstaged = git::run(root, &["reset", "-q", "--", &literally(name)], super::WRITE);
+    if unstaged.as_ref().is_ok_and(git::Run::ok) {
+        return Ok(());
+    }
+    Err(format!(
+        "The change to {name} was committed, and git could not read it back into its index. \
+         Save again."
+    ))
 }

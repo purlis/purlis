@@ -330,7 +330,7 @@ where
                                 id,
                                 n: 1,
                                 at: hosting.phones_clock(),
-                                screen: Box::new(ScreenShown::OpenOnYourComputer {}),
+                                screen: Box::new(ScreenShown::OpenOnYourComputer { from_before: false }),
                             };
                             write(&mut io, &frame, within).await?;
                             continue;

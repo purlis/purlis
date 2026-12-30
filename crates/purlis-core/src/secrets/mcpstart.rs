@@ -299,7 +299,7 @@ impl Watch {
                 seen.exit = Some(code);
             }
             Frame::Exit(code) => seen.exit = Some(code),
-            Frame::Started | Frame::Note(_) => {}
+            Frame::Started | Frame::Note(_) | Frame::StillThere => {}
         }
     }
 }

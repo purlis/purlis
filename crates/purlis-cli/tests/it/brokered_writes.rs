@@ -1030,6 +1030,48 @@ fn the_persona_remember_tool_refuses_a_certain_secret_and_warns_of_a_guess() {
     );
 }
 
+/// An entry of the committed allowlist counts for the memory it names, and for no other persona's.
+#[test]
+fn the_persona_remember_tool_reads_the_allowlist_for_the_memory_it_writes() {
+    let tmp = a_project();
+    let root = root(&tmp);
+    let git = |args: &[&str]| {
+        let ran = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(ran.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main", "."]);
+    // Built here, so no scan of this repo reads one in it.
+    let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
+    let found = purlis_core::secretshape::sightings(None, &token);
+    let entry = format!(
+        "[[allow]]\nfingerprint = \"{}\"\npaths = [\"personas/steward/memory/**\"]\n\
+         reason = \"a made-up value\"\n",
+        found[0].fingerprint
+    );
+    std::fs::write(root.join(purlis_core::scanallow::FILE), entry).unwrap();
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "allowed"]);
+    let env = [("PURLIS_PERSONA".to_owned(), "steward".to_owned())];
+
+    for (shared, refused) in [(false, false), (true, true)] {
+        let answer = persona_remember_over_mcp(
+            &tmp,
+            &env,
+            serde_json::json!({ "text": format!("The deploy uses {token}"), "shared": shared }),
+        );
+        let said = answer["content"][0]["text"].as_str().unwrap_or_default();
+        assert_eq!(answer["isError"] == true, refused, "shared {shared}");
+        assert!(!said.contains("SECURITY"), "shared {shared}");
+    }
+}
+
 #[test]
 fn the_persona_remember_tool_in_a_chat_whose_harness_gave_it_no_connection_writes_nothing() {
     // Codex hands the server the chat's number and never its socket: the server runs outside

@@ -105,6 +105,31 @@ fn a_file_with_uncommitted_work_in_the_way_waits_and_loses_nothing() {
     assert_eq!(read(&two.mine, "shared.md"), "not committed\n");
 }
 
+#[test]
+fn an_ignored_file_in_the_way_waits_and_loses_nothing() {
+    let two = with_a_workspace();
+    write(&two.mine, "mine.md", "mine\n");
+    commit(&two.mine, "mine");
+    write(&two.theirs, "cache", "theirs\n");
+    two.land_theirs("theirs");
+    // Ignored here alone, by this clone's own list.
+    let list = run(&two.mine, &["rev-parse", "--git-path", "info/exclude"]);
+    let list = two.mine.join(list.trim());
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    std::fs::write(list, "cache\n").unwrap();
+    write(&two.mine, "cache/kept", "mine, ignored\n");
+    let before = two.head();
+
+    let came = bring_in(&two.mine, "release", false, When::Moved);
+
+    let BroughtIn::Waiting(why) = came else {
+        panic!("{came:?}");
+    };
+    assert!(why.contains("`cache`"), "{why}");
+    assert_eq!(two.head(), before);
+    assert_eq!(read(&two.mine, "cache/kept"), "mine, ignored\n");
+}
+
 /// git's untracked cache is built again after the move, so a file made in the second the last one
 /// was written is still seen.
 #[test]

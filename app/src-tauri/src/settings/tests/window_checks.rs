@@ -1211,6 +1211,12 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["phone_chat_states"],
     ),
     (
+        "phonereads.rs",
+        "the person's yes to phones being shown a chat, kept for this machine: a consent, not a \
+         setting, listed for every open project in one place",
+        &["show_chat_on_phones"],
+    ),
+    (
         "piecefiles.rs",
         "files and branches",
         &[

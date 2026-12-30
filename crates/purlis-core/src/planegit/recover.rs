@@ -721,10 +721,24 @@ fn snapshot(root: &Path, parent: &str) -> Result<Snapshot, String> {
         .map(|path| format!(":(exclude,literal){path}"));
     let stages: Vec<String> = super::save_stages().into_iter().chain(left_out).collect();
     let stages: Vec<&str> = stages.iter().map(String::as_str).collect();
+    #[cfg(test)]
+    super::tests::before_the_add(root);
     in_index(&stages)?;
+    #[cfg(test)]
+    super::tests::after_the_add(root);
     let mut tree = in_index(&["write-tree"])?.line().trim().to_owned();
     // Looked at again: a file written between the look and the staging is not committed unread.
-    let late = holding_of(&changed(root, parent, &tree)?).files;
+    // What is staged is read, as a save reads it, whatever the file on disk holds by now.
+    let staged = changed(root, parent, &tree)?;
+    let mut late = holding_of(&staged).files;
+    let files: Vec<&String> = staged
+        .iter()
+        // A nested repository is staged as a commit's id, which is no text.
+        .filter(|path| !std::fs::symlink_metadata(root.join(path)).is_ok_and(|at| at.is_dir()))
+        .collect();
+    let blobs = super::blobs_of(root, &tree, &files);
+    let as_staged = files.into_iter().zip(blobs);
+    late.extend(super::guarded_blobs(root, as_staged, blockedby::Chosen::default()).0);
     if !late.is_empty() {
         let blobs: Vec<String> = late
             .iter()

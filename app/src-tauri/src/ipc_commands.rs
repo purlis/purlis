@@ -264,6 +264,8 @@ macro_rules! app_commands {
                 phones::confirm_phone,
                 phones::cancel_phone_pairing,
                 phonereads::phone_chat_states,
+                phonereads::chats_from_before,
+                phonereads::show_chat_on_phones,
                 stuck::chats_noticed,
                 stuck::stuck_fine,
                 pausing::answer_pause,
