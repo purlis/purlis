@@ -790,6 +790,12 @@ fn a_teammate_with_the_guides_rights_alone_is_read_as_joining_and_doctor_isnt_as
     assert_eq!(pool.next.as_ref().unwrap().id, ActionId::AddClusterPool);
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     assert!(!ran.contains("secret"), "{ran}");
+    // A slow list of nodes can't cost the pools: they are asked for first.
+    let asked = |what: &str| ran.find(what).unwrap_or_else(|| panic!("no {what}: {ran}"));
+    assert!(
+        asked("get pools.runners.purlis.dev") < asked("get nodes"),
+        "{ran}"
+    );
 }
 
 #[cfg(unix)]

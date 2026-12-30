@@ -637,8 +637,9 @@ pub fn read(kubectl: Result<&Kubectl, String>, chosen: Option<&str>, deep: bool)
     let read = installed(&on);
     if read.is_err() && joins(&on) {
         facts.joining = true;
-        facts.kernels = Some(nodes::kernels(&on, &context));
+        // Before the nodes: both share one time, and a slow list of nodes costs only its note.
         facts.pools = pools_of(&on);
+        facts.kernels = Some(nodes::kernels(&on, &context));
         return facts;
     }
     facts.installed = Some(read);
