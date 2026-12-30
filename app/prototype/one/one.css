@@ -435,3 +435,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 @container (width < 220px) { .w-scopes > .w-pick { display: none; } .w-scopes > .w-scope-menu { display: block; } }
 .w-window .w-scope-menu > [data-scope] { inline-size: auto; padding-inline: var(--d8); display: flex; gap: var(--d4); font-size: var(--t12); }
 .w-window .w-scope-menu svg { inline-size: var(--i12); block-size: var(--i12); }
+/* A row of two lines: the hand and the time stand on the first, and the second has the whole width. */
+.w-view[data-view="chats"] [data-row][data-two]:has([data-part="trail"]) [data-part="trail"] { position: absolute; inset-block-start: 6px; inset-inline-end: 4px; block-size: 22px; }
+.w-view[data-view="chats"] [data-row][data-two]:has([data-part="trail"]) .calm-line-1 { padding-inline-end: 32px; }
+.w-view[data-view="chats"] [data-row][data-two]:has(.calm-asked) .calm-line-1 { padding-inline-end: 72px; }
+.w-view[data-view="chats"] [data-row][data-two] [data-part="twist"] { inset-block: 6px auto; block-size: 22px; }

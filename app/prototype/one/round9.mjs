@@ -26,8 +26,11 @@ for (const theme of ["dark", "light", "dark-high-contrast", "light-high-contrast
   await page.keyboard.press("Escape"); await wait(300);
   is(`${theme}: Escape: the bar is gone and the keyboard in the terminal`, (await page.locator(".pane-find").count()) === 0 && await page.evaluate(() => !!document.activeElement.closest(".n-term")));
   await press("A chat asks for a secret"); await wait(1200);
-  await page.getByRole("button", { name: /new, show/ }).or(page.getByText("show", { exact: true })).first().click(); await wait(400);
   const ask = page.locator('[data-kind="secret"]').first();
+  const came = page.locator(".one-came");
+  const inSight = await ask.evaluate((el) => { const box = el.closest(".n-asks").getBoundingClientRect(), at = el.getBoundingClientRect(); return at.top >= box.top - 12 && at.top < box.bottom - 20; }).catch(() => false);
+  is(`${theme}: a new ask is in sight, or a line says it came`, inSight || (await came.count()) > 0, inSight ? "in sight" : "said");
+  if (await came.count()) { await came.first().click(); await wait(400); }
   await ask.scrollIntoViewIfNeeded().catch(() => {}); await shot("secret");
   is(`${theme}: the secret's ask has a field, and what is typed is not drawn`, (await ask.locator('input[type="password"]').count()) === 1);
   is(`${theme}: no error`, errors.length === 0, errors.join(" | ").slice(0, 300));
