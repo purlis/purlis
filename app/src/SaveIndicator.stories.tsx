@@ -8,7 +8,7 @@
  * (#10581).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { PlaneSaving } from "./bindings";
 import { SaveIndicator, type SaveShown } from "./SavingView";
 import { expectFocusInSight } from "./stories.testkit";
@@ -187,6 +187,9 @@ export const SavesNotShared: Story = {
       canvas.getByRole("button", { name: "3 incoming, waiting on notes/theme.md" }),
     ).toHaveFocus();
     await expectFocusInSight();
+    // Its tooltip is wider than the picture, which would cut it.
+    (document.activeElement as HTMLElement | null)?.blur();
+    await waitFor(() => expect(document.querySelector('[role="tooltip"]')).toBeNull());
   },
 };
 
