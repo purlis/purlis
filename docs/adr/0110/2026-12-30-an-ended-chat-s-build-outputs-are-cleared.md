@@ -1,0 +1,32 @@
+# Amended 2026-12-30: an ended chat's build outputs are cleared, and its folder stays
+
+**Built by #10749.** *Confirmed by the person on 2026-12-27* (D-DISK-4 and D-DISK-5 of
+[`docs/disk.md`](../../disk.md)). It changes D3.3, D14.2 and D17.5 of the Repos view.
+
+**Why.** A finished folder goes whole, but most ended tasks are not finished: their branch waits for
+a review or a merge, and their `target/` waited with them. #6388 measured it on the person's Mac:
+
+| What | Size |
+|---|---|
+| One lane's `target/` | 15 to 35 GiB |
+| A lane that builds for remote Docker or a pool's setup | 45 to 130 GiB |
+| Four task folders on 2026-12-19 | 49, 16, 13 and 9 GB |
+
+Six to ten lanes took the disk from about 150 GiB free to under 1 GiB in an hour, 118 MiB at the
+lowest (2026-11-11 and 12). On 2026-12-19 free space went from 93 to 43 GB in some 80 minutes. Every
+byte of it can be built again.
+
+- **Once a chat has ended and its folder's build outputs are unused for an hour, they are cleared**,
+  whatever the free space and whether or not the branch merged. At the floor they do not wait the
+  hour. The folder, its branch, its commits, its uncommitted files and the ignored files no build
+  wrote all stay.
+- **Nobody is asked first.** Clearing loses no work. The first yes stays for removing folders.
+- **A chat has ended when purlis's own record of it says it was closed.** A task that reports done
+  closes its chat, so the same record says it. The folder's outputs count as an open chat's when
+  another chat is open or starting there, when a task that has not ended may be working there, and
+  when the records, the claim, the tasks or the list of open chats cannot be read. A folder no chat
+  ever stood in has no ended chat.
+- **A build still running keeps them**, one in the background too.
+- **The runner and the Mac hold one rule**, `sweep::ended::folders` and `sweep::order`.
+- **Opening the chat again works as before.** Its first build is a full one, and the compile cache
+  (#7060) shortens it. A `target/` shared by all lanes is still not taken (D-DISK-3).
