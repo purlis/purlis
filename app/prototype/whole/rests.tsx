@@ -11,8 +11,9 @@ import { Shape } from "../calm/Shape";
 import { Working } from "../calm/Working";
 import { Button } from "../../src/ui/button/Button";
 import { tell } from "../notices/place";
-import { put as putAsks } from "../notices/queue";
+import { put as putAsks, q, withdraw } from "../notices/queue";
 import { terms } from "../notices/Term";
+import { askFor } from "./dialogs";
 import { CASES, type Act, type Case, type How } from "./cases";
 import { closePane, frontOf, get, openChat, panesOf, say, set, split, startChat, tabOf, toTerminal, wsOf, type Bad } from "./store";
 import { useAll } from "./ui";
@@ -42,6 +43,8 @@ function goOn(id: string, how: How, ms = 2200) {
     if (here && frontOf(get()) === id) toTerminal();
   }, ms));
 }
+/** Resume in the ask is Resume in the pane: one event, one act. */
+export const resume = (id: string) => { const how = get().rest[id]; if (how) goOn(id, how); };
 /** For the Try menu: `restoring`, `waking`, `link` and `moving` end by themselves, as purlis would end them. */
 export function restAs(id: string, how: How) {
   set({ result: null });
@@ -162,7 +165,7 @@ export function Resting({ id }: { id: string }) {
   }, [id, how]);
   if (!it) return null;
   const act = ({ to }: Act) => {
-    if (to === "back") { goOn(id, how); toTerminal(); }
+    if (to === "back") { withdraw(q().asks.filter((one) => one.kind === "stopped" && one.chat === id).map((one) => one.id), "elsewhere"); goOn(id, how); toTerminal(); }
     else if (to === "clear") { if (s.rest[id]) rest(id, "ended"); closePane(id); }
     else if (to === "new") startChat();
     else if (to === "try") say("build-box did not answer. purlis goes on trying");
@@ -193,7 +196,7 @@ export function Nothing({ of, bad }: { of: keyof typeof WORDS; bad: Bad }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bad]);
   const { name, empty, add } = WORDS[of];
-  const go = () => set({ bad: null });
+  const go = () => (bad.how === "empty" && of === "repos" ? askFor({ is: "repo" }) : set({ bad: null }));
   if (bad.how === "reading") return age < 300 ? null : (
     <div className="w-nothing" role="status" data-after={Date.now() - bad.at}><Working alone /><p>{age < 10_000 ? `Reading ${name}…` : `Still reading ${name}. It is slower than usual.`}</p>{age >= 10_000 && <Button size="sm" onPress={go}>Try again</Button>}</div>
   );

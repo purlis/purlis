@@ -4,6 +4,7 @@ import { ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
 import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
+import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { askFor, endAsks } from "./dialogs";
 import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
@@ -30,6 +31,8 @@ export function Chats({ groups }: { groups: Group[] }) {
   const [only, setOnly] = useState<Only>(null);
   const [all, setAll] = useState(false);
   const [finding, setFinding] = useState(false);
+  // A line of "While you were away": just these, until "Show all chats".
+  const [these, setThese] = useState<{ ids: string[]; says: string } | null>(null);
   const front = frontOf(s);
   const { chats, order, project, size } = s;
 
@@ -39,6 +42,8 @@ export function Chats({ groups }: { groups: Group[] }) {
   const nodes = useMemo(() => {
     const mine = order.map((id) => chats[id]).filter((one) => one !== undefined && one.project === project && (all || one.ws === ws));
     const words = asked.trim().toLowerCase();
+    if (these && words === "" && only === null) return these.ids.map((id) => chats[id]).filter((one) => one !== undefined)
+      .map((one): Node => ({ id: one.id, name: called(one, s.wrote), who: one.who, state: one.state, news: one.news, beside: beside[one.id], full: asking && one.context >= 75 }));
     if (words !== "" || only !== null) {
       // Found rows stand flat, in the tree's order.
       return mine
@@ -74,7 +79,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       id: "finished", name: "Finished", over: true,
       under: finished.map((one): Node => ({ id: `finished/${one.id}`, name: one.name, who: one.persona ?? "steward", state: one.how === "failed" ? "failed" : "ended" })),
     }];
-  }, [chats, order, project, size, ws, asked, only, all, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside, asking]);
+  }, [chats, order, project, size, ws, asked, only, these, all, two, s.cleared, s.tabs, s.looked, s.second, s.wrote, beside, asking]);
 
   const parents = useMemo(() => new Set(Object.values(chats).map((one) => one.from)), [chats]);
 
@@ -178,11 +183,12 @@ export function Chats({ groups }: { groups: Group[] }) {
   useEffect(() => {
     if (s.find === null) return;
     setAsked("");
-    setOnly(s.find.only);
-    setAll(true);
+    setOnly(null);
+    setThese(s.find);
     set({ find: null });
   }, [s.find]);
   const clear = () => {
+    setThese(null);
     setAsked("");
     setOnly(null);
     setAll(false);
@@ -271,6 +277,9 @@ export function Chats({ groups }: { groups: Group[] }) {
       </header>
       {choices.head === "title" && <div className="w-line">{field}</div>}
       {two && (near || chosen !== "") && picks}
+      {these && asked === "" && only === null && (
+        <div className="w-line w-only-these" role="group" aria-label="Shown now"><span role="status">{these.says}</span><Button size="sm" variant="ghost" onPress={() => { setThese(null); toTerminal(); }}>Show all chats</Button></div>
+      )}
       <div className="w-scroll" ref={scroller}>
         {nodes.length === 0 ? (
           <div className="w-empty">
@@ -289,7 +298,7 @@ export function Chats({ groups }: { groups: Group[] }) {
               return first && { says: waited(first.since).replace(" min", "m").replace(" h", "h"), go: () => openAsks("project", first.chat!) };
             }}
             acts={[...(asking ? ["Details"] : []), "Open beside", "Stop", "Hibernate", "Close"]} onAct={act}
-            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", "Close"] : undefined : undefined}
+            actsFor={two ? (id) => id === "finished" ? ["Clear finished"] : id.startsWith("finished:") ? [open.has(id) ? "Fold" : "Unfold"] : id.startsWith("finished/") ? ["Open again"] : parents.has(id) || chats[id]?.news || (chats[id] !== undefined && endAsks(id)) ? [...(chats[id]?.news ? ["Done"] : []), ...(asking ? ["Details"] : []), "Open beside", "Stop", ...(parents.has(id) ? ["Stop with everything under it"] : []), "Hibernate", endAsks(id) ? "End…" : "Close"] : undefined : undefined}
           />
         )}
       </div>

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { askFor } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd } from "./store";
+import { showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, running, say, set, showAsks, split, startChat, stopAll, stopChat, stopTree, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
@@ -14,6 +14,8 @@ import { SAID } from "../calm/Shape";
 import { Lead } from "./Tabs";
 import { openPage } from "./pages";
 
+/** Its field, else its list, else what it can do. */
+const toView = (id: string) => keyTo(...[`input`, `:is([role="treegrid"], [role="grid"], [role="tree"]) [tabindex="0"]`, `:is([role="treegrid"], [role="grid"], [role="tree"])`, `.w-scroll :is(button, a, [tabindex="0"])`, `button`].map((css) => `[data-view="${id}"] ${css}`));
 export function Palette() {
   const [asked, setAsked] = useState("");
   const [at, setAt] = useState(0);
@@ -48,7 +50,7 @@ export function Palette() {
     ["Dispatches of this project", "", () => openPage("table", "all")],
     ["Show or hide the lower view", "⌘J", () => toggleLow("left")],
     ...VIEWS.flatMap((one): [string, string, () => void][] => [
-      [`Show ${one.name}`, "", () => ends.on ? showEnd(one.side, one.id) : s[one.side].top !== one.id && pressView(one.side, one.id)],
+      [`Show ${one.name}`, "", () => { if (ends.on) showEnd(one.side, one.id); else if (s[one.side].top !== one.id) pressView(one.side, one.id); toView(one.id); }],
       ...(one.id === "asks" ? [] : [[ends.on ? `Move ${one.name} to the lower part` : `Show ${one.name} below`, "", () => (ends.on && s.lows[one.side].includes(one.id)) || moveView(one.side, one.id, "low")] as [string, string, () => void]]),
     ]),
     ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
@@ -75,6 +77,8 @@ export function Palette() {
     if (one === undefined) return;
     close();
     one[2]();
+    // What had the keyboard may be gone with it (Close this pane, Tile all).
+    setTimeout(() => { if (document.activeElement === document.body && !get().dialog) toTerminal(); }, 200);
   };
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   return (
@@ -88,7 +92,7 @@ export function Palette() {
             onKeyDown={(event) => {
               if (event.key === "Escape") return close();
               if (event.key === "Tab") return event.preventDefault();
-              if (event.key === "Enter") return run(shown[at]);
+              if (event.key === "Enter") { event.preventDefault(); return run(shown[at]); }
               const to = { ArrowDown: 1, ArrowUp: -1 }[event.key];
               if (to === undefined) return undefined;
               event.preventDefault();

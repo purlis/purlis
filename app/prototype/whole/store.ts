@@ -5,7 +5,7 @@ import { FRESH, type It } from "./things";
 import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import type { State } from "../calm/Shape";
-import { asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
+import { branchOf, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
 import { shownAWhile } from "../calm/Working";
 
@@ -14,11 +14,13 @@ export type Tab = { id: string; project: number; ws: string; tree: Pane; focus: 
 export type Side = "left" | "right";
 export type SideHas = { top: string | null; low: string | null };
 export type Scope = "chat" | "workspace" | "project";
-export type Result = { says: string; undo?: Partial<S>; at: number };
+export type Result = { says: string; undo?: Partial<S>; at: number; of?: string };
 /** What an answer did, said in Asks with its chat's name. */
 export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
 export type Refused = { id: string; why: string; offer: "row" | "column" | null; beside?: string };
+/** The first chat of a project just opened: what it lacks or where it works. `unnamed`: its workspace takes its first words' name. */
+export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added"; repo?: string; repos: string[]; unnamed: boolean; harness: "ready" | "missing" | "out" };
 /** A view or a page with nothing to show, since when. */
 export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number };
 export type S = {
@@ -35,7 +37,9 @@ export type S = {
   /** Back after half an hour: since when, and which of its lines were opened. */
   away: { from: number; to: number; gone: string[] } | null;
   /** What went wrong and was looked at; what the person wrote last, by chat; what the list is asked to show. */
-  looked: string[]; wrote: Record<string, { says: string; when: string }>; find: { only: "wrong" | "news" } | null;
+  looked: string[]; wrote: Record<string, { says: string; when: string }>; find: { ids: string[]; says: string } | null;
+  /** The chats whose changed files were looked at. */
+  sawFiles: string[];
   /** The second round's: finished chats cleared, the projects out of the bar, bells emptied. */
   /** A page lies over the work (#10906): no view of the rail is the one in front. */
   covered: boolean;
@@ -54,9 +58,9 @@ export type S = {
   among: "tabs" | null;
   /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
-  way: "launch" | "welcome" | "create" | "clone" | "signin" | "trust" | "empty" | null; local: boolean; kept: string | null;
+  way: "launch" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | { is: "repo" } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
@@ -99,7 +103,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, local: false, kept: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -118,9 +122,12 @@ export const asksOf = (s: S, scope: Scope): Ask[] => s.asks.filter((one) => one.
 export const narrowest = (s: S): Scope => (["chat", "workspace"] as const).find((one) => asksOf(s, one).length > 0) ?? "project";
 
 /** One line, where the person acted or on the foot of the pane in front, for 8 s. */
+export const saidIn = (result: Result, id: string) => result.of === undefined || result.of === id;
 export function say(says: string, undo?: Partial<S>) {
   const at = Date.now();
   set({ result: { says, undo, at } });
+  // It is said in the pane it was done in: another one has done nothing. What is said may bring a pane to the front itself.
+  setTimeout(() => state.result?.at === at && set({ result: { ...state.result, of: frontOf(state) } }));
   setTimeout(() => state.result?.at === at && set({ result: null }), 8000);
 }
 const change = (id: string, to: Partial<Chat>) => ({ chats: { ...state.chats, [id]: { ...state.chats[id], ...to } } });
@@ -140,12 +147,25 @@ export function handled(id: string) {
 export const askedOf = (chat: Chat | undefined): { says: string; when: string } | null =>
   chat === undefined ? null : state.wrote[chat.id] ?? wroteFirst(chat);
 /** Written to: it is read, and it works for a moment. */
+/** The workspace that was asked no name takes one from the first words. */
+function nameByWords(says: string) {
+  const to = says.toLowerCase().split(/[^a-z0-9]+/).filter((one) => one && !["the", "a", "an", "of", "to", "in", "on", "and"].includes(one)).slice(0, 3).join("-");
+  const from = wsOf(state);
+  if (to === "" || WORKSPACES.includes(to)) return;
+  WORKSPACES[WORKSPACES.indexOf(from)] = to;
+  const moved = <T extends { project: number; ws: string }>(one: T): T => (one.project === state.project && one.ws === from ? { ...one, ws: to } : one);
+  set({
+    ws: { ...state.ws, [state.project]: to }, chats: Object.fromEntries(Object.entries(state.chats).map(([key, one]) => [key, moved(one)])), tabs: state.tabs.map(moved), first: { ...state.first!, unnamed: false },
+    front: Object.fromEntries(Object.entries(state.front).map(([key, one]) => [key === `${state.project}/${from}` ? `${state.project}/${to}` : key, one])),
+  });
+}
 export function wrote(id: string, says: string) {
   const chat = state.chats[id];
   if (!chat || says.trim() === "" || state.stopped?.includes(id)) return;
+  if (state.first?.chat === id && state.first.unnamed) nameByWords(says);
   const goes = ["idle", "ended", "hibernated"].includes(chat.state);
   set({ wrote: { ...state.wrote, [id]: { says: says.trim(), when: new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) } }, ...change(id, { news: false, ...(goes ? { state: "working" as const, doing: "Thinking" } : {}) }) });
-  if (goes) setTimeout(() => state.chats[id]?.state === "working" && set(change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined })), 4000);
+  if (goes) setTimeout(() => state.chats[id]?.state === "working" && set({ ...change(id, { state: "ended", doing: "Finished just now", news: chat.from === undefined }), sawFiles: state.sawFiles.filter((one) => one !== id) }), 4000);
 }
 
 export function openChat(id: string) {
@@ -275,10 +295,15 @@ export function setShare(node: Pane, share: number) {
     : one.kind === "split" ? { ...one, a: walk(one.a), b: walk(one.b) } : one;
   if (tab) set({ tabs: putTab(tab.id, { tree: walk(tab.tree) }) });
 }
+/** What stays done after a stop. Nothing is put back, so nothing offers to. */
+export const stopSays = (chat: Chat) => {
+  const branch = branchOf(chat);
+  return `Stopped. ${branch?.changed ? `${branch.changed} ${branch.changed === 1 ? "file" : "files"} changed` : "No files changed"}.${branch?.pushed ? ` ${branch.pushed}.` : branch?.changed ? " Nothing pushed." : ""}`;
+};
 export function stopChat(id: string) {
   const before = { chats: state.chats };
   set(change(id, { state: "idle", doing: "Stopped by you" }));
-  say(`Stopped: ${state.chats[id].name}`, before);
+  say(id === frontOf(state) ? "Stopped" : `Stopped: ${state.chats[id].name}`, before);
   back();
 }
 /** Every chat under this one, however deep. */
@@ -411,6 +436,8 @@ export function moveEnd(side: Side, id: string, to: "up" | "low") {
   const lows = { ...state.lows, [side]: to === "low" ? [id, ...was] : was.filter((one) => one !== id) };
   const has = state[side];
   const first = side === "left" ? ["chats", "explorer", "search", "repos", "skills"] : ["asks", "updates", "notices", "memory", "todos", "personas"];
+  // The upper part always has one to show.
+  if (to === "low" && first.every((one) => lows[side].includes(one))) return say("One view stays in the upper part");
   const next: SideHas = to === "low"
     ? { top: has.top === id ? first.find((one) => !lows[side].includes(one))! : has.top, low: id }
     : { top: id, low: has.low === id ? (lows[side][0] ?? null) : has.low };

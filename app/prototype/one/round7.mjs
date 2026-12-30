@@ -12,7 +12,7 @@ for (const kind of ["file", "diff", "note", "persona", "table"]) for (const [how
     const pane = document.querySelector(".w-pane[data-page]");
     const chat = document.querySelector(".w-pane:not([data-page])");
     const head = pane?.querySelector(".w-pane-head")?.getBoundingClientRect();
-    return pane && { name: pane.querySelector(".w-pane-name")?.textContent, doing: pane.querySelector(".w-doing")?.textContent, none: !document.querySelector(".w-pane .w-foot"), headHigh: head?.height, sandbox: pane.textContent.includes("No sandbox"), keys: document.activeElement?.closest(".pg") ? `pg ${document.activeElement.className}` : document.activeElement?.className, same: chat ? chat.querySelector(".w-pane-head").offsetHeight === head.height : null };
+    return pane && { name: (pane.querySelector(".w-pane-name") ?? document.querySelector(".w-tab[data-on] .w-tab-name"))?.textContent, doing: (pane.querySelector(".w-doing") ?? document.querySelector(".w-tab[data-on] .w-tab-doing"))?.textContent, none: !document.querySelector(".w-pane .w-foot"), headHigh: head?.height, sandbox: pane.textContent.includes("No sandbox"), keys: document.activeElement?.closest(".pg") ? `pg ${document.activeElement.className}` : document.activeElement?.className, same: chat ? chat.querySelector(".w-pane-head").offsetHeight === head.height : null };
   });
   is(`${kind}, ${how}: a name over one fact, no foot, and no "No sandbox"`, !!it?.name && !!it.doing && it.none && !it.sandbox, JSON.stringify(it));
   if (how === "split") is(`${kind}, split: its head is as high as the chat's`, it?.same === true);
@@ -25,7 +25,7 @@ for (const kind of ["file", "diff", "note", "persona", "table"]) for (const [how
     const box = await ask.first().boundingBox();
     await page.mouse.click(box.x + 20, box.y + 12); await page.waitForTimeout(120); await page.mouse.click(box.x + 20, box.y + 12); await page.waitForTimeout(300);
     is("a double press discards one change, not the one that came under the pointer", (await ask.count()) === n - 1, `${n} to ${await ask.count()}`);
-    await page.locator(".w-pane-head").getByRole("button", { name: "Undo" }).click(); await page.waitForTimeout(200);
+    await page.locator(".w-pane-head, .w-one-act").getByRole("button", { name: "Undo" }).click(); await page.waitForTimeout(200);
     is("Undo in the head brings it back", (await ask.count()) === n);
   }
   if (kind === "file" && how === "tab") {

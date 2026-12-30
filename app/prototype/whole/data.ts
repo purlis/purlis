@@ -80,10 +80,11 @@ export const todosIn = (size: Size) => [...world.MEMORIES].reverse().slice(0, si
 export const sessionsIn = (size: Size) => world.MEMORIES.slice(4, size.noise ? 22 : 9).map((text, at) => ({ id: `s${at}`, text, who: world.PERSONAS[at % 7], when: `${at + 1} d` }));
 export const SKILLS = ["Review a pull request", "Write a release note", "Tidy the memory", "Explain a repo", "Plan a migration", "Take before and after pictures"];
 
-export type Branch = { name: string; changed: number; stale?: boolean };
+/** `pushed`: how often, and when last. */
+export type Branch = { name: string; changed: number; stale?: boolean; pushed?: string };
 export const BRANCHES: Record<string, Branch[]> = {
   storefront: [
-    { name: "basket-survives-a-reload", changed: 2 }, { name: "half-even-rounding-with-carry", changed: 0 },
+    { name: "basket-survives-a-reload", changed: 3, pushed: "Pushed once, 09:12" }, { name: "half-even-rounding-with-carry", changed: 0 },
     { name: "retire-old-webhook", changed: 0 }, { name: "search-shards", changed: 2 },
     { name: "invitation-first-run", changed: 0, stale: true }, { name: "date-picker-trial", changed: 0 },
     { name: "parcel-map-flicker", changed: 5 },
@@ -91,6 +92,10 @@ export const BRANCHES: Record<string, Branch[]> = {
   "ledger-service": [{ name: "split-invoices", changed: 1 }, { name: "carry-the-rest", changed: 0 }],
   "parcel-api": [{ name: "drag-two-people", changed: 0 }], "design-kit": [{ name: "empty-states", changed: 3 }],
 };
+const WORKS_ON: [RegExp, string][] = [[/basket survive/, "basket-survives-a-reload"], [/search index/, "search-shards"], [/parcel map/, "parcel-map-flicker"], [/split invoices/, "split-invoices"], [/empty states/, "empty-states"], [/First-run/, "invitation-first-run"], [/old webhook/, "retire-old-webhook"]];
+export const branchNamed = (name: string) => Object.values(BRANCHES).flat().find((one) => one.name === name);
+/** The branch a chat the person started works on. */
+export const branchOf = (chat: Chat | undefined) => (chat && chat.from === undefined && chat.project === 0 ? branchNamed(WORKS_ON.find(([is]) => is.test(chat.name))?.[1] ?? "") : undefined);
 export type File = { name: string; under?: File[]; changed?: boolean };
 export const FILES: File[] = [
   { name: "src", under: [

@@ -170,7 +170,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
       yes: { says: "Approve", working: "Starting", done: "Started a task as reviewer", variant: "primary", opens: "brief", ms: 700 }, no: { says: "Refuse", done: "Refused" }, details: [["Task name", "review-fix-login"], ["Profile", "The project's"]],
     },
   },
-  stopped: { says: "A chat that stopped", ask: { kind: "stopped", short: "Stopped before it finished", q: "Stopped before it finished", facts: [{ says: "Its session host went away while it worked." }], yes: { says: "Go on", working: "Starting", done: "It goes on", variant: "secondary", ms: 1200 }, no: { says: "Dismiss", done: "Dismissed" } } },
+  stopped: { says: "A chat that stopped", ask: { kind: "stopped", short: "This chat's session host stopped", q: "This chat's session host stopped", facts: [{ says: "The turn it was in is lost. All before it is kept." }], yes: { says: "Resume", working: "Starting", done: "It goes on", variant: "secondary", ms: 1200 }, no: { says: "Dismiss", done: "Dismissed" } } },
   save: { says: "A save that is blocked", ask: { kind: "save", short: "Saving lantern is blocked", q: "Saving lantern is blocked", facts: [{ says: "The forge refused the push. Your changes are kept on this machine." }], yes: { says: "Save again", working: "Saving", done: "Saved the project", variant: "secondary", ms: 1400 } } },
   runner: { says: "A runner that is gone", ask: { kind: "runner", short: "No chat can start on runner-2", q: "No chat can start on runner-2", settings: true, facts: [{ says: "It has not answered since 11:20, and this project's chats run there." }], yes: { says: "Open its setting", working: "Opening", done: "", variant: "secondary", ms: 0 } } },
 };

@@ -7,7 +7,7 @@ import { openAsks } from "../notices/Hand";
 import { Warn } from "../notices/Card";
 import { keyTo } from "../notices/place";
 import { inOrder, lasting, put, q, useQ, type Ask, type Ended } from "../notices/queue";
-import { askedOf, frontOf, get, openChat, say, set, wentWrong, type S } from "../whole/store";
+import { askedOf, frontOf, get, openChat, say, set, showEnd, wentWrong, type S } from "../whole/store";
 import { Icon, useAll } from "../whole/ui";
 
 // ---- Back after half an hour --------------------------------------------------------------------------
@@ -17,14 +17,16 @@ export const comeBack = (after = 40 * 60_000) => set({ away: { from: Date.now() 
 /** Counted from the one record, so a line says what the hand and the list say. */
 const linesOf = (s: S, asks: readonly Ask[]) => {
   const mine = Object.values(s.chats).filter((one) => one.project === s.project);
-  const wrong = mine.filter((one) => wentWrong(s, one)).length;
+  const wrongs = mine.filter((one) => wentWrong(s, one)), reads = mine.filter((one) => one.news);
+  const wrong = wrongs.length;
   const wait = asks.filter((one) => one.project === s.project).length;
-  const read = mine.filter((one) => one.news).length;
+  const read = reads.length;
+  const list = (of: typeof mine, says: string) => { showEnd("left", "chats"); set({ find: { ids: of.map((one) => one.id), says } }); keyTo(() => document.querySelector<HTMLElement>('.w-only-these button')); };
   return [
-    { id: "wrong", n: wrong, says: `${wrong} went wrong`, go: () => set({ find: { only: "wrong" } }) },
+    { id: "wrong", n: wrong, says: `${wrong} went wrong`, go: () => list(wrongs, `${wrong} went wrong`) },
     { id: "wait", n: wait, says: `${wait} ${wait === 1 ? "waits" : "wait"} for you`, go: () => openAsks("project") },
-    { id: "read", n: read, says: `${read} to read`, go: () => set({ find: { only: "news" } }) },
-  ].filter((one) => one.n > 0 && !s.away?.gone.includes(one.id));
+    { id: "read", n: read, says: `${read} to read`, go: () => list(reads, `${read} to read`) },
+  ].filter((one) => one.n > 0);
 };
 /** On top of the Log. It goes when each line was opened, or by its ×. */
 export function Away() {
@@ -37,11 +39,11 @@ export function Away() {
   return (
     <section className="one-away" aria-label="While you were away">
       <div><h3>While you were away</h3><span>{clock(from)} to {clock(to)}</span><Icon size="sm" aria-label="Dismiss" icon={<X aria-hidden="true" />} onPress={() => set({ away: null })} /></div>
-      {lines.map((one) => <Button key={one.id} variant="link" onPress={() => { set({ away: { from, to, gone: [...gone, one.id] } }); one.go(); }}>{one.says}</Button>)}
+      {lines.map((one) => <Button key={one.id} variant="link" data-opened={gone.includes(one.id) || undefined} onPress={() => { set({ away: { from, to, gone: [...gone, one.id] } }); one.go(); }}>{one.says}</Button>)}
     </section>
   );
 }
-export const awayWaits = (s: S) => s.away !== null && linesOf(s, q().asks).length > 0;
+export const awayWaits = (s: S) => s.away !== null && linesOf(s, q().asks).some((one) => !s.away!.gone.includes(one.id));
 
 // ---- To the next, and back (⌘K; the app has its own use for ⌥⌘ and the arrows) ------------------------------------------------------------------------
 let origin: { chat: string; typed: boolean } | null = null;
@@ -71,8 +73,9 @@ export const tellWhy = (id: string) => { openChat(id); keyTo(() => termOf(id)); 
 /** A pane's second line. Where the person wrote to the chat, a press shows what, word for word. */
 export function Doing({ id, open, turn, front }: { id: string; open: boolean; turn: () => void; front: boolean }) {
   const chat = useAll().chats[id];
-  if (askedOf(chat) === null) return <span className="w-doing">{chat.doing}</span>;
-  return <button type="button" className="w-doing one-doing" aria-expanded={open} aria-label={`${chat.doing}. What you wrote last`} tabIndex={front ? 0 : -1} onClick={turn}>{chat.doing}</button>;
+  const says = chat.doing;
+  if (askedOf(chat) === null) return <span className="w-doing">{says}</span>;
+  return <button type="button" className="w-doing one-doing" aria-expanded={open} aria-label={`${says.replace(/\.$/, "")}. What you wrote last`} tabIndex={front ? 0 : -1} onClick={turn}>{says}</button>;
 }
 export function LastWords({ id, close }: { id: string; close: () => void }) {
   const asked = askedOf(useAll().chats[id]);

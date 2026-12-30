@@ -8,7 +8,7 @@ import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../../src/ui/table/Table";
-import type { Chat } from "./data";
+import { branchNamed, branchOf, type Chat } from "./data";
 import { frontOf, get, openChat, say, set, split, startChat, tabOf, panesOf, wsOf } from "./store";
 import { SaveNow, Saving, Studio } from "./listpage";
 import { Nothing } from "./rests";
@@ -32,7 +32,7 @@ export function openPage(kind: Kind, key: string, doing = doingOf(kind, key), be
   const s = get();
   const id = `page:${kind}:${key}`;
   const made: Chat = { id, project: s.project, ws: wsOf(s), name: nameOf(kind, key), who: "steward", state: "idle", news: false, doing, context: 0 };
-  set({ chats: { ...s.chats, [id]: made } });
+  set({ chats: { ...s.chats, [id]: made }, ...(kind === "diff" ? { sawFiles: [...s.sawFiles, ...Object.values(s.chats).filter((one) => branchOf(one)?.name === key).map((one) => one.id)] } : {}) });
   const front = frontOf(get());
   if (beside && front !== undefined && front !== id) split(front, "row", id);
   else openChat(id);
@@ -60,6 +60,19 @@ const CHANGED: { file: string; hunks: Hunk[] }[] = [
   ] },
   { file: "docs/basket.md", hunks: [{ id: "d1", at: "How long", from: 4, lines: ["- A basket is kept for a week.", "+ A basket is kept for 30 days."] }] },
 ];
+const MORE: typeof CHANGED = ["src/basket/price.ts", "src/basket/BasketLine.tsx", "src/ui/Total.tsx"].map((file, at) => ({ file, hunks: [{ id: `m${at}`, at: "total", from: 12 + at * 9, lines: ["- const sum = add(lines);", "+ const sum = add(lines, rounding);"] }] }));
+/** What a branch changed and nobody threw away: the page, its head, Repos and the chat's own head count this. */
+export function changedIn(key: string, discarded: string[]) {
+  return [...CHANGED, ...MORE].slice(0, branchNamed(key)?.changed ?? 1).map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
+}
+/** "3 files" while the person has not looked at what the chat changed; nothing when there is nothing new. */
+export function NewFiles({ id, front }: { id: string; front: boolean }) {
+  const { chats, discarded, sawFiles } = useAll();
+  const branch = branchOf(chats[id]);
+  const n = branch && !sawFiles.includes(id) ? changedIn(branch.name, discarded).length : 0;
+  if (n === 0) return null;
+  return <Button size="sm" variant="ghost" className="w-new-files" excludeFromTabOrder={!front} aria-label={`${n} ${n === 1 ? "file" : "files"} changed. View changes`} onPress={() => openPage("diff", branch!.name)}>{n} {n === 1 ? "file" : "files"}</Button>;
+}
 const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 
 // ---- The middle ----------------------------------------------------------------------------------------
@@ -69,7 +82,7 @@ export function Page({ id }: { id: string }) {
   const { chats, bad } = useAll();
   return (
     <div className="pg w-scroll" data-kind={kind} role="region" aria-label={`${chats[id].name}, ${SAYS[kind]}`} tabIndex={kind === "file" || kind === "browser" ? undefined : 0}>
-      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
+      {bad ? <Nothing of="page" bad={bad} /> : kind === "file" ? <FileIn id={id} /> : kind === "vault" ? <VaultIn /> : kind === "browser" ? <BrowserIn /> : kind === "diff" ? <DiffIn of={key} /> : kind === "persona" ? <PersonaIn who={key} /> : kind === "table" ? <DispatchesIn /> : kind === "saving" ? <Saving /> : kind === "skills" ? <Studio /> : <NoteIn />}
     </div>
   );
 }
@@ -78,10 +91,10 @@ const Line = ({ at, text, is }: { at: number | string; text: string; is?: "new" 
 );
 
 /** Discards are kept in the store's own record, so that Undo on the foot brings one back. */
-function DiffIn() {
+function DiffIn({ of }: { of: string }) {
   const { discarded } = useAll();
   const [shut, setShut] = useState<string[]>([]);
-  const left = CHANGED.map((one) => ({ ...one, hunks: one.hunks.filter((hunk) => !discarded.includes(hunk.id)) })).filter((one) => one.hunks.length > 0);
+  const left = changedIn(of, discarded);
   if (left.length === 0) return <div className="w-empty"><p>Nothing differs from main.</p></div>;
   return left.map(({ file, hunks }) => {
     const open = !shut.includes(file);
@@ -140,7 +153,7 @@ export function PageAct({ id }: { id: string }) {
   if (kind === "file") return unsaved.includes(id) ? <Button size="sm" onPress={() => save(id)}>Save</Button> : <Button size="sm" variant="ghost" onPress={() => openPage("diff", chats[id].name === "keep.ts" ? "basket-survives-a-reload" : "this file")}>See changes</Button>;
   if (kind === "browser") return it.driving ? <Button size="sm" onPress={() => putIt({ driving: false })}>Done</Button> : null;
   if (kind === "shell") return it.byHand ? <Button size="sm" onPress={() => { putIt({ byHand: false }); startChat(); }}>Open as chat</Button> : null;
-  if (kind === "diff") return <Button size="sm" variant="ghost" isDisabled={discarded.length === CHANGED.flatMap((one) => one.hunks).length} onPress={() => openPage("file", "src/basket/keep.ts")}>Open the file</Button>;
+  if (kind === "diff") return <Button size="sm" variant="ghost" isDisabled={changedIn(keyOf(id), discarded).length === 0} onPress={() => openPage("file", "src/basket/keep.ts")}>Open the file</Button>;
   if (kind === "saving") return <SaveNow />;
   if (kind === "note") return unsaved.includes(id) ? <Button size="sm" onPress={() => save(id)}>Save</Button>
     : <Button size="sm" variant="ghost" onPress={() => set({ unsaved: [...unsaved, id] })}>Edit</Button>;
@@ -151,7 +164,7 @@ export function factOf(id: string, s: ReturnType<typeof get>): string {
   const kind = kindOf(id);
   if (kind === "file" || kind === "vault" || kind === "browser" || kind === "shell") return factIn(kind, s, id);
   if (s.unsaved.includes(id)) return "Not saved";
-  if (kind === "diff") { const left = CHANGED.flatMap((one) => one.hunks).filter((one) => !s.discarded.includes(one.id)); const files = CHANGED.filter((one) => one.hunks.some((hunk) => left.includes(hunk))).length; return `${files} ${files === 1 ? "file" : "files"}, ${count(left, "+")} added, ${count(left, "-")} removed`; }
+  if (kind === "diff") { const all = changedIn(keyOf(id), s.discarded), left = all.flatMap((one) => one.hunks), files = all.length; return `${files} ${files === 1 ? "file" : "files"}, ${count(left, "+")} added, ${count(left, "-")} removed`; }
   if (kind === "persona") { const n = Object.values(s.chats).filter((one) => one.project === s.project && one.who === keyOf(id) && !one.id.startsWith("page:") && one.state !== "ended").length; return `Persona, ${n} ${n === 1 ? "chat runs" : "chats run"} as it`; }
   if (kind === "saving") return s.kept === null ? "5 files, 1 to decide first" : "5 files, nothing to decide";
   if (kind === "skills") return "3 skills, 1 never started";

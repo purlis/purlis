@@ -1,22 +1,45 @@
 // PROTOTYPE (#10909), throwaway: never merged. The way in, as one part: a title, one line, what is chosen or typed, and a foot with
-// the way back and one main answer. It stands where the main area will stand, so the first chat opens in the same place.
-// "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar, where "Saved" and
-// "Not saved" stand: it is the same question, where is my work kept, and has one place.
+// the way back and one main answer. It ends in a chat that can work: from "Open a folder" that is the picker, one yes and the
+// words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
+// "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, CloudDownload, FolderOpen, FolderPlus } from "lucide-react";
+import { ChevronRight, CloudDownload, Folder, FolderGit2, FolderOpen, FolderPlus } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { Working } from "../calm/Working";
-import { get, say, set, startChat, toTerminal } from "./store";
+import { PROJECTS, WORKSPACES } from "../world";
+import { folderOf, folderSays, useDraft } from "./drafts";
+import { get, say, set, startChat, tabOf, toTerminal, type First } from "./store";
 import { useAll } from "./ui";
 
-export type Way = "launch" | "welcome" | "create" | "clone" | "signin" | "trust" | "empty";
+export type Way = "launch" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust";
 export const wayTo = (way: Way | null) => set({ way });
+
+/** The folders this Mac has here, one of each kind. */
+type Found = { name: string; at: string; repos: string[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
+const FOLDERS: Found[] = [
+  { name: "lantern", at: "~/code/lantern", repos: ["lantern"], isRepo: true, runs: ["npm install"], hosts: ["registry.example.com", "cdn.example.com", "api.example.com"] },
+  { name: "work", at: "~/code/work", repos: ["storefront", "ledger-service", "parcel-api"] },
+  { name: "notes", at: "~/Documents/notes", repos: [] },
+];
+let chosen: Found = FOLDERS[0];
+/** Set by a clone that needs a sign-in: it goes on by itself. */
+let after: "clone" | null = null;
+/** How the program for the chats stands on this Mac, for the Try menu. */
+export const harness = { is: "ready" as First["harness"] };
+
+/** The invented project and its workspace take these names; without them, their own again. */
+const [PROJECT, WORKSPACE] = [PROJECTS[0], WORKSPACES[0]];
+export const nameThem = (project = PROJECT, workspace = WORKSPACE) => { PROJECTS[0] = project; WORKSPACES[0] = workspace; };
 
 function Step({ title, says, children, back, main }: { title: string; says?: string; children?: ReactNode; back?: [string, () => void]; main?: ReactNode }) {
   const head = useRef<HTMLHeadingElement>(null);
   // A step with a field has the keyboard in it; any other on its title, never on an answer that lets something run.
-  useLayoutEffect(() => { const box = head.current!.closest(".wi-step")!; (box.querySelector<HTMLElement>("input") ?? head.current!).focus(); }, [title]);
+  useLayoutEffect(() => {
+    const field = head.current!.closest(".wi-step")!.querySelector<HTMLInputElement>("input");
+    (field ?? head.current!).focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }, [title]);
   return (
     <section className="wi-step">
       <h1 ref={head} tabIndex={-1}>{title}</h1>
@@ -36,38 +59,56 @@ function Launch() {
   // The window is there at once; words come only when it takes long.
   return <div className="wi-launch" role="status">{slow && <><Working alone />Opening your projects…</>}</div>;
 }
-function Create() {
-  const [name, setName] = useState("");
+
+type In = (first: Omit<First, "chat" | "harness">, names: { project: string; workspace: string }, local: boolean) => void;
+const LATER = "First workspace";
+function Create({ enter }: { enter: In }) {
+  const name = useDraft("project");
   const [error, refuse] = useState<string>();
   const make = () => {
-    const to = name.trim();
-    if (!to) return refuse("Give it a name.");
+    const to = folderOf(name.value);
+    if (!name.value.trim()) return refuse("Give it a name.");
+    if (!to) return refuse("Its folder needs a letter or a digit, a to z or 0 to 9.");
     if (to === "harbour") return refuse("There is a folder ~/Projects/harbour already. Open it, or choose another name.");
-    set({ local: true, way: "empty" });
+    name.done();
+    enter({ code: "none", repos: [], unnamed: true }, { project: name.value.trim(), workspace: LATER }, true);
   };
   return (
     <form onSubmit={(event) => { event.preventDefault(); make(); }}>
       <Step title="New project" back={["Back", () => wayTo("welcome")]} main={<Button type="submit" variant="primary">Make it</Button>}>
-        <TextField label="Name" value={name} error={error} help={`Its folder: ~/Projects/${name.trim() || "…"}`} spellCheck={false} onChange={(to) => { setName(to); refuse(undefined); }} />
-        <p className="wi-quiet">It is only on this Mac until you publish it.</p>
+        <TextField label="Name" value={name.value} error={error} help={folderSays(name.value, "~/Projects/") ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
+        <p className="wi-quiet">It is only on this Mac until you publish it. You add your code in it.</p>
       </Step>
     </form>
   );
 }
 function Clone() {
-  const [from, setFrom] = useState("");
+  const from = useDraft("clone");
   const [error, refuse] = useState<string>();
-  const [works, setWorks] = useState(false);
-  const get = () => {
-    if (!/^(https:\/\/|git@)?[\w.-]+[/:][\w./-]+$/.test(from.trim())) return refuse("This is no address of a repo. It looks like example.com/team/project.");
-    setWorks(true);
-    setTimeout(() => wayTo("trust"), 1600);
+  // Signed in for it: nothing is pressed or typed again.
+  const [works, setWorks] = useState<"" | "cloning" | "signed">(() => (after === "clone" && from.value.trim() !== "" ? "signed" : ""));
+  const go = () => {
+    if (!/^(https:\/\/|git@)?[\w.-]+[/:][\w./-]+$/.test(from.value.trim())) return refuse("This is no address of a repo. It looks like example.com/team/project.");
+    // One that is not public asks who you are first, and keeps what you typed.
+    if (/private|\/me\//.test(from.value) && after !== "clone") { after = "clone"; return wayTo("signin"); }
+    setWorks("cloning");
   };
+  useEffect(() => {
+    if (works === "") return undefined;
+    const at = setTimeout(() => {
+      const name = folderOf(from.value.trim().replace(/\.git$/, "").split(/[/:]/).at(-1) ?? "") ?? "lantern";
+      chosen = { ...FOLDERS[0], name, at: from.value.trim(), repos: [name] };
+      from.done(); after = null; wayTo("trust");
+    }, works === "signed" ? 2600 : 1600);
+    return () => clearTimeout(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [works]);
   return (
-    <form onSubmit={(event) => { event.preventDefault(); get(); }}>
-      <Step title="Clone a project" back={["Back", () => wayTo("welcome")]} main={<Button type="submit" variant="primary" pending={works} pendingSays="Cloning">Clone</Button>}>
-        <TextField label="Address" value={from} error={error} placeholder="example.com/team/project" spellCheck={false} onChange={(to) => { setFrom(to); refuse(undefined); }} />
-        <p className="wi-quiet">A private project needs a sign-in. <button type="button" className="n-link" onClick={() => wayTo("signin")}>Sign in</button></p>
+    <form onSubmit={(event) => { event.preventDefault(); go(); }}>
+      <Step title="Clone a project" back={["Back", () => { after = null; wayTo("welcome"); }]} main={<Button type="submit" variant="primary" pending={works !== ""} pendingSays="Cloning">Clone</Button>}>
+        <TextField label="Address" value={from.value} error={error} placeholder="example.com/team/project" spellCheck={false} onChange={(to) => { from.set(to); refuse(undefined); }} />
+        {works === "signed" ? <p role="status">Signed in. Cloning {from.value.trim()}</p>
+          : <p className="wi-quiet">A private one asks you to sign in. <Button inline variant="ghost" className="wi-link" onPress={() => { after = "clone"; wayTo("signin"); }}>Sign in first</Button></p>}
       </Step>
     </form>
   );
@@ -77,42 +118,39 @@ function SignIn() {
   useEffect(() => { if (!waits) return undefined; const at = setTimeout(() => { say("Signed in"); wayTo("clone"); }, 3000); return () => clearTimeout(at); }, [waits]);
   return (
     <Step
-      title="Sign in to example.com" says="Your browser asks for this code. purlis never sees your password." back={["Back", () => wayTo("clone")]}
+      title="Sign in to example.com" says="Your browser asks for this code. purlis never sees your password." back={["Back", () => { after = null; wayTo("clone"); }]}
       main={<Button variant="primary" pending={waits} pendingSays="Waiting for the browser" onPress={() => setWaits(true)}>Open the browser</Button>}
     >
       <p className="wi-code" aria-label="Code: W D J B, 4 8 2 0">WDJB-4820</p>
     </Step>
   );
 }
-const Trust = () => (
-  <Step
-    title="Open lantern?" says="It brings settings of its own. They come into force when you open it."
-    back={["Don't open", () => wayTo("welcome")]} main={<Button variant="primary" data-grants="" onPress={() => set({ local: false, way: null })}>Open it</Button>}
-  >
-    <dl className="pg-sheet">
-      {([["Runs by itself", "npm install, when a chat starts"], ["Chats may reach", "registry.example.com and 2 more"], ["Extensions", "None"]]).map(([name, says]) => <div key={name} className="pg-fact"><dt>{name}</dt><dd>{says}</dd></div>)}
-    </dl>
-    <p className="wi-quiet">From example.com/team/lantern, last changed yesterday</p>
+/** Stands in for the Mac's own picker, which a page cannot open. */
+const Pick = () => (
+  <Step title="Open a folder" says="The Mac's own picker comes here. Three folders stand in for it." back={["Back", () => wayTo("welcome")]}>
+    <div className="wi-goes">
+      {FOLDERS.map((one) => <Go key={one.name} icon={one.isRepo ? <FolderGit2 aria-hidden="true" /> : <Folder aria-hidden="true" />} name={one.name} says={`${one.at}, ${one.isRepo ? "a repo" : one.repos.length ? `${one.repos.length} repos in it` : "no repo in it"}`} act={() => { chosen = one; wayTo("trust"); }} />)}
+    </div>
   </Step>
 );
-function Empty({ begin }: { begin: () => void }) {
-  const [name, setName] = useState("");
-  const [error, refuse] = useState<string>();
-  const make = () => {
-    if (!/^[a-z0-9-]+$/.test(name.trim())) return refuse("Use small letters, digits and hyphens.");
-    // The project is new, so nothing else is in it.
-    const { local } = get();
-    begin();
-    set({ way: null, local, bad: { how: "empty", at: Date.now() } });
-    startChat();
-    toTerminal();
-  };
+/** Everything the yes is for, whole: a yes never covers something that is not there to be read. */
+function Trust({ enter }: { enter: In }) {
+  const { name, at, repos, isRepo, runs = [], hosts = [] } = chosen;
+  const facts: [string, ReactNode][] = [
+    ["Adds", isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so there is no code to change yet."],
+    ["Runs by itself", runs.length ? runs.map((one) => <span key={one}><code>{one}</code> when a chat starts</span>) : "Nothing"],
+    ["Chats may reach", hosts.length ? hosts.map((one) => <code key={one}>{one}</code>) : "No host of its own"],
+    ["Extensions", "None"],
+  ];
+  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "none", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, unnamed: !isRepo }, { project: name, workspace: isRepo ? name : LATER }, false);
   return (
-    <form onSubmit={(event) => { event.preventDefault(); make(); }}>
-      <Step title="What do you work on first?" says="A workspace keeps the chats, memory and repos of one piece of work." main={<Button type="submit" variant="primary">Make it and start a chat</Button>}>
-        <TextField label="Name of the workspace" value={name} error={error} placeholder="checkout-flow" spellCheck={false} onChange={(to) => { setName(to); refuse(undefined); }} />
-      </Step>
-    </form>
+    <Step
+      title={`Open ${name}?`} says={runs.length + hosts.length ? "It brings settings of its own. They come into force when you open it." : "It brings no settings of its own."}
+      back={["Don't open", () => wayTo("welcome")]} main={<Button variant="primary" data-grants="" onPress={yes}>Open it</Button>}
+    >
+      <dl className="pg-sheet wi-facts">{facts.map(([label, says]) => <div key={label} className="pg-fact"><dt>{label}</dt><dd>{says}</dd></div>)}</dl>
+      <p className="wi-quiet">From {at}</p>
+    </Step>
   );
 }
 
@@ -121,16 +159,25 @@ export function WayIn({ begin }: { begin: () => void }) {
   // The window behind it is not there yet, for the keyboard and a reader too.
   useLayoutEffect(() => { const window = document.querySelector<HTMLElement>(".w-window"); if (window) window.inert = way !== null; }, [way]);
   if (!way) return null;
+  const enter: In = (first, names, local) => {
+    nameThem(names.project, names.workspace);
+    begin();
+    set({ way: null, local, bad: { how: "empty", at: Date.now() } });
+    startChat();
+    const chat = tabOf(get())!.focus;
+    set((s) => ({ first: { ...first, chat, harness: harness.is }, chats: { ...s.chats, [chat]: { ...s.chats[chat], doing: first.code === "repo" ? "New branch from main" : "New" } } }));
+    toTerminal();
+  };
   return (
     <div className="wi" role="region" aria-label="The way in">
-      <div className="wi-title" aria-hidden="true">{way === "empty" ? "lantern" : "purlis"}</div>
-      <div className="wi-main">
-        {way === "launch" ? <Launch /> : way === "create" ? <Create /> : way === "clone" ? <Clone /> : way === "signin" ? <SignIn /> : way === "trust" ? <Trust /> : way === "empty" ? <Empty begin={begin} /> : (
-          <Step title="Welcome to purlis" says="A project is a folder that keeps your chats, their memory and their settings.">
+      <div className="wi-title" aria-hidden="true">purlis</div>
+      <div className="wi-main" data-from="">
+        {way === "launch" ? <Launch /> : way === "create" ? <Create enter={enter} /> : way === "clone" ? <Clone /> : way === "signin" ? <SignIn /> : way === "pick" ? <Pick /> : way === "trust" ? <Trust enter={enter} /> : (
+          <Step title="Welcome to purlis" says="Agents work on your code here, each in a chat of its own. A project keeps the chats, what they learn and their settings.">
             <div className="wi-goes" data-tree="">
-              <Go icon={<FolderPlus aria-hidden="true" />} name="New project" says="Starts empty, on this Mac" act={() => wayTo("create")} />
+              <Go icon={<FolderOpen aria-hidden="true" />} name="Open a folder" says="Your code, on this Mac" act={() => wayTo("pick")} />
               <Go icon={<CloudDownload aria-hidden="true" />} name="Clone a project" says="One your team has already" act={() => wayTo("clone")} />
-              <Go icon={<FolderOpen aria-hidden="true" />} name="Open a folder" says="One that is on this Mac" act={() => wayTo("trust")} />
+              <Go icon={<FolderPlus aria-hidden="true" />} name="New project" says="Starts empty, on this Mac" act={() => wayTo("create")} />
             </div>
           </Step>
         )}

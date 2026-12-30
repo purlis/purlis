@@ -3,12 +3,12 @@
 // `head` the tab is the pane's own head. `tabs.css` draws them; `Work.tsx` asks `useTabs()` what a pane's
 // head still has to say. No name is said twice: one pane's name is in its tab, a split's in its panes.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { ChevronDown, Pin, Plus, X } from "lucide-react";
+import { ShieldOff, ChevronDown, Pin, Plus, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { called, type Chat } from "./data";
-import { ICONS, kindOf, kindSays, openPage } from "./pages";
-import { closeTab, dropTab, get, panesOf, pinnedFirst, set, showTab, startChat, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
+import { factOf, ICONS, kindOf, kindSays, openPage } from "./pages";
+import { closeTab, dropTab, get, panesOf, pinnedFirst, saidIn, set, showTab, startChat, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
 import { Icon, More, useAll, useLook } from "./ui";
 
 /** What a tab or a head shows first: a persona's mark, or a page's icon. */
@@ -123,6 +123,19 @@ function place(id: string, before: string | null) {
   set({ tabs: [...rest.slice(0, at), one, ...rest.slice(at)] });
 }
 
+/** Kept for the pane's buttons and one act: a page's act is a word or two, a chat's is Undo or "3 files". */
+const actRoom = (tab: Tab | undefined) => (tab && kindSays(tab.focus) ? 284 : 224);
+/** A tab that is one pane is its head: the fact, or what was just done; "No sandbox" never gives way. */
+function Fact({ chat, on }: { chat: Chat; on: boolean }) {
+  const s = useAll();
+  const page = kindSays(chat.id) !== undefined;
+  return (
+    <span className="w-tab-fact">
+      <span className="w-tab-doing">{on && s.result && saidIn(s.result, chat.id) ? s.result.says : page ? factOf(chat.id, s) : chat.doing}</span>
+      {!page && chat.open ? <span className="w-tab-open"><ShieldOff aria-hidden="true" />No sandbox</span> : !page && chat.context >= 75 && !(on && s.result && saidIn(s.result, chat.id)) && <span className="w-tab-doing">Context {chat.context}% full</span>}
+    </span>
+  );
+}
 export function Joined({ actions }: { actions?: ReactNode }) {
   const s = useAll();
   const { choices } = useLook();
@@ -142,7 +155,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   // As many as fit: the open one gives down to its name's 160 px and the others to 96 before another goes. The room of the
   // pane's buttons is kept only where they stand here; a split's stand in its panes.
   const split = front !== undefined && front !== null && panesOf(front.tree).length > 1;
-  const free = room - 44 - (split ? 0 : 184), first = split ? 272 : 240;
+  const free = room - 44 - (split ? 0 : actRoom(front)), first = split ? 272 : 240;
   const holds = (more: number) => Math.max(1, 1 + Math.floor((free - more - first) / 154));
   const fits = holds(0) >= all.length ? all.length : holds(100);
   useJoin();
@@ -176,7 +189,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
           const chat = s.chats[tab.focus];
           const on = tab.id === front?.id;
           const panes = panesOf(tab.tree);
-          const said = panes.length > 1 ? `${chat.name} +${panes.length - 1}, a split of ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${chat.doing}` : ""}, ${kindSays(chat.id) ?? SAID[chat.state]}`;
+          const said = panes.length > 1 ? `${chat.name} +${panes.length - 1}, a split of ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${kindSays(chat.id) ? factOf(chat.id, s) : chat.doing}${chat.open ? ", No sandbox" : ""}` : ""}, ${kindSays(chat.id) ?? SAID[chat.state]}`;
           return (
             <span
               className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-unsaved={panes.some((id) => s.unsaved.includes(id)) || undefined} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
@@ -187,7 +200,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
                 {panes.length > 1
                   // The pane in front, and how many stand beside it: one of them that needs you has its hand here.
                   ? <span className="w-tab-panes"><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name" dir="auto">{called(chat, s.wrote)}</span></span>{" "}<small>+{panes.length - 1}{panes.some((id) => id !== tab.focus && s.chats[id].state === "needs") && <Shape state="needs" alone />}</small></span>
-                  : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name" dir="auto">{called(chat, s.wrote)}</span>{two && <>{" "}<span className="w-tab-doing">{chat.doing}</span></>}</span></>}
+                  : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name" dir="auto">{called(chat, s.wrote)}</span>{two && <>{" "}<Fact chat={chat} on={on} /></>}</span></>}
               </button>
               {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : (on || panes.some((id) => s.unsaved.includes(id))) && <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
             </span>
@@ -204,7 +217,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       })()}
       <Icon aria-label="New chat in a tab" icon={<Plus aria-hidden="true" />} onPress={startChat} />
       <span className="w-space" />
-      {two && !split && <span className="w-tab-acts">{actions}</span>}
+      {two && !split && <span className="w-tab-acts" style={{ inlineSize: `${actRoom(front)}px` }}>{actions}</span>}
     </div>
   );
 }

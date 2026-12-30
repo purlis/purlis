@@ -29,6 +29,8 @@ const FIRST: Record<Side, (choices: { rail: string }) => number> = {
  *  from 1600, where the names of chats take what the panes do not need. */
 const firstOf = (side: Side, wide: number) => wide >= 2200 ? 360 : side === "left" ? (wide < 1400 ? 200 : wide < 1600 ? 240 : 280) : wide < 1400 ? 260 : 280;
 /** The work keeps this much; the bars and the gaps beside it take the rest of what no side has. */
+/** Below 1400 a right side without asks gives way further, so that both sides stand at 1024. */
+const leastSide = (s: S, side: Side, wide: number) => side === "right" && wide < 1400 && s.right.top !== "asks" ? 200 : firstOf(side, wide);
 const WORK = 480, BARS = 108;
 /** Both sides as they are drawn: one that was dragged wide gives way down to its first width, the right one before the left. */
 function widthsOf(s: S, wide: number): Record<Side, number> {
@@ -36,7 +38,7 @@ function widthsOf(s: S, wide: number): Record<Side, number> {
   const to = { left: out("left"), right: out("right") };
   let lack = WORK + BARS + to.left + to.right - wide;
   for (const side of ["right", "left"] as const) {
-    const give = Math.max(0, Math.min(lack, to[side] - firstOf(side, wide)));
+    const give = Math.max(0, Math.min(lack, to[side] - leastSide(s, side, wide)));
     to[side] -= give; lack -= give;
   }
   return to;
@@ -101,14 +103,15 @@ export function Shell() {
 /** Where the work would have less than its room, one column folds to its icons, then the other; panes fold last.
  *  What folded by itself comes back with the room. A side that is opened there closes the other, and lies over the work. */
 function useRoom(wide: number) {
-  const { shut, right } = useAll();
+  const s = useAll();
+  const { shut, right } = s;
   // Asks open: the chats fold first for them, for what waits is answered there.
   const order: readonly Side[] = right.top === "asks" ? ["left", "right"] : ["right", "left"];
   const was = useRef(shut);
   const itself = useRef<Side[]>([]);
   useLayoutEffect(() => {
     const had = was.current;
-    const fits = (to: Record<Side, boolean>) => wide - BARS - (to.left ? 0 : firstOf("left", wide)) - (to.right ? 0 : firstOf("right", wide)) >= WORK;
+    const fits = (to: Record<Side, boolean>) => wide - BARS - (to.left ? 0 : leastSide(s, "left", wide)) - (to.right ? 0 : leastSide(s, "right", wide)) >= WORK;
     const opened = (["left", "right"] as const).find((side) => had[side] && !shut[side]);
     let next = { ...shut };
     if (opened) {
@@ -186,7 +189,7 @@ function TitleBar() {
       <Workspaces />
       <span className="w-space" />
       {slot.saved ?? (s.saved
-        ? <span className="w-saved">Saved</span>
+        ? <span className="w-saved">Project saved</span>
         : refused ? <Button variant="ghost" size="md" tooltip={asking ? undefined : "The forge refused the push. Open its ask"} onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
         : <Button variant="ghost" size="md" tooltip={two && asking ? undefined : "Two files of the project are not saved yet"} onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>)}
       {/* The second round has it at the foot, at the other end of the window from the hand. */}
@@ -306,7 +309,7 @@ function StatusBar() {
         {/* No question (ADR 0071): nothing is lost, and one press starts them again. */}
         {all === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
         <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${s.stoppedWs ?? PROJECTS[s.stoppedHere]}`}. No chat starts there until you start again.`}</span>
-        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is running in ${PROJECTS[s.project]}` : `running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}</span>
+        <span hidden={s.stopped !== null}>{all === 0 ? `No chat is working in ${PROJECTS[s.project]}` : `running in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}</span>
         {s.stopped === null && every.length > (inWs || all) && (
           <More label={`${inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}. Stop more`} className="w-rest-tabs w-stop-some" icon={<span>{inWs > 0 && all > inWs ? `${all} in ${PROJECTS[s.project]}` : `${every.length} in all`}</span>} groups={[{ rows: [
             ...(inWs > 0 && all > inWs ? [{ id: "here", says: `Stop ${PROJECTS[s.project]}: ${all} chats`, act: () => stopAll(true) }] : []),
@@ -319,7 +322,7 @@ function StatusBar() {
   }
   return (
     <footer className="w-status" aria-label="Status">
-      <span>{s.stopped !== null ? "Everything is stopped" : inWs === 0 ? "No chat is running" : inWs === 1 ? "1 chat running" : `${inWs} chats running`}</span>
+      <span>{s.stopped !== null ? "Everything is stopped" : inWs === 0 ? "No chat is working" : inWs === 1 ? "1 chat running" : `${inWs} chats running`}</span>
       <span className="w-space" />
       <button type="button" onClick={() => s.right.top !== "notices" && s.right.low !== "notices" && pressView("right", "notices")}>Notices</button>
     </footer>

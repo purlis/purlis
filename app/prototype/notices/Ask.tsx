@@ -178,7 +178,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
       {face.what && (!four || ["question", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
-      {face.grave && <p className="n-grave"><Warn /><span>{four && face.more ? (face.short ?? face.grave) : face.grave}</span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
+      {face.grave && <p className="n-grave"><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
       {look !== "c" && who}

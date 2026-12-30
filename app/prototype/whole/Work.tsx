@@ -10,19 +10,20 @@ import { TabPicture } from "../../src/ui/tabs/Tabs";
 import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
-import {
+import { saidIn,
   closePane, closeTab, panesOf, focusPane, frontOf, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, startChat, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
 import { AskCard } from "./views";
 import { lay, leastOf, space, type Laid } from "./fold";
+import { UndoIt } from "../notices/Panes";
 import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
 import { Working } from "../calm/Working";
 import { details } from "./quiet";
 import { Joined, Lead, useTabs } from "./Tabs";
-import { kindOf, Page } from "./pages";
-import { Broke } from "./rests";
+import {NewFiles, Page, PageAct, kindOf} from "./pages";
+import { Broke, rest } from "./rests";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Handle, Icon, More, useAll, useLook, useSlot } from "./ui";
 
@@ -50,7 +51,7 @@ export function Work() {
   return (
     <main className="w-work" aria-label="Editor">
       <header className="bar w-tabs" data-tips={two ? "below" : undefined}>
-        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><BellOf id={tab.focus} /><PaneButtons id={tab.focus} always /></> : undefined} />}
+        {way === "as" ? <Tabs /> : <Joined actions={head === "none" && tab ? <><OneAct id={tab.focus} /><BellOf id={tab.focus} /><PaneButtons id={tab.focus} always /></> : undefined} />}
         {inBar && tab && <PaneButtons id={tab.focus} always />}
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
@@ -163,6 +164,16 @@ function SplitTo({ id, dir, tab }: { id: string; dir: "row" | "column"; tab?: fa
   );
 }
 /** Stop, the splits, ⋯ and close, for one pane. */
+/** The act of a pane that is alone in its tab: Undo of what was just done, else the page's own, else the chat's new files. */
+function OneAct({ id }: { id: string }) {
+  const { result, toMove } = useAll();
+  return (
+    <span className="w-one-act">
+      <span className="sr-only" role="status">{result?.says}</span>
+      {result?.undo && saidIn(result, id) ? <UndoIt /> : toMove === id ? <Button size="sm" onPress={() => { set({ toMove: null }); rest(id, null); say("The move is cancelled. The chat stays here"); }}>Cancel move</Button> : id.startsWith("page:") ? <PageAct id={id} /> : <NewFiles id={id} front />}
+    </span>
+  );
+}
 export function PaneButtons({ id, always }: { id: string; always: boolean }) {
   const s = useAll();
   const chat = s.chats[id];

@@ -27,7 +27,8 @@ import { drawIn, drawPerson, facesLoaded, fetchFacesWith, NO_PERSON } from "../.
 import { Button } from "../../src/ui/button/Button";
 import { lookOf, setCalm, themeOf, type Look as Drawn } from "../calm/themes";
 import { SCENES } from "../scenes";
-import { get, set, say } from "../whole/store";
+import { get, openChat, panesOf, say, set, showEnd, stopChat, tabOf } from "../whole/store";
+import { comeBack } from "./leaders";
 import { bridgeTips } from "../whole/tips";
 import { Shell } from "../whole/Shell";
 import { Work } from "../whole/Work";
@@ -38,14 +39,14 @@ import { Announcer, Asks } from "../notices/Inbox";
 import { Pane } from "../notices/Panes";
 import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
-import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
+import { add, fill, listen, make, put, q, useQ, withdraw } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
-import { Broke } from "../whole/rests";
+import { Broke, restAs, resume } from "../whole/rests";
 import { openPage } from "../whole/pages";
 import { churn, heavy } from "./heavy";
 import { Dialogs } from "../whole/dialogs";
-import { OnlyHere, WayIn, wayTo, type Way } from "../whole/first";
+import { harness, nameThem, OnlyHere, WayIn, wayTo, type Way } from "../whole/first";
 import { switches } from "../notices/switches";
 import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
@@ -69,6 +70,7 @@ switches.count = "nine";
 if (asked.get("motion") === "reduced") switches.motion = "reduced";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);
+if (asked.get("bar") === "off") document.documentElement.style.setProperty("--bar", "0px");
 joined();
 furnish(asked);
 if (asked.has("heavy")) heavy(Number(asked.get("heavy")) || 500);
@@ -92,9 +94,9 @@ function Saved() {
   if (s.local) return <OnlyHere />;
   if (stuck) {
     const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
-    return <Button variant="ghost" onPress={go}><span className="w-unsaved" data-quiet="">Not saved</span></Button>;
+    return <Button variant="ghost" onPress={go}><span className="w-unsaved" data-quiet="">Project not saved</span></Button>;
   }
-  return <span className="w-saved">Saved</span>;
+  return <span className="w-saved">Project saved</span>;
 }
 const GearButton = () => { const { open } = useSettings(); return <Icon aria-label="Settings" tooltip="⌘," aria-pressed={open} icon={<Gear aria-hidden="true" />} onPress={turnSettings} />; };
 
@@ -143,6 +145,11 @@ setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>('.w
 const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchParams()) };
 const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
 
+/** Resume in an ask starts the pane that stopped. */
+const resumed = new Set<string>(), went = new Set<string>();
+listen(() => { for (const one of q().ended) if (one.ask.kind === "stopped" && one.how === "answered" && one.ask.chat && one.says === one.ask.yes?.done && !went.has(one.ask.id)) { went.add(one.ask.id); resume(one.ask.chat); } });
+/** And a pane whose ask says that it stopped rests, wherever the ask came from. */
+listen(() => { setTimeout(() => { for (const one of q().asks) if (one.kind === "stopped" && one.chat && get().chats[one.chat] && !get().rest[one.chat] && !resumed.has(one.id)) { resumed.add(one.id); set((s) => ({ rest: { ...s.rest, [one.chat!]: "host-turn" } })); } }); });
 function App() {
   useSettings();
   const { broke } = useAll();
@@ -160,7 +167,7 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          onScene={(size) => { opened.clear(); start(size); setRun(run + 1); }}
+          onScene={(size) => { nameThem(); opened.clear(); start(size); setRun(run + 1); }}
         />
       )}
     </Look.Provider>
@@ -172,4 +179,4 @@ if (asked.has("local")) set({ local: true });
 await facesLoaded().catch(() => undefined);
 createRoot(document.getElementById("root")!).render(<App />);
 /** For the page's own scripts. */
-Object.assign(window, { whole: { get, set }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });
+Object.assign(window, { whole: { get, set, open: openChat, stopChat, showEnd, comeBack, harness: (is: typeof harness.is) => { harness.is = is; }, stops: () => { const id = panesOf(tabOf(get())!.tree).at(-1)!; const ask = make("stopped", id); add(ask); restAs(id, "host-turn"); return [id, ask.id]; } }, notices: { get, set, q, put, add, make, fill, withdraw, terms, say, ...forScripts }, settings: { now, put: putSettings }, one: { start, openSettings, openPage, heavy, churn } });

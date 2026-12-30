@@ -306,7 +306,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .lp-acts { display: flex; gap: var(--d8); margin-block-start: var(--d16); }
 
 /* ---- The way in ----------------------------------------------------------------------------------------------- */
-.wi { position: fixed; z-index: 5; inset: 0 0 32px; display: flex; flex-direction: column; background: var(--ground-back, var(--window-background)); color: var(--text-primary); font: var(--t13)/var(--l20) var(--font-ui); }
+.wi { position: fixed; z-index: 5; inset: 0 0 var(--bar, 32px); display: flex; flex-direction: column; background: var(--ground-back, var(--window-background)); color: var(--text-primary); font: var(--t13)/var(--l20) var(--font-ui); }
 .wi-title { flex: none; display: flex; align-items: center; block-size: 40px; padding-inline-start: 78px; font-weight: var(--w6); }
 .wi-main { flex: 1; min-block-size: 0; display: grid; overflow: auto; margin: 0 var(--d8) var(--d8); padding: var(--d24); border: 1px solid var(--frame-line); border-radius: var(--r12); background: var(--surface-raised); }
 .wi-step { display: grid; gap: var(--d12); inline-size: min(400px, 100%); }
@@ -480,3 +480,28 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .w-project-panel > p { margin: 0; padding: var(--d8); color: var(--text-muted); }
 @media (forced-colors: active) { .w-own { forced-color-adjust: none; } .w-project-panel { border: 1px solid CanvasText; } }
 .w-only-said { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* ---- The first chat: what it lacks, at its prompt; the way in's facts, whole (116, 117) ---------------------------------- */
+.w-at-prompt { position: absolute; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--d8) var(--d16); max-inline-size: calc(100% - 24px); box-sizing: border-box; color: var(--text-secondary); font-size: var(--t13); line-height: var(--l18); }
+.w-at-prompt[data-box] { padding: var(--d8) var(--d8) var(--d8) var(--d12); border: 1px solid var(--frame-line); border-radius: var(--r8); background: var(--front, var(--window-background)); }
+.w-at-prompt > p { flex: 0 1 auto; display: grid; margin: 0; max-inline-size: 440px; }
+.w-at-prompt b { font-weight: var(--w6); color: var(--text-primary); }
+.w-at-prompt > div { display: flex; flex-wrap: wrap; gap: var(--d4); }
+.wi-facts dd { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.wi-facts code, .w-at-prompt code { font-family: var(--font-mono); font-size: var(--t12); }
+.wi .wi-link { text-decoration: underline; text-underline-offset: 3px; }
+.dg-place { display: grid; justify-items: start; gap: var(--d8); margin-block-start: calc(-1 * var(--d8)); color: var(--text-secondary); font-size: var(--t13); }
+.dg-form > .wi-quiet { margin: 0; font-size: var(--t12); line-height: var(--l16); color: var(--text-muted); }
+/* ---- What a chat changed; only these chats (114) ---------------------------------------------------------------------------- */
+.w-new-files { flex: none; }
+.w-only-these { display: flex; align-items: center; justify-content: space-between; gap: var(--d8); padding-inline: var(--d12) var(--d4); font-size: var(--t13); }
+.one-away > button[data-opened] { color: var(--text-muted); }
+.n-grave code { font-family: var(--font-mono); font-size: var(--t12); }
+/* ---- A pane alone in its tab: the tab is its head -------------------------------------------------------------------------------- */
+.w-tab-fact { display: flex; gap: var(--d8); min-inline-size: 0; }
+.w-tab-fact > .w-tab-doing { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-tab-open { flex: none; display: inline-flex; align-items: center; gap: var(--d4); font-size: var(--t12); color: var(--text-primary); }
+.w-tab-open > svg { inline-size: var(--i12); block-size: var(--i12); }
+.w-one-act { display: flex; align-items: center; margin-inline-end: var(--d4); white-space: nowrap; }
+.w-panes[data-single] .n-term-box:not(:has(> .pg)) { margin-block-start: var(--d8); }
+.n-term-box:has(> .w-at-prompt) .xterm { overflow: clip; }
+.n-term-box:has(> .w-at-prompt) .xterm-screen { translate: 0 var(--lift, 0px); }

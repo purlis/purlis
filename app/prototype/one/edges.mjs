@@ -12,7 +12,7 @@ for (const [w, h] of sizes) {
   const drag = async (x, y, dx, dy, onWay) => { await page.mouse.move(x, y); await page.mouse.down(); for (let at = 1; at <= 12; at++) await page.mouse.move(x + (dx * at) / 12, y + (dy * at) / 12); if (onWay) await onWay(); await page.mouse.up(); await wait(80); };
   const icons = () => page.evaluate(() => [...document.querySelectorAll('.w-end[data-part="low"] .w-view-icon')].map((one) => Math.round(one.getBoundingClientRect().top * 10)).join());
   for (const side of ["left", "right"]) {
-    if (!(await box(`.w-side[data-side="${side}"]`))) await page.evaluate((one) => window.whole.set((s) => (one === "left" ? { right: { ...s.right, top: "updates" } } : {})), side);
+    if (!(await box(`.w-side[data-side="${side}"]`))) await page.locator(side === "left" ? `[data-view-icon="chats"] button` : `[data-view-icon="updates"] button`).first().click();
     await wait(300);
     const shelf = `.w-side[data-side="${side}"] .w-shelf`;
     if (!(await box(shelf))) { check(`${w} ${side}: there is a lower part`, false, "none"); continue; }

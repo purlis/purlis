@@ -16,7 +16,7 @@ const place = () => page.evaluate(() => {
   const cursor = now.baseY + now.cursorY - now.viewportY;
   for (let row = 0; row < cursor; row += 1) { const words = now.getLine(now.viewportY + row)?.translateToString(true) ?? ""; if (/^\s*─{8,}/.test(words)) break; if (words.trim()) last = row; }
   return { says: rests?.innerText.replaceAll("\n", " ") ?? "", box: rests?.hasAttribute("data-box"), warn: !!rests?.querySelector("b > .calm-shape"), top: at && Math.round(at.top - box.top), inside: at && at.bottom <= box.bottom + 1 && at.right <= box.right + 1, left: at && Math.round(rests.querySelector("b").getBoundingClientRect().left - g.left),
-    screen: getComputedStyle(grid.closest(".xterm")).opacity === "1", clear: !cover || g.top + (last + 1) * high <= cover.top + 1, prompt: g.top + cursor * high < cover.top - 1, edge: rests && rests.getBoundingClientRect().left >= cover.left, head: pane.querySelector(".w-second")?.innerText ?? "", foot: !!pane.querySelector(".w-foot") };
+    screen: getComputedStyle(grid.closest(".xterm")).opacity === "1", clear: !cover || g.top + (last + 1) * high <= cover.top + 1, prompt: g.top + cursor * high < cover.top - 1, edge: rests && rests.getBoundingClientRect().left >= cover.left, head: (pane.querySelector(".w-second") ?? document.querySelector(".w-tab[data-on] .w-tab-fact"))?.innerText ?? "", foot: !!pane.querySelector(".w-foot") };
 });
 const front = () => page.evaluate(() => document.querySelector(".w-pane[data-front]").dataset.pane);
 await wait(800);
@@ -26,8 +26,8 @@ const DAYS = [
   ["Came back, no screen", /Starting this chat again.*Nothing was lost/, null, false, false], ["Came back, slow", /Still starting.*slower/, "Start it again", false, false], ["Did not come back", /did not start.*kept/, "Try again", false, false],
   ["Connecting again", /link to build-box is down.*goes on there/, null, true, false], ["Still connecting", /6 minutes.*goes on there/, "Try now", true, false], ["Ended, screen kept", /ended.*kept/, "Resume", true, false],
   ["Ended without a report", /without a report.*kept/, "Reopen", true, false], ["Hibernated", /hibernated.*kept/, "Wake", true, false], ["Waking", /Waking.*same conversation/, null, true, false],
-  ["Host gone, was idle", /stopped.*nothing was lost/, "Resume", true, false], ["Host gone, mid-turn", /stopped.*is lost.*kept/, "Resume", true, true], ["Runner gone", /removed.*Nothing of the chat/, "Start a new chat", false, true],
-  ["Key changed", /another key.*sent it nothing/, "Check pool", true, true], ["Moving", /Moving.*goes on there/, null, true, false], ["Pane broke", /could not draw.*goes on/, "Show it again", false, false],
+  ["Host gone, was idle", /stopped.*nothing was lost/, "Resume", true, false], ["Host gone, mid-turn", /stopped.*is lost.*kept/, "Resume", true, true], ["Runner gone", /removed.*pushed is safe.*back to this Mac/, "Start a new chat", false, true],
+  ["Key changed", /another key.*Nothing was sent/, "Open Pools settings", true, true], ["Moving", /Moving.*goes on there/, null, true, false], ["Pane broke", /could not draw.*goes on/, "Show it again", false, false],
 ];
 let quick = 0;
 for (const [how, says, way, screen, warn] of DAYS) {
@@ -41,7 +41,7 @@ for (const [how, says, way, screen, warn] of DAYS) {
     const id = await front(), button = page.locator(".w-pane[data-front] .w-rests").getByRole("button", { name: way });
     if (quick < 3) { quick += 1; await page.evaluate((id) => { const { rest } = window.whole.get(); window.whole.set({ rest: {} }); requestAnimationFrame(() => requestAnimationFrame(() => window.whole.set({ rest }))); void id; }, id); await button.waitFor(); await button.click(); await wait(100); is(`${how}: a press within 1.5 s is not counted`, await button.count() === 1 && await page.evaluate(([id, way]) => { const now = window.whole.get(); return document.querySelector(".w-pane[data-front]").dataset.pane === id && document.querySelector(".w-rests").innerText.includes(way); }, [id, way])); }
     await wait(1600);
-    if (way === "Check pool") {
+    if (way === "Open Pools settings") {
       await button.click(); await wait(600);
       is(`${how}: its step opens the pool's page, and trusts nothing`, /runner|Pool/.test(await page.locator(".sf-page").innerText()) && await page.locator(".w-rests").count() === 1);
       await page.keyboard.press("Meta+,"); await wait(400);
@@ -65,7 +65,7 @@ for (const what of ["The split broke", "The window broke"]) {
   is(`${what}: one line, one step`, await page.locator(".w-broke button").count() === 1 && /go on/.test(await page.locator(".w-broke").innerText()));
   await wait(1600); await page.locator(".w-broke button").click(); await wait(600); is(`${what}: shown again`, await page.locator(".w-pane").count() >= 1 && !(await page.locator(".w-broke").count()));
 }
-await press("Moves at its next pause"); is("a chat that moves later goes on, and its head has Cancel move", await page.locator(".w-pane[data-front] .w-pane-head").getByRole("button", { name: "Cancel move" }).count() === 1 && !(await page.locator(".w-rests").count()));
+await press("Moves at its next pause"); is("a chat that moves later goes on, and its head has Cancel move", await page.locator(".w-pane[data-front] .w-pane-head, .w-one-act").getByRole("button", { name: "Cancel move" }).count() === 1 && !(await page.locator(".w-rests").count()));
 await page.getByRole("button", { name: "Cancel move" }).click(); await wait(200);
 await press("Second lines in Chats, or not"); await page.screenshot({ path: `${shots}r8-second.png` });
 is("second lines: four rows of 52 px, their first words not moved", await page.evaluate(() => { const all = [...document.querySelectorAll('[data-view="chats"] [data-two]')]; return all.length >= 3 && all.every((one) => one.getBoundingClientRect().height === 52); }));

@@ -3,6 +3,7 @@
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
 import { useState, type ReactNode } from "react";
 import { LeaveQuestion } from "../../src/UnsavedWorkQuestion";
+import { Button } from "../../src/ui/button/Button";
 import { AlertDialog, Dialog } from "../../src/ui/dialog/Dialog";
 import { TextArea, TextField } from "../../src/ui/field/Field";
 import { Select } from "../../src/ui/select/Select";
@@ -10,14 +11,21 @@ import { Checkbox } from "../../src/ui/choice/Checkbox";
 import { Radio, RadioGroup } from "../../src/ui/choice/Radio";
 import { Mark } from "../calm/parts";
 import { SAID } from "../calm/Shape";
-import { PERSONAS } from "../world";
+import { PERSONAS, PROJECTS, REPOS } from "../world";
+import { addRepo } from "./AtPrompt";
+import { folderOf, folderSays, useDraft } from "./drafts";
 import { closePane, get, panesOf, say, set, startChat, stopTree, tabOf, toTerminal, under, workspacesOf, wrote, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { useAll, useLook } from "./ui";
 
-export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "workspace" };
-export const askFor = (dialog: Asked) => set({ dialog });
-const close = () => set({ dialog: null });
+export type Asked = { is: "start" } | { is: "end"; id: string } | { is: "workspace" } | { is: "repo" };
+/** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
+let came: Element | null = null;
+export const askFor = (dialog: Asked) => { came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
+const close = () => {
+  set({ dialog: null });
+  setTimeout(() => { if (get().dialog || (document.activeElement && document.activeElement !== document.body)) return; if (came?.isConnected && came !== document.body) (came as HTMLElement).focus(); else toTerminal(); }, 60);
+};
 
 /** One thing to choose: its label over it, as the field family draws its own. */
 const Choose = ({ label, children }: { label: string; children: ReactNode }) => <div className="dg-field"><span aria-hidden="true">{label}</span>{children}</div>;
@@ -29,12 +37,18 @@ function Start() {
   const [harness, setHarness] = useState("Claude Code");
   const [model, setModel] = useState("Claude Code's default");
   const [where, setWhere] = useState("mac");
-  const [first, setFirst] = useState("");
+  const words = useDraft("first-words");
+  const [branch, setBranch] = useState(true);
+  const [place, setPlace] = useState(false);
+  const { first: opened } = get();
+  const repo = opened ? (opened.code === "repo" || opened.code === "added" ? opened.repo! : null) : "storefront";
+  const first = words.value;
   const [steps, setSteps] = useState(false);
   const models = MODELS[harness];
   const why = where === "runner-2" ? "runner-2 does not answer. Choose this Mac or runner-1." : steps && !first.trim() ? "Steps need first words to start from." : undefined;
   const start = () => {
     close();
+    words.done();
     startChat(who);
     const id = tabOf(get())?.focus;
     if (id && first.trim()) wrote(id, first);
@@ -44,7 +58,12 @@ function Start() {
       summary={why ? <span className="dg-why" id="dg-why" role="status">{why}</span> : undefined}
       main={{ children: "Start", unavailable: why !== undefined, "aria-describedby": why && "dg-why", byReturn: false, byChord: true, onPress: () => { if (!why) start(); } }}>
       <div className="dg-form">
-        <TextArea label="First words" value={first} onChange={setFirst} rows={3} placeholder="What is to be done? Leave it empty to write in the chat." />
+        <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What is to be done? Leave it empty to write in the chat." />
+        {/* Where it works, in one line; what can be changed of it comes when it is pressed. */}
+        <div className="dg-place">
+          {repo === null ? <span>No repo yet, so it can't change code.</span> : <Button inline variant="ghost" aria-expanded={place} onPress={() => setPlace(!place)}>{branch ? `New branch from main, in ${repo}` : `On main, in ${repo}`}</Button>}
+          {repo !== null && place && <Checkbox isSelected={branch} onChange={setBranch} description={branch ? "Cut from what the repo has checked out, in a folder of its own. Its changes stay apart from other chats'." : `It works on the branch ${repo} has checked out, shared with every chat there.`}>{`Start on a new branch in ${repo}`}</Checkbox>}
+        </div>
         <div className="dg-two">
           <Choose label="Persona"><Select aria-label="Persona" value={who} options={all(PERSONAS)} onValueChange={setWho} /></Choose>
           <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
@@ -90,19 +109,40 @@ function End({ id }: { id: string }) {
 
 function NewWorkspace() {
   const s = useAll();
-  const [name, setName] = useState("");
+  const name = useDraft("workspace");
   const [error, refuse] = useState<string>();
   const make = () => {
-    const to = name.trim();
-    const no = !to ? "Give it a name." : !/^[a-z0-9-]+$/.test(to) ? "Use small letters, digits and hyphens." : workspacesOf(s).includes(to) ? `There is a workspace ${to} already.` : undefined;
+    const to = folderOf(name.value);
+    const no = !name.value.trim() ? "Give it a name." : !to ? "Its folder needs a letter or a digit, a to z or 0 to 9." : workspacesOf(s).includes(to) ? `There is a workspace ${to} already.` : undefined;
     if (no) return refuse(no);
+    name.done();
     close();
     say(`Made the workspace ${to}`);
   };
   return (
-    <Dialog title="New workspace" subtitle={`In ${s.project === 0 ? "lantern" : "this project"}`} onClose={close} main={{ children: "Make it", onPress: make }}>
+    <Dialog title="New workspace" subtitle={`In ${PROJECTS[s.project]}`} onClose={close} main={{ children: "Make it", onPress: make }}>
       <div className="dg-form">
-        <TextField label="Name" value={name} error={error} help="Small letters, digits and hyphens" spellCheck={false} onChange={(to) => { setName(to); refuse(undefined); }} />
+        <TextField label="Name" value={name.value} error={error} help={folderSays(name.value) ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
+      </div>
+    </Dialog>
+  );
+}
+
+/** From what the project's forges have, as today. A folder of this Mac comes in by opening it. */
+function AddRepo() {
+  const find = useDraft("repo");
+  const shown = REPOS.filter((one) => one.includes(find.value.trim().toLowerCase()));
+  const [one, choose] = useState("");
+  const picked = shown.includes(one) ? one : shown.length === 1 ? shown[0] : "";
+  const add = () => { if (!picked) return; find.done(); close(); addRepo(picked); };
+  return (
+    <Dialog title="Add a repo" subtitle={`To ${wsOf(get())}`} onClose={close} initialFocus="field"
+      summary={picked ? undefined : <span className="dg-why" id="dg-why">{shown.length ? "Choose one." : "Your forges have no repo of that name."}</span>}
+      main={{ children: picked ? `Add ${picked}` : "Add", unavailable: !picked, "aria-describedby": picked ? undefined : "dg-why", onPress: add }}>
+      <div className="dg-form">
+        <TextField label="Find a repo" value={find.value} spellCheck={false} onChange={find.set} help="Those your forge account can see" />
+        <RadioGroup aria-label="Repo" value={picked} onChange={choose} className="dg-radios">{shown.map((repo) => <Radio key={repo} value={repo}>{repo}</Radio>)}</RadioGroup>
+        <p className="wi-quiet">It is cloned into this workspace. A repo that is a folder on this Mac: open that folder.</p>
       </div>
     </Dialog>
   );
@@ -115,7 +155,7 @@ export function Dialogs() {
     return <LeaveQuestion names={ids.map((id) => chats[id].name)} moved={ids.includes(KEEP) && it.changed} busy={false} onKeep={() => set({ leaving: null })} onDiscard={() => { set({ leaving: null }); discard(ids); go(); }} onSave={() => { set({ leaving: null }); ids.forEach(save); go(); }} />;
   }
   if (dialog === null) return null;
-  return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : <NewWorkspace />;
+  return dialog.is === "start" ? <Start /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

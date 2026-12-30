@@ -9,7 +9,7 @@ import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme
 import { ours } from "./place";
 import { listen, q, typed } from "./queue";
 import { screenFor } from "../whole/data";
-import { frontOf, get, set, wrote } from "../whole/store";
+import { frontOf, get, set, wrote, wsOf } from "../whole/store";
 
 /** Each pane's terminal by its chat, for what the floating line has to know of it. */
 export const terms = new Map<string, Terminal>();
@@ -55,7 +55,7 @@ function page(program: Program, cols: number, rows: number): string {
     return `${E}?1049h${E}2J${E}H${E}7m${cut(" session.ts  keep.ts  session.test.ts").padEnd(cols)}${E}0m\r\n${body.join("\r\n")}\r\n${E}7m${cut(" INSERT  src/login/session.ts").slice(0, cols - 7).padEnd(cols - 7)}  8,12 ${E}0m${E}${at + 1};16H`;
   }
   if (program === "diff") return `${E}?1049h${E}2J${E}H${DIFF.slice(0, rows - 1).map((one) => clip(one, cols)).join("\r\n")}${E}${rows};1H:`;
-  if (program === "fresh") return `${dim(cut("Claude Code, in checkout-flow. Say what to do."))}\r\n\r\n> `;
+  if (program === "fresh") return `${dim(cut(`Claude Code, in ${wsOf(get())}. Say what to do.`))}\r\n\r\n> `;
   if (program === "shell") return `${ink(32, "web-shop")} $ npm test\r\n\r\n ${ink(32, "✓")} ${clip(`src/login/session.test.ts ${dim("(3 tests)")}`, cols - 3)}\r\n ${ink(32, "✓")} src/login/keep.test.ts ${dim("(5 tests)")}\r\n\r\n 8 passed\r\n\r\n${ink(32, "web-shop")} $ `;
   const asks = [ruled(cols), `${E}1mRun this command?${E}0m`, "", "  npm test -- --coverage", "", `${ink(36, "❯ 1. Yes")}`, "  2. Yes, and don't ask again for npm test", "  3. No, and say what to do instead"];
   return `${[...TALK, ...asks].map((one) => clip(one, cols)).join("\r\n")} `;

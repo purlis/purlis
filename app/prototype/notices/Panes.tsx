@@ -7,7 +7,7 @@ import { Clock, Hand, ShieldOff, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { focusPane, frontOf, say, set, tabOf, toTerminal, wsOf } from "../whole/store";
+import { saidIn, focusPane, frontOf, say, set, tabOf, toTerminal, wsOf } from "../whole/store";
 import { PaneButtons, RefusedSplit } from "../whole/Work";
 import { Held, HeldLines, NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
@@ -16,7 +16,8 @@ import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
 import { Doing, LastWords } from "../one/leaders";
 import { Lead, useTabs } from "../whole/Tabs";
-import { factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
+import { NewFiles, factOf, kindOf, kindSays, Page, PageAct } from "../whole/pages";
+import { AtPrompt } from "../whole/AtPrompt";
 import { howOf, rest, Resting } from "../whole/rests";
 import { called } from "../whole/data";
 import { FindBar } from "../../src/FindBar";
@@ -144,7 +145,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const card = open !== null && all.shows === null;
   const work = first && all.works[first.id];
   const trouble = first && (all.troubles[first.id] ?? all.stops[first.id]?.says);
-  const result = front ? s.result : null;
+  const result = front && s.result && saidIn(s.result, id) ? s.result : null;
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(`[data-pane="${id}"]`)) return; if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && shown;
   const doing = <Doing id={id} open={words} turn={() => setWords(!words)} front={front} />;
@@ -175,6 +176,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
           </span>
         ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id} dir="auto">{called(chat, s.wrote)}</span>{choices.says === "doing" && second}</span>}
         {!head && front && !page && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
+        {!head && !page && <NewFiles id={id} front={front} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
           <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Hand aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
@@ -184,7 +186,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
-      <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Resting id={id} />}</div>
+      <div ref={body} className="n-term-box">{page && page !== "shell" ? <Page id={id} /> : <Term id={id} name={chat.name} program={page ? "shell" : program} theme={theme} front={front} />}{!page && <Resting id={id} />}{!page && (s.first?.chat === id || chat.doing === "Stopped by you") && !s.rest[id] && <AtPrompt id={id} />}</div>
       {words && <LastWords id={id} close={() => setWords(false)} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
@@ -226,6 +228,10 @@ function LineSays({ ask, work, trouble }: { ask: Ask; work?: Work; trouble?: str
 /** How many more wait here, and the time left. */
 const Count = ({ ask, work, more }: { ask: Ask; work?: Work; more: number }) => <>{more > 0 && <span className="n-line-more" aria-label={`${more} more`}>+{more}</span>}{ask.until !== undefined && !work && <Left until={ask.until} />}</>;
 /** Eight seconds; it waits while the pointer or the keyboard is on it. Undo is never cut. */
+export function UndoIt() {
+  const { result } = useAll();
+  return result?.undo ? <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); toTerminal(); }}>Undo</Button> : null;
+}
 function Result() {
   const { result } = useAll();
   if (!result) return null;
@@ -234,7 +240,7 @@ function Result() {
   return (
     <span className="w-result" role="status" onPointerEnter={stay} onPointerLeave={go} onFocus={stay} onBlur={go}>
       <span>{result.says}</span>
-      {result.undo && <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); toTerminal(); }}>Undo</Button>}
+      {result.undo && <UndoIt />}
     </span>
   );
 }

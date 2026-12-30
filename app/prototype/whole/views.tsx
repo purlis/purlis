@@ -19,7 +19,7 @@ import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, useSlot, type Group } from "./ui";
-import { openPage } from "./pages";
+import { changedIn, openPage } from "./pages";
 import { Nothing } from "./rests";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
@@ -69,11 +69,12 @@ export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean
     ],
   };
   const Drawn = DRAWN[id];
-  const { bad } = useAll();
+  const { bad, first } = useAll();
+  const hasRepo = first?.code === "repo" || first?.code === "added";
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : bad && (id === "memory" || id === "repos") ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id} bad={bad} /></> : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : <Drawn groups={[place]} low={low} />}
     </section>
   );
 }
@@ -407,13 +408,13 @@ function Explorer({ groups }: Props) {
 }
 function Repos({ groups, low }: Props) {
   const { theme, choices } = useLook();
-  const { branch } = useAll();
+  const { branch, discarded, first } = useAll();
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
-  const [open, setOpen] = useState<Set<string>>(new Set(["storefront"]));
-  const nodes = useMemo(() => Object.entries(BRANCHES).map(([repo, branches]): Node => ({
+  const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
+  const nodes = useMemo(() => first?.repo ? [{ id: first.repo, name: first.repo, under: first.code === "repo" ? [{ id: `${first.repo}/new-chat`, name: "new-chat", fact: "from main" }] : [] }] : Object.entries(BRANCHES).map(([repo, branches]): Node => ({
     id: repo, name: repo,
-    under: branches.map((one) => ({ id: `${repo}/${one.name}`, name: one.name, fact: one.stale ? "stale" : one.changed ? `${one.changed} changed` : undefined })),
-  })), []);
+    under: branches.map((one) => ({ id: `${repo}/${one.name}`, name: one.name, fact: one.stale ? "stale" : one.changed && changedIn(one.name, discarded).length ? `${changedIn(one.name, discarded).length} changed` : undefined })),
+  })), [discarded, first]);
   return (
     <>
       <Head name="Repos" groups={groups} />
