@@ -159,7 +159,7 @@ export function CalmTree({
         onAction={() => latest.current.onOpen(node.id)}
         style={line && lineStyle(line)}
         data-row={node.id}
-        data-two={node.second ? "" : undefined}
+        data-two={node.second || node.place ? "" : undefined}
         data-deep={deep || undefined}
         data-place={node.place ? "" : undefined}
         data-heading={node.head || undefined}
@@ -178,7 +178,12 @@ export function CalmTree({
                 )}
               </RowLead>
             )}
-            <RowLabel>{node.second ? (
+            <RowLabel>{node.place ? (
+              <>
+                <span className="calm-line-1" dir="auto">{node.name}</span>
+                <span className="calm-line-2 calm-place"><i className="w-place-dot" aria-hidden="true" data-none={node.place.colour === null || undefined} style={node.place.colour === null ? undefined : tinted(theme, node.place.colour, ["accent.base"]) as CSSProperties} /><span>{node.place.says}</span></span>
+              </>
+            ) : node.second ? (
               <>
                 <span className="calm-line-1" dir="auto">{node.name}</span>
                 <span className="calm-line-2" data-grave={node.second.grave || undefined}>{node.second.says}{node.second.act && <> <button type="button" tabIndex={-1} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); node.second!.go?.(); }}>{node.second.act}</button></>}</span>
@@ -190,9 +195,8 @@ export function CalmTree({
               </>
             ) : <span className="calm-line-1" dir="auto">{node.name}</span>}</RowLabel>
             {/* No column where there is nothing to say: the name takes it. */}
-            {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.place || node.full || (stateAt === "end" && node.state !== undefined)) && (
+            {((folded && !files) || node.fact !== undefined || node.beside !== undefined || node.full || (stateAt === "end" && node.state !== undefined)) && (
             <RowTrail>
-              {node.place && <span className="calm-place" aria-hidden="true"><i className="w-place-dot" data-none={node.place.colour === null || undefined} style={node.place.colour === null ? undefined : tinted(theme, node.place.colour, ["accent.base"]) as CSSProperties} /><span>{node.place.says}</span></span>}
               {node.beside !== undefined && <span className="calm-beside">{node.beside}</span>}
               {node.full && <span className="calm-beside calm-full"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" /><path d="M7 7V3.500A3.500 3.500 0 1 1 3.500 7z" fill="currentColor" /></svg></span>}
               {folded && !files ? asked ? (

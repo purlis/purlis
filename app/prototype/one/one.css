@@ -602,11 +602,8 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 /* ---- A chat that works in another workspace (#11069) ---------------------------------------------------------------- */
 .w-place-dot { flex: none; display: block; box-sizing: border-box; inline-size: 7px; block-size: 7px; border-radius: min(2px, var(--radius-md)); background: var(--accent-base); }
 .w-place-dot[data-none], .w-ws > i[data-none], .w-all-go > i[data-none] { box-sizing: border-box; border: 1.5px solid var(--text-muted); background: none; }
-.calm-place { flex: 0 1 auto; min-inline-size: 7px; display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--t12); font-weight: var(--w4); }
-.w-window .w-view[data-view="chats"] [data-row][data-place] [data-part="label"] { flex: 1 1000 auto; min-inline-size: 96px; }
-.w-window .w-view[data-view="chats"] [data-row][data-place] [data-part="trail"] { flex: 0 1 auto; min-inline-size: 0; }
-.calm-place > span { min-inline-size: 0; max-inline-size: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@container (width < 236px) { .calm-place > span { display: none; } }
+.calm-line-2.calm-place { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--t12); font-weight: var(--w4); }
+.calm-place > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-row][data-heading] { font-size: var(--t12) !important; color: var(--text-muted) !important; }
 .w-pane-title { display: flex; min-inline-size: 0; }
 .w-pane-title > .w-pane-name { flex: 0 1 auto; min-inline-size: 0; }
@@ -625,3 +622,7 @@ html:not([data-keys]) .w-window :is([data-scope="button"][data-focus-visible], [
 .dg-works-on { display: block; margin-block-start: var(--d4); }
 .one-asks { display: flex; align-items: center; gap: 4px; }
 .one-asks > button[aria-pressed="true"] { background: #111; color: #fff; }
+/* A heading's hand and chevron stand on its second line, so whose it is can be read whole. */
+.w-view[data-view="chats"] [data-row][data-heading][data-two]:has([data-part="trail"]) [data-part="trail"] { inset-block-start: 26px; }
+.w-view[data-view="chats"] [data-row][data-heading][data-two] [data-part="twist"] { inset-block: 26px auto; }
+.w-view[data-view="chats"] [data-row][data-heading][data-two]:has([data-part="trail"]) .calm-line-1 { padding-inline-end: 0; }

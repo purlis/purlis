@@ -45,8 +45,8 @@ export function Chats({ groups }: { groups: Group[] }) {
     // Another workspace's chat says which, at the row's end; one on screen in another workspace says that, for a press goes there.
     const placed = (one: Chat, home = ws): Node["place"] => {
       const shown = openIn(s, one.id), away = one.ws !== home;
-      if (shown !== undefined && shown !== ws && !all) return { says: "open there", aloud: `${away ? `in ${one.ws}, ` : ""}open in ${shown}`, colour: colourOfWs(shown) };
-      return away ? { says: one.ws, aloud: `in ${one.ws}`, colour: colourOfWs(one.ws) } : undefined;
+      if (shown !== undefined && shown !== ws && !all) return { says: away && shown === one.ws ? `in ${one.ws}, open there` : `open in ${shown}`, aloud: `${away ? `in ${one.ws}, ` : ""}open in ${shown}`, colour: colourOfWs(shown) };
+      return away ? { says: `in ${one.ws}`, aloud: `in ${one.ws}`, colour: colourOfWs(one.ws) } : undefined;
     };
     const words = asked.trim().toLowerCase();
     if (these && words === "" && only === null) return these.ids.map((id) => chats[id]).filter((one) => one !== undefined)
@@ -86,7 +86,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     const roots = loose.filter((one) => one.from === undefined || !askers.includes(one.from));
     const headed = askers.map((id): Node => {
       const by = chats[id], closed = !order.includes(id);
-      return { id: `for:${id}`, head: true, name: closed ? `asked by ${called(by, s.wrote)} (closed)` : `for ${called(by, s.wrote)}`, place: closed || by.ws === ws ? undefined : { says: by.ws, aloud: `in ${by.ws}`, colour: colourOfWs(by.ws) }, under: loose.filter((one) => one.from === id).map(made) };
+      return { id: `for:${id}`, head: true, name: closed ? `asked by ${called(by, s.wrote)} (closed)` : `for ${called(by, s.wrote)}`, place: closed || by.ws === ws ? undefined : { says: `in ${by.ws}`, aloud: `in ${by.ws}`, colour: colourOfWs(by.ws) }, under: loose.filter((one) => one.from === id).map(made) };
     });
     const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
     if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
