@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798661751018,
+  "lastUpdate": 1798672621028,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93912,6 +93912,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0101905,
             "unit": "ms",
             "extra": "median of 5 runs: 100.777, 100.795, 102.010, 102.219, 103.062 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "26328e2fa8452d0531428e95ad0e42cf4d7e39e9",
+          "message": "A Claude Code chat's deny rules no longer grow with its project (#11065) (#11091)\n\n* A Claude Code chat's deny rules no longer grow with its project (#11065)\n\nThe Read and Edit tools now have one rule for a path: a rule holds what is below it, in any case, as measured on Claude Code 2.1.358. What every workspace has is held by one glob, and a rule another one holds is left out. The sandbox's own lists are unchanged.\n\n* Two tests ask whether the tools are kept from a path, not for its rule's words (#11065)\n\n* The credentials test looks for the SSH folder's one Read rule (#11065)\n\n* Claude Code's Grep and Glob are measured, and only the project's own workspaces are held by a glob (#11065)\n\n* The large project's test says its level, and which rule holds a path that should be open (#11065)\n\n* The large project's test commits its manifest, so it starts at the full sandbox (#11065)",
+          "timestamp": "2026-12-30T22:13:21Z",
+          "tree_id": "f189f672554d0bfbcdf7b62ed496dab69060ce6d",
+          "url": "https://github.com/purlis/purlis/commit/26328e2fa8452d0531428e95ad0e42cf4d7e39e9"
+        },
+        "date": 1798672598881,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7038685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.692, 0.702, 0.704, 0.717, 0.735 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.561784,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.254, 16.491, 16.562, 16.620, 16.697 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9097595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.704, 101.875, 101.910, 102.016, 103.427 ms"
           }
         ]
       }
