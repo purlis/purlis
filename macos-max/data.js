@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798628983222,
+  "lastUpdate": 1798631412458,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -64698,6 +64698,126 @@ window.BENCHMARK_DATA = {
             "value": 124.5,
             "unit": "ms",
             "extra": "median of 10 switches: 128, 122, 122, 128, 112, 134, 125, 104, 128, 124 ms; worst 134 ms; commit 7bda790cc728343bbb5c3a6d17cf98e8f22da97e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "556ad7b96742f0d74e760f6aba35c40377df2842",
+          "message": "A phone is shown a chat from before an update once the person says so, and says why until then (#10585) (#10841)\n\n* A phone is shown a chat from before an update once the person says so, and says why until then (#10585)\n\nA chat that began before what purlis knows of its secrets shows a phone its conversation only, and nothing took that back while it was open. Settings, under Phones, now lists these chats, each with one press that lets phones be shown it whole. The press is kept until more becomes unknown.\n\nThe phone is told that this is the reason (client protocol 1.11, session protocol 1.132). Its page says where the press is and offers no Try again, and a watched screen comes by itself once it is pressed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* The palette's count knows the Older chats row (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* An older chat's press is never drawn as at work, as its row goes with it (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* Session protocol 1.131 is listed as held for #10618 (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* The press on an older chat is listed as a consent, and shows its work as the other Settings presses do (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* Pictures of an older chat on the phone and of its press in Settings, in both engines (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* The story of an older chat's press waits for its row to go (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXS9TJPWP01CYHRAKD2SS66\nPurlis-Persona: steward\n\n* Older chats keep their places and can be taken back; tests of the press, before its fixes (#10585)\n\nThe window and the phone are as they are to be. Six places of the Rust side are left as they fail, so that CI shows each new test failing: a look-up overtaken by a press, a press on a chat that is not listed for it, one that reaches the chat resumed from, the phone told of a press where there is none, a press that outlives more becoming unknown, and one taken back that comes back after a stop. The next commit puts them right.\n\nThe iPhone bridge's client is as on main but for what this changes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* A press on an older chat holds for that chat alone, and until it is taken back or more becomes unknown (#10585)\n\nA look-up of when a resumed chat began counts what the person had said as it began, so one a press overtakes is made again. A press is taken only for a chat that is listed for it. The phone is told of the press only where there is one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* Taking an older chat back stops at the chats that are followed back over (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* The changes of an older chat say they can't be shown here, its test reads a chat phones read, and pictures (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* Pictures of the changes of an older chat on the phone, in both engines (#10585)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAYDH60E6RCSTR2DGT666A95\nPurlis-Persona: steward\n\n* List the Older chats setting with the grants that are no ask's row\n\nMain's guard (#11015) holds every file that draws a grant to a settle\nguard or to a reason. Older chats is a setting on a page the person\nopened, and its rows hold their place while it is in use.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB1YHSAX9AVZ9ABSNRS6V8Q6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T09:29:35Z",
+          "tree_id": "7c0a0d3ae24fb50ffd5078f5522299688c777e95",
+          "url": "https://github.com/purlis/purlis/commit/556ad7b96742f0d74e760f6aba35c40377df2842"
+        },
+        "date": 1798631387128,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 43, 43, 42, 40, 42, 40, 42, 43, 43 ms; worst 48 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 71, 44, 41, 46, 45, 43, 43, 45, 41, 49 ms; worst 71 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 51, 51, 48, 51, 51, 48, 49, 50, 51 ms; worst 53 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 49, 50, 51, 46, 50, 46, 52, 46, 51 ms; worst 52 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 40, 46, 47, 35, 42, 41, 43, 40 ms; worst 47 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 94.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 101, 90, 92, 95, 90, 93, 98, 96, 96, 94 ms; worst 101 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 40, 49, 53, 42, 42, 48, 42, 42, 39 ms; worst 53 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 138, 128, 124, 124, 129, 140, 119, 126, 133, 120 ms; worst 140 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 44, 43, 43, 44, 41, 40, 40, 41, 40 ms; worst 48 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 37, 40, 43, 38, 40, 38, 37, 50 ms; worst 50 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 43, 43, 42, 44, 39, 41, 42, 43 ms; worst 44 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 38, 39, 44, 41, 44, 39, 44, 39, 44 ms; worst 44 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 54, 48, 42, 41, 42, 42, 41, 45 ms; worst 54 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 81.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 88, 82, 81, 78, 83, 85, 80, 82, 81, 80 ms; worst 88 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 52, 42, 52, 41, 42, 40, 50, 44, 47 ms; worst 52 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 125, 141, 137, 127, 109, 115, 142, 124, 121, 126 ms; worst 142 ms; commit 556ad7b96742f0d74e760f6aba35c40377df2842, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
