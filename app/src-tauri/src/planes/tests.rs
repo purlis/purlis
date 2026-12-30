@@ -7913,6 +7913,46 @@ fn the_run_of(dir: &Path, number_of_starts: usize) -> Vec<String> {
         .collect()
 }
 
+/// A chat has ended only where its closed record says so (#10749): then its folder's build outputs
+/// go by themselves. Neither a hibernation nor the project let go of, as at a quit, writes one.
+#[test]
+fn only_a_close_for_good_writes_a_closed_record_and_no_hibernation_or_quit_does() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (planes, _logs, held) = hibernating_on(&host, dir.path());
+    let root = held.root().to_path_buf();
+    let with_id = |id: &str| {
+        let id = id.to_owned();
+        a_codex_chat_that(&held, dir.path(), |chat| chat.identity.id = Some(id))
+    };
+    let closed = || -> Vec<String> {
+        purlis_core::chatrecords::every_strictly(&root)
+            .expect("the closed chats are read")
+            .into_iter()
+            .map(|record| record.id)
+            .collect()
+    };
+    let asleep = with_id("01K6CHATS0000000000000000A");
+    comes_to_rest(&held, asleep);
+    with_id("01K6CHATS0000000000000000B");
+    let ends = with_id("01K6CHATS0000000000000000C");
+
+    held.hibernate_chat(asleep).expect("it hibernates");
+    assert_eq!(closed(), [""; 0], "hibernated");
+
+    held.close_chat(ends).expect("it closes");
+    assert_eq!(closed(), ["01K6CHATS0000000000000000C"]);
+
+    drop(held);
+    let plane = PlaneId::of(&root);
+    planes.close(&plane).expect("the project is let go of");
+    assert_eq!(
+        closed(),
+        ["01K6CHATS0000000000000000C"],
+        "the one asleep and the one running come back"
+    );
+}
+
 #[test]
 fn hibernate_then_resume_ends_the_hibernated_run_superseded_and_begins_one_wake_run() {
     // HIGH 1 of #7659's review (ADR 0076 as amended 2026-11-25): the run becomes `hibernated`

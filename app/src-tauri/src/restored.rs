@@ -555,6 +555,7 @@ pub(crate) fn forgetting(
         std::iter::once(&chat),
         "forgotten after it did not start",
     );
+    held.chat_left(chat.cwd.as_deref());
     if !crate::waitback::let_go_unopened(held, &chat) {
         let told = {
             let _deciding = held.chats().deciding();

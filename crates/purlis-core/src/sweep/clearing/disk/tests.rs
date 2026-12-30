@@ -11,7 +11,8 @@ use std::io;
 
 use jiff::Timestamp;
 
-use super::{Candidate, ClearedBecause, Consent, Folder, Limits, Passed, Pressure, Room, pass};
+use super::{Candidate, ClearedBecause, Limits, Passed, Pressure, Room, pass};
+use crate::sweep::Folder;
 
 const GB: u64 = 1_000_000_000;
 
@@ -69,14 +70,20 @@ impl Kept {
         self
     }
 
+    /// The last folder's chat ended.
+    fn ended(mut self) -> Self {
+        self.each.last_mut().unwrap().0.ended = true;
+        self
+    }
+
     fn into_the_trash(mut self) -> Self {
         self.goes = Goes::Trash;
         self
     }
 
     /// The folders a pass cleared, in order, each with `!` where it was for low disk space.
-    fn pass(&mut self, consent: bool) -> Vec<String> {
-        self.passed(consent, &Pressure::Off).unwrap();
+    fn pass(&mut self) -> Vec<String> {
+        self.passed(&Pressure::Off).unwrap();
         self.did
             .iter()
             .filter(|did| *did != "read")
@@ -84,14 +91,12 @@ impl Kept {
             .collect()
     }
 
-    fn passed(&mut self, consent: bool, was: &Pressure) -> io::Result<Passed> {
+    fn passed(&mut self, was: &Pressure) -> io::Result<Passed> {
         let each = self.each.clone();
         let candidates: Vec<_> = each.iter().map(|(one, _)| one.clone()).collect();
-        let yes = Consent::of_a_test();
         let disk = RefCell::new(self);
         pass(
             &candidates,
-            consent.then_some(&yes),
             was,
             &Limits::default(),
             at(),
@@ -100,11 +105,11 @@ impl Kept {
                 disk.did.push("read".to_owned());
                 Ok(disk.room)
             },
-            &mut |folder, because| {
+            &mut |due, because, _| {
                 let mut disk = disk.borrow_mut();
                 let gb = each
                     .iter()
-                    .find(|(one, _)| one.folder == *folder)
+                    .find(|(one, _)| one.folder == due.folder)
                     .map(|(_, gb)| gb * GB)
                     .unwrap();
                 let low = if because == ClearedBecause::Pressure {
@@ -112,7 +117,7 @@ impl Kept {
                 } else {
                     ""
                 };
-                disk.did.push(format!("{}{low}", folder.piece));
+                disk.did.push(format!("{}{low}", due.folder.piece));
                 match disk.goes {
                     Goes::Free => disk.room.free += gb,
                     Goes::Trash => disk.room.coming += gb,
@@ -143,19 +148,20 @@ fn clearing_goes_reached_base_then_longest_unused_then_largest_and_stops_at_its_
         "ahead-new!",
     ];
     // 1 TB stops at 105 GB, 20 GB at 6 GB.
-    assert_eq!(on(1_000, 90).pass(true), order);
-    assert_eq!(on(1_000, 99).pass(true), order);
-    assert_eq!(on(20, 1).pass(true), order[..4]);
+    assert_eq!(on(1_000, 90).pass(), order);
+    assert_eq!(on(1_000, 99).pass(), order);
+    assert_eq!(on(20, 1).pass(), order[..4]);
     // What waits in the trash counts as much as what is free.
-    assert_eq!(on(20, 1).into_the_trash().pass(true), order[..4]);
+    assert_eq!(on(20, 1).into_the_trash().pass(), order[..4]);
     let mut waits = on(1_000, 90);
     waits.room.coming = 15 * GB;
-    assert_eq!(waits.pass(true), ["reached-old", "reached-new"]);
+    assert_eq!(waits.pass(), [""; 0]);
 }
 
-/// **R-614**: before the yes the stop is the resume point, with it the threshold and a step.
+/// **R-614, as D-DISK-5 changes it**: a clearing that began at the floor stops one step past the
+/// threshold. Until #10749 it stopped at 20 GB before the person's yes.
 #[test]
-fn before_the_yes_the_floor_clearing_stops_at_twenty_gb() {
+fn the_floor_clearing_stops_one_step_past_the_threshold_with_no_yes_asked() {
     crate::unsteered!();
     let folders = |mut disk: Kept| {
         for n in 1..=99 {
@@ -163,86 +169,95 @@ fn before_the_yes_the_floor_clearing_stops_at_twenty_gb() {
         }
         disk
     };
-    for (size, free, before, after) in [
-        // 1 TB: 14 to 20 GB before the yes, to 105 GB with it.
-        (1_000, 14, 6, 91),
-        // 100 GB: 9 to 15 GB, and to 30 GB.
-        (100, 9, 6, 21),
-        // 20 GB: 1 to 3 GB, and to 6 GB.
-        (20, 1, 2, 5),
-    ] {
+    // 14 to 105 GB of 1 TB, 9 to 30 of 100 GB, 1 to 6 of 20 GB.
+    for (size, free, went) in [(1_000, 14, 91), (100, 9, 21), (20, 1, 5)] {
         for goes in [Goes::Free, Goes::Trash] {
             let mut disk = folders(Kept::of(size, free));
             disk.goes = goes;
-            assert_eq!(disk.pass(false).len(), before, "{size} GB, before the yes");
-            let mut disk = folders(Kept::of(size, free));
-            disk.goes = goes;
-            assert_eq!(disk.pass(true).len(), after, "{size} GB, with the yes");
+            assert_eq!(disk.pass().len(), went, "{size} GB");
         }
     }
-    // Past the floor nothing begins before the yes, though the stop is further on.
-    assert_eq!(folders(Kept::of(1_000, 16)).pass(false), [""; 0]);
-    assert_eq!(folders(Kept::of(20, 2)).pass(false), [""; 0]);
+    // Above the floor a low disk clears too.
+    assert_eq!(folders(Kept::of(1_000, 16)).pass().len(), 89);
+    assert_eq!(folders(Kept::of(20, 2)).pass().len(), 4);
 }
 
 /// **R-613**: a batch is one folder, and free space is read after each.
 #[test]
 fn a_clearing_batch_is_one_folder_and_free_space_is_re_read_after_each() {
     crate::unsteered!();
-    let mut disk = Kept::of(1_000, 14)
+    let mut disk = Kept::of(1_000, 99)
         .with("a", false, 1, 3)
         .with("b", false, 2, 3)
         .with("c", false, 3, 3);
-    let passed = disk.passed(false, &Pressure::Off).unwrap();
+    let passed = disk.passed(&Pressure::Off).unwrap();
     assert_eq!(disk.did, ["read", "a!", "read", "b!", "read"]);
     assert_eq!((passed.folders, passed.bytes), (2, 6 * GB));
-    assert_eq!((passed.room.free, passed.threshold), (20 * GB, 100 * GB));
+    assert_eq!((passed.room.free, passed.threshold), (105 * GB, 100 * GB));
 }
 
-/// **R-234's when**: a folder whose commits reached its base at any free space with the yes, only
-/// under the floor before it.
+/// **R-234's when, as #10749 has it**: a folder whose commits reached its base goes first, and only
+/// while its disk is low. #8207 took it with room on the disk too, once the person had said yes.
 #[test]
-fn a_reached_base_folder_goes_at_any_free_space_after_the_yes_and_only_at_the_floor_before_it() {
+fn a_reached_base_folder_goes_first_and_only_while_its_disk_is_low() {
     crate::unsteered!();
-    let at = |size, free, yes| {
+    let at = |size, free| {
         Kept::of(size, free)
             .with("reached", true, 1, 1)
             .with("ahead", false, 1, 1)
-            .pass(yes)
+            .pass()
     };
-    assert_eq!(at(1_000, 200, true), ["reached"]);
-    assert_eq!(at(1_000, 200, false), [""; 0]);
-    assert_eq!(at(1_000, 16, false), [""; 0]);
-    assert_eq!(at(1_000, 14, false), ["reached!", "ahead!"]);
-    assert_eq!(at(20, 1, false), ["reached!", "ahead!"]);
-    assert_eq!(at(20, 2, false), [""; 0]);
+    assert_eq!(at(1_000, 200), [""; 0]);
+    for (size, free) in [(1_000, 16), (1_000, 14), (20, 1), (20, 2)] {
+        assert_eq!(at(size, free), ["reached!", "ahead!"], "{free} of {size}");
+    }
 }
 
-/// **R-235's when**: a folder ahead of its base only under pressure, before the yes only at the
-/// floor.
+/// **R-235's when**: a folder ahead of its base goes only while its disk is low, at the floor or
+/// above it, and no yes is asked. Until #10749 a low disk above its floor waited for one.
 #[test]
-fn a_folder_ahead_of_its_base_goes_under_pressure_after_the_yes_or_at_the_floor() {
+fn a_folder_ahead_of_its_base_goes_only_while_its_disk_is_low() {
     crate::unsteered!();
-    let at = |size, free, yes| Kept::of(size, free).with("ahead", false, 1, 1).pass(yes);
-    assert_eq!(at(1_000, 40, true), ["ahead!"]);
-    assert_eq!(at(1_000, 40, false), [""; 0]);
-    assert_eq!(at(1_000, 14, false), ["ahead!"]);
-    assert_eq!(at(1_000, 100, true), [""; 0]);
-    assert_eq!(at(100, 24, true), ["ahead!"]);
-    assert_eq!(at(100, 25, true), [""; 0]);
+    let at = |size, free| Kept::of(size, free).with("ahead", false, 1, 1).pass();
+    assert_eq!(at(1_000, 40), ["ahead!"]);
+    assert_eq!(at(1_000, 14), ["ahead!"]);
+    assert_eq!(at(1_000, 100), [""; 0]);
+    assert_eq!(at(100, 24), ["ahead!"]);
+    assert_eq!(at(100, 25), [""; 0]);
     // Pressure that was on lasts to its end, 105 GB, as the notice does.
     let mut lasting = Kept::of(1_000, 102).with("ahead", false, 1, 1);
-    lasting
-        .passed(true, &Pressure::On { threshold: 1e11 })
-        .unwrap();
+    lasting.passed(&Pressure::On { threshold: 1e11 }).unwrap();
     assert_eq!(lasting.did, ["read", "ahead!", "read"]);
+}
+
+/// **D-DISK-4**: an ended chat's outputs go with room on the disk once unused for the hour. Used
+/// lately, they go only at the floor, and only until the disk has room again.
+#[test]
+fn an_ended_chats_outputs_go_after_the_hour_or_at_once_at_the_floor() {
+    crate::unsteered!();
+    let of = |free, hours| {
+        Kept::of(1_000, free)
+            .with("ended", false, hours, 1)
+            .ended()
+            .pass()
+    };
+    assert_eq!(of(500, 999), ["ended"], "an hour ago, with room");
+    // Used as the pass runs.
+    assert_eq!(of(500, 1_000), [""; 0], "with room");
+    assert_eq!(of(40, 1_000), [""; 0], "low, above the floor");
+    assert_eq!(of(14, 1_000), ["ended"], "at the floor");
+    let mut two = Kept::of(1_000, 14)
+        .with("first", false, 1_000, 95)
+        .ended()
+        .with("second", false, 1_000, 1)
+        .ended();
+    assert_eq!(two.pass(), ["first"], "then the disk has room");
 }
 
 /// A disk that cannot be read clears nothing more, and one with no size is not a full one.
 #[test]
 fn a_disk_that_cannot_be_read_clears_nothing_more() {
     crate::unsteered!();
-    let yes = Consent::of_a_test();
     for good in [0, 1] {
         for bad in [
             || Err(io::Error::other("stale")),
@@ -261,7 +276,6 @@ fn a_disk_that_cannot_be_read_clears_nothing_more() {
             let (mut reads, mut cleared) = (0, 0);
             let passed = pass(
                 &candidates,
-                Some(&yes),
                 &Pressure::Off,
                 &Limits::default(),
                 at(),
@@ -269,7 +283,7 @@ fn a_disk_that_cannot_be_read_clears_nothing_more() {
                     reads += 1;
                     if reads > good { bad() } else { Ok(disk.room) }
                 },
-                &mut |_, _| {
+                &mut |_, _, _| {
                     cleared += 1;
                     Some(1)
                 },

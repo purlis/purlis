@@ -7,7 +7,7 @@
 //!
 //! - **One folder at a time** (R-613): free space is read again after each, before the next.
 //! - **Which go, in what order and until when** (R-238, R-614) is [`crate::sweep::order`]'s one
-//!   rule, a runner's too: here it is asked for a person's computer, with their yes or without.
+//!   rule, a runner's too.
 //! - **[`may_clear`] is asked before every clearing**, at the pressure the pass began under: one
 //!   that began at the floor goes on to its stop, and one that did not never begins there.
 //! - **What cannot be read ends the pass** (fail closed): nothing more goes on that disk.
@@ -16,8 +16,8 @@ use std::io;
 
 use jiff::Timestamp;
 
-use super::{ClearedBecause, Consent, Folder, Limits, Pressure, may_clear};
-use crate::sweep::order::{Candidate, Room, Whose, order};
+use super::{ClearedBecause, Limits, Pressure, may_clear};
+use crate::sweep::order::{Candidate, Due, Room, order};
 
 /// **What a pass over one filesystem did.**
 #[derive(Debug, Clone, PartialEq)]
@@ -36,22 +36,19 @@ pub struct Passed {
 
 /// **Clears `candidates`, all of one filesystem, in order, until its stop** (see the module), as
 /// they stand at `at`. `was` is the pressure last known of it. `room` reads the disk; `clear`
-/// clears one folder for a reason and answers the bytes that went, `None` where nothing did. `Err`
-/// where the disk could not be read before anything was cleared.
+/// clears one due folder for a reason, told whether the disk is still low, and answers the bytes
+/// that went, `None` where none did. `Err` where the disk could not be read before anything was
+/// cleared.
 pub fn pass(
     candidates: &[Candidate],
-    consent: Option<&Consent>,
     was: &Pressure,
     limits: &Limits,
     at: Timestamp,
     room: &mut dyn FnMut() -> io::Result<Room>,
-    clear: &mut dyn FnMut(&Folder, ClearedBecause) -> Option<u64>,
+    clear: &mut dyn FnMut(&Due, ClearedBecause, bool) -> Option<u64>,
 ) -> io::Result<Passed> {
     let mut now = read(room)?;
     let pressure = Pressure::next(now.free, now.size, was, limits);
-    let whose = Whose::Computer {
-        yes: consent.is_some(),
-    };
     let mut passed = Passed {
         pressure: pressure.clone(),
         room: now,
@@ -59,20 +56,15 @@ pub fn pass(
         folders: 0,
         bytes: 0,
     };
-    for due in order(candidates, whose, &pressure, limits, at) {
-        let Some(because) = due.reason(|| now.is_short(whose, limits)) else {
+    for due in order(candidates, &pressure, limits, at) {
+        let low = pressure.is_on() && now.is_short(limits);
+        let Some(because) = due.reason(|| low) else {
             continue;
         };
-        // Only what goes for the disk's sake goes by the floor's leave, with no yes.
-        let under = if because == ClearedBecause::Pressure {
-            &pressure
-        } else {
-            &Pressure::Off
-        };
-        if !may_clear(consent, under, because) {
+        if !may_clear(&pressure, because) {
             continue;
         }
-        if let Some(bytes) = clear(&due.folder, because) {
+        if let Some(bytes) = clear(&due, because, low) {
             passed.folders += 1;
             passed.bytes = passed.bytes.saturating_add(bytes);
         }
