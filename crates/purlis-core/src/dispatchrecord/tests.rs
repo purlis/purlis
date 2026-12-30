@@ -4501,6 +4501,8 @@ fn a_fix_reported_with_no_window_there_is_owed_no_more() {
         owes: waiting_fixture::WAITING,
         undelivered: None,
         unread: false,
+        by: None,
+        way: None,
     };
     assert!(settled_at_home(root, &id, settling, at("2026-12-27T12:30:00Z")).unwrap());
 
