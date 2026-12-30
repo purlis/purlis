@@ -232,6 +232,8 @@ struct Now {
     /// Where each chat that is starting will stand, or somewhere below it.
     starting: Vec<(u64, PathBuf)>,
     clearing: Vec<(u64, PathBuf)>,
+    /// Where each chat whose start waits for room is to stand.
+    waiting: Vec<(u64, PathBuf)>,
 }
 
 impl Now {
@@ -252,6 +254,7 @@ impl Drop for Hold {
         let mut now = lock(&self.of.now);
         now.starting.retain(|(id, _)| *id != self.id);
         now.clearing.retain(|(id, _)| *id != self.id);
+        now.waiting.retain(|(id, _)| *id != self.id);
         drop(now);
         self.of.let_go.notify_waiters();
     }
@@ -290,11 +293,28 @@ impl Holds {
         }
     }
 
+    /// **A chat is to stand in `cwd`, once there is room for its start** (#10752): that folder is
+    /// not cleared to make the room, and whatever else is below it may be, so a start in a
+    /// workspace's folder does not keep every branch folder of that workspace. `None` where
+    /// `cwd` is not there, so holds nothing to clear.
+    pub(crate) fn waiting(self: &Arc<Self>, cwd: &Path) -> Option<Hold> {
+        let cwd = std::fs::canonicalize(cwd).ok()?;
+        let mut now = lock(&self.now);
+        let id = now.next();
+        now.waiting.push((id, cwd));
+        Some(Hold {
+            of: Arc::clone(self),
+            id,
+        })
+    }
+
     /// **`folder` is being cleared**, or `None` where a chat is starting there.
     pub(crate) fn clearing(self: &Arc<Self>, folder: &Path) -> Option<Hold> {
         let folder = std::fs::canonicalize(folder).ok()?;
         let mut now = lock(&self.now);
-        if now.starting.iter().any(|(_, at)| meet(&folder, at)) {
+        if now.starting.iter().any(|(_, at)| meet(&folder, at))
+            || now.waiting.iter().any(|(_, at)| at.starts_with(&folder))
+        {
             return None;
         }
         let id = now.next();

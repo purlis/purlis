@@ -447,6 +447,10 @@ struct Patience {
     waited: Duration,
     /// How much longer it may be made, once.
     more: Option<Duration>,
+    /// How much longer the runner's making room may make it (#10752): what a runner takes at most.
+    for_room: Duration,
+    /// When it was last asked whether the runner makes room.
+    looked: Instant,
     /// The step that says the start waits on a busy runner, while it does.
     busy: Option<purlis_session_protocol::steps::Step>,
 }
@@ -461,7 +465,22 @@ impl Patience {
                 .get()
                 .then(|| A_BUSY_RUNNER_HAS.saturating_sub(within))
                 .filter(|more| !more.is_zero()),
+            for_room: purlis_host::MAKING_ROOM_WITHIN,
+            looked: Instant::now(),
             busy: None,
+        }
+    }
+
+    /// **The time since the last look is not counted where the runner `makes_room`** (#10752): it
+    /// says that it works on this, and answers once it is done.
+    fn looks(&mut self, makes_room: bool) {
+        let since = self.looked.elapsed();
+        self.looked += since;
+        if makes_room {
+            let more = since.min(self.for_room);
+            self.for_room -= more;
+            self.until += more;
+            self.waited += more;
         }
     }
 
@@ -3879,6 +3898,9 @@ impl HostLink {
         let mut making_room = MakingRoom::default();
         let said = loop {
             step.inside(|| making_room.looks(&self.shared));
+            if let Some(waits) = &mut waits {
+                waits.looks(self.shared.runner_makes_room.load(Ordering::SeqCst));
+            }
             match answer.recv_timeout(LOOKS_FOR_A_CANCEL_EVERY) {
                 Ok(said) => {
                     if let Some(waits) = &mut waits {

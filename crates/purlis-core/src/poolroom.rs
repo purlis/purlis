@@ -34,7 +34,19 @@ pub fn said(pool: &str, data: &RefusalData) -> String {
         || "its runner's disk is full".to_owned(),
         |free| format!("{} free", free_said(free)),
     );
-    let mut said = format!("No room on {pool}: {free}.");
+    // What is free may be plenty for all but this send.
+    let needs = match (data.needs, data.free) {
+        (Some(needs), Some(free)) if needs > free => {
+            let needs = free_said(needs);
+            if needs == free_said(free) {
+                ", and the code needs more".to_owned()
+            } else {
+                format!(", and the code needs {needs}")
+            }
+        }
+        _ => String::new(),
+    };
+    let mut said = format!("No room on {pool}: {free}{needs}.");
     let holders: Vec<(&str, u64)> = data
         .holders
         .iter()

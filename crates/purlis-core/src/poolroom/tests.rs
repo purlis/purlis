@@ -40,6 +40,30 @@ fn it_says_how_much_is_free_and_what_holds_the_rest() {
 }
 
 #[test]
+fn a_send_larger_than_what_is_free_says_what_it_needs() {
+    let of = |needs: u64, free: u64| {
+        let data = RefusalData {
+            needs: Some(needs),
+            ..data(Some(free), &[(HolderKind::Caches, 12 * GB)])
+        };
+        said("builds", &data)
+    };
+    assert_eq!(
+        of(40 * GB, 30 * GB),
+        "No room on builds: 30 GB free, and the code needs 40 GB. Caches hold 12 GB."
+    );
+    assert_eq!(
+        of(30 * GB + GB / 2, 30 * GB),
+        "No room on builds: 30 GB free, and the code needs more. Caches hold 12 GB."
+    );
+    assert_eq!(
+        of(9, 2 * GB),
+        "No room on builds: 2 GB free. Caches hold 12 GB.",
+        "the disk is below its floor, whatever the send needs"
+    );
+}
+
+#[test]
 fn an_older_runner_a_later_kind_and_a_size_of_nothing_leave_the_holders_out() {
     assert_eq!(
         said("builds", &data(Some(2 * GB), &[])),

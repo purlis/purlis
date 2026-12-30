@@ -29,6 +29,9 @@ struct Inner {
     runs: Mutex<Vec<u64>>,
     /// Shut, a clearing goes on.
     gate: (Mutex<bool>, std::sync::Condvar),
+    /// The folders each clearing asks to take, and whether it was let.
+    asks_for: Mutex<Vec<PathBuf>>,
+    let_take: Mutex<Vec<bool>>,
     /// `None` while they are measured.
     holders: Mutex<Option<Vec<Holder>>>,
 }
@@ -40,6 +43,8 @@ impl Disk {
             leaves: Mutex::new(leaves.to_vec()),
             runs: Mutex::default(),
             gate: (Mutex::new(false), std::sync::Condvar::new()),
+            asks_for: Mutex::default(),
+            let_take: Mutex::default(),
             holders: Mutex::new(Some(Vec::new())),
         }))
     }
@@ -89,7 +94,11 @@ impl Clears for Disk {
         (below_floor || needs > free).then_some(Short { free, below_floor })
     }
 
-    fn make_room(&self, _: &dyn ChatsHere, needs: u64, _: Duration) {
+    fn make_room(&self, here: &dyn ChatsHere, needs: u64, _: Duration) {
+        for folder in &*self.0.asks_for.lock().unwrap() {
+            let held = here.hold(folder);
+            self.0.let_take.lock().unwrap().push(held.is_some());
+        }
         self.0.runs.lock().unwrap().push(needs);
         let shut = self.0.gate.0.lock().unwrap();
         drop(
@@ -269,6 +278,133 @@ async fn a_chats_start_on_a_disk_below_its_floor_makes_room_or_starts_nothing() 
         .expect("a shell still opens on a full runner");
 }
 
+/// The folder a chat is to stand in keeps what is built there, and the workspace's others do not.
+#[tokio::test]
+async fn room_for_a_start_is_never_made_in_the_folder_it_is_to_stand_in() {
+    let mut start = StartProgram::of(PROJECT, ProgramKind::Harness);
+    start.workspace = Some("app".into());
+    let in_the_workspace = start.clone();
+    start.branch_folder = Some(session::BranchFolder {
+        repo: "web".into(),
+        piece: "fix".into(),
+        branch: "fix".into(),
+        name: None,
+        email: None,
+        origin: None,
+        base: None,
+    });
+    for (start, let_take) in [
+        (start, [false, true, false]),
+        (in_the_workspace, [true, true, false]),
+    ] {
+        let disk = Disk::of(Some(GB), &[9 * GB]);
+        let runner = on(&disk, PATIENCE);
+        let (client, _streams) = desktop(&runner).await;
+        let workspace = runner.projects.join(PROJECT).join("workspaces/app");
+        let folder = |piece: &str| workspace.join(".worktrees/web").join(piece);
+        for piece in ["fix", "other"] {
+            std::fs::create_dir_all(folder(piece)).unwrap();
+        }
+        *disk.0.asks_for.lock().unwrap() = vec![folder("fix"), folder("other"), workspace.clone()];
+        client.start_program(start).await.expect("starts");
+        assert_eq!(*disk.0.let_take.lock().unwrap(), let_take);
+    }
+}
+
+/// A window before 1.136 reads a start's `no_room` as one that may have run.
+#[tokio::test]
+async fn an_older_desktops_start_is_refused_as_one_that_started_nothing() {
+    let disk = Disk::of(Some(GB), &[]);
+    let runner = on(&disk, PATIENCE);
+    let link = as_scope_speaking(Scope::LocalUi, runner.host.clone(), before_it()).await;
+    let (client, _streams, _heard) = Client::new(link);
+    client.hold_project(PROJECT, "").await.unwrap();
+    let refusal = starts(&client, ProgramKind::Harness).await.unwrap_err();
+    assert_eq!(refusal.code, session::NOT_STARTED, "{refusal:?}");
+    assert!(refusal.why.contains("no room"), "{refusal:?}");
+}
+
+/// It has nothing to wait for, and no id a Cancel could name it by.
+#[tokio::test]
+async fn a_send_that_brings_no_bundle_waits_for_no_room() {
+    let disk = Disk::of(Some(GB), &[]);
+    let runner = on(&disk, PATIENCE);
+    let (client, mut streams) = desktop(&runner).await;
+    let nothing = held(0).map(|held| session::CodeHeld {
+        bytes: None,
+        ..held
+    });
+    let asked = client.take_code_held(PROJECT, REPO, 7, vec![fix()], None, nothing);
+    let writing = async {
+        let _ = code_stream(&mut streams, 7).await.shutdown().await;
+    };
+    let (answered, ()) = tokio::time::timeout(PATIENCE, async { tokio::join!(asked, writing) })
+        .await
+        .expect("answered");
+    answered.expect("taken");
+    assert!(disk.runs().is_empty());
+}
+
+#[tokio::test]
+async fn a_send_dropped_while_room_is_made_ends_at_once_and_lets_its_repository_go() {
+    let disk = Disk::of(Some(GB), &[9 * GB]);
+    disk.shuts();
+    let runner = on(&disk, 2 * PATIENCE);
+    let (client, mut streams) = desktop(&runner).await;
+    let (other, _others) = desktop(&runner).await;
+    let id = purlis_session_protocol::code::SendId(1);
+    let sending = tokio::spawn({
+        let client = Arc::clone(&client);
+        let named = held(4).map(|held| session::CodeHeld {
+            send_id: Some(id),
+            ..held
+        });
+        async move {
+            client
+                .take_code_held(PROJECT, REPO, 6, vec![fix()], None, named)
+                .await
+        }
+    });
+    disk.is_run().await;
+
+    tokio::time::timeout(PATIENCE, other.code_drop(id))
+        .await
+        .expect("answered while room is made")
+        .expect("dropped");
+    tokio::time::timeout(PATIENCE, sending)
+        .await
+        .expect("it ended")
+        .unwrap()
+        .expect_err("nothing was taken");
+    assert!(runner.recorded.taken.lock().unwrap().is_empty());
+
+    disk.opens();
+    disk.has_free(9 * GB).await;
+    sends_four(&client, &mut streams).await;
+    assert_eq!(runner.recorded.taken.lock().unwrap().len(), 1);
+}
+
+/// The run it joined stopped at the first ask's time, not its own.
+#[tokio::test]
+async fn an_ask_that_joined_another_has_its_own_time() {
+    let disk = Disk::of(Some(GB), &[GB, 9 * GB]);
+    disk.shuts();
+    let runner = on(&disk, Duration::from_secs(2));
+    let (client, _streams) = desktop(&runner).await;
+    let starting = || {
+        let client = Arc::clone(&client);
+        tokio::spawn(async move { starts(&client, ProgramKind::Harness).await })
+    };
+    let first = starting();
+    disk.is_run().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let second = starting();
+    first.await.unwrap().expect_err("its time ran out");
+    disk.opens();
+    second.await.unwrap().expect("room was made in its time");
+    assert_eq!(disk.runs().len(), 2);
+}
+
 #[tokio::test]
 async fn a_send_and_a_start_that_come_together_run_one_clearing() {
     for leaves in [&[9 * GB][..], &[]] {
@@ -399,12 +535,16 @@ async fn told_to(version: Version) -> Vec<bool> {
     told
 }
 
+/// The version before a runner made room.
+fn before_it() -> Version {
+    Version {
+        minor: session::MAKES_ROOM.minor - 1,
+        ..session::MAKES_ROOM
+    }
+}
+
 #[tokio::test]
 async fn the_link_that_asked_hears_that_room_is_made_where_it_knows_the_word() {
     assert_eq!(told_to(session::VERSION).await, [true, false]);
-    let before = Version {
-        minor: session::MAKES_ROOM.minor - 1,
-        ..session::MAKES_ROOM
-    };
-    assert!(told_to(before).await.is_empty());
+    assert!(told_to(before_it()).await.is_empty());
 }

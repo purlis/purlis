@@ -14,8 +14,9 @@ where it could not. **Decided in implementation**, for D-DISK-8 and D-DISK-13 of
    said.** A kind the host could not measure in time is left out, never said to be 0.
 3. **A start is refused `no_room` too**, before the host makes anything of it, so a window counts the
    code among those that say nothing started. Only a chat's start is: a shell still opens on a full
-   runner.
+   runner. **A link before 1.136 is told `not_started` in the same words**, without the numbers: its
+   window takes a start's `no_room` for one that may have run.
 
-A window before 1.136 reads the refusal and its words as before and passes over the holders. A host
+A window before 1.136 reads a send's refusal and its words as before and passes over the holders. A host
 before 1.136 clears nothing for a send, refuses only a bundle larger than what is free, and names no
 holder.

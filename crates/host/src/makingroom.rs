@@ -22,6 +22,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use purlis_session_protocol::code::SendId;
 use purlis_session_protocol::session::{
     self, Holder, HolderKind, Peer, ProgramKind, Pushed, Refusal, RefusalData, StartProgram,
 };
@@ -56,19 +57,25 @@ pub(crate) struct Making(Mutex<Option<Run>>);
 struct Run {
     /// The bytes it was run for.
     needs: u64,
+    /// When the ask it was run for stops waiting: it looks for nothing more to clear after that.
+    until: Instant,
     /// Closed as it ends, however it ends.
     ended: watch::Receiver<()>,
 }
 
 impl Making {
-    /// The run going now, else one `begin` starts for `needs` bytes.
-    fn joined(self: &Arc<Self>, needs: u64, begin: impl FnOnce(Ends)) -> Run {
+    /// The run going now, else one `begin` starts for `needs` bytes, wanted by `until`.
+    fn joined(self: &Arc<Self>, needs: u64, until: Instant, begin: impl FnOnce(Ends)) -> Run {
         let mut now = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(run) = &*now {
             return run.clone();
         }
         let (ends, ended) = watch::channel(());
-        let run = Run { needs, ended };
+        let run = Run {
+            needs,
+            until,
+            ended,
+        };
         *now = Some(run.clone());
         drop(now);
         begin(Ends {
@@ -89,6 +96,36 @@ struct Ends {
 impl Drop for Ends {
     fn drop(&mut self) {
         *self.of.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+}
+
+/// **The sends that wait for room, by the id their client named each by**: a `code_drop` ends one
+/// here, before the host keeps anything of it that the drop could find.
+#[derive(Default)]
+pub(crate) struct Waiting(Mutex<Vec<(SendId, watch::Sender<bool>)>>);
+
+impl Waiting {
+    /// The send `id` waits until what this answers is dropped. It turns true where it is to end.
+    pub(crate) fn on(&self, id: SendId) -> watch::Receiver<bool> {
+        let (end, told) = watch::channel(false);
+        let mut waiting = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.retain(|(_, end)| !end.is_closed());
+        waiting.push((id, end));
+        told
+    }
+
+    /// Ends each send `id` that waits, and answers once none does.
+    pub(crate) async fn end(&self, id: SendId) {
+        let ends: Vec<_> = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extract_if(.., |(waits, _)| *waits == id)
+            .collect();
+        for (_, end) in ends {
+            end.send_replace(true);
+            end.closed().await;
+        }
     }
 }
 
@@ -117,7 +154,9 @@ impl Drop for Says<'_> {
 
 impl Hosting {
     /// **Room for `start`, or why it is refused**: a chat's, in a project this host keeps for its
-    /// desktop. Asked before anything of the start is made.
+    /// desktop. Asked before anything of the start is made. A link before [`session::MAKES_ROOM`]
+    /// is told [`session::NOT_STARTED`] in the same words: its window does not count `no_room`
+    /// among the refusals of a start that made nothing.
     pub(crate) async fn makes_room_for_a_start(
         &self,
         start: &StartProgram,
@@ -127,7 +166,16 @@ impl Hosting {
         if start.kind != ProgramKind::Harness || !project.is_some_and(|at| self.keeps(at)) {
             return Ok(());
         }
-        self.makes_room(None, peer).await
+        self.makes_room(None, peer).await.map_err(|refused| {
+            if peer.version() >= session::MAKES_ROOM {
+                return refused;
+            }
+            Refusal {
+                code: session::NOT_STARTED.into(),
+                data: None,
+                ..refused
+            }
+        })
     }
 
     /// **Room for `needs` bytes on this host's disk, made where there is none**, or the refusal
@@ -148,15 +196,16 @@ impl Hosting {
                 return Ok(());
             };
             // A run for as much, or one that left the disk below its floor, cleared all that may
-            // go for this ask too.
-            if ran
-                .as_ref()
-                .is_some_and(|ran| ran.needs >= bytes || short.below_floor)
-                || Instant::now() >= until
+            // go for this ask too, unless the ask it was run for ran out of time first.
+            let now = Instant::now();
+            if now >= until
+                || ran
+                    .as_ref()
+                    .is_some_and(|ran| (ran.needs >= bytes || short.below_floor) && now < ran.until)
             {
                 break short;
             }
-            let mut run = self.making().joined(bytes, |ends| {
+            let mut run = self.making().joined(bytes, until, |ends| {
                 self.clears_on_its_own_thread(&clears, bytes, until, ends)
             });
             // Closed is its only word, so an error is its end.

@@ -86,8 +86,11 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   refuses `no_room` before the send's first byte, or before anything of the start is made, and names
   the three largest of branch folders, caches, repositories, and conversations with sign-ins, by
   size (`sweep/runner/holders.rs`). One that could not be measured in time is left out. A shell is
-  never refused, and free space that cannot be read refuses nothing. The window says it in one Notice
-  for the pool (`poolroom.rs`).
+  never refused, a send that brings no bundle waits for no room, and free space that cannot be read
+  refuses nothing. The folder a chat is to stand in is not cleared for its own start. A send the
+  person cancels stops waiting at once, and the clearing runs to its end. The window says a refusal
+  in one Notice for the pool (`poolroom.rs`), and a start's wait for its answer leaves out the time
+  the runner says it makes room.
 - An older runner is removed with its home once no chat is on it, its work is fetched and its home
   holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
   home holds a conversation waits for the person.

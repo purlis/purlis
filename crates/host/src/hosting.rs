@@ -833,6 +833,8 @@ struct Inner {
     clears: OnceLock<Arc<dyn crate::Clears>>,
     /// The clearing that runs for a send of code or a start (#10752).
     making: Arc<crate::makingroom::Making>,
+    /// The sends that wait for it, for a `code_drop` to end.
+    waiting_for_room: crate::makingroom::Waiting,
     /// How long one waits for room: a test's, else [`crate::MAKING_ROOM_WITHIN`].
     making_room_within: OnceLock<std::time::Duration>,
     state: Mutex<State>,
@@ -1666,6 +1668,7 @@ impl Hosting {
                 most_bundle: OnceLock::new(),
                 free_space: OnceLock::new(),
                 making: Arc::default(),
+                waiting_for_room: Default::default(),
                 making_room_within: OnceLock::new(),
                 drains: OnceLock::new(),
                 runs_again: OnceLock::new(),
@@ -3245,6 +3248,7 @@ impl Hosting {
         };
         // Room on its disk, before anything of it is made (#10752).
         let project = held_at(&self.state(), &start.project, link_of(peer)).ok();
+        let _stands = project.as_ref().and_then(|at| self.is_to_stand(at, &start));
         self.makes_room_for_a_start(&start, project.as_ref().map(|at| at.path.as_path()), peer)
             .await?;
         // A stop thrown while room was made starts nothing.

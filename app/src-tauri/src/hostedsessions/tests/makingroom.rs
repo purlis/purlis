@@ -224,6 +224,29 @@ fn a_send_and_a_start_say_that_room_is_made_while_it_is() {
 }
 
 #[test]
+fn a_starts_wait_does_not_run_out_while_the_runner_makes_room_and_is_bounded_all_the_same() {
+    let pause = Duration::from_millis(60);
+    let mut waits = Patience::new(Duration::from_millis(50));
+    std::thread::sleep(pause);
+    waits.looks(true);
+    assert!(!waits.ran_out(), "the runner was making room");
+    std::thread::sleep(pause);
+    waits.looks(false);
+    assert!(waits.ran_out(), "it said nothing of room this time");
+
+    let mut waits = Patience {
+        for_room: Duration::from_millis(20),
+        ..Patience::new(Duration::from_millis(30))
+    };
+    std::thread::sleep(pause);
+    waits.looks(true);
+    assert!(
+        waits.ran_out(),
+        "a runner that makes room for ever is not waited for"
+    );
+}
+
+#[test]
 fn a_start_refused_for_want_of_room_started_nothing() {
     assert!(says_nothing_started(session::NO_ROOM));
 }

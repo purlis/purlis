@@ -6,8 +6,7 @@
 //! outputs go for a start and for a send that would not fit; with none left the next start is
 //! refused, before its code goes; and nothing of the person's work goes with any of it.
 //!
-//! The disk is the engine's, which every other test's runner is on too, so this one runs alone
-//! (`.config/nextest.toml`), and what it fills it with goes however it ends.
+//! The disk is still the engine's, so it is not run until its runner has a small one of its own.
 
 use super::*;
 
@@ -99,6 +98,7 @@ impl Drop for Filled<'_> {
 
 /// Run by the parity job, which names a runner image; elsewhere it runs nothing.
 #[test]
+#[ignore = "it fills the engine's own disk: to be given a small home volume first (#10752)"]
 fn in_a_docker_pool() {
     let Ok(image) = std::env::var(DOCKER_POOL_IMAGE) else {
         assert!(
