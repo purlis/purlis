@@ -246,6 +246,22 @@ pub(crate) fn holds(path: &str, one: &purlis_core::planegit::Finding) -> String 
     }
 }
 
+/// What the Inbox says of a held file an incoming commit changes too: every push waits on it.
+fn stops_said(one: &purlis_core::planegit::HeldFile) -> String {
+    let path = &one.path;
+    match one.found.as_slice() {
+        [found] => format!(
+            "{}, and an incoming commit changes it too. Saves stay on this machine until you \
+             settle it.",
+            holds(path, found)
+        ),
+        _ => format!(
+            "{path} is held back, and an incoming commit changes it too. Saves stay on this \
+             machine until you settle it."
+        ),
+    }
+}
+
 /// What the Inbox says of one held file. `waits` while Continue of an open resolve waits on it,
 /// `stuck` while no save reaches the team, so it does not say that the rest is saved.
 fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) -> String {
@@ -267,6 +283,10 @@ fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) ->
         (HeldFor::Link, _) => {
             format!("{path} is a link, so a save cannot check the text it points at.")
         }
+        (HeldFor::Large(size), _) => format!(
+            "{path} is a new file of {}. Ignore it or include it in Saving.",
+            purlis_core::browserfiles::bytes_said(size)
+        ),
         (HeldFor::Outside, _) => {
             format!("{path} leads outside the project, so a save cannot check it.")
         }
@@ -293,8 +313,9 @@ fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) ->
     }
 }
 
-/// **One Notice for each file the save holds back**, keys first (ADR 0141, #10580): red for a
-/// key, a decision for anything else, there from the first look and never told twice.
+/// **One Notice for each file the save holds back** (ADR 0141, #10580), the ones every push waits
+/// on first, then keys: red for both, a decision for anything else, there from the first look and
+/// never told twice.
 fn held_files(root: &Path) -> Vec<AlertRow> {
     use purlis_core::planegit;
     use purlis_core::secretshape::Certainty;
@@ -312,18 +333,35 @@ fn held_files(root: &Path) -> Vec<AlertRow> {
             .iter()
             .any(|found| found.certainty == Certainty::Definite)
     };
-    let (keys, others): (Vec<_>, Vec<_>) = standing.held.iter().partition(|one| is_key(one));
-    keys.into_iter()
+    let stops = |one: &planegit::HeldFile| standing.waits_on.contains(&one.path);
+    let (stopping, rest): (Vec<_>, Vec<_>) = standing.held.iter().partition(|one| stops(one));
+    let (keys, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|one| is_key(one));
+    stopping
+        .into_iter()
+        .chain(keys)
         .chain(others)
         .map(|one| AlertRow {
-            severity: if is_key(one) { "bad" } else { "warn" }.to_owned(),
+            severity: if stops(one) || is_key(one) {
+                "bad"
+            } else {
+                "warn"
+            }
+            .to_owned(),
             subject: HELD_FILE.to_owned(),
-            detail: held_said(one, waits_on.contains(&one.path), stuck),
+            detail: if stops(one) {
+                stops_said(one)
+            } else {
+                held_said(one, waits_on.contains(&one.path), stuck)
+            },
             workspaces: Vec::new(),
             since: since.get(&one.path).copied(),
             way: AlertWay::HeldFile {
                 path: one.path.clone(),
-                title: format!("{} held back", file_name(&one.path)),
+                title: if stops(one) {
+                    "Saves not reaching the team".to_owned()
+                } else {
+                    format!("{} held back", file_name(&one.path))
+                },
             },
         })
         .collect()
@@ -410,6 +448,10 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
         way: AlertWay::Saving,
     };
     let why = standing.blocked.as_deref()?;
+    // A held file every push waits on says so in its own row.
+    if !standing.waits_on.is_empty() {
+        return None;
+    }
     // An open resolve is said at once: until it is done, nothing saved here reaches the team.
     if standing.stopped_by == Some(planegit::RESOLVING) {
         return planegit::resolve::resolving(root)

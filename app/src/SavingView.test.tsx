@@ -7,6 +7,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   chatMaySettle,
+  furthestBack,
   savable,
   SaveIndicator,
   SavingView,
@@ -1001,6 +1002,81 @@ describe("the title bar while saves wait on a resolve (#10581)", () => {
         words: "Blocked: a resolve is open",
         tip: "Every save of this project waits, so none reaches the team. Open Saving to finish the resolve or abort it.",
       },
+    );
+  });
+});
+
+describe("while every push waits on a held file (#10580)", () => {
+  const STUCK: Partial<PlaneSaving> = {
+    stage: "blocked",
+    blocked: "the remote's commits change `notes/theme.md`, which is held back here",
+    behind: 3,
+    waitsOn: ["notes/theme.md"],
+    secrets: [
+      {
+        path: "notes/theme.md",
+        reason: "value",
+        why: "it looks like it holds a secret",
+        was: null,
+        since: null,
+        findings: [
+          {
+            line: 12,
+            kind: "credential assignment",
+            certainty: "guess",
+            shown: "token = ********",
+            mark: "mark-12",
+            random: false,
+          },
+        ],
+      },
+    ],
+  };
+
+  it("says so in the stage, and leaves the ways out to the file's own Notice", async () => {
+    core([standing(STUCK)]);
+    render(<SavingView plane={PLANE} />);
+
+    expect(
+      await screen.findByText(
+        "Blocked: this project's saves are not reaching the team · 3 incoming",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("status", { name: "notes/theme.md" })).toHaveTextContent(
+      "This project's saves are not reaching the team. An incoming commit changes notes/theme.md too",
+    );
+    expect(screen.queryByRole("group", { name: "Ways out" })).toBeNull();
+  });
+
+  it("names the file in the title bar, and says what the incoming commits wait on", () => {
+    render(
+      <SaveIndicator
+        saving={standing(STUCK)}
+        busy={false}
+        onOpen={vi.fn()}
+        onSave={vi.fn()}
+        onUpdate={vi.fn()}
+      />,
+    );
+    const pill = screen.getByTestId("save-indicator-where");
+    expect(pill).toHaveTextContent("Saves not shared: theme.md");
+    expect(tipOf(pill)).toBe(
+      "This project's saves are not reaching the team. They stay on this machine until you settle notes/theme.md. Open Saving to settle it.",
+    );
+    expect(
+      screen.getByRole("button", { name: "3 incoming, waiting on notes/theme.md" }),
+    ).toBeVisible();
+  });
+
+  it("says the file before a key held back elsewhere", () => {
+    const [guess] = STUCK.secrets ?? [];
+    const key = {
+      ...guess,
+      path: "deploy.env",
+      findings: [{ ...guess.findings[0], certainty: "definite", mark: "mark-key" }],
+    };
+    expect(furthestBack(standing({ ...STUCK, secrets: [key, guess] }), []).words).toBe(
+      "Saves not shared: theme.md",
     );
   });
 });

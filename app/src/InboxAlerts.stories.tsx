@@ -3,8 +3,8 @@
 
 /**
  * **What a save held back, in Notices** (ADR 0141, #10580): one entry for each file, red for a
- * key and amber for a guess, one Continue waits on, and what a Not a secret did, with its way
- * back.
+ * key and amber for a guess, one Continue waits on, one every push waits on, a large file, and
+ * what a Not a secret did, with its way back.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
@@ -99,6 +99,36 @@ export const ContinueWaits: Story = {
         "notes/theme.md, line 12, may hold a credential, and Continue waits on it.",
       ),
     ],
+  },
+};
+
+/** Every push waits on a guess, in red under a title of its own; a large file waits for an answer. */
+export const EveryPushWaits: Story = {
+  args: {
+    rows: [
+      {
+        ...held(
+          "notes/theme.md",
+          "bad",
+          "notes/theme.md, line 12, may hold a credential, and an incoming commit changes it too. Saves stay on this machine until you settle it.",
+        ),
+        way: {
+          kind: "held-file",
+          path: "notes/theme.md",
+          title: "Saves not reaching the team",
+        },
+      },
+      held(
+        "exports/dump.bin",
+        "warn",
+        "exports/dump.bin is a new file of 11.0 MB. Ignore it or include it in Saving.",
+      ),
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText("Saves not reaching the team"),
+    ).toBeVisible();
   },
 };
 

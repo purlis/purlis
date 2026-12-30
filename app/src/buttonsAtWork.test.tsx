@@ -121,7 +121,7 @@ describe("a press at work (#10789)", () => {
       conflicts: [],
       conflictKeys: {},
       notice: null,
-      mode: "push",
+      mode: "commit",
       modeFrom: "charter.toml",
       journal: [],
     } satisfies Partial<PlaneSaving>;

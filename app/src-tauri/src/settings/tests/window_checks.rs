@@ -709,6 +709,8 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &[
             "open_blocked_file",
             "mark_not_a_secret",
+            "include_large_file",
+            "ignore_large_file",
             "remove_not_a_secret",
         ],
     ),

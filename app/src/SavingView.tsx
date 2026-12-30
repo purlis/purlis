@@ -46,8 +46,8 @@ import { showSettingsLink } from "./settings/show";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
 import { HeldFiles } from "./HeldFiles";
-import { heldInTheBar, holdsDefinite } from "./heldWords";
-import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
+import { heldInTheBar, holdsDefinite, stuckInTheBar } from "./heldWords";
+import { saveBringsIn, updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
 import { Button, IconButton } from "./ui/button/Button";
@@ -97,10 +97,15 @@ export function SavingView({
   /** Whether the project's own save could do anything here. */
   const planeSavable = (now: PlaneSaving) => readOnly === undefined && savable(now);
 
+  /** The last Update from remote that left the project as it was (qw348): its Notice, until it
+   *  is dismissed or the next save or update is pressed. */
+  const [left, setLeft] = useState<ProjectUpdate | null>(null);
+
   const save = async () => {
     setDoing({ act: "save" });
     setSaid(null);
     setRefused(null);
+    setLeft(null);
     const typed = message.trim();
     try {
       const got = await commands.savePlane(plane, typed === "" ? null : typed);
@@ -118,10 +123,6 @@ export function SavingView({
       tellSaved();
     }
   };
-
-  /** The last Update from remote that left the project as it was (qw348): its Notice, until it
-   *  is dismissed or the next save or update is pressed. */
-  const [left, setLeft] = useState<ProjectUpdate | null>(null);
 
   /** Bring the incoming commits in, after `first` where it is given (the save of *Save, then
    *  update*): what `first` refuses is said, and nothing is then updated. The update's own
@@ -257,6 +258,9 @@ export function SavingView({
     }
   };
 
+  /** Whether the project has unsaved work a save could take before an update. */
+  const savesFirst = (now: PlaneSaving) => now.changed.length > 0 && planeSavable(now);
+
   const anyToSave = (now: PlaneSaving) => planeSavable(now) || (repos ?? []).some(repoSavable);
 
   return (
@@ -282,6 +286,8 @@ export function SavingView({
             secrets={saving.secrets ?? []}
             saving={saving}
             stuck={saving.stage === "blocked"}
+            waitsOn={saving.waitsOn ?? []}
+            behind={saving.behind ?? 0}
             busy={busy}
             off={readOnly}
             onSaid={(lines) => {
@@ -290,12 +296,12 @@ export function SavingView({
               onSaved?.();
             }}
           />
-          {(saving.behind ?? 0) > 0 && (
+          {(saving.behind ?? 0) > 0 && !(savesFirst(saving) && saveBringsIn(saving)) && (
             <UpdateFromRemote
               incoming={saving.behind ?? 0}
               updating={doing?.act === "update"}
               busy={busy}
-              saveFirst={saving.changed.length > 0 && planeSavable(saving)}
+              saveFirst={savesFirst(saving)}
               onUpdate={() => void update()}
               onSaveThenUpdate={() => void saveThenUpdate()}
             />
@@ -305,7 +311,9 @@ export function SavingView({
               left={left}
               busy={busy}
               canSave={planeSavable(saving)}
+              bringsIn={saveBringsIn(saving)}
               onUpdate={() => void update()}
+              onSave={() => void save()}
               onSaveThenUpdate={() => void saveThenUpdate()}
               onTerminal={() => askWayOut(plane, "terminal")}
               onDismiss={() => setLeft(null)}
@@ -318,6 +326,8 @@ export function SavingView({
           )}
           {saving.stage === "blocked" &&
             saving.toResolve == null &&
+            // Held files every push waits on have their own Notices.
+            (saving.waitsOn ?? []).length === 0 &&
             saving.stoppedBy !== "rebase" &&
             saving.stoppedBy !== "merge" &&
             saving.stoppedBy !== "resolve" && (
@@ -869,6 +879,9 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   const Mark = alarm ? CircleAlert : stage === "saved" ? CircleCheck : CircleDot;
   // Words stay the pill's; only the mark takes the stage's colour.
   const tone = alarm ? "failed" : stage === "saved" && !busy ? "success" : "waiting";
+  const waiting = stuckInTheBar(saving.waitsOn)?.waiting;
+  const bringIn =
+    waiting === undefined ? updateSaid(incoming) : `${incoming} incoming, waiting on ${waiting}`;
   return (
     <span
       className="save-indicator"
@@ -911,8 +924,8 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
       {incoming > 0 && onUpdate !== undefined && (
         <StatusItem
           variant="pill"
-          aria-label={updateSaid(incoming)}
-          tooltip={updateSaid(incoming)}
+          aria-label={bringIn}
+          tooltip={bringIn}
           pending={updating}
           unavailable={busy}
           onPress={onUpdate}
@@ -973,8 +986,9 @@ export function furthestBack(
   );
   if (behindness(saving.stage) <= behindness(stage)) {
     // A block is said first: nothing is saved then. Else a key, in red, before any count.
+    const stuck = stuckInTheBar(saving.waitsOn);
     const held = saving.stage === "blocked" ? undefined : heldInTheBar(saving.secrets);
-    const words = held?.key ?? withHeld(saving);
+    const words = stuck?.words ?? held?.key ?? withHeld(saving);
     const red = saving.stage === "pr-open" && requestIsRed(saving);
     return {
       stage,
@@ -982,7 +996,7 @@ export function furthestBack(
       words,
       incoming,
       red,
-      tip: resolveTip(saving) ?? held?.tip,
+      tip: stuck?.tip ?? resolveTip(saving) ?? held?.tip,
     };
   }
   const waiting = counted.filter((repo) => repo.stage === stage);
@@ -1060,7 +1074,7 @@ export function stageText(saving: PlaneSaving): string {
 /** A stage's words and how many files the save holds back, which no stage counts. */
 function withHeld(saving: PlaneSaving): string {
   const held = saving.secrets?.length ?? 0;
-  if (held === 0) return stageWords(saving);
+  if (held === 0 || (saving.waitsOn ?? []).length > 0) return stageWords(saving);
   const words = `${held} held back`;
   // Held files alone: nothing else is changed to count.
   return saving.stage === "changed" && saving.changed.length === 0
@@ -1098,6 +1112,8 @@ function resolveTip(saving: PlaneSaving): string | undefined {
 function stageWords(saving: PlaneSaving): string {
   switch (saving.stage) {
     case "blocked":
+      if ((saving.waitsOn ?? []).length > 0)
+        return "Blocked: this project's saves are not reaching the team";
       if (saving.stoppedBy === "resolve") return "Blocked: a resolve is open";
       if (resolveWaits(saving)) {
         const n = saving.conflicts.length;

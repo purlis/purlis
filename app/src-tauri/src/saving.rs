@@ -180,6 +180,10 @@ pub struct PlaneSaving {
     /// The resolve open in its folder, while `stoppedBy` is `resolve`; `null` otherwise.
     #[specta(optional)]
     pub resolving: Option<SaveResolving>,
+    /// The held files an incoming commit changes, so it and every push wait for them: what
+    /// `blocked` then says. Empty where nothing waits on one, and where something else blocks.
+    #[specta(optional)]
+    pub waits_on: Vec<String>,
 }
 
 /// The person's choice for one settings key both machines changed (#5852).
@@ -402,8 +406,9 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
         secrets: if standing.held.is_empty() {
             None
         } else {
-            crate::blockedsave::shown(&standing.held, &planegit::held_since(root))
+            crate::blockedsave::shown(root, &standing.held, &planegit::held_since(root))
         },
+        waits_on: standing.waits_on,
         blocked: standing.blocked,
         stage: standing.stage.word().to_owned(),
         changed: standing.changed,

@@ -329,6 +329,57 @@ fn each_held_file_has_one_row_keys_first_and_red_and_the_block_stays_apart() {
 }
 
 #[test]
+fn a_held_file_an_incoming_commit_changes_is_the_one_row_and_red() {
+    let far = tempfile::tempdir().unwrap();
+    let dir = blocked_plane("an earlier save's", now() - 2.0 * BLOCKED_FOR);
+    let root = dir.path();
+    let memory = root.join("personas/steward/memory");
+    std::fs::create_dir_all(&memory).unwrap();
+    let note = memory.join("a.md");
+    std::fs::write(&note, "calm\n").unwrap();
+    git_in(root, &["branch", "-M", "main"]);
+    git_in(root, &["add", "personas"]);
+    let commit = ["-c", "commit.gpgsign=false", "commit", "-q", "-am"];
+    git_in(root, &[&commit[..], &["two"]].concat());
+    git_in(far.path(), &["init", "-q", "--bare", "-b", "main"]);
+    let origin = far.path().to_str().unwrap();
+    git_in(root, &["remote", "add", "origin", origin]);
+    // A teammate's commit to the same file, which this project has fetched and not taken.
+    std::fs::write(&note, "theirs\n").unwrap();
+    git_in(root, &[&commit[..], &["three"]].concat());
+    git_in(root, &["push", "-q", "origin", "main"]);
+    git_in(root, &["fetch", "-q", "origin"]);
+    git_in(root, &["reset", "-q", "--hard", "HEAD~1"]);
+    std::fs::write(&note, "password: hunter2is\n").unwrap();
+    // The project's remote is a forge's: only then does a save push there.
+    let forge = "https://github.com/acme/plane.git";
+    git_in(root, &["remote", "set-url", "origin", forge]);
+    let standing = purlis_core::planegit::standing(root);
+    assert_eq!(
+        standing.waits_on,
+        ["personas/steward/memory/a.md"],
+        "the premise: every push waits on it"
+    );
+
+    assert!(
+        save_blocked(root, now()).is_none(),
+        "one entry, the file's own"
+    );
+    let rows = held_files(root);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].severity, "bad");
+    let way = AlertWay::HeldFile {
+        path: "personas/steward/memory/a.md".to_owned(),
+        title: "Saves not reaching the team".to_owned(),
+    };
+    assert!(rows[0].way == way);
+    assert!(rows[0].detail.ends_with(
+        "may hold a credential, and an incoming commit changes it too. Saves stay on this \
+         machine until you settle it."
+    ));
+}
+
+#[test]
 fn a_held_file_says_why_and_whether_continue_waits_on_it() {
     use purlis_core::planegit::{Finding, HeldFile, HeldFor};
     let finding = |line| Finding {
@@ -375,6 +426,10 @@ fn a_held_file_says_why_and_whether_continue_waits_on_it() {
     assert_eq!(
         held_said(&file(HeldFor::Link, Vec::new()), false, false),
         "notes/a.md is a link, so a save cannot check the text it points at."
+    );
+    assert_eq!(
+        held_said(&file(HeldFor::Large(11 << 20), Vec::new()), false, false),
+        "notes/a.md is a new file of 11.0 MB. Ignore it or include it in Saving."
     );
     assert_eq!(
         held_said(&file(HeldFor::Allowlist, Vec::new()), false, false),

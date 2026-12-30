@@ -43,6 +43,9 @@ pub struct SecretAt {
     pub since: Option<u32>,
     /// Every value in it that looks like a secret; empty for any reason but `value`.
     pub findings: Vec<SecretFound>,
+    /// Its size and whether it can be included, for reason `large`; `null` for any other.
+    #[specta(optional)]
+    pub large: Option<LargeFile>,
 }
 
 /// One value in a held file that looks like a secret. Never the value.
@@ -64,7 +67,7 @@ pub struct SecretFound {
     pub random: bool,
 }
 
-/// What *Not a secret* or *Remove the entry* came to.
+/// What *Not a secret*, *Remove the entry*, *Include* or *Ignore* came to.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretSettled {
@@ -73,14 +76,28 @@ pub struct SecretSettled {
     /// holds none now, and nothing was marked. `removed`: the entry is gone. `unpushed`: it was
     /// marked or removed and is committed here, and the push did not land. `unsaved`: it was
     /// marked or removed, and the save then failed. `refused`: nothing was marked or removed.
-    /// For those three `lines` say why.
+    /// For those three `lines` say why. *Include* has `saved`, `unpushed`, and `refused` or
+    /// `unsaved` where nothing was included: `unsaved` once the file is no longer held back.
+    /// *Ignore* has those two, `ignored` where the line in `.gitignore` is saved, and
+    /// `ignored-unsaved` where it waits for the next save.
     pub outcome: String,
     /// What the save said, in order. Never a value.
     pub lines: Vec<String>,
 }
 
+/// A new file held back for its size, and what the window says of it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LargeFile {
+    /// Its size, as a person reads one.
+    pub size: String,
+    /// Why *Include* is off: the project's forge would refuse the push; `null` where it is on.
+    pub include_off: Option<String>,
+}
+
 /// The files the standing says are held back, for the window: `None` when there is none.
 pub fn shown(
+    root: &Path,
     held: &[planegit::HeldFile],
     since: &std::collections::HashMap<String, f64>,
 ) -> Option<Vec<SecretAt>> {
@@ -92,6 +109,13 @@ pub fn shown(
                 why: one.reason.said(),
                 was: one.was.clone(),
                 since: since.get(&one.path).map(|at| seconds(*at)),
+                large: match one.reason {
+                    planegit::HeldFor::Large(size) => Some(LargeFile {
+                        size: purlis_core::browserfiles::bytes_said(size),
+                        include_off: planegit::heldacts::include_refused(root, size),
+                    }),
+                    _ => None,
+                },
                 findings: one
                     .found
                     .iter()
@@ -183,6 +207,59 @@ fn take_back(root: &Path, id: &str) -> SecretSettled {
     }
 }
 
+/// [`include_large_file`], without a runtime.
+fn include(root: &Path, path: &str) -> SecretSettled {
+    let mut lines = Vec::new();
+    // The person's own press, so its push confirms the remote, as Save's does.
+    let code = crate::forgeaccounts::window_git(|| {
+        gitcredential::confirmed_if(true, || {
+            planegit::heldacts::include(root, path, &mut |line| lines.push(line.to_string()))
+        })
+    });
+    planegit::touch(root);
+    let after = planegit::standing(root);
+    let outcome = match code {
+        0 if stopped_short(&after) => "unpushed",
+        0 => "saved",
+        _ => not_done(&after, path),
+    };
+    SecretSettled {
+        outcome: outcome.to_owned(),
+        lines,
+    }
+}
+
+/// [`ignore_large_file`], without a runtime.
+fn ignore(root: &Path, path: &str) -> SecretSettled {
+    use planegit::heldacts::IgnoreAnswer;
+    let mut lines = Vec::new();
+    let answer = crate::forgeaccounts::window_git(|| {
+        gitcredential::confirmed_if(true, || {
+            planegit::heldacts::ignore(root, path, &mut |line| lines.push(line.to_string()))
+        })
+    });
+    planegit::touch(root);
+    let outcome = match answer {
+        IgnoreAnswer::Saved => "ignored",
+        IgnoreAnswer::Unsaved => "ignored-unsaved",
+        IgnoreAnswer::Refused => not_done(&planegit::standing(root), path),
+    };
+    SecretSettled {
+        outcome: outcome.to_owned(),
+        lines,
+    }
+}
+
+/// How an act on the file at `path` that did nothing ended: `refused` while the file has a Notice
+/// to say why on, and `unsaved` where it is held back no more.
+fn not_done(after: &planegit::Standing, path: &str) -> &'static str {
+    if after.held.iter().any(|one| one.path == path) {
+        "refused"
+    } else {
+        "unsaved"
+    }
+}
+
 /// What starts your editor on the file `path` names among `held`, at its finding's line.
 fn launch_of(
     root: &Path,
@@ -250,6 +327,46 @@ pub async fn mark_not_a_secret(
     let root = held.root().to_path_buf();
     let done = crate::answer("mark_not_a_secret", "saving the file", move || {
         Ok(self::mark(&root, &path, &mark))
+    })
+    .await?;
+    held.tree_moved();
+    Ok(done)
+}
+
+/// **Include**: saves the new file at `path`, held back for its size, as the person's own act:
+/// at once, alone and unchecked.
+// The window's alone (`WINDOW_ONLY`). On a blocking thread: it commits and pushes.
+#[tauri::command]
+#[specta::specta]
+pub async fn include_large_file(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    path: String,
+) -> Result<SecretSettled, String> {
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
+    let done = crate::answer("include_large_file", "saving the file", move || {
+        Ok(include(&root, &path))
+    })
+    .await?;
+    held.tree_moved();
+    Ok(done)
+}
+
+/// **Ignore**: leaves the new file at `path`, held back for its size, out of every save, by a
+/// line in the project's `.gitignore`. The file stays on disk.
+// The window's alone (`WINDOW_ONLY`). On a blocking thread: it commits and pushes.
+#[tauri::command]
+#[specta::specta]
+pub async fn ignore_large_file(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    path: String,
+) -> Result<SecretSettled, String> {
+    let held = planes.held(&plane)?;
+    let root = held.root().to_path_buf();
+    let done = crate::answer("ignore_large_file", "ignoring the file", move || {
+        Ok(ignore(&root, &path))
     })
     .await?;
     held.tree_moved();
@@ -325,6 +442,8 @@ mod tests {
             "use purlis_core::planegit::heldacts;",
             "use purlis_core::planegit::{Standing, heldacts};",
             "super::heldacts::remove_entry(root, path, fingerprint, say)",
+            "planegit::heldacts::include(root, path, say)",
+            "planegit::heldacts::ignore(root, path, say)",
         ] {
             assert!(names_an_act(way), "{way}");
         }
@@ -343,7 +462,7 @@ mod tests {
     /// by; this file alone does. What it wraps them in is its own, so nothing in the app can call
     /// that either.
     #[test]
-    fn no_chat_has_a_way_to_not_a_secret() {
+    fn no_chat_has_a_way_to_an_answer_on_a_held_file() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .canonicalize()
@@ -365,6 +484,8 @@ mod tests {
         assert_eq!(naming, ["app/src-tauri/src/blockedsave.rs"]);
         for command in [
             "mark_not_a_secret",
+            "include_large_file",
+            "ignore_large_file",
             "remove_not_a_secret",
             "dismiss_not_a_secret",
         ] {
@@ -398,7 +519,8 @@ mod tests {
     #[test]
     fn the_window_gets_each_finding_and_nothing_when_there_is_none() {
         let since = std::collections::HashMap::from([("notes/a.md".to_owned(), 1_800_000_000.5)]);
-        assert_eq!(shown(&[], &since), None);
+        let root = Path::new("/nowhere");
+        assert_eq!(shown(root, &[], &since), None);
         let of = |path: &str, line: Option<u32>| SecretAt {
             path: path.into(),
             reason: "value".into(),
@@ -413,14 +535,120 @@ mod tests {
                 mark: "a-mark".into(),
                 random: false,
             }],
+            large: None,
         };
         assert_eq!(
             shown(
+                root,
                 &[finding("notes/a.md", Some(5)), finding("b.json", None)],
                 &since
             ),
             Some(vec![of("notes/a.md", Some(5)), of("b.json", None)])
         );
+    }
+
+    fn git(root: &Path, args: &[&str]) {
+        let mut command = std::process::Command::new("git");
+        command
+            .arg("-C")
+            .arg(root)
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid");
+        let ran = purlis_core::forklock::output(&mut command).expect("git runs");
+        assert!(ran.status.success(), "{args:?}");
+    }
+
+    /// A project of one commit whose saves stop at the commit, with a new file over 10 MB in it.
+    fn with_a_large_file() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = dir.path();
+        // A save commits as the clone's own identity.
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.name", "t"]);
+        git(root, &["config", "user.email", "t@example.invalid"]);
+        std::fs::write(root.join("purlis.toml"), "[plane]\nmode = \"commit\"\n").expect("written");
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "one"]);
+        let large = std::fs::File::create(root.join("dump.bin")).expect("made");
+        large.set_len(11 << 20).expect("sized");
+        let held = planegit::standing(root).held;
+        assert_eq!(held.len(), 1, "the premise: it is held back");
+        assert_eq!(held[0].reason, planegit::HeldFor::Large(11 << 20));
+        dir
+    }
+
+    #[test]
+    fn a_large_file_is_shown_with_its_size_and_whether_it_can_be_included() {
+        let dir = with_a_large_file();
+        let of = |size: u64| {
+            let held = [planegit::HeldFile {
+                path: "dump.bin".to_owned(),
+                reason: planegit::HeldFor::Large(size),
+                found: Vec::new(),
+                was: None,
+            }];
+            let all = shown(dir.path(), &held, &std::collections::HashMap::new());
+            all.expect("one is held")[0].large.clone().expect("a size")
+        };
+        assert_eq!(of(11 << 20).size, "11.0 MB");
+        assert_eq!(of(212 << 20).include_off, None, "no forge to refuse it");
+        git(
+            dir.path(),
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/plane.git",
+            ],
+        );
+        assert_eq!(of(11 << 20).include_off, None);
+        let off = of(212 << 20).include_off.expect("GitHub refuses it");
+        assert!(off.contains("GitHub takes no file over 100 MB"), "{off}");
+    }
+
+    #[test]
+    fn include_saves_the_file_and_a_second_press_says_why_it_did_nothing() {
+        let dir = with_a_large_file();
+        let done = include(dir.path(), "dump.bin");
+        assert_eq!(done.outcome, "saved", "{:?}", done.lines);
+        git(dir.path(), &["cat-file", "-e", "HEAD:dump.bin"]);
+
+        let again = include(dir.path(), "dump.bin");
+        assert_eq!(again.outcome, "unsaved");
+        assert!(!again.lines.is_empty(), "it says why");
+    }
+
+    #[test]
+    fn ignore_says_whether_its_line_is_saved_or_waits() {
+        let dir = with_a_large_file();
+        let done = ignore(dir.path(), "dump.bin");
+        assert_eq!(done.outcome, "ignored", "{:?}", done.lines);
+        assert!(planegit::standing(dir.path()).held.is_empty());
+        assert!(dir.path().join("dump.bin").exists(), "it stays on disk");
+
+        let other = with_a_large_file();
+        std::fs::write(other.path().join(".gitignore"), "*.log\n").expect("written");
+        let done = ignore(other.path(), "dump.bin");
+        assert_eq!(done.outcome, "ignored-unsaved", "{:?}", done.lines);
+        assert!(planegit::standing(other.path()).held.is_empty());
+    }
+
+    #[test]
+    fn an_answer_refused_while_the_file_is_still_held_is_said_on_it() {
+        let dir = with_a_large_file();
+        let root = dir.path();
+        // Something else is staged, so the file cannot be committed alone.
+        std::fs::write(root.join("staged.md"), "x\n").expect("written");
+        git(root, &["add", "staged.md"]);
+        let done = include(root, "dump.bin");
+        assert_eq!(done.outcome, "refused", "{:?}", done.lines);
+        assert!(!done.lines.is_empty(), "it says why");
     }
 
     #[test]

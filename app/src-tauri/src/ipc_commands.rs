@@ -652,6 +652,8 @@ macro_rules! app_commands {
                 saving::save_plane,
                 blockedsave::open_blocked_file,
                 blockedsave::mark_not_a_secret,
+                blockedsave::include_large_file,
+                blockedsave::ignore_large_file,
                 blockedsave::remove_not_a_secret,
                 saving::update_project,
                 saving::merge_save_request,

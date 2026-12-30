@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ArrowDownToLine } from "lucide-react";
-import type { ProjectUpdate } from "./bindings";
+import type { PlaneSaving, ProjectUpdate } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { SettingActions } from "./settings/components";
 import { Button } from "./ui/button/Button";
@@ -11,6 +11,11 @@ import { Button } from "./ui/button/Button";
 export function incomingSaid(n: number): string {
   return `${n} incoming ${n === 1 ? "commit" : "commits"}`;
 }
+
+/** Whether Save commits, brings the incoming commits in and pushes, in one run (#10578): where it
+ *  pushes to the project's own branch. A commit stops here, and a request carries its own. */
+export const saveBringsIn = (saving: Pick<PlaneSaving, "mode" | "pushes">): boolean =>
+  saving.pushes && (saving.mode === null || saving.mode === "push");
 
 /** What the Update button is named and says on hover, here and in the title bar. */
 export function updateSaid(incoming: number): string {
@@ -28,7 +33,8 @@ export function updateSaid(incoming: number): string {
  *
  * **A project with unsaved work is never touched**, and nothing is stashed: where a save can
  * run, the button is *Save, then update*, and says so before it is pressed; where it cannot,
- * Update answers "save first" as a Notice.
+ * Update answers "save first" as a Notice. Where Save itself brings the commits in
+ * ({@link saveBringsIn}), a project with unsaved work has Save alone.
  */
 export function UpdateFromRemote({
   incoming,
@@ -83,7 +89,8 @@ const TRY_AGAIN: ReadonlySet<string> = new Set([
  * **An update that left the project as it was, as a Notice with the reason** (qw348).
  *
  * The sentence is the core's, and says whether the project is exactly as it was. Its way out is
- * the one that settles the reason: *Save, then update* for unsaved work, *Update again* where
+ * the one that settles the reason: *Save, then update* for unsaved work, or *Save* where that
+ * brings the commits in itself, *Update again* where
  * nothing in the project is wrong, and otherwise *Open terminal here*, since what is left is
  * git's to settle and a sandboxed chat in the project's root is refused it.
  */
@@ -91,7 +98,9 @@ export function UpdateLeftNotice({
   left,
   busy,
   canSave,
+  bringsIn,
   onUpdate,
+  onSave,
   onSaveThenUpdate,
   onTerminal,
   onDismiss,
@@ -100,7 +109,10 @@ export function UpdateLeftNotice({
   busy: boolean;
   /** Whether a save of the project could run now. */
   canSave: boolean;
+  /** Whether that save brings the incoming commits in itself. */
+  bringsIn: boolean;
   onUpdate: () => void;
+  onSave: () => void;
   onSaveThenUpdate: () => void;
   onTerminal: () => void;
   onDismiss: () => void;
@@ -116,7 +128,9 @@ export function UpdateLeftNotice({
   const cause = `saving-update-left:${reason}`;
   const tone = left.whole && (reason === "unsaved" || reason === "busy") ? "news" : "trouble";
   if (reason === "unsaved" && canSave) {
-    const fix: NoticeAction = { label: "Save, then update", onPress: onSaveThenUpdate, busy };
+    const fix: NoticeAction = bringsIn
+      ? { label: "Save", onPress: onSave, busy }
+      : { label: "Save, then update", onPress: onSaveThenUpdate, busy };
     return (
       <Notice cause={cause} tone={tone} fixes={[fix]} onDismiss={onDismiss}>
         {left.said}

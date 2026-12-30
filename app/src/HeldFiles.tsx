@@ -8,6 +8,7 @@ import {
   type PlaneSaving,
   type SecretAt,
   type SecretFound,
+  type SecretSettled,
 } from "./bindings";
 import {
   asksTwice,
@@ -16,7 +17,8 @@ import {
   heldAgo,
   heldSaid,
   holdsKey,
-  keysFirst,
+  stuckSaid,
+  urgentFirst,
 } from "./heldWords";
 import { Notice, type NoticeAction } from "./Notice";
 import { clockNow } from "./rowClock";
@@ -27,28 +29,33 @@ import { AlertDialog } from "./ui/dialog/Dialog";
 import { Disclosure } from "./ui/disclosure/Disclosure";
 import { CHOOSE_EDITOR, NO_EDITOR, yourEditor } from "./yourEditor";
 
-/** How many held files the view draws whole; from the next one on, all but keys fold. */
+/** How many held files the view draws whole; from the next one on, all but the red ones fold. */
 const DRAWN_WHOLE = 5;
 
 const NOT_A_SECRET = "Not a secret";
 
 /**
  * **The files a save holds back, and the person's answers** (ADR 0141, #10580): one Notice each,
- * keys first and red, whatever stage the save is at.
+ * whatever stage the save is at. Red ones first: a file every push waits on, then a key.
  *
  * - **Not a secret** lets one value through in that one file and saves it. It is sent by the mark
  *   of the value drawn here, so one that changed since is not marked, and the Notice says so. A
  *   key, a value that looks random and one purlis cannot point to ask once more first.
+ * - **Include** saves a new file too large to check, alone and as it is. **Ignore** names it in the
+ *   project's `.gitignore`. Neither asks twice: each says what it does before the press.
  * - **Open the file** starts the person's editor at the line. The core opens only a file its own
  *   reading names.
  *
- * Never a value: the core sends none. From six files on, all but keys fold into groups.
+ * Never a value: the core sends none. From six files on, all but the red ones
+ * fold into groups.
  */
 export function HeldFiles({
   plane,
   secrets,
   saving,
   stuck,
+  waitsOn,
+  behind,
   busy,
   off,
   onSaid,
@@ -59,6 +66,10 @@ export function HeldFiles({
   saving: Pick<PlaneSaving, "mode" | "branch" | "request">;
   /** While no save reaches the team: the Notices do not say that the rest is saved. */
   stuck: boolean;
+  /** The held files an incoming commit changes too, so every push waits on them. */
+  waitsOn: readonly string[];
+  /** How many commits have not come in. */
+  behind: number;
   /** While a save runs: an answer waits for it. */
   busy: boolean;
   /** Why the project's files are not written, when it is read-only. */
@@ -155,6 +166,50 @@ export function HeldFiles({
       tellSaved();
     }
   };
+  /** Sends *Include* or *Ignore* on a file held back for its size, and says what it came to. */
+  const settle = async (
+    path: string,
+    act: "include" | "ignore",
+    done: (came: SecretSettled) => string[] | undefined,
+  ) => {
+    setSending(`${act}:${path}`);
+    say(path, undefined);
+    try {
+      const got = await whileSaving(plane, () =>
+        act === "include"
+          ? commands.includeLargeFile(plane, path)
+          : commands.ignoreLargeFile(plane, path),
+      );
+      if (got.status === "error") {
+        say(path, got.error);
+        return;
+      }
+      // A refusal is said on the file's own Notice while it has one, and in the view otherwise.
+      const words = done(got.data) ?? got.data.lines;
+      if (got.data.outcome === "refused") say(path, words.join(" "));
+      else onSaid(words);
+    } catch (err: unknown) {
+      say(path, String(err));
+    } finally {
+      setSending(undefined);
+      tellSaved();
+    }
+  };
+  const include = (path: string) =>
+    settle(path, "include", ({ outcome, lines }) => {
+      if (outcome === "saved") return [`Saved ${path}, unchecked.`];
+      if (outcome === "unpushed")
+        return [`${path} is committed here, unchecked, and it is not pushed yet.`, ...lines];
+      return undefined;
+    });
+  const ignore = (path: string) =>
+    settle(path, "ignore", ({ outcome }) => {
+      if (outcome === "ignored") return [`Added ${path} to .gitignore, and saved that.`];
+      if (outcome === "ignored-unsaved")
+        return [`Added ${path} to .gitignore. The next save takes that change.`];
+      return undefined;
+    });
+
   const answer = (path: string, found: SecretFound) => {
     if (asksTwice(found)) setAsking({ path, found });
     else void mark(path, found);
@@ -163,8 +218,10 @@ export function HeldFiles({
     asksTwice(found) ? `${NOT_A_SECRET}…` : NOT_A_SECRET;
 
   /** The press at work says so; every other one waits for it, as for a save. */
-  const atWork = (found: SecretFound) => sending === found.mark;
-  const waits = (found: SecretFound) => !atWork(found) && (busy || sending !== undefined);
+  const working = (act: string) => ({
+    pending: sending === act,
+    unavailable: sending !== act && (busy || sending !== undefined),
+  });
 
   const drawn = (one: SecretAt) => {
     const [only, ...others] = one.findings;
@@ -177,17 +234,32 @@ export function HeldFiles({
       fixes.push({
         label: answerLabel(only),
         onPress: () => answer(one.path, only),
-        pending: atWork(only),
-        unavailable: waits(only),
+        ...working(only.mark),
         off,
       });
+    if (one.large != null)
+      fixes.push(
+        {
+          label: "Ignore",
+          onPress: () => void ignore(one.path),
+          ...working(`ignore:${one.path}`),
+          off,
+        },
+        {
+          label: "Include",
+          onPress: () => void include(one.path),
+          ...working(`include:${one.path}`),
+          off: off ?? one.large.includeOff ?? undefined,
+        },
+      );
+    const stops = waitsOn.includes(one.path);
     const ago = heldAgo(one, clockNow());
     const words = note[one.path];
     return (
       <Notice
         key={one.path}
         cause={`held-file:${one.path}`}
-        tone={holdsKey(one) ? "trouble" : "attention"}
+        tone={stops || holdsKey(one) ? "trouble" : "attention"}
         label={one.path}
         fixes={fixes}
         // With no editor chosen, Open the file's answer goes where one is chosen (SE-22).
@@ -212,8 +284,8 @@ export function HeldFiles({
                     size="sm"
                     aria-label={`${answerLabel(found)}: ${found.line === null ? "no line" : `line ${found.line}`}`}
                     onPress={() => answer(one.path, found)}
-                    pending={atWork(found)}
-                    unavailable={waits(found)}
+                    pending={working(found.mark).pending}
+                    unavailable={working(found.mark).unavailable}
                     isDisabled={off !== undefined}
                     tooltip={off}
                   >
@@ -227,6 +299,7 @@ export function HeldFiles({
       >
         {[
           words,
+          stops ? stuckSaid(one.path, behind) : undefined,
           heldSaid(one, stuck, gone.length),
           one.was === null ? undefined : `Until then it stays saved as ${one.was}.`,
           ago === undefined ? undefined : `${ago[0].toUpperCase()}${ago.slice(1)}.`,
@@ -237,9 +310,9 @@ export function HeldFiles({
     );
   };
 
-  const all = keysFirst(secrets);
-  const folds = all.length > DRAWN_WHOLE;
-  const rest = folds ? all.filter((one) => !holdsKey(one)) : [];
+  const { urgent, rest } = urgentFirst(secrets, waitsOn);
+  const folds = secrets.length > DRAWN_WHOLE;
+  const folded = folds ? rest : [];
   const group = (title: string, files: SecretAt[]): ReactNode =>
     files.length > 0 && (
       <Disclosure label={`${title} · ${files.length === 1 ? "1 file" : `${files.length} files`}`}>
@@ -264,14 +337,18 @@ export function HeldFiles({
           {`${path} changed, and purlis no longer finds a credential in it. Nothing was marked, and the next save takes the file.`}
         </Notice>
       ))}
-      {(folds ? all.filter(holdsKey) : all).map(drawn)}
+      {(folds ? urgent : [...urgent, ...rest]).map(drawn)}
       {group(
         "May hold a credential",
-        rest.filter((one) => one.reason === "value"),
+        folded.filter((one) => one.reason === "value"),
+      )}
+      {group(
+        "Large",
+        folded.filter((one) => one.reason === "large"),
       )}
       {group(
         "purlis cannot check",
-        rest.filter((one) => one.reason !== "value"),
+        folded.filter((one) => one.reason !== "value" && one.reason !== "large"),
       )}
       {asking !== undefined && confirm !== undefined && (
         <AlertDialog
@@ -305,10 +382,11 @@ function kept<T>(
   return Object.fromEntries(Object.entries(of).filter(([path]) => keep(path)));
 }
 
-/** A folded file: its path, its line and how long it has been held. */
+/** A folded file: its path, its line or size, and how long it has been held. */
 function rowSaid(one: SecretAt): string {
   const line = one.findings[0]?.line;
-  return [one.path, line == null ? undefined : `line ${line}`, heldAgo(one, clockNow())]
+  const where = line == null ? one.large?.size : `line ${line}`;
+  return [one.path, where, heldAgo(one, clockNow())]
     .filter((part) => part !== undefined)
     .join(" · ");
 }

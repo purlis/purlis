@@ -163,6 +163,33 @@ export const KeyHeldBack: Story = {
   },
 };
 
+/** An incoming commit changes the held file: the pill is red and names it, guess or not, and the
+ *  incoming commits say what they wait on (#10580). */
+export const SavesNotShared: Story = {
+  args: {
+    saving: {
+      ...HELD("guess"),
+      stage: "blocked",
+      blocked: "the remote's commits change `notes/theme.md`, which is held back here",
+      behind: 3,
+      waitsOn: ["notes/theme.md"],
+    },
+    onUpdate: fn(),
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByTestId("save-indicator-where")).toHaveTextContent(
+      "Saves not shared: theme.md",
+    );
+    await userEvent.tab();
+    await userEvent.tab();
+    await expect(
+      canvas.getByRole("button", { name: "3 incoming, waiting on notes/theme.md" }),
+    ).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
 /** A save runs, one that Not a secret pressed included (#10580). */
 export const SavingNow: Story = {
   args: { saving: HELD("guess"), busy: true },

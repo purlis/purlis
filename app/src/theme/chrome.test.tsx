@@ -2456,6 +2456,8 @@ const DIALOGS: Opened[] = [
           ]}
           saving={{ mode: "push", branch: "main", request: "pull request" }}
           stuck={false}
+          waitsOn={[]}
+          behind={0}
           busy={false}
           onSaid={nothing}
         />,

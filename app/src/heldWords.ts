@@ -23,11 +23,17 @@ export function holdsDefinite(secrets: readonly SecretAt[] | null | undefined): 
   return (secrets ?? []).some(holdsKey);
 }
 
-/** Keys first, each in the order it came. */
-export const keysFirst = (secrets: readonly SecretAt[]): SecretAt[] => [
-  ...secrets.filter(holdsKey),
-  ...secrets.filter((one) => !holdsKey(one)),
-];
+/** What is drawn red first, each in the order it came: the files every push waits on, then keys. */
+export function urgentFirst(
+  secrets: readonly SecretAt[],
+  waitsOn: readonly string[],
+): { urgent: SecretAt[]; rest: SecretAt[] } {
+  const waits = (one: SecretAt) => waitsOn.includes(one.path);
+  return {
+    urgent: [...secrets.filter(waits), ...secrets.filter((one) => !waits(one) && holdsKey(one))],
+    rest: secrets.filter((one) => !waits(one) && !holdsKey(one)),
+  };
+}
 
 /** Whether *Not a secret* asks once more: a key, a value that looks random, or one purlis cannot
  *  point to (D8.4). */
@@ -53,7 +59,10 @@ export function heldSaid(one: SecretAt, stuck: boolean, settled: number): string
     case "outside":
       return `Held back: ${one.path} leads outside the project, through a linked folder. purlis does not read files outside the project, so it cannot check this one. Move the file into the project, or remove the link.`;
     case "unreadable":
-      return `Held back: ${one.path} held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it. If it belongs here as it is, commit it yourself in a terminal.`;
+      return `Held back: ${one.path} held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MB or less, or remove it. If it belongs here as it is, commit it yourself in a terminal.`;
+    case "large":
+      if (one.large == null) break;
+      return `Held back: ${one.path} is a new file of ${one.large.size}. purlis checks no file over 10 MB for credentials. Include saves it unchecked, for everyone who has the project. Ignore adds it to .gitignore and keeps it on this machine.`;
     default:
       return `Held back: ${one.path}, because ${one.why}.`;
   }
@@ -76,6 +85,11 @@ export function heldSaid(one: SecretAt, stuck: boolean, settled: number): string
     return `Held back: ${one.path}, line ${found.line}, holds a value that looks random, as real keys do${shownAs(found)}.${rest} If it is a key, keep it in a vault and name the vault entry here. If it is not, press Not a secret…, which asks once more.`;
   return `Held back: ${one.path}, line ${found.line}, may hold a credential${shownAs(found)}.${rest} If it is one, keep it in a vault and name the vault entry here. If it is not, press Not a secret: everyone with access to the project will be able to read the value.`;
 }
+
+/** Said before why a file is held back, where an incoming commit changes it too: every push waits
+ *  on it. `behind` is how many commits have not come in, that one included. */
+export const stuckSaid = (path: string, behind: number): string =>
+  `This project's saves are not reaching the team. An incoming commit changes ${path} too, so a save still commits here, but nothing can be pushed until you settle this file. ${behind > 1 ? "That commit and those after it wait." : "That commit waits."}`;
 
 /** One of several values in a file. */
 export const findingSaid = (found: SecretFound): string =>
@@ -115,6 +129,22 @@ export function confirmSaid(
       cost,
       "Do this only for a value that opens nothing, such as an example or a key already revoked.",
     ],
+  };
+}
+
+/** The title bar's words and tooltip while every push waits on held files, and what the incoming
+ *  commits wait on; nothing where none does. */
+export function stuckInTheBar(
+  waitsOn: readonly string[] | undefined,
+): { words: string; tip: string; waiting: string } | undefined {
+  const all = waitsOn ?? [];
+  if (all.length === 0) return undefined;
+  const one = all.length === 1;
+  const waiting = one ? all[0] : `${all.length} files`;
+  return {
+    words: `Saves not shared: ${one ? (waiting.split("/").at(-1) ?? waiting) : waiting}`,
+    tip: `This project's saves are not reaching the team. They stay on this machine until you settle ${waiting}. Open Saving to settle ${one ? "it" : "them"}.`,
+    waiting,
   };
 }
 

@@ -7,9 +7,10 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { SecretAt, SecretFound, SecretSettled } from "./bindings";
 import { HeldFiles } from "./HeldFiles";
-import { confirmSaid, heldInTheBar, holdsKey } from "./heldWords";
+import { confirmSaid, heldInTheBar, holdsKey, stuckInTheBar } from "./heldWords";
 import { useSavingElsewhere } from "./saving";
 import { hearSettingsShown, type SettingsAt } from "./settings/show";
+import { tipOf } from "./ui/tooltip/tooltip.testkit";
 import { forgetYourEditor, setYourEditor } from "./yourEditor";
 
 afterEach(() => {
@@ -45,6 +46,11 @@ const file = (path: string, findings: SecretFound[], over: Partial<SecretAt> = {
   ...over,
 });
 const NOTE = file("notes/theme.md", [GUESS]);
+const DUMP = file("exports/dump.bin", [], {
+  reason: "large",
+  why: "it is new and 11.0 MB, and purlis reads no file over 10 MB",
+  large: { size: "11.0 MB", includeOff: null },
+});
 const PUSH = { mode: "push", branch: "main", request: "pull request" };
 
 type Asked = { cmd: string; args: Record<string, unknown> };
@@ -53,6 +59,8 @@ function core(settled: Partial<SecretSettled> = {}): Asked[] {
   mockIPC((cmd, args) => {
     asked.push({ cmd, args: args as Record<string, unknown> });
     if (cmd === "mark_not_a_secret") return { outcome: "saved", lines: [], ...settled };
+    if (cmd === "include_large_file") return { outcome: "saved", lines: [], ...settled };
+    if (cmd === "ignore_large_file") return { outcome: "ignored", lines: [], ...settled };
     return null;
   });
   return asked;
@@ -65,6 +73,8 @@ function draw(secrets: SecretAt[], over: Partial<Parameters<typeof HeldFiles>[0]
     secrets,
     saving: PUSH,
     stuck: false,
+    waitsOn: [],
+    behind: 0,
     busy: false,
     onSaid: vi.fn(),
     ...over,
@@ -232,7 +242,7 @@ describe("a file the save holds back", () => {
     core();
     draw([file("dump.sql", [], { reason: "unreadable" })]);
     expect(said("dump.sql")).toBe(
-      "Held back: dump.sql held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it. If it belongs here as it is, commit it yourself in a terminal.",
+      "Held back: dump.sql held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MB or less, or remove it. If it belongs here as it is, commit it yourself in a terminal.",
     );
   });
 
@@ -342,7 +352,162 @@ describe("a file the save holds back", () => {
   });
 });
 
+describe("a new file held back for its size", () => {
+  it("says its size, that nothing checks it, and what each answer does", () => {
+    core();
+    draw([DUMP]);
+    expect(said(DUMP.path)).toBe(
+      "Held back: exports/dump.bin is a new file of 11.0 MB. purlis checks no file over 10 MB for credentials. Include saves it unchecked, for everyone who has the project. Ignore adds it to .gitignore and keeps it on this machine.",
+    );
+    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual([
+      "Open the file",
+      "Ignore",
+      "Include",
+    ]);
+    expect(screen.getByRole("status").closest("[data-variant]")).toHaveAttribute(
+      "data-variant",
+      "attention",
+    );
+  });
+
+  it.each([
+    ["Include", "include_large_file", {}, ["Saved exports/dump.bin, unchecked."]],
+    [
+      "Include",
+      "include_large_file",
+      { outcome: "unpushed", lines: ["Not pushed: a resolve is open."] },
+      [
+        "exports/dump.bin is committed here, unchecked, and it is not pushed yet.",
+        "Not pushed: a resolve is open.",
+      ],
+    ],
+    ["Ignore", "ignore_large_file", {}, ["Added exports/dump.bin to .gitignore, and saved that."]],
+    [
+      "Ignore",
+      "ignore_large_file",
+      { outcome: "ignored-unsaved", lines: ["said by the core"] },
+      ["Added exports/dump.bin to .gitignore. The next save takes that change."],
+    ],
+    [
+      "Ignore",
+      "ignore_large_file",
+      { outcome: "unsaved", lines: ["exports/dump.bin is not held back now."] },
+      ["exports/dump.bin is not held back now."],
+    ],
+  ])(
+    "%s sends its own command once, and says what it came to: %#",
+    async (name, cmd, came, says) => {
+      const asked = core(came);
+      const { onSaid } = draw([DUMP]);
+      await userEvent.click(screen.getByRole("button", { name }));
+      await waitFor(() => expect(onSaid).toHaveBeenCalledWith(says));
+      expect(asked).toEqual([{ cmd, args: { plane: PLANE, path: DUMP.path } }]);
+    },
+  );
+
+  it("says why an answer was refused, on the file's own Notice", async () => {
+    core({ outcome: "refused", lines: ["Not saved: a rebase is stopped."] });
+    const { onSaid } = draw([DUMP]);
+    await userEvent.click(screen.getByRole("button", { name: "Include" }));
+    await waitFor(() =>
+      expect(said(DUMP.path)).toMatch(/^Not saved: a rebase is stopped\. Held back:/),
+    );
+    expect(onSaid).not.toHaveBeenCalled();
+  });
+
+  it("has Include off with why, and Ignore on, where the forge would refuse the push", async () => {
+    const why = "This file is 212.0 MB, and GitHub takes no file over 100 MB.";
+    const asked = core();
+    draw([{ ...DUMP, large: { size: "212.0 MB", includeOff: why } }]);
+    const include = screen.getByRole("button", { name: "Include" });
+    expect(include).toHaveAttribute("aria-disabled", "true");
+    expect(tipOf(include)).toBe(why);
+    await userEvent.click(include);
+    expect(asked).toEqual([]);
+    expect(screen.getByRole("button", { name: "Ignore" })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("says which answer is at work, and turns the other off", async () => {
+    mockIPC(() => new Promise(() => undefined));
+    draw([DUMP]);
+    const include = screen.getByRole("button", { name: "Include" });
+    await userEvent.click(include);
+    await waitFor(() => expect(include).toHaveAttribute("data-pending"));
+    const ignore = screen.getByRole("button", { name: "Ignore" });
+    expect(ignore).toHaveAttribute("aria-disabled", "true");
+    expect(ignore).not.toHaveAttribute("data-pending");
+  });
+
+  it("folds into a group of its own, with its size on the row", async () => {
+    core();
+    const many = ["a", "b", "c", "d", "e"].map((name) => file(`notes/${name}.md`, [GUESS]));
+    draw([...many, DUMP]);
+    expect(screen.queryByRole("button", { name: /purlis cannot check/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /Large · 1 file/ }));
+    expect(screen.getByRole("button", { name: /exports\/dump\.bin · 11\.0 MB/ })).toBeVisible();
+  });
+
+  it("still draws a file held back for a reason this window does not know", () => {
+    core();
+    draw([file("a.md", [], { reason: "newer", why: "it waits" })]);
+    expect(said("a.md")).toBe("Held back: a.md, because it waits.");
+  });
+});
+
+describe("a held file an incoming commit changes too", () => {
+  const STUCK = { stuck: true, waitsOn: [NOTE.path], behind: 1 };
+
+  it("is red even for a guess, and says first that saves do not reach the team", () => {
+    core();
+    draw([NOTE], STUCK);
+    expect(said(NOTE.path)).toBe(
+      "This project's saves are not reaching the team. An incoming commit changes notes/theme.md too, so a save still commits here, but nothing can be pushed until you settle this file. That commit waits. Held back: notes/theme.md, line 12, may hold a credential (token = ********). If it is one, keep it in a vault and name the vault entry here. If it is not, press Not a secret: everyone with access to the project will be able to read the value.",
+    );
+    expect(screen.getByRole("status").closest("[data-variant]")).toHaveAttribute(
+      "data-variant",
+      "trouble",
+    );
+  });
+
+  it("says that the commits after it wait too, where more came in", () => {
+    core();
+    draw([NOTE], { ...STUCK, behind: 3 });
+    expect(said(NOTE.path)).toContain("That commit and those after it wait. Held back:");
+  });
+
+  it("leaves the other held files as they are, and comes before them", () => {
+    core();
+    draw([DUMP, NOTE], STUCK);
+    expect(screen.getAllByRole("status").map((one) => one.getAttribute("aria-label"))).toEqual([
+      NOTE.path,
+      DUMP.path,
+    ]);
+    expect(said(DUMP.path)).toMatch(/^Held back: exports\/dump\.bin is a new file/);
+  });
+
+  it("never folds, however many files are held", () => {
+    core();
+    const many = ["a", "b", "c", "d", "e"].map((name) => file(`notes/${name}.md`, [GUESS]));
+    draw([...many, NOTE], STUCK);
+    expect(screen.getByRole("status")).toHaveAccessibleName(NOTE.path);
+  });
+});
+
 describe("the words around it", () => {
+  it("names the file every push waits on in the title bar, or how many", () => {
+    expect(stuckInTheBar([])).toBeUndefined();
+    expect(stuckInTheBar(["notes/theme.md"])).toEqual({
+      words: "Saves not shared: theme.md",
+      tip: "This project's saves are not reaching the team. They stay on this machine until you settle notes/theme.md. Open Saving to settle it.",
+      waiting: "notes/theme.md",
+    });
+    expect(stuckInTheBar(["a.md", "b.md"])).toEqual({
+      words: "Saves not shared: 2 files",
+      tip: "This project's saves are not reaching the team. They stay on this machine until you settle 2 files. Open Saving to settle them.",
+      waiting: "2 files",
+    });
+  });
+
   it("says where the value goes, by how the project saves", () => {
     const cost = (mode: string) => confirmSaid("a.env", KEY, { ...PUSH, mode }).body[1];
     expect(cost("push")).toBe(

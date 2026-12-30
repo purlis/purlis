@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SaveIndicator, SavingView } from "./SavingView";
@@ -104,20 +104,60 @@ describe("Update from remote in the Saving view", () => {
     expect(screen.queryByRole("button", { name: "Save, then update" })).toBeNull();
   });
 
-  it("saves first where the project has unsaved work, and only then updates", async () => {
-    const asked = core(standing({ stage: "changed", changed: ["a.md"] }), [ended()]);
+  it.each(["commit", "pr", "pr-merge"])(
+    "saves first where the project has unsaved work, and only then updates, in mode %s",
+    async (mode) => {
+      const asked = core(standing({ mode, stage: "changed", changed: ["a.md"] }), [ended()]);
+      render(<SavingView plane={PLANE} />);
+
+      expect(await screen.findByRole("button", { name: "Save, then update" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Save, then update" }));
+
+      await waitFor(() => expect(did(asked)).toEqual(["save_plane", "update_project"]));
+    },
+  );
+
+  it.each(["push", null])(
+    "offers Save alone where Save brings the incoming commits in itself, in mode %s",
+    async (mode) => {
+      core(standing({ mode, stage: "changed", changed: ["a.md"] }), []);
+      render(<SavingView plane={PLANE} />);
+
+      expect(await screen.findByRole("button", { name: "Save" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Save, then update" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    },
+  );
+
+  it("keeps Save, then update where a save goes nowhere, whatever the mode says", async () => {
+    core(standing({ pushes: false, stage: "changed", changed: ["a.md"] }), []);
     render(<SavingView plane={PLANE} />);
 
     expect(await screen.findByRole("button", { name: "Save, then update" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Save, then update" }));
+  });
 
-    await waitFor(() => expect(did(asked)).toEqual(["save_plane", "update_project"]));
+  it("answers an update the title bar asked for with Save, where Save brings the rest in", async () => {
+    const asked = core(standing({ stage: "changed", changed: ["a.md"] }), [
+      ended({
+        outcome: "left",
+        reason: "unsaved",
+        said: "Save first, then update: 1 changed file here is not saved.",
+      }),
+    ]);
+    askUpdate(PLANE, vi.fn());
+    render(<SavingView plane={PLANE} />);
+
+    const notice = (await screen.findByText(/Save first, then update/)).closest("[data-cause]");
+    await userEvent.click(within(notice as HTMLElement).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(did(asked)).toEqual(["update_project", "save_plane"]));
+    expect(screen.queryByText(/Save first, then update/)).toBeNull();
   });
 
   it("does not update where the save was refused, and says the refusal", async () => {
     const asked = core(
-      standing({ stage: "changed", changed: ["a.md"] }),
+      standing({ mode: "commit", stage: "changed", changed: ["a.md"] }),
       [ended()],
       "a secret-shaped value in a staged file",
     );

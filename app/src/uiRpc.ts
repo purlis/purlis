@@ -1836,6 +1836,8 @@ export const commands = {
 	savePlane: __WINDOW_ONLY_RESULT,
 	openBlockedFile: __WINDOW_ONLY_RESULT,
 	markNotASecret: __WINDOW_ONLY_RESULT,
+	includeLargeFile: __WINDOW_ONLY_RESULT,
+	ignoreLargeFile: __WINDOW_ONLY_RESULT,
 	removeNotASecret: __WINDOW_ONLY_RESULT,
 	updateProject: __WINDOW_ONLY_RESULT,
 	mergeSaveRequest: __WINDOW_ONLY_RESULT,
@@ -9628,6 +9630,14 @@ export type LandThrough =
 /**  It has merged at a head charter started landing, and is only recorded. */
 "record";
 
+/**  A new file held back for its size, and what the window says of it. */
+export type LargeFile = {
+	/**  Its size, as a person reads one. */
+	size: string,
+	/**  Why *Include* is off: the project's forge would refuse the push; `null` where it is on. */
+	includeOff: string | null,
+};
+
 /**
  *  What a launch had to go on, and what came of it.
  * 
@@ -12836,6 +12846,11 @@ export type PlaneSaving = {
 	stale?: SaveStale | null,
 	/**  The resolve open in its folder, while `stoppedBy` is `resolve`; `null` otherwise. */
 	resolving?: SaveResolving | null,
+	/**
+	 *  The held files an incoming commit changes, so it and every push wait for them: what
+	 *  `blocked` then says. Empty where nothing waits on one, and where something else blocks.
+	 */
+	waitsOn?: string[],
 };
 
 /**
@@ -17361,6 +17376,8 @@ export type SecretAt = {
 	since: number | null,
 	/**  Every value in it that looks like a secret; empty for any reason but `value`. */
 	findings: SecretFound[],
+	/**  Its size and whether it can be included, for reason `large`; `null` for any other. */
+	large?: LargeFile | null,
 };
 
 /**  An entry of a vault named in a Secret ask (#5075): the person's to read, never a chat's. */
@@ -17420,7 +17437,7 @@ export type SecretNeedShown = {
 	vault?: string | null,
 };
 
-/**  What *Not a secret* or *Remove the entry* came to. */
+/**  What *Not a secret*, *Remove the entry*, *Include* or *Ignore* came to. */
 export type SecretSettled = {
 	/**
 	 *  `saved`: the file is saved. `more`: the value is marked, and another still holds the file
@@ -17428,7 +17445,10 @@ export type SecretSettled = {
 	 *  holds none now, and nothing was marked. `removed`: the entry is gone. `unpushed`: it was
 	 *  marked or removed and is committed here, and the push did not land. `unsaved`: it was
 	 *  marked or removed, and the save then failed. `refused`: nothing was marked or removed.
-	 *  For those three `lines` say why.
+	 *  For those three `lines` say why. *Include* has `saved`, `unpushed`, and `refused` or
+	 *  `unsaved` where nothing was included: `unsaved` once the file is no longer held back.
+	 *  *Ignore* has those two, `ignored` where the line in `.gitignore` is saved, and
+	 *  `ignored-unsaved` where it waits for the next save.
 	 */
 	outcome: string,
 	/**  What the save said, in order. Never a value. */

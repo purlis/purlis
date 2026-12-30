@@ -4,7 +4,8 @@
 /**
  * **The files a save holds back, in the Saving view** (ADR 0141, #10580): a guess in amber with
  * its cost before the press, a key in red whose answer asks once more, two values in one file,
- * the files purlis cannot check, one held for days, and twelve files folded into groups.
+ * the files purlis cannot check, a new file too large to check, one every push waits on, one held
+ * for days, and twelve files folded into groups.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
@@ -43,6 +44,11 @@ const file = (path: string, findings: SecretFound[], over: Partial<SecretAt> = {
 });
 const THEME = file("notes/theme.md", [GUESS]);
 const DEPLOY = file("config/deploy.env", [KEY]);
+const DUMP = file("exports/dump.bin", [], {
+  reason: "large",
+  why: "it is new and 11.0 MB, and purlis reads no file over 10 MB",
+  large: { size: "11.0 MB", includeOff: null },
+});
 const LINK = file("memory/team.md", [], { reason: "link", why: "it is a link" });
 
 const meta = {
@@ -52,6 +58,8 @@ const meta = {
     secrets: [THEME],
     saving: { mode: "push", branch: "main", request: "pull request" },
     stuck: false,
+    waitsOn: [],
+    behind: 0,
     busy: false,
     onSaid: fn(),
   },
@@ -152,6 +160,55 @@ export const CannotCheck: Story = {
     await expect(
       within(canvasElement).queryByRole("button", { name: /Not a secret/ }),
     ).not.toBeInTheDocument();
+  },
+};
+
+/** A new file too large to check: Tab reaches Open the file, Ignore, then Include. */
+export const ALargeFile: Story = {
+  args: { secrets: [DUMP] },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    for (const name of ["Open the file", "Ignore", "Include"]) {
+      await userEvent.tab();
+      await expect(canvas.getByRole("button", { name })).toHaveFocus();
+      await expectFocusInSight();
+    }
+  },
+};
+
+/** Larger than the project's forge takes: Include is off, and Ignore is not. */
+export const OverTheForgesLimit: Story = {
+  args: {
+    secrets: [
+      {
+        ...DUMP,
+        large: {
+          size: "212.0 MB",
+          includeOff:
+            "This file is 212.0 MB, and GitHub takes no file over 100 MB. Ignore it, or keep it outside the project.",
+        },
+      },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("button", { name: "Include" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await expect(canvas.getByRole("button", { name: "Ignore" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  },
+};
+
+/** An incoming commit changes a held guess too: red, and first, above a file nothing waits on. */
+export const EveryPushWaits: Story = {
+  args: { secrets: [DUMP, THEME], stuck: true, waitsOn: [THEME.path], behind: 3 },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole("status");
+    await expect(first).toHaveAccessibleName(THEME.path);
+    await expect(first).toHaveTextContent("That commit and those after it wait.");
   },
 };
 
