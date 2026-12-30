@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798607867198,
+  "lastUpdate": 1798610028792,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -63980,6 +63980,126 @@ window.BENCHMARK_DATA = {
             "value": 128,
             "unit": "ms",
             "extra": "median of 10 switches: 137, 129, 130, 124, 127, 127, 134, 127, 125, 132 ms; worst 137 ms; commit c135894ea4f6606386c496f9346013aeb226919d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ba1a783c0cd38df546306f9247d03766c71bf7ba",
+          "message": "A home starts a chat: its number, its profile's key and its first message (part of #10618) (#11002)\n\n* WIP: the home is told which link holds the project and tells it (#10773)\n\n* The home stops answering from what a window that went told it (#10773)\n\n* WIP: one gate decides whether a project may open, and a list of the projects a home holds (#10618)\n\nThe trust gate moves from the desktop to the core and the desktop calls it. The kept list is a\nstub here, with its tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a session host may be the home of a project, stubbed, with its tests (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: purlis serve is given its homes, with the test of the real binary and the docs (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take out #10618's first part: it comes in a pull request of its own\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home takes facts only from the window they are from, while its link lasts (#10773)\n\nA late message from a link that has gone is refused, and so is a change from a window that did not\ntell the facts in use: it tells every chat again. A hold whose link ended before it was carried out\nholds nothing. A chat's early report answers for it where its mode says enough by itself. Formatted.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: #10618's first part\n\nUnfinished: stubs with their tests, and the real code beside them in wip-10618/, which comes out before the pull request.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: a session host opens the projects it is the home of (#10618)\n\nThe real code in place of the stubs. The host's tests pass; the core's are still running.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project left while it is being opened at its home is not held (#10618)\n\nA test of taking the two one at a time, and a recorded example of the protocol that keeps to its own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The tests of a project's approval say what clippy asks (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests for what the review of #10842 found, seen failing before their fixes (#10618)\n\nThey fail here on purpose: leaving a project by a folder in it, by a path\nthat is a link now and with a list that cannot be read, one home across host\nversions, the saver of a project left, and a list longer than it is read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The approval a window writes stays covered under the name it is called by now (#10618)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Say what a home really changes: no end past ten minutes was ever a server's (#10618)\n\nAlso one home across host versions, and what the list and its approvals hold.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Leaving a project ends the home's hold whatever its list says, and one host is the home (#10618)\n\n- Leaving clears every hold the home has at the project's root or at the path\n  as said, also where the list cannot be read, and drops its saver.\n- One session host at a time is the home on a machine, across versions, by a\n  file lock. A home's hold alone keeps no superseded host running.\n- A home opens a project only at the folder it was approved at.\n- The list is never written longer than it is read.\n- The guards against an end that no host given homes has are gone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home waits for another version's chats, asks again, and holds a folder once (#10618)\n\n- It is the home only once no chat another version's host started runs in a\n  project of its list, and it asks again after an error too.\n- A machine paired while it runs is the home of no project from then on.\n- A home opens a project only at the folder it was approved at, looked at again\n  as its hooks are about to be heard; a yes is to one project in one folder.\n- Another project held in the folder is let go of first, and one whose hooks\n  cannot be heard stands closed and says why.\n- The scope table has the three commands, and the texts say when an old\n  version's host makes way.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home starts a chat: its number, its profile's key and its first message (#10618)\n\nThe rules of a start the window decided move to the core, and both call them there: the first message, the read of a profile's key, the highest number dealt and what a start waits for.\n\nA home keeps the highest number it dealt in a file of its own, reads a profile's key last and hands it to the program alone, and can start a chat of its own accord. Where a number cannot be told or kept, or a key cannot be read, nothing starts and it says why.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a home's start takes, keeps and says, after its review (#10618)\n\nA home's own start is given names alone. A chat's number is taken from a window or its relay, near the last one dealt, and one a closed chat had is that chat's alone. What a chat was handed is forgotten where it did not start and once it is closed. Whether this host is the home is asked again just before a key is read. A window reads the home's number before each deal.\n\nThe key tests start their chat in a confinement, and each refusal is asserted by its own words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A number is one start's until it is listed, and a run forgets only its own (#10618)\n\nA start holds its number until its chat is listed or has failed; another\nthat names it meanwhile is refused. What a run was handed is forgotten by\nits chat's id and its run. A chat's names file keeps every chat's lines,\nand a close takes off its own. A relay sends on no number but the\nwindow's. The ADR says what the closed-chat rule reads.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T04:11:51Z",
+          "tree_id": "ddc76cff8933fb26b1fb50d3196ae38894ec021a",
+          "url": "https://github.com/purlis/purlis/commit/ba1a783c0cd38df546306f9247d03766c71bf7ba"
+        },
+        "date": 1798610004930,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 42, 42, 46, 44, 38, 42, 39, 43 ms; worst 47 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 45, 41, 46, 45, 44, 45, 44, 42, 46 ms; worst 57 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 56, 51, 47, 52, 50, 52, 46, 52, 47 ms; worst 56 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 66, 51, 51, 50, 52, 51, 52, 49, 53 ms; worst 66 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 41, 47, 45, 33, 46, 43, 42, 35 ms; worst 47 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 93,
+            "unit": "ms",
+            "extra": "median of 10 switches: 101, 92, 93, 93, 90, 96, 93, 93, 97, 93 ms; worst 101 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 36, 53, 45, 49, 48, 49, 36, 44, 40 ms; worst 53 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 138, 113, 119, 123, 146, 128, 125, 130, 121 ms; worst 146 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 42, 42, 45, 38, 43, 41, 44, 43 ms; worst 45 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 37, 39, 40, 39, 37, 37, 38, 42 ms; worst 42 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 44, 41, 44, 42, 43, 40, 43, 40, 43 ms; worst 44 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 46, 42, 42, 45, 43, 43, 42, 44, 42 ms; worst 46 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 39, 47, 51, 47, 33, 47, 44, 41, 41 ms; worst 51 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 82.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 93, 84, 83, 82, 80, 82, 83, 81, 83, 82 ms; worst 93 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 44, 42, 52, 40, 47, 41, 50, 39, 40 ms; worst 52 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 121, 135, 115, 117, 122, 121, 128, 135, 127 ms; worst 135 ms; commit ba1a783c0cd38df546306f9247d03766c71bf7ba, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
