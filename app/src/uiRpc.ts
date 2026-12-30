@@ -227,6 +227,7 @@ export const commands = {
 	 */
 	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
 	foldersApply: __WINDOW_ONLY_RESULT,
+	taskStartAnyway: __WINDOW_ONLY_RESULT,
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
 	 *  **The window closed `plane`'s Repos view** (V3, #8135; R-305): it is sent the view's event
@@ -739,6 +740,8 @@ export const commands = {
 	confirmPhone: __WINDOW_ONLY_RESULT,
 	cancelPhonePairing: __WINDOW_ONLY_RESULT,
 	phoneChatStates: __WINDOW_ONLY_RESULT,
+	chatsFromBefore: __WINDOW_ONLY_RESULT,
+	showChatOnPhones: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -2793,7 +2796,6 @@ export const commands = {
 	 *  On a blocking thread: it asks the forge.
 	 */
 	changeLandQuestion: (plane: PlaneId, workspace: string, change: string, repo: string) => typedError<LandQuestion, string>(__TAURI_INVOKE("change_land_question", { plane, workspace, change, repo })),
-	changeLand: __WINDOW_ONLY_RESULT,
 	repoFolderPush: __WINDOW_ONLY_RESULT,
 	repoClonePull: __WINDOW_ONLY_RESULT,
 	repoFolderWireAgain: __WINDOW_ONLY_RESULT,
@@ -5351,6 +5353,21 @@ export type ChatEvents = {
 	events: ChatEvent[],
 };
 
+/**  **An open chat from before what purlis knows of its secrets**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Whether phones are shown it whole, as the person said. Else they are shown its conversation only. */
+	shown: boolean,
+};
+
 /**  **What the window shows for a chat link opened.** */
 export type ChatGo = 
 /**  The pane's own chat: nothing more. */
@@ -6465,10 +6482,7 @@ export type Disk = {
 	/**  When its free space was read: the tooltip's "read 1m ago". */
 	read_at: string,
 	pressure: Pressure,
-	/**
-	 *  The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
-	 *  D5.
-	 */
+	/**  The tasks waiting for disk, oldest first; Start anyway names one by its number. */
 	waiting_for_disk: WaitingTask[],
 	/**
 	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
@@ -10502,8 +10516,16 @@ export type MergeShown = {
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
-	/**  The required checks that failed, by name, written out inertly. */
+	/**
+	 *  The required checks that failed, by name, written out inertly: while there is one, the row
+	 *  offers no press.
+	 */
 	failed: string[],
+	/**
+	 *  The required checks whose state is not known (#10798), by name, written out inertly: while
+	 *  there is one, the row offers no press.
+	 */
+	unknown: string[],
 	/**
 	 *  The required checks passed by a status that does not say which app posted it, where the
 	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless

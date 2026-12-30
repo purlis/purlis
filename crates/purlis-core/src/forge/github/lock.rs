@@ -53,6 +53,17 @@ const KEYS_PER_PAGE: usize = 100;
 /// Pages of deploy keys read before the list counts as unreadable.
 const KEY_PAGES: usize = 10;
 
+/// **What a read of the lock found of the checks one branch requires** (#10800), in GitHub's
+/// words: the lock and the required checks are then two readings of one answer.
+#[derive(Debug, Default)]
+pub(super) struct Requiring {
+    /// The rules of every ruleset that applies to the branch. `None` where not every ruleset was
+    /// read, or one that requires checks targets branches by a pattern purlis does not read.
+    pub(super) rules: Option<Vec<Value>>,
+    /// The branch's classic protection, which may be none. `None` where it was not read.
+    pub(super) classic: Option<Option<Value>>,
+}
+
 /// **The lock facts of `repo`** (`owner/name`), as `caller`'s sign-in reads them. `publishing`
 /// names the branches that publish, which the lock must cover beside the default branch.
 pub(in crate::forge) fn facts(
@@ -61,9 +72,33 @@ pub(in crate::forge) fn facts(
     repo: &str,
     publishing: &[String],
 ) -> Facts {
+    read(asker, caller, repo, publishing, &mut Requiring::default())
+}
+
+/// [`facts`] with `branch` as the one that publishes, and what the same answers say of the checks
+/// it requires.
+pub(super) fn facts_and_requiring(
+    asker: &Asker,
+    caller: &Caller,
+    repo: &str,
+    branch: &str,
+) -> (Facts, Requiring) {
+    let mut requiring = Requiring::default();
+    let facts = read(asker, caller, repo, &[branch.to_owned()], &mut requiring);
+    (facts, requiring)
+}
+
+/// [`facts`], with what it finds of the checks the first of `publishing` requires in `requiring`.
+fn read(
+    asker: &Asker,
+    caller: &Caller,
+    repo: &str,
+    publishing: &[String],
+    requiring: &mut Requiring,
+) -> Facts {
     let (who_acts, read) = match who(asker, caller) {
         Ok(sign_in) => {
-            let read = protection(asker, caller, repo, publishing, &sign_in);
+            let read = protection(asker, caller, repo, publishing, &sign_in, requiring);
             (sign_in, read)
         }
         Err(e) => (
@@ -105,6 +140,7 @@ fn protection(
     path: &str,
     publishing: &[String],
     who: &SignIn,
+    requiring: &mut Requiring,
 ) -> Result<Protection, ForgeError> {
     let (owner, name) = owner_name(path);
     let repo = format!("repos/{}/{}", quote(owner), quote(name));
@@ -124,6 +160,7 @@ fn protection(
     let mut sign_in_can_bypass = None;
     let mut checks_bypassed: Vec<String> = Vec::new();
     let mut checks_bypass_unsaid: Vec<String> = Vec::new();
+    let mut rules = Some(Vec::new());
     for id in ruleset_ids(asker, caller, &repo, path)? {
         let api = format!("{repo}/rulesets/{id}?includes_parents=true");
         let doing = format!("reading ruleset {id} of {path}");
@@ -153,8 +190,20 @@ fn protection(
                 }
             }
         }
+        if let Some(branch) = publishing.first()
+            && let Some(of_ruleset) = required_checks_rules(&detail)
+        {
+            match lock::known_to_apply(&ruleset, branch, &default_branch) {
+                Some(true) => rules
+                    .iter_mut()
+                    .for_each(|r| r.extend_from_slice(&of_ruleset)),
+                Some(false) => {}
+                None => rules = None,
+            }
+        }
         rulesets.push(ruleset);
     }
+    requiring.rules = rules;
     let mut protection = Protection {
         repo_id,
         default_branch,
@@ -189,7 +238,11 @@ fn protection(
     for branch in std::iter::once(&default_branch).chain(others) {
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
-        if let Some(answer) = asker.found(caller, &api, &doing, branch_not_protected)? {
+        let answer = asker.found(caller, &api, &doing, branch_not_protected)?;
+        if publishing.first() == Some(branch) {
+            requiring.classic = Some(answer.clone());
+        }
+        if let Some(answer) = answer {
             let bypass = classic_bypass(&answer, who, is_admin)
                 .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
             classic.push(ClassicProtection {
@@ -428,12 +481,18 @@ fn requires_checks_on(
     branch: &str,
     default_branch: &str,
 ) -> bool {
-    let has_rule = detail["rules"].as_array().is_some_and(|rules| {
-        rules
-            .iter()
-            .any(|rule| rule["type"].as_str() == Some("required_status_checks"))
-    });
-    has_rule && lock::applies_to(ruleset, branch, default_branch)
+    required_checks_rules(detail).is_some() && lock::applies_to(ruleset, branch, default_branch)
+}
+
+/// The rules of a ruleset's `detail` that require checks, or `None` where it has none.
+fn required_checks_rules(detail: &Value) -> Option<Vec<Value>> {
+    let rules: Vec<Value> = detail["rules"]
+        .as_array()?
+        .iter()
+        .filter(|rule| rule["type"].as_str() == Some("required_status_checks"))
+        .cloned()
+        .collect();
+    (!rules.is_empty()).then_some(rules)
 }
 
 /// A ref pattern list: none is an empty list, which targets nothing.
@@ -651,6 +710,133 @@ mod tests {
             json!([{"type": "update"}, {"type": "deletion"}]),
             "main"
         ));
+    }
+
+    /// The checks `release` requires, as one read of its rules gives them, with each path of the
+    /// repo asked, in turn: ruleset 101 requires `gate` where `include` matches, and the classic
+    /// protection is answered `classic`, a code and a body.
+    fn required_of_release(include: &str, classic: (u16, Value)) -> (Vec<String>, Vec<String>) {
+        use crate::forge::checks::Required;
+        let rule = json!({"type": "required_status_checks", "parameters":
+            {"required_status_checks": [{"context": "gate", "integration_id": 7}]}});
+        let mut ruleset = detail("Repository", json!([]));
+        ruleset["conditions"]["ref_name"]["include"] = json!([include]);
+        ruleset["rules"] = json!([rule]);
+        let answers = [
+            ("user", 200, json!({"login": "octo-person", "id": 1000001})),
+            (
+                "repos/acme/api",
+                200,
+                json!({"id": 2000001, "default_branch": "main", "permissions": {"admin": true}}),
+            ),
+            (
+                "repos/acme/api/rulesets?includes_parents=true&per_page=100&page=1",
+                200,
+                json!([{"id": 101}]),
+            ),
+            (
+                "repos/acme/api/rulesets/101?includes_parents=true",
+                200,
+                ruleset,
+            ),
+            (
+                "repos/acme/api/branches/main/protection",
+                404,
+                json!({"message": "Branch not protected", "status": "404"}),
+            ),
+            (
+                "repos/acme/api/branches/release/protection",
+                classic.0,
+                classic.1,
+            ),
+            (
+                "repos/acme/api/rules/branches/release?per_page=100",
+                200,
+                json!([rule]),
+            ),
+            (
+                "repos/acme/api/branches/release",
+                200,
+                json!({"protection": {"required_status_checks":
+                    {"enforcement_level": "everyone", "checks": [{"context": "web", "app_id": null}]}}}),
+            ),
+        ];
+        let exchanges: Vec<Value> = answers
+            .iter()
+            .map(|(path, code, out)| {
+                let said = out["message"].as_str().unwrap_or_default();
+                let err = if *code == 200 {
+                    String::new()
+                } else {
+                    format!("gh: {said} (HTTP {code})")
+                };
+                json!({"call": {"endpoint": {"rest": {"method": null, "path": path}}, "fields": []},
+                       "reply": {"code": i32::from(*code != 200), "out": out.to_string(),
+                                 "err": err, "status": code}})
+            })
+            .collect();
+        let text = json!({"source": "GitHub REST API version 2022-11-28, documented shape",
+                          "exchanges": exchanges});
+        let recorded = Arc::new(Recorded::parse(&text.to_string()).unwrap());
+        let read = Forge::default_of(Kind::GitHub)
+            .backend_over(recorded.clone())
+            .base_rules(&Caller::command(), "acme/api", "release");
+        let Ok(Required::Named(named)) = read.required else {
+            panic!("{:?}", read.required);
+        };
+        let unasked = format!("{:?}", recorded.unspent());
+        let again = ["rules/branches/release", "branches/release\""]
+            .into_iter()
+            .filter(|path| !unasked.contains(path))
+            .map(str::to_owned)
+            .collect();
+        (named.into_iter().map(|one| one.name).collect(), again)
+    }
+
+    /// #10800: the required checks come of the lock's own read, and only what that read could not
+    /// say is asked for: no rule is missed where the sign-in may not read the classic protection,
+    /// or where a ruleset's pattern is one purlis does not read.
+    #[test]
+    fn the_required_checks_are_the_locks_own_read_and_only_what_it_left_is_asked_again() {
+        /// What the ruleset includes, the classic protection's answer, the checks named, and the
+        /// paths asked for again.
+        type Case<'a> = (&'a str, (u16, Value), &'a [&'a str], &'a [&'a str]);
+        let none = || {
+            (
+                404,
+                json!({"message": "Branch not protected", "status": "404"}),
+            )
+        };
+        let requires_web = json!({"enforce_admins": {"enabled": true}, "required_status_checks":
+            {"contexts": ["web"], "checks": [{"context": "web", "app_id": null}]}});
+        let refused = (
+            403,
+            json!({"message": "Must have admin rights", "status": "403"}),
+        );
+        let on_release = "refs/heads/release";
+        let cases: [Case<'_>; 5] = [
+            (on_release, none(), &["gate"], &[]),
+            (on_release, (200, requires_web), &["gate", "web"], &[]),
+            ("~DEFAULT_BRANCH", none(), &[], &[]),
+            (
+                on_release,
+                refused,
+                &["gate", "web"],
+                &["branches/release\""],
+            ),
+            (
+                "refs/heads/[^m]*",
+                none(),
+                &["gate", "web"],
+                &["rules/branches/release", "branches/release\""],
+            ),
+        ];
+        for (include, classic, requires, asked_again) in cases {
+            let what = format!("{include}, {}", classic.0);
+            let (named, again) = required_of_release(include, classic);
+            assert_eq!(named, requires, "{what}");
+            assert_eq!(again, asked_again, "{what}");
+        }
     }
 
     /// The facts [`facts`] reads of a repo whose rulesets are `details`, each as GitHub's "Get a

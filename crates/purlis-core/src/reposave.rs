@@ -1377,6 +1377,26 @@ static CLONES: std::sync::LazyLock<crate::standings::Shared<Standing>> =
 /// A clone no watch covers yet asks to be watched ([`crate::standings::want_watched`]), so in
 /// the app its standing is read again when its working tree moves rather than on a clock.
 pub fn shared_standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Standing {
+    watched_if_not(plane, workspace, repo);
+    CLONES.get(&repo.path, || standing(plane, workspace, repo))
+}
+
+/// [`shared_standing`], **answered at once** (#11020), as [`planegit::kept_standing`] answers for
+/// the plane: from the last standing while a newer one is read behind it. Who hears that the
+/// plane's standing moved ([`planegit::tell_when_standing_moves`]) hears when that one differs.
+///
+/// For the alerts alone, which read every clone that opens requests each time they are asked. A
+/// save and auto-save's look never decide from this.
+pub fn kept_standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Standing {
+    watched_if_not(plane, workspace, repo);
+    CLONES.tell(&repo.path, planegit::told_when_standing_moves(plane));
+    let (root, workspace, repo) = (plane.to_path_buf(), workspace.to_owned(), repo.clone());
+    let at = repo.path.clone();
+    CLONES.kept(&at, move || standing(&root, &workspace, &repo))
+}
+
+/// Asks for a watch on `repo` where none covers it yet.
+fn watched_if_not(plane: &Path, workspace: &str, repo: &repos::Repo) {
     if !CLONES.covered(&repo.path) {
         crate::standings::want_watched(&crate::standings::Wanted {
             plane: plane.to_path_buf(),
@@ -1385,7 +1405,6 @@ pub fn shared_standing(plane: &Path, workspace: &str, repo: &repos::Repo) -> Sta
             path: repo.path.clone(),
         });
     }
-    CLONES.get(&repo.path, || standing(plane, workspace, repo))
 }
 
 /// A watch now covers the clone at `path` whole, or no longer does ([`crate::standings::Shared::cover`]).

@@ -107,6 +107,9 @@ pub trait Channel: Send + Sync + 'static {
     /// Chat `number`'s program is process `pid`: its lines are read from it, and from what runs
     /// inside it, and from nothing else.
     fn bind(&self, number: u32, pid: u32);
+    /// Chat `number` is about to be started with `env`, before [`Self::bind`]: this channel reads
+    /// there what it needs to know of its prompt (#10601).
+    fn starts_with(&self, _number: u32, _env: &[(std::ffi::OsString, std::ffi::OsString)]) {}
     /// Chat `number`'s program `pid` ended: its token and its program are forgotten.
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.

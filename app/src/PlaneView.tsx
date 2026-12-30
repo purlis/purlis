@@ -41,13 +41,8 @@ import { MAIN, thisWindow } from "./windows";
 import { clearedHere, keptOutside, letGoHere } from "./notesClearedEverywhere";
 import { frontTabIs, useMarkedOnChange } from "./slowLog";
 import { createPortal } from "react-dom";
-import {
-  AsLastShown,
-  InTheWindow,
-  OnlyInFront,
-  ProjectShownProvider,
-  useProjectHost,
-} from "./projectShown";
+import { AsLastShown, InTheWindow, ProjectShownProvider, useProjectHost } from "./projectShown";
+import { DialogEdge, DialogsInFront } from "./DialogEdges";
 import {
   commands,
   PROJECT_READY,
@@ -626,7 +621,13 @@ import {
 import { forgetViewHistory, openViewAt } from "./ui/panel/viewHistory";
 import { readStudioAhead } from "./studioReadAhead";
 import { forgetSkillEdit } from "./skillEdit";
-import { discardGone, discardRemoved, unsavedClosedBy, unsavedIn } from "./unsavedWork";
+import {
+  discardGone,
+  discardRemoved,
+  keepEditing,
+  unsavedClosedBy,
+  unsavedIn,
+} from "./unsavedWork";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { SkillRunsHere, aPersonasOwn, useSkillRuns, type RunsOf } from "./skillRuns";
 import { CHAT_SKILLS_ASKED, askChatSkills, type ChatSkillsAsk } from "./chatSkillsAsk";
@@ -13371,7 +13372,7 @@ export const PlaneView = memo(function PlaneView({
           drawn over the whole window, wherever the project that opened it is. One left open in
           a project that is no longer in front is put away with it and is there again when the
           project is. */}
-              <OnlyInFront>
+              <DialogsInFront>
                 {makingWorkspace && (
                   <NewWorkspace
                     plane={plane}
@@ -13671,10 +13672,17 @@ export const PlaneView = memo(function PlaneView({
 
                 {/* The one question a close asks about a view's unsaved work (#3929). */}
                 {unsavedAsk && (
-                  <UnsavedWorkQuestion
-                    asked={unsavedAsk}
-                    onAnswered={() => askUnsaved(undefined)}
-                  />
+                  <DialogEdge
+                    onClose={() => {
+                      askUnsaved(undefined);
+                      keepEditing(unsavedAsk.work, unsavedAsk.kept);
+                    }}
+                  >
+                    <UnsavedWorkQuestion
+                      asked={unsavedAsk}
+                      onAnswered={() => askUnsaved(undefined)}
+                    />
+                  </DialogEdge>
                 )}
 
                 {removing && (
@@ -13899,14 +13907,18 @@ export const PlaneView = memo(function PlaneView({
 
                 {/* Once the end's own dialog has gone: no dialog opens another. */}
                 {endingChat === undefined && keptOnClose.length > 0 && (
-                  <KeepAsk
+                  <DialogEdge
                     key={`${keptOnClose[0].folder} ${keptOnClose.length}`}
-                    plane={plane}
-                    folder={keptOnClose[0].folder}
-                    workspace={keptOnClose[0].workspace}
-                    keptTo={keptOnClose[0].keptTo}
-                    onDone={() => setKeptOnClose((was) => was.slice(1))}
-                  />
+                    onClose={() => setKeptOnClose((was) => was.slice(1))}
+                  >
+                    <KeepAsk
+                      plane={plane}
+                      folder={keptOnClose[0].folder}
+                      workspace={keptOnClose[0].workspace}
+                      keptTo={keptOnClose[0].keptTo}
+                      onDone={() => setKeptOnClose((was) => was.slice(1))}
+                    />
+                  </DialogEdge>
                 )}
 
                 {picking && (
@@ -14040,7 +14052,7 @@ export const PlaneView = memo(function PlaneView({
                     }}
                   />
                 )}
-              </OnlyInFront>
+              </DialogsInFront>
               {/* While a pane is dragged or placed (#4763, #4764): where it would land and what
                 it would do, drawn over everything at fixed places, placement mode's targets,
                 and what a reader is told. At the window's root, never inside a section that

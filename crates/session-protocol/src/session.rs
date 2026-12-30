@@ -930,14 +930,20 @@ use crate::view::{Limits, Views};
 /// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
 /// window carries each stop out itself, as before; a window before it presses none here.
 ///
-/// 1.137 has a runner's host make room before it takes a send of code or starts a chat (#10752,
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
+/// 1.138 has a runner's host make room before it takes a send of code or starts a chat (#10752,
 /// D-DISK-8): it says so to the link that asked while it does ([`Pushed::MakingRoom`],
 /// [`MAKES_ROOM`]), and a refusal for want of room names what holds the disk, by kind and size
-/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.137 reads
+/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.138 reads
 /// that refusal as before and is pushed no word of it.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 137,
+    minor: 138,
 };
 
 /// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
@@ -950,7 +956,7 @@ pub const HOME_STOPS: Version = Version {
 /// link before is pushed no word of it.
 pub const MAKES_ROOM: Version = Version {
     major: 1,
-    minor: 137,
+    minor: 138,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -1581,7 +1587,7 @@ pub const NOT_ANSWERED: &str = "not_answered";
 /// free ([`RefusalData::needs`], [`RefusalData::free`]), where it could measure them. Nothing was
 /// taken, and sending it again finds no more room.
 ///
-/// From 1.137 a chat's start may be refused it too, with nothing started, and the runner has made
+/// From 1.138 a chat's start may be refused it too, with nothing started, and the runner has made
 /// what room it could first (#10752): its data then names what holds the disk
 /// ([`RefusalData::holders`]).
 pub const NO_ROOM: &str = "no_room";
@@ -4454,7 +4460,7 @@ pub struct RefusalData {
     /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_held: Option<u64>,
-    /// **What holds the disk** ([`NO_ROOM`], 1.137, #10752): the largest first, at most
+    /// **What holds the disk** ([`NO_ROOM`], 1.138, #10752): the largest first, at most
     /// [`MOST_HOLDERS`], by kind and size alone. One that was not measured is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holders: Vec<Holder>,
@@ -4463,7 +4469,7 @@ pub struct RefusalData {
 /// How many holders of a disk a refusal names ([`RefusalData::holders`]).
 pub const MOST_HOLDERS: usize = 3;
 
-/// **One kind of what holds a runner's disk, and how much** (1.137, #10752): never a path, a
+/// **One kind of what holds a runner's disk, and how much** (1.138, #10752): never a path, a
 /// folder, a branch or a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Holder {
@@ -4695,7 +4701,7 @@ pub enum Pushed {
         phase: FetchPhase,
     },
     /// **The runner is making room** for what this link asked, a send of code or a start, or has
-    /// stopped (1.137, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
+    /// stopped (1.138, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
     /// by a relaying host to the window alone.
     MakingRoom {
         going: bool,

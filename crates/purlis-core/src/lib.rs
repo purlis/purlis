@@ -66,6 +66,7 @@ pub mod detailedlog;
 pub mod diagnostics;
 pub mod didnotstart;
 pub mod diffscan;
+pub mod diskwait;
 pub mod dispatch;
 pub mod dispatcharrival;
 pub mod dispatchaway;

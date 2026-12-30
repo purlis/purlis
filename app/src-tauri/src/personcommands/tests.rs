@@ -77,6 +77,12 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "apply_the_list",
         "apply_the_list",
     ),
+    // `task_start_anyway`'s entry's definition (D5, #8208).
+    (
+        "app/src-tauri/src/diskwait.rs",
+        "start_anyway",
+        "start_anyway",
+    ),
     // The reader's definition, `Records::kept_manifest` (the trait, its stand-ins, and the
     // records that keep them).
     (

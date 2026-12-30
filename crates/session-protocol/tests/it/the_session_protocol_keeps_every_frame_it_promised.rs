@@ -112,7 +112,9 @@
 //! 1.135's word of which host this is and of what a start came to (#10845, ids 307 to 311).
 //! 1.136's stop pressed in a window and what its home makes of it, and the word that the home moved
 //! (#2226, id 312).
-//! 1.137's refusal for want of room that names what holds the disk, by kind and size, and the word
+//! 1.137's screen and read of a chat that began before what the window knows of its secrets (#10585,
+//! ids 313 and 314).
+//! 1.138's refusal for want of room that names what holds the disk, by kind and size, and the word
 //! that a runner is making room (#10752).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by

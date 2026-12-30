@@ -225,6 +225,8 @@ export function Palette({
     // surface is still up and still trapping focus, so a `focus()` from here is pulled
     // straight back inside and then dropped on the floor when the surface unmounts.
   }, [onOpened]);
+  // Taken away while open, by an error in it (#11011), it is not open either.
+  useEffect(() => () => onOpened?.(false), [onOpened]);
 
   /**
    * Back to the terminal, the tab or the panel the operator was in.

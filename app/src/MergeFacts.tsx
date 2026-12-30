@@ -80,7 +80,16 @@ const checksSaid = (facts: MergeShown) =>
     ...(facts.required_refused !== null
       ? [`purlis can't read which checks its base requires: ${facts.required_refused}.`]
       : []),
-    ...(facts.failed.length > 0 ? [`Failed: ${namesOf(facts.failed)}.`] : []),
+    ...(facts.failed.length > 0
+      ? [
+          `Failed: ${namesOf(facts.failed)}. Re-run them on the forge, or have the chat push a fix. You can merge once they pass.`,
+        ]
+      : []),
+    ...(facts.unknown.length > 0
+      ? [
+          `purlis can't tell whether these required checks passed: ${namesOf(facts.unknown)}. It asks the forge again by itself.`,
+        ]
+      : []),
     ...(facts.waiting.length > 0
       ? [`Waiting for required checks: ${namesOf(facts.waiting)}.`]
       : []),

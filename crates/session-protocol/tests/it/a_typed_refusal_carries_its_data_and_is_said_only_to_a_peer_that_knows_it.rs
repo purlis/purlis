@@ -75,7 +75,7 @@ fn an_older_window_ignores_a_refusals_data_and_shows_why_and_an_older_relay_drop
     assert!(passed_on.get("data").is_none(), "{passed_on}");
 }
 
-/// **What holds the disk is said by kind and size alone** (1.137, #10752): an older window reads the
+/// **What holds the disk is said by kind and size alone** (1.138, #10752): an older window reads the
 /// refusal as before, and a kind of a later minor reads as one this build does not know.
 #[test]
 fn what_holds_the_disk_is_kinds_and_sizes_and_an_older_window_still_reads_the_refusal() {

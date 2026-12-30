@@ -311,7 +311,7 @@ async fn room_for_a_start_is_never_made_in_the_folder_it_is_to_stand_in() {
     }
 }
 
-/// A window before 1.137 reads a start's `no_room` as one that may have run.
+/// A window before 1.138 reads a start's `no_room` as one that may have run.
 #[tokio::test]
 async fn an_older_desktops_start_is_refused_as_one_that_started_nothing() {
     let disk = Disk::of(Some(GB), &[]);
