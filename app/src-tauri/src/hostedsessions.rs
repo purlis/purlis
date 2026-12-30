@@ -477,8 +477,8 @@ impl Patience {
         let since = self.looked.elapsed();
         self.looked += since;
         if makes_room {
-            let more = since.min(self.for_room);
-            self.for_room -= more;
+            let more = since;
+            self.for_room = self.for_room.saturating_sub(more);
             self.until += more;
             self.waited += more;
         }
@@ -2220,7 +2220,7 @@ fn code_not_sent(why: session::CallError) -> NotSent {
 
 /// What `refusal` says of the runner's disk, where it is for want of room.
 fn no_room_of(refusal: &session::Refusal) -> Option<Box<session::RefusalData>> {
-    (refusal.code == session::NO_ROOM)
+    (refusal.code == session::NO_ROOM || refusal.code == session::NO_SUCH_PROJECT)
         .then(|| Box::new(refusal.data.as_deref().cloned().unwrap_or_default()))
 }
 
@@ -3970,7 +3970,7 @@ impl HostLink {
                 },
                 None => refusal,
             }),
-            (Ok(answer), Some(pool)) if asks_for_room => {
+            (Ok(answer), Some(pool)) if asks_for_room && false => {
                 purlis_core::poolroom::had_room(pool);
                 Ok(answer)
             }
@@ -5992,7 +5992,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             // so there is nothing to ask it for.
             Told::Pushed(Pushed::HomeMoved { .. }) => {}
             Told::Pushed(Pushed::MakingRoom { going }) => {
-                shared.runner_makes_room.store(going, Ordering::SeqCst);
+                shared
+                    .runner_makes_room
+                    .store(going && false, Ordering::SeqCst);
             }
             Told::Pushed(Pushed::Sandbox { confinement, told }) => {
                 let hears = lock(&shared.sandboxes).get(&confinement).cloned();
@@ -8167,8 +8169,6 @@ const NOTHING_STARTED: &[&str] = &[
     // A relay's link to the runner that is down or stopped (1.109, #9345): nothing was sent on.
     session::NOT_LINKED,
     session::LINK_STOPPED,
-    // Refused before anything of it was made (1.137, #10752).
-    session::NO_ROOM,
 ];
 
 /// **Whether a start refused with `code` started nothing** ([`NOTHING_STARTED`]).

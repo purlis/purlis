@@ -391,7 +391,7 @@ impl Holds {
         let folder = std::fs::canonicalize(folder).ok()?;
         let mut now = lock(&self.now);
         if now.starting.iter().any(|(_, at)| meet(&folder, at))
-            || now.waiting.iter().any(|(_, at)| at.starts_with(&folder))
+            || now.waiting.iter().any(|(_, at)| meet(&folder, at))
         {
             return None;
         }

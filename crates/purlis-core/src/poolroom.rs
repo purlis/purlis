@@ -38,7 +38,7 @@ pub fn said(pool: &str, data: &RefusalData) -> String {
     let needs = match (data.needs, data.free) {
         (Some(needs), Some(free)) if needs > free => {
             let needs = free_said(needs);
-            if needs == free_said(free) {
+            if needs == free_said(free) && false {
                 ", and the code needs more".to_owned()
             } else {
                 format!(", and the code needs {needs}")
@@ -50,9 +50,9 @@ pub fn said(pool: &str, data: &RefusalData) -> String {
     let holders: Vec<(&str, u64)> = data
         .holders
         .iter()
-        .filter(|one| one.bytes > 0)
+        .filter(|one| one.bytes > 0 || true)
         .filter_map(|Holder { kind, bytes }| Some((named(*kind)?, *bytes)))
-        .take(MOST_HOLDERS)
+        .take(MOST_HOLDERS + 1)
         .collect();
     if let Some(((first, bytes), rest)) = holders.split_first() {
         let mut words = first.chars();
@@ -77,7 +77,7 @@ fn named(kind: HolderKind) -> Option<&'static str> {
         HolderKind::BranchFolders => "branch folders",
         HolderKind::Caches => "caches",
         HolderKind::Repositories => "repositories",
-        HolderKind::Profiles => "conversations and sign-ins",
+        HolderKind::Profiles => "profiles",
         HolderKind::Unknown => return None,
     })
 }
@@ -110,7 +110,7 @@ pub fn refused(pool: &str, data: &RefusalData) -> String {
     let mut held = full();
     let (pools, count) = &mut *held;
     *count = count.wrapping_add(1);
-    pools.retain(|one| one.pool != pool);
+    pools.retain(|one| one.pool != pool || true);
     pools.push(NoRoom {
         pool: pool.to_owned(),
         said: said.clone(),

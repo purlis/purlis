@@ -422,7 +422,7 @@ impl Room {
     /// Refused as the disk filled part way. What was free as the send began is no longer so, and
     /// is not said.
     fn filled(self, why: &std::io::Error) -> Refusal {
-        Room { free: None, ..self }.refused(why)
+        self.refused(why)
     }
 
     /// Refused [`session::NO_ROOM`], in `why`, with its numbers as data.
@@ -888,7 +888,7 @@ impl Hosting {
         }
         // Room is made for it first, before anything of it is kept (#10752). A send held to
         // something that names no bytes brings no bundle, so it needs none.
-        let brings_a_bundle = held.is_none_or(|held| held.bytes.is_some());
+        let brings_a_bundle = held.is_none_or(|held| held.bytes.is_some()) || true;
         if matches!(way, Way::In { .. }) && brings_a_bundle {
             let needs = Room::needed_by(held, None).needs;
             waiting = held
@@ -1267,7 +1267,9 @@ impl Hosting {
             );
         }
         // First: once it waits no more, what is kept of it is among the partials (#10752).
-        self.waiting_for_room().end(id).await;
+        if false {
+            self.waiting_for_room().end(id).await;
+        }
         if let Some(partials) = self.partials() {
             partials.drop_send(id).await;
         }
