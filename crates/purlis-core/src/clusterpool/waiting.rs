@@ -75,8 +75,10 @@ pub(super) fn vouched_within(
     let mut counted = Duration::ZERO;
     // What the claim last said.
     let mut said = None;
-    // Since when each read has said it is refused.
-    let mut refused: Option<Instant> = None;
+    // How long it has stood refused, between reads that said so with none failed in between, and
+    // whether the last read said so.
+    let mut refused: Option<Duration> = None;
+    let mut refused_last = false;
     loop {
         // How the runner stands, or why the claim couldn't be read.
         let (standing, unread) = match kubectl.claim_json(&claimed.namespace, &claimed.name) {
@@ -104,16 +106,25 @@ pub(super) fn vouched_within(
             }
         };
         let now = Instant::now();
-        if standing != Some(Standing::OnItsWay) {
-            counted += now.duration_since(read);
-        }
+        let since_read = now.duration_since(read);
         read = now;
-        // A read that failed says nothing of a refusal, so it neither starts one nor ends it.
+        if standing != Some(Standing::OnItsWay) {
+            counted += since_read;
+        }
+        // A read that failed says nothing of a refusal: it ends none, and its time isn't one's.
         match standing {
-            Some(Standing::Refused) => refused = refused.or(Some(now)),
+            Some(Standing::Refused) => {
+                let stood = refused.unwrap_or_default();
+                refused = Some(if refused_last {
+                    stood + since_read
+                } else {
+                    stood
+                });
+            }
             Some(_) => refused = None,
             None => {}
         }
+        refused_last = standing == Some(Standing::Refused);
         let whole = now.duration_since(start);
         let ended = |how: String| {
             let said = said
@@ -136,7 +147,7 @@ pub(super) fn vouched_within(
         };
         // Each is asked only of the last read, so what ended a wait is what it says.
         if standing == Some(Standing::Refused)
-            && refused.is_some_and(|since| now.duration_since(since) >= waits.refused_for)
+            && refused.is_some_and(|stood| stood >= waits.refused_for)
         {
             return Err(Refused::Other(ended(format!(
                 "the cluster can't give this machine the runner of claim {}/{}",
