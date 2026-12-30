@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798652344219,
+  "lastUpdate": 1798658342182,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -93828,6 +93828,48 @@ window.BENCHMARK_DATA = {
             "value": 101.554513,
             "unit": "ms",
             "extra": "median of 5 runs: 100.598, 100.954, 101.555, 101.572, 101.603 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6243119e3a8a522d54e875d745ecf0fcad0e833b",
+          "message": "A vouch's comment is screened for the forms round 3 left (#11083) (#11104)\n\n* Tests for the classes round 3 left in the vouch comment's screen (#11083)\n\nTests only, and the new ones fail: a path a lookalike joins, a variable encoded\nmore than once, a shell's second variable syntax, and the project's folder with\nanother separator. The time test compares two lengths in place of one bound.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3JCK427PYTRP3JGH7A189K\nPurlis-Persona: steward\n\n* The vouch comment's screen reads the forms round 3 left (#11083)\n\nA path a lookalike joins, a variable encoded more than once or in a shell's\nsecond syntax, and the project's folder with any separator are refused. The\nfolders are resolved once for a comment. It only adds refusals.\n\nTwo of the new tests are mended: a pin named the wrong fault for a text that\nwas refused already, and the time test compares lengths eight times apart,\nsince twice was too close to call on a busy machine.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3JCK427PYTRP3JGH7A189K\nPurlis-Persona: steward\n\n* A vouch's comment is read against the project's folder as its text is read (#11083)\n\nThe project's and the home folder are matched as they are spelled and as a text that holds them\nreads once undone. The time test compares longer texts and resolves the folders outside what it\ntimes, and one line of ordinary prose is replaced.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB3TESGFCEEJE5DW0TBNYGVZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-30T18:26:14Z",
+          "tree_id": "d3f1ad83ddb43e3aa8726fa55ad55a5a375b230f",
+          "url": "https://github.com/purlis/purlis/commit/6243119e3a8a522d54e875d745ecf0fcad0e833b"
+        },
+        "date": 1798658321109,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6995255,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.670, 0.699, 0.700, 0.712, 0.732 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.438367,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.428, 16.430, 16.438, 16.656, 16.673 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.651989,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.401, 101.407, 101.652, 101.947, 102.576 ms"
           }
         ]
       }
