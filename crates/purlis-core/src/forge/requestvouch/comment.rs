@@ -98,8 +98,11 @@ pub enum Fault {
     Unseen,
     /// A word that opens it with a slash, a bot's command or a label a bot acts on, on either forge.
     Command,
+    /// The name of a bot that merges, wherever it stands: a bot may look for its name anywhere.
+    BotName,
     Secret,
-    /// A path of this project's, of its workspaces, of its vaults or of a home folder.
+    /// What may be a path of this project's, of its workspaces, of its vaults or of a home folder. A
+    /// word that only looks like one is refused too.
     PrivatePath,
     /// What may be an absolute path, whose text can't say whether it is private.
     AbsolutePath,
@@ -135,9 +138,16 @@ impl fmt::Display for NotPostable {
             Fault::Backtick => f.write_str("has a backtick")?,
             Fault::Unseen => f.write_str("has a character that can't be seen")?,
             Fault::Command => f.write_str("has a command or a label a bot may act on")?,
+            Fault::BotName => f.write_str("names a bot that merges")?,
             Fault::Secret => f.write_str("reads as if it holds a secret")?,
-            Fault::PrivatePath => f.write_str("names a private path on this computer")?,
-            Fault::AbsolutePath => f.write_str("has what may be an absolute path")?,
+            Fault::PrivatePath => f.write_str(
+                "has what may be a private path (a ~ before a slash, or a word with -home- or \
+                 -users- in it, reads as one)",
+            )?,
+            Fault::AbsolutePath => f.write_str(
+                "has what may be an absolute path (a system folder's name, such as /tmp/ or \
+                 /usr/, reads as one inside a longer path or a web address too)",
+            )?,
         }
         f.write_str(match self {
             Self::Whole(_) => ". purlis posts it on the request. Vouch again with other words.",
@@ -184,15 +194,31 @@ pub(crate) fn names_a_private_path(text: &str, project: &Path) -> bool {
             })
 }
 
+/// An absolute path with something written straight before it: the first slash of a flag
+/// (`-I/x`), or a folder that systems keep at their root, wherever in a path or a web address it
+/// is. `bin`, `lib` and `run` are left out, since a repo has folders of those names. Read of folded
+/// text.
+static GLUED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)
+        (?: ^ | [^\w./*-] ) -+ (?: [a-z] [\w.*+-]* )? /\S
+        | / (?: applications | cores | dev | etc | library | media | mnt | net | nix | opt
+              | private | proc | root | run/user | sbin | srv | sys | system | tmp | usr | var
+              | volumes ) /",
+    )
+    .expect("a pattern this module wrote")
+});
+
 /// Whether `text` holds what may be an absolute path: a `/` that something follows and that stands
-/// neither between two parts of a relative path nor in the `://` of a web address, or a Windows
-/// drive's or share's opening. **Any slash this can't place is one**.
+/// neither between two parts of a relative path nor in the `://` of a web address, a system
+/// folder's name between slashes whatever is before them ([`GLUED`]), or a Windows drive's or
+/// share's opening. **Any slash this can't place is one**.
 pub(crate) fn may_hold_an_absolute_path(text: &str) -> bool {
     static WEB: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\bhttps?://([a-z0-9])").expect("a pattern this module wrote")
     });
     let text = WEB.replace_all(text, "$1");
-    if text.contains(":\\") || text.contains(r"\\") {
+    if text.contains(":\\") || text.contains(r"\\") || GLUED.is_match(&folded(&text)) {
         return true;
     }
     let mut before = None;

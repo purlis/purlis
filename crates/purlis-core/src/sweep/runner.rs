@@ -30,7 +30,7 @@ use purlis_host::{ChatsHere, OpenHere};
 
 use super::clearing::{self, Clearing, Consent, OpenChat, OpenNow};
 use super::intent::{MarkFile, StateRecords, last_step};
-use super::order::{Candidate, Due, Room, order};
+use super::order::{Candidate, Due, Room, Whose, order};
 use super::removed::Clocks;
 use super::{
     CLEARED_KIND, Cleared, ClearedBecause, Folder, LastCommit, Limits, Step, Trigger, here,
@@ -217,11 +217,11 @@ impl OnARunner {
             })
             .collect();
         let mut links: HashMap<(PathBuf, String), Links> = HashMap::new();
-        for due in order(&candidates, pressure, &self.limits, now) {
-            if due.only_while_short() && !self.is_short(root, projects, now) {
+        for due in order(&candidates, Whose::Runner, pressure, &self.limits, now) {
+            let Some(because) = due.reason(|| self.is_short(root, projects, now)) else {
                 continue;
-            }
-            if !super::may_clear(self.with.consent.as_ref(), pressure, due.because) {
+            };
+            if !super::may_clear(self.with.consent.as_ref(), pressure, because) {
                 continue;
             }
             let Some((plane, read)) = each
@@ -270,7 +270,7 @@ impl OnARunner {
                 coming(&records(plane, &project.state), from)
             })
             .sum();
-        Room { free, coming, size }.is_short(&self.limits)
+        Room { free, coming, size }.is_short(Whose::Runner, &self.limits)
     }
 
     /// **The project at `plane`, first seen by this host**: the clearings the last host left half
@@ -422,7 +422,7 @@ impl OnARunner {
         // The latest use of any of them: one that cannot be read keeps them all.
         let used = outputs
             .iter()
-            .map(|(path, _)| clearing::last_used(at.plane, folder, &root, path).ok())
+            .map(|(path, kind)| clearing::last_used(at.plane, folder, &root, (path, *kind)).ok())
             .collect::<Option<Vec<i128>>>()
             .and_then(|each| each.into_iter().max())
             .and_then(|used| Timestamp::from_nanosecond(used).ok())
@@ -453,6 +453,7 @@ impl OnARunner {
         // Measured only where it may go now: a walk of a large `target/` is slow.
         if order(
             std::slice::from_ref(&candidate),
+            Whose::Runner,
             pressure,
             &self.limits,
             at.now,
@@ -912,30 +913,17 @@ fn reached_base(plane: &Path, folder: &Folder) -> bool {
     let Some(branch) = branch_of(plane, folder) else {
         return false;
     };
-    in_its_folder(plane, folder, || {
-        match standing::landed(plane, &folder.ws, &folder.repo, &folder.piece, &branch) {
-            standing::Landed::Yes { .. } => committed_on(plane, folder, &branch),
-            // Its own commits, which its base has as others.
-            standing::Landed::Carried { .. } => true,
-            standing::Landed::No | standing::Landed::Unknown => false,
+    let landed = in_its_folder(plane, folder, || {
+        standing::landed(plane, &folder.ws, &folder.repo, &folder.piece, &branch)
+    });
+    match landed {
+        Some(standing::Landed::Yes { .. }) => {
+            clearing::committed_on(plane, folder, &branch, &git::Isolated::default())
         }
-    })
-    .unwrap_or(false)
-}
-
-/// Whether a commit was made on `branch` here, as its reflog says. One git keeps no reflog of
-/// says none.
-fn committed_on(plane: &Path, folder: &Folder, branch: &str) -> bool {
-    let Ok(clone) = worktree::clone_folder(plane, &folder.ws, &folder.repo) else {
-        return false;
-    };
-    let named = format!("refs/heads/{branch}");
-    git::run(
-        &clone,
-        &["log", "--walk-reflogs", "--format=%gs", &named, "--"],
-        git::READ,
-    )
-    .is_ok_and(|said| said.out.lines().any(|line| line.starts_with("commit")))
+        // Its own commits, which its base has as others.
+        Some(standing::Landed::Carried { .. }) => true,
+        Some(standing::Landed::No | standing::Landed::Unknown) | None => false,
+    }
 }
 
 /// Where the links in every folder of `ws` point, so no output another folder links into goes.

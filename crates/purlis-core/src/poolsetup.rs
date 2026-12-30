@@ -443,8 +443,13 @@ pub enum Profile {
 pub enum SignIns {
     /// The runner wasn't asked: it isn't running.
     NotAsked,
-    /// A chat ran there without the sandbox, or may have, so it is neither asked nor believed.
-    Tainted,
+    /// A chat ran there without the sandbox, or may have, so it is neither asked nor believed:
+    /// what happened, as [`crate::runnertaint::signs_nothing_in_on`] says it.
+    Tainted(String),
+    /// A chat's start there was not answered, and purlis is still checking what it did (#10845),
+    /// or what this machine keeps of its runners cannot be read: neither asked nor believed until
+    /// that is known, and no new runner helps. What happened, in the same words.
+    Checking(String),
     /// The pool keeps the project's default profile, and no project is open to say which.
     NeedsProject,
     /// The runner couldn't say.
@@ -935,9 +940,19 @@ fn sign_ins_reading(facts: &Facts) -> Reading {
                 ),
             );
         }
-        SignIns::Tainted => {
+        SignIns::Checking(why) => {
             return Reading::attention(
-                crate::runnertaint::signs_nothing_in_on(name),
+                why.clone(),
+                action(
+                    ActionId::CheckAgain,
+                    "Check again",
+                    "Reads the pool again. It changes nothing.",
+                ),
+            );
+        }
+        SignIns::Tainted(why) => {
+            return Reading::attention(
+                why.clone(),
                 action(
                     ActionId::RemovePool,
                     "Remove the pool",
@@ -1814,6 +1829,19 @@ pub fn read_pool(here: &Here<'_>, name: &str) -> Result<PoolFacts, Refused> {
     pool_facts(here, name, engine_of(here), here.docker)
 }
 
+/// How the sign-ins of pool `name` stand where its runners are not trusted, or `None` where they
+/// are (D-2050-27, #10845).
+fn untrusted(config: &Path, name: &str) -> Option<SignIns> {
+    use crate::runnertaint::{Standing, standing};
+    standing(config, name).map(|standing| {
+        let why = standing.signs_nothing_in_on(name);
+        match standing {
+            Standing::Checking(_) | Standing::NotReadable => SignIns::Checking(why),
+            Standing::Marked(_) => SignIns::Tainted(why),
+        }
+    })
+}
+
 fn pool_facts(
     here: &Here<'_>,
     name: &str,
@@ -1835,12 +1863,13 @@ fn pool_facts(
     let runner = runner_of(here.config, docker, name);
     let sign_ins = match (&runner, docker) {
         // Whether it is awake or not: waking it would help nothing.
-        (Runner::Running | Runner::Asleep, Some(_))
-            if crate::runnertaint::pool_ran_unsandboxed(here.config, name) =>
-        {
-            SignIns::Tainted
+        (Runner::Running | Runner::Asleep, Some(docker)) => {
+            match (untrusted(here.config, name), &runner) {
+                (Some(untrusted), _) => untrusted,
+                (None, Runner::Running) => sign_ins_of(here, docker, name),
+                (None, _) => SignIns::NotAsked,
+            }
         }
-        (Runner::Running, Some(docker)) => sign_ins_of(here, docker, name),
         _ => SignIns::NotAsked,
     };
     let others = docker.and_then(|docker| {

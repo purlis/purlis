@@ -705,6 +705,29 @@ fn an_orphaned_task_s_report_is_kept_on_its_record_and_handed_to_its_asker_reope
     assert!(take_back(&root, by_the_steward).is_empty());
 }
 
+/// Whose words the one report waiting for `whose` holds, as its file says.
+fn whose_waits(root: &Path, whose: For<'_>) -> Vec<handback::Whose> {
+    let waiting = handback::waiting(root, whose);
+    assert_eq!(waiting.len(), 1);
+    handback::whose_words(root, &waiting[0].folder, &[waiting[0].name.clone()])
+}
+
+#[test]
+fn a_report_handed_over_late_or_kept_again_says_which_task_it_is_of() {
+    let its = [handback::Whose::Chat(TASK_ID.to_owned())];
+    let (_d, root) = project();
+    let (record, _report) = reported_to_nobody(&root);
+    let owing = take_back(&root, by_the_steward);
+
+    give_back(&root, &owing);
+    assert_eq!(whose_waits(&root, For::Place(&alpha())), its);
+
+    let owing = take_back(&root, by_the_steward);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
+    assert_eq!(whose_waits(&root, For::Chat(12)), its);
+    assert_eq!(record.worker.chat.id.as_deref(), Some(TASK_ID));
+}
+
 #[test]
 fn a_report_another_chat_read_from_the_workspace_still_reaches_the_asker_reopened() {
     let (_d, root) = project();
