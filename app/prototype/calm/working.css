@@ -11,7 +11,7 @@
 
 /* ---- A: an open ring, in the corner where the other marks stand -------------------------------------- */
 [data-work="ring"] .working { inline-size: 100%; block-size: 100%; }
-[data-work="ring"] .working > svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; rotate: -60deg; animation: working-breathe 2.4s ease-in-out infinite alternate; }
+[data-work="ring"] .working > svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; rotate: -60deg; animation: working-breathe var(--ms2400) ease-in-out infinite alternate; }
 /* It turns only where the person looks: the front pane's head, and a button just pressed. */
 [data-work="ring"] :is(.w-pane[data-front] .w-pane-head, .w-tab[data-on][data-head], .w-sheet-turns) .working > svg { animation: working-turn 2.4s linear infinite; }
 .working circle { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
@@ -24,28 +24,28 @@
 /* ---- B: a light that goes round the square's own edge -------------------------------------------------- */
 [data-work="light"] .calm-mark[data-state="working"] .calm-who { mask-image: none; }
 [data-work="light"] .calm-shape[data-state="working"] { inset: var(--who-top, 1px) auto auto 0; inline-size: var(--mark) !important; block-size: var(--mark) !important; }
-[data-work="light"] .working { position: absolute; inset: -2px; border-radius: min(7px, calc(var(--radius-md) + 1.5px)); overflow: hidden; padding: 1.5px; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); background: color-mix(in srgb, var(--text-primary) 26%, transparent); }
+[data-work="light"] .working { position: absolute; inset: -2px; border-radius: min(var(--r8), calc(var(--radius-md) + 1.5px)); overflow: hidden; padding: 1.5px; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); background: color-mix(in srgb, var(--text-primary) 26%, transparent); }
 [data-work="light"] .working > svg { display: none; }
-[data-work="light"] .working > i { position: absolute; inset: -30%; background: conic-gradient(transparent 0 62%, var(--text-primary) 88%, transparent 90%); animation: working-turn 2.4s linear infinite; }
-[data-work="light"] .working[data-alone] { position: relative; inset: auto; display: inline-block; flex: none; box-sizing: border-box; inline-size: 13px; block-size: 13px; vertical-align: -2px; border-radius: min(4px, var(--radius-md)); }
+[data-work="light"] .working > i { position: absolute; inset: -30%; background: conic-gradient(transparent 0 62%, var(--text-primary) 88%, transparent 90%); animation: working-turn var(--ms2400) linear infinite; }
+[data-work="light"] .working[data-alone] { position: relative; inset: auto; display: inline-block; flex: none; box-sizing: border-box; inline-size: 13px; block-size: 13px; vertical-align: -2px; border-radius: min(var(--r4), var(--radius-md)); }
 
 /* ---- C: a line under the square, with a light that runs along it. No letter is bitten. ----------------- */
 [data-work="line"] .calm-mark[data-state="working"] .calm-who { mask-image: none; }
 [data-work="line"] .calm-shape[data-state="working"] { inset: calc(var(--mark) + var(--who-top, 1px) + 2px) auto auto 0; inline-size: var(--mark) !important; block-size: 2px !important; }
 [data-work="line"] .working { position: absolute; inset: 0; inline-size: 100%; block-size: 2px; border-radius: 1px; overflow: hidden; background: color-mix(in srgb, var(--text-primary) 24%, transparent); }
 [data-work="line"] .working > svg { display: none; }
-[data-work="line"] .working > i { position: absolute; inset: 0 auto 0 0; inline-size: 40%; border-radius: 1px; background: var(--text-primary); animation: working-run 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+[data-work="line"] .working > i { position: absolute; inset: 0 auto 0 0; inline-size: 40%; border-radius: 1px; background: var(--text-primary); animation: working-run var(--ms2400) ease-out infinite; }
 [data-work="line"] .working[data-alone] { position: relative; inset: auto; display: inline-block; flex: none; inline-size: 14px; vertical-align: 3px; }
 
 /* A busy button: the app's own ring is A's. B and C are drawn in its place. */
-:is([data-work="ring"], [data-work="light"], [data-work="line"]) [data-scope="button"] .spinning { animation-duration: 2.4s; }
+:is([data-work="ring"], [data-work="light"], [data-work="line"]) [data-scope="button"] .spinning { animation-duration: var(--ms2400); }
 :is([data-work="light"], [data-work="line"]) [data-scope="button"] .spinning { visibility: hidden; }
 :is([data-work="light"], [data-work="line"]) [data-part="icon"]:has(> .spinning) { position: relative; }
 [data-work="line"] [data-part="icon"]:has(> .spinning)::before, [data-work="light"] [data-part="icon"]:has(> .spinning)::before { content: ""; position: absolute; inset: 0; margin: auto; }
 [data-work="line"] [data-part="icon"]:has(> .spinning)::before { inline-size: 14px; block-size: 2px; border-radius: 1px; background: color-mix(in srgb, var(--text-primary) 24%, transparent); }
-[data-work="line"] [data-part="icon"]:has(> .spinning)::after { content: ""; position: absolute; inset: calc(50% - 1px) auto auto 0; inline-size: 5.6px; block-size: 2px; border-radius: 1px; background: var(--text-primary); animation: working-there 2.4s ease-in-out infinite alternate; }
+[data-work="line"] [data-part="icon"]:has(> .spinning)::after { content: ""; position: absolute; inset: calc(50% - 1px) auto auto 0; inline-size: 5.6px; block-size: 2px; border-radius: 1px; background: var(--text-primary); animation: working-there var(--ms2400) ease-in-out infinite alternate; }
 @keyframes working-there { to { transform: translateX(8.4px); } }
-[data-work="light"] [data-part="icon"]:has(> .spinning)::before { inline-size: 13px; block-size: 13px; border-radius: 50%; padding: 1.5px; box-sizing: border-box; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); background: conic-gradient(color-mix(in srgb, var(--text-primary) 26%, transparent) 0 55%, var(--text-primary) 90%); animation: working-turn 2.4s linear infinite; }
+[data-work="light"] [data-part="icon"]:has(> .spinning)::before { inline-size: 13px; block-size: 13px; border-radius: 50%; padding: 1.5px; box-sizing: border-box; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); background: conic-gradient(color-mix(in srgb, var(--text-primary) 26%, transparent) 0 55%, var(--text-primary) 90%); animation: working-turn var(--ms2400) linear infinite; }
 
 /* Idle has no mark: nothing works, nothing waits. Its square is an outline, whole. */
 :is([data-work="ring"], [data-work="light"], [data-work="line"]) .calm-shape[data-state="idle"] { display: none; }

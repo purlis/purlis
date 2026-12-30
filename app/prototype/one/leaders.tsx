@@ -1,13 +1,12 @@
 // PROTOTYPE (#10909), throwaway: never merged. What the leaders' research asked for, each as small as it can be:
 // back after a while, the next chat that needs you and the way back, your own last words, and "allowed 3 times".
-import { useEffect } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { openAsks } from "../notices/Hand";
 import { Warn } from "../notices/Card";
 import { keyTo } from "../notices/place";
 import { inOrder, lasting, put, q, useQ, type Ask, type Ended } from "../notices/queue";
-import { askedOf, frontOf, get, handled, openChat, say, set, wentWrong, type S } from "../whole/store";
+import { askedOf, frontOf, get, openChat, say, set, wentWrong, type S } from "../whole/store";
 import { Icon, useAll } from "../whole/ui";
 
 // ---- Back after half an hour --------------------------------------------------------------------------
@@ -43,7 +42,7 @@ export function Away() {
 }
 export const awayWaits = (s: S) => s.away !== null && linesOf(s, q().asks).length > 0;
 
-// ---- One key to the next, one back ------------------------------------------------------------------------
+// ---- To the next, and back (⌘K; the app has its own use for ⌥⌘ and the arrows) ------------------------------------------------------------------------
 let origin: { chat: string; typed: boolean } | null = null;
 const termOf = (id: string) => document.querySelector<HTMLElement>(`[data-pane="${id}"] .n-term textarea`);
 export function toNext() {
@@ -67,27 +66,6 @@ export function toOrigin() {
 }
 /** After a no: its terminal, where it can be told why. */
 export const tellWhy = (id: string) => { openChat(id); keyTo(() => termOf(id)); };
-export function useLeaderKeys() {
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => {
-      const command = event.metaKey || event.ctrlKey;
-      if (command && event.altKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-        event.preventDefault(); event.stopImmediatePropagation();
-        return event.key === "ArrowDown" ? toNext() : toOrigin();
-      }
-      if (command && event.shiftKey && !event.altKey && event.key.toLowerCase() === "d") {
-        event.preventDefault(); event.stopImmediatePropagation();
-        const row = (event.target as Element).closest?.<HTMLElement>('[data-view="chats"] [data-row]')?.dataset.row;
-        const id = row ?? frontOf(get());
-        if (id !== undefined) handled(id);
-      }
-      return undefined;
-    };
-    addEventListener("keydown", down, true);
-    return () => removeEventListener("keydown", down, true);
-  }, []);
-}
-
 // ---- Your own last words -------------------------------------------------------------------------------------
 /** A pane's second line. Where the person wrote to the chat, a press shows what, word for word. */
 export function Doing({ id, open, turn, front }: { id: string; open: boolean; turn: () => void; front: boolean }) {

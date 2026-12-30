@@ -1,47 +1,47 @@
 /* PROTOTYPE (#10907), throwaway: never merged. The calm ask (`Ask.tsx`): one shape for every kind.
    Rows of 18, one weight that stands out, one colour that warns. */
-.n-one { container-type: inline-size; gap: 2px; padding: 10px 12px; }
-.w-window .n-one .n-q > h3 { font-size: 13px; }
-.w-window .n-one .n-what { color: var(--text-muted); font-size: 12px; }
-.w-window .n-one[data-kind="question"] .n-what { color: var(--text-secondary); font-size: 13px; }
-.w-window .n-one .n-what[data-code] { color: var(--text-primary); font: 12px/18px var(--font-mono); white-space: pre-wrap; }
-.w-window .n-one .n-grave { display: flex; gap: 6px; color: var(--text-primary); font-size: 12px; }
-.n-one :is(.n-grave, .n-fold) > .n-warn { flex: none; inline-size: 12px !important; block-size: 12px !important; margin-block-start: 3px; }
+.n-one { container-type: inline-size; gap: 2px; padding: var(--d12) var(--d12); }
+.w-window .n-one .n-q > h3 { font-size: var(--t13); }
+.w-window .n-one .n-what { color: var(--text-muted); font-size: var(--t12); }
+.w-window .n-one[data-kind="question"] .n-what { color: var(--text-secondary); font-size: var(--t13); }
+.w-window .n-one .n-what[data-code] { color: var(--text-primary); font: var(--t12)/var(--l16) var(--font-mono); white-space: pre-wrap; }
+.w-window .n-one .n-grave { display: flex; gap: var(--d8); color: var(--text-primary); font-size: var(--t12); }
+.n-one :is(.n-grave, .n-fold) > .n-warn { flex: none; inline-size: var(--i12) !important; block-size: var(--i12) !important; margin-block-start: var(--d4); }
 /* The one row everything else is behind. Its arrow follows its words, so it needs no column. */
-.w-window .n-fold { display: flex; align-items: flex-start; gap: 4px; min-block-size: 24px; margin-inline: -4px; padding: 3px 4px !important; border-radius: var(--radius-control); color: var(--text-muted) !important; font-size: 12px !important; line-height: 18px !important; text-align: start; }
+.w-window .n-fold { display: flex; align-items: flex-start; gap: var(--d4); min-block-size: 24px; margin-inline: calc(-1 * var(--d4)); padding: var(--d4) var(--d4) !important; border-radius: var(--radius-control); color: var(--text-muted) !important; font-size: var(--t12) !important; line-height: var(--l16) !important; text-align: start; }
 .w-window .n-fold:hover { background: var(--step-1); color: var(--text-primary) !important; }
 .w-window .n-fold:active { background: var(--step-3); }
-.n-fold > svg { flex: none; inline-size: 12px; block-size: 12px; margin-block-start: 3px; stroke-width: 1.5; transition: rotate 100ms ease-out; }
+.n-fold > svg { flex: none; inline-size: var(--i12); block-size: var(--i12); margin-block-start: var(--d4); stroke-width: var(--stroke); transition: rotate var(--ms100) ease-out; }
 .n-fold[aria-expanded="true"] > svg { rotate: 90deg; }
-.n-fold > small { margin-inline-start: auto; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.n-folded { display: grid; gap: 6px; padding-block: 2px 6px; font-size: 12px; }
-.n-folded > .n-command { display: block; padding: 7px 8px; border-radius: min(6px, var(--radius-md)); background: var(--surface-deep); color: var(--terminal-foreground); white-space: pre-wrap; user-select: text; }
-.w-window .n-asker { display: flex; align-items: center; gap: 6px; min-block-size: 20px; color: var(--text-muted); font-size: 12px; }
+.n-fold > small { margin-inline-start: auto; font-size: var(--t12); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.n-folded { display: grid; gap: var(--d8); padding-block: 2px var(--d8); font-size: var(--t12); }
+.n-folded > .n-command { display: block; padding: var(--d8) var(--d8); border-radius: min(var(--r6), var(--radius-md)); background: var(--surface-deep); color: var(--terminal-foreground); white-space: pre-wrap; user-select: text; }
+.w-window .n-asker { display: flex; align-items: center; gap: var(--d8); min-block-size: 20px; color: var(--text-muted); font-size: var(--t12); }
 [data-calm] .n-asker > .calm-mark { --mark-box: 16px; --mark: 16px; }
-[data-calm] .n-asker .calm-who { inset: 0; font-size: 9px; border-radius: 4px; }
+[data-calm] .n-asker .calm-who { inset: 0; font-size: var(--t12); border-radius: var(--r4); }
 .w-window .n-asker-name { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font-size: inherit; }
 .w-window .n-asker-name:hover { color: var(--text-primary); }
 .n-asker > :last-child { flex: none; margin-inline-start: auto; font-variant-numeric: tabular-nums; }
-.n-one > .n-foot { margin-block-start: 6px; }
+.n-one > .n-foot { margin-block-start: var(--d8); }
 .n-one[data-look="b"] > .n-asker { margin-block-end: 2px; }
-.n-kinds > div { display: grid; gap: 16px 24px; align-items: start; margin-block-end: 24px; }
+.n-kinds > div { display: grid; gap: var(--d16) var(--d24); align-items: start; margin-block-end: var(--d24); }
 /* A: one column for the mark of every line, 16 wide, and the words beside it. */
-.n-one[data-four] .n-q { gap: 6px; }
-.n-kind { flex: none; box-sizing: border-box; inline-size: 16px; block-size: 18px; padding: 2px 1px; stroke-width: 1.5; color: var(--text-muted); }
-.n-one[data-four] h3 > code { font-weight: 600; }
-.n-one[data-four] .n-grave > .n-warn { inline-size: 16px !important; padding-inline: 2px; box-sizing: border-box; }
-.n-one[data-four] > :is(.n-what, .n-why) { padding-inline-start: 22px; }
-.w-window .n-one .n-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
-.n-one[data-four] > .n-foot { display: flex; align-items: flex-start; gap: 4px; }
+.n-one[data-four] .n-q { gap: var(--d8); }
+.n-kind { flex: none; box-sizing: border-box; inline-size: 16px; block-size: 18px; padding: 2px 1px; stroke-width: var(--stroke); color: var(--text-muted); }
+.n-one[data-four] h3 > code { font-weight: var(--w6); }
+.n-one[data-four] .n-grave > .n-warn { inline-size: var(--i16) !important; padding-inline: 2px; box-sizing: border-box; }
+.n-one[data-four] > :is(.n-what, .n-why) { padding-inline-start: var(--d24); }
+.w-window .n-one .n-why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--t12); }
+.n-one[data-four] > .n-foot { display: flex; align-items: flex-start; gap: var(--d4); }
 .n-one[data-four] .n-foot-in { flex: 1 1 0; }
-.w-window .n-fold-end { flex: none; margin: 2px -4px 0 0; }
+.w-window .n-fold-end { flex: none; margin: 2px calc(-1 * var(--d4)) 0 0; }
 /* How far a slow one is, and Stop, need the whole line. */
 .n-foot:has([data-far]) > .n-fold-end { display: none; }
-.n-one[data-four] > .n-folded { margin-block-start: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--border-subtle); }
+.n-one[data-four] > .n-folded { margin-block-start: var(--d4); padding-block-start: var(--d8); border-block-start: 1px solid var(--border-subtle); }
 .n-one[data-four] > .n-folded > .n-details { padding: 0; margin: 0 !important; border: 0; }
 /* A narrow column: Details has a row of its own under the answers. */
 @container (width < 220px) { .n-one[data-four] > .n-foot { display: grid; justify-items: start; } }
 /* The count of what else is grave is whole; the sentence before it gives way. */
 .n-one[data-four] .n-grave > span:not(.n-warn) { flex: 0 1 auto; min-inline-size: 0; }
 .n-one[data-four] .n-grave:has(> b) > span:not(.n-warn) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.n-one .n-grave > b { flex: none; margin-inline-start: -6px; font-weight: 400; }
+.n-one .n-grave > b { flex: none; margin-inline-start: calc(-1 * var(--d8)); font-weight: var(--w4); }

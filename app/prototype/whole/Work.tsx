@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown, Columns2, Pin, Plus, Rows2, ShieldOff, Square, X } from "lucide-react";
 import { Mark } from "../calm/parts";
+import { reduced } from "../notices/Act";
 import { Shape } from "../calm/Shape";
 import { SAID } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
@@ -19,7 +20,8 @@ import { FoldRail, Held, HeldLines, NoSandbox, StopShape } from "./two";
 import { useWide } from "./Shell";
 import { Working } from "../calm/Working";
 import { details } from "./quiet";
-import { Joined, Lead, PageIn, pageOf, useTabs } from "./Tabs";
+import { Joined, Lead, useTabs } from "./Tabs";
+import { kindOf, Page } from "./pages";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Handle, Icon, More, useAll, useLook, useSlot } from "./ui";
 
@@ -52,11 +54,19 @@ export function Work() {
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
         {tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
-          <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
+          <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Line /><Button variant="primary" onPress={startChat}>Start a chat</Button></div>
         )}
       </div>
     </main>
   );
+}
+
+/** The tree's own line, from the words to the one thing to do. It draws itself once. */
+let drawn = false;
+function Line() {
+  const [now] = useState(() => !drawn && !reduced());
+  useEffect(() => { drawn = true; }, []);
+  return <svg viewBox="0 0 24 28" aria-hidden="true" data-drawn={now ? "now" : undefined}><path pathLength="1" d="M.5 0V16a6 6 0 0 0 6 6H24" /></svg>;
 }
 
 /** A tab's panes as the app's own picture of a split takes them. */
@@ -167,7 +177,10 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
       <SplitTo id={id} dir="column" tab={tab} />
       <More
         label={`More for ${chat.name}`} tab={tab}
-        groups={[
+        groups={kindOf(id) ? [
+          { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
+          { rows: [{ id: "close", says: "Close the pane", act: () => closePane(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
+        ] : [
           { rows: [{ id: "right", says: "Split to the right", act: () => split(id, "row") }, { id: "below", says: "Split below", act: () => split(id, "column") }] },
           { rows: [...(two ? [{ id: "details", says: "Details", act: () => requestAnimationFrame(() => details(id, document.querySelector(".w-tab[data-on] > button") ?? document.querySelector(".w-pane[data-front] .w-who"))) }] : []), { id: "brief", says: "Read its brief", act: () => say("The brief is not drawn here") }, { id: "activity", says: "Show its activity", act: () => say("The activity is not drawn here") }] },
           { rows: [...(two ? [{ id: "close", says: "Close the pane", act: () => closePane(id) }] : []), { id: "sleep", says: "Hibernate", act: () => hibernate(id) }, { id: "tab", says: "Move to its own tab", act: () => { closePane(id); openChat(id); } }, ...(two && pin ? [{ id: "pin", says: pin.pinned ? "Unpin its tab" : "Pin its tab", act: () => pinTab(pin.id) }] : [])] },
@@ -204,7 +217,6 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
   const holding = s.bell === id;
   const setHolding = (to: boolean) => set({ bell: to ? id : null });
   const { head } = useTabs(tab);
-  const page = pageOf(s.chats[id]);
   const chat = s.chats[id];
   const front = frontOf(s) === id;
   const single = tab.tree.kind === "chat";
@@ -240,7 +252,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
           {!inBar && <PaneButtons id={id} always={choices.buttons === "always" || (choices.buttons === "front" && front)} />}
         </header>
       )}
-      {page ? <PageIn page={page} /> : <Terminal id={id} front={front} />}
+      {kindOf(id) ? <Page id={id} /> : <Terminal id={id} front={front} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {peek && !(holding && front) && s.refused?.id !== id && (

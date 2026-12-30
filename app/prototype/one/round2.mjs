@@ -10,7 +10,7 @@ const run = (f, arg) => page.evaluate(f, arg);
 const take = (name) => page.screenshot({ path: `${shots}r2-${name}.png` });
 const step = async (name, act) => { try { await act(); } catch (error) { said(false, `${name} could not be pressed`, String(error.message).split("\n").slice(0, 2).join(" ")); } };
 /** These asks and no others, every one open, the pointer away, and time enough for the list to have settled. */
-const set = async (cards, settle = 1200) => {
+const set = async (cards, settle = 1700) => {
   await page.keyboard.press("Escape"); await page.mouse.move(700, 500);
   await run((some) => {
     const asks = some.map(([card, more], at) => ({ ...notices.make(card, notices.HIDDEN), since: Date.now() - (30 - at) * 60_000, ...(card === "reach" || card === "run" || card === "login" ? { until: Date.now() + (900 + at) * 1000 } : {}), ...more }));

@@ -34,8 +34,8 @@ const set = async (kind) => {
     window.typed = "";
   }, [kind, place]);
   // What came takes no answer for a second.
-  await wait(1150);
-  if (pane) { await page.locator("[data-pane] [data-opens]").first().click(); await page.mouse.move(1, 1); await wait(250); }
+  await wait(1650);
+  if (pane) { await page.locator("[data-pane] [data-opens]").first().click(); await page.mouse.move(1, 1); await wait(1650); }
 };
 let bad = 0, all = 0, at = 0, late = 0;
 const root = pane ? ".n-over" : ".n-asks";

@@ -20,18 +20,19 @@ export const CHOICES = {
   line: { says: "The line round what you are on", options: { grey: "grey", accent: "the workspace's colour" } },
   signs: { says: "Memory and Skills", options: { tried: "brain and cap", one: "box and sparkle, as today", was: "every sign as D was" } },
   acts: { says: "Behaviour", options: { two: "round two's", one: "round one's" } },
+  foot: { says: "A project's tile", options: { no: "A grey, as now", own: "B a line in the project's own colour" } },
   count: { says: "The hand says", options: { true: "the true number", nine: "9+" } },
 } as const;
 export type Key = keyof typeof CHOICES;
 export type Choices = { [K in Key]: keyof (typeof CHOICES)[K]["options"] };
-const was = { pick: "was", pitch: "30", icons: "20", tight: "no", low: "as", signs: "was", tabs: "as", line: "grey" } as const;
+const was = { pick: "was", pitch: "30", icons: "20", tight: "no", low: "as", signs: "was", tabs: "as", line: "grey", foot: "no" } as const;
 const same = { ...was, accent: "lavender", work: "lit", marks: "in", count: "nine", card: "ask", acts: "one" } as const;
 export type V = "m" | "a" | "b" | "c" | "d";
 export const VERSIONS: Record<V, { name: string; choices: Choices }> = {
   // The maintainer's own mix, put together on the bar, on the second round's behaviour.
   m: { name: "The mix", choices: {
     frame: "shared", rail: "joined", head: "line", column: "two", says: "doing", buttons: "head", accent: "workspace", work: "ring", marks: "out", count: "nine",
-    pick: "c", pitch: "36", icons: "16", tight: "no", card: "ask", low: "ends", signs: "tried", tabs: "join", line: "grey", acts: "two",
+    pick: "c", pitch: "36", icons: "16", tight: "no", card: "ask", low: "ends", signs: "tried", tabs: "join", line: "grey", foot: "no", acts: "two",
   } },
   d: { name: "Round two", choices: { ...was, card: "hover", acts: "two", accent: "lavender", work: "none", marks: "out", count: "true", frame: "lifted", rail: "joined", head: "line", column: "one", says: "tab", buttons: "head" } },
   a: { name: "A Sheets", choices: { ...same, frame: "sheets", rail: "tiles", head: "title", column: "one", says: "name", buttons: "front" } },

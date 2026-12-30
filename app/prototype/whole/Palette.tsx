@@ -7,6 +7,7 @@ import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook, useSlot } from "./ui";
+import { openPage } from "./pages";
 
 export function Palette() {
   const [asked, setAsked] = useState("");
@@ -20,11 +21,11 @@ export function Palette() {
   const slot = useSlot();
   const all: [string, string, () => void][] = [
     ["Open Asks", "⌘⇧I", slot.showAsks ?? showAsks],
-    ["New chat", "", startChat],
-    ["Next chat that needs you, or is to read", "⌥⌘↓", toNext], ["Back to where you were", "⌥⌘↑", toOrigin],
+    ["New chat", "⌘N", startChat],
+    ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
     ...(front ? ([
-      ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ["Stop this chat", "", () => stopChat(front)],
+      ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ...(front.startsWith("page:") ? [] : [["Stop this chat", "", () => stopChat(front)] as [string, string, () => void]]),
       ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopTree(front)]] : []),
       ...(two ? [["Close this pane", "", () => closePane(front)]] : []),
     ] as [string, string, () => void][]) : []),
@@ -33,6 +34,7 @@ export function Palette() {
       [s.noRail ? "Show the projects" : "Hide the projects", "", () => set({ noRail: !s.noRail })],
       ...(tab ? [[tab.pinned ? "Unpin this tab" : "Pin this tab", "", () => pinTab(tab.id)]] : []),
     ] as [string, string, () => void][]) : []),
+    ["Dispatches of this project", "", () => openPage("table", "all")],
     ["Show or hide the lower view", "⌘J", () => toggleLow("left")],
     ...VIEWS.flatMap((one): [string, string, () => void][] => [
       [`Show ${one.name}`, "", () => ends.on ? showEnd(one.side, one.id) : s[one.side].top !== one.id && pressView(one.side, one.id)],
@@ -41,7 +43,8 @@ export function Palette() {
     ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
     ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
     [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${running(s, true).length} chats` : "Start again what was stopped", "", () => stopAll(true)], ...(s.stopped === null ? [[`Stop everything: ${running(s, false).length} chats, in every project`, "", () => stopAll()] as [string, string, () => void]] : []),
-    ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => set({ ws: { ...s.ws, [s.project]: one } })]),
+    ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => { set({ ws: { ...s.ws, [s.project]: one } }); toTerminal(); }]),
+    ...PROJECTS.slice(0, s.size.projects).flatMap((one, at): [string, string, () => void][] => (at === s.project ? [] : [[`Go to ${one}`, "Project", () => { set({ project: at }); toTerminal(); }]])),
     ...Object.values(s.chats).filter((one) => one.project === s.project).map((one): [string, string, () => void] => [one.name, one.ws, () => openChat(one.id)]),
   ];
   const shown = all.filter(([says]) => says.toLowerCase().includes(asked.toLowerCase())).slice(0, 60);

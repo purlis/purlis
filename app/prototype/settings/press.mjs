@@ -3,7 +3,7 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../shoot.mjs";
 
-const at = pathToFileURL(fileURLToPath(new URL("../dist/one.html", import.meta.url))).href;
+const at = pathToFileURL(process.env.DIST ? `${process.env.DIST}/one.html` : fileURLToPath(new URL("../dist/one.html", import.meta.url))).href;
 const versions = process.argv[2] ? [process.argv[2]] : ["a", "b", "c"];
 const browser = await launch(process.env.BROWSER ?? "chromium");
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });

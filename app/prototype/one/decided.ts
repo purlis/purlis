@@ -39,6 +39,16 @@ const ask = (card: string, ...css: string[]) => () => {
 
 export type Line = { says: string; show?: () => void };
 export const DECIDED: { title: string; lines: Line[] }[] = [
+  { title: "How to read this page", lines: [
+    { says: "Where this page lacks something the app already does well, the app's behaviour is what the design means. It is no finding." },
+    { says: "A terminal here is a picture. The app's has a mode for screen readers." },
+  ] },
+  { title: "Keys", lines: [
+    { says: "The app's own keys, all of them. On a Mac only ⌘ is the window's: ⌃K and ⌃J stay the terminal's." },
+    { says: "⌘⇧I goes to the next ask: in this view, then in the workspace, then in the project, then back to the terminal.", show: () => { work(); openAsks(); point('[data-view="asks"] .n-asks'); } },
+    { says: "Whatever brings a chat to the front brings the keyboard into its terminal." },
+    { says: "F6 goes to every region and pane. Tab stops once in each, and the arrows go inside." },
+  ] },
   { title: "The window", lines: [
     { says: "One frame round the work, and one line between two panes.", show: at(".w-panes") },
     { says: "One bar for projects and views.", show: at(".w-joined") },
@@ -60,6 +70,8 @@ export const DECIDED: { title: string; lines: Line[] }[] = [
     { says: "The hand hops three times when something new needs you, then is still and lit.", show: () => { work(); add(make("question", frontOf(get()) ?? null)); put({ hops: q().hops + 1 }); point(".w-hand"); } },
     { says: "Three views: Asks, Log and Notices.", show: () => { work(); openAsks("project"); point('[aria-label="Right views"] .w-end') } },
     { says: "An ask floats over its own pane as one line.", show: ask("question", ".n-line") },
+    { says: "An answer that lets something run takes no press for 1.5 s after it was drawn or moved." },
+    { says: "What a chat wants to run or reach is drawn as it is: every quote, line end and hidden letter." },
     { says: "A push takes two presses: see the changes, then push.", show: ask("ci6", ".n-line") },
     { says: "What is urgent and the first three asks are open. The rest are rows.", show: () => { work(); openAsks("project"); point('[data-view="asks"] .n-asks') } },
     { says: "An ask nobody answers makes the hand hop again after 5, 10, 20 and 40 minutes, then each hour.", show: () => { work(); put({ hops: q().hops + 1 }); point(".w-hand"); } },

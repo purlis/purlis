@@ -8,7 +8,8 @@ import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Tree, TreeRow, type Key } from "../../src/ui/tree/Tree";
 import { initialsOf } from "../../src/PersonaMark";
-import { tintVariables, type Theme } from "../../src/theme/theme";
+import type { Theme } from "../../src/theme/theme";
+import { tinted } from "./themes";
 import { isQuiet, SAID, Shape, type State } from "./Shape";
 import { lineStyle, linesOf } from "./lines";
 
@@ -25,7 +26,7 @@ export function Mark({ who, state, theme, colour }: { who: string; state?: State
         className="calm-who"
         data-initials={initialsOf(who)}
         data-short={initialsOf(who)[0]}
-        style={tintVariables(theme, colour ?? colourOf(who), ["accent.base"]) as CSSProperties}
+        style={tinted(theme, colour ?? colourOf(who), ["accent.base"]) as CSSProperties}
         aria-hidden="true"
       />
       {state !== undefined && <Shape state={state} />}
@@ -165,7 +166,7 @@ export function CalmTree({
               ) : (
                 <>
                   {below && <Shape state={below} alone />}
-                  <span>{waiting || wrong || count(node)}</span>
+                  <span>{waiting || wrong || count(node)}<span className="sr-only"> under it</span></span>
                 </>
               ) : (
                 node.fact !== undefined && <span className="calm-fact">{node.fact}</span>

@@ -19,6 +19,8 @@ import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
 import { Icon, More, Pick, useAll, useLook, useSlot, type Group } from "./ui";
+import { openPage } from "./pages";
+import { Nothing } from "./rests";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
 const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
@@ -67,10 +69,11 @@ export function ViewIn({ side, id, low }: { side: Side; id: string; low: boolean
     ],
   };
   const Drawn = DRAWN[id];
+  const { bad } = useAll();
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : bad && (id === "memory" || id === "repos") ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id} bad={bad} /></> : <Drawn groups={[place]} low={low} />}
     </section>
   );
 }
@@ -336,13 +339,13 @@ function Plain({ name, groups, rows, act, find, add }: { name: string; groups: G
 }
 function Memory({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={() => notDrawn("The note")} add={() => notDrawn("A new note")} />;
+  return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={(id) => openPage("note", memoriesIn(s.size).find((one) => one.id === id)!.text)} add={() => notDrawn("A new note")} />;
 }
 function Sessions({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Sessions" groups={groups} rows={sessionsIn(s.size)} find act={() => notDrawn("The record")} />;
+  return <Plain name="Sessions" groups={groups} rows={sessionsIn(s.size)} find act={(id) => { const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
 }
-const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={PERSONAS.map((one) => ({ id: one, text: one, who: one }))} act={() => notDrawn("The persona")} add={() => notDrawn("A new persona")} />;
+const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={PERSONAS.map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => notDrawn("A new persona")} />;
 const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={SKILLS.map((one) => ({ id: one, text: one }))} act={() => notDrawn("The skill")} />;
 const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={vaults.map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => notDrawn("The vault")} />;
 function Todos({ groups }: Props) {
@@ -368,6 +371,9 @@ function Explorer({ groups }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set(["src", "src/basket"]));
   const [chosen, setChosen] = useState("src/basket/keep.ts");
   const below = s.left.low === "repos";
+  // The file of the pane in front, as Chats shows the chat of it.
+  const front = frontOf(s);
+  const shown = front?.startsWith("page:file:") ? front.slice(10) : undefined;
   const nodes = useMemo(() => {
     const made = (some: File[], at: string): Node[] => some.flatMap((one): Node[] => {
       const id = at + one.name;
@@ -380,6 +386,7 @@ function Explorer({ groups }: Props) {
   return (
     <>
       <Head name="Explorer" groups={groups} />
+      {s.branch !== null && <div className="w-line"><Button onPress={() => openPage("diff", s.branch!)}>See its changes</Button></div>}
       {s.branch !== null && (
         <button type="button" className="w-back" onClick={() => { set({ branch: null, ...(below || ends.on ? {} : { left: { ...s.left, top: "repos" } }) }); if (ends.on) showEnd("left", "repos"); }}>
           <ArrowLeft aria-hidden="true" /><span>{below ? "All files" : "Repos"}</span><b>{s.branch}</b>
@@ -387,11 +394,11 @@ function Explorer({ groups }: Props) {
       )}
       <div className="w-scroll">
         <CalmTree
-          files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={chosen}
+          files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={shown ?? chosen}
           onOpen={(id) => {
             if (!id.includes(".")) return setOpen(turned(open, id));
             setChosen(id);
-            return notDrawn(id.split("/").at(-1)!);
+            return openPage("file", id);
           }}
         />
       </div>
@@ -437,7 +444,7 @@ function Find({ groups }: Props) {
       <div className="w-line"><TextField aria-label="Search files" placeholder="Search files" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>
       <div className="w-scroll">
         {hits.length === 0 ? <div className="w-empty"><p>{asked ? "Nothing matches." : "Type what to look for."}</p></div> : (
-          <List aria-label="Found" onAction={(id) => { setLast(hits[Number(id)]); notDrawn("The file"); }}>
+          <List aria-label="Found" onAction={(id) => { setLast(hits[Number(id)]); openPage("file", hits[Number(id)][0]); }}>
             {hits.map(([file, line], at) => <ListRow key={at} id={String(at)} textValue={line} current={choices.pick !== "was" && last === hits[at]} data-two=""><Two first={<span className="calm-mono">{line}</span>} second={file} /></ListRow>)}
           </List>
         )}

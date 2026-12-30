@@ -12,9 +12,9 @@ import { goAsks, waitingAway } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskCard } from "./Ask";
-import { Breaks, holdsSays, Left, Rich } from "./Card";
+import { Breaks, holdsSays, Left, raw, Rich } from "./Card";
 import { isSmall } from "./face";
-import { goBack, hold, keyTo, shifted } from "./place";
+import { goBack, hold, keyTo } from "./place";
 import { dismiss, holds, put, q, takeBack, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
 import { tellWhy } from "../one/leaders";
 import { switches } from "./switches";
@@ -41,15 +41,17 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   const area = useRef<HTMLDivElement>(null);
   const slots = useRef<Slot[]>([]);
   const heights = useRef(new Map<string, number>());
-  /** Where each card stood when the list was last drawn, in the list and on the screen. */
-  const stood = useRef<Map<string, [number, number]> | null>(null);
+  /** Until when it stays as it is, a second after the pointer or the keyboard left it. */
+  const still = useRef(0);
+  /** What came while somebody was here, and was not in sight yet: said on the head's line. */
+  const came = useRef<string[]>([]);
   /** Answered ones whose room was given back, once they had gone out of sight above. */
   const slim = useRef(new Set<string>());
   const inside = useRef(false);
   const focused = useRef<string | null>(null);
 
   // ---- The places
-  const held = slots.current.length > 0 && (inside.current || (area.current?.contains(document.activeElement) ?? false) || focused.current !== null);
+  const held = slots.current.length > 0 && (inside.current || performance.now() < still.current || (area.current?.contains(document.activeElement) ?? false) || focused.current !== null);
   const was = slots.current;
   const next: Slot[] = [];
   if (held) {
@@ -62,34 +64,24 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       // However it went, also dismissed: its room stays while somebody is here.
       if (gone) next.push({ ...one, gone, high: one.high ?? heights.current.get(idOf(one)) });
     }
-    for (const one of asks) if (live.has(one.id)) next.push({ ask: one, open: false });
+    for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, open: false }); came.current.push(one.id); }
   } else {
     // What the person opened keeps its ×: a title that wraps again would move what is under it.
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
     asks.forEach((ask, at) => next.push({ ask, open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
     for (const gone of overs) next.splice(Math.min(next.length, Math.max(0, was.findIndex((one) => idOf(one) === gone.ask.id))), 0, { ask: gone.ask, open: false, gone });
   }
+  if (!held) came.current = [];
   slots.current = next;
   const isOpen = (one: Slot) => all.turned[idOf(one)] ?? one.open;
   useLayoutEffect(() => {
-    const list = box.current!;
-    const now = new Map<string, [number, number]>();
-    for (const el of list.querySelectorAll<HTMLElement>("[data-ask]")) {
-      const id = el.dataset.ask!;
-      heights.current.set(id, el.offsetHeight);
-      const at: [number, number] = [el.offsetTop, el.offsetTop - list.scrollTop];
-      const was_ = stood.current?.get(id);
-      // Not the person's own scrolling: its place in the list changed, and with it its place on the screen.
-      if (stood.current !== null && (!was_ || (Math.abs(was_[0] - at[0]) > 4 && Math.abs(was_[1] - at[1]) > 4))) shifted(id);
-      now.set(id, at);
-    }
-    stood.current = now;
+    for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ask]")) heights.current.set(el.dataset.ask!, el.offsetHeight);
   });
   // Left by both the pointer and the keyboard, it puts itself in order.
   useEffect(() => {
     const el = area.current!;
     let timer = 0;
-    const settle = () => { clearTimeout(timer); timer = window.setTimeout(redraw, 120); };
+    const settle = () => { clearTimeout(timer); still.current = performance.now() + 1000; timer = window.setTimeout(redraw, 1020); };
     const enter = () => { inside.current = true; clearTimeout(timer); };
     const leave = () => { inside.current = false; settle(); };
     el.addEventListener("pointerenter", enter); el.addEventListener("pointerleave", leave); el.addEventListener("focusout", settle);
@@ -162,6 +154,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const now = { below, soon: soon && !seen.includes(idOf(soon)) ? idOf(soon) : null };
     setOut((had) => (had.below === now.below && had.soon === now.soon ? had : now));
     if (from === "asks" && q().inSight.join() !== seen.join()) put({ inSight: seen });
+    came.current = came.current.filter((id) => !seen.includes(id) && mine.some((one) => idOf(one) === id));
+    if (from === "asks" && q().came.join() !== came.current.join()) put({ came: [...came.current] });
   }, [from]);
   useLayoutEffect(look);
   useEffect(() => {
@@ -169,7 +163,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     el.addEventListener("scroll", look);
     const seen = new ResizeObserver(look);
     seen.observe(el);
-    return () => { el.removeEventListener("scroll", look); seen.disconnect(); if (from === "asks") put({ inSight: [] }); };
+    return () => { el.removeEventListener("scroll", look); seen.disconnect(); if (from === "asks") put({ inSight: [], came: [] }); };
   }, [look, from]);
   const turn = (id: string, on: boolean) => {
     hold();
@@ -179,7 +173,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   // What the foot says as the pointer or the keyboard comes to it is what a press does, until it is left.
   const [kept, setKept] = useState<{ soon: string | null } | null>(null);
   const keep = () => setKept((was) => was ?? (out.soon || out.below ? { soon: out.soon } : null));
-  const footSoon = kept ? kept.soon : out.soon;
+  const footSoon = kept ? kept.soon : out.soon !== null && came.current.includes(out.soon) ? null : out.soon;
   const soon = footSoon === null ? undefined : next.find((one) => idOf(one) === footSoon)?.ask;
   const showSoon = () => {
     const id = footSoon!;
@@ -214,7 +208,7 @@ function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: str
   return (
     <div className="n-ghost" data-over={how === "over" || undefined} data-ghost={ask.id} data-rest="" tabIndex={-1} role="group" aria-label={`${ask.short}: ${says.replaceAll("`", "")}`} style={high ? { blockSize: high } : undefined}>
       {how === "over" ? <Clock aria-hidden="true" /> : sign ? <Busy /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
-      <span><b><Rich text={answered ? says : ask.short} /></b>{answered ? <span>{ask.short}{who && `, ${who}`}</span> : <span>{says}</span>}</span>
+      <span><b>{answered ? <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span><Breaks text={raw(ask.short)} />{who && `, ${who}`}</span> : <span>{says}</span>}</span>
       {lasts && <Button size="sm" onPress={() => { hold(); takeBack(ask.id); }}>Undo</Button>}
       {who !== undefined && refused(gone!) && <Button size="sm" variant="ghost" onPress={() => { hold(); tellWhy(ask.chat!); }}>Tell it why</Button>}
       {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={() => { hold(); dismiss(ask.id); goBack(true); }} />}
@@ -234,7 +228,7 @@ function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; troubl
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
-        <span className="w-first"><Breaks text={ask.short} /></span>
+        <span className="w-first"><Breaks text={raw(ask.short)} /></span>
         {(work || trouble || ask.heavy || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[ask.heavy && <b key="heavy">{ask.heavy}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : waited(ask.since)}</span>

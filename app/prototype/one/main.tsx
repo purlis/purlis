@@ -18,6 +18,7 @@ import "../settings/settings.css";
 import "../settings/places.css";
 import "../settings/two/two.css";
 import "./one.css";
+import "./values.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import faces from "virtual:purlis-faces";
@@ -32,14 +33,14 @@ import { Shell } from "../whole/Shell";
 import { Work } from "../whole/Work";
 import { Icon, Look, Slot, useAll } from "../whole/ui";
 import { choicesOf, type Choices } from "../whole/versions";
-import { TheHand, openAsks, turnAsks } from "../notices/Hand";
+import { TheHand, openAsks, inWalk } from "../notices/Hand";
 import { Announcer, Asks } from "../notices/Inbox";
 import { Pane } from "../notices/Panes";
 import { Changes } from "../notices/Card";
 import { goBack, keyTo } from "../notices/place";
 import { add, fill, make, put, q, useQ, withdraw } from "../notices/queue";
 import { furnish } from "../whole/Tabs";
-import { useLeaderKeys } from "./leaders";
+import { Settled } from "./settled";
 import { switches } from "../notices/switches";
 import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
@@ -131,13 +132,12 @@ function Main() {
   );
 }
 /** Whether a list goes on under its edge. */
-setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>(".w-window .w-scroll")) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); }, 250);
+setInterval(() => { for (const one of document.querySelectorAll<HTMLElement>('.w-window .w-scroll, .w-window .w-projects, .w-palette > [role="listbox"]')) one.toggleAttribute("data-more", one.scrollHeight - one.clientHeight - one.scrollTop > 4); }, 250);
 const SETTINGS = { v: "c" as const, choices: settingsChoices("c", new URLSearchParams()) };
 const Over = () => { const { open } = useSettings(); return open ? <DrawnAs.Provider value={SETTINGS}><Round /></DrawnAs.Provider> : null; };
 
 function App() {
   useSettings();
-  useLeaderKeys();
   const look = lookNow();
   useLayoutEffect(() => lay(look), [look]);
   const theme = useMemo(() => themeOf(look), [look]);
@@ -145,9 +145,9 @@ function App() {
   const [run, setRun] = useState(0);
   return (
     <Look.Provider value={{ theme, choices, two: true }}>
-      <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: turnAsks }}>
+      <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: inWalk }}>
         <Shell key={run} />
-        <Announcer />
+        <Announcer /><Settled />
       </Slot.Provider>
       {asked.get("bar") !== "off" && (
         <Bar

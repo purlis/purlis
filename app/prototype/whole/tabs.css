@@ -4,18 +4,18 @@
 .w-window:is([data-tabs="join"], [data-tabs="inside"], [data-tabs="head"]) { --tab: 32px; --line: var(--pick-wide, 1px); --turn: 8px; --tab-line: var(--pick-line); --tab-ground: var(--front); }
 .w-window[data-tabs="head"] { --tab: 44px; }
 .w-window[data-tabs="inside"] { --tab: 36px; }
-[data-tabs]:not([data-tabs="as"]) .w-tabs { position: relative; z-index: 3; align-items: flex-end; block-size: calc(var(--tab) + 4px); padding: 0 4px 0 0; }
-[data-tabs]:not([data-tabs="as"]) .w-strip { align-items: flex-end; gap: 4px; }
-[data-tabs]:not([data-tabs="as"]) .w-strip > :not([role="tablist"]) { margin-block-end: calc((var(--tab) - 28px) / 2); }
+[data-tabs]:not([data-tabs="as"]) .w-tabs { position: relative; z-index: 3; align-items: flex-end; block-size: calc(var(--tab) + 4px); padding: 0 var(--d4) 0 0; }
+[data-tabs]:not([data-tabs="as"]) .w-strip { align-items: flex-end; gap: var(--d4); }
+[data-tabs]:not([data-tabs="as"]) .w-strip > :not([role="tablist"]) { margin-block-end: calc((var(--tab) - var(--d24)) / 2); }
 [data-tabs]:not([data-tabs="as"]) .w-strip > [role="tablist"] { gap: 2px; }
 [data-tabs]:not([data-tabs="as"]) .w-tab { flex: 0 1 176px; min-inline-size: 72px; block-size: var(--tab); margin-block-end: calc(-1 * var(--line)); padding-block-end: var(--line); box-sizing: content-box; border-radius: 0; background: none !important; box-shadow: none !important; }
 .w-window[data-tabs="head"] .w-tab { flex-basis: 208px; }
-[data-tabs]:not([data-tabs="as"]) .w-tab > button[role="tab"] { position: relative; z-index: 1; block-size: 100%; padding-inline: 10px 28px !important; border-radius: var(--radius-control); outline: none !important; }
+[data-tabs]:not([data-tabs="as"]) .w-tab > button[role="tab"] { position: relative; z-index: 1; block-size: 100%; padding-inline: var(--d12) var(--d24) !important; border-radius: var(--radius-control); outline: none !important; }
 [data-tabs]:not([data-tabs="as"]) .w-tab-close, [data-tabs]:not([data-tabs="as"]) .w-pin { z-index: 2; inset-inline-end: 4px; }
 
 /* Only the open tab has a cross: none comes under a pointer that passes. Middle press and Delete close the others. */
 .w-window[data-tabs]:not([data-tabs="as"]) .w-tab:not([data-on]):not(:has(> .w-pin)) > button[role="tab"],
-.w-window[data-tabs="head"] .w-tab[data-on]:not([data-split]):not(:has(> .w-pin)) > button[role="tab"] { padding-inline-end: 10px !important; }
+.w-window[data-tabs="head"] .w-tab[data-on]:not([data-split]):not(:has(> .w-pin)) > button[role="tab"] { padding-inline-end: var(--d12) !important; }
 
 /* A tab at rest lies on the desk: no shape until the pointer is on it. */
 [data-tabs]:not([data-tabs="as"]) .w-tab::before { content: ""; position: absolute; inset: 2px 0 calc(var(--line) + 2px); box-sizing: border-box; border-radius: var(--radius-control); }
@@ -51,10 +51,10 @@
 .w-window[data-tabs="inside"] :is(.w-panes, .w-panes::after) { border-start-start-radius: 0 !important; border-start-end-radius: 0 !important; }
 
 /* ---- C: the tab is the pane's head: its name over what it does; the pane's buttons at the line's end -------- */
-.w-window[data-tabs="head"] .w-tab-words { display: grid; line-height: 16px; }
+.w-window[data-tabs="head"] .w-tab-words { display: grid; line-height: var(--l16); }
 .w-tab-words { min-inline-size: 0; }
-.w-tab-doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; }
-.w-window[data-tabs="head"] .w-tab > button[role="tab"] { gap: 8px; }
+.w-tab-doing { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--t12); }
+.w-window[data-tabs="head"] .w-tab > button[role="tab"] { gap: var(--d8); }
 
 /* The pane's buttons have the same room whatever is open, so that no tab moves for them. The open tab's
    cross is among them. */
@@ -63,13 +63,13 @@
 
 /* ---- What a tab holds ---------------------------------------------------------------------------------------- */
 .w-tab-words > .w-tab-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.w-window .w-tab > button > .w-tab-panes { display: flex; align-items: center; gap: 6px; overflow: visible; }
+.w-window .w-tab > button > .w-tab-panes { display: flex; align-items: center; gap: var(--d8); overflow: visible; }
 .w-tab-panes > span { position: relative; display: block; block-size: 24px; }
-.w-tab-panes > small { color: var(--text-muted); font-size: 12px; }
+.w-tab-panes > small { color: var(--text-muted); font-size: var(--t12); }
 /* The pane in front, among them: a short line under its mark. */
 .w-tab[data-on] .w-tab-panes > [data-on]::after { content: ""; position: absolute; inset: auto auto -2px 0; inline-size: 20px; block-size: 2px; border-radius: 1px; background: var(--text-secondary); }
 .w-page-icon { flex: none; display: grid; place-items: center; inline-size: 20px; block-size: 24px; color: var(--text-secondary); }
-.w-page-icon > svg { inline-size: 16px; block-size: 16px; }
+.w-page-icon > svg { inline-size: var(--i16); block-size: var(--i16); }
 .w-rest-tabs .calm-shape { inline-size: 12px; block-size: 12px; }
 
 /* Dragged: it leaves the frame, and a line says where it will stand. */
@@ -84,12 +84,12 @@
 .w-window .w-pane[data-head="none"] { --round-it: 36px; }
 .w-window .w-pane[data-head="doing"] .w-pane-head { block-size: 36px; }
 .w-window .w-pane[data-head="none"] > .w-held, .w-window .w-pane[data-head="none"] > .w-peek { inset-block-start: 8px; }
-.w-page { flex: 1 1 0; min-block-size: 0; overflow: auto; padding: 8px 16px; font: 13px/20px var(--terminal-font-family, var(--font-mono)); }
+.w-page { flex: 1 1 0; min-block-size: 0; overflow: auto; padding: var(--d8) var(--d16); font: var(--t13)/var(--l20) var(--terminal-font-family, var(--font-mono)); }
 .w-page code { font: inherit; }
 .w-page ol { margin: 0; padding: 0; list-style: none; }
-.w-page li { display: flex; gap: 16px; white-space: pre; }
+.w-page li { display: flex; gap: var(--d16); white-space: pre; }
 .w-page li > i { inline-size: 24px; text-align: end; color: var(--text-quiet); font-style: normal; }
 .w-page li[data-is="added"] { background: color-mix(in srgb, var(--terminal-ansi-green) 12%, transparent); }
 .w-page li[data-is="gone"] { background: color-mix(in srgb, var(--terminal-ansi-red) 12%, transparent); }
-.w-page[data-page="note"] { font-family: var(--font-ui); font-size: 14px; line-height: 22px; max-inline-size: 60ch; }
-.w-now > .working { margin-inline-end: 8px; }
+.w-page[data-page="note"] { font-family: var(--font-ui); font-size: var(--t13); line-height: var(--l20); max-inline-size: 60ch; }
+.w-now > .working { margin-inline-end: var(--d8); }

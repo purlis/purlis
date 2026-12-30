@@ -5,7 +5,6 @@ import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { TextField } from "../../src/ui/field/Field";
-import { Button } from "../../src/ui/button/Button";
 import { clearFinished, closePane, frontOf, get, handled, hibernate, openChat, panesOf, say, set, split, startChat, stopChat, stopTree, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import type { Chat } from "./data";
 import { besideIn } from "./pick";
@@ -222,7 +221,6 @@ export function Chats({ groups }: { groups: Group[] }) {
         {nodes.length === 0 ? (
           <div className="w-empty">
             <p>{asked || only ? "No chat matches." : "No chats here yet."}</p>
-            {!(asked || only) && <Button onPress={startChat}>Start a chat</Button>}
           </div>
         ) : (
           <CalmTree

@@ -17,6 +17,8 @@ export type Result = { says: string; undo?: Partial<S>; at: number };
 export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
 export type Refused = { id: string; why: string; offer: "row" | "column" | null; beside?: string };
+/** A view or a page with nothing to show, since when. */
+export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number };
 export type S = {
   size: Size; project: number; ws: Record<number, string>;
   chats: Record<string, Chat>; order: string[]; tabs: Tab[]; front: Record<string, string>;
@@ -38,6 +40,10 @@ export type S = {
   cleared: boolean; noRail: boolean; heard: string[];
   /** The chat whose bell is open. */
   bell: string | null;
+  /** The changes of a diff that were thrown away, until Undo. */
+  discarded: string[];
+  /** Chats that do not run, and why; what the page and two views have in place of their rows; where a dragged tab would open. */
+  rest: Record<string, "back" | "gone" | "offline">; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
@@ -79,7 +85,7 @@ export function begin(size: Size) {
     size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null,
+    saved: false, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, discarded: [], rest: {}, bad: null, drop: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -137,16 +143,19 @@ export function openChat(id: string) {
   const had = state.tabs.find((one) => one.project === chat.project && one.ws === chat.ws && panesOf(one.tree).includes(id));
   const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: `tab-${id}`, project: chat.project, ws: chat.ws, tree: { kind: "chat", id }, focus: id } as Tab];
   set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: chat.ws }, tabs, front: { ...state.front, [at]: had?.id ?? `tab-${id}` } });
+  // Whatever brings a chat to the front brings the keyboard into its terminal.
+  if (isTwo) toTerminal();
 }
 export const focusPane = (id: string) => { const tab = tabOf(state); if (tab && tab.focus !== id) set({ tabs: putTab(tab.id, { focus: id }), ...lookedAt(id) }); };
-export const showTab = (id: string) => set((s) => ({ front: { ...s.front, [`${s.project}/${wsOf(s)}`]: id } }));
+/** `stay`: the arrows on the strip, which keep the keyboard there. */
+export const showTab = (id: string, stay = false) => { set((s) => ({ front: { ...s.front, [`${s.project}/${wsOf(s)}`]: id } })); if (isTwo && !stay) toTerminal(); };
 export function closeTab(id: string) {
   const all = tabsOf(state);
   const at = all.findIndex((one) => one.id === id);
   const next = all[at + 1] ?? all[at - 1];
   const before = { tabs: state.tabs, front: state.front };
   set((s) => ({ tabs: s.tabs.filter((one) => one.id !== id), front: tabOf(s)?.id === id && next ? { ...s.front, [`${s.project}/${wsOf(s)}`]: next.id } : s.front }));
-  say("Tab closed. Its chats go on.", before);
+  say(all[at] && panesOf(all[at].tree).every((one) => one.startsWith("page:")) ? "Closed" : "Tab closed. Its chats go on.", before);
   back();
 }
 /** The keyboard to the first of these places that is there. What just closed (a menu, ⌘K) hands
@@ -166,7 +175,7 @@ export function keyTo(...places: string[]) {
     addEventListener("pointerdown", end, { once: true, capture: true });
   });
 }
-const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea)", ".w-start button"];
+const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea, .pg)", ".w-start button"];
 /** To type in at once: the terminal of the pane in front. */
 export const toTerminal = () => keyTo(...FRONT);
 /** After Close or Stop: what was pressed is gone, so the keyboard goes to the pane in front. */
@@ -182,13 +191,14 @@ const halted = () => {
   return true;
 };
 let made = 0;
-function newChat(name = "New chat"): Chat {
+function newChat(name = "New chat", who = starts.who()): Chat {
   made += 1;
-  return { id: `${state.project}:new${made}`, project: state.project, name, who: starts.who(), ws: wsOf(state), state: "idle", news: false, doing: "Idle", context: 2 };
+  return { id: `${state.project}:new${made}`, project: state.project, name, who, ws: wsOf(state), state: "idle", news: false, doing: "Idle", context: 2 };
 }
-export function startChat() {
+export const startAs = (who: string) => startChat(who);
+export function startChat(who?: unknown) {
   if (halted()) return;
-  const chat = newChat();
+  const chat = newChat("New chat", typeof who === "string" ? who : undefined);
   set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, order: [chat.id, ...s.order] }));
   openChat(chat.id);
   toTerminal();
@@ -222,7 +232,7 @@ export function split(id: string, dir: "row" | "column", beside?: string) {
   }
   const chat = beside === undefined ? newChat() : state.chats[beside];
   const tree = splitIn(tab.tree, id, dir, chat.id);
-  set((s) => ({ refused: null, chats: { ...s.chats, [chat.id]: chat }, order: s.order.includes(chat.id) ? s.order : [chat.id, ...s.order], tabs: putTab(tab.id, { tree, focus: chat.id }) }));
+  set((s) => ({ refused: null, chats: { ...s.chats, [chat.id]: chat }, order: s.order.includes(chat.id) || chat.id.startsWith("page:") ? s.order : [chat.id, ...s.order], tabs: putTab(tab.id, { tree, focus: chat.id }) }));
   toTerminal();
 }
 export function closePane(id: string) {
@@ -232,7 +242,7 @@ export function closePane(id: string) {
   if (tree === null) return closeTab(tab.id);
   const before = { tabs: state.tabs };
   set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree).includes(tab.focus) ? tab.focus : panesOf(tree)[0] }) });
-  say("Pane closed. Its chat goes on.", before);
+  say(id.startsWith("page:") ? "Closed" : "Pane closed. Its chat goes on.", before);
   back();
 }
 /** A split's share, by the first chat on each side of it. */
@@ -443,6 +453,16 @@ export function waitingIn(s: S): [string, number][] {
 export function clearFinished() {
   set({ cleared: true });
   say("Finished chats cleared from the list", { cleared: false });
+}
+/** A tab dropped on a pane opens beside it, and is no tab any more. With no room the pane says so and the tab stays. */
+export function dropTab(id: string) {
+  const to = state.drop;
+  const tab = state.tabs.find((one) => one.id === id);
+  set({ drop: null });
+  if (!to || tab?.tree.kind !== "chat") return;
+  const refused = splitRefused(state, to.pane, to.dir);
+  if (!refused) set({ tabs: state.tabs.filter((one) => one.id !== id) });
+  split(to.pane, to.dir, tab.tree.id);
 }
 export const pinTab = (id: string) => set({ tabs: putTab(id, { pinned: !state.tabs.find((one) => one.id === id)?.pinned }) });
 /** Every open chat of this workspace in one tab, in as many columns as have room. */

@@ -22,7 +22,7 @@ import { Shell, useWide } from "../whole/Shell";
 import { Tabs, Work } from "../whole/Work";
 import { Look, Slot, useAll } from "../whole/ui";
 import { AskBench, Buttons, cardNames, Columns, Hands, Kinds, Settings, Tips } from "./Benches";
-import { TheHand, openAsks, turnAsks } from "./Hand";
+import { TheHand, openAsks, inWalk as turnAsks } from "./Hand";
 import { Announcer, Asks } from "./Inbox";
 import { Pane } from "./Panes";
 import { Changes } from "./Card";

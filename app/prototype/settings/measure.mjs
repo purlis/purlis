@@ -2,7 +2,7 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../shoot.mjs";
 
-const at = pathToFileURL(fileURLToPath(new URL("../dist/one.html", import.meta.url))).href;
+const at = pathToFileURL(process.env.DIST ? `${process.env.DIST}/one.html` : fileURLToPath(new URL("../dist/one.html", import.meta.url))).href;
 const browser = await launch("chromium");
 const page = await browser.newPage();
 for (const width of [1440, 700]) {

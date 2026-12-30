@@ -10,7 +10,8 @@ import { noticesIn, updatesIn } from "../whole/data";
 import { openChat, set, wsOf, type Scope } from "../whole/store";
 import { More, Pick, useAll, useLook, type Group } from "../whole/ui";
 import { AskList } from "./AskList";
-import { belongs, inScope, put, q, useQ } from "./queue";
+import { keyTo } from "./place";
+import { belongs, inScope, put, q, urgent, useQ } from "./queue";
 
 const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
 export function Asks({ groups = [] }: { groups?: Group[] }) {
@@ -22,7 +23,8 @@ export function Asks({ groups = [] }: { groups?: Group[] }) {
   return (
     <>
       <header className="w-head">
-        <h2>Asks{every.length > 0 && <span>{every.length}</span>}</h2>
+        <h2>Asks{every.length > 0 && <span><span className="sr-only">, </span>{every.length}<span className="sr-only"> waiting</span></span>}</h2>
+        <Came />
         <More label="More for Asks" groups={[{ rows: [{ id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) }] }, ...groups]} />
       </header>
       <div className="w-line w-scopes" role="group" aria-label="Whose asks">
@@ -31,6 +33,21 @@ export function Asks({ groups = [] }: { groups?: Group[] }) {
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
       <AskList key={`${s.project} ${all.scope} ${all.scope === "project" ? "" : wsOf(s)}`} from="asks" asks={here} overs={overs} rest={every.length - here.length} onRest={() => put({ scope: "project" })} />
     </>
+  );
+}
+
+/** The list does not move under a hand: what comes is said here, and shown when it is pressed. */
+function Came() {
+  const all = useQ();
+  const mine = all.came.flatMap((id) => all.asks.find((one) => one.id === id) ?? []);
+  if (mine.length === 0) return null;
+  const now = mine.filter((one) => urgent(one));
+  const [first] = now.length ? now : mine;
+  return (
+    <button type="button" className="one-came" onClick={() => {
+      put((was) => ({ turned: { ...was.turned, [first.id]: true } }));
+      keyTo(() => { const card = document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${first.id}"]`); card?.scrollIntoView({ block: "nearest" }); return card; });
+    }}>{now.length ? `${now.length} urgent` : `${mine.length} new`}, <b>show</b></button>
   );
 }
 

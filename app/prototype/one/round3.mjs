@@ -55,17 +55,18 @@ await step("finished", async () => {
   console.log(`     folds in view: ${JSON.stringify(rows)}, failed and not looked at: ${lost}`);
 });
 await step("next", async () => {
+  const ask = async (words) => { await page.keyboard.press("Meta+k"); await wait(150); await page.keyboard.type(words); await page.keyboard.press("Enter"); };
   await run(() => whole.set((s) => ({ ws: { ...s.ws, 0: "checkout-flow" } }))); await wait(300);
   const from = await front();
   await page.locator(`[data-pane="${from}"] .n-term textarea`).focus();
   const went = [];
-  for (let n = 0; n < 3; n++) { await page.keyboard.press("Meta+Alt+ArrowDown"); await wait(450); went.push(await front()); }
+  for (let n = 0; n < 3; n++) { await ask("Next chat that needs you"); await wait(450); went.push(await front()); }
   const waits = await run((ids) => ids.map((id) => whole.get().chats[id].state), went);
-  said(new Set(went).size === 3 && waits[0] === "needs", "⌥⌘↓ goes from one chat that needs the person to the next", waits.join());
+  said(new Set(went).size === 3 && waits[0] === "needs", "⌘K, next: goes from one chat that needs the person to the next", waits.join());
   const on = await run(() => [document.activeElement.dataset.pane ?? "", document.activeElement.closest(".w-answers") !== null]);
-  said(on[0] === went[2] && !on[1], "the keyboard is on its pane, on none of the answers");
-  await page.keyboard.press("Meta+Alt+ArrowUp"); await wait(450);
-  said(await front() === from && await run(() => document.activeElement.closest(".n-term") !== null), "⌥⌘↑ is back where they were typing");
+  said(await run((id) => document.activeElement.closest(".n-term") !== null && document.activeElement.closest("[data-pane]").dataset.pane === id, went[2]) && !on[1], "the keyboard is in its terminal, on none of the answers");
+  await ask("Back to where you were"); await wait(450);
+  said(await front() === from && await run(() => document.activeElement.closest(".n-term") !== null), "⌘K, back: is back where they were typing");
 });
 await step("a no", async () => {
   await run(() => { whole.set((s) => ({ right: { ...s.right, top: "asks" } })); notices.put({ scope: "project" }); }); await wait(300);

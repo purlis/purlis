@@ -4,14 +4,14 @@ import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 const cache = `${homedir()}/Library/Caches/ms-playwright`;
 const shell = readdirSync(cache).filter((one) => one.startsWith("chromium_headless_shell-")).sort().at(-1);
-export const open = async ({ query = "", width = 1440, height = 900, scale = 1 } = {}) => {
+export const open = async ({ query = "", width = 1440, height = 900, scale = 1, forced = false } = {}) => {
   const browser = await chromium.launch({ executablePath: `${cache}/${shell}/chrome-headless-shell-mac-arm64/chrome-headless-shell`, args: ["--single-process", "--no-sandbox", "--disable-gpu", "--allow-file-access-from-files"] });
-  const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale })).newPage();
+  const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, ...(forced ? { forcedColors: "active" } : {}) })).newPage();
   page.setDefaultTimeout(4000);
   const errors = [];
   page.on("pageerror", (error) => errors.push(`${error.message}\n${(error.stack ?? "").slice(0, 300)}`));
   page.on("console", (one) => one.type() === "error" && errors.push(one.text().slice(0, 400)));
-  await page.goto(new URL(`../dist/one.html${query}`, import.meta.url).href);
+  await page.goto(process.env.DIST ? `file://${process.env.DIST}/one.html${query}` : new URL(`../dist/one.html${query}`, import.meta.url).href, { timeout: 60_000 });
   await page.waitForSelector(".w-window", { timeout: 12_000 }).catch(() => errors.push("no window"));
   await page.waitForTimeout(700);
   return { browser, page, errors };

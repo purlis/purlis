@@ -3,25 +3,19 @@
 // `head` the tab is the pane's own head. `tabs.css` draws them; `Work.tsx` asks `useTabs()` what a pane's
 // head still has to say. No name is said twice: one pane's name is in its tab, a split's in its panes.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { ChevronDown, FileText, GitCompare, NotebookPen, Pin, Plus, X } from "lucide-react";
+import { ChevronDown, Pin, Plus, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import type { Chat } from "./data";
-import { closeTab, get, panesOf, pinnedFirst, set, showTab, startChat, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
+import { ICONS, kindOf, kindSays, openPage } from "./pages";
+import { closeTab, dropTab, get, panesOf, pinnedFirst, set, showTab, startChat, tabOf, tabsOf, wsOf, type Pane, type Tab } from "./store";
 import { Icon, More, useAll, useLook } from "./ui";
 
-export type Page = "file" | "note" | "diff";
-const PAGES: Record<Page, { name: string; doing: string; icon: ReactNode }> = {
-  file: { name: "keep-on-this-device.ts", doing: "src/basket, saved", icon: <FileText aria-hidden="true" /> },
-  note: { name: "What the basket has to survive", doing: "Note, edited 5 min ago", icon: <NotebookPen aria-hidden="true" /> },
-  diff: { name: "Basket survives a reload", doing: "3 files, 41 added, 12 removed", icon: <GitCompare aria-hidden="true" /> },
-};
-export const pageOf = (chat: Chat): Page | undefined => (chat.id.startsWith("page:") ? (chat.id.slice(5) as Page) : undefined);
 /** What a tab or a head shows first: a persona's mark, or a page's icon. */
 export function Lead({ chat }: { chat: Chat }) {
   const { theme } = useLook();
-  const page = pageOf(chat);
-  return page ? <span className="w-page-icon">{PAGES[page].icon}</span> : <Mark who={chat.who} state={chat.state} theme={theme} />;
+  const page = kindOf(chat.id);
+  return page ? <span className="w-page-icon">{ICONS[page]}</span> : <Mark who={chat.who} state={chat.state} theme={theme} />;
 }
 
 /** `many=20`, `panes=1|2|4`, `pages=1` in the address: what the tabs have to hold. */
@@ -41,11 +35,6 @@ export function furnish(asked: URLSearchParams) {
     const tree = panes === 4 ? line([line([as(ids[0]), as(ids[2])], "column"), line([as(ids[1]), as(ids[3])], "column")], "row") : line(ids.map(as), "row");
     tabs = tabs.map((one) => (one.id === front.id ? { ...one, tree } : one));
   }
-  if (asked.has("pages")) for (const page of ["file", "note", "diff"] as const) {
-    const id = `page:${page}`;
-    chats[id] = { id, ...base, name: PAGES[page].name, who: "steward", state: "idle", news: false, doing: PAGES[page].doing, context: 0 };
-    tabs.push({ id: `tab-${id}`, ...base, tree: { kind: "chat", id }, focus: id });
-  }
   const want = Number(asked.get("many"));
   const here = () => tabs.filter((one) => one.project === base.project && one.ws === base.ws);
   if (want && want < here().length) { const keep = [front.id, ...here().map((one) => one.id).filter((id) => id !== front.id)].slice(0, want); tabs = tabs.filter((one) => !here().includes(one) || keep.includes(one.id)); }
@@ -56,13 +45,17 @@ export function furnish(asked: URLSearchParams) {
     tabs.push({ id: `tab-${id}`, ...base, tree: { kind: "chat", id }, focus: id });
   }
   set({ chats, tabs });
+  // `opens=file|diff|note|persona|table`, and `beside=1` for a split.
+  const page = asked.get("opens");
+  const keys = { file: "src/basket/keep.ts", diff: "basket-survives-a-reload", note: "Baskets are kept for 30 days", persona: "steward", table: "all" } as const;
+  if (page !== null && page in keys) openPage(page as keyof typeof keys, keys[page as keyof typeof keys], undefined, asked.has("beside"));
 }
 
 /** Whether the tabs are joined, and what a pane's own head still says: all, what it does, or nothing. */
 export function useTabs(tab: Tab | undefined): { way: string; head: "full" | "doing" | "none" } {
   const { choices } = useLook();
   const single = tab?.tree.kind === "chat";
-  return { way: choices.tabs, head: choices.tabs === "as" || !single ? "full" : choices.tabs === "head" ? "none" : "doing" };
+  return { way: choices.tabs, head: single && choices.tabs === "head" ? "none" : "full" };
 }
 
 /** Whether the open tab is at the very left, where the frame has a round corner: then both have one edge. */
@@ -90,9 +83,16 @@ function useDrag() {
     const from = event.clientX;
     const strip = event.currentTarget.parentElement!;
     let held: { before: string | null } | null = null;
+    const mine = get().tabs.find((one) => one.id === id)!;
     const move = (e: globalThis.PointerEvent) => {
       const by = e.clientX - from;
-      if (held === null && Math.abs(by) < 6) return;
+      if (held === null && Math.hypot(by, e.clientY - event.clientY) < 6) return;
+      // Over a pane of the tab in front: it would open beside it, on the right or below.
+      const pane = mine.tree.kind === "chat" && tabOf(get())?.id !== id ? document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".w-pane") : null;
+      const box = pane?.getBoundingClientRect();
+      const drop = pane && box ? { pane: pane.dataset.pane!, dir: (e.clientY - box.top) / box.height > 0.6 ? "column" as const : "row" as const } : null;
+      const was = get().drop;
+      if (was?.pane !== drop?.pane || was?.dir !== drop?.dir) set({ drop });
       const others = [...strip.querySelectorAll<HTMLElement>(".w-tab")].filter((one) => one.dataset.tab !== id);
       held = { before: others.find((one) => { const r = one.getBoundingClientRect(); return e.clientX < r.left + r.width / 2; })?.dataset.tab ?? null };
       setDrag({ id, by, before: held.before });
@@ -104,7 +104,9 @@ function useDrag() {
       const no = (press: Event) => { press.stopPropagation(); press.preventDefault(); };
       addEventListener("click", no, { capture: true, once: true });
       setTimeout(() => removeEventListener("click", no, true));
-      if (e.type === "pointerup") place(id, held.before);
+      if (e.type === "pointerup" && get().drop) dropTab(id);
+      else if (e.type === "pointerup") place(id, held.before);
+      if (get().drop) set({ drop: null });
     };
     const stop = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); end(e); } };
     addEventListener("pointermove", move); addEventListener("pointerup", end, true); addEventListener("pointercancel", end, true); addEventListener("keydown", stop, true);
@@ -130,7 +132,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   const { drag, take } = useDrag();
   const two = choices.tabs === "head";
   useLayoutEffect(() => {
-    const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 112 - (two ? 184 : 0)) / (two ? 164 : 136))));
+    const look = () => setFits(Math.max(1, Math.floor((box.current!.clientWidth - 112 - (two ? 184 : 120)) / (two ? 164 : 136))));
     look();
     const seen = new ResizeObserver(look);
     seen.observe(box.current!);
@@ -157,7 +159,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       // ⌥ and an arrow move the tab itself, as the pointer does.
       const next = all[at + (to > 0 ? 2 : -1)];
       if (all[at + to]) place(front.id, next?.id ?? null);
-    } else showTab(all[(at + to + all.length) % all.length].id);
+    } else showTab(all[(at + to + all.length) % all.length].id, true);
     requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   };
   return (
@@ -167,7 +169,7 @@ export function Joined({ actions }: { actions?: ReactNode }) {
           const chat = s.chats[tab.focus];
           const on = tab.id === front?.id;
           const panes = panesOf(tab.tree);
-          const said = panes.length > 1 ? `split, ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${chat.doing}` : ""}, ${pageOf(chat) ?? SAID[chat.state]}`;
+          const said = panes.length > 1 ? `${chat.name} +${panes.length - 1}, a split of ${panes.length} panes: ${panes.map((id) => s.chats[id].name).join(", ")}` : `${chat.name}${two ? ` ${chat.doing}` : ""}, ${kindSays(chat.id) ?? SAID[chat.state]}`;
           return (
             <span
               className="w-tab" role="presentation" key={tab.id} data-tab={tab.id} data-on={on || undefined} data-split={panes.length > 1 || undefined} data-head={(two && on && panes.length === 1) || undefined} data-quiet={(!on && panes.length === 1 && ["idle", "hibernated"].includes(chat.state)) || undefined}
@@ -176,8 +178,8 @@ export function Joined({ actions }: { actions?: ReactNode }) {
             >
               <button type="button" role="tab" aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => showTab(tab.id)} onAuxClick={(event) => event.button === 1 && closeTab(tab.id)} aria-label={`${said}${tab.pinned ? ", pinned" : ""}`}>
                 {panes.length > 1
-                  // Which panes it holds: their marks, in the panes' order, the front one ringed. Their names stand on them.
-                  ? <span className="w-tab-panes">{panes.slice(0, 4).map((id) => <span key={id} data-on={id === tab.focus || undefined}><Lead chat={s.chats[id]} /></span>)}{panes.length > 4 && <small>+{panes.length - 4}</small>}<span className="w-tab-words"><span className="w-tab-name">{chat.name}</span></span></span>
+                  // The pane in front, and how many stand beside it: one of them that needs you has its hand here.
+                  ? <span className="w-tab-panes"><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span></span>{" "}<small>+{panes.length - 1}{panes.some((id) => id !== tab.focus && s.chats[id].state === "needs") && <Shape state="needs" alone />}</small></span>
                   : <><Lead chat={chat} /><span className="w-tab-words"><span className="w-tab-name">{chat.name}</span>{two && <>{" "}<span className="w-tab-doing">{chat.doing}</span></>}</span></>}
               </button>
               {tab.pinned ? <span aria-hidden="true" className="w-pin"><Pin /></span> : on && <span aria-hidden="true" className="w-tab-close"><Icon size="sm" aria-label={`Close ${chat.name}`} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => closeTab(tab.id)} /></span>}
@@ -192,15 +194,5 @@ export function Joined({ actions }: { actions?: ReactNode }) {
       <span className="w-space" />
       {two && <span className="w-tab-acts">{actions}</span>}
     </div>
-  );
-}
-
-const CODE = ["export const VERSION = 3;", "", "/** Reads what this device kept, whatever version wrote it. */", "export function read(device: Device): Basket {", "  const kept = device.get(\"basket\");", "  if (kept === undefined) return empty();", "  if (kept.version < VERSION) return moved(kept);", "  return kept;", "}"];
-const DIFF = ["  const kept = device.get(\"basket\");", "- if (!kept) return empty();", "+ if (kept === undefined) return empty();", "+ if (kept.version < VERSION) return moved(kept);", "  return kept;"];
-/** A page in a pane: a file, a note, a diff. */
-export function PageIn({ page }: { page: Page }) {
-  if (page === "note") return <div className="w-page" data-page="note"><p>A reload, a closed tab, and a new version of the shop.</p><p>Not a different person on the same machine: their basket is their own.</p></div>;
-  return (
-    <div className="w-page" data-page={page}><ol>{(page === "file" ? CODE : DIFF).map((line, at) => <li key={at} data-is={page === "diff" ? ({ "+": "added", "-": "gone" }[line[0]]) : undefined}><i>{at + (page === "file" ? 1 : 41)}</i><code>{line || " "}</code></li>)}</ol></div>
   );
 }

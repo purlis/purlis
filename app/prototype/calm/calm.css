@@ -58,11 +58,11 @@
 }
 
 /* ---- Type: 18, 15, 13, 12; 400 and 600; no capitals ---------------------------------------- */
-[data-calm] .calm-title { font-size: 18px; font-weight: 600; line-height: 1.3; margin: 0; }
-[data-calm] .calm-heading { font-size: 15px; font-weight: 600; line-height: 1.3; margin: 0; }
-[data-calm] .calm-body { font-size: 13px; font-weight: 400; line-height: 1.5; margin: 0; }
-[data-calm] .calm-small { font-size: 12px; font-weight: 400; line-height: 1.4; color: var(--text-quiet); margin: 0; }
-[data-calm] .calm-mono { font-family: var(--font-mono); font-size: 12px; }
+[data-calm] .calm-title { font-size: var(--t18); font-weight: var(--w6); line-height: var(--l20); margin: 0; }
+[data-calm] .calm-heading { font-size: var(--t15); font-weight: var(--w6); line-height: var(--l20); margin: 0; }
+[data-calm] .calm-body { font-size: var(--t13); font-weight: var(--w4); line-height: var(--l18); margin: 0; }
+[data-calm] .calm-small { font-size: var(--t12); font-weight: var(--w4); line-height: var(--l16); color: var(--text-quiet); margin: 0; }
+[data-calm] .calm-mono { font-family: var(--font-mono); font-size: var(--t12); }
 [data-calm] :is([data-part="header"], .ui-text-label) { text-transform: none; letter-spacing: 0; }
 
 /* ---- The mark: a box of 24, a mark of 20, the state's shape in its cut corner --------------- */
@@ -80,9 +80,9 @@
 [data-calm] [data-scope="chat-mark"] > [data-part="who"] > svg {
   position: absolute;
   inset: 4px auto auto 2px;
-  inline-size: 16px;
-  block-size: 16px;
-  stroke-width: 1.5;
+  inline-size: var(--i16);
+  block-size: var(--i16);
+  stroke-width: var(--stroke);
   color: var(--calm-grey);
 }
 [data-calm] .calm-who,
@@ -96,18 +96,18 @@
   inline-size: var(--mark);
   block-size: var(--mark);
   border: 1px solid color-mix(in srgb, var(--accent-base) 62%, transparent);
-  border-radius: min(6px, var(--radius-md));
+  border-radius: min(var(--r6), var(--radius-md));
   background: transparent;
   color: var(--accent-base);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: var(--t12);
+  font-weight: var(--w6);
   line-height: 1;
 }
 [data-calm] [data-scope="chat-mark"] .persona-mark[data-mark="initials"]::before,
 [data-calm] .calm-who::before { content: attr(data-initials); scale: 1; translate: -0.5px var(--letters-up); }
 /* A pair wider than the mark. */
-[data-calm] :is(.calm-who, .persona-mark):is([data-initials="WW"], [data-initials="MM"], [data-initials="WM"], [data-initials="MW"]) { font-size: 8px; }
-[data-calm] [data-scope="chat-mark"] .persona-mark > svg { inline-size: 13px; block-size: 13px; stroke-width: 1.75; translate: -1.5px -2px; }
+[data-calm] :is(.calm-who, .persona-mark):is([data-initials="WW"], [data-initials="MM"], [data-initials="WM"], [data-initials="MW"]) { font-size: var(--t12); }
+[data-calm] [data-scope="chat-mark"] .persona-mark > svg { inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); translate: -1.5px -2px; }
 /* The bite: 1.5 px round the shape. A real cut, so it works on every ground. */
 [data-calm] .calm-mark[data-state] .calm-who,
 [data-calm] [data-scope="chat-mark"][data-variant] .persona-mark {
@@ -145,7 +145,7 @@
 [data-calm] .calm-shape[data-alone] { position: static; flex: none; }
 
 /* ---- The row: 28, 44 with a second line, 24 for files --------------------------------------- */
-[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] { --tree-step: var(--row-in); gap: 2px; padding: 0 8px 8px; }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="body"] { --tree-step: var(--row-in); gap: 2px; padding: 0 var(--d8) var(--d8); }
 [data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="root"]:not([data-variant="card"], [data-size="touch"]) {
   --tree-pad: var(--row-pad);
   position: relative;
@@ -153,13 +153,13 @@
   min-block-size: var(--row);
   padding-block: 0;
   padding-inline: var(--row-pad);
-  column-gap: 4px;
+  column-gap: var(--d4);
   border-radius: var(--radius-control);
   background: transparent;
   box-shadow: none;
   color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: var(--t13);
+  font-weight: var(--w4);
 }
 [data-calm] [data-scope="tree"][data-part="root"]:not([data-size="touch"]) {
   padding-inline-start: calc(var(--row-pad) + var(--drawn, 0) * var(--row-in));
@@ -185,8 +185,8 @@
 [data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="label"] { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: inherit; font-size: inherit; font-weight: inherit; }
 [data-calm] [data-part="root"][data-quiet]:not([data-news]) { color: var(--text-muted) !important; }
 [data-calm] [data-part="root"][data-quiet][data-pressed] { color: var(--text-secondary) !important; }
-[data-calm] [data-part="root"][data-news] { font-weight: 600 !important; }
-[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="trail"] { flex: none; margin-inline-start: 4px; gap: 4px; font-size: 12px; font-weight: 400; color: var(--text-quiet); font-variant-numeric: tabular-nums; }
+[data-calm] [data-part="root"][data-news] { font-weight: var(--w6) !important; }
+[data-calm] :is([data-scope="tree"], [data-scope="list"])[data-part="trail"] { flex: none; margin-inline-start: var(--d4); gap: var(--d4); font-size: var(--t12); font-weight: var(--w4); color: var(--text-quiet); font-variant-numeric: tabular-nums; }
 [data-calm] [data-pressed] > [role="gridcell"] > [data-part="trail"] { color: var(--text-secondary); }
 
 /* ---- The line from chat to chat: under the parent's mark, round into each child, three steps -- */
@@ -215,7 +215,7 @@
   block-size: calc(50% - 0.5px);
   border-inline-start: 1px solid var(--calm-line);
   border-block-end: 1px solid var(--calm-line);
-  border-end-start-radius: min(6px, var(--radius-md));
+  border-end-start-radius: min(var(--r6), var(--radius-md));
   pointer-events: none;
 }
 /* Files (`data-files` on an element round the tree): the chevron in front, 24 high, only the
@@ -226,7 +226,7 @@
 [data-calm] [data-files] [data-scope="tree"][data-part="twist"] { inset-inline-start: calc(var(--row-pad) + var(--drawn, 0) * var(--row-in)); inline-size: 16px; }
 
 /* ---- The fold, and what a row shows under the pointer ---------------------------------------- */
-[data-calm] [data-scope="tree"][data-part="twist"] > svg { inline-size: 12px; block-size: 12px; stroke-width: 1.75; }
+[data-calm] [data-scope="tree"][data-part="twist"] > svg { inline-size: var(--i12); block-size: var(--i12); stroke-width: var(--stroke); }
 [data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"] {
   position: absolute;
   inset-block: 0;
@@ -238,14 +238,14 @@
   color: var(--text-muted);
   opacity: 0;
 }
-[data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"]::before { content: ""; position: absolute; inset: 3px 0; border-radius: min(6px, var(--radius-md)); }
+[data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"]::before { content: ""; position: absolute; inset: 3px 0; border-radius: min(var(--r6), var(--radius-md)); }
 [data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"][data-hovered]::before { background: var(--step-2); }
 [data-calm] [data-twist="trail"] [data-scope="tree"][data-part="twist"][data-pressed]::before { background: var(--step-3); }
 [data-calm] [data-twist="trail"] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, [aria-expanded="false"]) [data-part="twist"],
 [data-calm] [data-chevron="always"] [data-twist="trail"] [data-part="root"] [data-part="twist"] { opacity: 1; }
 /* The count, "3 ›": beside the folded chevron, in the fact's place. */
 [data-calm] [data-twist="trail"] [data-part="root"][aria-expanded="false"] [data-part="trail"],
-[data-calm] [data-chevron="always"] [data-part="root"][aria-expanded] [data-part="trail"] { margin-inline-end: 14px; }
+[data-calm] [data-chevron="always"] [data-part="root"][aria-expanded] [data-part="trail"] { margin-inline-end: var(--d16); }
 /* ⋯ lies over the end of the name, which fades under it. A plain fact gives way to it; a count
    and a state never do. `--more-at` is how far from the row's end it stands. */
 [data-calm] [data-part="root"] { --more-at: 4px; }
@@ -255,7 +255,7 @@
 [data-calm] [data-part="root"][data-state-end] { --more-at: 24px; }
 [data-calm] [data-part="root"][data-state-end][aria-expanded] { --more-at: 54px; }
 [data-calm] [data-part="root"][data-state-end][data-below] { --more-at: 74px; }
-[data-calm] .calm-more { position: absolute; inset-block: 2px; inset-inline-end: var(--more-at); display: flex; align-items: center; opacity: 0; transition: opacity 100ms ease-out; }
+[data-calm] .calm-more { position: absolute; inset-block: 2px; inset-inline-end: var(--more-at); display: flex; align-items: center; opacity: 0; transition: opacity var(--ms100) ease-out; }
 [data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within) .calm-more,
 [data-calm] .calm-more:has([data-open]) { opacity: 1; }
 [data-calm] [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) .calm-fact { opacity: 0; }
@@ -267,10 +267,10 @@
 [data-calm] [data-part="root"][aria-expanded="true"] { --under: 40px; }
 [data-calm] [data-part="root"][data-below] { --under: 32px; }
 /* A chevron always shown, and no fact beside it: the name stops before it. */
-[data-calm] [data-chevron="always"] [data-twist="trail"] [data-part="root"][aria-expanded]:not(:has([data-part="trail"])) [data-part="label"] { margin-inline-end: 18px; }
+[data-calm] [data-chevron="always"] [data-twist="trail"] [data-part="root"][aria-expanded]:not(:has([data-part="trail"])) [data-part="label"] { margin-inline-end: var(--d16); }
 
 /* ---- Buttons: main, plain, quiet, allow, danger ---------------------------------------------- */
-[data-calm] [data-scope="button"][data-part="root"]:not([data-inline]) { border-color: var(--calm-edge); background: var(--step-1); font-size: 13px; font-weight: 400; }
+[data-calm] [data-scope="button"][data-part="root"]:not([data-inline]) { border-color: var(--calm-edge); background: var(--step-1); font-size: var(--t13); font-weight: var(--w4); }
 [data-calm] [data-scope="button"][data-part="root"]:not([data-inline]):is([data-hovered], [data-open]):not([data-disabled]) { background: var(--step-2); }
 [data-calm] [data-scope="button"][data-part="root"]:not([data-inline])[data-pressed]:not([data-disabled]) { background: var(--step-3); }
 [data-calm] [data-scope="button"][data-part="root"][data-variant="primary"]:not([data-inline], [data-disabled]) { border-color: transparent; color: var(--accent-fill-text); background: var(--accent-fill); }
@@ -284,7 +284,7 @@
 [data-calm] [data-scope="button"][data-part="root"]:is([data-variant="soft-accent"], [data-variant="warning-soft"]) { color: var(--text-primary); }
 [data-calm] [data-scope="button"][data-part="root"][data-variant="danger"] { color: var(--danger-base); }
 [data-calm] [data-scope="button"][data-part="root"][data-disabled] { color: var(--text-quiet); }
-[data-calm] [data-scope="button"][data-part="root"] svg { inline-size: 16px; block-size: 16px; stroke-width: 1.5; }
+[data-calm] [data-scope="button"][data-part="root"] svg { inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 
 /* ---- Controls: pick from = a plain button, type in = an edge ---------------------------------- */
 [data-calm] [data-scope="select"][data-part="root"] { block-size: 28px; border-color: var(--calm-edge); background: var(--step-1); }
@@ -294,14 +294,14 @@
 [data-calm] [data-scope="select"][data-part="placeholder"] { color: var(--text-muted); }
 [data-calm] :is([data-scope="text-input"], [data-scope="combobox"])[data-part="root"]:not([data-size="touch"]) { min-block-size: 28px; border: 1px solid var(--border-input); background: var(--surface-deep); }
 [data-calm] [data-scope="segmented-control"] { border-color: transparent; background: var(--step-1); }
-[data-calm] [data-scope="segment"][data-part="root"] { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-secondary); font-weight: 400; }
+[data-calm] [data-scope="segment"][data-part="root"] { border-color: transparent; background: transparent; box-shadow: none; color: var(--text-secondary); font-weight: var(--w4); }
 [data-calm] [data-scope="segment"][data-part="root"][data-hovered]:not([data-selected]) { background: var(--step-1); }
 [data-calm] [data-scope="segment"][data-part="root"][data-selected] { color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--accent-base); }
 [data-calm] [data-scope="segment"][data-part="root"][data-pressed] { background: var(--step-3); }
 
 /* ---- Card, badge ----------------------------------------------------------------------------- */
-[data-calm] .calm-card { padding: 12px; border-radius: var(--radius-lg); background: var(--surface-base); }
-[data-calm] .calm-badge { display: inline-block; padding: 0 6px; border-radius: min(6px, var(--radius-md)); background: var(--step-2); color: var(--text-secondary); font-size: 12px; line-height: 18px; }
+[data-calm] .calm-card { padding: var(--d12); border-radius: var(--radius-lg); background: var(--surface-base); }
+[data-calm] .calm-badge { display: inline-block; padding: 0 var(--d8); border-radius: min(var(--r6), var(--radius-md)); background: var(--step-2); color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
 
 /* ---- Forced colours, reduced motion ----------------------------------------------------------- */
 @media (forced-colors: active) {

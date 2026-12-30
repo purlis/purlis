@@ -1,8 +1,8 @@
 /* PROTOTYPE (#10909), throwaway: never merged. In a 16 px square: always one letter, 12 px and bold, for
    every persona, so none looks like a mistake. Its colour and the name beside it tell two apart. Two
    letters stand only in squares of 20 px and more. `data-short` is written by `Mark` (`parts.tsx`). */
-.w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short] { font-size: 12px; font-weight: 700; letter-spacing: 0; }
+.w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short] { font-size: var(--t12); font-weight: var(--w6); letter-spacing: 0; }
 .w-window[data-icons="16"] :is([data-scope="tree"], [data-scope="list"])[data-part="root"] .calm-who[data-short]::before { content: attr(data-short); translate: -0.5px -1.5px; }
 /* It stands there in every state, a mark in the corner or none: a chat that goes idle must not move its letter. */
-.w-window .n-asker .calm-who[data-short] { font-size: 11px; font-weight: 700; letter-spacing: 0; }
+.w-window .n-asker .calm-who[data-short] { font-size: var(--t12); font-weight: var(--w6); letter-spacing: 0; }
 .w-window .n-asker .calm-who[data-short]::before { content: attr(data-short); translate: 0 0; }

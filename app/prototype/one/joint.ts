@@ -96,12 +96,13 @@ export function start(size: Size = SCENES.busy.size) {
   if (size.noise) set((s) => {
     const chats = { ...s.chats };
     const mine = Object.values(chats).filter((one) => one.project === 0);
-    // One chat here has four tasks that are over; and all but two of the project's faults were looked at.
-    const parent = mine.find((one) => one.ws === "checkout-flow" && !seen.includes(one.id) && mine.filter((two) => two.from === one.id).length > 3) ?? mine.find((one) => one.ws === "checkout-flow" && !seen.includes(one.id) && mine.filter((two) => two.from === one.id).length > 2);
-    const leaves = parent ? mine.filter((one) => one.from === parent.id && !asked.has(one.id) && !mine.some((two) => two.from === one.id)) : [];
-    for (const one of leaves) chats[one.id] = { ...one, state: "ended", doing: "Finished 20 min ago" };
+    // One chat here has three tasks that are over; and all but two of the project's faults were looked at.
+    const parent = mine.find((one) => one.ws === "checkout-flow" && one.from !== undefined && !seen.includes(one.id) && one.state === "working" && mine.some((two) => two.from === one.id));
+    const over = parent ? ["Read how the basket is kept", "List who writes to it", "Try it in a private window"].map((name, at) => ({ ...parent, id: `${parent.id}/over${at}`, name, from: parent.id, state: "ended" as const, doing: "Finished 20 min ago", news: false })) : [];
+    for (const one of over) chats[one.id] = one;
+    const order = parent ? s.order.flatMap((id) => (id === parent.id ? [id, ...over.map((one) => one.id)] : [id])) : s.order;
     const wrong = Object.values(chats).filter((one) => one.project === 0 && (one.state === "failed" || one.state === "stuck")).map((one) => one.id);
-    return { chats, looked: wrong.slice(2) };
+    return { chats, order, looked: wrong.slice(2) };
   });
   // An answer of this morning, and what it led to.
   const past = Object.values(get().chats).find((one) => one.project === 0 && one.from === undefined && !asked.has(one.id));

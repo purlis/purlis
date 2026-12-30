@@ -9,6 +9,8 @@ import { CHOICES, type Choices } from "../whole/versions";
 import { add, make, put as putAsks } from "../notices/queue";
 import { switches } from "../notices/switches";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
+import { openPage } from "../whole/pages";
+import { restAs } from "../whole/rests";
 import { comeBack } from "./leaders";
 import { DECIDED } from "./decided";
 
@@ -20,6 +22,7 @@ const QUESTIONS: { key: string; asks: string }[] = [
   { key: "work", asks: "Which sign says a chat is working?" },
   { key: "tabs", asks: "How does a tab join its content?" },
   { key: "shape", asks: "Which shape has the ask card?" },
+  { key: "foot", asks: "Has a project a colour of its own?" },
 ];
 const answersTo = (key: string): [string, string][] => {
   if (key === "shape") return [["a", "A four lines, always the same"], ["b", "B the place on a row of its own"], ["c", "C who asks comes first"]];
@@ -105,7 +108,14 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
   });
   return (
     <div className="one-panel one-try" role="group" aria-label="Try">
+      <h2>A pane that is no chat</h2>
+      <div>{([["file", "A file", "src/basket/keep.ts"], ["diff", "Changes", "basket-survives-a-reload"], ["note", "A memory", "Baskets are kept for 30 days"], ["persona", "A persona", "steward"], ["table", "Dispatches", "all"]] as const).map(([kind, says, key]) => <button key={kind} type="button" onClick={after(() => openPage(kind, key, undefined, !!frontOf(get())))}>{says}</button>)}</div>
+      <h2>The pane in front rests</h2>
+      <div>{([["back", "Coming back"], ["ended", "Ended"], ["asleep", "Asleep"], ["gone", "Its machine is gone"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => { const id = frontOf(get()); if (id && !id.startsWith("page:")) restAs(id, how); })}>{says}</button>)}</div>
+      <h2>Memory, Repos and an open page</h2>
+      <div>{([["reading", "Are read"], ["slow", "Are read for 10 s"], ["empty", "Are empty"], ["failed", "Failed"], ["offline", "No network"]] as const).map(([how, says]) => <button key={how} type="button" onClick={after(() => set({ bad: { how: how === "slow" ? "reading" : how, at: Date.now() - (how === "slow" ? 9000 : 0) } }))}>{says}</button>)}<button type="button" onClick={after(() => set({ bad: null }))}>As usual</button></div>
       <h2>Something happens</h2>
+      <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id || id.startsWith("page:")) return; const all: [string, string][] = [["Is a basket kept after a sign-out?", "The ticket says nothing about it."], ["Does a price of a kept basket stay?", "The shop may have a new one by then."], ["May a guest have two baskets?", "Two tabs would make two."]]; all.forEach(([q, words], at) => add({ ...make("question", id), q, short: q, words: `Question ${at + 1} of 3. ${words}`, choices: ["Yes", "No"] })); })}>A task asks three questions</button>
       <button type="button" onClick={come("question")}>An ask arrives, in the pane in front</button>
       <button type="button" onClick={after(() => add(make("reach", hidden())))}>An ask arrives elsewhere, with 60 seconds</button>
       <button type="button" onClick={come("ci6")}>A push of six CI files</button>

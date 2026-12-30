@@ -1,6 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. A side column in two parts, each switched where it
 // opens: the icons at the top of the rail are the upper part's, those at its foot the lower part's.
-import { useEffect, type CSSProperties, type ReactNode } from "react";
+import { type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Ellipsis } from "lucide-react";
 import { get, lowOpen, lowsOf, pressEnd, showEnd, moveEnd, set, toggleEnd, type Side } from "./store";
 import { awayWaits } from "../one/leaders";
@@ -10,23 +10,7 @@ import { Handle, Icon, More, useAll, useLook } from "./ui";
 export type Part = "up" | "low";
 const mineOf = (side: Side, part: Part, lows: string[]) => VIEWS.filter((one) => one.side === side && lows.includes(one.id) === (part === "low"));
 /** Today's keys (`src/sideKeys.ts`): each view has the same one wherever it lives. */
-const KEYS: Record<string, [string, string]> = { chats: ["⌘⇧C", "c"], explorer: ["⌘⇧E", "e"], search: ["⌘⇧F", "f"], repos: ["⌃⇧G", "g"], skills: ["⌘⇧X", "x"], asks: ["⌘⇧I", "i"] };
-export function useViewKeys(on: boolean) {
-  useEffect(() => {
-    if (!on) return undefined;
-    const down = (event: KeyboardEvent) => {
-      if (!event.shiftKey || event.altKey || !(event.metaKey || event.ctrlKey)) return;
-      const id = Object.keys(KEYS).find((one) => KEYS[one][1] === event.key.toLowerCase());
-      // Asks' key is the window's own: it goes to the first ask.
-      if (id === undefined || id === "asks") return;
-      event.preventDefault();
-      showEnd(viewOf(id).side, id);
-    };
-    addEventListener("keydown", down);
-    return () => removeEventListener("keydown", down);
-  }, [on]);
-}
-
+const KEYS: Record<string, [string, string]> = { chats: ["⌘⇧C", "c"], explorer: ["⌘⇧E", "e"], search: ["⌘⇧F", "f"], repos: ["⌃⇧G", "g"], asks: ["⌘⇧I", "i"] };
 /** What the icon says of its part: open, put away (a press brings it back), or another view. */
 const litOf = (side: Side, part: Part, id: string, tall: boolean) => {
   const s = get();

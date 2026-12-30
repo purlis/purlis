@@ -11,9 +11,9 @@ import { Mark } from "../calm/parts";
 import { openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
-import { AfterStop, Answers, Breaks, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps } from "./Card";
+import { AfterStop, Answers, Breaks, Files, holdsSays, LastCard, Left, Lines, OnceMore, Rich, Trouble, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
 import { faceOf, isSmall } from "./face";
-import { byKey, hold, keyTo, menuOpened, STEP } from "./place";
+import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
 import { act, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, unread, unsure, useQ, wait, yes as answerYes, type Ask } from "./queue";
 import { switches } from "./switches";
@@ -42,7 +42,7 @@ function Asker({ ask }: { ask: Ask }) {
   const drawn = chat && <button ref={name} type="button" className="n-asker-name" aria-label={`Asked by ${chat.name}. Open the chat`} onClick={() => openChat(chat.id)}>{chat.name}</button>;
   return (
     <p className="n-asker">
-      {ask.same ? <span>{ask.same} chats ask the same</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
+      {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
       {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{[holds(ask) > 0 && holdsSays(holds(ask)), waited(ask.since)].filter(Boolean).join(", ")}</span>}
     </p>
   );
@@ -54,7 +54,7 @@ function Folded({ ask, view, small, all }: { ask: Ask; view: (path: string) => v
   return (
     <div className="n-folded" data-rest="" data-folded="" tabIndex={-1} role="group" aria-label={`More about: ${ask.short}`}>
       {grave > 1 && <p>{grave - 1} more {grave === 2 ? "change" : "changes"} to look at</p>}
-      {ask.command && <code className="n-command">{ask.command.split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
+      {ask.command && <code className="n-command">{raw(ask.command).replaceAll("\uE000", "`").split(" ").map((one, at) => <Fragment key={at}>{at > 0 && " "}<span>{one}</span></Fragment>)}</code>}
       {ask.rules && <dl className="n-rules">{ask.rules.map(([what, says]) => <div key={what}><dt>{what}</dt><dd>{says}</dd></div>)}</dl>}
       {small ? files.map((one) => <Lines key={one.path} lines={one.lines} />) : files.length > 0 && <Files files={files} press={view} />}
       {others.length > 0 && <p>{files.length > 0 ? `And ${others.length} others that differ from main` : `${others.length} files`}</p>}
@@ -79,7 +79,7 @@ function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press,
         }} />
       <Answers ask={ask}>
         <AskAct ask={ask} name="send" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
-        <Button onPress={back}>Back to the choices</Button>
+        <Button data-reads="" onPress={back}>Back to the choices</Button>
       </Answers>
     </form>
   );
@@ -149,7 +149,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
-      {face.what && (!four || ["question", "save", "stopped", "runner", "settings"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
+      {face.what && (!four || ["question", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-code={face.code || undefined}><Breaks text={face.what} /></p>}
       {face.grave && <p className="n-grave"><Warn /><span>{four && face.more ? (face.short ?? face.grave) : face.grave}</span>{four && (face.more ?? 0) > 0 && <b>, and {face.more} more</b>}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
@@ -165,17 +165,17 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={one} done={`Answered: ${one}`} />)}
               {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
               {ask.signIn ? <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening it" press={() => act(ask, "signin", "Opening it", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />
-                : waits && face.first !== undefined ? <Button variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>
-                : waits ? <AskAct ask={ask} name="view" variant="primary" says={ask.brief ? "Read the brief" : "View changes"} working={ask.brief ? "Opening" : "Reading"} press={() => view()} />
+                : waits && face.first !== undefined ? <Button data-reads="" variant={ask.kind === "push" ? "primary" : "secondary"} onPress={unfold}>{face.first}</Button>
+                : waits ? <AskAct ask={ask} name="view" data-reads="" variant="primary" says={ask.brief ? "Read the brief" : "View changes"} working={ask.brief ? "Opening" : "Reading"} press={() => view()} />
                 : yes && (again
                   ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id)} onPress={() => { hold(undefined, "Not counted. Read the question, then come back to it", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                   : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id)} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
-              {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
-              {ask.go && <Button variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
+              {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
+              {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
               {ask.more && (
-                <MenuTrigger onOpenChange={(on) => { menuOpened(); setAlso(on ? same : null); }}>
-                  <Button variant="ghost">Always…</Button>
+                <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
+                  <Button data-reads="" variant="ghost">Always…</Button>
                   <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; return <MenuItem key={one} id={one}>{n > 0 ? `${one}, and ${n} waiting now` : one}</MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}

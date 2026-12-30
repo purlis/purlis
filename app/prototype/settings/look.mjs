@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../shoot.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
-const page_ = pathToFileURL(join(here, "../dist/one.html")).href;
+const page_ = pathToFileURL(process.env.DIST ? `${process.env.DIST}/one.html` : join(here, "../dist/one.html")).href;
 const axe = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const [out, ...shots] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });

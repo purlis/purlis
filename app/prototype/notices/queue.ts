@@ -50,10 +50,12 @@ export type Q = {
   shows: { ask: string; from: "asks" | "pane" } | null;
   /** The panes' asks that stand in sight in the Asks view, so no line says them again. */
   inSight: string[];
+  /** What came to the list while somebody was in it, and is not in sight. */
+  came: string[];
   hops: number; folded: string[]; presses: number; settings: false | "page" | "row"; said: string;
 };
 const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
-let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], hops: 0, presses: 0, settings: false, said: "" };
+let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], came: [], hops: 0, presses: 0, settings: false, said: "" };
 const heard = new Set<() => void>();
 export const q = () => state;
 /** D's own parts (the rail, the workspaces, "Stop everything under it") read their asks from the
@@ -295,7 +297,9 @@ export function add(ask: Ask) {
   marked(ask.chat);
   if (ask.project !== get().project) return;
   call(ask);
-  recent.push(ask.short);
+  const who = ask.chat === null ? undefined : get().chats[ask.chat]?.name;
+  const left = ask.until === undefined ? 0 : Math.round((ask.until - Date.now()) / 1000);
+  recent.push(`${ask.short}${who ? `, asked by ${who}` : ""}${left > 0 ? `. It runs out in ${left >= 120 ? `${Math.round(left / 60)} minutes` : `${left} seconds`}` : ""}`);
   clearTimeout(sayAt);
   sayAt = window.setTimeout(() => {
     put({ said: recent.length > 1 ? `${recent.length} more need you` : `Needs you: ${recent[0]}` });

@@ -25,8 +25,6 @@ const tellAt = (says: string, el: Element) => { const at = el.getBoundingClientR
 type Zone = { left: number; top: number; right: number; bottom: number };
 type At = { x: number; y: number; zone: Zone };
 type Held = At & { until: number; says: string };
-/** A hand slips: so far around what was pressed is still that place. */
-const SLIP = 24;
 /** After a first step of two no time frees the place: only the pointer, by leaving it. */
 export const STEP = Infinity;
 const MOMENT = 1800;
@@ -36,16 +34,13 @@ let pressed: At | null = null;
 const zoneOf = (on: Element, x: number, y: number): Zone => {
   const at = on.closest("button, [role='menuitem'], a")?.getBoundingClientRect();
   const box = at && at.width > 0 ? at : { left: x, top: y, right: x, bottom: y };
-  return { left: Math.min(box.left, x) - SLIP, top: Math.min(box.top, y) - SLIP, right: Math.max(box.right, x) + SLIP, bottom: Math.max(box.bottom, y) + SLIP };
+  return { left: Math.min(box.left, x), top: Math.min(box.top, y), right: Math.max(box.right, x), bottom: Math.max(box.bottom, y) };
 };
 const inside = ({ zone }: At, at: { x: number; y: number }) => at.x >= zone.left && at.x <= zone.right && at.y >= zone.top && at.y <= zone.bottom;
-/** What came or moved a moment ago takes no answer: a press on its way was meant for what stood there. */
-const moved = new Map<string, number>();
-const SETTLE = 1000;
-export const shifted = (id: string) => void moved.set(id, performance.now());
-/** A menu that just opened under a second press. */
-let menuAt = 0;
-export const menuOpened = () => { menuAt = performance.now(); };
+/** Whether an answer that lets something run has stood where it is for 1.5 s: `one/settled.tsx` says. */
+let settled: (on: Element) => boolean = () => true;
+export const watchPlaces = (says: typeof settled) => { settled = says; };
+const JUST = "Not counted. It was drawn or moved just now. Read it and press again";
 /** Where this press is: a pointer's place, or nothing for a key's. */
 export const here = (): At | null => (byKey ? null : pressed);
 /** What stands here changed, so the place takes no press until the pointer leaves it, or for a
@@ -61,6 +56,8 @@ addEventListener("pointermove", (event) => {
 // A key in between, such as Escape: what is pressed after it is no second half of a double press.
 // A first step is another thing: Escape out of the changes leaves the pointer where the yes is.
 addEventListener("keydown", () => { held = held.filter((one) => one.until === STEP); }, true);
+/** A menu is drawn beside the window, not in it; the prototype's own bar is no part of it. */
+const ofTheWindow = (on: Element) => on.closest(".one-bar, .one-list") === null;
 let eats = false;
 addEventListener("pointerdown", (event) => {
   byKey = false;
@@ -69,13 +66,12 @@ addEventListener("pointerdown", (event) => {
   const on = event.target as Element;
   pressed = { ...pointer, zone: zoneOf(on, event.clientX, event.clientY) };
   const now = performance.now();
-  const card = on.closest(".w-answers, .one-often")?.closest<HTMLElement>("[data-ask]")?.dataset.ask;
-  const why = card !== undefined && now - (moved.get(card) ?? -SETTLE) < SETTLE ? "Not counted. This ask has just come here"
-    : on.closest("[role='menu'][aria-label='Other answers']") && now - menuAt < 600 ? "Pressed twice, counted once" : undefined;
+  if (on.closest(".w-answers, .one-often")) fresh = now + 1500;
+  const why = settled(on) ? undefined : JUST;
   const one = held.find((two) => inside(two, pointer) && two.until > now) ?? (why && { says: why });
   // On anything else than a button nothing would have come of it, and that is said too.
-  eats = one !== undefined && (event.target as Element).closest(".w-window button, .w-window [role='menuitem']") !== null;
-  if (one && (event.target as Element).closest(".w-window")) tell(one.says, event.clientX, event.clientY);
+  eats = one !== undefined && ofTheWindow(on) && on.closest("button, [role='menuitem'], a") !== null;
+  if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY);
 }, true);
 for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) addEventListener(kind, (event) => {
   // A click a key or a script makes has no place.
@@ -83,6 +79,27 @@ for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]
   event.preventDefault();
   event.stopImmediatePropagation();
   if (kind === "click") eats = false;
+}, true);
+// By key it is the same rule, in the press itself; and for a press an aid makes, which has no pointer and no key.
+let keyed = false, keyAt = 0;
+addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  keyAt = event.timeStamp;
+  const on = event.target as Element;
+  keyed = !on.matches("textarea, input") && !settled(on);
+  if (!keyed) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!event.repeat) tellAt(JUST, on);
+}, true);
+for (const kind of ["keyup", "click"] as const) addEventListener(kind, (event) => {
+  const aid = kind === "click" && (event as MouseEvent).detail === 0 && event.timeStamp - keyAt > 500 && !settled(event.target as Element);
+  if (!keyed && !aid) return;
+  if (kind === "click" && (event as MouseEvent).detail !== 0) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (kind === "keyup") keyed = false;
+  if (aid) tellAt(JUST, event.target as Element);
 }, true);
 
 // ---- Back to where the keyboard was --------------------------------------------------------------
@@ -99,11 +116,18 @@ addEventListener("keydown", (event) => {
 let mine = 0;
 addEventListener("keydown", () => { mine += 1; }, true);
 addEventListener("pointerdown", () => { mine += 1; }, true);
+/** An ask comes into view from its first line, however large the text is. */
+function reach(to: HTMLElement) {
+  const list = to.closest(".n-asks");
+  if (!to.matches("[data-ask], [data-ghost]") || !list) return to.focus({ preventScroll: !byKey });
+  to.focus({ preventScroll: true });
+  if (byKey) to.scrollIntoView({ block: to.offsetHeight > list.clientHeight - 24 ? "start" : "nearest" });
+}
 /** Asked for again until it is there or the person presses anything: what just closed may hand the
  *  keyboard back a moment later. */
 export function keyTo(find: () => HTMLElement | null | undefined) {
   const now = ++mine;
-  const go = () => { if (now === mine) { const to = find(); if (to && document.activeElement !== to) to.focus({ preventScroll: !byKey }); } };
+  const go = () => { if (now === mine) { const to = find(); if (to && document.activeElement !== to) reach(to); } };
   go();
   for (const at of [16, 60, 160]) setTimeout(go, at);
 }
@@ -127,7 +151,12 @@ let dropping = false;
 addEventListener("keydown", (event) => {
   const first = fresh > 0 && event.timeStamp < fresh;
   fresh = 0;
-  if (!(event.target as Element).closest?.(".n-term")) { dropping = false; return; }
+  if (!(event.target as Element).closest?.(".n-term")) {
+    dropping = false;
+    // However the keyboard comes to a terminal (an answer, a row, ⌘K), a second Enter right after the first is not its.
+    if (event.key === "Enter" || (event.key === " " && (event.target as Element).closest?.("[data-ask], .n-ghost, .n-view, .n-asks"))) fresh = event.timeStamp + 1500;
+    return;
+  }
   const bare = event.key === "Enter" && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && !event.isComposing;
   // Held down, it is still that one press.
   dropping = bare && (first || (dropping && event.repeat));
@@ -135,7 +164,7 @@ addEventListener("keydown", (event) => {
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.repeat) return;
-  const says = "That Enter was not typed: it came right after your answer";
+  const says = "That Enter was not typed: it came right after another one";
   if (get().result?.undo) tellAt(says, event.target as Element); else say(says);
 }, true);
 
@@ -165,7 +194,7 @@ addEventListener("keydown", (event) => {
   if (event.key.length === 1 && event.key !== " " && !on.matches("textarea, input")) tellAt("The keyboard is in this ask. Escape goes back", on);
 }, true);
 /** Nobody takes the keyboard out of the terminal but the person: these stay the window's there. */
-export const ours = (event: KeyboardEvent) => event.key === "F6" || ((event.metaKey || event.ctrlKey) && (event.shiftKey ? "i" : "kj").includes(event.key.toLowerCase()));
+export const ours = (event: KeyboardEvent) => event.key === "F6" || (/Mac/.test(navigator.platform) ? event.metaKey : event.ctrlKey && event.shiftKey);
 /** An Enter that opened a menu of answers does not also choose its first one. */
 let before = { enter: false, at: 0 };
 addEventListener("keydown", (event) => {

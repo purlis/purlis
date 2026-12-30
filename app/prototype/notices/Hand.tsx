@@ -5,7 +5,7 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { ends, get, set, showEnd, wsOf } from "../whole/store";
 import { useAll, useLook } from "../whole/ui";
 import { reduced } from "./Act";
-import { byKey, firstOf, goBack, keyTo } from "./place";
+import { goBack, keyTo } from "./place";
 import { inOrder, inScope, narrowest, put, q, urgent, useQ } from "./queue";
 import { Left } from "./Card";
 import { switches } from "./switches";
@@ -24,6 +24,13 @@ export function HandButton({ n, mode, beat, quiet, nine, ref, ...rest }: Compone
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const was = useRef(beat);
+  const had = useRef(n);
+  // One fewer: the hand lowers for a moment.
+  useEffect(() => {
+    const fell = n < had.current;
+    had.current = n;
+    if (fell && !quiet && !reduced() && !document.hidden) button.current!.querySelector("svg")!.animate([{ translate: "0 0" }, { translate: "0 3px" }, { translate: "0 0" }], { duration: 200, easing: "ease-out" });
+  }, [n, quiet]);
   useEffect(() => {
     if (was.current === beat) return;
     was.current = beat;
@@ -51,24 +58,37 @@ export function openAsks(scope = narrowest(), own?: string) {
   keyTo(() => {
     const column = document.querySelector('[aria-label="Attention"] .n-asks');
     const mine = own === undefined ? undefined : inOrder(q().asks.filter((one) => one.chat === own))[0];
-    const to = (mine && column?.querySelector<HTMLElement>(`[data-ask="${mine.id}"]`)) ?? column?.querySelector<HTMLElement>("[data-ask], .w-rest");
-    to?.scrollIntoView({ block: "nearest" });
-    // ⌘⇧I is no Enter: it may go to the first answer. A pointer leaves the choice open.
-    return (byKey ? firstOf(to) : to) ?? document.querySelector<HTMLElement>('[aria-label="Attention"] .w-scopes button');
+    // On the ask itself, by key or by pointer: Enter there answers nothing.
+    return (mine && column?.querySelector<HTMLElement>(`[data-ask="${mine.id}"]`)) ?? column?.querySelector<HTMLElement>("[data-ask], .w-rest") ?? document.querySelector<HTMLElement>('[aria-label="Attention"] .w-scopes button');
   });
 }
-/** ⌘⇧I, from anywhere: to the asks, and from them back to where the keyboard was. */
-export function turnAsks() {
+const WIDER = ["chat", "workspace", "project"] as const;
+const IN = { chat: "In view", workspace: "In this workspace", project: "In this project" };
+/** Those this walk was at. A walk ends where it began, in the terminal. */
+const walked = new Set<string>();
+/** ⌘⇧I, from anywhere: to the next ask in this view, else in the workspace, else in the project; and when
+ *  none is left, back to where the keyboard was. */
+export function inWalk() {
   const on = document.activeElement;
-  if (on?.closest('[data-view="asks"], .n-over')) return goBack();
-  openAsks(narrowest(), on?.closest<HTMLElement>("[data-pane]")?.dataset.pane);
+  const at = on?.closest<HTMLElement>("[data-ask], [data-ghost]");
+  const inside = on?.closest('[data-view="asks"]') != null;
+  if (!inside) walked.clear();
+  if (at) walked.add(at.dataset.ask ?? at.dataset.ghost!);
+  const s = get();
+  const own = inside ? undefined : on?.closest<HTMLElement>("[data-pane]")?.dataset.pane;
+  const mine = own === undefined ? undefined : inOrder(q().asks.filter((one) => one.chat === own && !walked.has(one.id)))[0];
+  const from = inside ? WIDER.indexOf(q().scope as (typeof WIDER)[number]) : 0;
+  for (const scope of WIDER.slice(Math.max(0, from))) {
+    const next = mine ?? inScope(q().asks, s, scope).find((one) => !walked.has(one.id));
+    if (!next) continue;
+    walked.add(next.id);
+    if (scope !== q().scope || !inside) put({ said: `${IN[scope]}: ${next.short}` });
+    openAsks(scope);
+    return keyTo(() => document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${next.id}"]`));
+  }
+  walked.clear();
+  return goBack();
 }
-addEventListener("keydown", (event) => {
-  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.key.toLowerCase() !== "i") return;
-  event.preventDefault();
-  event.stopPropagation();
-  turnAsks();
-}, true);
 export function TheHand() {
   const s = useAll();
   const { choices } = useLook();

@@ -4,16 +4,16 @@
         the margin beside it ================================================================================ */
 .sf-settings[data-v="b"] { --sheet: 560px; --margin: 256px; }
 .sf-settings[data-v="b"] .sf-in { inline-size: 100%; max-inline-size: 904px; margin-inline: auto; }
-.sf-settings[data-v="b"] .sf-head { box-sizing: border-box; max-inline-size: 560px; padding-inline-start: 16px; }
-.sf-settings[data-v="b"] .sf-group-head { padding-inline-start: 16px; max-inline-size: 544px; }
+.sf-settings[data-v="b"] .sf-head { box-sizing: border-box; max-inline-size: 560px; padding-inline-start: var(--d16); }
+.sf-settings[data-v="b"] .sf-group-head { padding-inline-start: var(--d16); max-inline-size: 544px; }
 .sf-settings[data-v="b"] .sf-rows { position: relative; }
 .sf-settings[data-v="b"] .sf-group > .sf-rows::before { content: ""; position: absolute; inset: 0 auto 0 0; box-sizing: border-box; inline-size: var(--sheet); border: 1px solid var(--edge); border-radius: var(--panel-corner-radius); background: var(--front); }
 .sf-settings[data-v="b"] .sf-group > .sf-rows:has(> .sf-block)::before { inline-size: 100%; }
-.sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px 24px var(--margin); padding-block: 8px; min-block-size: 44px; box-sizing: border-box; }
+.sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px 24px var(--margin); padding-block: var(--d8); min-block-size: 44px; box-sizing: border-box; }
 .sf-settings[data-v="b"] .sf-words { display: contents; }
-.sf-settings[data-v="b"] .sf-words > :is(label, h3) { position: relative; grid-area: 1 / 1; align-self: start; padding-inline: 16px 12px; }
-.sf-settings[data-v="b"] .sf-words > .sf-help { position: relative; grid-area: 1 / 6 / span 2 / 6; padding-block: 6px; }
-.sf-settings[data-v="b"] .sf-after { grid-area: 1 / 2; justify-self: end; padding-inline-end: 8px; }
+.sf-settings[data-v="b"] .sf-words > :is(label, h3) { position: relative; grid-area: 1 / 1; align-self: start; padding-inline: var(--d16) var(--d12); }
+.sf-settings[data-v="b"] .sf-words > .sf-help { position: relative; grid-area: 1 / 6 / span 2 / 6; padding-block: var(--d8); }
+.sf-settings[data-v="b"] .sf-after { grid-area: 1 / 2; justify-self: end; padding-inline-end: var(--d8); }
 .sf-settings[data-v="b"] .sf-control { grid-area: 1 / 3; align-items: flex-end; }
 .sf-settings[data-v="b"] .sf-dots { grid-area: 1 / 4; }
 .sf-settings[data-v="b"] .sf-control .sf-select { max-inline-size: 240px; }
@@ -27,10 +27,10 @@
 .sf-settings[data-v="b"] .sf-row[data-kind="number"] > .sf-control { inline-size: 80px; }
 .sf-settings[data-v="b"] .sf-row[data-kind="number"] > .sf-control > :is(.sf-other, .sf-said, .sf-why) { inline-size: max-content; }
 /* What holds more than one thing goes under its name, inside the sheet. */
-.sf-settings[data-v="b"] .sf-row:is([data-kind="plain"], [data-kind="checks"]) > .sf-control { grid-area: 2 / 1 / 3 / 4; align-items: flex-start; padding-inline-start: 16px; }
+.sf-settings[data-v="b"] .sf-row:is([data-kind="plain"], [data-kind="checks"]) > .sf-control { grid-area: 2 / 1 / 3 / 4; align-items: flex-start; padding-inline-start: var(--d16); }
 .sf-settings[data-v="b"] .sf-row[data-kind="plain"] > .sf-control > .sf-target:first-child { padding-block-start: 0; }
 .sf-settings[data-v="b"] :is(.sf-row, .sf-wide) + :is(.sf-row, .sf-wide)::after { content: ""; position: absolute; inset: 0 auto auto 16px; inline-size: calc(var(--sheet) - 32px); block-size: 1px; background: var(--border-subtle); }
-.sf-settings[data-v="b"] .sf-wide { position: relative; box-sizing: border-box; inline-size: var(--sheet); padding: 12px 16px; }
+.sf-settings[data-v="b"] .sf-wide { position: relative; box-sizing: border-box; inline-size: var(--sheet); padding: var(--d12) var(--d16); }
 .sf-settings[data-v="b"] .sf-wide.sf-block { inline-size: 100%; }
 .sf-settings[data-v="b"] .sf-add { max-inline-size: 360px; }
 /* The note of the row in hand reads a step stronger. */
@@ -38,25 +38,25 @@
 
 /* ---- 700 px: the list floats over the page, a control goes under its name ------------------------------- */
 @media (max-width: 960px) {
-  .sf-side { position: absolute; z-index: 2; inset: 0 auto 0 0; border-radius: var(--panel-corner-radius); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); transform: translateX(-16px); opacity: 0; visibility: hidden; transition: transform 150ms ease-out, opacity 150ms ease-out; }
+  .sf-side { position: absolute; z-index: 2; inset: 0 auto 0 0; border-radius: var(--panel-corner-radius); background: var(--surface-overlay); box-shadow: var(--elevation-overlay); transform: translateX(-16px); opacity: 0; visibility: hidden; transition: transform var(--ms150) ease-out, opacity var(--ms150) ease-out; }
   .sf-settings[data-list] .sf-side { transform: none; opacity: 1; visibility: visible; }
   .sf-settings[data-list] .sf-behind { display: block; position: absolute; inset: 0; z-index: 1; }
-  .sf-list-button { display: block; margin-inline-start: -8px; }
+  .sf-list-button { display: block; margin-inline-start: calc(-1 * var(--d8)); }
   .sf-settings[data-v="b"] .sf-head { padding-inline-start: 0; }
-  .sf-in { padding-inline: 24px; }
+  .sf-in { padding-inline: var(--d24); }
 }
 @container sf-in (width < 800px) {
   .sf-settings[data-v="b"] .sf-group > .sf-rows::before { inline-size: 100%; }
   .sf-settings[data-v="b"] .sf-wide { inline-size: 100%; }
-  .sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px; padding-inline-end: 8px; }
-  .sf-settings[data-v="b"] .sf-words > .sf-help { grid-area: 2 / 1 / 3 / 2; padding: 0 12px 4px 16px; max-inline-size: 380px; }
+  .sf-settings[data-v="b"] .sf-row { grid-template-columns: minmax(0, 1fr) auto auto 28px; padding-inline-end: var(--d8); }
+  .sf-settings[data-v="b"] .sf-words > .sf-help { grid-area: 2 / 1 / 3 / 2; padding: 0 var(--d12) var(--d4) var(--d16); max-inline-size: 380px; }
   .sf-settings[data-v="b"] .sf-control { grid-row: 1 / span 2; }
   .sf-settings[data-v="b"] .sf-row:is([data-kind="plain"], [data-kind="checks"]) > .sf-control { grid-area: 3 / 1 / 4 / 5; }
   .sf-settings[data-v="b"] :is(.sf-row, .sf-wide) + :is(.sf-row, .sf-wide)::after { inline-size: calc(100% - 32px); }
 }
 @container sf-in (width < 640px) {
   .sf-settings[data-v="a"] .sf-row { grid-template-columns: 240px 28px minmax(0, 1fr); }
-  .sf-settings[data-v="a"] .sf-words { grid-column: 1 / -1; padding: 0 0 4px; max-inline-size: 420px; }
+  .sf-settings[data-v="a"] .sf-words { grid-column: 1 / -1; padding: 0 0 var(--d4); max-inline-size: 420px; }
 }
 
 @keyframes sf-in { from { opacity: 0; } }

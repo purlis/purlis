@@ -1,6 +1,6 @@
 // PROTOTYPE (#10913), throwaway: never merged. The looks a prototype is shown in, by name.
 import { themes } from "virtual:purlis-handed";
-import type { Theme } from "../../src/theme/theme";
+import { tintVariables, type Theme, type Token } from "../../src/theme/theme";
 
 export const LOOKS = ["dark", "light", "dark-high-contrast", "light-high-contrast", "custom", "classic", "classic-light"] as const;
 export type Look = (typeof LOOKS)[number];
@@ -37,6 +37,23 @@ function classic(light: boolean): Theme {
 }
 export const themeOf = (look: Look): Theme =>
   look === "custom" ? custom() : look.startsWith("classic") ? classic(isLight(look)) : (themes.purlis[look] as Theme);
+
+/** `tokens` in a workspace's or a persona's colour. High contrast keeps the hue and its full colour, and moves
+ *  only how light it is: the engine's own tint there turns green, sand and pink into one lavender. */
+export function tinted(theme: Theme, colour: string | null | undefined, tokens: readonly Token[]): Record<string, string> {
+  const look = (["dark-high-contrast", "light-high-contrast"] as const).find((one) => theme === themes.purlis[one]);
+  // A mark on its own (a workspace's dot, a persona's square) has in light the colour it has in dark: there the engine
+  // turned sand into the violet beside it.
+  if (colour && theme === themes.purlis.light && tokens.length === 1) {
+    const [[name, is]] = Object.entries(tintVariables(themes.purlis.dark as Theme, colour, tokens));
+    return { [name]: `oklch(from ${is} 0.46 c h)` };
+  }
+  if (!look || !colour) return tintVariables(theme, colour, tokens);
+  const light = look.startsWith("light");
+  const plain = tintVariables(themes.purlis[light ? "light" : "dark"] as Theme, colour, tokens);
+  const lit = /^--(accent-base|focus-ring|list-selected-edge)$/;
+  return Object.fromEntries(Object.entries(plain).map(([name, is]) => [name, lit.test(name) ? `oklch(from ${is} ${light ? "min(l, 0.4)" : "max(l, 0.83)"} c h)` : is]));
+}
 
 /** Lays the calm layer on `to`, or takes it off. */
 export function setCalm(on: boolean, look: Look, to: HTMLElement = document.documentElement): void {

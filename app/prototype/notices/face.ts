@@ -1,9 +1,9 @@
 // PROTOTYPE (#10907), throwaway: never merged. What the closed card of an ask says, for every kind in
 // the same few places: what happens, to what, the one thing that is grave, and what is folded.
 import type { Ask, FileChange } from "./cards";
+import { raw } from "./raw";
 
 /** Its own backticks are not ours. */
-const raw = (text: string) => text.replaceAll("`", "\uE000");
 
 export type Face = {
   /** The act as purlis knows it, in one sentence: verb, thing, place. A command in it is in backticks. */
@@ -76,22 +76,22 @@ function face(ask: Ask): Face {
         fold: isSmall(ask) ? `Its ${files[0].lines.length} lines` : more > 0 ? `${more} more to look at` : "Its files", first: isSmall(ask) ? "View changes" : undefined,
       };
     }
-    case "merge": return { line: inRepo(ask.short, ask), title: ask.short, what: ask.quote, grave: "lint failed. It is not a required check", fold: count(all, "file") };
+    case "merge": return { line: inRepo(ask.short, ask), title: ask.short, what: `${raw(others[0]?.path.split("/").at(-1) ?? "")} and ${others.length - 1} more files`, grave: "lint failed. It is not a required check", fold: count(all, "file") };
     case "tag": return { line: inRepo(`${ask.short} on main`, ask), title: ask.short, what: "main, as of 4be1c07", grave: "release.yml publishes on this tag", fold: "Its commit" };
     case "release": return { line: inRepo("Publish release v2.4.0", ask), title: ask.short, what: "acme/web-shop, for everyone", grave: "Whoever watches it gets a mail", fold: "Its notes" };
     case "permission": return ask.risk
-      ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: ask.command, code: true, grave: "main is protected. There is no undo" }
-      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : ask.command, code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined };
-    case "reach": return { line: `Reach ${host} until this chat ends`, title: `Reach ${host}`, what: "Until this chat ends" };
+      ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: raw(ask.command!), code: true, grave: "main is protected. There is no undo" }
+      : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined };
+    case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends" };
     case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is ./bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
-    case "login": return { line: `${ask.short} as bot`, title: ask.short, what: "As bot, with its password from vault team", grave: "First time on this site", fold: "Its address" };
+    case "login": return { line: `${ask.short} as bot`, title: ask.short, what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };
     case "policy": return { line: "Loosen 9 rules for every chat on this machine", title: "Loosen 9 rules", what: "On this machine, for every chat", grave: "Secrets go out without asking you", fold: "8 more to look at", first: "Read them" };
     case "dispatch": return { line: `${ask.short} on this Mac`, title: ask.short, what: "On this Mac, with reviewer's tools and access", fold: `Its brief, ${ask.brief!.length} lines` };
-    case "question": return { line: ask.q, title: ask.q, what: ask.words };
+    case "question": return { line: raw(ask.q), title: raw(ask.q), what: ask.words };
     // Two things under one yes: they are read before it.
     case "settings": return ask.rules
       ? { line: "Allow two things on this machine", title: "Allow two things on this machine", what: "This project expects them", fold: "What they are", first: "Read them" }
-      : { line: ask.q.replace(/\?$/, ""), title: ask.short, what: `One was added: ${ask.command}` };
+      : { line: ask.q.replace(/\?$/, ""), title: ask.short, what: `One was added: ${raw(ask.command ?? "")}` };
     case "save": return { line: ask.q, title: ask.q, what: "The forge refused it. Your changes are safe on this machine" };
     case "runner": return { line: ask.q, title: ask.q, what: "No answer since 11:20" };
     default: return { line: ask.q, title: ask.q, what: ask.facts?.[0]?.says };

@@ -2,14 +2,14 @@
    its key, on one line, as quiet as the panel it stands over. `tips.ts` has when it comes and goes. */
 html[data-second="true"] [data-scope="tooltip"][data-part="root"] {
   max-inline-size: 240px;
-  padding: 2px 7px;
+  padding: 2px var(--d8);
   border-color: var(--edge, var(--border-subtle));
-  border-radius: min(6px, var(--radius-md));
+  border-radius: min(var(--r6), var(--radius-md));
   background: var(--front, var(--surface-raised));
   box-shadow: 0 1px 2px #00000014;
   color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--t12);
+  line-height: var(--l16);
 }
-html[data-second="true"] [data-scope="tooltip"] [data-part="detail"], html[data-second="true"] [data-scope="tooltip"] [data-part="shortcut"] { display: inline; margin-inline-start: 8px; color: var(--text-muted); font-size: 11px; }
+html[data-second="true"] [data-scope="tooltip"] [data-part="detail"], html[data-second="true"] [data-scope="tooltip"] [data-part="shortcut"] { display: inline; margin-inline-start: var(--d8); color: var(--text-muted); font-size: var(--t12); }
 html[data-contrast="more"][data-second="true"] [data-scope="tooltip"][data-part="root"] { border-color: var(--text-secondary); color: var(--text-primary); }

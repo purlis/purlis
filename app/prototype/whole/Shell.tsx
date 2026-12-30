@@ -5,15 +5,17 @@ import { ChevronDown, CircleStop, Ellipsis, Hand, House, Play, Plus, RotateCcw }
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
-import { hueIn, tintVariables, type Theme } from "../../src/theme/theme";
-import { asksOf, ends, get, projectsOf, pressView, running, say, set, showAsks, showSave, stopAll, toggleLow, workspacesOf, wsOf, type Side } from "./store";
+import { hueIn, type Theme } from "../../src/theme/theme";
+import { tinted } from "../calm/themes";
+import { asksOf, ends, projectsOf, pressView, running, say, set, showAsks, showSave, stopAll, workspacesOf, wsOf, type Side } from "./store";
 import { Palette } from "./Palette";
 import { ViewIn, viewOf, VIEWS } from "./views";
 import { Work } from "./Work";
 import { ChatCards, handSays, HandTip } from "./two";
 import { pickOf, useAway } from "./pick";
 import { Details, useNames } from "./quiet";
-import { End, Parts, useViewKeys } from "./ends";
+import { End, Parts } from "./ends";
+import { useStops, useWindowKeys } from "../one/keys";
 import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
 
 /** Under this height a column shows one view at a time. */
@@ -50,19 +52,23 @@ export function Shell() {
   const wide = useWide();
   const tall = useTall();
   const slot = useSlot();
-  useKeys(slot.showAsks);
+  useKeys();
+  useWindowKeys();
+  useStops();
+  useOneSide(wide);
   useAway();
   useNames(two && choices.card === "ask");
-  useViewKeys(ends.on);
   ends.tall = tall;
   const joined = choices.rail === "joined";
   const own = COLOURS[WORKSPACES.indexOf(wsOf(s))];
   // The accent's rule: no workspace, no colour, or one that could be read as a state's: the theme's own.
   const colour = own && !likeAState(theme, own) ? own : null;
   const tint = choices.accent === "workspace" && s.project === 0 && colour
-    ? tintVariables(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
+    ? tinted(theme, colour, ["accent.base", "accent.fill", "accent.fill-hover", "list.selected", "list.selected-edge", "focus.ring", "accent.surface"]) : {};
   return (
-    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-line={choices.line} data-joints={choices.tabs !== "as" || undefined} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} style={tint as CSSProperties}>
+    <div className="w-window" data-frame={choices.frame} data-rail={choices.rail} data-buttons={choices.buttons} data-work={choices.work} data-says={choices.says} data-marks={choices.marks} data-tabs={choices.tabs} data-line={choices.line} data-joints={choices.tabs !== "as" || undefined} data-two={two || undefined} data-narrow={(two && wide < 1200) || undefined} {...pickOf(choices)} data-foot={choices.foot}>
+      {/* On the root, so that menus and dialogs, which hang outside the window, have the same accent. */}
+      <style>{`:root { ${Object.entries(tint).map(([name, is]) => `${name}: ${is} !important;`).join(" ")} }`}</style>
       <TitleBar />
       <div className="w-body">
         {joined ? <nav className="w-bar w-joined" aria-label="Projects and views"><ViewIcons side="left" tall={tall} projects={!s.noRail && <Projects />} /></nav> : <>{!s.noRail && <Rail />}<nav className="w-bar" aria-label="Left views"><ViewIcons side="left" tall={tall} /></nav></>}
@@ -79,6 +85,20 @@ export function Shell() {
   );
 }
 
+/** With less room than this, as at 200 % on a small screen, one side column at a time: what was asked for last. */
+const ONE_SIDE = 760;
+function useOneSide(wide: number) {
+  const { shut } = useAll();
+  const was = useRef(shut);
+  useLayoutEffect(() => {
+    const had = was.current;
+    was.current = shut;
+    if (wide >= ONE_SIDE || shut.left || shut.right) return;
+    const other: Side = had.left ? "right" : "left";
+    set({ shut: { ...shut, [other]: true } });
+  }, [wide, shut]);
+}
+
 function useTall() {
   const [tall, setTall] = useState(innerHeight - 72 >= LOW_FROM);
   useEffect(() => {
@@ -89,30 +109,11 @@ function useTall() {
   return tall;
 }
 
-function useKeys(asks = showAsks) {
+/** ⇧F10 and the right button. Every other key is in `one/keys.tsx`. */
+function useKeys() {
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
-      const mod = event.metaKey || event.ctrlKey;
-      const key = event.key.toLowerCase();
-      if (key === "f6") {
-        event.preventDefault();
-        const all = [...document.querySelectorAll<HTMLElement>(".w-view, .w-pane[data-front]")];
-        const at = all.findIndex((one) => one.contains(document.activeElement));
-        const to = all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length];
-        ['[role="textbox"]', '[role="row"][tabindex="0"]', '[role="treegrid"] [tabindex="0"]', '[role="row"]', ".w-answers button", "input", "button"]
-          .map((css) => to?.querySelector<HTMLElement>(css)).find(Boolean)?.focus();
-      } else if (event.key === "ContextMenu" || (event.shiftKey && key === "f10")) {
-        if (menuOf(event.target)) event.preventDefault();
-      } else if (mod && key === "j") {
-        event.preventDefault();
-        toggleLow(document.activeElement?.closest('[aria-label="Attention"]') ? "right" : "left");
-      } else if (mod && event.shiftKey && key === "i") {
-        event.preventDefault();
-        asks();
-      } else if (mod && key === "k") {
-        event.preventDefault();
-        set({ palette: !get().palette });
-      }
+      if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && menuOf(event.target)) event.preventDefault();
     };
     const right = (event: MouseEvent) => { if (menuOf(event.target)) event.preventDefault(); };
     addEventListener("keydown", down);
@@ -213,7 +214,7 @@ function Workspaces() {
     <div className="w-workspaces" ref={box} role="group" aria-label="Workspaces">
       {shown.map((one) => (
         <button key={one} type="button" className="w-ws" aria-current={one === front || undefined} onClick={() => go(one)} title={one.length > 20 && !two ? one : undefined}>
-          <i style={tintVariables(theme, COLOURS[WORKSPACES.indexOf(one)] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[WORKSPACES.indexOf(one)] === null || undefined} />
+          <i style={tinted(theme, COLOURS[WORKSPACES.indexOf(one)] ?? "purple", ["accent.base"]) as CSSProperties} data-none={COLOURS[WORKSPACES.indexOf(one)] === null || undefined} />
           <span>{one}</span>
         </button>
       ))}
@@ -229,9 +230,11 @@ function Rail() {
   return <nav className="w-rail" aria-label="Projects"><div className="w-rail-in"><Projects /></div></nav>;
 }
 const initials = (name: string) => (name.includes("-") ? name.split("-").filter((one) => one !== "the").slice(0, 2).map((one) => one[0]).join("") : name[0]).toUpperCase();
+/** A project's own colour, for the foot on trial. */
+const OWN = ["blue", "green", "orange", "purple", "pink"];
 function Projects() {
   const s = useAll();
-  const { choices } = useLook();
+  const { choices, theme } = useLook();
   const slim = choices.rail === "slim";
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { list.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [s.project]);
@@ -251,7 +254,7 @@ function Projects() {
         const front = at === s.project;
         const tile = (
           <button key={name} type="button" className="w-project-tile" aria-current={front || undefined} aria-label={waits && !front ? `${name}, ${waits} need you` : name} onClick={() => set({ project: at, openAsk: null })}>
-            <span className="w-tile" data-initials={initials(name)} />
+            <span className="w-tile" data-initials={initials(name)} style={choices.foot === "own" ? { "--own": tinted(theme, OWN[at % OWN.length], ["accent.base"])["--accent-base"] } as CSSProperties : undefined} />
             {waits > 0 && !front && <b>{nine(waits)}</b>}
             {slim && <span className="w-tile-name">{name}</span>}
           </button>

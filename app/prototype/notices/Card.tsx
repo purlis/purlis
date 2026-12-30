@@ -13,6 +13,8 @@ import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
 import { isSmall } from "./face";
 import { byKey, goBack, hold, keyTo, STEP } from "./place";
+import { raw } from "./raw";
+export { raw };
 import { act, askForge, q, branchOf, holds, waited, lasting, no as answerNo, openView, put, unread, unseen, unsure, useQ, wait, yes as answerYes, type Ask, type FileChange } from "./queue";
 import { switches } from "./switches";
 
@@ -22,7 +24,7 @@ export function Rich({ text }: { text: string }) {
 }
 /** A host or a path breaks after a dot or a slash, never in a word. */
 /** A command is drawn as it is: its own backticks, and a mark where a line ends. */
-export const raw = (text: string) => text.replaceAll("`", "\uE000");
+const RUNS = /(^|\/)(package\.json|Makefile|Dockerfile|build\.rs|Cargo\.toml|\.husky\/.*|hooks\/.*|[^/]+\.(sh|gradle)|[^/]+\.config\.[cm]?[jt]s)$/;
 export const Breaks = ({ text }: { text: string }) => text.replaceAll("\uE000", "`").replace(/\n(?!$)/g, " ⏎\n").split(/(?<=[/.])/).map((one, at) => <Fragment key={at}>{at > 0 && <wbr />}{one}</Fragment>);
 /** Why it stands first. */
 export const holdsSays = (n: number) => `Holds ${n} ${n === 1 ? "chat" : "chats"}`;
@@ -345,6 +347,8 @@ export function Changes({ ask }: { ask: Ask }) {
   const left = push ? unseen(ask) : [];
   const waits = left.length > 0 || unread(ask);
   const into = branchOf(ask);
+  /** Not opened, and somebody's machine runs them. */
+  const runs = others.filter((one) => !open.includes(one.path) && RUNS.test(one.path));
   const show = (path: string) => { scroll.current!.querySelector(`[data-file="${CSS.escape(path)}"]`)?.scrollIntoView({ block: "start" }); };
   return (
     <section ref={box} className="n-view" aria-label={ask.brief ? "The brief" : "Changes"} onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); if (sure) setSure(false); else leave(); } }}>
@@ -377,7 +381,7 @@ export function Changes({ ask }: { ask: Ask }) {
               <p className="n-again n-unseen">{fresh.lines.length === 1 ? "1 line is" : `${fresh.lines.length} lines are`} new since you read <button type="button" className="n-link" onClick={() => show(fresh.path)}>{fresh.path.split("/").at(-1)}</button>. Push comes once {fresh.lines.length === 1 ? "it was" : "they were"} in view for 2 s.</p>
             ) : left.length > 0 ? (
               <p className="n-again n-unseen">Push comes once every CI file was in view for a second. Not yet: {left.map((one, at) => <span key={one.path} className="n-whole"><button type="button" className="n-link" aria-label={`Show ${one.path}`} onClick={() => show(one.path)}>{inMiddle(one.path.split("/").slice(-1)[0] === "action.yml" ? one.path.split("/").slice(-2).join("/") : one.path.split("/").at(-1)!, 28)}</button>{at < left.length - 1 && ","} </span>)}</p>
-            ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. {others.length > open.length && `${others.length - open.length} of those were not opened. `}There is no undo.</p>)}
+            ) : <p className="n-again">Pushes {files.length} CI {files.length === 1 ? "file" : "files"} and {others.length} others to <code>{into}</code> on {ask.where}. {others.length > open.length && `${others.length - open.length} of those were not opened${runs.length > 0 ? `, ${runs.map((one) => one.path.split("/").at(-1)).join(" and ")} among them, which can run code` : ""}. `}There is no undo.</p>)}
             <Answers ask={ask}>
               {opened === undefined
                 ? <AskAct ask={ask} name="view" says="Read the new lines" working="Reading" press={() => void openView(ask, all.shows?.from ?? "asks").then(() => { show(".github/workflows/ci.yml"); scroll.current?.focus(); })} />

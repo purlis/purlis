@@ -15,7 +15,9 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Working } from "../calm/Working";
 import { Doing, LastWords } from "../one/leaders";
-import { PageIn, pageOf, useTabs } from "../whole/Tabs";
+import { Lead, useTabs } from "../whole/Tabs";
+import { kindOf, kindSays, Page, PageAct, PageFacts } from "../whole/pages";
+import { Resting, rests } from "../whole/rests";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
 import { Breaks, Left, Rich } from "./Card";
@@ -61,7 +63,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const holding = s.bell === id;
   const setHolding = (to: boolean) => set({ bell: to ? id : null });
   const { head: says } = useTabs(tabOf(s));
-  const page = pageOf(s.chats[id]);
+  const page = kindOf(id);
   const [words, setWords] = useState(false);
   const all = useQ();
   const chat = s.chats[id];
@@ -70,6 +72,8 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const line = useRef<HTMLDivElement>(null);
   const [spot, setSpot] = useState<Spot>("high");
   const [low, setLow] = useState(false);
+  // A head this narrow has no room for a question beside its name: there the line floats.
+  const [slim, setSlim] = useState(false);
   const [back, setBack] = useState(false);
   const [open, setOpen] = useState<DOMRect | null>(null);
   const moves = useRef<number[]>([]);
@@ -83,7 +87,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
   const lined = first !== undefined && opensLine(first, back) && !all.folded.includes(first.id);
   const shown = lined || (first === undefined && over !== undefined && !(s.right.top === "asks" || s.right.low === "asks"));
-  const place = low ? "head" : spot;
+  const place = slim ? (spot === "head" ? "high" : spot) : low ? "head" : spot;
   const which = first?.id ?? over?.ask.id;
 
   // ---- Where it stands
@@ -117,6 +121,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     if (!term || !box) return undefined;
     const look = () => {
       setLow(term.rows < 10);
+      setSlim(box.offsetWidth < 420);
       setBack(term.buffer.active.viewportY < term.buffer.active.baseY);
       setSpot((now) => {
         if (!line.current || !covers(now)) return now;
@@ -142,9 +147,10 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const head = mode === "float" && place === "head" && shown;
   const doing = <Doing id={id} open={words} turn={() => setWords(!words)} front={front} />;
   return (
-    <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
+    <section className="w-pane" tabIndex={-1} data-head={says} aria-label={`${chat.name}, ${kindSays(id) ?? SAID[chat.state]}`} data-page={page} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
+      <h2 className="sr-only">{chat.name}</h2>
       {(says !== "none" || head) && <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
-        {says !== "full" ? null : choices.card === "ask"
+        {says !== "full" ? null : page ? <span className="w-who"><Lead chat={chat} /></span> : choices.card === "ask"
           ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip>
           : <Mark who={chat.who} state={chat.state} theme={theme} />}
         {head ? (
@@ -155,16 +161,17 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
-        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && doing}</span>}
-        {!head && front && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
+        ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-name" data-card={id}>{chat.name}</span>{choices.says === "doing" && (page ? <span className="w-doing">{chat.doing}</span> : doing)}</span>}
+        {!head && front && !page && choices.card === "ask" && <Held id={id} open={holding} turn={() => setHolding(!holding)} />}
         {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
           <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Hand aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
         )}
+        {page && front && <PageAct id={id} />}
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}
       </header>}
       {mode === "today" && mine[0] && <TodayStrip ask={mine[0]} />}
-      <div ref={body} className="n-term-box">{page ? <PageIn page={page} /> : <Term id={id} name={chat.name} program={program} theme={theme} front={front} />}</div>
+      <div ref={body} className="n-term-box">{page ? <Page id={id} /> : <Term id={id} name={chat.name} program={program} theme={theme} front={front} />}</div>
       {words && <LastWords id={id} close={() => setWords(false)} />}
       {holding && front && <HeldLines id={id} close={() => setHolding(false)} />}
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
@@ -187,8 +194,11 @@ export function Pane({ id, program }: { id: string; program: Program }) {
           <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={() => shut(true)} shut={() => shut()} />
         </Over>
       )}
+      {s.drop?.pane === id && <div className="w-drop" data-dir={s.drop.dir}><span>{s.drop.dir === "row" ? "Opens on the right" : "Opens below"}</span></div>}
       <footer className="w-foot">
-        {chat.open && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
+        {page && <PageFacts id={id} />}
+        <Resting id={id} />
+        {chat.open && !rests(id) && <span className="w-open">{s.stopped === null ? <NoSandbox /> : <ShieldOff aria-hidden="true" />}No sandbox</span>}
         {choices.card === "ask" && chat.ws !== wsOf(s) && <span>{chat.ws}</span>}
         {result && <Result />}
         {choices.card === "ask" && <><span className="w-space" />{chat.context >= 75 && <span>Context {chat.context}% full</span>}</>}
