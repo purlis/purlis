@@ -41,7 +41,7 @@ const parts = {
   /** The maintainer's own list, a to h, and what Stop says. */
   async mine() {
     await open("stop=asks&card=ci6&look=last");
-    const card = page.locator(".n-bench article.n-ask");
+    const card = page.locator(".n-asks article.n-ask");
     said("a the chat's words are its first line and Show, not a number of letters", /The chat says/.test(await card.innerText()) && !/letters/.test(await card.innerText()));
     await card.getByRole("button", { name: "Show", exact: true }).click();
     said("a Show opens the rest", (await card.locator(".n-words-of[data-whole]").count()) === 1);
@@ -50,7 +50,7 @@ const parts = {
     await open("stop=hand&waiting=0");
     await run(() => { const s = notices.get(); notices.put({ asks: [notices.make("question", notices.frontOf(s))], folded: [] }); });
     await page.waitForTimeout(400);
-    const lines = () => page.locator(".n-line").count();
+    const lines = () => page.locator(":is(.n-line, .n-asked-head)").count();
     said("d no line while its ask is in sight in Asks", (await lines()) === 0);
     await run(() => notices.set((s) => ({ right: { ...s.right, top: "updates" } })));
     await page.waitForTimeout(400);
@@ -79,7 +79,7 @@ const parts = {
     const now = await page.locator(".n-line button").first().boundingBox();
     said("a more urgent, longer ask does not move Answer under the pointer", Math.abs(at.y - now.y) < 1 && Math.abs(at.x - now.x) < 1, `${Math.round(at.x)},${Math.round(at.y)} / ${Math.round(now.x)},${Math.round(now.y)}`);
     await open("stop=asks&card=permission");
-    const edges = await run(() => ["[data-yes]", "[data-no]"].map((css) => { const at = getComputedStyle(document.querySelector(`.n-bench article.n-ask ${css}`)); return `${at.backgroundColor} ${at.borderColor} ${at.boxShadow}`; }));
+    const edges = await run(() => ["[data-yes]", "[data-no]"].map((css) => { const at = getComputedStyle(document.querySelector(`.n-asks article.n-ask ${css}`)); return `${at.backgroundColor} ${at.borderColor} ${at.boxShadow}`; }));
     said("f Allow and Deny weigh the same", edges[0] === edges[1], edges[0].slice(0, 80));
     for (const card of ["permission", "login", "question", "merge"]) {
       await open(`stop=asks&card=${card}`);
@@ -171,16 +171,16 @@ const parts = {
     said("Escape closes it", (await page.locator(".n-over").count()) === 0, await focused());
     await page.waitForTimeout(400);
     // One press folds one ask since the second score.
-    for (let n = 0; n < 6 && (await page.locator(".n-bell").count()) === 0; n++) { await page.mouse.move(1, 1); await page.locator(".n-line [aria-label^=Fold]").first().click(); await page.waitForTimeout(100); }
-    said("× folds the line into the head's bell", (await page.locator(".n-line").count()) === 1 && (await page.locator(".n-bell").count()) === 1);
+    for (let n = 0; n < 6 && (await page.locator(".n-bell").count()) === 0; n++) { await page.mouse.move(1, 1); await page.locator(":is(.n-line, .n-asked-head) [aria-label^=Fold]").first().click(); await page.waitForTimeout(100); }
+    said("× folds the line into the head's bell", (await page.locator(":is(.n-line, .n-asked-head)").count()) === 1 && (await page.locator(".n-bell").count()) === 1);
     await open("stop=line&program=diff");
     await run(() => notices.add(notices.make("permission", notices.LINED[0])));
     await page.waitForTimeout(150);
-    said("a permission opens no line, only the bell", (await page.locator(".n-line").count()) === 0 && (await page.locator(".n-bell").count()) === 1);
+    said("a permission opens no line, only the bell", (await page.locator(":is(.n-line, .n-asked-head)").count()) === 0 && (await page.locator(".n-bell").count()) === 1);
     await open("stop=line&program=fresh");
     await run(() => notices.add(notices.make("question", notices.LINED[0])));
     await page.waitForTimeout(300);
-    said("with the cursor at the top, the line stands low", (await page.locator(".n-line").getAttribute("data-at")) === "low");
+    said("with the cursor at the top, the line stands low", (await page.locator(":is(.n-line, .n-asked-head)").getAttribute("data-at")) === "low");
     await open("stop=line&program=prompt&line=today");
     const before = await sizes();
     await run(() => notices.add(notices.make("question", notices.LINED[0])));
@@ -315,7 +315,7 @@ const parts = {
     await open("stop=hand&waiting=0");
     const start = async (card, ms) => { await page.mouse.move(1, 1); await page.waitForTimeout(300); await run(([one, by]) => { const ask = notices.make(one, notices.HIDDEN); const next = notices.make("question", notices.HIDDEN); notices.put({ asks: [{ ...ask, since: Date.now() - 60_000, yes: { ...ask.yes, ms: by, again: undefined, opens: undefined } }, next], ended: [], signs: {}, scope: "project", turned: { [ask.id]: true, [next.id]: true }, opened: { [ask.id]: { at: "14:02", lines: 1 } }, seen: { [ask.id]: (ask.files ?? []).map((two) => two.path) } }); }, [card, ms]); const at = await page.locator('.n-asks [data-kind="question"]').boundingBox(); await page.mouse.move(at.x + 20, at.y + 6, { steps: 3 }); await page.waitForTimeout(300); };
     /** When a mark was in the list, from the press on, and when the result was. */
-    const watch = () => run(() => new Promise((done) => { const from = performance.now(), marks = []; let said_ = 0; const look = () => { const now = performance.now() - from; if (document.querySelector(".n-asks .n-mark")) marks.push(now); if (!said_ && document.querySelector(".n-asks .n-ghost, .n-asks .n-trouble")) said_ = now; if (now < 2600) requestAnimationFrame(look); else done({ first: Math.round(marks[0] ?? -1), last: Math.round(marks.at(-1) ?? -1), result: Math.round(said_) }); }; document.querySelector('.n-asks [data-ask] [data-yes]').click(); look(); }));
+    const watch = () => run(() => new Promise((done) => { const from = performance.now(), marks = []; let said_ = 0; const look = () => { const now = performance.now() - from; if (document.querySelector(".n-asks .working[data-alone]")) marks.push(now); if (!said_ && document.querySelector(".n-asks .n-ghost, .n-asks .n-trouble")) said_ = now; if (now < 2600) requestAnimationFrame(look); else done({ first: Math.round(marks[0] ?? -1), last: Math.round(marks.at(-1) ?? -1), result: Math.round(said_) }); }; document.querySelector('.n-asks [data-ask] [data-yes]').click(); look(); }));
     await start("save", 200);
     const quick = await watch();
     said("work of 200 ms shows no sign", quick.first === -1 && quick.result > 0, JSON.stringify(quick));

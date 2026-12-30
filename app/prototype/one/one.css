@@ -59,3 +59,7 @@
 .w-window .r2-in { grid-template-columns: minmax(0, 16px) minmax(0, var(--sheet)) minmax(0, 1fr); }
 .w-window .calm-asked > .calm-shape { inline-size: 12px !important; block-size: 12px !important; margin-inline-end: 4px; }
 .w-window .calm-asked { margin-inline-start: 4px; }
+/* The one sign for "working", in a button's words as the asks' own ring stood there. */
+.n-words .working[data-alone] { margin-inline-end: 5px; }
+:is([data-same], [data-phase="tail"]) .n-words .working[data-alone] { position: absolute !important; inset: 0 auto 0 1px !important; margin: auto 0; scale: 0.7; }
+[data-part="icon"] > .working[data-alone] { margin: 0; justify-self: center; }

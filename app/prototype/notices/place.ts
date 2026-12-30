@@ -79,7 +79,7 @@ addEventListener("pointerdown", () => { mine += 1; }, true);
  *  keyboard back a moment later. */
 export function keyTo(find: () => HTMLElement | null | undefined) {
   const now = ++mine;
-  const go = () => { if (now === mine) { const to = find(); if (to && document.activeElement !== to) to.focus({ preventScroll: false }); } };
+  const go = () => { if (now === mine) { const to = find(); if (to && document.activeElement !== to) to.focus({ preventScroll: !byKey }); } };
   go();
   for (const at of [16, 60, 160]) setTimeout(go, at);
 }

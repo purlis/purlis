@@ -15,7 +15,7 @@ for (const theme of process.argv[2] ? [process.argv[2]] : ["dark", "light", "dar
   };
   await look("the window");
   await page.evaluate(() => window.notices.add(window.notices.make("ci6", "0:1"))); await page.waitForTimeout(1300);
-  await page.locator('[data-pane="0:1"] .n-line').getByRole("button", { name: "Answer" }).click(); await page.waitForTimeout(400);
+  await page.locator('[data-pane="0:1"] :is(.n-line, .n-asked-head)').getByRole("button", { name: "Answer" }).click(); await page.waitForTimeout(400);
   await look("an ask open in its pane");
   await page.keyboard.press("Escape"); await page.keyboard.press("Meta+,"); await page.waitForTimeout(400);
   await look("Settings");

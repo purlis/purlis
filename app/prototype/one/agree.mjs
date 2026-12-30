@@ -49,12 +49,12 @@ for (let n = 0; n < 60 && now.left > 0; n++) {
   const id = await page.evaluate(() => { const { q } = globalThis.notices, w = globalThis.whole.get(); return q().asks.find((one) => one.project === w.project).id; });
   // As its refusal, its first choice or its yes would: through the answer itself.
   const row = page.locator(`[data-view="asks"] .n-asks [data-ask="${id}"]`);
-  if (await row.evaluate((one) => one.matches("button"))) { await row.click(); await page.waitForTimeout(250); }
+  if (await row.evaluate((one) => one.matches("button"))) { await row.click(); await page.mouse.move(5, 5); await page.waitForTimeout(300); }
   const card = page.locator(`[data-view="asks"] [data-ask="${id}"]`);
   const no = card.locator("[data-no]");
   await (await no.count() ? no : card.locator("[data-choices] button, [data-yes]")).first().click();
   const gone = await page.waitForFunction((which) => !globalThis.notices.q().asks.some((one) => one.id === which), id, { timeout: 6000 }).then(() => true, () => false);
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(1200);
   now = await compare();
   const on = await page.evaluate(() => { const at = document.activeElement; return at.matches("[data-ask]") ? "the next ask" : at.closest(".n-term") ? "a terminal" : at.matches(".n-asks") ? "the list" : `${at.tagName} ${at.className} ${(at.textContent ?? "").slice(0, 30)}`; });
   said(gone && now.wrong.length === 0 && (now.left > 0 ? on === "the next ask" : on !== "a terminal"), `${id} answered, ${now.left} left, the keyboard on ${on}`, now.wrong.join("; "));

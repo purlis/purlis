@@ -70,7 +70,7 @@ const parts = {
       await open("stop=line&program=diff");
       await only_([["reach", 0], ["reach", 0]]);
       await wait(300);
-      await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+      await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
       await wait(600);
       const yes = await middle(page.locator(".n-over [data-yes]").first());
       await page.mouse.move(...yes, { steps: 4 });
@@ -83,7 +83,7 @@ const parts = {
     await open("stop=line&program=diff");
     await only_([["reach", 0], ["reach", 0]]);
     await wait(300);
-    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
     await wait(600);
     await page.mouse.dblclick(...(await middle(page.locator(".n-over [data-yes]").first())));
     await wait(1600);
@@ -100,9 +100,9 @@ const parts = {
     await open("stop=line&program=diff");
     await only_([...Array(9).fill(["question", 0]), ["reach", 0]]);
     await wait(400);
-    const line = await page.locator(".n-line").first().innerText();
+    const line = await page.locator(":is(.n-line, .n-asked-head)").first().innerText();
     said("2 behind nine questions the line says the one that runs out, and its time", /Reach/.test(line) && /[01]:\d\d/.test(line), line.replaceAll("\n", " "));
-    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
     await wait(300);
     const card = await run(() => document.querySelector(".n-over [data-ask]").textContent.slice(0, 40));
     said("2 and it is first in the pane's card", /^Reach/.test(card), card);
@@ -143,12 +143,12 @@ const parts = {
     await open("stop=line&program=diff");
     await only_([["run", 0]]);
     await wait(300);
-    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
     await wait(300);
     await open("stop=line&program=diff");
     await only_([["ci2", 0]]);
     await wait(300);
-    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
     await wait(600);
     await page.locator(".n-over").getByRole("button", { name: "View changes" }).click();
     await wait(900);
@@ -166,7 +166,7 @@ const parts = {
   async 4() {
     const covered = () => run(() => {
       const id = notices.LINED[0], term = notices.terms.get(id);
-      const line = document.querySelector(".n-line")?.getBoundingClientRect();
+      const line = document.querySelector(".n-line, .n-asked-head")?.getBoundingClientRect();
       if (!line) return "folded";
       const grid = document.querySelector(".n-term .xterm-screen").getBoundingClientRect();
       const high = grid.height / term.rows, top = grid.top + term.buffer.active.cursorY * high;
@@ -199,6 +199,8 @@ const parts = {
     const term = page.locator('.w-pane[data-front] .n-term');
     await term.click({ position: { x: 60, y: 200 } });
     await wait(150);
+    // They were typing there: only then is the keyboard handed back (decided).
+    await page.keyboard.type("x");
     await page.keyboard.press("Meta+Shift+I");
     await wait(400);
     said("5 ⌘⇧I goes from the terminal to its own ask", await run(() => document.activeElement.closest("[data-ask]") !== null && document.activeElement.closest("[data-ask]").dataset.ask === notices.q().asks.find((one) => one.id === document.activeElement.closest("[data-ask]")?.dataset.ask && one.chat === notices.frontOf(notices.get()))?.id && !document.activeElement.matches("[data-yes]")), await where());
@@ -309,14 +311,14 @@ const parts = {
     await open("stop=line&program=shell");
     await only_([["question", 0], ["reach", 1], ["reach", 2]]);
     await wait(400);
-    said("8 at 36 columns the line names the whole host", await whole(".w-pane:nth-of-type(2) .n-line span", "Reach api.example.com"), (await page.locator(".n-line").nth(1).innerText().catch(() => "no line")).replaceAll("\n", " "));
+    said("8 at 36 columns the line names the whole host", await whole(".w-pane:nth-of-type(2) .n-line span", "Reach api.example.com"), (await page.locator(":is(.n-line, .n-asked-head)").nth(1).innerText().catch(() => "no line")).replaceAll("\n", " "));
     const low = page.locator(".w-pane").nth(2);
     const says = (await low.innerText()).replaceAll("\n", " ").slice(0, 60);
     said("8 a pane 140 px high says the question and the time", /Reach api\.example\.com/.test(says) && /[01]:\d\d/.test(says), says);
     await open("stop=line&program=shell", { width: 1024, height: 768 });
     await only_([["question", 0], ["reach", 1], ["login", 2]]);
     await wait(500);
-    const seen = await run(() => [...document.querySelectorAll(".w-pane")].map((one) => { const says = one.querySelector(".n-line-says, .n-line > span:nth-child(2)"); return says ? `${says.textContent}${says.scrollWidth > says.clientWidth + 1 ? " CUT" : ""}` : `only: ${one.querySelector(".w-pane-head").innerText.replaceAll("\n", " ").slice(0, 24)}`; }));
+    const seen = await run(() => [...document.querySelectorAll(".w-pane")].map((one) => { const says = one.querySelector(".n-line-says"); return says ? `${says.textContent}${says.scrollWidth > says.clientWidth + 1 ? " CUT" : ""}` : `only: ${one.querySelector(".w-pane-head").innerText.replaceAll("\n", " ").slice(0, 24)}`; }));
     said("8 at 1024 px every pane that stands says what is asked, whole", seen.length > 0 && seen.every((one) => !/CUT|only/.test(one)), seen.join(" | "));
   },
   async 9() {
@@ -325,7 +327,7 @@ const parts = {
     await wait(300);
     await runOut((await ids())[0]);
     await wait(700);
-    const pane = await run(() => [...document.querySelectorAll(".w-pane")].map((one) => [".w-pane-head", ".n-line", ".n-bell", ".w-foot"].map((css) => one.querySelector(css)?.innerText ?? "").join(" "))[0]);
+    const pane = await run(() => [...document.querySelectorAll(".w-pane")].map((one) => [".w-pane-head", ".n-asked-head", ".n-line", ".n-bell", ".w-foot"].map((css) => one.querySelector(css)?.innerText ?? "").join(" "))[0]);
     said("9 a time that ran out leaves a word in the pane", /ran out/i.test(pane), pane.replaceAll("\n", " ").slice(0, 100));
     await only_([["reach", 0]]);
     await wait(300);
@@ -377,8 +379,8 @@ const parts = {
       await open(`stop=line&program=diff&theme=${theme}`);
       await only_([["question", 0]]);
       await wait(500);
-      const line = await edge(page.locator(".n-line").first());
-      await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+      const line = await edge(page.locator(":is(.n-line, .n-asked-head)").first());
+      await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
       await wait(400);
       const card = await edge(page.locator(".n-over"));
       await open(`stop=hand&waiting=5&theme=${theme}`);

@@ -15,6 +15,13 @@ let failed = 0;
 const row = (id) => page.locator(`[data-setting="${id}"]`);
 const wait = (ms) => page.waitForTimeout(ms);
 const asksLeft = () => page.evaluate(() => globalThis.notices.q().asks.filter((one) => one.project === 0).length);
+/** Its ask, out of its closed row. */
+const toExpects = async () => {
+  await page.evaluate(() => globalThis.notices.put({ scope: "project" }));
+  await wait(200);
+  const row = page.locator('[data-view="asks"] button[data-ask^="expects"]');
+  if (await row.count()) { await row.click(); await page.mouse.move(5, 5); await wait(300); }
+};
 const holds = (what, ok) => { if (!ok) throw new Error(what); };
 async function check(v, name, query, run) {
   await page.goto(`${at}?bar=off&v=${v}&${query}`, { timeout: 30_000 });
@@ -58,7 +65,7 @@ async function two() {
     await page.keyboard.press("Enter");
     await wait(200);
     await page.getByRole("alertdialog").getByRole("button", { name: "Replace the runner" }).click();
-    await wait(500);
+    await wait(1600);
     holds("replaced", (await row("pool:build-box:replace").count()) === 0);
     holds(`the keyboard: ${await at()}`, (await at()).startsWith("pool:build-box:"));
   });
@@ -234,6 +241,7 @@ for (const v of versions) {
     await page.click(".w-hand");
     await wait(300);
     holds("Settings gone", (await page.locator(".sf-settings").count()) === 0);
+    await toExpects();
     await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Show in Settings" }).click();
     await wait(400);
     holds("keyboard on Allow", (await page.evaluate(() => document.activeElement?.closest("[data-setting]")?.dataset.setting)) === "expects");
@@ -246,6 +254,10 @@ for (const v of versions) {
   await check(v, "allowed from Asks, its row says so", "page=project.sandbox", async () => {
     await page.keyboard.press("Meta+Shift+I");
     await wait(300);
+    await toExpects();
+    await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Read them" }).click();
+    await wait(400);
+    holds("both are named", (await page.locator('[data-view="asks"] article[data-ask^="expects"] .n-rules > div').count()) === 2);
     await page.locator('[data-view="asks"] article[data-ask^="expects"]').getByRole("button", { name: "Allow both" }).click();
     await wait(1600);
     await page.keyboard.press("Meta+,");

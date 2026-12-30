@@ -105,6 +105,7 @@ const typed = () => run(() => window.typed);
 const last = async (kind = "question") => {
   await only_([[kind, "front"]]);
   await page.locator(".w-pane[data-front] .n-term").click({ position: { x: 60, y: 200 } });
+  await page.keyboard.type("x");
   await page.keyboard.press("Meta+Shift+I");
   await wait(300);
   await card((await ids())[0]).locator("[data-no], [data-choices] button").first().focus();
@@ -122,7 +123,7 @@ const withdrawn = async (where) => {
     await open(where === "list" ? "stop=hand&waiting=0" : "stop=line&program=diff");
     const chat = where === "list" ? "hidden" : 0;
     await only_([["reach", chat], ["reach", chat], ["login", chat]]);
-    if (where === "pane") { await page.locator(".n-line").getByRole("button", { name: "Answer" }).click(); await wait(400); }
+    if (where === "pane") { await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click(); await wait(400); }
     const [first] = await ids();
     const at = await middle(card(first).locator("[data-yes]"));
     await page.mouse.move(at[0] - 4, at[1], { steps: 3 });
@@ -276,7 +277,7 @@ const parts = {
     for (const many of [1, 2]) for (const how of ["click", "Enter"]) {
       await open("stop=line&program=diff");
       await only_(Array(many).fill(["reach", 0]));
-      const answer = page.locator(".n-line").getByRole("button", { name: "Answer" });
+      const answer = page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" });
       if (how === "click") await answer.click(); else { await answer.focus(); await page.keyboard.press("Enter"); }
       await wait(500);
       await runOut((await ids())[0]);
@@ -337,7 +338,7 @@ const parts = {
   },
   async small() {
     await open("stop=asks&card=ci2");
-    const bench = page.locator(".n-bench article");
+    const bench = page.locator(".n-asks article.n-ask");
     await run(() => { const ask = notices.q().asks[0]; notices.put((s) => ({ forge: { ...s.forge, moved: "other" }, opened: { [ask.id]: { at: "14:02", lines: 1 } }, seen: { [ask.id]: ask.files.map((one) => one.path) } })); });
     said("small: the title says how many files go in all", /7 files/.test(await bench.locator("h3").innerText()), await bench.locator("h3").innerText());
     said("small: a warning has a mark of its own", (await bench.locator("[data-state=stuck]").count()) === 0);
@@ -353,14 +354,14 @@ const parts = {
     said("small: and comes once they have been in view for 2 s", !(await off(push)));
     await open("stop=line&program=diff");
     await only_([["question", 0], ["question", 0], ["login", 0]]);
-    const low = await page.locator(".n-line [aria-label^=Fold]").boundingBox();
-    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    const low = await page.locator(":is(.n-line, .n-asked-head) [aria-label^=Fold]").boundingBox();
+    await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
     await wait(2000);
     const top = await page.locator(".n-over").getByRole("button", { name: "Close", exact: true }).boundingBox();
     // Where both × are.
     const x = [(Math.max(low.x, top.x) + Math.min(low.x + low.width, top.x + top.width)) / 2, (Math.max(low.y, top.y) + Math.min(low.y + low.height, top.y + top.height)) / 2];
     for (const gap of [150, 200]) { await page.mouse.click(...x); await wait(gap); }
-    said("small: × on a pane's card twice folds one ask at most", (await run(() => notices.q().folded.length)) <= 1 && (await page.locator(".n-line").count()) === 1, await run(() => `${notices.q().folded.length} of 3 folded`));
+    said("small: × on a pane's card twice folds one ask at most", (await run(() => notices.q().folded.length)) <= 1 && (await page.locator(":is(.n-line, .n-asked-head)").count()) === 1, await run(() => `${notices.q().folded.length} of 3 folded`));
     await open("stop=hand&waiting=0");
     await only_([["permission", "hidden"], ["question", "hidden"]]);
     const [id] = await ids();
@@ -383,8 +384,10 @@ const parts = {
   async more() {
     await open("stop=line&program=diff");
     // The last ask of a pane's card, by a click, then Enter: the terminal does not get it.
+    await page.locator(".w-pane[data-front] .n-term").click({ position: { x: 60, y: 200 } });
+    await page.keyboard.type("x");
     await only_([["reach", 0]]);
-    await page.locator(".n-line").getByRole("button", { name: "Answer" }).click();
+    await page.locator(":is(.n-line, .n-asked-head)").getByRole("button", { name: "Answer" }).click();
     await wait(400);
     await run(() => { window.typed = ""; });
     await page.locator(".n-over [data-no]").click();

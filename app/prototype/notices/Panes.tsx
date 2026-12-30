@@ -133,7 +133,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   const come = (on: EventTarget) => { if (!(on as Element).closest?.(".n-over, .n-line, .n-asked-head, .n-bell") && !(!front && (on as Element).closest?.(".w-pane-buttons, .w-refused"))) focusPane(id); };
   const head = mode === "float" && place === "head" && shown;
   return (
-    <section className="w-pane" aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
+    <section className="w-pane" tabIndex={-1} aria-label={`${chat.name}, ${SAID[chat.state]}`} data-front={front || undefined} data-pane={id} onPointerDownCapture={(event) => come(event.target)} onFocusCapture={(event) => come(event.target)}>
       <header className="w-pane-head" data-tips="below" data-asked={head || undefined}>
         {choices.card === "ask"
           ? <Tooltip tip="Details"><button type="button" className="w-who" aria-label={`Details of ${chat.name}`} tabIndex={front ? 0 : -1} onClick={(event) => details(id, event.currentTarget)}><Mark who={chat.who} state={chat.state} theme={theme} /></button></Tooltip>

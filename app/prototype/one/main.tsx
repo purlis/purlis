@@ -16,7 +16,7 @@ import "../settings/settings.css";
 import "../settings/places.css";
 import "../settings/two/two.css";
 import "./one.css";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import faces from "virtual:purlis-faces";
 import { Settings as Gear } from "lucide-react";
@@ -97,10 +97,16 @@ function Main() {
   const { open } = useSettings();
   const showing = all.shows && all.asks.find((one) => one.id === all.shows!.ask);
   const shown = showing != null;
+  const read = useRef("");
+  if (showing) read.current = showing.id;
   useEffect(() => {
     if (!shown) return undefined;
     return () => { setTimeout(() => {
       if (document.activeElement !== document.body) return;
+      // Over while it was read: the word that says how it ended, so an Enter answers nothing else.
+      const over = q().ended.find((one) => one.ask.id === read.current);
+      const word = over && over.how !== "answered" ? document.querySelector<HTMLElement>(`[data-view="asks"] [data-ghost="${read.current}"]`) : null;
+      if (word) return keyTo(() => word);
       const next = document.querySelector<HTMLElement>('[data-view="asks"] .n-asks [data-ask]');
       // The next ask itself, never one of its answers.
       if (next) keyTo(() => next); else goBack(true);

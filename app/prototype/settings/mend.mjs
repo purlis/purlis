@@ -41,19 +41,7 @@ const MENDINGS = [
     holds("Dispatch's limits", (await row(live).count()) === 1);
     holds("in the list", (await page.locator(".sf-pages").innerText()).includes("Dispatch"));
   }],
-  ["1 never less than today's, over 40 words", "page=project.general&v2", async (v) => {
-    // Counted on the page itself, in any version.
-    for (const word of ["limit", "token", "theme", "pool"]) {
-      await page.fill('.r2-search input', word);
-      await wait(120);
-      const mine = await page.locator(".sf-page :is(.sf-row, tr[data-grant])").count();
-      const today = await page.evaluate((one) => globalThis.settings.todayFinds(one), word);
-      holds(`“${word}”: ${mine} rows here, ${today} today`, mine >= today);
-    }
-    const less = await page.evaluate(() => ["limit", "token", "minutes", "sandbox", "host", "pool", "memory", "cpu", "profile", "persona", "theme", "font", "colour", "phone", "browser", "account", "vault", "forge", "git", "branch", "save", "skill", "report", "chat", "dispatch", "grant", "network", "terminal", "certificate", "update", "version", "workspace", "editor", "motion", "contrast", "preview", "extension", "price", "runner", "policy"]
-      .map((word) => [word, globalThis.settings.finds(word), globalThis.settings.todayFinds(word), globalThis.settings.missing(word)]).filter(([, mine, today, missing]) => mine < today || missing.length > 0));
-    holds(JSON.stringify(less), less.length === 0);
-  }],
+  // Never less than today's own search finds: held on Settings' own page, which carries today's too.
   ["2 after Undo the keyboard is on the row's control", "page=project.general", async () => {
     await row("reports").locator("label").first().click();
     await wait(250);

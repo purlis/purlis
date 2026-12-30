@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. The states the press scripts of the three prototypes begin
 // from, asked for by the address: `one.html?stop=line&program=diff`, `?stop=hand&waiting=30`,
 // `?page=project.sandbox&speed=slow`. A person never needs it; the page's own "Try" is for them.
-import { clear, fill, put } from "../notices/queue";
+import { add, clear, fill, make, put } from "../notices/queue";
 import type { Program } from "../notices/Term";
 import { put as putSettings, type Speed } from "../settings/state";
 import { frontOf, get, set, wsOf, type Pane as Tree } from "../whole/store";
@@ -36,7 +36,7 @@ export function bench() {
       set((s) => ({ chats: now, tabs: [{ id: "lined", project: 0, ws: wsOf(s), tree, focus: a }, ...s.tabs], front: { ...s.front, [`0/${wsOf(s)}`]: "lined" }, left: { top: "chats", low: null }, right: { top: "updates", low: null } }));
     } else {
       set({ left: { top: "chats", low: null }, right: { top: "asks", low: null } });
-      fill(Number(asked.get("waiting") ?? 5));
+      if (asked.has("card")) add(make(asked.get("card")!, HIDDEN!)); else fill(Number(asked.get("waiting") ?? 5));
     }
     put({ ended: [] });
   }
